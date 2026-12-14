@@ -5,7 +5,7 @@
 use protocol as p;
 use serde_json::json;
 
-use super::support::{parse, usage, PI};
+use super::support::{parse, PI};
 
 #[test]
 fn pi_stream_reconciles_tool_representations_and_counts_completed_edits() {
@@ -120,11 +120,6 @@ fn pi_stream_reconciles_tool_representations_and_counts_completed_edits() {
     assert_eq!(
         facts.session_id.as_deref(),
         Some("01a24fcf-8abe-735a-99b6-64a53747ad2e")
-    );
-    // Sum of per-message usage across both turns (cacheRead 1536 + 1536 + 1536).
-    assert_eq!(
-        facts.usage,
-        usage(Some(1744), Some(82), Some(4608), Some(0), None)
     );
 }
 

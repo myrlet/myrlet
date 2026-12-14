@@ -2,7 +2,7 @@ use serde_json::{Map, Value};
 
 use protocol as p;
 
-use super::{absorb_usage, BlockState, FinalStop, MessageState, PiParser};
+use super::{BlockState, FinalStop, MessageState, PiParser};
 use crate::activity::{
     bounded, error_event, first_string, first_u64, message_event, reasoning_event, string_field,
     ActivityEvent, ActivityStatus, RunFacts,
@@ -90,7 +90,7 @@ impl PiParser {
             }
             Some("toolcall_start") | Some("toolcall_delta") => {}
             // The message lifecycle wrappers carry nothing beyond `message_end`, which holds
-            // the final content, usage and stop reason; folding them keeps usage counted once.
+            // the final content and stop reason; folding them keeps the block counted once.
             Some("start") | Some("done") | Some("error") => {}
             Some(other) => self.unknown_type("message_update", Some(other), out),
             None => {}
@@ -403,14 +403,6 @@ impl PiParser {
             .is_some_and(|message| message.suppressed);
         if let Some(model) = string_field(msg, "model") {
             facts.model = Some(model.to_owned());
-        }
-        let message_key = self.message.as_ref().map(|message| message.key.clone());
-        if let Some(key) = &message_key {
-            if self.counted_messages.insert(key.clone()) {
-                if let Some(usage) = msg.get("usage").and_then(Value::as_object) {
-                    absorb_usage(&mut facts.usage, usage);
-                }
-            }
         }
         if string_field(msg, "stopReason") == Some("error") {
             // `errorMessage` carries the native failure text; `rawStopReason` may be absent.

@@ -191,15 +191,30 @@ impl Codec {
         self.settled.iter().any(|settled| settled == turn)
     }
 
+    /// Whether a turn-scoped observation belongs to the active turn.
+    ///
+    /// A named turn must be the active one. A missing turn id cannot name an older turn, so
+    /// while one turn is active it is attributed to that turn; with no active turn there is no
+    /// safe owner and the observation stays ungrouped.
+    fn is_active_turn(&self, params: &Value) -> bool {
+        let turn = text(params, "turnId").or_else(|| turn_id(params));
+        match turn {
+            Some(turn) => self.turn_id.as_deref() == Some(turn),
+            None => self.turn_id.is_some(),
+        }
+    }
+
     fn mark_settled(&mut self, turn: &str) {
         if self.is_settled(turn) {
             return;
         }
         // The settled turn's request sequence is the fence: any later response at or below it
-        // belongs to an already-settled turn.
-        if let Some(seq) = self.adopted_seq {
-            self.last_settled_seq = self.last_settled_seq.max(seq);
-        }
+        // belongs to an already-settled turn. A completion that preceded its own start response
+        // has no adopted sequence, so fence every prompt already issued: the response either
+        // belongs to this settled turn or an older one, and can never re-establish ownership.
+        self.last_settled_seq = self
+            .last_settled_seq
+            .max(self.adopted_seq.unwrap_or(self.next_turn_seq));
         if self.settled.len() >= SETTLED_TURNS {
             self.settled.pop_front();
         }
@@ -216,19 +231,23 @@ impl Codec {
         }
         match method {
             "item/completed" => {
-                if let Some(text) = codex_agent_text(params) {
-                    decoded.events.push(Native::Note {
-                        text: Some(text),
-                        usage: None,
-                    });
+                if self.is_active_turn(params) {
+                    if let Some(text) = codex_agent_text(params) {
+                        decoded.events.push(Native::Note {
+                            text: Some(text),
+                            usage: None,
+                        });
+                    }
                 }
             }
             "thread/tokenUsage/updated" => {
-                if let Some(usage) = codex_usage(params) {
-                    decoded.events.push(Native::Note {
-                        text: None,
-                        usage: Some(usage),
-                    });
+                if self.is_active_turn(params) {
+                    if let Some(usage) = codex_usage(params) {
+                        decoded.events.push(Native::Note {
+                            text: None,
+                            usage: Some(usage),
+                        });
+                    }
                 }
             }
             "turn/started" => {
@@ -245,6 +264,7 @@ impl Codec {
                         .max(self.last_settled_seq)
                         .saturating_add(1);
                     if self.adopt(turn, seq) {
+                        self.next_turn_seq = seq;
                         decoded.events.push(Native::TurnStarted);
                     }
                 }
@@ -600,6 +620,173 @@ mod tests {
         );
         // Steering has no active turn to address now.
         assert!(codec.encode(3, &Command::Steer("s".into())).is_none());
+    }
+
+    /// Output belongs to the active turn. A foreign turn's late item is ignored, while an item
+    /// with no turn id is attributed to the one turn that is provably active.
+    #[test]
+    fn notes_are_only_captured_for_the_active_turn() {
+        let mut codec = opened();
+        codec.encode(1, &Command::Prompt("go".into())).unwrap();
+        assert_eq!(
+            decode(
+                &mut codec,
+                r#"{"method":"turn/started","params":{"threadId":"th1","turn":{"id":"tu1"}}}"#
+            )
+            .events,
+            vec![Native::TurnStarted]
+        );
+
+        let note = |text: &str| Native::Note {
+            text: Some(text.to_owned()),
+            usage: None,
+        };
+        assert_eq!(
+            decode(
+                &mut codec,
+                r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"type":"agentMessage","text":"current"}}}"#
+            )
+            .events,
+            vec![note("current")]
+        );
+        assert!(decode(
+            &mut codec,
+            r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"older","item":{"type":"agentMessage","text":"stale"}}}"#
+        )
+        .events
+        .is_empty());
+        assert_eq!(
+            decode(
+                &mut codec,
+                r#"{"method":"item/completed","params":{"threadId":"th1","item":{"type":"agentMessage","text":"ungrouped-id"}}}"#
+            )
+            .events,
+            vec![note("ungrouped-id")],
+            "the active turn is the only possible owner when the id is absent"
+        );
+    }
+
+    /// Usage is Round Result data: only the active turn's `last` delta is reported, with
+    /// cached input removed from `inputTokens`. Earlier-turn and pre-start updates are ignored.
+    #[test]
+    fn usage_is_reported_only_for_the_active_turn() {
+        let usage = |turn: Option<&str>| {
+            let mut params = json!({
+                "threadId": "th1",
+                "tokenUsage": {"last": {
+                    "inputTokens": 10,
+                    "cachedInputTokens": 4,
+                    "outputTokens": 2,
+                    "cacheWriteInputTokens": 3,
+                    "reasoningOutputTokens": 1,
+                }},
+            });
+            if let Some(turn) = turn {
+                params["turnId"] = json!(turn);
+            }
+            json!({"method": "thread/tokenUsage/updated", "params": params}).to_string()
+        };
+        let mut codec = opened();
+        assert!(decode(&mut codec, &usage(Some("tu1"))).events.is_empty());
+        assert_eq!(
+            decode(
+                &mut codec,
+                r#"{"method":"turn/started","params":{"threadId":"th1","turn":{"id":"tu1"}}}"#
+            )
+            .events,
+            vec![Native::TurnStarted]
+        );
+        assert!(decode(&mut codec, &usage(Some("older"))).events.is_empty());
+        let expected = protocol::Usage {
+            input_tokens: Some(6),
+            output_tokens: Some(2),
+            cache_read_tokens: Some(4),
+            cache_write_tokens: Some(3),
+            reasoning_tokens: Some(1),
+        };
+        assert_eq!(
+            decode(&mut codec, &usage(Some("tu1"))).events,
+            vec![Native::Note {
+                text: None,
+                usage: Some(expected),
+            }]
+        );
+        assert_eq!(
+            decode(&mut codec, &usage(None)).events,
+            vec![Native::Note {
+                text: None,
+                usage: Some(expected),
+            }],
+            "a missing turn id belongs to the one active turn"
+        );
+    }
+
+    /// A response for a turn whose completion arrived first must stay fenced even after the
+    /// bounded settled-id window no longer remembers that turn.
+    #[test]
+    fn a_delayed_start_response_cannot_revive_a_turn_past_the_settled_window() {
+        let mut codec = opened();
+        let mut first_id = None;
+        for turn in 0..=SETTLED_TURNS {
+            let start: Value = serde_json::from_slice(
+                &codec
+                    .encode(turn as u64 + 1, &Command::Prompt(format!("turn {turn}")))
+                    .unwrap(),
+            )
+            .unwrap();
+            let id = start["id"].as_i64().unwrap();
+            first_id.get_or_insert(id);
+            assert_eq!(
+                decode(
+                    &mut codec,
+                    &format!(
+                        r#"{{"method":"turn/completed","params":{{"threadId":"th1","turn":{{"id":"tu{turn}","status":"completed"}}}}}}"#
+                    ),
+                )
+                .events,
+                vec![Native::Settled],
+                "completion before its start response still settles the turn"
+            );
+        }
+
+        // The oldest settled turn is no longer in the bounded notification window. Its start
+        // response is still correlated to an old prompt, but it must not become active again.
+        let late = decode(
+            &mut codec,
+            &format!(
+                r#"{{"id":{},"result":{{"turn":{{"id":"tu0","status":"inProgress","items":[]}}}}}}"#,
+                first_id.unwrap()
+            ),
+        );
+        assert_eq!(
+            late.events,
+            vec![Native::Response {
+                op: 1,
+                result: Ok(NativeReply::default())
+            }]
+        );
+
+        // A genuinely newer prompt still establishes its own turn.
+        let start: Value =
+            serde_json::from_slice(&codec.encode(99, &Command::Prompt("newer".into())).unwrap())
+                .unwrap();
+        let id = start["id"].as_i64().unwrap();
+        assert_eq!(
+            decode(
+                &mut codec,
+                &format!(
+                    r#"{{"id":{id},"result":{{"turn":{{"id":"tu-new","status":"inProgress","items":[]}}}}}}"#
+                ),
+            )
+            .events,
+            vec![
+                Native::Response {
+                    op: 99,
+                    result: Ok(NativeReply::default())
+                },
+                Native::TurnStarted
+            ]
+        );
     }
 
     /// A late response for turn A, arriving after turn B started, must not restore A as the

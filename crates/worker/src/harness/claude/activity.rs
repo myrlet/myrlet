@@ -4,9 +4,8 @@
 //! Assistant text, thinking and tool-use blocks each seed their own item. `tool_use`,
 //! `tool_result` and `tool_progress` pair by tool ID. Tool names are native. Background task starts and completions pair by task ID, and
 //! `system/code_change_published` is a standalone notification. Each `result` closes one turn
-//! (so a multi-turn process has several) and adds that turn's usage to the Round total. Its
-//! `result` text is not Activity: the Round Result is the real observed assistant message.
-//! An error `result` emits an error item.
+//! (so a multi-turn process has several). Its `result` text is not Activity: the Round Result
+//! is the real observed assistant message. An error `result` emits an error item.
 //!
 //! `control_request` and `control_response` are protocol exchanges, and
 //! `system/session_state_changed` is a connection-state notice: none produce Activity and none
@@ -26,7 +25,7 @@ use protocol as p;
 
 use crate::activity::{
     background_task_event, bool_field, bounded, error_event, first_string, first_u64,
-    lifecycle_event, message_event, notification_event, reasoning_event, string_field, u64_field,
+    lifecycle_event, message_event, notification_event, reasoning_event, string_field,
     ActivityEvent, ActivityStatus, Pending, RunEndOutcome, RunFacts,
 };
 
@@ -399,19 +398,6 @@ impl ClaudeParser {
                 .or_else(|| stop_reason.clone())
                 .unwrap_or_else(|| "the Harness reported an error".to_owned());
             out.push(error_event(detail));
-        }
-        if let Some(usage) = obj.get("usage").and_then(Value::as_object) {
-            // Each `result.usage` is a per-turn delta, so turns are summed into the Round total.
-            // An `error_during_execution` result reports zero usage for a turn that produced
-            // nothing (an interrupt); it adds nothing.
-            let turn = p::Usage {
-                input_tokens: u64_field(usage, "input_tokens"),
-                output_tokens: u64_field(usage, "output_tokens"),
-                cache_read_tokens: u64_field(usage, "cache_read_input_tokens"),
-                cache_write_tokens: u64_field(usage, "cache_creation_input_tokens"),
-                reasoning_tokens: None,
-            };
-            facts.usage.accumulate(&turn);
         }
     }
 

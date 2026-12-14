@@ -146,4 +146,30 @@ mod tests {
         assert_eq!(reply["response"]["subtype"], "error");
         assert_eq!(reply["response"]["request_id"], "cli-1");
     }
+
+    /// `result.usage` stays a per-turn delta on the Round Result path, not Activity.
+    #[test]
+    fn result_reports_its_usage_before_settlement() {
+        let mut codec = Codec;
+        assert_eq!(
+            decode(
+                &mut codec,
+                r#"{"type":"result","subtype":"success","usage":{"input_tokens":18,"output_tokens":234,"cache_read_input_tokens":57344,"cache_creation_input_tokens":7}}"#
+            )
+            .events,
+            vec![
+                Native::Note {
+                    text: None,
+                    usage: Some(protocol::Usage {
+                        input_tokens: Some(18),
+                        output_tokens: Some(234),
+                        cache_read_tokens: Some(57344),
+                        cache_write_tokens: Some(7),
+                        reasoning_tokens: None,
+                    }),
+                },
+                Native::Settled
+            ]
+        );
+    }
 }
