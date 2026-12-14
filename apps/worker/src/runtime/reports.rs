@@ -39,10 +39,6 @@ impl RuntimeCore {
         };
         while let Some(ended) = receiver.recv().await {
             let entry = self.registry.entry(&ended.task_id);
-            // The process watcher can report the group gone while the driver is still applying
-            // its final records. Wait (bounded) before recording the end of handling, so this
-            // path cannot close the door on an observation the driver has not checkpointed.
-            entry.await_driver_finished(DRIVER_DRAIN_BOUND).await;
             let admission = entry.admission.lock().await;
             if let Err(error) =
                 blocking::update_record(Arc::clone(&self.store), ended.task_id.clone(), {
@@ -50,7 +46,6 @@ impl RuntimeCore {
                     move |record| {
                         record.execution_ref = Some(execution_ref);
                         record.group_observed_gone = true;
-                        record.mark_finish_pending_at(crate::now_ms());
                     }
                 })
                 .await
@@ -60,6 +55,9 @@ impl RuntimeCore {
             drop(admission);
             // The process group is proven gone: settle any Round the driver never settled,
             // then Finish. Both are durable before a single byte leaves the Worker.
+            // `conclude_handling` is the one finalization boundary: it waits (bounded) for
+            // the active driver's last checkpoint, then records the pending Finish, so this
+            // path never closes the door on an observation the driver has not persisted.
             self.conclude_handling(&ended.task_id, ended.reason).await;
             // Network and file reconciliation run on the existing bounded report loop.
         }
@@ -124,25 +122,14 @@ impl RuntimeCore {
                     continue;
                 }
                 // The process group is gone, but the active driver may still be applying and
-                // checkpointing its last native records. Finalizing first would settle the
-                // Round under the driver and could append Finish before its final Settle.
-                entry.await_driver_finished(DRIVER_DRAIN_BOUND).await;
-                let settled = blocking::update_record(
-                    Arc::clone(&self.store),
-                    task_id.clone(),
-                    super::recovery::settle_observed_gone,
-                )
-                .await
-                .unwrap_or_else(|error| {
-                    tracing::warn!(task = %task_id, %error, "observed-gone state was not saved");
-                    None
-                });
-                if settled.is_some() {
-                    // Convergence is the same as the adapter exit path: the durable end of
-                    // handling plus the open Round's settlement and Finish. No extra wake.
-                    self.conclude_handling(&task_id, RoundEndReason::Terminated)
-                        .await;
-                }
+                // checkpointing its last native records. `conclude_handling` is the one
+                // finalization boundary: it waits (bounded) for the driver before recording
+                // the end of handling, so the same path used by the adapter exit cannot
+                // settle the Round under the driver or append Finish before its final
+                // Settle. The durable observed-gone flag it records also stops this probe
+                // from selecting the Task again.
+                self.conclude_handling(&task_id, RoundEndReason::Terminated)
+                    .await;
             }
         }
     }
@@ -159,10 +146,6 @@ impl RuntimeCore {
         let Some(record) = self.store.get(task_id) else {
             return;
         };
-        let open = record.open_round().map(|round| round.number);
-        if open.is_none() && record.lifecycle_is_finishing() {
-            return;
-        }
         let process_result = self.process_result_text(&record);
         let reason = match (record.executor_kind, reason) {
             (protocol::ExecutorKind::Process, RoundEndReason::Terminated) => RoundEndReason::Closed,
@@ -171,9 +154,14 @@ impl RuntimeCore {
         let now = crate::now_ms();
         if let Err(error) =
             blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
+                // The driver has now had its bounded chance to checkpoint. Record the proven
+                // end of handling here, at the single finalization boundary, so no caller can
+                // mark it before the driver's last observation is durable.
+                record.group_observed_gone = true;
                 if record.finish_acked() {
                     return;
                 }
+                record.mark_finish_pending_at(now);
                 let open = record
                     .rounds
                     .iter()
@@ -279,6 +267,10 @@ impl RuntimeCore {
                 }
             }
         };
+        // The local Finish acknowledgment is persisted only after both final file observation
+        // attempts. Result intent persistence happens here without a Hub upload, so a torn
+        // final read is retried within its cutoff without making Finish wait on the network.
+        let (files_observed, files_observed_rx) = tokio::sync::oneshot::channel();
         let files = async {
             if !record.finish_acked() || record.result_pending.is_some() {
                 self.sync_result(&record, &connection_id).await;
@@ -288,11 +280,14 @@ impl RuntimeCore {
             {
                 self.reconcile_progress_locked(task_id).await.log(task_id);
             }
+            let _ = files_observed.send(());
         };
         let lifecycle = async {
             if !ended {
                 return false;
             }
+            // Do not persist the accepted Finish before those final observations are durable.
+            let _ = files_observed_rx.await;
             self.drain_lifecycle(task_id).await
         };
         let round_facts = async {

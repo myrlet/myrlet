@@ -491,12 +491,20 @@ impl LocalTaskRecord {
     }
 
     /// Whether nothing is still owed to the Hub: the Finish is acknowledged, the lifecycle
-    /// queue is empty, and no Result intent, Deliverable operation, or unacked cancel
-    /// remains.
+    /// queue is empty, and no Round fact, Result intent, Progress intent, Deliverable
+    /// operation, or unacked cancel remains.
+    ///
+    /// A pending Round Result or Usage keeps the Task in the work set after Finish so its
+    /// independent upload can still be retried; Finish never blocks on it, and it never
+    /// blocks Finish.
     pub fn settled(&self) -> bool {
         self.finish_acked()
             && self.lifecycle.head().is_none()
             && self.result_pending.is_none()
+            && self
+                .rounds
+                .iter()
+                .all(|round| !round.result_pending && !round.usage_pending)
             && self
                 .round_progress
                 .iter()

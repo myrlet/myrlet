@@ -565,12 +565,92 @@ pub(crate) fn load_round_rows(
     Ok(map)
 }
 
+/// SQL that is `1` only for a stored Progress document the Rust deserializer is known to
+/// accept with the same steps the grouped aggregate counts. Anything else is suspected and
+/// re-derived from the full row, so a Summary can never disagree with a full Round read.
+const PROGRESS_IS_READABLE: &str = "\
+CASE \
+  WHEN progress_json IS NULL THEN 1 \
+  WHEN json_valid(progress_json) = 0 THEN 0 \
+  WHEN json_type(progress_json) IS NOT 'object' THEN 0 \
+  WHEN (SELECT COUNT(*) FROM json_each(progress_json)) <> \
+       (SELECT COUNT(DISTINCT key) FROM json_each(progress_json)) THEN 0 \
+  WHEN json_type(progress_json, '$.progress') IS NOT 'array' THEN 0 \
+  WHEN EXISTS (SELECT 1 FROM json_each(progress_json, '$.progress') AS step WHERE \
+       json_type(step.value) IS NOT 'object' \
+       OR (SELECT COUNT(*) FROM json_each(step.value)) <> \
+          (SELECT COUNT(DISTINCT key) FROM json_each(step.value)) \
+       OR json_type(step.value, '$.index') IS NOT 'integer' \
+       OR json_extract(step.value, '$.index') < 0 \
+       OR json_extract(step.value, '$.index') > 4294967295 \
+       OR json_type(step.value, '$.title') IS NOT 'text' \
+       OR json_type(step.value, '$.status') IS NOT 'text' \
+       OR json_extract(step.value, '$.status') NOT IN ('pending','running','blocked','done','skipped') \
+       OR json_type(step.value, '$.estimateMin') IS NOT 'integer' \
+       OR json_extract(step.value, '$.estimateMin') < 0 \
+       OR json_extract(step.value, '$.estimateMin') > 4294967295 \
+       OR (json_type(step.value, '$.detail') IS NOT NULL \
+           AND json_type(step.value, '$.detail') NOT IN ('null','text')) \
+       OR (json_type(step.value, '$.startedAtMs') IS NOT NULL \
+           AND json_type(step.value, '$.startedAtMs') NOT IN ('null','integer')) \
+       OR json_extract(step.value, '$.startedAtMs') < 0 \
+       OR (json_type(step.value, '$.endedAtMs') IS NOT NULL \
+           AND json_type(step.value, '$.endedAtMs') NOT IN ('null','integer')) \
+       OR json_extract(step.value, '$.endedAtMs') < 0) THEN 0 \
+  ELSE 1 \
+END";
+
+/// SQL that is `1` only for a stored Usage document the Rust deserializer is known to accept.
+/// `Usage` denies unknown members and reads every counter as an unsigned integer, which is
+/// stricter than SQLite's implicit text-to-number coercion.
+const USAGE_IS_READABLE: &str = "\
+CASE \
+  WHEN usage_json IS NULL THEN 1 \
+  WHEN json_valid(usage_json) = 0 THEN 0 \
+  WHEN json_type(usage_json) IS NOT 'object' THEN 0 \
+  WHEN (SELECT COUNT(*) FROM json_each(usage_json)) <> \
+       (SELECT COUNT(DISTINCT key) FROM json_each(usage_json)) THEN 0 \
+  WHEN EXISTS (SELECT 1 FROM json_each(usage_json) AS field WHERE field.key NOT IN \
+       ('inputTokens','outputTokens','cacheReadTokens','cacheWriteTokens','reasoningTokens')) THEN 0 \
+  WHEN (json_type(usage_json, '$.inputTokens') IS NOT NULL \
+        AND json_type(usage_json, '$.inputTokens') NOT IN ('null','integer')) \
+    OR json_extract(usage_json, '$.inputTokens') < 0 \
+    OR (json_type(usage_json, '$.outputTokens') IS NOT NULL \
+        AND json_type(usage_json, '$.outputTokens') NOT IN ('null','integer')) \
+    OR json_extract(usage_json, '$.outputTokens') < 0 \
+    OR (json_type(usage_json, '$.cacheReadTokens') IS NOT NULL \
+        AND json_type(usage_json, '$.cacheReadTokens') NOT IN ('null','integer')) \
+    OR json_extract(usage_json, '$.cacheReadTokens') < 0 \
+    OR (json_type(usage_json, '$.cacheWriteTokens') IS NOT NULL \
+        AND json_type(usage_json, '$.cacheWriteTokens') NOT IN ('null','integer')) \
+    OR json_extract(usage_json, '$.cacheWriteTokens') < 0 \
+    OR (json_type(usage_json, '$.reasoningTokens') IS NOT NULL \
+        AND json_type(usage_json, '$.reasoningTokens') NOT IN ('null','integer')) \
+    OR json_extract(usage_json, '$.reasoningTokens') < 0 THEN 0 \
+  ELSE 1 \
+END";
+
+/// One Task's grouped aggregate row before Progress/Usage interpretation.
+struct GroupedStats {
+    task_id: TaskId,
+    observed: i64,
+    current: Option<i64>,
+    settled: i64,
+    active_ms: i64,
+    known_steps: i64,
+    completed_steps: i64,
+    usage_rows: i64,
+    counters: [Option<i64>; 5],
+    suspect_rows: i64,
+}
+
 /// The derived [`RoundStats`] for each requested Task, aggregated in SQL.
 ///
 /// List and Snapshot projections need only the totals, not every Round's Progress document.
 /// Computing them in one grouped statement keeps the read bounded by Task count instead of
-/// transferring and re-parsing complete Round histories. A stored Progress document that
-/// cannot be read is a real error: it is never folded into apparently valid empty statistics.
+/// transferring and re-parsing complete Round histories. A stored document the Rust
+/// deserializer would reject is never folded into apparently valid SQL totals: that Task is
+/// re-derived from its full rows, matching what a full Round read returns.
 pub(crate) fn load_round_stats(
     conn: &Connection,
     ids: &[TaskId],
@@ -593,18 +673,15 @@ pub(crate) fn load_round_stats(
                     SUM(json_extract(usage_json, '$.outputTokens')) AS output_tokens, \
                     SUM(json_extract(usage_json, '$.cacheReadTokens')) AS cache_read_tokens, \
                     SUM(json_extract(usage_json, '$.cacheWriteTokens')) AS cache_write_tokens, \
-                    SUM(json_extract(usage_json, '$.reasoningTokens')) AS reasoning_tokens \
+                    SUM(json_extract(usage_json, '$.reasoningTokens')) AS reasoning_tokens, \
+                    SUM(CASE WHEN usage_json IS NULL THEN 0 ELSE 1 END) AS usage_rows, \
+                    SUM(CASE WHEN ({PROGRESS_IS_READABLE}) = 0 OR ({USAGE_IS_READABLE}) = 0 \
+                             THEN 1 ELSE 0 END) AS suspect_rows \
              FROM task_rounds WHERE task_id IN ({}) GROUP BY task_id",
             crate::reads::placeholders(chunk.len())
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), |row| {
-            let observed: i64 = row.get(1)?;
-            let current: Option<i64> = row.get(2)?;
-            let settled: i64 = row.get(3)?;
-            let active_ms: i64 = row.get(4)?;
-            let known_steps: i64 = row.get(5)?;
-            let completed_steps: i64 = row.get(6)?;
             let counters: [Option<i64>; 5] = [
                 row.get(7)?,
                 row.get(8)?,
@@ -612,60 +689,71 @@ pub(crate) fn load_round_stats(
                 row.get(10)?,
                 row.get(11)?,
             ];
-            Ok((
-                TaskId::new(row.get::<_, String>(0)?),
-                observed,
-                current,
-                settled,
-                active_ms,
-                known_steps,
-                completed_steps,
+            Ok(GroupedStats {
+                task_id: TaskId::new(row.get::<_, String>(0)?),
+                observed: row.get(1)?,
+                current: row.get(2)?,
+                settled: row.get(3)?,
+                active_ms: row.get(4)?,
+                known_steps: row.get(5)?,
+                completed_steps: row.get(6)?,
                 counters,
-            ))
+                usage_rows: row.get(12)?,
+                suspect_rows: row.get(13)?,
+            })
         })?;
+        // A Task with any suspected document is re-derived from its rows instead of being
+        // reported from an aggregate that the full read would have rejected.
+        let mut suspects = Vec::new();
         for row in rows {
-            let (
-                task_id,
-                observed,
-                current,
-                settled,
-                active_ms,
-                known_steps,
-                completed_steps,
-                counters,
-            ) = row?;
-            let usage = if counters.iter().all(Option::is_none) {
+            let group = row?;
+            if group.suspect_rows > 0 {
+                suspects.push(group.task_id);
+                continue;
+            }
+            let usage = if group.usage_rows == 0 {
                 None
             } else {
                 Some(Usage {
-                    input_tokens: counter(counters[0])?,
-                    output_tokens: counter(counters[1])?,
-                    cache_read_tokens: counter(counters[2])?,
-                    cache_write_tokens: counter(counters[3])?,
-                    reasoning_tokens: counter(counters[4])?,
+                    input_tokens: counter(group.counters[0])?,
+                    output_tokens: counter(group.counters[1])?,
+                    cache_read_tokens: counter(group.counters[2])?,
+                    cache_write_tokens: counter(group.counters[3])?,
+                    reasoning_tokens: counter(group.counters[4])?,
                 })
             };
             map.insert(
-                task_id,
+                group.task_id,
                 RoundStats {
-                    current: current
+                    current: group
+                        .current
                         .map(|number| {
                             u32::try_from(number).map_err(|_| {
                                 StoreError::corrupt("a stored Round number is out of range")
                             })
                         })
                         .transpose()?,
-                    observed: u32::try_from(observed).unwrap_or(u32::MAX),
-                    settled: u32::try_from(settled).unwrap_or(u32::MAX),
-                    completed_steps: u64::try_from(completed_steps)
+                    observed: u32::try_from(group.observed).unwrap_or(u32::MAX),
+                    settled: u32::try_from(group.settled).unwrap_or(u32::MAX),
+                    completed_steps: u64::try_from(group.completed_steps)
                         .map_err(|_| StoreError::corrupt("a stored Round counter is negative"))?,
-                    known_steps: u64::try_from(known_steps)
+                    known_steps: u64::try_from(group.known_steps)
                         .map_err(|_| StoreError::corrupt("a stored Round counter is negative"))?,
-                    active_ms: u64::try_from(active_ms)
+                    active_ms: u64::try_from(group.active_ms)
                         .map_err(|_| StoreError::corrupt("a stored Round interval is negative"))?,
                     usage,
                 },
             );
+        }
+        if !suspects.is_empty() {
+            let rows = load_round_rows(conn, &suspects)?;
+            for task_id in suspects {
+                let stats = match rows.get(&task_id) {
+                    Some(rounds) => round_stats(rounds)?,
+                    None => RoundStats::default(),
+                };
+                map.insert(task_id, stats);
+            }
         }
     }
     Ok(map)
@@ -773,6 +861,67 @@ mod tests {
         assert!(load_round_stats(&conn, std::slice::from_ref(&id)).is_err());
         let rows = load_round_rows(&conn, std::slice::from_ref(&id)).unwrap();
         assert!(round_stats(rows.get(&id).unwrap()).is_err());
+    }
+
+    /// Malformed persisted Progress must be rejected by both read paths. SQLite's JSON
+    /// aggregate would otherwise count a step the Rust deserializer rejects, so the grouped
+    /// read falls back to the full rows for that Task.
+    #[test]
+    fn progress_the_deserializer_rejects_is_never_folded_into_grouped_statistics() {
+        for progress in [
+            r#"{"progress":[{"index":1,"title":"a","status":"done"}]}"#,
+            r#"{"progress":[{"index":"1","title":"a","status":"done","estimateMin":1}]}"#,
+            r#"{"progress":[{"index":1,"title":"a","status":"finished","estimateMin":1}]}"#,
+            r#"{"progress":{}}"#,
+        ] {
+            let (conn, id) = task_connection(progress, None);
+            assert!(
+                load_round_stats(&conn, std::slice::from_ref(&id)).is_err(),
+                "grouped statistics accepted {progress}"
+            );
+            let rows = load_round_rows(&conn, std::slice::from_ref(&id)).unwrap();
+            assert!(
+                round_stats(rows.get(&id).unwrap()).is_err(),
+                "the full rows accepted {progress}"
+            );
+        }
+    }
+
+    /// A stored Usage document the DTO rejects must be rejected by both read paths, even
+    /// where SQLite would coerce the value (for example a numeric string) instead.
+    #[test]
+    fn usage_the_deserializer_rejects_is_never_folded_into_grouped_statistics() {
+        for usage in [
+            r#"{"inputTokens":"5"}"#,
+            r#"{"inputTokens":1.5}"#,
+            r#"{"inputTokens":-1}"#,
+            r#"{"inputTokens":1,"unknown":2}"#,
+        ] {
+            let (conn, id) = task_connection(r#"{"progress":[]}"#, Some(usage));
+            assert!(
+                load_round_stats(&conn, std::slice::from_ref(&id)).is_err(),
+                "grouped statistics accepted {usage}"
+            );
+            // Usage is decoded while the stored Round row loads, so the full read fails there.
+            assert!(
+                load_round_rows(&conn, std::slice::from_ref(&id)).is_err(),
+                "the full rows accepted {usage}"
+            );
+        }
+    }
+
+    /// A stored Usage document with every counter absent is still a reported Usage; both
+    /// paths must fold it into `Some(default)` rather than an unreported `None`.
+    #[test]
+    fn an_all_null_usage_document_stays_reported_in_both_paths() {
+        let usage = r#"{"inputTokens":null,"outputTokens":null,"cacheReadTokens":null,
+                        "cacheWriteTokens":null,"reasoningTokens":null}"#;
+        let (conn, id) = task_connection(r#"{"progress":[]}"#, Some(usage));
+        let rows = load_round_rows(&conn, std::slice::from_ref(&id)).unwrap();
+        let from_rows = round_stats(rows.get(&id).unwrap()).unwrap();
+        let grouped = load_round_stats(&conn, std::slice::from_ref(&id)).unwrap();
+        assert_eq!(grouped.get(&id), Some(&from_rows));
+        assert_eq!(from_rows.usage, Some(Usage::default()));
     }
 
     #[test]

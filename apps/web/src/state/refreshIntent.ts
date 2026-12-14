@@ -102,6 +102,7 @@ export function refreshIntentFor(
     case "worker.approved":
     case "worker.updated":
     case "worker.inventory_reported":
+    case "worker.presence":
       // These change Snapshot facts (Worker presence/inventory, derived
       // capability names) even when they cannot change the selected Task.
       return SNAPSHOT_ONLY;

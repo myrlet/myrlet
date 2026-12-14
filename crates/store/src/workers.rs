@@ -22,6 +22,9 @@ pub const EVENT_WORKER_REVOKED: &str = "worker.revoked";
 pub const EVENT_WORKER_APPROVED: &str = "worker.approved";
 pub const EVENT_WORKER_UPDATED: &str = "worker.updated";
 pub const EVENT_WORKER_INVENTORY_REPORTED: &str = "worker.inventory_reported";
+/// Live connectivity hint. It is published by the Hub's connection state, not the store,
+/// because presence is Hub memory rather than a stored fact.
+pub const EVENT_WORKER_PRESENCE: &str = "worker.presence";
 
 /// Stored Worker row before the derived Snapshot fields.
 #[derive(Debug, Clone)]

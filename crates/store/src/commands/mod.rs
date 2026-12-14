@@ -39,7 +39,7 @@ pub use drafts::{create_draft, trigger_task};
 pub use editing::{create_task, update_task};
 pub use lifecycle::{cancel_task, promote_siblings};
 pub use ownership::take_ownership;
-pub use scheduling::{due_draft_ids, trigger_due_draft};
+pub use scheduling::{due_draft_ids, trigger_due_draft, DueDraftCursor, DueDraftPage};
 
 /// Emit the `task.created` event shared by Task submission and Bundle import.
 pub(crate) fn created_event(row: &TaskRow, now_ms: i64) -> HubEventEnvelope {

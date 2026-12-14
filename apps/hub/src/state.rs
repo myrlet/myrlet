@@ -22,7 +22,7 @@ pub const CONNECTION_QUEUE: usize = 256;
 
 /// SSE invalidation hint emitted when a Worker's presence (online/offline) changes. A
 /// replacement connection keeps the Worker online, so it emits no hint.
-pub const EVENT_WORKER_PRESENCE: &str = "worker.presence";
+pub use store::workers::EVENT_WORKER_PRESENCE;
 
 /// Concurrent large downloads (raw archive and Artifact bytes). These responses may hold
 /// up to the fixed 128 MiB artifact/archive bounds in memory each, so they get their own

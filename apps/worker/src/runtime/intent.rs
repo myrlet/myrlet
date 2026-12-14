@@ -5,6 +5,42 @@
 //! otherwise build a fresh intent under a stamp strictly after every persisted one. Keeping
 //! one implementation here means those rules cannot drift apart between the two paths.
 
+use std::time::Duration;
+
+/// Attempts at one final local Progress/Result read. A Harness-owned file can still be
+/// settling when handling ends; a torn read is retried briefly instead of being mistaken
+/// for "no value".
+pub(super) const FINAL_READ_ATTEMPTS: usize = 4;
+
+/// Delay between final read attempts (about 450 ms total). After this cutoff the last
+/// incomplete reading is returned unchanged, so the caller preserves the Hub value and
+/// never invents absence. This is the explicit final-observation cutoff: a file that is
+/// still unreadable afterwards is an accepted limitation, not a reason to poll forever.
+pub(super) const FINAL_READ_RETRY: Duration = Duration::from_millis(150);
+
+/// Retry one final local observation until it yields a conclusive reading.
+///
+/// `is_conclusive` distinguishes a completed read (which may legitimately report absence)
+/// from a torn or unsafe one. The last reading is returned unchanged when the cutoff is
+/// reached, so a failure is never converted into a value.
+pub(super) async fn observe_with_retry<T>(
+    attempts: usize,
+    delay: Duration,
+    mut read: impl FnMut() -> T,
+    is_conclusive: impl Fn(&T) -> bool,
+) -> T {
+    debug_assert!(attempts >= 1);
+    let mut reading = read();
+    for _ in 1..attempts {
+        if is_conclusive(&reading) {
+            break;
+        }
+        tokio::time::sleep(delay).await;
+        reading = read();
+    }
+    reading
+}
+
 /// What the current local content requires with respect to reporting.
 pub(super) enum PendingIntent<T> {
     /// A durable intent matches the current content: replay it under its persisted stamp.
@@ -64,6 +100,44 @@ mod tests {
     fn the_stamp_ceiling_is_reported_instead_of_repeating_a_duplicate() {
         assert_eq!(next_stamp(Some(i64::MAX), None), None);
         assert_eq!(next_stamp(None, Some(i64::MAX)), None);
+    }
+
+    #[tokio::test]
+    async fn a_torn_final_reading_is_retried_until_it_is_conclusive() {
+        use std::cell::Cell;
+
+        let calls = Cell::new(0);
+        let reading = observe_with_retry(
+            FINAL_READ_ATTEMPTS,
+            Duration::ZERO,
+            || {
+                calls.set(calls.get() + 1);
+                (calls.get() >= 3).then_some("complete")
+            },
+            |reading: &Option<&str>| reading.is_some(),
+        )
+        .await;
+        assert_eq!(reading, Some("complete"), "a later complete read is used");
+        assert_eq!(calls.get(), 3);
+    }
+
+    #[tokio::test]
+    async fn the_final_reading_cutoff_returns_the_last_failure_unchanged() {
+        use std::cell::Cell;
+
+        let calls = Cell::new(0);
+        let reading = observe_with_retry(
+            FINAL_READ_ATTEMPTS,
+            Duration::ZERO,
+            || {
+                calls.set(calls.get() + 1);
+                None::<&str>
+            },
+            |reading: &Option<&str>| reading.is_some(),
+        )
+        .await;
+        assert_eq!(reading, None, "a failure is never converted into a value");
+        assert_eq!(calls.get(), FINAL_READ_ATTEMPTS);
     }
 
     #[test]
