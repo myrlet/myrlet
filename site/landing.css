@@ -1,9 +1,3 @@
-/* A proximity fallback for browsers without scrollend. */
-@media (prefers-reduced-motion: no-preference) {
-  html.native-snap { scroll-snap-type: y proximity; }
-  .native-snap section { scroll-snap-align: start; }
-}
-
 /* A single sheet changes colour as the colony moves between chapters. */
 .landing {
   --paper: var(--vermilion);

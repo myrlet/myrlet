@@ -1,9 +1,24 @@
 (() => {
   const chapters = [...document.querySelectorAll('main section')];
   const links = document.querySelectorAll('header nav a[href^="#"]');
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let active;
   function updateChapter() {
-    const middle = window.innerHeight / 2;
-    const current = chapters.findLast(section => section.getBoundingClientRect().top <= middle) || chapters[0];
+    // Read the untransformed section edges. Only the artwork and text settle,
+    // so the browser keeps full control of scroll position and momentum.
+    const middle = scrollY + innerHeight / 2;
+    const current = chapters.findLast(section => section.offsetTop <= middle) || chapters[0];
+    if (active !== current) active?.style.removeProperty('translate');
+    active = current;
+    const delta = scrollY - current.offsetTop;
+    const range = Math.min(120, innerHeight * 0.15);
+    const t = Math.abs(delta) / range;
+    // The document edges already stop naturally. Ease only the two interior
+    // chapters toward their reading positions, with no timer or hard stop.
+    const interior = current !== chapters[0] && current !== chapters.at(-1);
+    const align = interior && !reducedMotion.matches && t < 1 && current.offsetHeight <= innerHeight + 1;
+    const offset = align ? delta * (1 - t * t * (3 - 2 * t)) : 0;
+    current.style.translate = offset ? `0 ${offset}px` : '';
     if (document.body.dataset.scene === current.id) return;
     document.body.dataset.scene = current.id;
     for (const link of links) {
@@ -13,31 +28,11 @@
     }
   }
 
-  const motion = matchMedia('(prefers-reduced-motion: no-preference)');
-  let lastStop = scrollY;
-  function alignChapter() {
-    const start = lastStop;
-    lastStop = scrollY;
-    // Wait for native momentum to end. Never pull a small wheel movement back
-    // to its starting point, or snap past text that needs an extra scroll.
-    if (!motion.matches || Math.abs(scrollY - start) < 2 || window.getSelection()?.type === 'Range') return;
-    if (chapters.some(section => Math.abs(section.offsetHeight - innerHeight) > 1)) return;
-    const current = Math.round(scrollY / innerHeight);
-    const offset = scrollY - current * innerHeight;
-    if (Math.abs(offset) < 2) return;
-    let target = current;
-    if (current === Math.round(start / innerHeight) && (scrollY - start) * offset > 0) {
-      if (Math.abs(offset) < innerHeight / 3) return;
-      target += Math.sign(offset);
-    }
-    chapters[target]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
   updateChapter();
   window.addEventListener('scroll', updateChapter, { passive: true });
   window.addEventListener('resize', updateChapter);
+  reducedMotion.addEventListener('change', updateChapter);
   new ResizeObserver(updateChapter).observe(document.querySelector('main'));
-  if ('onscrollend' in document) document.addEventListener('scrollend', alignChapter);
-  else document.documentElement.classList.add('native-snap');
 
   // The request and the outcome describe a single example across two chapters.
   const example = document.getElementById('example');

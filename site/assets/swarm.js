@@ -66,9 +66,12 @@
   }
 
   function delivery() {
-    // Keep the return path unbroken so the ants form a trail at rest.
-    stroke('M8 85 C46 86 39 57 23 64 C7 71 25 93 42 70', 3.3);
-    ink.fill(new Path2D('M9 39 L92 10 L65 83 L48 55 L80 21 L41 50 Z'));
+    // The same mark peeks out between the open flaps of the parcel.
+    stroke('M17 47 L50 60 L83 47 M17 63 V77 L50 91 L83 77 V63 M50 60 V91', 4);
+    stroke('M17 47 L6 58 L39 71 L50 60 L61 71 L94 58 L83 47', 4);
+    ink.translate(24, 2);
+    ink.scale(0.54, 0.54);
+    drawLogo();
   }
 
   function terminal() {
