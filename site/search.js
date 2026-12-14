@@ -164,11 +164,15 @@
   }
 
   openBtn.addEventListener('click', open);
+  dialog.querySelector('.search-close').addEventListener('click', () => dialog.close());
 
   input.addEventListener('input', () => render(input.value));
 
   input.addEventListener('keydown', (event) => {
-    if (event.key === 'ArrowDown') {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      dialog.close();
+    } else if (event.key === 'ArrowDown') {
       event.preventDefault();
       select(active + 1);
     } else if (event.key === 'ArrowUp') {

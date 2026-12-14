@@ -201,6 +201,26 @@ test('html lang, title suffix, and shared asset depth follow the locale', { skip
   }
 });
 
+test('each guide uses local typography, localized controls and matching outlines', { skip }, async () => {
+  for (const locale of locales.values()) {
+    const label = locale.name === 'zh' ? '复制' : 'Copy';
+    for (const item of locale.items) {
+      const file = pageFile(locale, item.slug);
+      const html = await readPage(file);
+      assert.equal((html.match(/<use href="#myrlet-mark"/g) || []).length, 1, `${file}: expected only the header mark`);
+      assert.doesNotMatch(html, /fonts\.(googleapis|gstatic)\.com/);
+      assert.match(html, /href="(\.\.\/)+assets\/geist\.woff2"/);
+      for (const button of html.matchAll(/class="code-copy-btn"[^>]*>([^<]+)</g)) {
+        assert.equal(button[1], label, `${file}: wrong copy action`);
+      }
+      const outline = (tag) => [...(tag || '').matchAll(/class="toc-link [^"]+" href="([^"]+)"/g)].map(m => m[1]);
+      const desktop = html.match(/<aside class="docs-toc"[\s\S]*?<\/aside>/)?.[0];
+      const mobile = html.match(/<details class="compact-toc"[\s\S]*?<\/details>/)?.[0];
+      assert.deepEqual(outline(mobile), outline(desktop), `${file}: outline links differ`);
+    }
+  }
+});
+
 test('only genuine translation pairs show the language switch', { skip }, async () => {
   const byLang = new Map([...locales.values()].map((locale) => [locale.htmlLang, locale]));
   for (const locale of locales.values()) {

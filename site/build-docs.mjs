@@ -27,7 +27,6 @@ const localeConfigs = config.locales || {};
 const CHROME = {
   en: {
     langSwitchLabel: 'Language',
-    search: 'Search',
     searchAria: 'Search documentation',
     searchPlaceholder: 'Search the guides…',
     searchHint: 'Use ↑ ↓ to move, Enter to open, Esc to close.',
@@ -43,7 +42,8 @@ const CHROME = {
     copyFailed: 'Copy failed',
     copy: 'Copy',
     source: 'Source',
-    home: 'Home',
+    skip: 'Skip to content',
+    close: 'Close search',
     brandHome: 'Myrlet home',
     colorTheme: 'Color theme',
     themeSystem: 'Follow the system color theme',
@@ -58,7 +58,6 @@ const CHROME = {
   },
   zh: {
     langSwitchLabel: '语言',
-    search: '搜索',
     searchAria: '搜索文档',
     searchPlaceholder: '搜索指南…',
     searchHint: '使用 ↑ ↓ 移动，Enter 打开，Esc 关闭。',
@@ -74,7 +73,8 @@ const CHROME = {
     copyFailed: '复制失败',
     copy: '复制',
     source: '源码',
-    home: '首页',
+    skip: '跳至正文',
+    close: '关闭搜索',
     brandHome: 'Myrlet 首页',
     colorTheme: '配色主题',
     themeSystem: '跟随系统配色主题',
@@ -132,7 +132,7 @@ function brandMark(size) {
 /*
  * Shared public-site appearance contract. Keep these snippets in sync with
  * site/index.html: the inline script resolves the stored preference before
- * first paint, and theme.js wires the segmented control.
+ * first paint, and the inline controller wires the segmented control.
  */
 const themeInitScript = `  <script>
     (() => {
@@ -866,7 +866,7 @@ function renderBlocks(lines, item, toc, usedIds) {
       }
       i += 1;
       html.push(
-        `<div class="code-block"><div class="code-block-bar"><span>${escapeHtml(lang)}</span><button type="button" class="code-copy-btn">Copy</button></div><pre><code>${escapeHtml(codeLines.join('\n'))}</code></pre></div>`
+        `<div class="code-block"><div class="code-block-bar"><span>${escapeHtml(lang)}</span><button type="button" class="code-copy-btn" aria-live="polite">${escapeHtml(item.locale.chrome.copy)}</button></div><pre><code>${escapeHtml(codeLines.join('\n'))}</code></pre></div>`
       );
       continue;
     }
@@ -1062,21 +1062,20 @@ function buildPageHtml(item, bodyHtml, toc) {
   <title>${escapeHtml(item.title)} — ${escapeHtml(item.locale.titleSuffix)}</title>
   <meta name="description" content="${escapeHtml(item.summary)}">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0b0d11" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f6f2e5" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0c1511" media="(prefers-color-scheme: dark)">
   <link rel="icon" type="image/png" sizes="16x16" href="${assetPrefix}assets/favicon-16.png" />
   <link rel="icon" type="image/png" sizes="32x32" href="${assetPrefix}assets/favicon-32.png" />
   <link rel="icon" type="image/svg+xml" sizes="any" href="${assetPrefix}assets/favicon.svg" />
   <link rel="apple-touch-icon" sizes="180x180" href="${assetPrefix}assets/apple-touch-icon-180.png" />
 ${themeInitScript}
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="preload" href="${assetPrefix}assets/geist.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="${assetPrefix}styles.css">
   <link rel="stylesheet" href="${assetPrefix}docs.css">
 </head>
 <body class="docs-page">
 ${markSprite}
+  <a class="skip" href="#myrlet-guide">${escapeHtml(chrome.skip)}</a>
   <header class="topbar" id="top">
     <div class="docs-topbar-inner">
       <div class="topbar-left">
@@ -1090,14 +1089,13 @@ ${markSprite}
       <div class="topbar-actions">
         <button type="button" class="search-open" id="search-open" aria-label="${escapeHtml(chrome.searchAria)}" aria-haspopup="dialog" aria-controls="search-dialog">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-          <span class="search-open-label">${escapeHtml(chrome.search)}</span>
+          <span class="search-open-label">${escapeHtml(chrome.searchAria)}</span>
           <kbd class="search-kbd">Ctrl K</kbd>
         </button>
 ${languageHtml}
 ${themeSegmentHtml(chrome)}
         <a class="btn btn-ghost btn-sm topbar-llms-link" href="${assetPrefix}llms.txt">llms.txt</a>
-        <a class="btn btn-ghost btn-sm topbar-home-link" href="${homeHref}">${escapeHtml(chrome.home)}</a>
-        <a class="btn btn-primary btn-sm" href="https://github.com/myrlet/myrlet">GitHub</a>
+        <a class="repo-link" href="https://github.com/myrlet/myrlet">GitHub ↗</a>
       </div>
     </div>
   </header>
@@ -1105,8 +1103,8 @@ ${themeSegmentHtml(chrome)}
   <dialog class="search-dialog" id="search-dialog" aria-label="${escapeHtml(chrome.searchAria)}">
     <div class="search-form">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-      <input class="search-input" id="search-input" type="search" placeholder="${escapeHtml(chrome.searchPlaceholder)}" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list">
-      <kbd class="search-kbd">Esc</kbd>
+      <input class="search-input" id="search-input" type="text" inputmode="search" aria-label="${escapeHtml(chrome.searchAria)}" placeholder="${escapeHtml(chrome.searchPlaceholder)}" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list">
+      <button type="button" class="search-close" aria-label="${escapeHtml(chrome.close)}">×</button>
     </div>
     <div class="search-results" id="search-results" role="listbox" aria-label="${escapeHtml(chrome.searchResults)}"></div>
     <p class="search-hint">${escapeHtml(chrome.searchHint)}</p>
@@ -1120,18 +1118,26 @@ ${themeSegmentHtml(chrome)}
       </button>
       <div class="docs-sidebar-content" id="docs-sidebar-content">
         ${sidebarHtml}
+        <div class="side-resources">
+          <a href="${assetPrefix}llms.txt">llms.txt</a>
+          <a href="https://github.com/myrlet/myrlet">GitHub ↗</a>
+        </div>
       </div>
     </aside>
 
-    <main class="docs-main">
+    <main class="docs-main" id="myrlet-guide" tabindex="-1">
       <div class="doc-meta-bar">
-        <span class="doc-crumb">${escapeHtml(item.section)} · <code>${escapeHtml(item.source)}</code></span>
+        <span class="doc-crumb">${String(idx + 1).padStart(2, '0')} <span>/</span> ${escapeHtml(item.section)}</span>
         <div class="doc-meta-actions">
-          <button type="button" class="btn btn-secondary btn-sm" id="copy-md-btn">${escapeHtml(chrome.copyMarkdown)}</button>
-          <a class="btn btn-ghost btn-sm" href="${escapeHtml(`${config.githubRepo}/${item.source}`)}" target="_blank" rel="noopener noreferrer">${escapeHtml(chrome.source)} ↗</a>
+          <button type="button" class="btn btn-secondary btn-sm" id="copy-md-btn" aria-live="polite">${escapeHtml(chrome.copyMarkdown)}</button>
+          <a class="btn btn-ghost btn-sm" title="${escapeHtml(item.source)}" href="${escapeHtml(`${config.githubRepo}/${item.source}`)}" target="_blank" rel="noopener noreferrer">${escapeHtml(chrome.source)} ↗</a>
         </div>
       </div>
 
+      ${toc.length ? `<details class="compact-toc">
+        <summary>${escapeHtml(chrome.onThisPage)}</summary>
+        <nav>${tocHtml}</nav>
+      </details>` : ''}
       <article class="doc-prose">
         ${bodyHtml}
       </article>
@@ -1168,7 +1174,12 @@ ${themeControllerScript}
           }
         });
       }
-      const tocLinks = Array.from(document.querySelectorAll('.toc-link[href^="#"]'));
+      const compactToc = document.querySelector('.compact-toc');
+      compactToc?.addEventListener('click', (event) => {
+        if (event.target.closest('a')) compactToc.open = false;
+      });
+      const tocLinks = Array.from(document.querySelectorAll('.docs-toc .toc-link'));
+
       if (tocLinks.length > 0) {
         const headings = tocLinks
           .map((link) => ({ link, target: document.getElementById(link.getAttribute('href').slice(1)) }))
@@ -1220,7 +1231,9 @@ ${themeControllerScript}
             await navigator.clipboard.writeText(code);
             btn.textContent = strings.copied;
             setTimeout(() => { btn.textContent = strings.copy; }, 1500);
-          } catch {}
+          } catch {
+            btn.textContent = strings.copyFailed;
+          }
         });
       });
     })();

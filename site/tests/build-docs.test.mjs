@@ -139,11 +139,15 @@ test('the public site uses one teal accent in both themes', async () => {
   assert.doesNotMatch(css, /#5b4fcf/);
 });
 
-test('queued and finished use distinct status glyphs', async () => {
+test('landing page connects each handoff to its result and includes a static setup path', async () => {
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
-  assert.match(html, /pill-queued"><span class="pill-glyph">◌<\/span>queued/);
-  assert.match(html, /pill-finished"><span class="pill-glyph">◎<\/span>finished/);
-  assert.doesNotMatch(html, /pill-finished"><span class="pill-glyph">○</);
+  const examples = [...html.matchAll(/data-example="([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual(examples, ['code', 'research', 'operations', 'code', 'research', 'operations']);
+  assert.match(html, /<pre id="prompt-text">[^<]+getting-started\.md/);
+  assert.match(html, /href="\.\/docs\/"/);
+  assert.match(html, /href="\.\/docs\/zh\/"/);
+  assert.match(html, /<div class="stage" aria-hidden="true">\s*<svg [^>]*><use href="#myrlet-mark"/);
+  assert.doesNotMatch(html, /type="range"/);
 });
 
 test('a titled Markdown link keeps the title out of its href', () => {

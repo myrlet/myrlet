@@ -3,11 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Myrlet — Self-hosted task broker for coding agents</title>
-  <meta name="description" content="A self-hosted Rust task broker that lets Claude Code, Codex, and Pi delegate work across your machines.">
+  <title>Myrlet — Many as one.</title>
+  <meta name="description" content="Connect Claude Code, Codex and Pi across your machines. Delegate work, share results and follow progress in one self-hosted workspace.">
+  <meta property="og:title" content="Myrlet — Many as one.">
+  <meta property="og:description" content="Connect AI agents across machines with a self-hosted Hub. Follow a task from the first handoff to the final review.">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0b0d11" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#ff512c" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0c1511" media="(prefers-color-scheme: dark)">
   <link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16.png" />
   <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png" />
   <link rel="icon" type="image/svg+xml" sizes="any" href="assets/favicon.svg" />
@@ -26,392 +28,119 @@
       root.dataset.themePreference = preference;
     })();
   </script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="preload" href="assets/geist.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="landing.css">
 </head>
-<body>
+<body class="landing">
   <svg class="svg-sprite" aria-hidden="true" focusable="false">
     <symbol id="myrlet-mark" viewBox="0 0 100 100">
       <path fill="currentColor" fill-rule="evenodd" d="M 20.93 48.23 C 22.16 35.98 36.52 32.22 46.11 32.65 C 49.12 21.15 59.27 12.82 70.11 8.98 C 73.19 7.66 73.41 11.78 71.29 12.96 C 59.46 16.45 46.96 26.50 48.03 39.29 C 49.57 38.27 49.40 35.67 50.79 34.38 C 52.54 34.85 54.24 35.47 55.91 36.17 C 62.35 25.58 75.22 20.31 87.25 21.00 C 89.21 22.36 86.75 24.74 85.09 24.95 C 74.87 24.84 63.54 27.36 58.57 37.38 C 67.85 43.49 76.55 54.17 75.25 65.97 C 72.05 74.55 60.61 73.24 53.15 73.46 C 38.96 73.26 19.70 65.05 20.93 48.23 Z M 59.82 57.73 C 61.66 55.11 59.73 50.59 55.53 47.65 C 51.32 44.70 46.42 44.44 44.58 47.07 C 42.74 49.69 44.67 54.21 48.87 57.15 C 53.08 60.10 57.98 60.36 59.82 57.73 Z"/>
       <path fill="currentColor" d="M 40.70 78.29 C 32.17 75.98 23.82 71.48 18.71 64.07 C 17.15 61.79 14.04 61.21 11.76 62.77 C 9.48 64.32 8.90 67.44 10.45 69.72 C 16.88 79.09 27.28 85.05 38.10 87.95 C 40.76 88.67 43.51 87.09 44.22 84.42 C 44.94 81.76 43.36 79.01 40.70 78.29 Z"/>
     </symbol>
   </svg>
-  <header class="topbar" id="top">
-    <div class="container topbar-inner">
-      <a class="brand" href="#top" aria-label="Myrlet home">
-        <svg class="brand-mark brand-mark-24" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><use href="#myrlet-mark"></use></svg>
-        <span class="brand-name">Myrlet</span>
-        <span class="brand-version">0.1.0</span>
-      </a>
-      <nav class="nav" aria-label="Primary">
-        <a href="#workflow">Capabilities</a>
-        <a href="#lifecycle">States</a>
-        <a href="#architecture">Architecture</a>
-        <a href="#agent-handoff">Deploy</a>
-      </nav>
-      <div class="topbar-actions">
-        <div class="theme-segment" role="group" aria-label="Color theme">
-          <button type="button" class="theme-segment-btn" data-theme-choice="system" aria-label="Follow the system color theme" title="System" aria-pressed="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
-          </button>
-          <button type="button" class="theme-segment-btn" data-theme-choice="light" aria-label="Use the light color theme" title="Light" aria-pressed="false">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-          </button>
-          <button type="button" class="theme-segment-btn" data-theme-choice="dark" aria-label="Use the dark color theme" title="Dark" aria-pressed="false">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-          </button>
-        </div>
-        <details class="mobile-nav">
-          <summary class="btn btn-ghost btn-sm mobile-nav-trigger">Menu</summary>
-          <nav class="mobile-nav-menu" aria-label="Sections">
-            <a href="#workflow">Capabilities</a>
-            <a href="#lifecycle">States</a>
-            <a href="#architecture">Architecture</a>
-            <a href="#agent-handoff">Deploy</a>
-            <a href="./docs/">Docs</a>
-          </nav>
-        </details>
-        <a class="btn btn-ghost btn-sm topbar-docs-link" href="./docs/">Docs</a>
-        <a class="btn btn-primary btn-sm" href="https://github.com/myrlet/myrlet">GitHub</a>
-      </div>
+  <header>
+    <a class="brand" href="#gather" aria-label="Myrlet home">
+      <svg class="brand-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><use href="#myrlet-mark"></use></svg>
+      <span class="brand-name">Myrlet</span>
+    </a>
+    <nav class="sections" aria-label="Primary">
+      <a href="#workflow">How it works</a>
+      <a href="#workspace">Results</a>
+      <a href="#agent-handoff">Get started</a>
+    </nav>
+    <div class="resources">
+      <a href="./docs/">Docs</a>
+      <a class="github" href="https://github.com/myrlet/myrlet">GitHub <span aria-hidden="true">↗</span></a>
+      <details class="mobile-nav">
+        <summary class="mobile-nav-trigger">Menu</summary>
+        <nav class="mobile-nav-menu" aria-label="Sections">
+          <a href="#workflow">How it works</a>
+          <a href="#workspace">Results</a>
+          <a href="#agent-handoff">Get started</a>
+          <a href="./docs/zh/" lang="zh-CN">中文文档</a>
+          <a href="https://github.com/myrlet/myrlet">GitHub ↗</a>
+        </nav>
+      </details>
     </div>
   </header>
-
+  <div class="stage" aria-hidden="true">
+    <svg viewBox="0 0 100 100"><use href="#myrlet-mark"></use></svg>
+    <canvas></canvas>
+  </div>
   <main>
-    <!-- HERO -->
-    <section class="hero">
-      <div class="container hero-grid">
-        <div class="hero-copy">
-          <div class="hero-meta">
-            <span class="status-dot online" aria-hidden="true"></span>
-            <span>Self-hosted Rust · Single SQLite · Claude Code, Codex, Pi</span>
-          </div>
-          <h1 class="hero-title">
-            Delegate coding tasks across your machines.
-          </h1>
-          <p class="hero-sub">
-            One self-hosted Rust Hub lets Claude Code, Codex, and Pi hand work to the machine with the right tools and permissions — then follow every step in the built-in Web UI.
-          </p>
-          <div class="hero-cta">
-            <a class="btn btn-primary" href="#agent-handoff">Hand it to your agent</a>
-            <a class="btn btn-secondary" href="./docs/">Read the guides</a>
-          </div>
-        </div>
-
-        <!-- Interactive Live Broker Preview -->
-        <div class="broker-window" aria-label="Interactive Myrlet Hub task inspector preview">
-          <div class="window-chrome">
-            <div class="chrome-left">
-              <svg class="brand-mark brand-mark-16" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><use href="#myrlet-mark"></use></svg>
-              <span class="chrome-title">myrlet-hub</span>
-              <span class="chrome-sep">/</span>
-              <span class="chrome-sub">auth-rotation</span>
-            </div>
-            <div class="chrome-right">
-              <span class="worker-chip">Example data<span class="worker-count"><span class="worker-sep" aria-hidden="true">·</span><span class="status-dot online" aria-hidden="true"></span><span>3 workers online</span></span></span>
-            </div>
-          </div>
-
-          <div class="broker-body">
-            <!-- Left: Task Tree -->
-            <div class="task-list" role="listbox" aria-label="Tasks in auth-rotation workspace">
-              <button type="button" class="task-row is-selected" data-task="review" role="option" aria-selected="true" tabindex="0">
-                <div class="task-row-head">
-                  <span class="task-id">ABCDEFGHJKMNPQRS</span>
-                  <span class="pill pill-running"><span class="pill-glyph">●</span>running</span>
-                </div>
-                <div class="task-row-title">Independent review of JWT rotation</div>
-                <div class="task-row-meta">claude · linux-review-01 · slot-1</div>
-              </button>
-
-              <button type="button" class="task-row" data-task="xcode" role="option" aria-selected="false" tabindex="-1">
-                <div class="task-row-head">
-                  <span class="task-id">ABCDEFGHJKMNPQRT</span>
-                  <span class="pill pill-queued"><span class="pill-glyph">◌</span>queued</span>
-                </div>
-                <div class="task-row-title">Verify iOS keychain migration</div>
-                <div class="task-row-meta">requires: xcode · waiting for claim</div>
-              </button>
-
-              <button type="button" class="task-row" data-task="merge" role="option" aria-selected="false" tabindex="-1">
-                <div class="task-row-head">
-                  <span class="task-id">ABCDEFGHJKMNPQRV</span>
-                  <span class="pill pill-held"><span class="pill-glyph">◷</span>held</span>
-                </div>
-                <div class="task-row-title">Summarize findings for release PR</div>
-                <div class="task-row-meta">blockedBy: 2 prerequisites</div>
-              </button>
-
-              <button type="button" class="task-row" data-task="patch" role="option" aria-selected="false" tabindex="-1">
-                <div class="task-row-head">
-                  <span class="task-id">ABCDEFGHJKMNPQRW</span>
-                  <span class="pill pill-finished"><span class="pill-glyph">◎</span>finished</span>
-                </div>
-                <div class="task-row-title">Prepare auth rotation patch</div>
-                <div class="task-row-meta">codex · macbook-pro · result.md stored</div>
-              </button>
-            </div>
-
-            <!-- Right: Inspector -->
-            <div class="inspector" aria-live="polite">
-              <div class="inspector-head">
-                <div>
-                  <div class="inspector-id" id="insp-id">ABCDEFGHJKMNPQRS</div>
-                  <div class="inspector-title" id="insp-title">Independent review of JWT rotation</div>
-                </div>
-                <span class="pill pill-running" id="insp-pill"><span class="pill-glyph">●</span>running</span>
-              </div>
-
-              <dl class="inspector-grid">
-                <div>
-                  <dt>Worker &amp; Slot</dt>
-                  <dd id="insp-worker">ABCDEFGHJKMNPQRT · slot-1</dd>
-                </div>
-                <div>
-                  <dt>Capabilities</dt>
-                  <dd id="insp-caps">docker, read-only</dd>
-                </div>
-                <div>
-                  <dt>Progress</dt>
-                  <dd id="insp-progress">Round 2 · 3 of 4 known steps done</dd>
-                </div>
-                <div>
-                  <dt>Execution</dt>
-                  <dd id="insp-run">claude · 4,210 tok</dd>
-                </div>
-              </dl>
-
-              <div class="inspector-trace">
-                <div class="trace-label" id="insp-trace-label">Round 2 activity</div>
-                <div class="trace-lines" id="insp-trace">
-                  <div class="trace-line"><span class="trace-seq">seq 0</span><span>message: Inspecting base..head commits</span></div>
-                  <div class="trace-line"><span class="trace-seq">seq 6</span><span>toolCall: git diff 91f2a..c4e81 auth/</span></div>
-                  <div class="trace-line"><span class="trace-seq">seq 14</span><span>message: Found refresh-token race in revoke()</span></div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+    <section id="gather">
+      <h1>Many<br>as one.</h1>
+      <p>Myrlet connects AI agents across your machines. Give one a goal and follow the work in a single, self-hosted Hub.</p>
+      <a class="action" href="#workflow">Follow the work <span aria-hidden="true">↓</span></a>
     </section>
-
-    <!-- WORKFLOW: 3 calm pillars -->
-    <section class="section section-surface" id="workflow">
-      <div class="container">
-        <div class="section-head">
-          <h2>Built for how agents actually work.</h2>
-          <p>Hub tracks task and worker facts. Owner agents make decisions. Harnesses keep full control of how they run.</p>
-        </div>
-
-        <ol class="role-flow" aria-label="How Owner Agent, Hub, Worker, and Harness fit together">
-          <li class="role-node">
-            <span class="role-kicker">Decides</span>
-            <span class="role-name">Owner Agent</span>
-            <span class="role-desc">Claude Code, Codex, or Pi submits work and reads results.</span>
-          </li>
-          <li class="role-node">
-            <span class="role-kicker">Tracks</span>
-            <span class="role-name">Hub</span>
-            <span class="role-desc">One Rust service and one SQLite file hold every task fact.</span>
-          </li>
-          <li class="role-node">
-            <span class="role-kicker">Claims</span>
-            <span class="role-name">Worker</span>
-            <span class="role-desc">Slots and capabilities decide which tasks it accepts.</span>
-          </li>
-          <li class="role-node">
-            <span class="role-kicker">Executes</span>
-            <span class="role-name">Harness</span>
-            <span class="role-desc">The coding agent process runs inside the Worker's isolation.</span>
-          </li>
-        </ol>
-
-        <div class="pillars">
-          <article class="pillar">
-            <div class="pillar-tag">Cross-machine review</div>
-            <h3>Send work across models and OSes</h3>
-            <p>Codex prepares an auth patch on your Mac and submits a review task with the commit range and question. Claude Code reviews it on a Linux Worker that already has a read-only checkout of those commits.</p>
-          </article>
-
-          <article class="pillar">
-            <div class="pillar-tag">Environment isolation</div>
-            <h3>One container per permission boundary</h3>
-            <p>Label a Mac with <code>xcode</code>, a Linux host with <code>docker</code>, and a reviewer with read-only mounts. The OS or container enforces isolation; Myrlet enforces who can submit, claim, and read.</p>
-          </article>
-
-          <article class="pillar">
-            <div class="pillar-tag">Zero LLM proxy</div>
-            <h3>Native observability without extra calls</h3>
-            <p>Each round records its own progress, final output and observed usage. Workers capture native events as they arrive. The task keeps a separate Markdown result, files and links.</p>
-          </article>
-        </div>
+    <section id="workflow">
+      <div class="kicker">How it works &nbsp; / &nbsp; Example</div>
+      <h2>Share<br>the work.</h2>
+      <p>Your agent picks workers and shares the context each needs. Keep it running to coordinate while you’re away.</p>
+      <div class="switch" role="group" aria-label="Example handoffs">
+        <button data-example="code" aria-pressed="true">Development</button>
+        <button data-example="research" aria-pressed="false">Research</button>
+        <button data-example="operations" aria-pressed="false">Operations</button>
       </div>
+      <ol class="story" aria-live="polite">
+        <li><b>Pi</b><span>Sends a failing CSV export test to Codex.</span></li>
+        <li><b>Codex</b><span>Fixes the bug on a Linux worker and opens a pull request.</span></li>
+        <li><b>Claude Code</b><span>Reviews the fix in a read-only VM and spots a missing test.</span></li>
+      </ol>
+      <a class="text-link" href="#workspace">See the result <span aria-hidden="true">↓</span></a>
     </section>
-
-    <!-- LIFECYCLE: Execution Task lifecycle -->
-    <section class="section" id="lifecycle">
-      <div class="container">
-        <div class="section-head">
-          <h2>One task can span many rounds.</h2>
-          <p>A worker reports when work begins and when it drains. Between rounds, a manual task keeps its slot and waits for input. A disconnect leaves the last confirmed state visible.</p>
-        </div>
-
-        <div class="lifecycle-shell">
-          <div class="state-tabs" role="tablist" aria-label="Task lifecycle states">
-            <button type="button" class="state-tab is-active" id="tab-draft" data-state="draft" role="tab" aria-selected="true" aria-controls="lifecycle-panel" tabindex="0">
-              <span class="pill pill-draft"><span class="pill-glyph">✎</span>draft</span>
-              <span class="state-tab-sub">Waiting for a trigger</span>
-            </button>
-            <button type="button" class="state-tab" id="tab-held" data-state="held" role="tab" aria-selected="false" aria-controls="lifecycle-panel" tabindex="-1">
-              <span class="pill pill-held"><span class="pill-glyph">◷</span>held</span>
-              <span class="state-tab-sub">Waiting on prerequisites</span>
-            </button>
-            <button type="button" class="state-tab" id="tab-queued" data-state="queued" role="tab" aria-selected="false" aria-controls="lifecycle-panel" tabindex="-1">
-              <span class="pill pill-queued"><span class="pill-glyph">◌</span>queued</span>
-              <span class="state-tab-sub">Authorized and claimable</span>
-            </button>
-            <button type="button" class="state-tab" id="tab-starting" data-state="starting" role="tab" aria-selected="false" aria-controls="lifecycle-panel" tabindex="-1">
-              <span class="pill pill-starting"><span class="pill-glyph">◔</span>starting</span>
-              <span class="state-tab-sub">Slot reserved, awaiting execution</span>
-            </button>
-            <button type="button" class="state-tab" id="tab-running" data-state="running" role="tab" aria-selected="false" aria-controls="lifecycle-panel" tabindex="-1">
-              <span class="pill pill-running"><span class="pill-glyph">●</span>running</span>
-              <span class="state-tab-sub">Round in progress</span>
-            </button>
-            <button type="button" class="state-tab" id="tab-idle" data-state="idle" role="tab" aria-selected="false" aria-controls="lifecycle-panel" tabindex="-1">
-              <span class="pill pill-idle"><span class="pill-glyph">◉</span>idle</span>
-              <span class="state-tab-sub">Between rounds, slot occupied</span>
-            </button>
-            <button type="button" class="state-tab" id="tab-closing" data-state="closing" role="tab" aria-selected="false" aria-controls="lifecycle-panel" tabindex="-1">
-              <span class="pill pill-closing"><span class="pill-glyph">◒</span>closing</span>
-              <span class="state-tab-sub">Draining accepted work</span>
-            </button>
-            <button type="button" class="state-tab" id="tab-finished" data-state="finished" role="tab" aria-selected="false" aria-controls="lifecycle-panel" tabindex="-1">
-              <span class="pill pill-finished"><span class="pill-glyph">◎</span>finished</span>
-              <span class="state-tab-sub">Handling ended</span>
-            </button>
-            <button type="button" class="state-tab" id="tab-cancelled" data-state="cancelled" role="tab" aria-selected="false" aria-controls="lifecycle-panel" tabindex="-1">
-              <span class="pill pill-cancelled"><span class="pill-glyph">×</span>cancelled</span>
-              <span class="state-tab-sub">Terminal, never overwritten</span>
-            </button>
-          </div>
-
-          <div class="state-panel" id="lifecycle-panel" role="tabpanel" aria-labelledby="tab-draft" aria-live="polite">
-            <div class="state-panel-copy">
-              <h3 id="st-title">Draft captures a reusable definition</h3>
-              <p id="st-desc">A draft keeps its ID until a manual or scheduled trigger releases it. The Hub checks dependencies and creates a successor draft if <code>repeat</code> is set.</p>
-            </div>
-            <pre class="state-code"><code id="st-json">Enable JavaScript to inspect the example Task.</code></pre>
-          </div>
-        </div>
+    <section id="workspace">
+      <div class="kicker">Example result</div>
+      <h2>Back<br>to you.</h2>
+      <p>Check each round, file and link in the Web UI. To pick up where you left off, give your agent the task ID.</p>
+      <div class="switch" role="group" aria-label="Example results">
+        <button data-example="code" aria-pressed="true">Development</button>
+        <button data-example="research" aria-pressed="false">Research</button>
+        <button data-example="operations" aria-pressed="false">Operations</button>
       </div>
-    </section>
-
-    <!-- ARCHITECTURE: Quiet spec grid -->
-    <section class="section section-surface" id="architecture">
-      <div class="container">
-        <div class="section-head">
-          <h2>Small surface. Hard invariants.</h2>
-          <p>Designed around a single normative contract so both humans and coding agents can reason about every edge case.</p>
-        </div>
-
-        <div class="spec-grid">
-          <article class="spec-card">
-            <div class="spec-head">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg>
-              <h3>Three-method harness adapter</h3>
-            </div>
-            <p><code>submit</code>, <code>cancel</code>, and one <code>control</code> channel for CLI in-flight Append (native steering or queued follow-up). Works with Claude Code, Codex, Pi, and plain processes without forks, plugins, hooks, or MCP injection.</p>
-          </article>
-
-          <article class="spec-card">
-            <div class="spec-head">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4-8 4-8-4 8-4z"/><path d="M4 12l8 4 8-4"/><path d="M4 16l8 4 8-4"/></svg>
-              <h3>Three fixed trust tiers</h3>
-            </div>
-            <p><code>admin</code> approves workers and owns the built-in Web UI. <code>owner</code> coordinates task trees and reads worker state. <code>worker</code> sees only its own claimed tasks.</p>
-          </article>
-
-          <article class="spec-card">
-            <div class="spec-head">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
-              <h3>Idempotent handoffs</h3>
-            </div>
-            <p>Workers durably record <code>taskId</code> before starting a harness so replays never double-submit. Business retries create a new task linked via <code>sourceTaskId</code>.</p>
-          </article>
-
-          <article class="spec-card">
-            <div class="spec-head">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
-              <h3>Outbound WSS with TLS</h3>
-            </div>
-            <p>Workers connect outbound to the Hub with mandatory TLS verification, one active connection per worker, and a connection token required on every write.</p>
-          </article>
-
-          <article class="spec-card">
-            <div class="spec-head">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/></svg>
-              <h3>Single SQLite, zero brokers</h3>
-            </div>
-            <p>Three Rust binaries (<code>hub</code>, <code>worker</code>, <code>myrlet</code>) and one local SQLite file with OS file locks. Published GHCR images match the same multi-stage <code>Dockerfile</code> targets.</p>
-          </article>
-
-          <article class="spec-card">
-            <div class="spec-head">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg>
-              <h3>Portable Markdown results</h3>
-            </div>
-            <p>Results are synced by SHA-256 content hash and remain readable from the Hub even after the producing worker disconnects.</p>
-          </article>
-        </div>
+      <div class="report" aria-live="polite">
+        <h3>CSV exports now keep their headers.</h3>
+        <p>Pi asked Codex to add a test for empty files. All 12 export tests passed on the Linux worker in the second round.</p>
+        <div>PR #42　/　export-tests.txt</div>
       </div>
+      <a class="text-link" href="#agent-handoff">Try it yourself <span aria-hidden="true">↓</span></a>
     </section>
-
-    <!-- AI-NATIVE HANDOFF CTA -->
-    <section class="section" id="agent-handoff">
-      <div class="container">
-        <div class="handoff-box">
-          <div class="handoff-copy">
-            <h2>Skip the manual setup. Hand it to your agent.</h2>
-            <p>Pick a goal and paste the prompt into Claude Code, Codex, or Pi. Your agent will read the repo docs directly and handle deployment or evaluation for you.</p>
-          </div>
-
-          <div class="prompt-switcher" role="tablist" aria-label="Agent prompt presets">
-            <button type="button" class="preset-btn is-active" data-preset="local" role="tab" aria-selected="true">Deploy locally</button>
-            <button type="button" class="preset-btn" data-preset="docker" role="tab" aria-selected="false">Deploy with Docker</button>
-            <button type="button" class="preset-btn" data-preset="audit" role="tab" aria-selected="false">Audit architecture</button>
-            <button type="button" class="preset-btn" data-preset="skill" role="tab" aria-selected="false">Install Agent Skill</button>
-          </div>
-
-          <div class="terminal-card">
-            <div class="terminal-bar">
-              <span class="terminal-label">Prompt for Claude Code / Codex / Pi</span>
-              <button type="button" class="copy-btn" id="copy-prompt-btn">Copy prompt</button>
-            </div>
-            <pre class="terminal-body"><code id="prompt-text">Read https://github.com/myrlet/myrlet (start with docs/guides/getting-started.md). Build and start a local Myrlet Hub and one paired Worker, approve it, and run a smoke-test task end to end.</code></pre>
-          </div>
-        </div>
+    <section id="agent-handoff">
+      <div class="kicker">Get started</div>
+      <h2>Your<br>move.</h2>
+      <p>Choose a prompt and paste it into Claude Code, Codex or Pi. Your agent can walk you through setup.</p>
+      <div class="switch" role="group" aria-label="Setup prompt">
+        <button data-preset="local" aria-pressed="true">Local setup</button>
+        <button data-preset="docker" aria-pressed="false">Docker</button>
+        <button data-preset="audit" aria-pressed="false">Permissions</button>
+        <button data-preset="skill" aria-pressed="false">Agent skill</button>
+      </div>
+      <pre id="prompt-text">Read docs/guides/getting-started.md in https://github.com/myrlet/myrlet. Help me set up a Hub and Worker in an isolated VM or container. Confirm the environment first, guide me through approval and run a sample task.</pre>
+      <div class="actions">
+        <button class="action" id="copy-prompt-btn" aria-live="polite">Copy prompt</button>
+        <a href="./docs/">Read the guides <span aria-hidden="true">↗</span></a>
+        <a href="./docs/zh/" lang="zh-CN">中文文档</a>
       </div>
     </section>
   </main>
-
-  <footer class="footer">
-    <div class="container footer-inner">
-      <div class="footer-brand">
-        <svg class="brand-mark brand-mark-22" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><use href="#myrlet-mark"></use></svg>
-        <span>Myrlet</span>
-        <span class="footer-meta">Pre-release 0.1.0 · MIT or Apache-2.0</span>
-      </div>
-      <div class="footer-links">
-        <a href="https://github.com/myrlet/myrlet">GitHub</a>
-        <a href="./docs/">Getting Started</a>
-        <a href="./docs/deployment">Deployment</a>
-        <a href="./docs/tasks">Task Workflow</a>
-        <a href="./docs/agent-integration">Agent Integration</a>
-        <a href="./docs/operations">Operations</a>
-        <a href="./llms.txt">llms.txt</a>
+  <footer>
+    <a href="#gather" class="counter" aria-label="Back to top"><span>01</span> / 04</a>
+    <div class="controls">
+      <button class="replay" type="button" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg>
+        Replay
+      </button>
+      <div class="theme-segment" role="group" aria-label="Color theme">
+        <button type="button" class="theme-segment-btn" data-theme-choice="system" aria-label="Follow the system color theme" title="System" aria-pressed="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+        </button>
+        <button type="button" class="theme-segment-btn" data-theme-choice="light" aria-label="Use the light color theme" title="Light" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        </button>
+        <button type="button" class="theme-segment-btn" data-theme-choice="dark" aria-label="Use the dark color theme" title="Dark" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
       </div>
     </div>
   </footer>
@@ -460,5 +189,6 @@
     })();
   </script>
   <script src="main.js" defer></script>
+  <script src="assets/swarm.js" defer></script>
 </body>
 </html>

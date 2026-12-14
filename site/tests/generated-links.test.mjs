@@ -1,5 +1,5 @@
 /**
- * Resolve every internal `href`/`src` in the generated guide pages.
+ * Resolve every internal `href`/`src` in the landing page and generated guides.
  *
  * Run `node site/build-docs.mjs` first; without generated pages the test skips with a
  * clear message. External URLs are ignored. Internal targets must be existing files under
@@ -94,7 +94,7 @@ try {
 }
 
 test(
-  'generated guide links resolve to existing site files and anchors',
+  'landing page and generated guide links resolve to existing site files and anchors',
   {
     skip:
       pages.length === 0
@@ -103,8 +103,8 @@ test(
   },
   async () => {
     const errors = [];
-    for (const name of pages) {
-      const pageFile = path.join(docsRoot, name);
+    for (const name of ['index.html', ...pages.map(page => `docs/${page}`)]) {
+      const pageFile = path.join(siteRoot, name);
       const html = await readFile(pageFile, 'utf8');
       const pageAnchors = await anchorsFor(pageFile);
       for (const match of html.matchAll(attribute)) {
