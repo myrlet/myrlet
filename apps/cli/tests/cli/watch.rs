@@ -96,6 +96,59 @@ async fn authoritative_poll_observes_a_later_terminal_state_without_sse() {
 }
 
 #[tokio::test]
+async fn a_slow_first_read_does_not_starve_a_later_terminal_target() {
+    let hub = Hub::default();
+    let slow = "VDEF9MW1430B91M0";
+    let terminal = "B1HVFTVC1MGC2PSK";
+    set_status(&hub, slow, "running");
+    set_status(&hub, terminal, "finished");
+    delay_task_read(&hub, slow, Duration::from_secs(5));
+    let url = start(hub.clone()).await;
+
+    let started = Instant::now();
+    let (out, err) = ok(&["--json", "watch", slow, terminal, "--timeout", "4"], &url).await;
+    assert_eq!(err, "");
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "the later target must be read within the bounded polling round"
+    );
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "terminal");
+    assert_eq!(decision["terminal"][0]["id"], terminal);
+    assert_eq!(decision["remaining"], json!([slow]));
+    assert_eq!(task_reads(&hub, terminal), 1);
+}
+
+#[tokio::test]
+async fn a_slow_first_read_does_not_hide_a_later_fatal_error() {
+    let hub = Hub::default();
+    let slow = "VDEF9MW1430B91M0";
+    let forbidden = "XAMSBNKJDRW852FN";
+    delay_task_read(&hub, slow, Duration::from_secs(5));
+    hub.forbidden_tasks
+        .lock()
+        .unwrap()
+        .insert(forbidden.to_string());
+    let url = start(hub.clone()).await;
+
+    let started = Instant::now();
+    let (code, out, err) = run(
+        &["--json", "watch", slow, forbidden, "--timeout", "4"],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(out.is_empty(), "{out}");
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "the fatal target must be read within the bounded polling round"
+    );
+    assert!(err.contains("403"), "{err}");
+    assert_eq!(task_reads(&hub, forbidden), 1);
+}
+
+#[tokio::test]
 async fn a_retryable_failure_does_not_starve_other_targets() {
     let hub = Hub::default();
     let healthy = "VDEF9MW1430B91M0";

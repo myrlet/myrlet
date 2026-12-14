@@ -10,6 +10,7 @@ use std::future::Future;
 use std::io::Write;
 use std::time::Duration;
 
+use futures::future::join_all;
 use tokio::time::Instant;
 
 use client::{Client, ClientError};
@@ -21,6 +22,9 @@ use crate::CliError;
 
 /// Fixed bound for `append --wait` when the caller supplies no `--timeout`.
 const APPEND_WAIT_BOUND: Duration = Duration::from_secs(300);
+/// One polling round's bound for every target read. Bounding the reads together prevents a
+/// slow target from consuming the whole-command deadline before another target is read.
+const TARGET_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 pub(super) async fn watch<W: Write>(
     client: &Client,
@@ -80,8 +84,9 @@ impl Impossible {
     }
 }
 
-/// A transient error for one target must not prevent observing another target reach the
-/// condition. Back off only when every target read failed. Otherwise poll once per second.
+/// Read every target within one bounded polling round. A transient error or read timeout on
+/// one target must not prevent observing another target reach the condition. Back off only
+/// when every target read failed. Otherwise poll once per second.
 async fn wait(
     client: &Client,
     targets: &[String],
@@ -90,14 +95,25 @@ async fn wait(
 ) -> Result<WatchDecision, CliError> {
     let mut backoff = Backoff::new();
     loop {
+        let poll_started = Instant::now();
+        let read_bound = deadline.map_or(TARGET_POLL_INTERVAL, |deadline| {
+            deadline
+                .saturating_duration_since(poll_started)
+                .min(TARGET_POLL_INTERVAL)
+        });
+        let observations = join_all(
+            targets
+                .iter()
+                .map(|id| poll_target(client, id, target, read_bound)),
+        )
+        .await;
         let mut matched: Vec<Option<WatchTerminal>> = vec![None; targets.len()];
         let mut reached_hub = false;
         let mut impossible = Vec::new();
-        for (index, id) in targets.iter().enumerate() {
-            let observation = match before(deadline, observe(client, id, target)).await {
-                Ok(observation) => observation,
-                Err(CliError::Timeout) => break,
-                Err(error) => return Err(error),
+        for (index, observation) in observations.into_iter().enumerate() {
+            let observation = match observation? {
+                Some(observation) => observation,
+                None => Observation::Retry,
             };
             reached_hub |= !matches!(observation, Observation::Retry);
             match observation {
@@ -120,11 +136,24 @@ async fn wait(
         }
         let delay = if reached_hub {
             backoff.reset();
-            Duration::from_secs(1)
+            TARGET_POLL_INTERVAL.saturating_sub(poll_started.elapsed())
         } else {
             backoff.take()
         };
         pause(deadline, delay).await?;
+    }
+}
+
+/// Read one target without letting a slow response hold the polling round past its bound.
+async fn poll_target(
+    client: &Client,
+    id: &str,
+    target: Target,
+    bound: Duration,
+) -> Result<Option<Observation>, CliError> {
+    match tokio::time::timeout(bound, observe(client, id, target)).await {
+        Ok(observation) => observation.map(Some),
+        Err(_) => Ok(None),
     }
 }
 
