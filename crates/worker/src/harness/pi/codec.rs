@@ -204,6 +204,36 @@ mod tests {
         );
     }
 
+    /// `message_end` carries the assistant text and its per-message Usage delta; the codec
+    /// hands both to the Round Result path, while Activity ignores them.
+    #[test]
+    fn message_end_reports_assistant_text_and_usage() {
+        let mut codec = Codec::default();
+        assert_eq!(
+            decode(
+                &mut codec,
+                r#"{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"DONE"}],"usage":{"input":42,"output":3,"cacheRead":1536,"cacheWrite":0}}}"#
+            )
+            .events,
+            vec![
+                Native::Note {
+                    text: Some("DONE".into()),
+                    usage: None,
+                },
+                Native::Note {
+                    text: None,
+                    usage: Some(protocol::Usage {
+                        input_tokens: Some(42),
+                        output_tokens: Some(3),
+                        cache_read_tokens: Some(1536),
+                        cache_write_tokens: Some(0),
+                        reasoning_tokens: None,
+                    }),
+                }
+            ]
+        );
+    }
+
     #[test]
     fn the_state_query_is_framed_and_its_reply_is_protocol_only() {
         let query: Value = serde_json::from_slice(&Codec::get_state()).unwrap();

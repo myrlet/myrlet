@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
-pub use protocol::{ActivityStatus, RunEndOutcome, Usage};
+pub use protocol::{ActivityStatus, RunEndOutcome};
 
 use crate::HarnessKind;
 
@@ -85,9 +85,6 @@ fn event_status(data: &protocol::ActivityData) -> Option<ActivityStatus> {
 pub struct RunFacts {
     pub model: Option<String>,
     pub session_id: Option<String>,
-    /// Running usage total observed from the native stream. It is never a Task-level
-    /// stored value: it is handed to a Round's settle report only.
-    pub usage: Usage,
     /// Latest observed native turn, for attributing deltas after restart.
     pub turn_id: Option<String>,
     /// How the final native turn that ran ended; `None` until a turn's terminal record is

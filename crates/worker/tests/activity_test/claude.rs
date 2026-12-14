@@ -3,7 +3,7 @@
 
 use protocol as p;
 
-use super::support::{parse, usage, CLAUDE};
+use super::support::{parse, CLAUDE};
 
 #[test]
 fn claude_stream_projects_native_tool_calls_and_turns() {
@@ -134,12 +134,6 @@ fn claude_stream_projects_native_tool_calls_and_turns() {
     assert_eq!(
         facts.session_id.as_deref(),
         Some("8f92c685-eeb7-4c0a-9cd8-6c8a9d74a09d")
-    );
-    // Two `result.usage` deltas are summed; the interrupted turn's zero usage adds nothing.
-    // Turn 1: 18201/133 + 19584 read. Turn 2: 207/101 + 37760 read.
-    assert_eq!(
-        facts.usage,
-        usage(Some(18408), Some(234), Some(57344), Some(0), None)
     );
     assert_eq!(
         facts.session_id.as_deref(),

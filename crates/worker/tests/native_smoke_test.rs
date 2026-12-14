@@ -176,53 +176,74 @@ fn close(task_id: &TaskId) -> TaskControlPayload {
     }
 }
 
-/// Send an idle-continuation Append, retrying with fresh request IDs until the execution is
-/// genuinely usable idle and accepts it; the adapter's serialized observation is the fact.
-async fn append_when_idle(
+/// Observe the adapter's own Round signals while acknowledging each as persisted.
+fn lifecycle_observer() -> (
+    execution::LifecycleSender,
+    tokio::sync::mpsc::UnboundedReceiver<protocol::LifecycleEvent>,
+) {
+    let (tx, mut signals) = tokio::sync::mpsc::unbounded_channel::<execution::RoundSignal>();
+    let (events, rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Some(signal) = signals.recv().await {
+            let _ = events.send(signal.event.clone());
+            let _ = signal.persisted.send(());
+        }
+    });
+    (tx, rx)
+}
+
+/// Wait until the adapter itself reports that `round` settled. Reading the native tail alone
+/// cannot prove the serialized machine has drained its work and become usable idle.
+async fn wait_round_settled(
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<protocol::LifecycleEvent>,
+    round: u32,
+) {
+    tokio::time::timeout(Duration::from_secs(240), async {
+        while let Some(event) = events.recv().await {
+            if matches!(
+                event,
+                protocol::LifecycleEvent::Settle { round_number, .. } if round_number == round
+            ) {
+                return;
+            }
+        }
+        panic!("the adapter lifecycle ended before Round {round} settled");
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting for Round {round} to settle"));
+}
+
+/// Send one idle-continuation Append guarded by the Round the caller observed settled.
+async fn append_idle(
     adapter: &HarnessCliAdapter,
     execution_ref: &protocol::ExecutionRef,
     prefix: &str,
+    prior: u32,
     message: &str,
 ) -> protocol::ControlAnswer {
-    let deadline = Instant::now() + Duration::from_secs(240);
-    let mut last = None;
-    for attempt in 0..10_000 {
-        let answer = adapter
-            .control(
-                execution_ref,
-                &manual_append(&format!("{prefix}-{attempt}"), message),
-            )
-            .await;
-        if answer.outcome == ControlOutcome::Accepted {
-            return answer;
-        }
-        last = Some(answer);
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for a usable idle: {last:?}"
-        );
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    panic!("the execution never became usable idle: {last:?}");
+    let mut request = manual_append(&format!("{prefix}-{prior}"), message);
+    request.after_round = Some(prior);
+    adapter.control(execution_ref, &request).await
 }
 
-/// Poll the matching parser until at least `turns` turns have each produced a terminal record
-/// (the adapter accepted a later continuation, so their bytes are complete) or time out.
-async fn wait_turns_settled(task_dir: &Path, kind: HarnessKind, turns: usize) -> ParsedTimeline {
+/// Poll the matching parser until it has observed at least `turns` native turns and the latest
+/// one has terminal evidence. The adapter accepted a later continuation, so the earlier turns'
+/// bytes are complete.
+async fn wait_turns(task_dir: &Path, kind: HarnessKind, turns: usize) -> ParsedTimeline {
     let deadline = Instant::now() + Duration::from_secs(240);
     loop {
         let timeline = parsed_timeline(task_dir, kind);
-        let complete = timeline
-            .turns
-            .iter()
-            .filter(|turn| turn.terminal.is_some())
-            .count();
-        if complete >= turns {
+        if timeline.turns.len() >= turns
+            && timeline
+                .turns
+                .last()
+                .is_some_and(|turn| turn.terminal.is_some())
+        {
             return timeline;
         }
         assert!(
             Instant::now() < deadline,
-            "{kind:?}: timed out waiting for {turns} settled turns; saw {}",
+            "{kind:?}: timed out waiting for {turns} turns; saw {}",
             timeline.turns.len()
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -246,9 +267,10 @@ async fn manual_idle(kind: HarnessKind) {
     }))
     .unwrap();
     let adapter = HarnessCliAdapter::new(kind, None);
+    let (lifecycle, mut round_events) = lifecycle_observer();
     let (on_exit, mut exited) = mpsc::channel::<HandlingEnded>(4);
     let started = Instant::now();
-    // A fixed token lets a later turn prove it read the earlier native conversation.
+    // A fixed codeword lets a later turn prove it read the earlier native conversation.
     let token = "PINEAPPLE42";
     let execution_ref = adapter
         .submit(
@@ -257,11 +279,11 @@ async fn manual_idle(kind: HarnessKind) {
                 task,
                 task_dir: task_dir.clone(),
                 startup_prompt: format!(
-                    "Remember the token {token}. Reply with one short sentence. Do not use any tools."
+                    "Remember the codeword {token}. Reply with one short sentence. Do not use any tools."
                 ),
                 hub_url: None,
                 hub_ca_file: None,
-                lifecycle: support::lifecycle(),
+                lifecycle,
             },
             on_exit,
         )
@@ -269,20 +291,10 @@ async fn manual_idle(kind: HarnessKind) {
         .expect("submit");
     eprintln!("[{kind:?}] manual submit in {:?}", started.elapsed());
 
-    // A settled manual execution becomes genuinely usable idle; that is the adapter's own
-    // serialized observation, so the continuation never races the terminal record's write.
-    let recalled = append_when_idle(
-        &adapter,
-        &execution_ref,
-        "smoke-recall",
-        "Reply with only the token I gave you.",
-    )
-    .await;
-    assert_eq!(recalled.outcome, ControlOutcome::Accepted, "{kind:?}");
-    assert!(recalled.starts_round, "{kind:?}");
-    assert_eq!(recalled.round_number, Some(2), "{kind:?}");
-    // Capture turn one's evidence once turn two is running: the first turn's terminal record
-    // can only be complete after the driver accepted the continuation.
+    // The first turn's terminal record and the adapter's own settlement both precede any
+    // continuation. Parsing here keeps this Round's evidence from being confused with a later
+    // turn in the same Session.
+    wait_round_settled(&mut round_events, 1).await;
     let after_one = parsed_timeline(&task_dir, kind);
     check_provider_block(&after_one, kind);
     assert!(
@@ -291,13 +303,18 @@ async fn manual_idle(kind: HarnessKind) {
     );
     // The native identity is read straight from the provider's own record, not only the
     // parser's pinned fact (Claude `system/init`, Codex `thread/started`, Pi `get_state`).
-    assert_eq!(
-        after_one.native_session_id, after_one.session_id,
-        "{kind:?}: the provider-native identity matches the parsed Session"
+    assert!(
+        after_one.session_conflict.is_none(),
+        "{kind:?}: conflicting native Session identities: {:?}",
+        after_one.session_conflict
     );
     assert!(
         !after_one.native_session_id.is_empty(),
         "{kind:?}: the provider record carries a nonempty Session identity"
+    );
+    assert_eq!(
+        after_one.native_session_id, after_one.session_id,
+        "{kind:?}: the provider-native identity matches the parsed Session"
     );
     assert!(
         !after_one.turns.is_empty(),
@@ -319,20 +336,31 @@ async fn manual_idle(kind: HarnessKind) {
         after_one.session_id
     );
 
-    // Turn two reads the earlier conversation back: it must return the startup token.
-    let second = append_when_idle(
+    // A settled manual execution is genuinely usable idle; the adapter's serialized signal is
+    // the observation, so the continuation never races the terminal record's write.
+    let recalled = append_idle(
         &adapter,
         &execution_ref,
-        "smoke-recall-2",
-        "Reply with only the token I gave you.",
+        "smoke-recall",
+        1,
+        "Reply with only the codeword I gave you.",
     )
     .await;
-    assert_eq!(second.outcome, ControlOutcome::Accepted, "{kind:?}");
-    assert_eq!(second.round_number, Some(2), "{kind:?}");
+    assert_eq!(recalled.outcome, ControlOutcome::Accepted, "{kind:?}");
+    assert!(recalled.starts_round, "{kind:?}");
+    assert_eq!(recalled.round_number, Some(2), "{kind:?}");
+
+    // Turn two reads the earlier conversation back: it must return the startup codeword.
+    wait_round_settled(&mut round_events, 2).await;
     // Once turn two is accepted its predecessor is durably settled; that is the only point at
     // which the first two turns' records are complete.
-    let after_two = wait_turns_settled(&task_dir, kind, 2).await;
+    let after_two = wait_turns(&task_dir, kind, 2).await;
     check_provider_block(&after_two, kind);
+    assert!(
+        after_two.session_conflict.is_none(),
+        "{kind:?}: conflicting native Session identities: {:?}",
+        after_two.session_conflict
+    );
     assert_eq!(
         after_two.session_id, after_one.session_id,
         "{kind:?}: turns one and two share one nonempty native Session"
@@ -370,10 +398,11 @@ async fn manual_idle(kind: HarnessKind) {
     );
 
     // Turn three on the same native Session and process.
-    let third = append_when_idle(
+    let third = append_idle(
         &adapter,
         &execution_ref,
         "smoke-third",
+        2,
         "Now say the word THIRD.",
     )
     .await;
@@ -383,12 +412,18 @@ async fn manual_idle(kind: HarnessKind) {
         "{kind:?}: {third:?}"
     );
     assert_eq!(third.round_number, Some(3), "{kind:?}");
-    let final_timeline = wait_turns_settled(&task_dir, kind, 3).await;
+    wait_round_settled(&mut round_events, 3).await;
+    let final_timeline = wait_turns(&task_dir, kind, 3).await;
 
     // Parse the whole capture with the matching Harness parser; a substring search could
     // match the startup prompt or the first turn, and `None == None` could pass for a
     // missing identity.
     check_provider_block(&final_timeline, kind);
+    assert!(
+        final_timeline.session_conflict.is_none(),
+        "{kind:?}: conflicting native Session identities: {:?}",
+        final_timeline.session_conflict
+    );
     assert_eq!(
         final_timeline.session_id, after_one.session_id,
         "{kind:?}: one nonempty native Session identity across all three turns"
@@ -403,12 +438,21 @@ async fn manual_idle(kind: HarnessKind) {
             !turn.assistant_text.is_empty(),
             "{kind:?}: turn {index} produced parsed assistant output"
         );
-        assert_eq!(
-            turn.terminal,
-            Some(TurnTerminal::Completed),
-            "{kind:?}: turn {index} ended in a successful native terminal state"
-        );
+        if let Some(terminal) = turn.terminal {
+            assert_eq!(
+                terminal,
+                TurnTerminal::Completed,
+                "{kind:?}: turn {index} ended in a failed or interrupted native state"
+            );
+        } else if kind != HarnessKind::Pi {
+            panic!("{kind:?}: turn {index} has no conclusive native terminal evidence");
+        }
     }
+    assert_eq!(
+        final_timeline.turns.last().and_then(|turn| turn.terminal),
+        Some(TurnTerminal::Completed),
+        "{kind:?}: the final turn ended in a successful native terminal state"
+    );
     // Turn three answered the appended THIRD prompt on the same Session.
     assert!(
         final_timeline.turns[2].assistant_text.contains("THIRD"),
@@ -480,6 +524,8 @@ struct ParsedTimeline {
     /// A native Session identity read straight from the provider record, empty when none was
     /// observed.
     native_session_id: String,
+    /// Conflicting direct identity evidence, if the capture contained more than one Session.
+    session_conflict: Option<String>,
     /// The first native provider-error observation, if the Harness reported one.
     provider_failure: Option<String>,
     /// The parser's final-turn outcome, if any terminal record was observed.
@@ -514,7 +560,11 @@ fn check_provider_block(timeline: &ParsedTimeline, kind: HarnessKind) {
 ///
 /// Claude: the first `system/init.session_id`. Codex: `thread/started.params.thread.id`. Pi:
 /// the one-time `get_state` reply's `data.sessionId`.
-fn native_session_from_records(events: &str, kind: HarnessKind) -> String {
+///
+/// `None` means this capture carried no direct identity record. Multiple distinct identities
+/// are an error: returning the first would hide a later conflicting Session.
+fn native_session_from_records(events: &str, kind: HarnessKind) -> Result<Option<String>, String> {
+    let mut identity = None;
     for line in events.lines() {
         let Ok(record) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
@@ -530,21 +580,53 @@ fn native_session_from_records(events: &str, kind: HarnessKind) -> String {
                 .filter(|_| record["type"] == "response" && record["command"] == "get_state"),
         };
         if let Some(session) = found {
-            return session.to_owned();
+            match &identity {
+                Some(previous) if previous != session => {
+                    return Err(format!(
+                        "conflicting native Session identities: {previous:?} and {session:?}"
+                    ));
+                }
+                Some(_) => {}
+                None => identity = Some(session.to_owned()),
+            }
         }
     }
-    String::new()
+    Ok(identity)
 }
 
 /// Map one parsed terminal value to a [`TurnTerminal`].
-fn terminal_from(stop_reason: Option<&str>, aborted: Option<bool>) -> TurnTerminal {
+///
+/// Missing and unrecognized terminal evidence stays `None`; it is never reported as success.
+fn terminal_from(
+    kind: HarnessKind,
+    stop_reason: Option<&str>,
+    aborted: Option<bool>,
+) -> Option<TurnTerminal> {
     if aborted == Some(true) {
-        return TurnTerminal::Interrupted;
+        return Some(TurnTerminal::Interrupted);
     }
-    match stop_reason {
-        Some("failed") | Some("error") | Some("api_error") => TurnTerminal::Failed,
-        Some("interrupted") | Some("aborted") => TurnTerminal::Interrupted,
-        _ => TurnTerminal::Completed,
+    match kind {
+        HarnessKind::Claude => match stop_reason {
+            Some("success" | "completed" | "end_turn") => Some(TurnTerminal::Completed),
+            Some("failed" | "error" | "api_error" | "error_during_execution") => {
+                Some(TurnTerminal::Failed)
+            }
+            Some("interrupted" | "aborted") => Some(TurnTerminal::Interrupted),
+            Some(reason) if reason.starts_with("aborted") => Some(TurnTerminal::Interrupted),
+            _ => None,
+        },
+        HarnessKind::Codex => match stop_reason {
+            Some("completed") => Some(TurnTerminal::Completed),
+            Some("failed") => Some(TurnTerminal::Failed),
+            Some("interrupted") => Some(TurnTerminal::Interrupted),
+            _ => None,
+        },
+        HarnessKind::Pi => match stop_reason {
+            Some("stop") => Some(TurnTerminal::Completed),
+            Some("error") => Some(TurnTerminal::Failed),
+            Some("aborted") => Some(TurnTerminal::Interrupted),
+            _ => None,
+        },
     }
 }
 
@@ -553,8 +635,8 @@ fn terminal_from(stop_reason: Option<&str>, aborted: Option<bool>) -> TurnTermin
 /// A turn begins at its parsed `lifecycle/turn/start` item and owns every later item until the
 /// next start; the startup prompt is not an Activity item, so turn one is the first real turn.
 /// Each turn records the terminal evidence observed before the next turn opens: a
-/// `lifecycle/turn/end` (Claude `result`, Codex `turn/completed`) or an `agent/settled`
-/// (Pi `agent_settled`, which is per run and therefore ends the open turn).
+/// `lifecycle/turn/end` (Claude `result`, Codex `turn/completed`). Pi's per-turn boundaries
+/// carry no reason, so only its final run settlement supplies the last turn's terminal value.
 fn parsed_timeline(task_dir: &Path, kind: HarnessKind) -> ParsedTimeline {
     let events = std::fs::read_to_string(task_dir.join("events.jsonl")).unwrap_or_default();
     let mut parser = execution::ActivityParser::new(kind);
@@ -566,7 +648,11 @@ fn parsed_timeline(task_dir: &Path, kind: HarnessKind) -> ParsedTimeline {
     let facts = parser.facts();
     let session_id = facts.session_id.clone().unwrap_or_default();
     let final_outcome = facts.end_outcome;
-    let native_session_id = native_session_from_records(&events, kind);
+    let (native_session_id, session_conflict) = match native_session_from_records(&events, kind) {
+        Ok(Some(identity)) => (identity, None),
+        Ok(None) => (String::new(), None),
+        Err(error) => (String::new(), Some(error)),
+    };
 
     let mut turns: Vec<ParsedTurn> = Vec::new();
     let mut turn_starts = Vec::new();
@@ -592,15 +678,7 @@ fn parsed_timeline(task_dir: &Path, kind: HarnessKind) -> ParsedTimeline {
                 if data.scope == LifecycleScope::Turn && data.phase == LifecyclePhase::End =>
             {
                 if let Some(turn) = turns.last_mut() {
-                    turn.terminal = Some(terminal_from(data.stop_reason.as_deref(), data.aborted));
-                }
-            }
-            ActivityData::Lifecycle(data)
-                if data.scope == LifecycleScope::Agent && data.phase == LifecyclePhase::Settled =>
-            {
-                if let Some(turn) = turns.last_mut().filter(|turn| turn.terminal.is_none()) {
-                    // Pi ends its run per turn: settlement is this open turn's terminal record.
-                    turn.terminal = Some(terminal_from(None, data.aborted));
+                    turn.terminal = terminal_from(kind, data.stop_reason.as_deref(), data.aborted);
                 }
             }
             ActivityData::Message(data) => {
@@ -612,12 +690,25 @@ fn parsed_timeline(task_dir: &Path, kind: HarnessKind) -> ParsedTimeline {
             _ => {}
         }
     }
+    if kind == HarnessKind::Pi {
+        // Pi's turn boundaries carry no per-turn reason; only the final agent settlement
+        // supplies a terminal value, and that value belongs to the last turn alone.
+        if let Some(turn) = turns.last_mut().filter(|turn| turn.terminal.is_none()) {
+            turn.terminal = match final_outcome {
+                Some(RunEndOutcome::Completed) => Some(TurnTerminal::Completed),
+                Some(RunEndOutcome::Failed) => Some(TurnTerminal::Failed),
+                Some(RunEndOutcome::Interrupted) => Some(TurnTerminal::Interrupted),
+                None => None,
+            };
+        }
+    }
     ParsedTimeline {
         turns,
         turn_starts,
         items,
         session_id,
         native_session_id,
+        session_conflict,
         provider_failure,
         final_outcome,
     }

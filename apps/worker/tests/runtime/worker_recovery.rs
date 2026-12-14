@@ -317,7 +317,6 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
             turn_id: None,
             model: Some("model-a".to_owned()),
             session_id: Some("session-a".to_owned()),
-            usage: Default::default(),
             end_outcome: None,
         },
     };

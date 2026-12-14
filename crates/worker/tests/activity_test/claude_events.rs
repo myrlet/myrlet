@@ -6,7 +6,7 @@ use execution::ActivityParser;
 use protocol as p;
 use serde_json::json;
 
-use super::support::{assert_archive_roundtrip, parse, usage};
+use super::support::{assert_archive_roundtrip, parse};
 
 #[test]
 fn claude_background_tasks_publish_and_errors_map_to_their_kinds() {
@@ -21,7 +21,7 @@ fn claude_background_tasks_publish_and_errors_map_to_their_kinds() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (events, facts) = parse(execution::HarnessKind::Claude, &stream);
+    let (events, _facts) = parse(execution::HarnessKind::Claude, &stream);
 
     let task_items: Vec<_> = events
         .iter()
@@ -51,7 +51,6 @@ fn claude_background_tasks_publish_and_errors_map_to_their_kinds() {
         &event.data,
         p::ActivityData::Error(data) if data.text == "boom"
     )));
-    assert_eq!(facts.usage, usage(Some(3), Some(1), None, None, None));
 }
 
 #[test]

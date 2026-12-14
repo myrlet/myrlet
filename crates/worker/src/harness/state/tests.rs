@@ -256,6 +256,29 @@ fn a_round_opens_only_on_native_evidence_and_settles_after_the_record() {
 }
 
 #[test]
+fn native_round_output_is_bounded_before_it_is_reported() {
+    let mut machine = started(HarnessKind::Claude);
+    let long = "x".repeat(protocol::MAX_OUTPUT_TEXT_BYTES + 1024);
+    assert!(machine
+        .native(Native::Note {
+            text: Some(long),
+            usage: None,
+        })
+        .is_empty());
+
+    let actions = machine.native(Native::Settled);
+    let text = actions
+        .iter()
+        .find_map(|action| match action {
+            Action::RoundFacts { text, .. } => text.clone(),
+            _ => None,
+        })
+        .expect("the Round reports its captured output");
+    assert!(text.len() <= protocol::MAX_OUTPUT_TEXT_BYTES);
+    assert!(text.contains("truncated"));
+}
+
+#[test]
 fn settlement_before_the_first_ack_still_opens_and_settles_one_round() {
     let mut machine = Machine::new(
         HarnessKind::Claude.harness().profile,

@@ -15,8 +15,8 @@
 //! The first genuine user-input message is the echoed startup prompt, which the architecture
 //! excludes from Activity; later user messages are projected once as `user`.
 //!
-//! Pi reports usage per assistant message; summing `message_end.message.usage` across turns is
-//! the Round total. Its own cumulative session stats are never consulted.
+//! Usage is Round Result data reported by the native codec, never Activity. Pi's own
+//! cumulative session stats are not consulted.
 
 use std::collections::{HashMap, HashSet};
 
@@ -24,9 +24,7 @@ use serde_json::{Map, Value};
 
 use protocol as p;
 
-use crate::activity::{
-    lifecycle_event, string_field, u64_field, ActivityEvent, RunEndOutcome, RunFacts, Usage,
-};
+use crate::activity::{lifecycle_event, string_field, ActivityEvent, RunEndOutcome, RunFacts};
 
 mod messages;
 mod tools;
@@ -45,7 +43,6 @@ pub struct PiParser {
     /// Genuine user-input messages seen, to exclude the echoed startup prompt.
     user_messages: u64,
     session_started: bool,
-    counted_messages: HashSet<String>,
     /// The current turn's final assistant `stopReason`, classified as terminal evidence.
     /// Reset when a new turn or agent run starts, so a later turn never inherits it.
     final_stop: Option<FinalStop>,
@@ -95,7 +92,6 @@ impl PiParser {
             message_index: 0,
             user_messages: 0,
             session_started: false,
-            counted_messages: HashSet::new(),
             final_stop: None,
             agent_open: false,
         }
@@ -278,17 +274,4 @@ impl PiParser {
             facts.end_outcome = None;
         }
     }
-}
-
-/// Add one assistant message's usage into `current`. Values Pi does not emit stay `None`.
-fn absorb_usage(current: &mut Usage, usage: &Map<String, Value>) {
-    let add = |value: &mut Option<u64>, key: &str| {
-        if let Some(amount) = u64_field(usage, key) {
-            *value = Some(value.unwrap_or(0).saturating_add(amount));
-        }
-    };
-    add(&mut current.input_tokens, "input");
-    add(&mut current.output_tokens, "output");
-    add(&mut current.cache_read_tokens, "cacheRead");
-    add(&mut current.cache_write_tokens, "cacheWrite");
 }

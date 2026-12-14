@@ -4,7 +4,6 @@
 use std::io::Read;
 
 use execution::{ActivityEvent, ActivityParser, RunFacts};
-use protocol::Usage;
 use serde_json::json;
 
 // Fixtures are real captures sanitized for the repository:
@@ -26,22 +25,6 @@ pub(crate) fn parse(kind: execution::HarnessKind, jsonl: &str) -> (Vec<ActivityE
     }
     parser.finish();
     (events, parser.facts().clone())
-}
-
-pub(crate) fn usage(
-    input_tokens: Option<u64>,
-    output_tokens: Option<u64>,
-    cache_read_tokens: Option<u64>,
-    cache_write_tokens: Option<u64>,
-    reasoning_tokens: Option<u64>,
-) -> Usage {
-    Usage {
-        input_tokens,
-        output_tokens,
-        cache_read_tokens,
-        cache_write_tokens,
-        reasoning_tokens,
-    }
 }
 
 /// One JSON record per line, as the Harness writes them.

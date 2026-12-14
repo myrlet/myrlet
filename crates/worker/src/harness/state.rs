@@ -404,7 +404,10 @@ impl Machine {
     /// Remember native text and usage for the open Round. Neither opens nor settles it.
     fn note(&mut self, text: Option<String>, usage: Option<protocol::Usage>) {
         if let Some(text) = text.filter(|text| !text.trim().is_empty()) {
-            self.captured_text = Some(text);
+            self.captured_text = Some(crate::activity::bounded(
+                text,
+                protocol::MAX_OUTPUT_TEXT_BYTES,
+            ));
         }
         if let Some(usage) = usage {
             self.captured_usage.accumulate(&usage);
