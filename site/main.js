@@ -2,6 +2,15 @@
   const chapters = [...document.querySelectorAll('main section')];
   const links = document.querySelectorAll('header nav a[href^="#"]');
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const themeColors = document.querySelectorAll('meta[name="theme-color"]');
+  function matchPageColor() {
+    // Match mobile browser chrome and the overscroll area to the selected theme.
+    const paper = getComputedStyle(document.body).getPropertyValue('--paper').trim();
+    themeColors.forEach(meta => { meta.content = paper; });
+    document.documentElement.style.backgroundColor = paper;
+  }
+  new MutationObserver(matchPageColor).observe(document.documentElement, { attributeFilter: ['data-theme'] });
+
   let active;
   function updateChapter() {
     // Read the untransformed section edges. Only the artwork and text settle,
@@ -21,6 +30,7 @@
     current.style.translate = offset ? `0 ${offset}px` : '';
     if (document.body.dataset.scene === current.id) return;
     document.body.dataset.scene = current.id;
+    matchPageColor();
     for (const link of links) {
       const inExample = current.id === 'workspace' && link.closest('.sections');
       if (link.hash === (inExample ? '#workflow' : `#${current.id}`)) link.setAttribute('aria-current', 'location');

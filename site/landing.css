@@ -1,7 +1,7 @@
 /* A single sheet changes colour as the colony moves between chapters. */
 .landing {
-  --paper: var(--vermilion);
-  --ink: #15140f;
+  --paper: #ff6038;
+  --ink: #1c1a15;
   --art: var(--ink);
   --edge: 5vw;
   --top: clamp(64px, 11svh, 120px);
@@ -12,11 +12,30 @@
   font: 500 15px/1.4 var(--font-sans);
   transition: background-color .42s, color .42s;
 }
-.landing[data-scene="workflow"] { --paper: var(--paper-white); --ink: #231f16; }
-.landing[data-scene="workspace"] { --paper: #121b16; --ink: var(--paper-white); }
-[data-theme="dark"] .landing { --paper: var(--night); --ink: var(--paper-white); --art: #ff6038; }
-[data-theme="dark"] .landing[data-scene="workflow"] { --paper: #15291f; --art: #eee9d7; }
-[data-theme="dark"] .landing[data-scene="workspace"] { --paper: #211815; --art: #ff936d; }
+/* The cover carries the orange. On reading surfaces it moves to the colony. */
+.landing:is([data-scene="workflow"], [data-scene="agent-handoff"]) {
+  --paper: var(--paper-white);
+  --ink: #231f16;
+  --art: #bd3919;
+}
+.landing[data-scene="workspace"] {
+  --paper: #dce7db;
+  --ink: #142e24;
+  --art: #164533;
+}
+[data-theme="dark"] .landing {
+  --paper: var(--night);
+  --ink: var(--paper-white);
+  --art: #ff7044;
+}
+[data-theme="dark"] .landing[data-scene="workflow"] {
+  --paper: #1a251e;
+  --art: #ff875c;
+}
+[data-theme="dark"] .landing[data-scene="workspace"] {
+  --paper: #103128;
+  --art: #c8e5ca;
+}
 .landing :focus-visible { outline-color: var(--ink); outline-offset: 4px; }
 .landing ::selection { background: var(--ink); color: var(--paper); }
 button { border: 0; cursor: pointer; background: none; padding: 0; }
@@ -100,13 +119,11 @@ section {
 }
 h1, h2, p, pre, ol { margin: 0; }
 h1, h2 {
-  color: var(--art);
   font-weight: 645;
   line-height: .98;
   letter-spacing: -.04em;
   margin-left: -.05em;
   text-wrap: balance;
-  transition: color .42s;
 }
 h1 { font-size: min(11.5vw, 18.5svh); line-height: .89; }
 h2 { font-size: clamp(42px, min(5vw, 8.8svh), 88px); }
@@ -181,13 +198,13 @@ option { background: var(--paper); color: var(--ink); }
   font-size: clamp(14px, 1.05vw, 17px);
 }
 #copy-prompt-btn {
-  background: var(--ink);
+  background: var(--art);
   color: var(--paper);
   border-radius: 5px;
   padding: .65em 1em;
   transition: background-color .16s;
 }
-#copy-prompt-btn:hover { background: color-mix(in srgb, var(--ink) 88%, var(--paper)); }
+#copy-prompt-btn:hover { background: color-mix(in srgb, var(--art) 85%, var(--ink)); }
 pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
