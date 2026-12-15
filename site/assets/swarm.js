@@ -147,6 +147,18 @@
     assign(swarm.slice(), points);
   }
 
+  // Nearby matching leaves a straight seam when the two speakers arrive
+  // at different times. Exchange alternate neighbours of similar height so
+  // each group contributes throughout the drawing, in either direction.
+  const pairedPose = Object.values(scenes).indexOf(handoff);
+  const groups = [[], []];
+  for (const { positions } of swarm) groups[positions[pairedPose].speaker].push(positions);
+  for (const group of groups) group.sort((a, b) => a[pairedPose].localY - b[pairedPose].localY);
+  const [left, right] = groups;
+  for (let i = 0; i < Math.min(left.length, right.length); i += 2) {
+    [left[i][pairedPose], right[i][pairedPose]] = [right[i][pairedPose], left[i][pairedPose]];
+  }
+
   // Cache one stride in body coordinates. Each front/rear pair shares a stance
   // with the opposite middle leg. During stance the foot travels back by exactly
   // half a stride, then lifts and swings forward to its next contact point.
@@ -260,12 +272,16 @@
     ant.speed = 0;
     ant.arrived = true;
   }
+  function pauseInterval(ant) {
+    // Space out the pauses on the longer routes across the screen.
+    return (0.08 + random() * 0.14) * Math.max(1, ant.journey / 0.55);
+  }
   function depart(ant) {
     ant.arrived = false;
     const target = ant.target;
     ant.journey = Math.hypot(target.x - ant.x, target.y - ant.y);
     ant.delay = random() * 0.28;
-    ant.stepsUntilPause = 0.08 + random() * 0.14;
+    ant.stepsUntilPause = pauseInterval(ant);
   }
   function populate() {
     const left = spread ? canvas.clientWidth * 0.198 / scale : 0;
@@ -339,7 +355,9 @@
     const near = clamp(remaining / 0.042);
     const gait = TAU * ant.stride;
     const bend = 0.32 * Math.sin(ant.a + gait * 0.053) + 0.14 * Math.sin(ant.k * 17 + gait * 0.127);
-    const avoidance = steer(ant) * clamp((remaining - 0.012) / 0.035);
+    // Face the destination before steering around neighbours. Otherwise two
+    // ants departing in opposite directions can keep each other turning in place.
+    const avoidance = steer(ant) * clamp(ant.speed / 0.05) * clamp((remaining - 0.012) / 0.035);
     const bearing = Math.atan2(dy, dx) + near * bend + avoidance * 1.22;
     const delta = bearing - ant.heading;
     const turn = Math.atan2(Math.sin(delta), Math.cos(delta));
@@ -357,7 +375,7 @@
     ant.stepsUntilPause -= step;
     if (ant.stepsUntilPause < 0 && remaining > 0.032) {
       ant.delay = 0.055 + random() * 0.1;
-      ant.stepsUntilPause = 0.08 + random() * 0.14;
+      ant.stepsUntilPause = pauseInterval(ant);
       ant.speed = 0;
     }
   }
