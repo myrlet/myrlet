@@ -75,6 +75,7 @@ async fn smoke(kind: HarnessKind) {
                 hub_url: None,
                 hub_ca_file: None,
                 lifecycle: support::lifecycle(),
+                activity_boundaries: None,
             },
             on_exit,
         )
@@ -284,6 +285,7 @@ async fn manual_idle(kind: HarnessKind) {
                 hub_url: None,
                 hub_ca_file: None,
                 lifecycle,
+                activity_boundaries: None,
             },
             on_exit,
         )

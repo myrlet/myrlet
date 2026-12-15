@@ -331,6 +331,8 @@ export interface OutputData {
 /** Common provenance shared by every Activity item; absent and null both mean unknown. */
 export interface ActivityEnvelope {
   seq: number;
+  /** Evidence-backed source Round; absent and null both mean unknown. */
+  roundNumber?: number | null;
   /** The `seq` of a known logical parent item in this Task, when reported. */
   parentSeq?: number | null;
   /** Source time in Unix milliseconds; absent when the source provides none. */
@@ -397,6 +399,8 @@ export interface ArtifactMetadata {
   mediaType: string | null;
   sizeBytes: number;
   sha256: string;
+  /** Source Round of the registration; absent and null both mean unknown. */
+  sourceRoundNumber?: number | null;
 }
 
 /** One external Link: a URL and an optional display title. */
@@ -404,6 +408,8 @@ export interface LinkMetadata {
   id: string;
   title: string | null;
   url: string;
+  /** Source Round of the registration; absent and null both mean unknown. */
+  sourceRoundNumber?: number | null;
 }
 
 /**

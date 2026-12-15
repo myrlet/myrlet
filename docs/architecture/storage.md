@@ -84,7 +84,7 @@ Binary PUTs share the large-transfer permits. Each attempt is bounded to ten min
 
 ### Schema cutover
 
-SQLite `user_version` is `0x4D595204` (MYR, format 4). Initialize only an empty, unversioned database. Set the marker, catalog and seeds in one transaction. Reject other formats before setting WAL or writing any data. There are no migrations. Export with the original tools and provision a fresh database, then re-enroll Workers and recreate Admin credentials. The Round-native schema is a destructive cutover: a pre-cutover database is rejected, and the operator must export what is needed or resubmit it after provisioning a fresh install. Never silently erase operator data or abandon live executions.
+SQLite `user_version` is `0x4D595205` (MYR, format 5). Initialize only an empty, unversioned database. Set the marker, catalog and seeds in one transaction. Reject other formats before setting WAL or writing any data. There are no migrations. Export with the original tools and provision a fresh database, then re-enroll Workers and recreate Admin credentials. The Round-native schema is a destructive cutover: a pre-cutover database is rejected, and the operator must export what is needed or resubmit it after provisioning a fresh install. Never silently erase operator data or abandon live executions.
 
 ### Retention
 

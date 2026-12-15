@@ -7,7 +7,11 @@
 //! so a start, a progress heartbeat and a completion keep the same `seq`; an item still open
 //! when handling ends is re-emitted as `incomplete`.
 //!
-//! Activity does not know about Rounds. It reads the native stream on its own cursor.
+//! Activity remains one Task-global timeline on its own cursor. Optional Round provenance
+//! comes from immutable collectors the serialized execution driver creates at the actual
+//! Round boundary; Activity consumes them one way and never asks the driver or Lifecycle to
+//! wait. A logical item keeps the attribution bound at its first observation, and an item
+//! whose origin cannot be proven stays unattributed.
 //!
 //! The tailer keeps parser state and never re-uploads. Reading advances the in-memory offset as
 //! soon as complete lines are seen; that offset is only a candidate checkpoint. Persist it only
@@ -16,11 +20,95 @@
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use protocol::{ActivityItem, ActivityStatus, MAX_OUTPUT_TEXT_BYTES};
+use protocol::{ActivityItem, ActivityStatus, TaskId, MAX_OUTPUT_TEXT_BYTES};
 
 use super::{message_event, ActivityEvent, ActivityParser, RunFacts};
 use crate::HarnessKind;
+
+/// One immutable Round boundary the serialized driver observed in `events.jsonl`.
+///
+/// The driver creates it with the bound `task_id`, `round_number`, and `start_offset` when it
+/// opens the Round, and closes it with `end_offset` when the Round settles. Later observations
+/// consume it one way for provenance only; no Activity read or failure feeds back into Round
+/// or Lifecycle handling.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ActivityRoundCollector {
+    pub task_id: TaskId,
+    pub round_number: u32,
+    pub start_offset: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_offset: Option<u64>,
+}
+
+impl ActivityRoundCollector {
+    fn covers(&self, offset: u64) -> bool {
+        offset > self.start_offset && self.end_offset.is_none_or(|end| offset <= end)
+    }
+}
+
+/// One-way in-memory boundary store the driver publishes into at the Round boundary.
+///
+/// The driver updates it synchronously with immutable identity and observed byte offsets; the
+/// Activity tailer snapshots it before polling and persists the collectors in its own
+/// checkpoint. No lock or failure here is on the Lifecycle persistence path beyond the
+/// driver's non-blocking snapshot update.
+#[derive(Debug, Default)]
+pub struct RoundBoundaryStore {
+    collectors: Mutex<Vec<ActivityRoundCollector>>,
+}
+
+impl RoundBoundaryStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<ActivityRoundCollector>> {
+        self.collectors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Bind one immutable collector for a Round at its observed start offset.
+    pub fn begin(&self, task_id: TaskId, round_number: u32, start_offset: u64) {
+        if round_number == 0 {
+            return;
+        }
+        let mut collectors = self.lock();
+        if collectors
+            .iter()
+            .any(|collector| collector.round_number == round_number && collector.task_id == task_id)
+        {
+            return;
+        }
+        collectors.push(ActivityRoundCollector {
+            task_id,
+            round_number,
+            start_offset,
+            end_offset: None,
+        });
+        collectors.sort_by_key(|collector| (collector.start_offset, collector.round_number));
+    }
+
+    /// Close an existing collector at the Round's observed settlement offset.
+    pub fn settle(&self, task_id: &TaskId, round_number: u32, end_offset: u64) {
+        let mut collectors = self.lock();
+        if let Some(collector) = collectors.iter_mut().find(|collector| {
+            collector.task_id == *task_id && collector.round_number == round_number
+        }) {
+            if collector.end_offset.is_none() {
+                collector.end_offset = Some(end_offset.max(collector.start_offset));
+            }
+        }
+    }
+
+    /// A snapshot of every immutable collector known so far.
+    pub fn snapshot(&self) -> Vec<ActivityRoundCollector> {
+        self.lock().clone()
+    }
+}
 
 /// One poll's worth of newly observed Activity plus the state to persist after upload.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -60,6 +148,9 @@ pub struct ActivityCheckpoint {
     pub pending: Vec<PendingCorrelation>,
     /// Run facts observed so far (model, session). Usage is not an Activity concern.
     pub facts: RunFacts,
+    /// Immutable Round collectors persisted with their observed byte intervals.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rounds: Vec<ActivityRoundCollector>,
 }
 
 /// One started-but-unpaired logical item, so a completion after a restart lands on its seq.
@@ -68,6 +159,9 @@ pub struct ActivityCheckpoint {
 pub struct PendingCorrelation {
     pub key: String,
     pub seq: u64,
+    /// The optional attribution bound when the logical item was first observed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round_number: Option<u32>,
 }
 
 impl ActivityCheckpoint {
@@ -78,21 +172,35 @@ impl ActivityCheckpoint {
             next_seq: 0,
             pending: Vec::new(),
             facts: RunFacts::default(),
+            rounds: Vec::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ItemIdentity {
+    seq: u64,
+    round_number: Option<u32>,
 }
 
 struct OpenItem {
     seq: u64,
     event: ActivityEvent,
+    round_number: Option<u32>,
 }
 
 pub struct ActivityTailer {
     parser: ActivityParser,
-    /// Correlation key → the `seq` first assigned to it.
-    seq_by_key: HashMap<String, u64>,
+    /// Correlation key → the `seq` and optional Round bound at first observation.
+    seq_by_key: HashMap<String, ItemIdentity>,
     /// Logical items started but not yet completed, keyed by their correlation key.
     open: HashMap<String, OpenItem>,
+    /// Immutable Round collectors from the execution boundary, persisted in the checkpoint.
+    round_collectors: Vec<ActivityRoundCollector>,
+    /// The Task this tailer belongs to, when bound; collectors for another Task are ignored.
+    task_id: Option<TaskId>,
+    /// Optional live boundary store published by the serialized driver.
+    shared_boundaries: Option<Arc<RoundBoundaryStore>>,
     offset: u64,
     // Scan past an oversized record without checkpointing a partial line.
     oversized_scan: Option<u64>,
@@ -109,7 +217,15 @@ impl ActivityTailer {
         let seq_by_key = checkpoint
             .pending
             .into_iter()
-            .map(|p| (p.key, p.seq))
+            .map(|p| {
+                (
+                    p.key,
+                    ItemIdentity {
+                        seq: p.seq,
+                        round_number: p.round_number,
+                    },
+                )
+            })
             .collect();
         let parser = if restored {
             ActivityParser::restored(kind, checkpoint.facts)
@@ -120,11 +236,74 @@ impl ActivityTailer {
             parser,
             seq_by_key,
             open: HashMap::new(),
+            round_collectors: checkpoint.rounds,
+            task_id: None,
+            shared_boundaries: None,
             offset: checkpoint.offset,
             oversized_scan: None,
             next_seq: checkpoint.next_seq,
             finalized: false,
         }
+    }
+
+    /// Bind this tailer to its Task so only collectors bound to that Task can attribute items.
+    pub fn with_task_id(mut self, task_id: TaskId) -> Self {
+        self.task_id = Some(task_id);
+        self
+    }
+
+    /// Consume immutable Round boundaries published by the serialized driver.
+    pub fn with_boundaries(mut self, boundaries: Arc<RoundBoundaryStore>) -> Self {
+        self.shared_boundaries = Some(boundaries);
+        self
+    }
+
+    /// Merge incoming collectors without ever revising an observed start or attribution.
+    pub fn sync_collectors(&mut self, incoming: Vec<ActivityRoundCollector>) {
+        for collector in incoming {
+            if collector.round_number == 0 {
+                continue;
+            }
+            if self
+                .task_id
+                .as_ref()
+                .is_some_and(|task_id| *task_id != collector.task_id)
+            {
+                continue;
+            }
+            if let Some(existing) = self.round_collectors.iter_mut().find(|stored| {
+                stored.round_number == collector.round_number && stored.task_id == collector.task_id
+            }) {
+                if existing.end_offset.is_none() {
+                    existing.end_offset = collector.end_offset;
+                }
+            } else {
+                self.round_collectors.push(collector);
+            }
+        }
+        self.round_collectors
+            .sort_by_key(|collector| (collector.start_offset, collector.round_number));
+    }
+
+    fn sync_boundaries(&mut self) {
+        if let Some(boundaries) = &self.shared_boundaries {
+            let snapshot = boundaries.snapshot();
+            self.sync_collectors(snapshot);
+        }
+    }
+
+    /// The immutable collector covering a line's observed end offset, bound to this Task.
+    fn round_at(&self, offset: u64) -> Option<u32> {
+        self.round_collectors
+            .iter()
+            .rev()
+            .find(|collector| {
+                self.task_id
+                    .as_ref()
+                    .is_none_or(|task_id| *task_id == collector.task_id)
+                    && collector.covers(offset)
+            })
+            .map(|collector| collector.round_number)
     }
 
     /// Candidate checkpoint covering everything read so far; persist only after all read entries
@@ -136,6 +315,7 @@ impl ActivityTailer {
             .map(|(key, item)| PendingCorrelation {
                 key: key.clone(),
                 seq: item.seq,
+                round_number: item.round_number,
             })
             .collect();
         pending.sort_by_key(|entry| entry.seq);
@@ -144,6 +324,7 @@ impl ActivityTailer {
             next_seq: self.next_seq,
             pending,
             facts: self.parser.facts().clone(),
+            rounds: self.round_collectors.clone(),
         }
     }
 
@@ -154,13 +335,11 @@ impl ActivityTailer {
 
     /// Read one bounded chunk of complete lines. A trailing partial line is deferred.
     ///
-    /// While a Round is open every later byte belongs to that Round, so reading may continue to
-    /// the end of the file. Between Rounds (or before the first Round) reading stops at the last
-    /// driver-proven boundary, so a line that may belong to the next Round is never attributed
-    /// before that Round's `Begin` names its start offset. Before any Round exists there is
-    /// nothing to mis-attribute, so the whole file is read with no Round attribution.
+    /// Read one bounded chunk of complete lines. Activity reads the native stream on its own
+    /// and never waits for a lifecycle boundary; it snapshots whatever immutable collectors the
+    /// driver has already published before parsing.
     pub fn poll(&mut self, events_path: &Path) -> ActivityBatch {
-        // Activity reads the native stream on its own. It does not wait for a lifecycle boundary.
+        self.sync_boundaries();
         self.poll_chunk(events_path, u64::MAX).0
     }
 
@@ -209,6 +388,7 @@ impl ActivityTailer {
                 ..ActivityBatch::default()
             });
         }
+        self.sync_boundaries();
         let (mut batch, more) = self.poll_chunk(events_path, u64::MAX);
         if more {
             return batch;
@@ -220,17 +400,18 @@ impl ActivityTailer {
         self.fill_state(batch)
     }
 
-    /// Re-emit every still-open item as `incomplete`, preserving its seq, payload and order.
+    /// Re-emit every still-open item as `incomplete`, preserving its seq, payload, Round
+    /// attribution and order.
     fn finalize_open(&mut self, batch: &mut ActivityBatch) {
-        let mut open: Vec<(u64, ActivityEvent)> = self
+        let mut open: Vec<(u64, ActivityEvent, Option<u32>)> = self
             .open
             .drain()
-            .map(|(_, item)| (item.seq, item.event))
+            .map(|(_, item)| (item.seq, item.event, item.round_number))
             .collect();
-        open.sort_by_key(|(seq, _)| *seq);
+        open.sort_by_key(|(seq, _, _)| *seq);
         let offset = self.offset;
-        for (seq, event) in open {
-            self.emit(event.into_incomplete(), seq, offset, batch);
+        for (seq, event, round_number) in open {
+            self.emit(event.into_incomplete(), seq, round_number, offset, batch);
         }
     }
 
@@ -238,20 +419,28 @@ impl ActivityTailer {
     fn assign(&mut self, events: Vec<(ActivityEvent, u64)>, batch: &mut ActivityBatch) {
         let mut positions: HashMap<u64, usize> = HashMap::new();
         for (event, offset) in events {
-            let seq = match &event.key {
+            let identity = match &event.key {
                 Some(key) => match self.seq_by_key.get(key) {
-                    Some(seq) => *seq,
+                    Some(identity) => *identity,
                     None => {
-                        let seq = self.take_seq();
-                        self.seq_by_key.insert(key.clone(), seq);
-                        seq
+                        let identity = ItemIdentity {
+                            seq: self.take_seq(),
+                            round_number: self.round_at(offset),
+                        };
+                        self.seq_by_key.insert(key.clone(), identity);
+                        identity
                     }
                 },
-                None => self.take_seq(),
+                None => ItemIdentity {
+                    seq: self.take_seq(),
+                    round_number: self.round_at(offset),
+                },
             };
-            self.track_open(&event, seq);
+            let seq = identity.seq;
+            let round_number = identity.round_number;
+            self.track_open(&event, seq, round_number);
             {
-                let item = self.to_item(event, seq, offset);
+                let item = self.to_item(event, seq, round_number);
                 match positions.get(&seq) {
                     Some(index) => batch.items[*index] = item,
                     None => {
@@ -264,7 +453,7 @@ impl ActivityTailer {
         }
     }
 
-    fn track_open(&mut self, event: &ActivityEvent, seq: u64) {
+    fn track_open(&mut self, event: &ActivityEvent, seq: u64, round_number: Option<u32>) {
         let Some(key) = event.key.clone() else {
             // A keyless running item cannot be paired later; finalize it under a synthetic key
             // so an interrupted one-shot still becomes incomplete.
@@ -274,6 +463,7 @@ impl ActivityTailer {
                     OpenItem {
                         seq,
                         event: event.clone(),
+                        round_number,
                     },
                 );
             }
@@ -286,6 +476,7 @@ impl ActivityTailer {
                     OpenItem {
                         seq,
                         event: event.clone(),
+                        round_number,
                     },
                 );
             }
@@ -297,8 +488,15 @@ impl ActivityTailer {
     }
 
     /// Emit one already-numbered item, coalescing a repeated `seq` within this batch.
-    fn emit(&self, event: ActivityEvent, seq: u64, offset: u64, batch: &mut ActivityBatch) {
-        let item = self.to_item(event, seq, offset);
+    fn emit(
+        &self,
+        event: ActivityEvent,
+        seq: u64,
+        round_number: Option<u32>,
+        _offset: u64,
+        batch: &mut ActivityBatch,
+    ) {
+        let item = self.to_item(event, seq, round_number);
         if let Some(existing) = batch.items.iter_mut().find(|item| item.seq == seq) {
             *existing = item;
         } else {
@@ -319,16 +517,17 @@ impl ActivityTailer {
         seq
     }
 
-    /// Convert a parsed event and its assigned sequence into the canonical wire item, with the
-    /// Round its byte offset belongs to.
-    fn to_item(&self, event: ActivityEvent, seq: u64, _offset: u64) -> ActivityItem {
+    /// Convert a parsed event and its assigned sequence into the canonical wire item, with
+    /// the optional Round attribution bound for its logical identity.
+    fn to_item(&self, event: ActivityEvent, seq: u64, round_number: Option<u32>) -> ActivityItem {
         let parent_seq = event
             .parent_key
             .as_ref()
-            .and_then(|key| self.seq_by_key.get(key).copied());
+            .and_then(|key| self.seq_by_key.get(key).map(|identity| identity.seq));
         ActivityItem {
             seq,
             data: event.data,
+            round_number,
             source_type: event.source_type,
             source_subtype: event.source_subtype,
             source_id: event.source_id,

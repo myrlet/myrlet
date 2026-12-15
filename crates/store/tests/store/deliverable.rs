@@ -21,6 +21,7 @@ fn registration(name: &str, bytes: &[u8]) -> ArtifactRegistrationRequest {
         media_type: Some("text/plain".to_string()),
         size_bytes: bytes.len() as u64,
         sha256: protocol::sha256_hex(bytes),
+        source_round_number: None,
     }
 }
 
@@ -89,6 +90,7 @@ async fn deliverable_parts_update_and_clear_independently() {
             LinkRegistrationRequest {
                 title: Some("Pull request".into()),
                 url: "https://example.com/pr/1".into(),
+                source_round_number: None,
             },
             T0 + 6,
         )
@@ -267,6 +269,7 @@ async fn links_validate_are_bounded_and_only_the_claimant_writes() {
     let invalid = LinkRegistrationRequest {
         title: None,
         url: "javascript:alert(1)".into(),
+        source_round_number: None,
     };
     assert!(matches!(
         store
@@ -277,6 +280,7 @@ async fn links_validate_are_bounded_and_only_the_claimant_writes() {
     let long_title = LinkRegistrationRequest {
         title: Some("x".repeat(300)),
         url: "https://example.com".into(),
+        source_round_number: None,
     };
     assert!(matches!(
         store
@@ -287,6 +291,7 @@ async fn links_validate_are_bounded_and_only_the_claimant_writes() {
     let request = LinkRegistrationRequest {
         title: Some("PR".into()),
         url: "https://example.com/pr/1".into(),
+        source_round_number: None,
     };
     store
         .register_link(
@@ -312,6 +317,7 @@ async fn links_validate_are_bounded_and_only_the_claimant_writes() {
     let conflict = LinkRegistrationRequest {
         title: Some("Other".into()),
         url: "https://example.com/other".into(),
+        source_round_number: None,
     };
     assert!(matches!(
         store
@@ -328,6 +334,7 @@ async fn links_validate_are_bounded_and_only_the_claimant_writes() {
                 LinkRegistrationRequest {
                     title: None,
                     url: format!("https://example.com/{index}"),
+                    source_round_number: None,
                 },
                 T0,
             )
@@ -342,6 +349,7 @@ async fn links_validate_are_bounded_and_only_the_claimant_writes() {
             LinkRegistrationRequest {
                 title: None,
                 url: "https://example.com/over".into(),
+                source_round_number: None,
             },
             T0,
         )
@@ -359,6 +367,7 @@ async fn links_validate_are_bounded_and_only_the_claimant_writes() {
             LinkRegistrationRequest {
                 title: None,
                 url: "https://example.com".into(),
+                source_round_number: None,
             },
             T0,
         )
@@ -507,4 +516,300 @@ async fn a_filesystem_cleanup_failure_after_commit_never_restores_metadata() {
         published.exists(),
         "startup does not delete unreferenced files"
     );
+}
+
+fn stage_with_round(
+    root: &std::path::Path,
+    name: &str,
+    bytes: &[u8],
+    source_round_number: Option<u32>,
+) -> VerifiedArtifact {
+    use std::io::Write;
+    protocol::ensure_private_dir(root).unwrap();
+    let mut file = tempfile::NamedTempFile::new_in(root).unwrap();
+    file.write_all(bytes).unwrap();
+    let mut meta = registration(name, bytes);
+    meta.source_round_number = source_round_number;
+    VerifiedArtifact::verify(file.into_temp_path(), meta).unwrap()
+}
+
+#[tokio::test]
+async fn deliverable_provenance_is_per_object_and_survives_later_rounds() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = submit(
+        &store,
+        "deliverable-provenance",
+        manual_definition("deliverable-provenance"),
+    )
+    .await;
+    store
+        .claim_task(worker(), claim(&record.id), T0)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(worker(), record.id.clone(), begin_first(T0), T0)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = root(&dir);
+    let bytes_one = payload();
+    let bytes_two = b"second round bytes\n".to_vec();
+
+    store
+        .record_result(
+            worker(),
+            record.id.clone(),
+            result(1, Some("# Round 1")),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    store
+        .publish_artifact(
+            root.clone(),
+            worker(),
+            record.id.clone(),
+            "art_r1".into(),
+            stage_with_round(&root, "first.txt", &bytes_one, Some(1)),
+            T0 + 2,
+        )
+        .await
+        .unwrap();
+    store
+        .register_link(
+            worker(),
+            record.id.clone(),
+            "lnk_r1".into(),
+            LinkRegistrationRequest {
+                title: Some("Round one".into()),
+                url: "https://example.com/one".into(),
+                source_round_number: Some(1),
+            },
+            T0 + 3,
+        )
+        .await
+        .unwrap();
+
+    // Round 2 updates the current Task Result and adds its own Deliverable entries.
+    store
+        .report_lifecycle(
+            worker(),
+            record.id.clone(),
+            settle_idle(2, 1, T0 + 4),
+            T0 + 4,
+        )
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(
+            worker(),
+            record.id.clone(),
+            report(
+                3,
+                T0 + 5,
+                protocol::LifecycleEvent::Begin {
+                    round_number: 2,
+                    request_id: Some("req-round-2".into()),
+                },
+            ),
+            T0 + 5,
+        )
+        .await
+        .unwrap();
+    store
+        .record_result(
+            worker(),
+            record.id.clone(),
+            result(2, Some("# Round 2")),
+            T0 + 6,
+        )
+        .await
+        .unwrap();
+    store
+        .publish_artifact(
+            root.clone(),
+            worker(),
+            record.id.clone(),
+            "art_r2".into(),
+            stage_with_round(&root, "second.txt", &bytes_two, Some(2)),
+            T0 + 7,
+        )
+        .await
+        .unwrap();
+    store
+        .register_link(
+            worker(),
+            record.id.clone(),
+            "lnk_r2".into(),
+            LinkRegistrationRequest {
+                title: Some("Round two".into()),
+                url: "https://example.com/two".into(),
+                source_round_number: Some(2),
+            },
+            T0 + 8,
+        )
+        .await
+        .unwrap();
+
+    let detail = store.get_task(record.id.clone()).await.unwrap();
+    assert_eq!(
+        detail
+            .deliverable
+            .result
+            .as_ref()
+            .map(|result| result.markdown.as_str()),
+        Some("# Round 2"),
+        "the Task-level current Deliverable remains"
+    );
+    let artifacts = &detail.deliverable.artifacts;
+    assert_eq!(artifacts.len(), 2);
+    assert_eq!(artifacts[0].id, "art_r1");
+    assert_eq!(artifacts[0].source_round_number, Some(1));
+    assert_eq!(artifacts[1].id, "art_r2");
+    assert_eq!(artifacts[1].source_round_number, Some(2));
+    let links = &detail.deliverable.links;
+    assert_eq!(links.len(), 2);
+    assert_eq!(links[0].id, "lnk_r1");
+    assert_eq!(links[0].source_round_number, Some(1));
+    assert_eq!(links[1].id, "lnk_r2");
+    assert_eq!(links[1].source_round_number, Some(2));
+
+    // The same object ID and metadata with the same provenance is an idempotent retry.
+    assert!(store
+        .publish_artifact(
+            root.clone(),
+            worker(),
+            record.id.clone(),
+            "art_r1".into(),
+            stage_with_round(&root, "first.txt", &bytes_one, Some(1)),
+            T0 + 9,
+        )
+        .await
+        .unwrap()
+        .1
+        .is_none());
+    store
+        .register_link(
+            worker(),
+            record.id.clone(),
+            "lnk_r1".into(),
+            LinkRegistrationRequest {
+                title: Some("Round one".into()),
+                url: "https://example.com/one".into(),
+                source_round_number: Some(1),
+            },
+            T0 + 9,
+        )
+        .await
+        .unwrap();
+
+    // The same IDs with conflicting provenance are refused and keep the earlier source.
+    assert!(matches!(
+        store
+            .publish_artifact(
+                root.clone(),
+                worker(),
+                record.id.clone(),
+                "art_r1".into(),
+                stage_with_round(&root, "first.txt", &bytes_one, Some(2)),
+                T0 + 10,
+            )
+            .await,
+        Err(StoreError::ArtifactConflict)
+    ));
+    assert!(matches!(
+        store
+            .register_link(
+                worker(),
+                record.id.clone(),
+                "lnk_r1".into(),
+                LinkRegistrationRequest {
+                    title: Some("Round one".into()),
+                    url: "https://example.com/one".into(),
+                    source_round_number: Some(2),
+                },
+                T0 + 10,
+            )
+            .await,
+        Err(StoreError::LinkConflict)
+    ));
+
+    // A source Round that does not belong to this Task is rejected; absence stays valid.
+    assert!(matches!(
+        store
+            .publish_artifact(
+                root.clone(),
+                worker(),
+                record.id.clone(),
+                "art_missing_round".into(),
+                stage_with_round(&root, "missing.txt", b"missing", Some(99)),
+                T0 + 11,
+            )
+            .await,
+        Err(StoreError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        store
+            .register_link(
+                worker(),
+                record.id.clone(),
+                "lnk_missing_round".into(),
+                LinkRegistrationRequest {
+                    title: None,
+                    url: "https://example.com/missing".into(),
+                    source_round_number: Some(99),
+                },
+                T0 + 11,
+            )
+            .await,
+        Err(StoreError::InvalidInput(_))
+    ));
+    store
+        .publish_artifact(
+            root.clone(),
+            worker(),
+            record.id.clone(),
+            "art_unknown".into(),
+            stage_with_round(&root, "unknown.txt", b"unknown", None),
+            T0 + 12,
+        )
+        .await
+        .unwrap();
+    store
+        .register_link(
+            worker(),
+            record.id.clone(),
+            "lnk_unknown".into(),
+            LinkRegistrationRequest {
+                title: None,
+                url: "https://example.com/unknown".into(),
+                source_round_number: None,
+            },
+            T0 + 12,
+        )
+        .await
+        .unwrap();
+
+    let detail = store.get_task(record.id.clone()).await.unwrap();
+    let artifact = |id: &str| {
+        detail
+            .deliverable
+            .artifacts
+            .iter()
+            .find(|artifact| artifact.id == id)
+            .unwrap()
+    };
+    let link = |id: &str| {
+        detail
+            .deliverable
+            .links
+            .iter()
+            .find(|link| link.id == id)
+            .unwrap()
+    };
+    assert_eq!(artifact("art_r1").source_round_number, Some(1));
+    assert_eq!(artifact("art_unknown").source_round_number, None);
+    assert_eq!(link("lnk_r1").source_round_number, Some(1));
+    assert_eq!(link("lnk_unknown").source_round_number, None);
 }

@@ -13,7 +13,7 @@ use protocol::{
 };
 
 use super::storage::{ensure_task_dir, final_path, io_error, load_artifact, sync_dir, verifies};
-use super::{ArtifactDownload, ArtifactMetadata, EVENT_DELIVERABLE};
+use super::{validate_source_round, ArtifactDownload, ArtifactMetadata, EVENT_DELIVERABLE};
 use crate::error::StoreError;
 use crate::events::invalidation;
 use crate::task_row::load_task;
@@ -58,6 +58,7 @@ pub(crate) fn publish(
     };
     let tx = conn.transaction()?;
     crate::access::require_upload(&tx, worker_id, task_id)?;
+    validate_source_round(&tx, task_id, request.source_round_number)?;
     let dir = ensure_task_dir(root, task_id)?;
     let published = final_path(root, task_id, artifact_id)?;
     if let Some(stored) = load_artifact(&tx, task_id, artifact_id)? {
@@ -65,6 +66,7 @@ pub(crate) fn publish(
             || stored.media_type != request.media_type
             || stored.size_bytes != request.size_bytes
             || stored.sha256 != request.sha256
+            || stored.source_round_number != request.source_round_number.map(i64::from)
         {
             return Err(StoreError::ArtifactConflict);
         }
@@ -112,7 +114,20 @@ pub(crate) fn publish(
             return Err(StoreError::ArtifactTooLarge);
         }
 
-        tx.execute("INSERT INTO task_artifacts(task_id,artifact_id,name,media_type,size_bytes,sha256,created_at_ms) VALUES (?1,?2,?3,?4,?5,?6,?7)",params![task_id.as_str(),artifact_id,request.name,request.media_type,request.size_bytes as i64,request.sha256,now_ms])?;
+        tx.execute(
+            "INSERT INTO task_artifacts(task_id, artifact_id, name, media_type, size_bytes, \
+             sha256, source_round_number, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                task_id.as_str(),
+                artifact_id,
+                request.name,
+                request.media_type,
+                request.size_bytes as i64,
+                request.sha256,
+                request.source_round_number.map(i64::from),
+                now_ms
+            ],
+        )?;
     }
     // Commit intent first. A crash after rename is recoverable without scanning confirmed bytes.
     tx.commit()?;

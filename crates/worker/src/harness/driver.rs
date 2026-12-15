@@ -7,6 +7,7 @@
 //! handed to the runtime and awaited boundedly before the caller's answer is released.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 use std::time::Duration;
 
 use protocol::{ControlAnswer, ExecutionRef, LifecycleEvent, TaskId};
@@ -19,6 +20,7 @@ use super::codec::Codec;
 use super::follow::Record;
 use super::state::{Action, Call, Machine, Span, Timer, Written, RESPONSE_BOUND};
 use super::{follow, open, RoundSignal};
+use crate::activity::tail::RoundBoundaryStore;
 use crate::adapter::runner::{ExecutionPhase, ProcessRunner};
 use crate::harness::control::{ControlMsg, NativeLaunch, Opened};
 use crate::harness::Harness;
@@ -62,6 +64,8 @@ pub(crate) struct Driver {
     write_bound: Duration,
     /// Where lifecycle signals go; absent when no runtime reports Rounds.
     lifecycle: Option<mpsc::UnboundedSender<RoundSignal>>,
+    /// One-way immutable Round boundaries for Activity provenance.
+    activity_boundaries: Option<Arc<RoundBoundaryStore>>,
     /// Set once a persistence confirmation was lost: the driver stops accepting native work.
     persistence_lost: bool,
     /// Native facts to attach to the next Settle signal.
@@ -137,6 +141,7 @@ impl Driver {
             blind: false,
             write_bound: open::OPEN_BOUND,
             lifecycle: launch.lifecycle,
+            activity_boundaries: launch.activity_boundaries,
             persistence_lost: false,
             pending_facts: None,
         }
@@ -313,10 +318,18 @@ impl Driver {
                 Action::RoundFacts { text, usage } => {
                     self.pending_facts = Some(crate::harness::RoundFacts { text, usage });
                 }
-                Action::Lifecycle {
-                    event,
-                    end_offset: _,
-                } => {
+                Action::Lifecycle { event, end_offset } => {
+                    if let Some(boundaries) = &self.activity_boundaries {
+                        match &event {
+                            LifecycleEvent::Begin { round_number, .. } => {
+                                boundaries.begin(self.task_id.clone(), *round_number, end_offset);
+                            }
+                            LifecycleEvent::Settle { round_number, .. } => {
+                                boundaries.settle(&self.task_id, *round_number, end_offset);
+                            }
+                            _ => {}
+                        }
+                    }
                     self.emit_lifecycle(event).await;
                     if self.persistence_lost {
                         self.replies.clear();
@@ -472,6 +485,7 @@ mod tests {
             task_dir: dir.clone(),
             runner,
             lifecycle: None,
+            activity_boundaries: None,
         });
         assert_eq!(opened.await.unwrap(), Opened::Ready);
         let ended = tokio::time::timeout(std::time::Duration::from_secs(15), exited.recv())
@@ -530,6 +544,7 @@ mod tests {
             task_dir: dir.clone(),
             runner,
             lifecycle: Some(lifecycle_tx),
+            activity_boundaries: None,
         };
         let mut driver = Driver::new(launch, control_tx.clone(), lines);
         // Hand over the startup prompt exactly as `open_session` does, then observe the loss.
@@ -635,6 +650,7 @@ mod tests {
             task_dir: dir.clone(),
             runner,
             lifecycle: Some(lifecycle_tx),
+            activity_boundaries: None,
         };
         let mut driver = Driver::new(launch, control_tx, lines);
         // Open the execution exactly as `open_session` does, so a manual settlement can

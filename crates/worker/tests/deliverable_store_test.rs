@@ -40,6 +40,7 @@ fn artifact(id: &str, staged_path: PathBuf, confirmed: bool) -> PendingArtifact 
         media_type: None,
         size_bytes: 1,
         sha256: protocol::sha256_hex(b"x"),
+        source_round_number: None,
         staged_path,
         confirmed,
         remove_pending: false,
@@ -51,6 +52,7 @@ fn link(id: &str, registered: bool, remove_pending: bool) -> PendingLink {
         link_id: id.into(),
         title: None,
         url: "https://example.com".into(),
+        source_round_number: None,
         registered,
         remove_pending,
     }

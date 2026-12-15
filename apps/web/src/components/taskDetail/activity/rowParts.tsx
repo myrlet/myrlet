@@ -33,6 +33,7 @@ interface RowHeaderProps {
   readonly expanded: boolean;
   readonly bodyId: string;
   readonly kind: string;
+  readonly roundNumber?: number | null;
   readonly trailing?: ReactNode;
   readonly onToggle: () => void;
 }
@@ -49,6 +50,7 @@ export function RowHeader({
   expanded,
   bodyId,
   kind,
+  roundNumber,
   trailing,
   onToggle,
 }: RowHeaderProps) {
@@ -61,6 +63,11 @@ export function RowHeader({
       <span className="log-kind" title={label}>
         {kind}
       </span>
+      {roundNumber != null && (
+        <span className="log-round" title={`Source Round ${roundNumber}`}>
+          Round {roundNumber}
+        </span>
+      )}
       <span className="log-summary" title={preview ?? label}>
         {preview || label}
       </span>

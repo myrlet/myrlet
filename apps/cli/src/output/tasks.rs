@@ -266,14 +266,18 @@ pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()>
         for artifact in &record.deliverable.artifacts {
             writeln!(
                 out,
-                "  {}  {}  {} bytes  {}",
+                "  {}  {}  {} bytes  {}{}",
                 artifact.id,
                 sanitize_terminal(&artifact.name),
                 artifact.size_bytes,
                 artifact
                     .media_type
                     .as_deref()
-                    .unwrap_or("unknown media type")
+                    .unwrap_or("unknown media type"),
+                artifact
+                    .source_round_number
+                    .map(|number| format!("  Round {number}"))
+                    .unwrap_or_default()
             )?;
         }
     }
@@ -282,12 +286,15 @@ pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()>
         for link in &record.deliverable.links {
             writeln!(
                 out,
-                "  {}  {}  {}",
+                "  {}  {}  {}{}",
                 link.id,
                 link.title
                     .as_deref()
                     .map_or_else(|| "untitled".to_string(), sanitize_terminal),
-                sanitize_terminal(&link.url)
+                sanitize_terminal(&link.url),
+                link.source_round_number
+                    .map(|number| format!("  Round {number}"))
+                    .unwrap_or_default()
             )?;
         }
     }
@@ -470,6 +477,10 @@ pub fn task_activity<W: Write>(out: &mut W, page: &ActivityPage) -> io::Result<(
 fn activity_item<W: Write>(out: &mut W, item: &ActivityItem) -> io::Result<()> {
     use protocol::ActivityData;
     let seq = item.seq;
+    let provenance = item
+        .round_number
+        .map(|round| format!(" round={round}"))
+        .unwrap_or_default();
     let error = |value: Option<bool>| match value {
         Some(true) => "true".to_owned(),
         Some(false) => "false".to_owned(),
@@ -478,7 +489,7 @@ fn activity_item<W: Write>(out: &mut W, item: &ActivityItem) -> io::Result<()> {
     match &item.data {
         ActivityData::Lifecycle(data) => writeln!(
             out,
-            "  [{seq}] lifecycle {} {} stop={}",
+            "  [{seq}]{provenance} lifecycle {} {} stop={}",
             label(&data.scope),
             label(&data.phase),
             data.stop_reason
@@ -487,20 +498,20 @@ fn activity_item<W: Write>(out: &mut W, item: &ActivityItem) -> io::Result<()> {
         ),
         ActivityData::Message(data) => writeln!(
             out,
-            "  [{seq}] message {} {} {}",
+            "  [{seq}]{provenance} message {} {} {}",
             label(&data.role),
             label(&data.status),
             sanitize_terminal(&data.text)
         ),
         ActivityData::Reasoning(data) => writeln!(
             out,
-            "  [{seq}] reasoning {} summary={}",
+            "  [{seq}]{provenance} reasoning {} summary={}",
             label(&data.status),
             sanitize_terminal(data.display_summary.as_deref().unwrap_or("none"))
         ),
         ActivityData::ToolCall(data) => writeln!(
             out,
-            "  [{seq}] toolCall {} {} error={} progress={}",
+            "  [{seq}]{provenance} toolCall {} {} error={} progress={}",
             label(&data.status),
             sanitize_terminal(&data.name),
             error(data.is_error),
@@ -508,7 +519,7 @@ fn activity_item<W: Write>(out: &mut W, item: &ActivityItem) -> io::Result<()> {
         ),
         ActivityData::BackgroundTask(data) => writeln!(
             out,
-            "  [{seq}] backgroundTask {} {} status={}",
+            "  [{seq}]{provenance} backgroundTask {} {} status={}",
             sanitize_terminal(&data.task_id),
             label(&data.status),
             sanitize_terminal(data.reported_status.as_deref().unwrap_or("unknown"))
@@ -516,30 +527,42 @@ fn activity_item<W: Write>(out: &mut W, item: &ActivityItem) -> io::Result<()> {
         ActivityData::Notification(data) => match data.url.as_deref() {
             Some(url) => writeln!(
                 out,
-                "  [{seq}] notification {} {}",
+                "  [{seq}]{provenance} notification {} {}",
                 sanitize_terminal(&data.text),
                 sanitize_terminal(url)
             ),
             None => writeln!(
                 out,
-                "  [{seq}] notification {}",
+                "  [{seq}]{provenance} notification {}",
                 sanitize_terminal(&data.text)
             ),
         },
         ActivityData::Error(data) => {
-            writeln!(out, "  [{seq}] error {}", sanitize_terminal(&data.text))
+            writeln!(
+                out,
+                "  [{seq}]{provenance} error {}",
+                sanitize_terminal(&data.text)
+            )
         }
         ActivityData::Output(data) => {
-            writeln!(out, "  [{seq}] output {}", sanitize_terminal(&data.text))
+            writeln!(
+                out,
+                "  [{seq}]{provenance} output {}",
+                sanitize_terminal(&data.text)
+            )
         }
         ActivityData::Unknown(data) => writeln!(
             out,
-            "  [{seq}] unknown {} count={}",
+            "  [{seq}]{provenance} unknown {} count={}",
             sanitize_terminal(item.source_type.as_deref().unwrap_or("unknown")),
             data.count
         ),
         ActivityData::Omitted(data) => {
-            writeln!(out, "  [{seq}] omittedBytes={}", data.omitted_bytes)
+            writeln!(
+                out,
+                "  [{seq}]{provenance} omittedBytes={}",
+                data.omitted_bytes
+            )
         }
     }
 }

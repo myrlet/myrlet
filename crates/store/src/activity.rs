@@ -3,10 +3,11 @@
 //! `POST /v1/worker/tasks/{taskId}/activity` upserts every item by `(task_id, seq)`, so a
 //! replay is never duplicated and an item first uploaded `running` is replaced when it ends.
 //! The Hub stores the canonical wire JSON verbatim and never interprets any Harness format.
-//! The run record merges field by field on the Task's claim row. Activity is Task-scoped
-//! and never references a Round.
+//! The run record merges field by field on the Task's claim row. Activity is Task-scoped:
+//! its optional Round provenance is immutable attribution metadata, never a foreign key or
+//! a dependency on Round arrival.
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use protocol::{
     ActivityItem, ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, HubEventEnvelope,
@@ -34,14 +35,33 @@ fn payload_json(item: &ActivityItem) -> Result<String, StoreError> {
 
 /// Upsert one item by `(task_id, seq)`; returns whether the stored row changed.
 ///
-/// A canonical Round output is frozen once referenced: an upload that tries to rewrite it
-/// is refused rather than silently ignored, so the Round Result never changes.
+/// Attribution is bound at first observation and immutable on upsert. A replay with the same
+/// optional attribution replaces the payload; a different optional attribution is refused
+/// without overwriting the stored item.
 pub(crate) fn upsert_item(
     conn: &Connection,
     task_id: &TaskId,
     item: &ActivityItem,
 ) -> Result<bool, StoreError> {
+    item.validate_round_number().map_err(StoreError::invalid)?;
     let seq = stored_i64(item.seq, "sequence")?;
+    if let Some(existing) = conn
+        .query_row(
+            "SELECT payload_json FROM task_activity WHERE task_id = ?1 AND seq = ?2",
+            params![task_id.as_str(), seq],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+    {
+        let stored: ActivityItem = serde_json::from_str(&existing).map_err(|error| {
+            StoreError::corrupt(format!("stored activity item is unreadable: {error}"))
+        })?;
+        if stored.round_number != item.round_number {
+            return Err(StoreError::invalid(
+                "activity roundNumber conflicts with the stored attribution",
+            ));
+        }
+    }
     let payload = payload_json(item)?;
     let changed = conn.execute(
         "INSERT INTO task_activity (task_id, seq, parent_seq, payload_json) \

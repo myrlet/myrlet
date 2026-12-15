@@ -5,9 +5,10 @@
 //!
 //! Items start at `seq 0` in emission order. The synthetic startup prompt is not an Activity
 //! item: the submitted Task prompt lives on the Task and the exact raw stdout lives in the
-//! Task archive. Activity carries an optional Task-local Round attribution derived from the
-//! serialized driver's byte offsets, never from polling timing. There is no Summary upload:
-//! the canonical final output of a Round travels on its settle lifecycle report.
+//! Task archive. Activity carries an optional Task-local Round attribution bound from the
+//! serialized driver's immutable boundary collectors at first observation; it never asks
+//! which Round is open during parsing or upload. There is no Summary upload: the canonical
+//! final output of a Round travels on its settle lifecycle report.
 
 use std::path::PathBuf;
 
@@ -292,6 +293,10 @@ fn split_prefix(
 /// ordinary `data`.
 fn oversized_placeholder(item: &ActivityItem, bytes: usize) -> ActivityItem {
     let mut placeholder = ActivityItem::omitted(item.seq, bytes as u64);
+    placeholder.round_number = item.round_number;
+    placeholder.source_type = item.source_type.clone();
+    placeholder.source_subtype = item.source_subtype.clone();
+    placeholder.source_id = item.source_id.clone();
     placeholder.parent_seq = item.parent_seq;
     placeholder.timestamp_ms = item.timestamp_ms;
     placeholder
@@ -482,6 +487,18 @@ mod tests {
             assert_eq!(next_count, 1);
             assert_eq!(next[0].seq, 8);
         }
+    }
+
+    #[test]
+    fn an_omitted_placeholder_preserves_the_original_round_attribution() {
+        let mut huge = message(7, "x".repeat(4096));
+        huge.round_number = Some(2);
+        huge.parent_seq = Some(3);
+        let placeholder = oversized_placeholder(&huge, 5000);
+        assert!(placeholder.is_omitted());
+        assert_eq!(placeholder.round_number, Some(2));
+        assert_eq!(placeholder.parent_seq, Some(3));
+        assert_eq!(placeholder.seq, 7);
     }
 
     #[test]

@@ -312,6 +312,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
         pending: vec![PendingCorrelation {
             key: "tool:t1".to_owned(),
             seq: 2,
+            round_number: Some(1),
         }],
         facts: RunFacts {
             turn_id: None,
@@ -319,6 +320,12 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
             session_id: Some("session-a".to_owned()),
             end_outcome: None,
         },
+        rounds: vec![execution::ActivityRoundCollector {
+            task_id: TaskId::new("EBG07C41Z7BN7X9J"),
+            round_number: 1,
+            start_offset: 0,
+            end_offset: Some(accepted.len() as u64),
+        }],
     };
     execution::save_activity_checkpoint(&events_dir.join("activity.json"), &checkpoint)
         .expect("activity checkpoint");
@@ -348,6 +355,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
     }
 
     let mut seqs: Vec<(u64, String)> = Vec::new();
+    let mut rounds: Vec<(u64, Option<u32>)> = Vec::new();
     let mut run = None;
     for _ in 0..20 {
         match tokio::time::timeout(Duration::from_secs(5), hub.next_report()).await {
@@ -355,6 +363,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
                 items, run: facts, ..
             }) => {
                 seqs.extend(items.iter().map(|item| (item.seq, status_label(item))));
+                rounds.extend(items.iter().map(|item| (item.seq, item.round_number)));
                 run = facts.or(run);
             }
             Ok(_) => {}
@@ -372,6 +381,12 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
         seqs.iter()
             .any(|(seq, status)| *seq == 2 && status.contains("Completed")),
         "the post-restart completion reuses seq 2 and marks it Completed: {seqs:?}"
+    );
+    assert!(
+        rounds
+            .iter()
+            .any(|(seq, round)| *seq == 2 && *round == Some(1)),
+        "the restarted item keeps its checkpointed Round attribution: {rounds:?}"
     );
     // Everything else parsed after the restart takes a fresh sequence (the checkpoint's
     // `nextSeq`), never one the accepted prefix already spent.

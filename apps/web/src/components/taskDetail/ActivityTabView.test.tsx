@@ -649,3 +649,36 @@ it("lets keyboard users scrub in event order without inventing missing timestamp
   expect(target.querySelector("time")).toBeNull();
   expect(target.querySelector(".log-time")?.textContent).toBe("#001");
 });
+
+it("shows optional Round provenance on each Activity item without reordering the timeline", () => {
+  const items: ActivityItem[] = [
+    {
+      seq: 0,
+      roundNumber: 1,
+      kind: "message",
+      data: { role: "assistant", status: "completed", text: "first round" },
+    },
+    {
+      seq: 1,
+      kind: "message",
+      data: { role: "assistant", status: "completed", text: "unknown origin" },
+    },
+    {
+      seq: 2,
+      roundNumber: 2,
+      kind: "message",
+      data: { role: "assistant", status: "completed", text: "second round" },
+    },
+  ];
+  render(
+    <ActivityTabView
+      task={makeTaskRecord("round-provenance")}
+      activity={makeActivityState(items)}
+      onCopyText={vi.fn()}
+    />,
+  );
+  expect(screen.getByText("Round 1")).toBeTruthy();
+  expect(screen.getByText("Round 2")).toBeTruthy();
+  const rows = document.querySelectorAll<HTMLElement>(".activity-row");
+  expect([...rows].map((row) => row.dataset.seq)).toEqual(["0", "1", "2"]);
+});

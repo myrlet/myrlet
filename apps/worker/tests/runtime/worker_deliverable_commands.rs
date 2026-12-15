@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use execution::WorkerConfig;
-use execution::{LocalTaskRecord, PendingArtifact, PendingLink, TaskStore};
+use execution::{LocalRound, LocalTaskRecord, PendingArtifact, PendingLink, TaskStore};
 use protocol::{
     ensure_private_dir, write_private_file_atomic, DeliverableOutcome, ExecutorKind, LocalCommand,
     LocalReply, MyrletHome, SlotId, TaskId,
@@ -64,6 +64,7 @@ fn confirmed_artifact(dir: &Path, artifact_id: &str) -> PendingArtifact {
         media_type: None,
         size_bytes: 1,
         sha256: protocol::sha256_hex(b"x"),
+        source_round_number: None,
         staged_path: dir.join("artifacts").join(artifact_id),
         confirmed: true,
         remove_pending: false,
@@ -75,6 +76,7 @@ fn registered_link(link_id: &str) -> PendingLink {
         link_id: link_id.into(),
         title: Some("Existing".into()),
         url: "https://example.com/existing".into(),
+        source_round_number: None,
         registered: true,
         remove_pending: false,
     }
@@ -457,6 +459,7 @@ async fn a_missing_staged_copy_is_discarded_as_unrecoverable() {
         media_type: None,
         size_bytes: 16,
         sha256: protocol::sha256_hex(b"0123456789abcdef"),
+        source_round_number: None,
         staged_path: missing.clone(),
         confirmed: false,
         remove_pending: false,
@@ -498,6 +501,7 @@ async fn a_truncated_staged_copy_is_discarded_as_unrecoverable() {
         media_type: None,
         size_bytes: 16,
         sha256: protocol::sha256_hex(b"0123456789abcdef"),
+        source_round_number: None,
         staged_path: staged.clone(),
         confirmed: false,
         remove_pending: false,
@@ -574,4 +578,82 @@ async fn a_stale_deliverable_write_forces_a_reconnect_and_confirms() {
     );
 
     support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn commands_capture_the_open_round_and_keep_it_across_retry_and_restart() {
+    let mut hub = support::start_with_deliverable_mode(DeliverableMode::Success).await;
+    let (_directory, home) = support::temp_home();
+    let id = "D1A2B3C4E5F6G7H8";
+    let dir = task_dir(&home, id);
+    let mut record = LocalTaskRecord::new(
+        TaskId::new(id),
+        SlotId::new("slot-1"),
+        ExecutorKind::Process,
+        dir,
+    );
+    record.rounds.push(LocalRound {
+        number: 1,
+        started_at_ms: 1,
+        ended_at_ms: None,
+        request_id: None,
+        result_text: None,
+        usage: None,
+        result_pending: false,
+        usage_pending: false,
+    });
+    TaskStore::open(home.worker_tasks_dir())
+        .expect("store")
+        .register_if_absent(record)
+        .expect("seed record");
+    let (worker, shutdown) = start_worker(&mut hub, &home, true).await;
+    let socket = home.worker_control_socket();
+    let source = source_file(&home, "rounded.txt", b"round one bytes");
+
+    let added = command(&socket, &artifact_add(id, &source));
+    assert_eq!(
+        added.deliverable_outcome,
+        Some(DeliverableOutcome::Confirmed)
+    );
+    let artifact_id = added.artifact_id.expect("artifact id");
+    let linked = command(&socket, &link_add(id));
+    assert_eq!(
+        linked.deliverable_outcome,
+        Some(DeliverableOutcome::Confirmed)
+    );
+    let link_id = linked.link_id.expect("link id");
+
+    // The acceptance-time Round is persisted in the durable pending intent and survives
+    // a Worker restart.
+    let stored_record = stored(&home, id);
+    let artifact = stored_record
+        .deliverable_artifacts
+        .iter()
+        .find(|artifact| artifact.artifact_id == artifact_id)
+        .expect("artifact intent");
+    assert_eq!(artifact.source_round_number, Some(1));
+    let link = stored_record
+        .deliverable_links
+        .iter()
+        .find(|link| link.link_id == link_id)
+        .expect("link intent");
+    assert_eq!(link.source_round_number, Some(1));
+    support::stop_worker(worker, shutdown).await;
+
+    let reloaded = TaskStore::open(home.worker_tasks_dir())
+        .expect("store")
+        .get(&TaskId::new(id))
+        .expect("record");
+    let artifact = reloaded
+        .deliverable_artifacts
+        .iter()
+        .find(|artifact| artifact.artifact_id == artifact_id)
+        .expect("reloaded artifact intent");
+    assert_eq!(artifact.source_round_number, Some(1));
+    let link = reloaded
+        .deliverable_links
+        .iter()
+        .find(|link| link.link_id == link_id)
+        .expect("reloaded link intent");
+    assert_eq!(link.source_round_number, Some(1));
 }

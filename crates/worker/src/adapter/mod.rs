@@ -22,6 +22,7 @@ use std::time::Duration;
 use thiserror::Error;
 use tokio::sync::mpsc::Sender;
 
+use crate::activity::tail::RoundBoundaryStore;
 use crate::config::ExecutorConfig;
 use crate::harness::HarnessKind;
 use crate::harness::RoundSignal;
@@ -66,6 +67,9 @@ pub struct SubmitRequest {
     pub hub_ca_file: Option<PathBuf>,
     /// Where the adapter publishes the Round lifecycle it observes.
     pub lifecycle: LifecycleSender,
+    /// One-way immutable Round boundaries for Activity provenance. Absent in plain tests or
+    /// non-Harness executions; Lifecycle never waits on it.
+    pub activity_boundaries: Option<Arc<RoundBoundaryStore>>,
 }
 
 /// The generic Harness Adapter surface: submit one Task, cancel one execution.

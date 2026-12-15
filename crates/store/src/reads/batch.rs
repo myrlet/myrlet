@@ -452,8 +452,9 @@ fn load_artifacts(
     let mut map: HashMap<TaskId, Vec<ArtifactMetadata>> = HashMap::new();
     for chunk in ids.chunks(PARAM_CHUNK) {
         let sql = format!(
-            "SELECT task_id, artifact_id, name, media_type, size_bytes, sha256 \
-             FROM task_artifacts WHERE task_id IN ({}) AND confirmed_at_ms IS NOT NULL \
+            "SELECT task_id, artifact_id, name, media_type, size_bytes, sha256, \
+             source_round_number FROM task_artifacts \
+             WHERE task_id IN ({}) AND confirmed_at_ms IS NOT NULL \
              ORDER BY task_id ASC, artifact_id ASC",
             placeholders(chunk.len())
         );
@@ -466,12 +467,19 @@ fn load_artifacts(
                 row.get::<_, Option<String>>(3)?,
                 row.get::<_, i64>(4)?,
                 row.get::<_, String>(5)?,
+                row.get::<_, Option<i64>>(6)?,
             ))
         })?;
         for row in rows {
-            let (task_id, id, name, media_type, size_bytes, sha256) = row?;
+            let (task_id, id, name, media_type, size_bytes, sha256, source_round_number) = row?;
             let size_bytes = u64::try_from(size_bytes)
                 .map_err(|_| StoreError::corrupt("stored Artifact size is negative"))?;
+            let source_round_number = source_round_number
+                .map(|number| {
+                    u32::try_from(number)
+                        .map_err(|_| StoreError::corrupt("stored Artifact source Round is invalid"))
+                })
+                .transpose()?;
             map.entry(TaskId::new(task_id))
                 .or_default()
                 .push(ArtifactMetadata {
@@ -480,6 +488,7 @@ fn load_artifacts(
                     media_type,
                     size_bytes,
                     sha256,
+                    source_round_number,
                 });
         }
     }
@@ -494,8 +503,8 @@ fn load_links(
     let mut map: HashMap<TaskId, Vec<LinkMetadata>> = HashMap::new();
     for chunk in ids.chunks(PARAM_CHUNK) {
         let sql = format!(
-            "SELECT task_id, link_id, title, url FROM task_links WHERE task_id IN ({}) \
-             ORDER BY task_id ASC, link_id ASC",
+            "SELECT task_id, link_id, title, url, source_round_number FROM task_links \
+             WHERE task_id IN ({}) ORDER BY task_id ASC, link_id ASC",
             placeholders(chunk.len())
         );
         let mut stmt = conn.prepare(&sql)?;
@@ -505,13 +514,25 @@ fn load_links(
                 row.get::<_, String>(1)?,
                 row.get::<_, Option<String>>(2)?,
                 row.get::<_, String>(3)?,
+                row.get::<_, Option<i64>>(4)?,
             ))
         })?;
         for row in rows {
-            let (task_id, id, title, url) = row?;
+            let (task_id, id, title, url, source_round_number) = row?;
+            let source_round_number = source_round_number
+                .map(|number| {
+                    u32::try_from(number)
+                        .map_err(|_| StoreError::corrupt("stored Link source Round is invalid"))
+                })
+                .transpose()?;
             map.entry(TaskId::new(task_id))
                 .or_default()
-                .push(LinkMetadata { id, title, url });
+                .push(LinkMetadata {
+                    id,
+                    title,
+                    url,
+                    source_round_number,
+                });
         }
     }
     Ok(map)

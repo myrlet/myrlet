@@ -124,6 +124,10 @@ pub struct PendingArtifact {
     pub size_bytes: u64,
     /// Lowercase hex SHA-256 of the staged bytes.
     pub sha256: String,
+    /// Immutable source Round captured when the local command was accepted; absent when no
+    /// Round was provably open then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_round_number: Option<u32>,
     /// `worker/tasks/<taskId>/artifacts/<artifactId>`.
     pub staged_path: PathBuf,
     /// The Hub verified and published the Artifact; the staged copy may be released.
@@ -139,6 +143,10 @@ pub struct PendingLink {
     pub link_id: String,
     pub title: Option<String>,
     pub url: String,
+    /// Immutable source Round captured when the local command was accepted; absent when no
+    /// Round was provably open then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_round_number: Option<u32>,
     /// The Hub stored this Link.
     pub registered: bool,
     /// A removal was requested and still owes a Hub DELETE.

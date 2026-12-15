@@ -142,6 +142,7 @@
 }
 .log-time,
 .log-kind,
+.log-round,
 .log-status,
 .activity-trailing-group {
   font-size: 11px;

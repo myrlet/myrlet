@@ -21,5 +21,6 @@ pub(super) fn submit_request_with(task_dir: &Path, task_id: &str) -> SubmitReque
         hub_url: None,
         hub_ca_file: None,
         lifecycle,
+        activity_boundaries: None,
     }
 }

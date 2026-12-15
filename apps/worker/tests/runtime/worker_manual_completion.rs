@@ -961,6 +961,20 @@ done\n",
         ["answer 1", "answer 2"],
         "each turn's assistant output is uploaded once, in order"
     );
+    let assistant_rounds: Vec<Option<u32>> = items
+        .iter()
+        .filter_map(|item| match &item.data {
+            ActivityData::Message(data) if data.role == protocol::MessageRole::Assistant => {
+                Some(item.round_number)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        assistant_rounds,
+        [Some(1), Some(2)],
+        "the two Rounds' Activity stays attributed to its source Round on one Task timeline"
+    );
 
     // The startup prompt is not an Activity item (it is the first replay); the appended
     // message is the only genuine user item, echoed by the second turn.

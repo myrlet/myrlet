@@ -49,7 +49,8 @@ impl RuntimeCore {
             if let Some(harness) = HarnessKind::for_kind(record.executor_kind)
                 .filter(|_| submitted && record.submit_error.is_none())
             {
-                let tailer = ActivityTailer::new(harness, checkpoint);
+                let tailer =
+                    ActivityTailer::new(harness, checkpoint).with_task_id(record.task_id.clone());
                 entry.seed_activity(ActivityTracker::new(tailer, record.events_path()));
             }
             let Some(execution_ref) = record.execution_ref.clone() else {

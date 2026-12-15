@@ -73,12 +73,15 @@ impl RuntimeCore {
             events_path,
         } = launch;
         let entry = self.registry.entry(&task_id);
+        let activity_boundaries = entry.activity_boundaries();
         // Seed an empty Activity tracker and the ordered lifecycle pump **before** submission:
         // the driver publishes its first Round signal on that channel, and the pump must already
         // be able to attribute its bytes. Neither step holds a lock the launch needs.
         if let Some(harness) = HarnessKind::for_kind(kind) {
             entry.seed_activity(ActivityTracker::new(
-                ActivityTailer::new(harness, ActivityCheckpoint::fresh()),
+                ActivityTailer::new(harness, ActivityCheckpoint::fresh())
+                    .with_task_id(task_id.clone())
+                    .with_boundaries(activity_boundaries.clone()),
                 events_path,
             ));
         }
@@ -93,6 +96,7 @@ impl RuntimeCore {
             hub_url: Some(self.config.hub.clone()),
             hub_ca_file: self.config.hub_ca_file.clone(),
             lifecycle,
+            activity_boundaries: Some(activity_boundaries),
         };
         match adapter.submit(request, self.on_exit.clone()).await {
             Ok(execution_ref) => {

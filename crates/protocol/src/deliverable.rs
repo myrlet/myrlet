@@ -70,6 +70,9 @@ pub struct ArtifactMetadata {
     pub size_bytes: u64,
     /// Lowercase hex SHA-256 of the exact stored bytes.
     pub sha256: String,
+    /// Optional source Round of the registration; absent means unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_round_number: Option<u32>,
 }
 
 /// One external Link: a URL and an optional display title. The Hub never fetches it.
@@ -79,6 +82,9 @@ pub struct LinkMetadata {
     pub id: String,
     pub title: Option<String>,
     pub url: String,
+    /// Optional source Round of the registration; absent means unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_round_number: Option<u32>,
 }
 
 /// `PUT /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}` request: register
@@ -91,6 +97,9 @@ pub struct ArtifactRegistrationRequest {
     pub size_bytes: u64,
     /// Lowercase hex SHA-256 of the exact file bytes.
     pub sha256: String,
+    /// Optional source Round captured at local command acceptance; absent means unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_round_number: Option<u32>,
 }
 
 impl ArtifactRegistrationRequest {
@@ -105,6 +114,9 @@ impl ArtifactRegistrationRequest {
         }
         if !is_lowercase_sha256(&self.sha256) {
             return Err(ArtifactValidationError::InvalidSha256);
+        }
+        if self.source_round_number == Some(0) {
+            return Err(ArtifactValidationError::InvalidSourceRound);
         }
         Ok(())
     }
@@ -125,6 +137,9 @@ pub struct ArtifactUploadReceipt {
 pub struct LinkRegistrationRequest {
     pub title: Option<String>,
     pub url: String,
+    /// Optional source Round captured at local command acceptance; absent means unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_round_number: Option<u32>,
 }
 
 impl LinkRegistrationRequest {
@@ -133,6 +148,9 @@ impl LinkRegistrationRequest {
         validate_link_url(&self.url)?;
         if let Some(title) = &self.title {
             validate_link_title(title)?;
+        }
+        if self.source_round_number == Some(0) {
+            return Err(LinkValidationError::InvalidSourceRound);
         }
         Ok(())
     }
@@ -238,6 +256,8 @@ pub enum ArtifactValidationError {
     TooLarge,
     #[error("the Artifact sha256 must be 64 lowercase hex characters")]
     InvalidSha256,
+    #[error("the source Round must be a positive number")]
+    InvalidSourceRound,
 }
 
 /// Rejection reasons for invalid Link metadata.
@@ -247,6 +267,8 @@ pub enum LinkValidationError {
     InvalidUrl,
     #[error("the Link title is not valid")]
     InvalidTitle,
+    #[error("the source Round must be a positive number")]
+    InvalidSourceRound,
 }
 
 #[cfg(test)]
@@ -267,18 +289,22 @@ mod tests {
                 media_type: Some("application/pdf".into()),
                 size_bytes: 10,
                 sha256: "b".repeat(64),
+                source_round_number: Some(1),
             }],
             links: vec![LinkMetadata {
                 id: "lnk_1".into(),
                 title: Some("PR".into()),
                 url: "https://example.com/pr/1".into(),
+                source_round_number: Some(2),
             }],
         };
         let value = serde_json::to_value(&deliverable).unwrap();
         assert!(value.get("summary").is_none(), "the Summary part is gone");
         assert_eq!(value["result"]["recordedAtMs"], 7);
         assert_eq!(value["artifacts"][0]["sizeBytes"], 10);
+        assert_eq!(value["artifacts"][0]["sourceRoundNumber"], 1);
         assert_eq!(value["links"][0]["url"], "https://example.com/pr/1");
+        assert_eq!(value["links"][0]["sourceRoundNumber"], 2);
     }
 
     #[test]
@@ -314,6 +340,7 @@ mod tests {
             media_type: Some("application/pdf".into()),
             size_bytes: 1,
             sha256: "a".repeat(64),
+            source_round_number: None,
         };
         assert!(base("report.pdf").validate().is_ok());
         for bad in ["../report.pdf", "a/b", "a\\b", "..", ".", "a\u{0}b"] {
@@ -334,6 +361,12 @@ mod tests {
             bad_sha.validate(),
             Err(ArtifactValidationError::InvalidSha256)
         );
+        let mut bad_round = base("x");
+        bad_round.source_round_number = Some(0);
+        assert_eq!(
+            bad_round.validate(),
+            Err(ArtifactValidationError::InvalidSourceRound)
+        );
     }
 
     #[test]
@@ -341,6 +374,7 @@ mod tests {
         let request = |url: &str| LinkRegistrationRequest {
             title: Some("PR".into()),
             url: url.into(),
+            source_round_number: None,
         };
         assert!(request("https://example.com/pr/1").validate().is_ok());
         assert!(request("http://example.com").validate().is_ok());
@@ -360,6 +394,12 @@ mod tests {
         assert_eq!(
             long_title.validate(),
             Err(LinkValidationError::InvalidTitle)
+        );
+        let mut bad_round = request("https://example.com");
+        bad_round.source_round_number = Some(0);
+        assert_eq!(
+            bad_round.validate(),
+            Err(LinkValidationError::InvalidSourceRound)
         );
     }
 }
