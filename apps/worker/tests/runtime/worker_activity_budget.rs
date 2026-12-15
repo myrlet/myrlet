@@ -800,3 +800,99 @@ async fn activity_is_uploaded_when_lifecycle_posts_fail() {
     );
     support::stop_worker(worker, shutdown).await;
 }
+
+/// Start a fake `claude` that runs `script` after the startup prompt and then exits, so the
+/// observed process-group disappearance drives Finish.
+async fn start_exiting_claude(
+    hub: &mut support::StubHub,
+    home: &MyrletHome,
+    script: &str,
+) -> (
+    tokio::task::JoinHandle<Result<(), worker::RuntimeError>>,
+    watch::Sender<bool>,
+) {
+    use std::os::unix::fs::PermissionsExt;
+    let fake = home.worker_dir().join("fake-claude");
+    std::fs::write(
+        &fake,
+        format!("#!/bin/sh\nIFS= read -r prompt || exit 1\n{script}\n"),
+    )
+    .expect("write fake claude");
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    write_config(
+        home,
+        &support::claude_yaml(&hub.url, 1, fake.to_str().expect("utf-8 path")),
+    );
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    hub.complete_handshake().await;
+    (worker, shutdown)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_progress_post_before_settle_is_retired_and_finish_converges() {
+    const TASK: &str = "R3P5T7V9X1Z3B5D7";
+    let mut hub = support::start_with_claude_lost_progress_ack(1).await;
+    let (_directory, home) = temp_home();
+    let script = r#"umask 077
+mkdir -p rounds/1
+printf '%s' '{"progress":[{"index":1,"title":"Before settle","status":"running","estimateMin":1}]}' > rounds/1/progress.json
+printf '%s\n' '{"type":"assistant","message":{"content":[]},"parent_tool_use_id":null}'
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"session-a"}'"#;
+    let (worker, shutdown) = start_exiting_claude(&mut hub, &home, script).await;
+    hub.send_frame(support::wakeup_frame(TASK));
+    let reports = collect_until_finish(&mut hub).await;
+
+    assert!(
+        reports.iter().any(|report| matches!(
+            report,
+            Report::Progress { report, .. }
+                if report.progress[0].title == "Before settle"
+        )),
+        "the failed pre-Settle Progress POST is observed: {reports:?}"
+    );
+    assert!(
+        reports.iter().any(|report| matches!(
+            report,
+            Report::Lifecycle {
+                event: protocol::LifecycleEvent::Settle {
+                    round_number: 1,
+                    ..
+                },
+                ..
+            }
+        )),
+        "the Round settles after the failed Progress POST: {reports:?}"
+    );
+    assert!(
+        support::eventually(
+            || support::stored_record(&home, TASK).is_some_and(|record| record.settled()),
+            Duration::from_secs(10)
+        )
+        .await,
+        "the retired Progress intent no longer keeps the Task unsettled"
+    );
+    let record = support::stored_record(&home, TASK).expect("record");
+    assert!(
+        record
+            .round_progress
+            .iter()
+            .all(|progress| progress.pending.is_none()),
+        "a pending Progress intent is retired when Settle is acknowledged: {record:?}"
+    );
+    let retried = tokio::time::timeout(Duration::from_millis(1200), async {
+        loop {
+            if matches!(hub.next_report().await, Report::Progress { .. }) {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(
+        retried.is_err(),
+        "a settled Round does not retry its retired Progress"
+    );
+    support::stop_worker(worker, shutdown).await;
+}

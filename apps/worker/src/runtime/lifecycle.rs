@@ -152,16 +152,36 @@ impl RuntimeCore {
                     );
                     return Flush::Deferred;
                 }
+                let ack_task = task_id.clone();
                 let saved = blocking::update_record(
                     Arc::clone(&self.store),
                     task_id.clone(),
                     move |record| {
-                        if matches!(
-                            record.lifecycle.acknowledge(seq),
-                            Some(LifecycleEvent::Finish)
-                        ) {
-                            record.mark_finish_acked();
-                            record.terminal_at_ms.get_or_insert_with(crate::now_ms);
+                        match record.lifecycle.acknowledge(seq) {
+                            Some(LifecycleEvent::Settle { round_number, .. }) => {
+                                // The Hub closes the Round when Settle is accepted, so a
+                                // pending Progress intent that could not be posted before
+                                // that point can never be accepted. Retire the best-effort
+                                // intent; the Hub keeps its last accepted snapshot.
+                                if let Some(progress) = record
+                                    .round_progress
+                                    .iter_mut()
+                                    .find(|progress| progress.round_number == round_number)
+                                {
+                                    if progress.pending.take().is_some() {
+                                        tracing::warn!(
+                                            task = %ack_task,
+                                            round = round_number,
+                                            "pending Progress was retired when the Round settled"
+                                        );
+                                    }
+                                }
+                            }
+                            Some(LifecycleEvent::Finish) => {
+                                record.mark_finish_acked();
+                                record.terminal_at_ms.get_or_insert_with(crate::now_ms);
+                            }
+                            _ => {}
                         }
                     },
                 )

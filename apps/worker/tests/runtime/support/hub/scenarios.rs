@@ -195,6 +195,16 @@ pub async fn start_with_lost_progress_ack(count: usize) -> StubHub {
     .await
 }
 
+/// Resolve claims as the `claude` Executor kind and fail the first `count` Progress writes.
+pub async fn start_with_claude_lost_progress_ack(count: usize) -> StubHub {
+    launch(Options {
+        executor_kind: Some(ExecutorKind::Claude),
+        progress_failures: count,
+        ..Options::default()
+    })
+    .await
+}
+
 /// Observe the Progress report, then hold its successful response until released.
 pub async fn start_with_progress_gate(gate: Arc<tokio::sync::Notify>) -> StubHub {
     launch(Options {
