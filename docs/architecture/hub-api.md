@@ -122,7 +122,7 @@ Rounds are durable Task-local children read only through bounded routes; there i
 - `RoundSummary` carries `taskId`, `number`, `startedAtMs`, nullable `endedAtMs`, nullable `reason`, nullable `requestId`, `completedSteps`, `knownSteps`, `hasResult`, and nullable `usage`. `reason` is one of `idle`, `closed`, `terminated`, `cancelled`, `timeout`; `requestId` is the correlated append that opened the Round when one was recorded.
 - `RoundDetail` flattens the same summary and adds `progress` (the ordered Round-local step array, `null` when unreported) and `result` (the Round Result text, `null` when no complete output exists). `RoundDetail` never carries the Task-wide Result.
 - `RoundPage` returns `rounds` ascending and `nextAfter` (the last returned number, `null` on the last page). The page stops at the fixed [rounds page bound](storage.md#fixed-constants).
-- An unknown `round` filter or `rounds/{number}` for a Task outside the caller's visibility follows the Task read rule; a valid Task with a number that never existed is `404 NotFound`. Related-Task summaries never grant access to Round data or outputs.
+- A request for `rounds/{number}` for a Task outside the caller's visibility follows the Task read rule; a valid Task with a number that never existed is `404 NotFound`. Related-Task summaries never grant access to Round data or outputs.
 
 ### Task list filters and pagination
 
@@ -194,7 +194,7 @@ Local Root has no HTTP route. `myrlet --local ...` connects to `$MYRLET_HOME/hub
 | `GET /v1/tasks/{id}/eligibility` | Owner/Admin may inspect any Task. Worker may inspect only its claimed Task or a directly related Task. Diagnostics are owned by [Eligibility diagnostics](#eligibility-diagnostics). |
 | `GET /v1/tasks/{id}/rounds?after=<number>&limit=<n>` | Owner/Admin for any Task; the claiming Worker for its own Task. Rounds ordered by ascending `number`, starting after `after`. `limit` defaults to 20 and accepts `1..=100`; an unknown or repeated parameter or an out-of-range `limit` is `400 InvalidInput`. Returns `RoundPage { rounds: [RoundSummary], nextAfter: <number>|null }`. |
 | `GET /v1/tasks/{id}/rounds/{number}` | Owner/Admin for any Task; the claiming Worker for its own Task. Returns `RoundDetail`, the flattened `RoundSummary` plus `progress` and `result`. A number that never existed is `404 NotFound`. |
-| `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>&round=<number>` | Owner/Admin for any Task; the claiming Worker for its own Task. Paginated Activity timeline ordered by `seq`. Pages stop at 2 MiB of items or the requested limit. Continue with `nextSeq`. `after`, `limit`, and the optional `round` filter are the only accepted query parameters; an unknown or repeated parameter or an out-of-range `limit` (`1..=1000`, default `200`) is `400 InvalidInput`. A `round` filter returns only items attributed to that Round; it is not a permission boundary. |
+| `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>` | Owner/Admin for any Task; the claiming Worker for its own Task. Paginated Activity timeline ordered by `seq`. Pages stop at 2 MiB of items or the requested limit. Continue with `nextSeq`. `after` and `limit` are the only accepted query parameters; an unknown or repeated parameter or an out-of-range `limit` (`1..=1000`, default `200`) is `400 InvalidInput`. Round grouping uses the optional item provenance on the existing Task timeline. |
 | `GET /v1/tasks/{id}/archive` | Owner/Admin for any Task; the claiming Worker for its own Task. The exact uncompressed Harness stdout bytes; `404` when absent or unconfirmed. Never included in summaries or related reads. |
 | `GET /v1/tasks/{taskId}/deliverable/artifacts/{artifactId}` | Owner/Admin for any Task; the claiming Worker for its own Task. Downloads one confirmed Artifact as an attachment. |
 | `GET /v1/events` | Owner/Admin. [Live invalidation](#live-invalidation) only. |
@@ -340,10 +340,7 @@ Lifecycle, Progress, Result, Activity, Deliverable writes, and the raw archive a
   "event": {
     "kind": "settle",
     "roundNumber": 2,
-    "reason": "idle",
-    "output": { "seq": 41, "kind": "output", "data": { "text": "Updated the changelog." } },
-    "usage": { "inputTokens": 1200, "outputTokens": 340, "cacheReadTokens": 0, "cacheWriteTokens": 0, "reasoningTokens": null },
-    "progress": { "roundNumber": 2, "observedAtMs": 1764070000550, "progress": [] }
+    "reason": "idle"
   }
 }
 ```
@@ -391,7 +388,7 @@ Returns `WorkerResultView { taskId, text, recordedAtMs, resultSha256 }` for the 
     "endedAtMs": 1764070060000
   },
   "items": [
-    { "seq": 0, "kind": "message", "data": { "role": "assistant", "status": "completed", "text": "I will update the config." } },
+    { "seq": 0, "roundNumber": 1, "kind": "message", "data": { "role": "assistant", "status": "completed", "text": "I will update the config." } },
     { "seq": 3, "kind": "toolCall", "data": { "status": "completed", "name": "Read", "output": "ok" } }
   ]
 }
@@ -399,13 +396,13 @@ Returns `WorkerResultView { taskId, text, recordedAtMs, resultSha256 }` for the 
 
 - **Upsert by `(taskId, seq)`**: store the complete latest [Activity item](#activity-item) at its sequence number. Worker projection and restart semantics belong to [Activity capture](harness-integration.md#activity-capture).
 - **`run` is merged field by field** as it becomes known. `model` stays `null` when the Harness never emitted it; `executorKind` is `claude`, `codex`, `pi`, or `process`. The run facts carry no `usage`; Usage is reported per Round on Settle.
-- Activity items do not carry a Round id. Read Round Result, Usage, and Progress from the Round routes.
+- Activity items may carry optional `roundNumber` provenance as defined in [Harness integration](harness-integration.md#activity-round-provenance). Hub accepts a positive number from the claiming Worker without requiring the corresponding Begin to have arrived first; Activity and lifecycle reports may arrive in either order. An unresolved number does not create a Round; clients group only against known Rounds. A repeat of the same `(taskId, seq)` must preserve its original optional attribution; conflicting attribution is `400 InvalidInput` and must not overwrite the stored item. Read Round Result, Usage, and Progress independently from the Round routes.
 - Activity never changes Task status and is **not** a verdict. It emits `task.activity` when Activity items change.
 - Activity is best effort. An upload may be missing or out of order. `after` is exclusive and `nextSeq` continues from the last returned item. The encoded item page is limited to 2 MiB or one complete item and the requested item count. Refresh from the start to observe earlier updates.
 
 #### Activity item
 
-`ActivityItem` carries `seq`, a tagged `kind` and its `data`, and optional `parentSeq`, `sourceId`, `sourceType`, `sourceSubtype` and `timestampMs`. It does not carry a Round id. The [Rust enum](../../crates/protocol/src/activity.rs) defines `lifecycle`, `message`, `reasoning`, `toolCall`, `backgroundTask`, `notification`, `error`, `output`, `unknown` and `omitted`. A tool carries native `name`, `status`, optional `input`, `output`, `isError`, `durationMs` and `progress`. The `output` kind carries a real (non-Assistant) final output as `data.text`, bounded by the same Activity text limit and usable as a Round Result. The `omitted` payload reports `omittedBytes`. Read original output via the [raw archive](#raw-task-archive).
+`ActivityItem` carries `seq`, a tagged `kind` and its `data`, and optional `roundNumber`, `parentSeq`, `sourceId`, `sourceType`, `sourceSubtype` and `timestampMs`. Omitted or null `roundNumber` means unknown. The [Rust enum](../../crates/protocol/src/activity.rs) defines `lifecycle`, `message`, `reasoning`, `toolCall`, `backgroundTask`, `notification`, `error`, `output`, `unknown` and `omitted`. A tool carries native `name`, `status`, optional `input`, `output`, `isError`, `durationMs` and `progress`. The `output` kind carries a real (non-Assistant) final output as `data.text`, bounded by the Activity text limit; it is not a Round Result reference. The `omitted` payload reports `omittedBytes`. Read original output via the [raw archive](#raw-task-archive).
 
 ### Worker resource metric reporting
 
@@ -466,13 +463,13 @@ For `0.1.0` the public guides do not cover this API; add guide coverage when a c
 
 ### Deliverable Artifact and Link reporting
 
-The Task detail response exposes one Deliverable object as defined by [Deliverables](deliverables.md). The Task-wide Result continues to use the Result routes above; per-Round Results are read through the Round routes and are not part of the Deliverable. Artifact and Link metadata use the Worker-only routes in the route table. Deliverable writes are accepted from the claiming Worker for claimed, `finished`, or `cancelled` Tasks; they never reopen the Task or change its status. This allows a pending upload or Link operation to finish after the Harness exits.
+The Task detail response exposes one Deliverable object as defined by [Deliverables](deliverables.md). The Task-wide Result continues to use the Result routes above; per-Round Results are read through the Round routes and are not part of the Deliverable. Artifact and Link metadata use the Worker-only routes in the route table. Deliverable writes are accepted from the claiming Worker for claimed, `finished`, or `cancelled` Tasks; they never reopen the Task or change its status. This allows a pending upload or Link operation to finish after the Harness exits. Artifact and Link registration accept optional `sourceRoundNumber` (positive Task-local number; absent means unknown), preserved on retries and returned in the corresponding metadata. A supplied Round must exist on the same Task, whether open or settled. If the local Begin has not reached Hub yet, the Worker retains the pending intent until it can be accepted; this never gates lifecycle. Provenance does not grant authorization.
 
 #### Artifact upload
 
-`PUT /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}` takes the complete binary file as `application/octet-stream` with URL-encoded query parameters `name`, optional `mediaType`, `sizeBytes` and lowercase hex `sha256`. An empty file has an empty body and the SHA-256 of zero bytes. The receipt is `{ taskId, artifactId, confirmed: true }`.
+`PUT /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}` takes the complete binary file as `application/octet-stream` with URL-encoded query parameters `name`, optional `mediaType`, `sizeBytes`, lowercase hex `sha256`, and optional `sourceRoundNumber`. An empty file has an empty body and the SHA-256 of zero bytes. The receipt is `{ taskId, artifactId, confirmed: true }`.
 
-Both Artifact and archive PUTs require the claiming Worker and its current connection. The Hub bounds the incoming stream, stages it privately and verifies content outside the database writer, then fences the publishing transaction against connection replacement. Retry the same whole object after a transfer failure or lost receipt. An ID cannot refer to different content. A failed verification never publishes metadata or a download. Downloads keep the [full Task read boundary](authorization.md#task-read-visibility). Delete by ID with the corresponding Worker DELETE route.
+Both Artifact and archive PUTs require the claiming Worker and its current connection. The Hub bounds the incoming stream, stages it privately and verifies content outside the database writer, then fences the publishing transaction against connection replacement. Retry the same whole object after a transfer failure or lost receipt. An ID cannot refer to different content or provenance. A failed verification never publishes metadata or a download. Downloads keep the [full Task read boundary](authorization.md#task-read-visibility). Delete by ID with the corresponding Worker DELETE route.
 
 #### Link registration
 
@@ -482,12 +479,13 @@ Register Link metadata with:
 PUT /v1/worker/tasks/{taskId}/deliverable/links/{linkId}
 {
   "title": "Pull request",
-  "url": "https://github.com/org/repo/pull/123"
+  "url": "https://github.com/org/repo/pull/123",
+  "sourceRoundNumber": 2
 }
 ~~~
 
 - The Worker generates the opaque Link ID. The URL must be an absolute HTTP(S) URL; the optional title and URL obey the fixed bounds in [Storage](storage.md#fixed-constants).
-- Repeating the same ID and metadata is idempotent. Reusing an ID with different metadata returns `409 LinkConflict`.
+- Repeating the same ID and metadata is idempotent. Reusing an ID with different metadata (including provenance) returns `409 LinkConflict`.
 - `DELETE /v1/worker/tasks/{taskId}/deliverable/links/{linkId}` removes the Link.
 - Links store metadata only. Hub never fetches, proxies, mirrors, or caches the linked resource.
 
