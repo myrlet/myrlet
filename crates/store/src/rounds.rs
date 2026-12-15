@@ -602,7 +602,9 @@ END";
 
 /// SQL that is `1` only for a stored Usage document the Rust deserializer is known to accept.
 /// `Usage` denies unknown members and reads every counter as an unsigned integer, which is
-/// stricter than SQLite's implicit text-to-number coercion.
+/// stricter than SQLite's implicit text-to-number coercion. SQLite also reports a JSON integer
+/// above `i64::MAX` as REAL from `json_extract` while `json_type` still says integer, so such
+/// rows are suspect and re-derived from the Rust row decoder instead of the signed aggregate.
 const USAGE_IS_READABLE: &str = "\
 CASE \
   WHEN usage_json IS NULL THEN 1 \
@@ -614,21 +616,30 @@ CASE \
        ('inputTokens','outputTokens','cacheReadTokens','cacheWriteTokens','reasoningTokens')) THEN 0 \
   WHEN (json_type(usage_json, '$.inputTokens') IS NOT NULL \
         AND json_type(usage_json, '$.inputTokens') NOT IN ('null','integer')) \
+    OR typeof(json_extract(usage_json, '$.inputTokens')) NOT IN ('null','integer') \
     OR json_extract(usage_json, '$.inputTokens') < 0 \
     OR (json_type(usage_json, '$.outputTokens') IS NOT NULL \
         AND json_type(usage_json, '$.outputTokens') NOT IN ('null','integer')) \
+    OR typeof(json_extract(usage_json, '$.outputTokens')) NOT IN ('null','integer') \
     OR json_extract(usage_json, '$.outputTokens') < 0 \
     OR (json_type(usage_json, '$.cacheReadTokens') IS NOT NULL \
         AND json_type(usage_json, '$.cacheReadTokens') NOT IN ('null','integer')) \
+    OR typeof(json_extract(usage_json, '$.cacheReadTokens')) NOT IN ('null','integer') \
     OR json_extract(usage_json, '$.cacheReadTokens') < 0 \
     OR (json_type(usage_json, '$.cacheWriteTokens') IS NOT NULL \
         AND json_type(usage_json, '$.cacheWriteTokens') NOT IN ('null','integer')) \
+    OR typeof(json_extract(usage_json, '$.cacheWriteTokens')) NOT IN ('null','integer') \
     OR json_extract(usage_json, '$.cacheWriteTokens') < 0 \
     OR (json_type(usage_json, '$.reasoningTokens') IS NOT NULL \
         AND json_type(usage_json, '$.reasoningTokens') NOT IN ('null','integer')) \
+    OR typeof(json_extract(usage_json, '$.reasoningTokens')) NOT IN ('null','integer') \
     OR json_extract(usage_json, '$.reasoningTokens') < 0 THEN 0 \
   ELSE 1 \
 END";
+
+/// SQLite integer `SUM` overflows above `i64::MAX`, while `SUM` over REALs is exact only
+/// through `2^53`. Larger Usage totals are re-derived from the Rust rows instead.
+const MAX_EXACT_SQL_USAGE_SUM: i64 = 1 << 53;
 
 /// One Task's grouped aggregate row before Progress/Usage interpretation.
 struct GroupedStats {
@@ -649,8 +660,9 @@ struct GroupedStats {
 /// List and Snapshot projections need only the totals, not every Round's Progress document.
 /// Computing them in one grouped statement keeps the read bounded by Task count instead of
 /// transferring and re-parsing complete Round histories. A stored document the Rust
-/// deserializer would reject is never folded into apparently valid SQL totals: that Task is
-/// re-derived from its full rows, matching what a full Round read returns.
+/// deserializer would reject, or whose Usage total exceeds SQLite's exact aggregate range,
+/// is never folded into apparently valid SQL totals: that Task is re-derived from its full
+/// rows, matching what a full Round read returns.
 pub(crate) fn load_round_stats(
     conn: &Connection,
     ids: &[TaskId],
@@ -669,11 +681,16 @@ pub(crate) fn load_round_stats(
                     COALESCE(SUM(CASE WHEN progress_json IS NULL THEN 0 \
                                       ELSE (SELECT COUNT(*) FROM json_each(progress_json, '$.progress') AS step \
                                             WHERE json_extract(step.value, '$.status') IN ('done','skipped')) END), 0) AS completed_steps, \
-                    SUM(json_extract(usage_json, '$.inputTokens')) AS input_tokens, \
-                    SUM(json_extract(usage_json, '$.outputTokens')) AS output_tokens, \
-                    SUM(json_extract(usage_json, '$.cacheReadTokens')) AS cache_read_tokens, \
-                    SUM(json_extract(usage_json, '$.cacheWriteTokens')) AS cache_write_tokens, \
-                    SUM(json_extract(usage_json, '$.reasoningTokens')) AS reasoning_tokens, \
+                    CAST(SUM(CASE WHEN typeof(json_extract(usage_json, '$.inputTokens')) = 'integer' \
+                                 THEN CAST(json_extract(usage_json, '$.inputTokens') AS REAL) END) AS INTEGER) AS input_tokens, \
+                    CAST(SUM(CASE WHEN typeof(json_extract(usage_json, '$.outputTokens')) = 'integer' \
+                                 THEN CAST(json_extract(usage_json, '$.outputTokens') AS REAL) END) AS INTEGER) AS output_tokens, \
+                    CAST(SUM(CASE WHEN typeof(json_extract(usage_json, '$.cacheReadTokens')) = 'integer' \
+                                 THEN CAST(json_extract(usage_json, '$.cacheReadTokens') AS REAL) END) AS INTEGER) AS cache_read_tokens, \
+                    CAST(SUM(CASE WHEN typeof(json_extract(usage_json, '$.cacheWriteTokens')) = 'integer' \
+                                 THEN CAST(json_extract(usage_json, '$.cacheWriteTokens') AS REAL) END) AS INTEGER) AS cache_write_tokens, \
+                    CAST(SUM(CASE WHEN typeof(json_extract(usage_json, '$.reasoningTokens')) = 'integer' \
+                                 THEN CAST(json_extract(usage_json, '$.reasoningTokens') AS REAL) END) AS INTEGER) AS reasoning_tokens, \
                     SUM(CASE WHEN usage_json IS NULL THEN 0 ELSE 1 END) AS usage_rows, \
                     SUM(CASE WHEN ({PROGRESS_IS_READABLE}) = 0 OR ({USAGE_IS_READABLE}) = 0 \
                              THEN 1 ELSE 0 END) AS suspect_rows \
@@ -707,7 +724,12 @@ pub(crate) fn load_round_stats(
         let mut suspects = Vec::new();
         for row in rows {
             let group = row?;
-            if group.suspect_rows > 0 {
+            let needs_usage_fallback = group
+                .counters
+                .iter()
+                .flatten()
+                .any(|&counter| counter >= MAX_EXACT_SQL_USAGE_SUM);
+            if group.suspect_rows > 0 || needs_usage_fallback {
                 suspects.push(group.task_id);
                 continue;
             }
@@ -908,6 +930,79 @@ mod tests {
                 "the full rows accepted {usage}"
             );
         }
+    }
+
+    /// Valid `u64` Usage counters above `i64::MAX` become SQLite REAL through
+    /// `json_extract`. The grouped Summary read must classify those rows as suspect and
+    /// preserve the exact unsigned values from the Rust row decoder.
+    #[test]
+    fn usage_counters_above_i64_max_are_preserved_in_both_paths() {
+        let cases = [
+            (
+                r#"{"inputTokens":9223372036854775808,"outputTokens":9223372036854775808,
+                    "cacheReadTokens":9223372036854775808,"cacheWriteTokens":9223372036854775808,
+                    "reasoningTokens":9223372036854775808}"#,
+                i64::MAX as u64 + 1,
+            ),
+            (
+                r#"{"inputTokens":18446744073709551615,"outputTokens":18446744073709551615,
+                    "cacheReadTokens":18446744073709551615,"cacheWriteTokens":18446744073709551615,
+                    "reasoningTokens":18446744073709551615}"#,
+                u64::MAX,
+            ),
+        ];
+        for (usage, expected) in cases {
+            let (conn, id) = task_connection(r#"{"progress":[]}"#, Some(usage));
+            let rows = load_round_rows(&conn, std::slice::from_ref(&id)).unwrap();
+            let from_rows = round_stats(rows.get(&id).unwrap()).unwrap();
+            let grouped = load_round_stats(&conn, std::slice::from_ref(&id)).unwrap();
+            assert_eq!(grouped.get(&id), Some(&from_rows));
+            assert_eq!(
+                from_rows.usage,
+                Some(Usage {
+                    input_tokens: Some(expected),
+                    output_tokens: Some(expected),
+                    cache_read_tokens: Some(expected),
+                    cache_write_tokens: Some(expected),
+                    reasoning_tokens: Some(expected),
+                })
+            );
+        }
+    }
+
+    /// Two Rounds can each hold a valid counter below `i64::MAX` whose SQLite sum overflows
+    /// the signed aggregate. The grouped read must fall back to Rust's saturating `u64`
+    /// accumulation and match the full row read.
+    #[test]
+    fn cross_round_usage_sums_above_i64_max_match_full_rows() {
+        let counter = i64::MAX - 1;
+        let usage = format!(
+            r#"{{"inputTokens":{counter},"outputTokens":{counter},
+                "cacheReadTokens":{counter},"cacheWriteTokens":{counter},
+                "reasoningTokens":{counter}}}"#
+        );
+        let (conn, id) = task_connection(r#"{"progress":[]}"#, Some(&usage));
+        conn.execute(
+            "UPDATE task_rounds SET usage_json = ?1 WHERE task_id = ?2 AND number = 2",
+            params![usage, id.as_str()],
+        )
+        .unwrap();
+        let rows = load_round_rows(&conn, std::slice::from_ref(&id)).unwrap();
+        let from_rows = round_stats(rows.get(&id).unwrap()).unwrap();
+        let grouped = load_round_stats(&conn, std::slice::from_ref(&id)).unwrap();
+        assert_eq!(grouped.get(&id), Some(&from_rows));
+        let expected = (counter as u64) * 2;
+        assert!(expected > i64::MAX as u64);
+        assert_eq!(
+            from_rows.usage,
+            Some(Usage {
+                input_tokens: Some(expected),
+                output_tokens: Some(expected),
+                cache_read_tokens: Some(expected),
+                cache_write_tokens: Some(expected),
+                reasoning_tokens: Some(expected),
+            })
+        );
     }
 
     /// A stored Usage document with every counter absent is still a reported Usage; both
