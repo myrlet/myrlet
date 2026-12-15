@@ -197,3 +197,66 @@ fn restored_codex_tailer_rejects_stale_turn_starts_and_responses() {
         .iter()
         .any(|item| matches!(&item.data, ActivityData::Message(data) if data.text == "next turn")));
 }
+
+#[test]
+fn restored_codex_tailer_ignores_a_duplicate_completion_of_a_finished_turn() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let checkpoint = ActivityCheckpoint {
+        facts: execution::RunFacts {
+            model: Some("m".to_owned()),
+            session_id: Some("th".to_owned()),
+            turn_id: Some("B".to_owned()),
+            end_outcome: None,
+        },
+        ..ActivityCheckpoint::fresh()
+    };
+    let mut resumed = ActivityTailer::new(HarnessKind::Codex, checkpoint);
+
+    append_events(
+        &events,
+        &json!({"method":"turn/completed","params":{"threadId":"th",
+            "turn":{"id":"B","status":"completed","items":[]}}}),
+    );
+    append_events(
+        &events,
+        &json!({"method":"turn/started","params":{"threadId":"th",
+            "turn":{"id":"C","status":"inProgress","items":[]}}}),
+    );
+    let started = resumed.poll(&events);
+    assert_eq!(resumed.facts().turn_id.as_deref(), Some("C"));
+    assert_eq!(resumed.facts().end_outcome, None);
+    assert_eq!(
+        started
+            .items
+            .iter()
+            .filter(|item| matches!(
+                &item.data,
+                ActivityData::Lifecycle(data)
+                    if data.scope == protocol::LifecycleScope::Turn
+                        && data.phase == protocol::LifecyclePhase::End
+            ))
+            .count(),
+        1,
+        "B's completion ends a turn once"
+    );
+
+    // A late completion for B must not close C or replace C's open run state.
+    append_events(
+        &events,
+        &json!({"method":"turn/completed","params":{"threadId":"th",
+            "turn":{"id":"B","status":"completed","items":[]}}}),
+    );
+    let finished = resumed.finish(&events);
+    assert!(
+        finished.items.is_empty(),
+        "the duplicate completion emits no second lifecycle end: {:?}",
+        finished.items
+    );
+    assert_eq!(resumed.facts().turn_id.as_deref(), Some("C"));
+    assert_eq!(
+        resumed.facts().end_outcome,
+        None,
+        "the active next turn does not inherit B's completed outcome"
+    );
+}

@@ -116,6 +116,56 @@ fn restored_codex_rejects_stale_turn_starts_and_accepts_the_next_turn() {
 }
 
 #[test]
+fn restored_codex_ignores_a_duplicate_completion_of_a_finished_turn() {
+    let mut parser = execution::ActivityParser::restored(
+        execution::HarnessKind::Codex,
+        execution::RunFacts {
+            model: Some("m".to_owned()),
+            session_id: Some("th".to_owned()),
+            turn_id: Some("B".to_owned()),
+            end_outcome: None,
+        },
+    );
+    let lines = [
+        json!({"method":"turn/completed","params":{"threadId":"th",
+            "turn":{"id":"B","status":"completed","items":[]}}}),
+        json!({"method":"turn/started","params":{"threadId":"th",
+            "turn":{"id":"C","status":"inProgress","items":[]}}}),
+        json!({"method":"turn/completed","params":{"threadId":"th",
+            "turn":{"id":"B","status":"completed","items":[]}}}),
+    ];
+    let mut events = Vec::new();
+    for line in lines {
+        events.extend(parser.push_line(&line.to_string()));
+    }
+    parser.finish();
+
+    assert_eq!(parser.facts().turn_id.as_deref(), Some("C"));
+    assert_eq!(
+        parser.facts().end_outcome,
+        None,
+        "the active next turn does not inherit B's completed outcome"
+    );
+    let turn_ends: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                &event.data,
+                p::ActivityData::Lifecycle(data)
+                    if data.scope == p::LifecycleScope::Turn
+                        && data.phase == p::LifecyclePhase::End
+            )
+        })
+        .collect();
+    assert_eq!(
+        turn_ends.len(),
+        1,
+        "the duplicate completion emits no second turn end"
+    );
+    assert_eq!(turn_ends[0].source_id.as_deref(), Some("B"));
+}
+
+#[test]
 fn codex_stream_projects_turns_items_and_command_exit() {
     let (events, facts) = parse(execution::HarnessKind::Codex, CODEX);
 

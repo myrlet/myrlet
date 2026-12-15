@@ -237,6 +237,9 @@ impl CodexParser {
                 ));
             }
             "turn/completed" => {
+                if self.rejects_completion(turn_id, facts) {
+                    return;
+                }
                 if let Some(params) = params {
                     self.note_turn(params, facts);
                 }
@@ -366,6 +369,25 @@ impl CodexParser {
             Some(turn) if self.turn_open => facts.turn_id.as_deref() != Some(turn),
             Some(turn) => self.turns.contains(turn),
             None => false,
+        }
+    }
+
+    /// Whether a completion is stale and must not end the current turn.
+    ///
+    /// Only the current open turn may be ended by its completion. A completion for another
+    /// observed turn while one is open is stale, as is a repeated completion of a turn already
+    /// finished. With no turn open, an unobserved turn may still complete before its start
+    /// evidence.
+    fn rejects_completion(&self, turn: Option<&str>, facts: &RunFacts) -> bool {
+        let Some(turn) = turn else {
+            return false;
+        };
+        if !self.turn_open {
+            return self.turns.contains(turn);
+        }
+        match facts.turn_id.as_deref() {
+            Some(current) => current != turn,
+            None => self.turns.contains(turn),
         }
     }
 
