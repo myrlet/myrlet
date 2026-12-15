@@ -151,6 +151,7 @@
   // at different times. Exchange alternate neighbours of similar height so
   // each group contributes throughout the drawing, in either direction.
   const pairedPose = Object.values(scenes).indexOf(handoff);
+  const parcelPose = Object.values(scenes).indexOf(delivery);
   const groups = [[], []];
   for (const { positions } of swarm) groups[positions[pairedPose].speaker].push(positions);
   for (const group of groups) group.sort((a, b) => a[pairedPose].localY - b[pairedPose].localY);
@@ -276,10 +277,13 @@
     // Space out the pauses on the longer routes across the screen.
     return (0.08 + random() * 0.14) * Math.max(1, ant.journey / 0.55);
   }
-  function depart(ant) {
+  function depart(ant, balance = false) {
     ant.arrived = false;
     const target = ant.target;
     ant.journey = Math.hypot(target.x - ant.x, target.y - ant.y);
+    // Aim for a loose arrival window in simulation seconds. Start long trips
+    // at a higher pace to leave room for extra pauses and braking.
+    ant.timeLeft = balance ? 3.9 - 0.9 * ant.k - 0.9 * clamp(ant.journey) : 0;
     ant.delay = random() * 0.28;
     ant.stepsUntilPause = pauseInterval(ant);
   }
@@ -340,6 +344,7 @@
   // Angles govern displacement, never the other way around. A turn in place
   // takes time, and the walk cycle advances by distance travelled, not by time.
   function walk(ant, dt) {
+    if (ant.timeLeft) ant.timeLeft = Math.max(0.12, ant.timeLeft - dt);
     if (ant.delay > 0) {
       ant.delay -= dt;
       return;
@@ -364,7 +369,10 @@
     const maxTurn = (8 + ant.k * 6) * dt;
     ant.heading += Math.max(-maxTurn, Math.min(maxTurn, turn));
     const cruise = 0.071 + 0.039 * ant.k + Math.max(0, ant.journey - 0.15) * 0.39;
-    const pace = cruise * (1 + 0.09 * Math.sin(gait * 2));
+    // Recalculate after each detour, but cap catch-up speed and keep even
+    // a short trip back after a reversal moving at a walking pace.
+    const speed = ant.timeLeft ? Math.max(0.018, Math.min(cruise * 1.7, remaining / ant.timeLeft)) : cruise;
+    const pace = speed * (1 + 0.09 * Math.sin(gait * 2));
     const desired =
       Math.min(pace, remaining * 10) * Math.max(0, Math.cos(turn)) * (1 - 0.35 * Math.abs(avoidance));
     ant.speed += (desired - ant.speed) * (1 - Math.exp(-dt * 21));
@@ -430,13 +438,16 @@
     const next = sceneIndex();
     if (next < 0) return;
     if (next !== page) {
+      const balance = spread && (
+        (page === pairedPose && next === parcelPose) || (page === parcelPose && next === pairedPose)
+      );
       page = next;
       place();
       const previousShift = shift;
       shift = scrollOffset();
       for (const ant of swarm) {
         ant.y += previousShift - shift;
-        depart(ant);
+        depart(ant, balance);
       }
     }
     sprites = createSprites(getComputedStyle(stage).getPropertyValue('--art').trim());
