@@ -123,22 +123,28 @@ pub struct ActivityParser {
 
 impl ActivityParser {
     pub fn new(kind: HarnessKind) -> Self {
-        Self::with_round(kind, RunFacts::default(), None)
+        Self::from_facts(kind, RunFacts::default(), false)
     }
 
-    /// A parser resuming from persisted run facts and the Round that is still open.
+    /// A parser resuming from persisted run facts after a Worker restart.
     ///
-    /// Native turn attribution needs the restored Round number; without it a parser that
-    /// associates native turns with Rounds (Codex) would attribute the surviving turn to an
-    /// imaginary Round and accept late observations from an older Round. Only attribution is
-    /// restored: no counter is reset and no event is replayed.
-    pub fn with_round(kind: HarnessKind, facts: RunFacts, open_round: Option<u32>) -> Self {
+    /// Restores only the attribution state the checkpoint carries: the persisted current
+    /// native turn and run facts. Missing or unknown turn-scoped Codex observations stay
+    /// ungrouped until a new turn is registered. No counter is reset and no event is replayed.
+    pub fn restored(kind: HarnessKind, facts: RunFacts) -> Self {
+        Self::from_facts(kind, facts, true)
+    }
+
+    fn from_facts(kind: HarnessKind, facts: RunFacts, restored: bool) -> Self {
         let mut parser = Self {
             facts,
             inner: parser_for(kind),
         };
-        if let (Some(number), Inner::Codex(inner)) = (open_round, &mut parser.inner) {
-            inner.restore_round(number);
+        if restored {
+            let current_turn = parser.facts.turn_id.clone();
+            if let Inner::Codex(inner) = &mut parser.inner {
+                inner.restore(current_turn.as_deref());
+            }
         }
         parser
     }

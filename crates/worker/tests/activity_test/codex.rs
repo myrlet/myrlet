@@ -8,7 +8,7 @@ use super::support::{parse, stream, CODEX};
 
 #[test]
 fn restored_codex_turn_scoped_observations_without_ids_stay_ungrouped() {
-    let mut parser = execution::ActivityParser::with_round(
+    let mut parser = execution::ActivityParser::restored(
         execution::HarnessKind::Codex,
         execution::RunFacts {
             model: Some("m".to_owned()),
@@ -16,12 +16,13 @@ fn restored_codex_turn_scoped_observations_without_ids_stay_ungrouped() {
             turn_id: Some("current".to_owned()),
             end_outcome: None,
         },
-        Some(1),
     );
     let lines = [
         json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}),
         json!({"method":"item/completed","params":{"threadId":"th",
             "item":{"id":"missing","type":"agentMessage","text":"missing turn id"}}}),
+        json!({"method":"item/completed","params":{"threadId":"th","turnId":"older",
+            "item":{"id":"older","type":"agentMessage","text":"unknown turn id"}}}),
         json!({"method":"thread/tokenUsage/updated","params":{"threadId":"th",
             "tokenUsage":{"last":{"inputTokens":10,"outputTokens":2}}}}),
         json!({"method":"item/completed","params":{"threadId":"th","turnId":"current",
