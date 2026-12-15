@@ -637,6 +637,10 @@ CASE \
   ELSE 1 \
 END";
 
+/// SQLite integer `SUM` overflows above `i64::MAX`, while `SUM` over REALs is exact only
+/// through `2^53`. Larger Usage totals are re-derived from the Rust rows instead.
+const MAX_EXACT_SQL_USAGE_SUM: i64 = 1 << 53;
+
 /// One Task's grouped aggregate row before Progress/Usage interpretation.
 struct GroupedStats {
     task_id: TaskId,
@@ -656,7 +660,7 @@ struct GroupedStats {
 /// List and Snapshot projections need only the totals, not every Round's Progress document.
 /// Computing them in one grouped statement keeps the read bounded by Task count instead of
 /// transferring and re-parsing complete Round histories. A stored document the Rust
-/// deserializer would reject, or whose unsigned counters exceed SQLite's signed aggregate,
+/// deserializer would reject, or whose Usage total exceeds SQLite's exact aggregate range,
 /// is never folded into apparently valid SQL totals: that Task is re-derived from its full
 /// rows, matching what a full Round read returns.
 pub(crate) fn load_round_stats(
@@ -677,16 +681,16 @@ pub(crate) fn load_round_stats(
                     COALESCE(SUM(CASE WHEN progress_json IS NULL THEN 0 \
                                       ELSE (SELECT COUNT(*) FROM json_each(progress_json, '$.progress') AS step \
                                             WHERE json_extract(step.value, '$.status') IN ('done','skipped')) END), 0) AS completed_steps, \
-                    SUM(CASE WHEN typeof(json_extract(usage_json, '$.inputTokens')) = 'integer' \
-                             THEN json_extract(usage_json, '$.inputTokens') END) AS input_tokens, \
-                    SUM(CASE WHEN typeof(json_extract(usage_json, '$.outputTokens')) = 'integer' \
-                             THEN json_extract(usage_json, '$.outputTokens') END) AS output_tokens, \
-                    SUM(CASE WHEN typeof(json_extract(usage_json, '$.cacheReadTokens')) = 'integer' \
-                             THEN json_extract(usage_json, '$.cacheReadTokens') END) AS cache_read_tokens, \
-                    SUM(CASE WHEN typeof(json_extract(usage_json, '$.cacheWriteTokens')) = 'integer' \
-                             THEN json_extract(usage_json, '$.cacheWriteTokens') END) AS cache_write_tokens, \
-                    SUM(CASE WHEN typeof(json_extract(usage_json, '$.reasoningTokens')) = 'integer' \
-                             THEN json_extract(usage_json, '$.reasoningTokens') END) AS reasoning_tokens, \
+                    CAST(SUM(CASE WHEN typeof(json_extract(usage_json, '$.inputTokens')) = 'integer' \
+                                 THEN CAST(json_extract(usage_json, '$.inputTokens') AS REAL) END) AS INTEGER) AS input_tokens, \
+                    CAST(SUM(CASE WHEN typeof(json_extract(usage_json, '$.outputTokens')) = 'integer' \
+                                 THEN CAST(json_extract(usage_json, '$.outputTokens') AS REAL) END) AS INTEGER) AS output_tokens, \
+                    CAST(SUM(CASE WHEN typeof(json_extract(usage_json, '$.cacheReadTokens')) = 'integer' \
+                                 THEN CAST(json_extract(usage_json, '$.cacheReadTokens') AS REAL) END) AS INTEGER) AS cache_read_tokens, \
+                    CAST(SUM(CASE WHEN typeof(json_extract(usage_json, '$.cacheWriteTokens')) = 'integer' \
+                                 THEN CAST(json_extract(usage_json, '$.cacheWriteTokens') AS REAL) END) AS INTEGER) AS cache_write_tokens, \
+                    CAST(SUM(CASE WHEN typeof(json_extract(usage_json, '$.reasoningTokens')) = 'integer' \
+                                 THEN CAST(json_extract(usage_json, '$.reasoningTokens') AS REAL) END) AS INTEGER) AS reasoning_tokens, \
                     SUM(CASE WHEN usage_json IS NULL THEN 0 ELSE 1 END) AS usage_rows, \
                     SUM(CASE WHEN ({PROGRESS_IS_READABLE}) = 0 OR ({USAGE_IS_READABLE}) = 0 \
                              THEN 1 ELSE 0 END) AS suspect_rows \
@@ -720,7 +724,12 @@ pub(crate) fn load_round_stats(
         let mut suspects = Vec::new();
         for row in rows {
             let group = row?;
-            if group.suspect_rows > 0 {
+            let needs_usage_fallback = group
+                .counters
+                .iter()
+                .flatten()
+                .any(|&counter| counter >= MAX_EXACT_SQL_USAGE_SUM);
+            if group.suspect_rows > 0 || needs_usage_fallback {
                 suspects.push(group.task_id);
                 continue;
             }
@@ -959,6 +968,41 @@ mod tests {
                 })
             );
         }
+    }
+
+    /// Two Rounds can each hold a valid counter below `i64::MAX` whose SQLite sum overflows
+    /// the signed aggregate. The grouped read must fall back to Rust's saturating `u64`
+    /// accumulation and match the full row read.
+    #[test]
+    fn cross_round_usage_sums_above_i64_max_match_full_rows() {
+        let counter = i64::MAX - 1;
+        let usage = format!(
+            r#"{{"inputTokens":{counter},"outputTokens":{counter},
+                "cacheReadTokens":{counter},"cacheWriteTokens":{counter},
+                "reasoningTokens":{counter}}}"#
+        );
+        let (conn, id) = task_connection(r#"{"progress":[]}"#, Some(&usage));
+        conn.execute(
+            "UPDATE task_rounds SET usage_json = ?1 WHERE task_id = ?2 AND number = 2",
+            params![usage, id.as_str()],
+        )
+        .unwrap();
+        let rows = load_round_rows(&conn, std::slice::from_ref(&id)).unwrap();
+        let from_rows = round_stats(rows.get(&id).unwrap()).unwrap();
+        let grouped = load_round_stats(&conn, std::slice::from_ref(&id)).unwrap();
+        assert_eq!(grouped.get(&id), Some(&from_rows));
+        let expected = (counter as u64) * 2;
+        assert!(expected > i64::MAX as u64);
+        assert_eq!(
+            from_rows.usage,
+            Some(Usage {
+                input_tokens: Some(expected),
+                output_tokens: Some(expected),
+                cache_read_tokens: Some(expected),
+                cache_write_tokens: Some(expected),
+                reasoning_tokens: Some(expected),
+            })
+        );
     }
 
     /// A stored Usage document with every counter absent is still a reported Usage; both
