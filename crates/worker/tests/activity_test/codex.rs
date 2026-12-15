@@ -49,6 +49,73 @@ fn restored_codex_turn_scoped_observations_without_ids_stay_ungrouped() {
 }
 
 #[test]
+fn restored_codex_rejects_stale_turn_starts_and_accepts_the_next_turn() {
+    let mut parser = execution::ActivityParser::restored(
+        execution::HarnessKind::Codex,
+        execution::RunFacts {
+            model: Some("m".to_owned()),
+            session_id: Some("th".to_owned()),
+            turn_id: Some("B".to_owned()),
+            end_outcome: None,
+        },
+    );
+
+    // The restored turn B is still active. A late `turn/started(A)` or `turn/start` reply for
+    // A must not replace it, and A's observations must stay out of Activity.
+    let stale = [
+        json!({"method":"turn/started","params":{"threadId":"th",
+            "turn":{"id":"A","status":"inProgress","items":[]}}}),
+        json!({"id":7,"result":{"turn":{"id":"A","status":"inProgress","items":[]}}}),
+        json!({"method":"item/completed","params":{"threadId":"th","turnId":"A",
+            "item":{"id":"a","type":"agentMessage","text":"earlier turn"}}}),
+    ];
+    let mut events = Vec::new();
+    for line in stale {
+        events.extend(parser.push_line(&line.to_string()));
+    }
+    assert!(
+        events.is_empty(),
+        "stale turn observations stay out of Activity: {events:?}"
+    );
+    assert_eq!(parser.facts().turn_id.as_deref(), Some("B"));
+    assert_eq!(parser.facts().end_outcome, None);
+
+    // Once B completes, a response-first `turn/start` reply and its `turn/started` notification
+    // register C and emit the new turn boundary; C's observations are accepted.
+    let next = [
+        json!({"method":"turn/completed","params":{"threadId":"th",
+            "turn":{"id":"B","status":"completed","items":[]}}}),
+        json!({"id":8,"result":{"turn":{"id":"C","status":"inProgress","items":[]}}}),
+        json!({"method":"turn/started","params":{"threadId":"th",
+            "turn":{"id":"C","status":"inProgress","items":[]}}}),
+        json!({"method":"item/completed","params":{"threadId":"th","turnId":"C",
+            "item":{"id":"c","type":"agentMessage","text":"next turn"}}}),
+    ];
+    for line in next {
+        events.extend(parser.push_line(&line.to_string()));
+    }
+    assert_eq!(parser.facts().turn_id.as_deref(), Some("C"));
+    assert_eq!(parser.facts().end_outcome, None);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                &event.data,
+                p::ActivityData::Lifecycle(data)
+                    if data.scope == p::LifecycleScope::Turn
+                        && data.phase == p::LifecyclePhase::Start
+            ))
+            .count(),
+        1,
+        "only C opens a turn lifecycle boundary"
+    );
+    assert!(events.iter().any(|event| matches!(
+        &event.data,
+        p::ActivityData::Message(data) if data.text == "next turn"
+    )));
+}
+
+#[test]
 fn codex_stream_projects_turns_items_and_command_exit() {
     let (events, facts) = parse(execution::HarnessKind::Codex, CODEX);
 

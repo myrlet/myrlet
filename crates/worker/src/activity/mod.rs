@@ -129,8 +129,10 @@ impl ActivityParser {
     /// A parser resuming from persisted run facts after a Worker restart.
     ///
     /// Restores only the attribution state the checkpoint carries: the persisted current
-    /// native turn and run facts. Missing or unknown turn-scoped Codex observations stay
-    /// ungrouped until a new turn is registered. No counter is reset and no event is replayed.
+    /// native turn and run facts. An unfinished current turn remains active, so a late start
+    /// for an older turn stays out of Activity; missing or unknown turn-scoped observations
+    /// stay ungrouped until the active turn completes and a new one is registered. No counter
+    /// is reset and no event is replayed.
     pub fn restored(kind: HarnessKind, facts: RunFacts) -> Self {
         Self::from_facts(kind, facts, true)
     }
@@ -142,8 +144,9 @@ impl ActivityParser {
         };
         if restored {
             let current_turn = parser.facts.turn_id.clone();
+            let active = parser.facts.end_outcome.is_none();
             if let Inner::Codex(inner) = &mut parser.inner {
-                inner.restore(current_turn.as_deref());
+                inner.restore(current_turn.as_deref(), active);
             }
         }
         parser

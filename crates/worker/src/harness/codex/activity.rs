@@ -47,9 +47,11 @@ pub struct CodexParser {
     /// outcome unknown instead of inheriting an earlier turn's.
     turn_open: bool,
     /// Resumed from a saved checkpoint. Turn ids observed before the restart are no longer in
-    /// `turns`; only the persisted current turn is restored. Turn-scoped observations naming
-    /// any other unknown turn therefore stay ungrouped and are omitted from the timeline (the
-    /// raw archive still retains them) instead of being attributed to the current turn.
+    /// `turns`; only the persisted current turn is restored, and if it has no terminal
+    /// outcome it stays active so stale turn starts cannot replace it. Turn-scoped observations
+    /// naming any other unknown turn therefore stay ungrouped and are omitted from the
+    /// timeline (the raw archive still retains them) instead of being attributed to the
+    /// current turn.
     restored: bool,
 }
 
@@ -73,12 +75,15 @@ impl CodexParser {
     /// Resume attribution from the persisted current native turn after a restart.
     ///
     /// The persisted current turn (`RunFacts::turn_id`) is the only turn proven to belong to
-    /// the resumed stream. Any other turn-scoped observation stays ungrouped until a new
-    /// `turn/started` or `turn/start` reply registers its turn. Counters are not reset.
-    pub(crate) fn restore(&mut self, current_turn: Option<&str>) {
+    /// the resumed stream. When the checkpoint has no terminal outcome for it, that turn is
+    /// still active: a late start for another turn cannot replace it. Any other turn-scoped
+    /// observation stays ungrouped until a new `turn/started` or `turn/start` reply registers
+    /// its turn. Counters are not reset.
+    pub(crate) fn restore(&mut self, current_turn: Option<&str>, active: bool) {
         self.restored = true;
         if let Some(turn) = current_turn {
             self.turns.insert(turn.to_owned());
+            self.turn_open = active;
         }
     }
 
@@ -120,17 +125,13 @@ impl CodexParser {
         // A `turn/start` reply names the turn this execution started. Treat the acceptance as
         // an open turn immediately: a stream cut between this reply and `turn/started` must
         // not inherit the previous turn's outcome.
-        let started_turn = result
+        let turn_id = result
             .get("turn")
             .and_then(Value::as_object)
-            .and_then(|turn| string_field(turn, "id"))
-            .is_some();
-        if let Some(id) = result
-            .get("turn")
-            .and_then(Value::as_object)
-            .and_then(|turn| string_field(turn, "id"))
-        {
-            if self.turns.contains(id) {
+            .and_then(|turn| string_field(turn, "id"));
+        let started_turn = turn_id.is_some();
+        if let Some(id) = turn_id {
+            if self.turns.contains(id) || self.rejects_start(Some(id), facts) {
                 return;
             }
         }
@@ -221,6 +222,9 @@ impl CodexParser {
                 }
             }
             "turn/started" => {
+                if self.rejects_start(turn_id, facts) {
+                    return;
+                }
                 if let Some(params) = params {
                     self.note_turn(params, facts);
                 }
@@ -349,6 +353,22 @@ impl CodexParser {
         }
     }
 
+    /// Whether a start names a turn that must not replace the restored current turn.
+    ///
+    /// Mirroring the native codec, a different start while a turn is active is stale or
+    /// replayed, and a start for an already-observed turn after it completed must not revive
+    /// it. A fresh parser keeps accepting the next turn normally.
+    fn rejects_start(&self, turn: Option<&str>, facts: &RunFacts) -> bool {
+        if !self.restored {
+            return false;
+        }
+        match turn {
+            Some(turn) if self.turn_open => facts.turn_id.as_deref() != Some(turn),
+            Some(turn) => self.turns.contains(turn),
+            None => false,
+        }
+    }
+
     fn unknown_type(&mut self, kind: &str, subtype: Option<&str>, out: &mut Vec<ActivityEvent>) {
         let key = format!("unk:{kind}:{}", subtype.unwrap_or("-"));
         let count = self.unknown.entry(key.clone()).or_insert(0);
@@ -389,6 +409,8 @@ fn classify_turn(turn: &Map<String, Value>) -> Option<RunEndOutcome> {
 
 /// Notifications whose payload belongs to one native turn. After a restart an unknown turn
 /// id cannot be proven to belong to the persisted current turn and stays ungrouped.
+/// `turn/started` is excluded because, once the active turn ends, it may register a new turn;
+/// its active-turn guard lives with start adoption instead.
 fn is_turn_scoped(method: &str) -> bool {
     matches!(
         method,

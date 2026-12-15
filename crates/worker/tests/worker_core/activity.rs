@@ -92,7 +92,26 @@ fn restored_codex_tailer_keeps_missing_and_unknown_turn_observations_ungrouped()
     ));
     assert_eq!(resumed.facts().end_outcome, None);
 
-    // A new turn started after restoration is registered and accepted.
+    // Completing the restored current turn ends its active ownership.
+    append_events(
+        &events,
+        &json!({"method":"turn/completed","params":{"threadId":"th",
+            "turn":{"id":"current","status":"completed","items":[]}}}),
+    );
+    let ended = resumed.poll(&events);
+    assert_eq!(ended.items.len(), 1);
+    assert!(matches!(
+        &ended.items[0].data,
+        ActivityData::Lifecycle(data)
+            if data.scope == protocol::LifecycleScope::Turn
+                && data.phase == protocol::LifecyclePhase::End
+    ));
+    assert_eq!(
+        resumed.facts().end_outcome,
+        Some(protocol::RunEndOutcome::Completed)
+    );
+
+    // A new turn started after the restored turn completes is registered and accepted.
     append_events(
         &events,
         &json!({"method":"turn/started","params":{"threadId":"th",
@@ -104,6 +123,75 @@ fn restored_codex_tailer_keeps_missing_and_unknown_turn_observations_ungrouped()
             "item":{"id":"next","type":"agentMessage","text":"next turn"}}}),
     );
     let next = resumed.poll(&events);
+    assert_eq!(resumed.facts().turn_id.as_deref(), Some("next"));
+    assert_eq!(resumed.facts().end_outcome, None);
+    assert!(next
+        .items
+        .iter()
+        .any(|item| matches!(&item.data, ActivityData::Message(data) if data.text == "next turn")));
+}
+
+#[test]
+fn restored_codex_tailer_rejects_stale_turn_starts_and_responses() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let checkpoint = ActivityCheckpoint {
+        facts: execution::RunFacts {
+            model: Some("m".to_owned()),
+            session_id: Some("th".to_owned()),
+            turn_id: Some("B".to_owned()),
+            end_outcome: None,
+        },
+        ..ActivityCheckpoint::fresh()
+    };
+    let mut resumed = ActivityTailer::new(HarnessKind::Codex, checkpoint);
+
+    // A stale start notification, a stale `turn/start` reply, and A's item all stay out of
+    // Activity and leave the restored current turn B in place.
+    append_events(
+        &events,
+        &json!({"method":"turn/started","params":{"threadId":"th",
+            "turn":{"id":"A","status":"inProgress","items":[]}}}),
+    );
+    append_events(
+        &events,
+        &json!({"id":7,"result":{"turn":{"id":"A","status":"inProgress","items":[]}}}),
+    );
+    append_events(
+        &events,
+        &json!({"method":"item/completed","params":{"threadId":"th","turnId":"A",
+            "item":{"id":"a","type":"agentMessage","text":"earlier turn"}}}),
+    );
+    let stale = resumed.poll(&events);
+    assert!(stale.items.is_empty(), "stale turn A stays out of Activity");
+    assert_eq!(resumed.facts().turn_id.as_deref(), Some("B"));
+    assert_eq!(resumed.facts().end_outcome, None);
+
+    // After B completes, C is registered and accepted.
+    append_events(
+        &events,
+        &json!({"method":"turn/completed","params":{"threadId":"th",
+            "turn":{"id":"B","status":"completed","items":[]}}}),
+    );
+    append_events(
+        &events,
+        &json!({"method":"turn/started","params":{"threadId":"th",
+            "turn":{"id":"C","status":"inProgress","items":[]}}}),
+    );
+    append_events(
+        &events,
+        &json!({"method":"item/completed","params":{"threadId":"th","turnId":"C",
+            "item":{"id":"c","type":"agentMessage","text":"next turn"}}}),
+    );
+    let next = resumed.poll(&events);
+    assert_eq!(resumed.facts().turn_id.as_deref(), Some("C"));
+    assert_eq!(resumed.facts().end_outcome, None);
+    assert!(next.items.iter().any(|item| matches!(
+        &item.data,
+        ActivityData::Lifecycle(data)
+            if data.scope == protocol::LifecycleScope::Turn
+                && data.phase == protocol::LifecyclePhase::Start
+    )));
     assert!(next
         .items
         .iter()
