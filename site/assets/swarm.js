@@ -147,6 +147,19 @@
     assign(swarm.slice(), points);
   }
 
+  // Nearby matching leaves a straight seam when the two speakers arrive
+  // at different times. Exchange alternate neighbours of similar height so
+  // each group contributes throughout the drawing, in either direction.
+  const pairedPose = Object.values(scenes).indexOf(handoff);
+  const parcelPose = Object.values(scenes).indexOf(delivery);
+  const groups = [[], []];
+  for (const { positions } of swarm) groups[positions[pairedPose].speaker].push(positions);
+  for (const group of groups) group.sort((a, b) => a[pairedPose].localY - b[pairedPose].localY);
+  const [left, right] = groups;
+  for (let i = 0; i < Math.min(left.length, right.length); i += 2) {
+    [left[i][pairedPose], right[i][pairedPose]] = [right[i][pairedPose], left[i][pairedPose]];
+  }
+
   // Cache one stride in body coordinates. Each front/rear pair shares a stance
   // with the opposite middle leg. During stance the foot travels back by exactly
   // half a stride, then lifts and swings forward to its next contact point.
@@ -260,12 +273,19 @@
     ant.speed = 0;
     ant.arrived = true;
   }
-  function depart(ant) {
+  function pauseInterval(ant) {
+    // Space out the pauses on the longer routes across the screen.
+    return (0.08 + random() * 0.14) * Math.max(1, ant.journey / 0.55);
+  }
+  function depart(ant, balance = false) {
     ant.arrived = false;
     const target = ant.target;
     ant.journey = Math.hypot(target.x - ant.x, target.y - ant.y);
+    // Aim for a loose arrival window in simulation seconds. Start long trips
+    // at a higher pace to leave room for extra pauses and braking.
+    ant.timeLeft = balance ? 3.9 - 0.9 * ant.k - 0.9 * clamp(ant.journey) : 0;
     ant.delay = random() * 0.28;
-    ant.stepsUntilPause = 0.08 + random() * 0.14;
+    ant.stepsUntilPause = pauseInterval(ant);
   }
   function populate() {
     const left = spread ? canvas.clientWidth * 0.198 / scale : 0;
@@ -324,6 +344,7 @@
   // Angles govern displacement, never the other way around. A turn in place
   // takes time, and the walk cycle advances by distance travelled, not by time.
   function walk(ant, dt) {
+    if (ant.timeLeft) ant.timeLeft = Math.max(0.12, ant.timeLeft - dt);
     if (ant.delay > 0) {
       ant.delay -= dt;
       return;
@@ -339,14 +360,19 @@
     const near = clamp(remaining / 0.042);
     const gait = TAU * ant.stride;
     const bend = 0.32 * Math.sin(ant.a + gait * 0.053) + 0.14 * Math.sin(ant.k * 17 + gait * 0.127);
-    const avoidance = steer(ant) * clamp((remaining - 0.012) / 0.035);
+    // Face the destination before steering around neighbours. Otherwise two
+    // ants departing in opposite directions can keep each other turning in place.
+    const avoidance = steer(ant) * clamp(ant.speed / 0.05) * clamp((remaining - 0.012) / 0.035);
     const bearing = Math.atan2(dy, dx) + near * bend + avoidance * 1.22;
     const delta = bearing - ant.heading;
     const turn = Math.atan2(Math.sin(delta), Math.cos(delta));
     const maxTurn = (8 + ant.k * 6) * dt;
     ant.heading += Math.max(-maxTurn, Math.min(maxTurn, turn));
     const cruise = 0.071 + 0.039 * ant.k + Math.max(0, ant.journey - 0.15) * 0.39;
-    const pace = cruise * (1 + 0.09 * Math.sin(gait * 2));
+    // Recalculate after each detour, but cap catch-up speed and keep even
+    // a short trip back after a reversal moving at a walking pace.
+    const speed = ant.timeLeft ? Math.max(0.018, Math.min(cruise * 1.7, remaining / ant.timeLeft)) : cruise;
+    const pace = speed * (1 + 0.09 * Math.sin(gait * 2));
     const desired =
       Math.min(pace, remaining * 10) * Math.max(0, Math.cos(turn)) * (1 - 0.35 * Math.abs(avoidance));
     ant.speed += (desired - ant.speed) * (1 - Math.exp(-dt * 21));
@@ -357,7 +383,7 @@
     ant.stepsUntilPause -= step;
     if (ant.stepsUntilPause < 0 && remaining > 0.032) {
       ant.delay = 0.055 + random() * 0.1;
-      ant.stepsUntilPause = 0.08 + random() * 0.14;
+      ant.stepsUntilPause = pauseInterval(ant);
       ant.speed = 0;
     }
   }
@@ -412,13 +438,16 @@
     const next = sceneIndex();
     if (next < 0) return;
     if (next !== page) {
+      const balance = spread && (
+        (page === pairedPose && next === parcelPose) || (page === parcelPose && next === pairedPose)
+      );
       page = next;
       place();
       const previousShift = shift;
       shift = scrollOffset();
       for (const ant of swarm) {
         ant.y += previousShift - shift;
-        depart(ant);
+        depart(ant, balance);
       }
     }
     sprites = createSprites(getComputedStyle(stage).getPropertyValue('--art').trim());
