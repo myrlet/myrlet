@@ -272,23 +272,26 @@ impl RuntimeCore {
         // final read is retried within its cutoff without making Finish wait on the network.
         let (files_observed, files_observed_rx) = tokio::sync::oneshot::channel();
         let files = async {
+            let mut finish_ready = true;
             if !record.finish_acked() || record.result_pending.is_some() {
-                self.sync_result(&record, &connection_id).await;
+                finish_ready = self.sync_result(&record, &connection_id).await;
             }
             if record.open_round().is_some()
                 && (with_progress || record.progress_pending().is_some())
             {
                 self.reconcile_progress_locked(task_id).await.log(task_id);
             }
-            let _ = files_observed.send(());
+            let _ = files_observed.send(finish_ready);
         };
         let lifecycle = async {
             if !ended {
                 return false;
             }
             // Do not persist the accepted Finish before those final observations are durable.
-            let _ = files_observed_rx.await;
-            self.drain_lifecycle(task_id).await
+            // A failed final Result intent save holds only the local acknowledgment; the Hub
+            // upload remains independent.
+            let finish_ready = files_observed_rx.await.unwrap_or(false);
+            self.drain_lifecycle(task_id, finish_ready).await
         };
         let round_facts = async {
             self.flush_round_facts(task_id, &connection_id).await;
@@ -361,9 +364,20 @@ impl RuntimeCore {
     /// Submit the ordered lifecycle queue until it is drained, offline, or deferred.
     ///
     /// Returns `true` only when the queue is empty and the reported Finish was acknowledged,
-    /// so the caller can release the Activity tracker.
-    async fn drain_lifecycle(&self, task_id: &TaskId) -> bool {
+    /// so the caller can release the Activity tracker. When `allow_finish` is false the
+    /// queue drains through Settle but stops before Finish, so the local Finish
+    /// acknowledgment waits for a final Result intent to be durably saved.
+    async fn drain_lifecycle(&self, task_id: &TaskId, allow_finish: bool) -> bool {
         loop {
+            let head_is_finish = self.store.get(task_id).is_some_and(|record| {
+                record
+                    .lifecycle
+                    .head()
+                    .is_some_and(|head| matches!(head.event, LifecycleEvent::Finish))
+            });
+            if head_is_finish && !allow_finish {
+                return false;
+            }
             self.publish_progress_before_settle(task_id).await;
             match self.flush_lifecycle(task_id).await {
                 Flush::Drained => break,

@@ -45,7 +45,11 @@ pub(super) enum ResultSyncError {
 
 impl RuntimeCore {
     /// Reconcile the Hub Result with the current local content.
-    pub(super) async fn sync_result(&self, record: &LocalTaskRecord, connection_id: &str) {
+    ///
+    /// Returns `false` only when final handling is waiting on a Result intent that could not
+    /// be durably saved. The caller must retry before allowing the local Finish
+    /// acknowledgment; a Hub upload failure never affects the return value.
+    pub(super) async fn sync_result(&self, record: &LocalTaskRecord, connection_id: &str) -> bool {
         let path = record.result_path();
         let finalizing = record.finish_pending();
         // Handling has ended, so this is the final observation. A Harness-owned file can
@@ -71,29 +75,32 @@ impl RuntimeCore {
                         "final Result read stayed incomplete within the cutoff; the Hub value is preserved"
                     );
                 }
-                return;
+                return true;
             }
         };
         let request = match classify_result(record, wanted, false) {
             Ok(Some(request)) => request,
-            Ok(None) => return,
+            Ok(None) => return true,
             Err(()) => {
                 tracing::warn!(task = %record.task_id, "result stamp cannot advance; nothing sent");
-                return;
+                return true;
             }
         };
         if finalizing {
             // Persist the final observation before the local Finish acknowledgment, but leave
             // the Hub upload to the ordinary report loop. Finish therefore never waits on a
             // Result post, while a late complete read inside the cutoff is still synced.
-            if let Err(error) = self.persist_result_intent(&record.task_id, &request).await {
-                tracing::debug!(
-                    task = %record.task_id,
-                    %error,
-                    "final Result intent was not saved; the report loop will retry"
-                );
-            }
-            return;
+            return match self.persist_result_intent(&record.task_id, &request).await {
+                Ok(()) => true,
+                Err(error) => {
+                    tracing::warn!(
+                        task = %record.task_id,
+                        %error,
+                        "final Result intent was not saved; Finish waits for the local save"
+                    );
+                    false
+                }
+            };
         }
         if let Err(error) = self
             .write_result(&record.task_id, connection_id, &request)
@@ -101,6 +108,7 @@ impl RuntimeCore {
         {
             tracing::debug!(task = %record.task_id, %error, "result report not yet accepted; will retry");
         }
+        true
     }
 
     /// Persist the exact Result intent (body and monotonic stamp) before any Hub write.

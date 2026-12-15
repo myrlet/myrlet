@@ -448,3 +448,92 @@ async fn finish_is_acked_even_when_result_is_unreadable_and_explicit_sync_still_
     ));
     support::stop_worker(worker, shutdown).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn finish_waits_for_the_final_result_intent_to_be_saved() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    let task_id = "Q2N4Z6W8R0T2V4X6";
+    write_result_file(&home, task_id, "final result");
+    let dir = task_dir(&home, task_id);
+    let mut record = LocalTaskRecord::new(
+        TaskId::new(task_id),
+        SlotId::new("slot-1"),
+        protocol::ExecutorKind::Process,
+        dir.clone(),
+    );
+    record.mark_finish_pending();
+    record.group_observed_gone = true;
+    TaskStore::open(home.worker_tasks_dir())
+        .expect("store")
+        .register_if_absent(record)
+        .expect("seed record");
+
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
+    // The store is loaded; now make only local Task-record saves fail. Mode 0500 still
+    // allows reading result.md, but creating the atomic temp file is denied.
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).expect("chmod");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    hub.complete_handshake().await;
+
+    // Let the report loop make several finalization attempts: Finish must not be ACKed while
+    // the final Result intent cannot be durably saved.
+    let deadline = Instant::now() + Duration::from_millis(1600);
+    while Instant::now() < deadline {
+        if let Ok(Report::Lifecycle {
+            event: protocol::LifecycleEvent::Finish,
+            ..
+        }) = tokio::time::timeout(Duration::from_millis(200), hub.next_report()).await
+        {
+            panic!("Finish must wait for the final Result intent save");
+        }
+    }
+    let before = stored(&home, task_id).expect("record");
+    assert!(before.finish_pending());
+    assert!(
+        !before.finish_acked(),
+        "a failed final Result intent save holds the Finish acknowledgment"
+    );
+    assert!(before.result_pending.is_none());
+
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+
+    let mut finish_seen = false;
+    let mut result_text = None;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline && !(finish_seen && result_text.is_some()) {
+        match tokio::time::timeout(Duration::from_millis(500), hub.next_report()).await {
+            Ok(Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            }) => {
+                assert!(!finish_seen, "Finish is reported once");
+                finish_seen = true;
+            }
+            Ok(Report::Result { text, .. }) => {
+                assert!(
+                    finish_seen,
+                    "the Result upload follows the saved intent and Finish"
+                );
+                result_text = text;
+            }
+            Ok(_) | Err(_) => {}
+        }
+    }
+    assert!(finish_seen, "Finish converges once the local save succeeds");
+    assert_eq!(result_text.as_deref(), Some("final result"));
+    assert!(
+        eventually(
+            || stored(&home, task_id).is_some_and(|record| record.settled()),
+            Duration::from_secs(10)
+        )
+        .await,
+        "the persisted Result intent uploads and settles the Task"
+    );
+    support::stop_worker(worker, shutdown).await;
+}
