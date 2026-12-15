@@ -40,16 +40,18 @@ pub struct CodexParser {
     session_started: bool,
     unknown: HashMap<String, u64>,
     unknown_seen: HashMap<String, u64>,
-    /// Turn ids started (`turn/start` reply, `turn/started`) or completed in this stream.
-    turns: HashMap<String, u32>,
-    round: u32,
+    /// Turn ids started (`turn/start` reply, `turn/started`) or completed in this stream, plus
+    /// the persisted current turn restored from a checkpoint.
+    turns: HashSet<String>,
     /// A turn is open (started and not yet completed); an open final turn leaves the run
     /// outcome unknown instead of inheriting an earlier turn's.
     turn_open: bool,
     /// Resumed from a saved checkpoint. Turn ids observed before the restart are no longer in
-    /// `turns`; only the persisted current turn is restored. Turn-scoped observations naming
-    /// any other unknown turn therefore belong to an earlier Round and are omitted (the raw
-    /// archive still retains them) instead of contaminating the current Round.
+    /// `turns`; only the persisted current turn is restored, and if it has no terminal
+    /// outcome it stays active so stale turn starts cannot replace it. Turn-scoped observations
+    /// naming any other unknown turn therefore stay ungrouped and are omitted from the
+    /// timeline (the raw archive still retains them) instead of being attributed to the
+    /// current turn.
     restored: bool,
 }
 
@@ -64,21 +66,25 @@ impl CodexParser {
             session_started: false,
             unknown: HashMap::new(),
             unknown_seen: HashMap::new(),
-            turns: HashMap::new(),
-            round: 0,
+            turns: HashSet::new(),
             turn_open: false,
             restored: false,
         }
     }
 
-    /// Resume attribution at the Round that is still open after a restart.
+    /// Resume attribution from the persisted current native turn after a restart.
     ///
-    /// The persisted current turn (`RunFacts::turn_id`) is mapped to this same Round on the
-    /// first observation, so late updates for it stay in the open Round while any other turn
-    /// id seen before the restart stays unattributable. Counters are not reset.
-    pub(crate) fn restore_round(&mut self, number: u32) {
-        self.round = number;
+    /// The persisted current turn (`RunFacts::turn_id`) is the only turn proven to belong to
+    /// the resumed stream. When the checkpoint has no terminal outcome for it, that turn is
+    /// still active: a late start for another turn cannot replace it. Any other turn-scoped
+    /// observation stays ungrouped until a new `turn/started` or `turn/start` reply registers
+    /// its turn. Counters are not reset.
+    pub(crate) fn restore(&mut self, current_turn: Option<&str>, active: bool) {
         self.restored = true;
+        if let Some(turn) = current_turn {
+            self.turns.insert(turn.to_owned());
+            self.turn_open = active;
+        }
     }
 
     pub(crate) fn push(
@@ -92,9 +98,6 @@ impl CodexParser {
         };
         if self.thread_id.is_none() {
             self.thread_id.clone_from(&facts.session_id);
-            if let Some(turn) = &facts.turn_id {
-                self.turns.entry(turn.clone()).or_insert(self.round);
-            }
         }
         // A JSON-RPC response has `id` and `result`/`error`. A server-to-client request also
         // has an `id` but carries a `method` and no `result`; both are protocol, never
@@ -122,17 +125,13 @@ impl CodexParser {
         // A `turn/start` reply names the turn this execution started. Treat the acceptance as
         // an open turn immediately: a stream cut between this reply and `turn/started` must
         // not inherit the previous turn's outcome.
-        let started_turn = result
+        let turn_id = result
             .get("turn")
             .and_then(Value::as_object)
-            .and_then(|turn| string_field(turn, "id"))
-            .is_some();
-        if let Some(id) = result
-            .get("turn")
-            .and_then(Value::as_object)
-            .and_then(|turn| string_field(turn, "id"))
-        {
-            if self.turns.contains_key(id) {
+            .and_then(|turn| string_field(turn, "id"));
+        let started_turn = turn_id.is_some();
+        if let Some(id) = turn_id {
+            if self.turns.contains(id) || self.rejects_start(Some(id), facts) {
                 return;
             }
         }
@@ -173,8 +172,8 @@ impl CodexParser {
         if addressed.is_some_and(|thread| !self.is_own(thread)) {
             return; // another thread's turn or item
         }
-        // A delayed item notification for an earlier Turn must never be folded into the
-        // current Round. Missing IDs stay ungrouped.
+        // A delayed turn-scoped notification for an earlier turn must never enter the current
+        // attribution. Missing IDs stay ungrouped.
         let turn_id = params.and_then(|p| {
             string_field(p, "turnId").or_else(|| {
                 p.get("turn")
@@ -186,18 +185,15 @@ impl CodexParser {
         if self.restored && turn_scoped && turn_id.is_none() {
             // After a restart only the persisted current turn is attributable. A turn-scoped
             // notification with no id cannot be proven to belong to it, so leave the evidence
-            // to the raw archive instead of folding it into this Task's current observation.
+            // to the raw archive as ungrouped instead of folding it into this observation.
             return;
         }
         if let Some(id) = turn_id {
-            if self.turns.get(id).is_some_and(|round| *round != self.round) {
-                return;
-            }
-            // After a restart, only the persisted current turn is known. A turn-scoped
-            // observation for any other turn names work from an earlier Round: leave it to
-            // the raw archive rather than attribute it to the open Round. A `turn/started`
-            // for a new turn is not turn-scoped filtering: it registers that turn below.
-            if self.restored && !self.turns.contains_key(id) && turn_scoped {
+            // After a restart, only the persisted current turn (and turns newly started below)
+            // is known. A turn-scoped observation for any other turn cannot be attributed and
+            // stays ungrouped; the raw archive still retains it. A `turn/started` registers a
+            // new turn below rather than being filtered here.
+            if self.restored && !self.turns.contains(id) && turn_scoped {
                 return;
             }
         }
@@ -226,6 +222,9 @@ impl CodexParser {
                 }
             }
             "turn/started" => {
+                if self.rejects_start(turn_id, facts) {
+                    return;
+                }
                 if let Some(params) = params {
                     self.note_turn(params, facts);
                 }
@@ -238,6 +237,9 @@ impl CodexParser {
                 ));
             }
             "turn/completed" => {
+                if self.rejects_completion(turn_id, facts) {
+                    return;
+                }
                 if let Some(params) = params {
                     self.note_turn(params, facts);
                 }
@@ -350,7 +352,42 @@ impl CodexParser {
             .and_then(|turn| string_field(turn, "id"));
         if let Some(id) = id {
             facts.turn_id = Some(id.to_owned());
-            self.turns.insert(id.to_owned(), self.round);
+            self.turns.insert(id.to_owned());
+        }
+    }
+
+    /// Whether a start names a turn that must not replace the restored current turn.
+    ///
+    /// Mirroring the native codec, a different start while a turn is active is stale or
+    /// replayed, and a start for an already-observed turn after it completed must not revive
+    /// it. A fresh parser keeps accepting the next turn normally.
+    fn rejects_start(&self, turn: Option<&str>, facts: &RunFacts) -> bool {
+        if !self.restored {
+            return false;
+        }
+        match turn {
+            Some(turn) if self.turn_open => facts.turn_id.as_deref() != Some(turn),
+            Some(turn) => self.turns.contains(turn),
+            None => false,
+        }
+    }
+
+    /// Whether a completion is stale and must not end the current turn.
+    ///
+    /// Only the current open turn may be ended by its completion. A completion for another
+    /// observed turn while one is open is stale, as is a repeated completion of a turn already
+    /// finished. With no turn open, an unobserved turn may still complete before its start
+    /// evidence.
+    fn rejects_completion(&self, turn: Option<&str>, facts: &RunFacts) -> bool {
+        let Some(turn) = turn else {
+            return false;
+        };
+        if !self.turn_open {
+            return self.turns.contains(turn);
+        }
+        match facts.turn_id.as_deref() {
+            Some(current) => current != turn,
+            None => self.turns.contains(turn),
         }
     }
 
@@ -393,16 +430,13 @@ fn classify_turn(turn: &Map<String, Value>) -> Option<RunEndOutcome> {
 }
 
 /// Notifications whose payload belongs to one native turn. After a restart an unknown turn
-/// id can only name work from a Round this stream no longer attributes.
+/// id cannot be proven to belong to the persisted current turn and stays ungrouped.
+/// `turn/started` is excluded because, once the active turn ends, it may register a new turn;
+/// its active-turn guard lives with start adoption instead.
 fn is_turn_scoped(method: &str) -> bool {
     matches!(
         method,
-        "item/started"
-            | "item/completed"
-            | "item/agentMessage/delta"
-            | "thread/tokenUsage/updated"
-            | "turn/completed"
-            | "error"
+        "item/started" | "item/completed" | "item/agentMessage/delta" | "turn/completed" | "error"
     )
 }
 

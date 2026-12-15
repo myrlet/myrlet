@@ -8,7 +8,7 @@ use super::support::{parse, stream, CODEX};
 
 #[test]
 fn restored_codex_turn_scoped_observations_without_ids_stay_ungrouped() {
-    let mut parser = execution::ActivityParser::with_round(
+    let mut parser = execution::ActivityParser::restored(
         execution::HarnessKind::Codex,
         execution::RunFacts {
             model: Some("m".to_owned()),
@@ -16,12 +16,13 @@ fn restored_codex_turn_scoped_observations_without_ids_stay_ungrouped() {
             turn_id: Some("current".to_owned()),
             end_outcome: None,
         },
-        Some(1),
     );
     let lines = [
         json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}),
         json!({"method":"item/completed","params":{"threadId":"th",
             "item":{"id":"missing","type":"agentMessage","text":"missing turn id"}}}),
+        json!({"method":"item/completed","params":{"threadId":"th","turnId":"older",
+            "item":{"id":"older","type":"agentMessage","text":"unknown turn id"}}}),
         json!({"method":"thread/tokenUsage/updated","params":{"threadId":"th",
             "tokenUsage":{"last":{"inputTokens":10,"outputTokens":2}}}}),
         json!({"method":"item/completed","params":{"threadId":"th","turnId":"current",
@@ -45,6 +46,123 @@ fn restored_codex_turn_scoped_observations_without_ids_stay_ungrouped() {
             .all(|event| event.source_type.as_deref() != Some("thread/tokenUsage/updated")),
         "usage is not Activity"
     );
+}
+
+#[test]
+fn restored_codex_rejects_stale_turn_starts_and_accepts_the_next_turn() {
+    let mut parser = execution::ActivityParser::restored(
+        execution::HarnessKind::Codex,
+        execution::RunFacts {
+            model: Some("m".to_owned()),
+            session_id: Some("th".to_owned()),
+            turn_id: Some("B".to_owned()),
+            end_outcome: None,
+        },
+    );
+
+    // The restored turn B is still active. A late `turn/started(A)` or `turn/start` reply for
+    // A must not replace it, and A's observations must stay out of Activity.
+    let stale = [
+        json!({"method":"turn/started","params":{"threadId":"th",
+            "turn":{"id":"A","status":"inProgress","items":[]}}}),
+        json!({"id":7,"result":{"turn":{"id":"A","status":"inProgress","items":[]}}}),
+        json!({"method":"item/completed","params":{"threadId":"th","turnId":"A",
+            "item":{"id":"a","type":"agentMessage","text":"earlier turn"}}}),
+    ];
+    let mut events = Vec::new();
+    for line in stale {
+        events.extend(parser.push_line(&line.to_string()));
+    }
+    assert!(
+        events.is_empty(),
+        "stale turn observations stay out of Activity: {events:?}"
+    );
+    assert_eq!(parser.facts().turn_id.as_deref(), Some("B"));
+    assert_eq!(parser.facts().end_outcome, None);
+
+    // Once B completes, a response-first `turn/start` reply and its `turn/started` notification
+    // register C and emit the new turn boundary; C's observations are accepted.
+    let next = [
+        json!({"method":"turn/completed","params":{"threadId":"th",
+            "turn":{"id":"B","status":"completed","items":[]}}}),
+        json!({"id":8,"result":{"turn":{"id":"C","status":"inProgress","items":[]}}}),
+        json!({"method":"turn/started","params":{"threadId":"th",
+            "turn":{"id":"C","status":"inProgress","items":[]}}}),
+        json!({"method":"item/completed","params":{"threadId":"th","turnId":"C",
+            "item":{"id":"c","type":"agentMessage","text":"next turn"}}}),
+    ];
+    for line in next {
+        events.extend(parser.push_line(&line.to_string()));
+    }
+    assert_eq!(parser.facts().turn_id.as_deref(), Some("C"));
+    assert_eq!(parser.facts().end_outcome, None);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                &event.data,
+                p::ActivityData::Lifecycle(data)
+                    if data.scope == p::LifecycleScope::Turn
+                        && data.phase == p::LifecyclePhase::Start
+            ))
+            .count(),
+        1,
+        "only C opens a turn lifecycle boundary"
+    );
+    assert!(events.iter().any(|event| matches!(
+        &event.data,
+        p::ActivityData::Message(data) if data.text == "next turn"
+    )));
+}
+
+#[test]
+fn restored_codex_ignores_a_duplicate_completion_of_a_finished_turn() {
+    let mut parser = execution::ActivityParser::restored(
+        execution::HarnessKind::Codex,
+        execution::RunFacts {
+            model: Some("m".to_owned()),
+            session_id: Some("th".to_owned()),
+            turn_id: Some("B".to_owned()),
+            end_outcome: None,
+        },
+    );
+    let lines = [
+        json!({"method":"turn/completed","params":{"threadId":"th",
+            "turn":{"id":"B","status":"completed","items":[]}}}),
+        json!({"method":"turn/started","params":{"threadId":"th",
+            "turn":{"id":"C","status":"inProgress","items":[]}}}),
+        json!({"method":"turn/completed","params":{"threadId":"th",
+            "turn":{"id":"B","status":"completed","items":[]}}}),
+    ];
+    let mut events = Vec::new();
+    for line in lines {
+        events.extend(parser.push_line(&line.to_string()));
+    }
+    parser.finish();
+
+    assert_eq!(parser.facts().turn_id.as_deref(), Some("C"));
+    assert_eq!(
+        parser.facts().end_outcome,
+        None,
+        "the active next turn does not inherit B's completed outcome"
+    );
+    let turn_ends: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                &event.data,
+                p::ActivityData::Lifecycle(data)
+                    if data.scope == p::LifecycleScope::Turn
+                        && data.phase == p::LifecyclePhase::End
+            )
+        })
+        .collect();
+    assert_eq!(
+        turn_ends.len(),
+        1,
+        "the duplicate completion emits no second turn end"
+    );
+    assert_eq!(turn_ends[0].source_id.as_deref(), Some("B"));
 }
 
 #[test]

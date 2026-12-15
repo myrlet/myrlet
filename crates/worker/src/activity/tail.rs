@@ -102,12 +102,20 @@ pub struct ActivityTailer {
 
 impl ActivityTailer {
     pub fn new(kind: HarnessKind, checkpoint: ActivityCheckpoint) -> Self {
+        let restored = checkpoint.offset > 0
+            || checkpoint.next_seq > 0
+            || !checkpoint.pending.is_empty()
+            || checkpoint.facts != RunFacts::default();
         let seq_by_key = checkpoint
             .pending
             .into_iter()
             .map(|p| (p.key, p.seq))
             .collect();
-        let parser = ActivityParser::with_round(kind, checkpoint.facts, None);
+        let parser = if restored {
+            ActivityParser::restored(kind, checkpoint.facts)
+        } else {
+            ActivityParser::new(kind)
+        };
         Self {
             parser,
             seq_by_key,
