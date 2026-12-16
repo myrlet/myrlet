@@ -69,7 +69,7 @@ describe("Floating workbench", () => {
     expect(screen.getByRole("tabpanel", { name: "Activity" })).toBeTruthy();
     expect(screen.queryByText("Recent activity")).toBeNull();
     fireEvent.keyDown(dialog, { key: "j" });
-    expect(screen.getByText("No Result or artifacts yet.")).toBeTruthy();
+    expect(screen.getByText("No deliverables yet.")).toBeTruthy();
     expect(screen.getByText("2 / 2")).toBeTruthy();
     expect(screen.queryByRole("tab", {name:"JSON"})).toBeNull();
     fireEvent.click(screen.getByRole("button", {name:"Task actions"}));
@@ -86,6 +86,19 @@ describe("Floating workbench", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(screen.getByText("Open")));
   });
+  it("shares a matching recorded time but keeps different durations distinct", () => {
+    const finished = (activeMs: number) => makeTaskRecord(`time-${activeMs}`, {
+      status: "finished", createdAtMs: 1000, finishedAtMs: 91000,
+      rounds: emptyRoundStats({ observed: 1, settled: 1, activeMs }),
+    });
+    const dialog = open(finished(90000), finished(60000));
+    expect(screen.getByText("Active time & duration")).toBeTruthy();
+    expect(screen.getAllByText("1m 30s")).toHaveLength(1);
+    fireEvent.keyDown(dialog, { key: "j" });
+    expect(screen.getByText("Active time").nextElementSibling?.textContent).toBe("1m");
+    expect(screen.getByText("Duration").nextElementSibling?.textContent).toBe("1m 30s");
+  });
+
   it("opens an Idle claim on Activity and keeps the selected view when it finishes", async () => {
     const idle = makeTaskRecord("live", {
       status: "idle", claimedWorkerId: "online", slotId: "slot-2", claimedAtMs: Date.now() - 600000,

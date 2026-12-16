@@ -178,6 +178,25 @@
   width: 8ch;
   font-variant-numeric: tabular-nums;
 }
+/* Keep the stamp inside its original 8ch column and the 36px row. The
+   rail can be offscreen on touch or still waiting for the source page. */
+.log-source {
+  position: absolute;
+  width: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.log-line:is(:hover, :focus) .log-time:has(.log-source) {
+  line-height: 12px;
+}
+.log-line:is(:hover, :focus) .log-source {
+  display: block;
+  position: static;
+  width: auto;
+  clip-path: none;
+  font-family: var(--font-sans);
+  color: var(--accent);
+}
 .log-kind {
   display: grid;
   place-items: center;

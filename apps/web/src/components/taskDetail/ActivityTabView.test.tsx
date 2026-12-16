@@ -711,6 +711,17 @@ it("shows optional Round provenance on each Activity item without reordering the
   expect([...rows].map(row => row.dataset.sourceChange)).toEqual([undefined, "true", "true"]);
 });
 
+it("makes a reported source keyboard-readable on non-expandable events", () => {
+  const lifecycle = { kind: "lifecycle", data: { scope: "session", phase: "start" } } as const;
+  const items: ActivityItem[] = [{ ...lifecycle, seq: 1, roundNumber: 23 }, { ...lifecycle, seq: 2 }];
+  render(<ActivityTabView task={makeTaskRecord("lifecycle")} activity={makeActivityState(items)} onCopyText={vi.fn()} />);
+  const [known, unknown] = document.querySelectorAll<HTMLElement>(".activity-row .log-line");
+  expect(known.tabIndex).toBe(0);
+  expect(known.querySelector(".log-source")?.textContent).toBe("Round 23");
+  expect(unknown.tabIndex).toBe(-1);
+  expect(unknown.querySelector(".log-source")).toBeNull();
+});
+
 it("shows a concise command while keeping its native name and full input accessible", () => {
   const item: ActivityItem = { seq: 9, kind: "toolCall", data: {
     name: "commandExecution", input: { command: "/bin/zsh -c 'cargo check'", cwd: "/repo" },

@@ -55,6 +55,9 @@ export function TaskContext({
   );
   const plan = task.status === "running" && connected && task.workerOnline && onOpenPlan ? m.currentPlan : null;
   const live = task.kind === "execution" ? isLiveStatus(task.status) : false;
+  // Share the displayed value only at the current precision, never while the
+  // wall clock is ticking. Neither measure substitutes for missing telemetry.
+  const sameTime = !live && m.activeTime !== "—" && m.activeTime === m.duration;
   const [expanded, setExpanded] = useState(initiallyExpanded);
   const routing = [
     ["Preferred model", task.task.execution?.preferredModel],
@@ -112,12 +115,13 @@ export function TaskContext({
             )}
           </div>
         )}
-        {plan && (
+        {plan && plan.knownSteps > 0 && (
           <button type="button" className="context-plan" data-source-round={plan.number} onClick={onOpenPlan}
+            title={`Open Round ${plan.number} plan`}
             aria-label={`Open Round ${plan.number} plan${plan.focus ? ` · ${plan.focus}` : ""}`}>
             <span className="context-plan-head tabular">
               <span>Current plan</span>
-              <span>{plan.knownSteps ? `${plan.completedSteps}/${plan.knownSteps} steps` : "No steps reported"}</span>
+              <span>{plan.completedSteps}/{plan.knownSteps} steps</span>
               <ChevronRight size={14} aria-hidden />
             </span>
             {plan.focus && <span className="context-plan-title" title={plan.focus}>
@@ -128,14 +132,16 @@ export function TaskContext({
       </header>
       {(live || m.duration) && (
         <dl className="context-times tabular">
-          <div title="Measured execution across rounds">
-            <dt><Timer size={13} aria-hidden /> Active time</dt>
+          <div title={sameTime ? "Active time and recorded duration at display precision" : "Measured execution across rounds"}>
+            <dt><Timer size={13} aria-hidden /> {sameTime ? "Active time & duration" : "Active time"}</dt>
             <dd>{m.activeTime}</dd>
           </div>
-          <div title={live ? "Time since the claim, including idle time" : "Recorded duration"}>
-            <dt><Clock3 size={13} aria-hidden /> {live ? "Elapsed" : "Duration"}</dt>
-            <dd>{(live ? m.elapsed : m.duration) ?? "—"}</dd>
-          </div>
+          {!sameTime && (
+            <div title={live ? "Time since the claim, including idle time" : "Recorded duration"}>
+              <dt><Clock3 size={13} aria-hidden /> {live ? "Elapsed" : "Duration"}</dt>
+              <dd>{(live ? m.elapsed : m.duration) ?? "—"}</dd>
+            </div>
+          )}
         </dl>
       )}
       {children}

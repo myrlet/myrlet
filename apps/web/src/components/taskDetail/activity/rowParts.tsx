@@ -64,7 +64,7 @@ export function ActivityStamp({ ms, seq, round }: { ms?: number | null; seq: num
   return (
     <span className="log-time" title={source}>
       {ms == null ? sequence : <ActivityTime ms={ms} source={source} />}
-      {round != null && <span className="visually-hidden"> · Round {round}</span>}
+      {round != null && <span className="log-source">{round < 100 ? `Round ${round}` : `R${round}`}</span>}
     </span>
   );
 }
@@ -135,7 +135,7 @@ export function RowHeader({
       {content}
     </button>
   ) : (
-    <div className="log-line">{content}</div>
+    <div className="log-line" tabIndex={roundNumber == null ? undefined : 0}>{content}</div>
   );
 }
 

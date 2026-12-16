@@ -66,18 +66,16 @@ function RoundRow({
           </span>
         )}
         <span className="round-row-duration tabular">{duration}</span>
-        <span className="round-row-steps tabular" title={knownSteps ? tooltip : steps}>
-          {knownSteps > 0 ? (
-            <>
-              <span className="round-completion" aria-hidden>
-                {report ? <StepMeter report={report} /> : (
-                  <span className="round-summary-fill" style={{ transform: `scaleX(${completedSteps / knownSteps})` }} />
-                )}
-              </span>
-              <span>{count}<span className="visually-hidden"> steps</span></span>
-            </>
-          ) : "—"}
-        </span>
+        {knownSteps > 0 && (
+          <span className="round-row-steps tabular" title={tooltip}>
+            <span className="round-completion" aria-hidden>
+              {report ? <StepMeter report={report} /> : (
+                <span className="round-summary-fill" style={{ transform: `scaleX(${completedSteps / knownSteps})` }} />
+              )}
+            </span>
+            <span>{count}<span className="visually-hidden"> steps</span></span>
+          </span>
+        )}
       </button>
     </li>
   );
@@ -142,6 +140,9 @@ export function RoundList({ task, clientRef, active, selectedNumber, selectedDet
     };
   }, [canHighlight, taskId]);
   const selectedLoaded = rounds.some(round => round.number === selectedNumber);
+  const sourceBeyondPage = canHighlight && hasMore && highlighted != null && highlighted <= stats.observed &&
+    !rounds.some(round => round.number === highlighted);
+  const totals = reason ? `${stats.settled} · ${reason}` : `${formatRoundTotals(stats)} settled`;
   // Round detail already contains its authoritative summary. Keep it visible
   // beyond the page boundary without walking every intervening cursor.
   const outside = hasMore && !selectedLoaded ? detail : null;
@@ -228,7 +229,7 @@ export function RoundList({ task, clientRef, active, selectedNumber, selectedDet
       {stats.observed > 1 && <header className="round-history-head">
         <span className="round-history-title">Rounds</span>
         <span className="round-history-count tabular" title={`${formatRoundTotals(stats)} settled`}>
-          {reason ? `${stats.settled} · ${reason}` : `${formatRoundTotals(stats)} settled`}
+          {sourceBeyondPage ? `Source · ${highlighted}` : totals}
         </span>
         {allResults && (
           <span className="round-all-results" title="All rounds have results">

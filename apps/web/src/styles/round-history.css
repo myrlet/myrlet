@@ -106,6 +106,8 @@
   }
   .round-history-list[data-common] .round-row-duration { grid-column: 2; }
   .round-history-list[data-common] .round-row-steps { min-width: 4ch; }
+  .round-row:not(:has(.round-row-steps)) { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .round-row:not(:has(.round-row-steps)) .round-row-duration { grid-column: auto; }
 }
 
 .round-history-list[data-single] { padding-block: var(--space-1); }
@@ -229,7 +231,12 @@
 .round-request { font-size: var(--type-meta); color: var(--text-muted); }
 .round-request:hover { color: var(--text-primary); }
 .round-plan-target { scroll-margin-block-start: var(--space-4); }
-.round-result:has(.round-result-empty) { flex-flow: row wrap; align-items: baseline; }
+/* A selected single row always carries the settled duration, even on phones. */
+.bench-split:has(.round-history-list[data-single] [aria-pressed="true"]:not([data-open])) {
+  .round-detail-facts .round-duration { display: none; }
+  .round-detail-facts:not(:has(.round-usage)) { display: contents; }
+  .round-detail-facts:has(.round-usage-key) { grid-template-columns: 1fr; }
+}
 .round-result-empty { font-size: var(--type-fact); color: var(--text-muted); }
 .round-detail .overview-plan-section { border-top: 1px solid var(--border-subtle); padding-top: var(--space-4); }
 .round-detail .overview-plan-detail { white-space: pre-wrap; line-height: 1.6; color: var(--text-secondary); }
@@ -268,7 +275,8 @@
     min-width: 58px;
   }
   .round-history-list:not([data-single]) .round-row-time { flex-direction: column; gap: 0; font-size: var(--type-fact); white-space: nowrap; }
-  .round-history-list[data-common] .round-row .round-row-duration { display: inline; }
+  .round-history-list[data-common] .round-row .round-row-duration,
+  .round-history-list:not([data-single]) .round-row:not(:has(.round-row-steps)) .round-row-duration { display: inline; }
   .round-history-list:not([data-single]) .round-row-steps { flex-direction: column-reverse; gap: var(--space-1); white-space: nowrap; }
   .round-history-list:not([data-single]) .round-completion { width: 42px; }
   .round-history-list:has(.round-page) { max-height: none; }

@@ -75,6 +75,7 @@ it("lists Rounds ascending and reads the selected Round result", async () => {
   expect(screen.getByRole("button", { name: /Round 1, Settled · Idle/ })).toBeTruthy();
   await waitFor(() => expect(screen.getByText("Round 2 step")).toBeTruthy());
   expect(screen.getByText("No result yet.")).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Result" })).toBeNull();
   expect(screen.getByText("Elapsed")).toBeTruthy();
   expect(screen.queryByText("Ended")).toBeNull();
 
@@ -234,6 +235,8 @@ it("shows neither meter when the selected report has no plan", async () => {
   const view = render(<History task={task()} clientRef={{ current: hub }} />);
   await screen.findByText("Not reported");
   const selected = await screen.findByRole("button", { name: /Round 2, Open/ });
+  expect(selected.getAttribute("aria-description")).toContain("No steps reported");
+  expect(selected.querySelector(".round-row-steps")).toBeNull();
   expect(selected.querySelector(".round-completion")).toBeNull();
   expect(view.container.querySelector(".plan-meter")).toBeNull();
   expect(view.container.querySelectorAll(".round-summary-fill")).toHaveLength(1);
@@ -287,6 +290,29 @@ it("retries only the selected Round and leaves focus in the restored reader", as
   expect(document.activeElement).toBe(screen.getByRole("region", { name: "Selected Round" }));
   expect(hub.getTaskRound).toHaveBeenCalledTimes(2);
   expect(hub.getTaskRounds).toHaveBeenCalledTimes(1);
+});
+
+it("identifies a source beyond the page without fetching or inventing a Round", async () => {
+  const hub = client();
+  vi.mocked(hub.getTaskRounds).mockResolvedValueOnce({ rounds: [summary(1, 1500, "idle")], nextAfter: 1 })
+    .mockResolvedValueOnce({ rounds: [summary(2, null, null)], nextAfter: null });
+  const view = render(<div className="bench-split">
+    <RoundList task={task()} clientRef={{ current: hub }} active={false} selectedNumber={2} select={vi.fn()} />
+    <button data-source-round={2}>Registered artifact</button>
+    <button data-source-round={3}>Ahead of lifecycle</button>
+  </div>);
+  const more = await screen.findByRole("button", { name: /Load more/ });
+  fireEvent.pointerOver(screen.getByText("Ahead of lifecycle"));
+  expect(screen.queryByText(/Source ·/)).toBeNull();
+  fireEvent.focusIn(screen.getByText("Registered artifact"));
+  expect(screen.getByText("Source · 2")).toBeTruthy();
+  expect(view.container.querySelector("[data-highlighted]")).toBeNull();
+  expect(hub.getTaskRounds).toHaveBeenCalledTimes(1);
+  fireEvent.click(more);
+  const row = await screen.findByRole("button", { name: /Round 2,/ });
+  expect(row.hasAttribute("data-highlighted")).toBe(true);
+  expect(screen.queryByText(/Source ·/)).toBeNull();
+  expect(hub.getTaskRound).not.toHaveBeenCalled();
 });
 
 it("highlights a reported source without selecting it and clears it for unattributed records", async () => {

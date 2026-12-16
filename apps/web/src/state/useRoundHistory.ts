@@ -144,13 +144,23 @@ export function useRoundHistory({
 
   // A reconnected session may replace one non-null client with another.
   const session = clientRef.current;
+  const refreshed = useRef(revision);
   useEffect(() => {
     abortRef.current?.abort();
     tokenRef.current += 1;
+    refreshed.current = revision;
     setHistory((current) => current?.taskId === taskId && current.client === session ? current : null);
     setError(null);
     if (taskId !== null && session !== null) void load("first");
-  }, [session, load, revision, taskId]);
+  }, [session, load, taskId]);
+
+  // A stats refresh must not cancel the operator's continuation. Coalesce
+  // revisions during paging, then refresh against the newly merged history.
+  useEffect(() => {
+    if (loadingMore || refreshed.current === revision) return;
+    refreshed.current = revision;
+    void load("first");
+  }, [revision, loadingMore, load]);
 
   const loadMore = useCallback(() => load("more"), [load]);
   const retry = useCallback(() => load("first"), [load]);

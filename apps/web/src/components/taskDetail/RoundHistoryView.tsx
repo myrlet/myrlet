@@ -60,8 +60,8 @@ function RoundDetailView({
       live={open}
     />
   );
-  const result = detail.result;
-  const resultFirst = !open && !!result?.trim();
+  const result = detail.result?.trim() ? detail.result : null;
+  const resultFirst = !open && !!result;
   const request = detail.requestId;
   return (
     <div className="round-detail">
@@ -91,48 +91,46 @@ function RoundDetailView({
             <dt>Started</dt><dd>{formatTimestamp(detail.startedAtMs)}</dd>
             {detail.endedAtMs !== null && <><dt>Ended</dt><dd>{formatTimestamp(detail.endedAtMs)}</dd></>}
           </div>
-          <div>
+          <div className="round-duration">
             <dt>{open ? "Elapsed" : "Duration"}</dt>
             <dd className="tabular">{formatDuration(detail.startedAtMs, end)}</dd>
           </div>
-          <div>
+          <div className={detail.usage ? undefined : "visually-hidden"}>
             <dt className="visually-hidden">Usage</dt>
             <RoundUsage usage={detail.usage} />
           </div>
         </dl>
       </DetailSection>
       {!resultFirst && plan}
-      <DetailSection title="Result" label="Round result" className="round-result" actions={result && result.trim() && (
-        <>
-          {resultFirst && !!detail.progress?.length && (
-            <button type="button" className="bench-copy round-plan-link" aria-label="View plan"
-              title="View plan" onClick={() => {
-                const target = steps.current;
-                const disclosure = target?.querySelector<HTMLDetailsElement>(".overview-plan-disclosure");
-                if (disclosure) disclosure.open = true;
-                target?.focus({ preventScroll: true });
-                target?.scrollIntoView({ block: "start" });
-              }}>
-              <ListChecks size={14} aria-hidden />Plan
-              <ArrowDown size={12} aria-hidden />
+      {result ? (
+        <DetailSection title="Result" label="Round result" className="round-result" actions={
+          <>
+            {resultFirst && !!detail.progress?.length && (
+              <button type="button" className="bench-copy round-plan-link" aria-label="View plan"
+                title="View plan" onClick={() => {
+                  const target = steps.current;
+                  const disclosure = target?.querySelector<HTMLDetailsElement>(".overview-plan-disclosure");
+                  if (disclosure) disclosure.open = true;
+                  target?.focus({ preventScroll: true });
+                  target?.scrollIntoView({ block: "start" });
+                }}>
+                <ListChecks size={14} aria-hidden />Plan
+                <ArrowDown size={12} aria-hidden />
+              </button>
+            )}
+            <button type="button" className="bench-copy" onClick={() => onCopyText(`Round ${detail.number} result`, result)}>
+              <Copy size={13} aria-hidden /> Copy
             </button>
-          )}
-          <button type="button" className="bench-copy" onClick={() => onCopyText(`Round ${detail.number} result`, result)}>
-            <Copy size={13} aria-hidden /> Copy
-          </button>
-        </>
-      )}>
-        {!result?.trim() ? (
-          <p className="round-result-empty" role="status">
-            {detail.endedAtMs === null
-              ? "No result yet."
-              : "No complete result captured."}
-          </p>
-        ) : (
+          </>
+        }>
           <MarkdownText markdown={result} />
-        )}
-      </DetailSection>
-      {resultFirst && (
+        </DetailSection>
+      ) : (
+        <p className="round-result-empty" role="status">
+          {open ? "No result yet." : "No complete result captured."}
+        </p>
+      )}
+      {resultFirst && detail.progress !== null && (
         <div className="round-plan-target" ref={steps} tabIndex={-1}>{plan}</div>
       )}
     </div>

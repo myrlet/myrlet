@@ -546,6 +546,13 @@
   gap: var(--space-3);
   font-variant-numeric: tabular-nums;
 }
+.context-times > :only-child {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.context-times > :only-child dd { margin: 0; }
 .context-times dt { color: var(--text-muted); gap: var(--space-1); font-size: var(--type-meta); }
 .context-times dd { margin: var(--space-1) 0 0; font-weight: 550; font-size: var(--type-item-title); }
 .context-plan {
@@ -706,6 +713,21 @@
 .bench-outputs .output-links { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
 .bench-outputs .output-links li { gap: 0; }
 .bench-outputs .output-link { min-width: 0; }
+/* Touch users need to see provenance before opening a link or downloading. */
+@media (hover: none), (max-width: 760px) {
+  .bench-outputs .output-links { align-items: flex-start; }
+  .bench-outputs :is(.output-links, .output-files) li[data-source-round] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 0;
+  }
+  .bench-outputs li[data-source-round]::after {
+    content: "Registered in Round " attr(data-source-round) / "";
+    grid-column: 1 / -1;
+    font-size: var(--type-meta);
+    color: var(--text-muted);
+  }
+}
 .bench-outputs .output-link svg { flex: none; }
 .bench-outputs .bench-result:not(:first-child) { border-top: 1px solid var(--border-subtle); padding-top: var(--space-4); }
 @media (min-width: 761px) {

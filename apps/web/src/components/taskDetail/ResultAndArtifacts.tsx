@@ -147,7 +147,7 @@ export function ResultAndArtifacts({
   if (!markdown && !links.length && !totalArtifacts) {
     return (
       <p className="reading-empty" role="status">
-        No Result or artifacts yet.
+        No deliverables yet.
       </p>
     );
   }

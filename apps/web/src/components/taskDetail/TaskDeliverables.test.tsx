@@ -50,10 +50,10 @@ describe("ResultAndArtifacts Task Result presence", () => {
     await waitFor(() => expect(screen.queryByRole("navigation")).toBeNull());
   });
 
-  it("states the empty case for a Task with no Result and no artifacts", () => {
+  it("states the empty case for a Task with no Result, links or artifacts", () => {
     renderDeliverables(makeTaskRecord("neither"));
     expect(screen.queryByRole("button", { name: "View result" })).toBeNull();
-    expect(screen.getByText("No Result or artifacts yet.")).toBeTruthy();
+    expect(screen.getByText("No deliverables yet.")).toBeTruthy();
   });
 
   it("shows an Artifact-only Task without inventing a Result", () => {
