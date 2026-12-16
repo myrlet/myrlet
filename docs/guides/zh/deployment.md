@@ -52,7 +52,7 @@ install -d -m 0700 "$MYRLET_HOME"
 myrlet login
 
 # 在 Hub 主机上，通过 Local Root 批准该请求：
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet login --local
 ```
 
 `myrlet login` 需要 `MYRLET_HOME`，因为它要把每设备凭据写到那里（`$MYRLET_HOME/credentials.json`，`0600`）；未设置时，命令以用法错误退出。绝不要把该根指向 Worker 或 Harness 环境。操作者机器随后接收并保存自己的凭据，该凭据绑定到 Hub 的来源。需要浏览器访问时，在 Hub 主机上创建唯一的共享 Web 登录凭据——passphrase（输入两次，回显关闭）或随机 token（只打印一次）：
@@ -63,7 +63,7 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet create password --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create webtoken --local
 ```
 
-其他 CLI 设备运行 `myrlet login`，并由现有 Admin 或 Web UI 通过 `myrlet approve device:<request-id>` 批准。用 `myrlet revoke credential:<credential-id>` 吊销丢失的设备；只有 Local Root 可以 `revoke --all --local`。在容器中，请在 Hub 容器内以 UID 0 运行这些命令，例如 `docker exec --user 0 --env MYRLET_HOME=/var/lib/myrlet <hub-container> myrlet approve device:<request-id> --local`。
+其他 CLI 设备运行 `myrlet login`，并由现有 Admin 或 Web UI 通过 `myrlet approve device:<request-id>` 批准。用 `myrlet revoke credential:<credential-id>` 吊销丢失的设备；只有 Local Root 可以 `revoke --all --local`。在容器中，请在 Hub 容器内以 UID 0 运行这些命令，例如 `docker exec --user 0 --env MYRLET_HOME=/var/lib/myrlet <hub-container> myrlet login --local`。
 
 Hub 默认监听 `127.0.0.1:4140`，并从同一来源提供 Web UI。配置只存在于 `$MYRLET_HOME/hub/hub.yaml`；环境变量绝不覆盖它。要只提供 API 而不提供 Web UI，请在那里设置 `uiEnabled: false`。可用键见 [`hub.yaml`](../../architecture/storage.md#hubyaml)，边界见[固定常量](../../architecture/storage.md#fixed-constants)。对任何非回环网络，请在 Hub 前放置 TLS 反向代理。
 

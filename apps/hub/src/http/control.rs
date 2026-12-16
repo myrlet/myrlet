@@ -1,11 +1,12 @@
-//! `POST /v1/tasks/{id}/control`: relay one live append/close request to the claiming
-//! Worker (`hub-api.md#live-task-control`).
+//! `POST /v1/tasks/{id}/control`: relay one live append/interrupt/close request to the
+//! claiming Worker (`hub-api.md#live-task-control`).
 //!
 //! Authorization and request shape keep their ordinary HTTP errors; every condition after
-//! that is a `200 TaskControlReply`. Nothing is persisted here: the Hub forwards an optional
-//! `afterRound` compare-and-act guard, and the Worker's serialized driver enforces it,
-//! correlating the started/settled Round and request ID. `requestId` is the end-to-end
-//! correlation key.
+//! that is a `200 TaskControlReply`, except an Interrupt that is invalid for the Task's
+//! current state, which is `409 InvalidTransition`. Nothing is persisted here: the Hub
+//! forwards an optional `afterRound` compare-and-act guard, and the Worker's serialized
+//! driver enforces it, correlating the started/settled Round and request ID. An Interrupt
+//! on an already-`idle` Task is an idempotent success without Worker relay.
 
 use axum::body::Body;
 use axum::extract::{Path, State};
@@ -13,8 +14,9 @@ use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use protocol::{
-    ControlAnswer, ControlOutcome, ControlReason, ControlRequestError, ExecutorKind,
-    TaskControlPayload, TaskControlReply, TaskControlRequest, WorkerId, WorkerWireKind,
+    ControlAnswer, ControlOperation, ControlOutcome, ControlReason, ControlRequestError,
+    ExecutorKind, TaskControlPayload, TaskControlReply, TaskControlRequest, TaskStatus, WorkerId,
+    WorkerWireKind,
 };
 use store::commands::ControlTarget;
 
@@ -24,8 +26,8 @@ use crate::http::{control_credential, ids, read_bounded_json, run_bounded};
 use crate::state::{now_ms, HubState};
 use crate::ws::{encode_hub_frame, new_message_id};
 
-/// `POST /v1/tasks/{id}/control`: Append Message or Close (Task write authority or Space
-/// `collaborate`).
+/// `POST /v1/tasks/{id}/control`: Append, Interrupt, or Close (Task write authority or
+/// Space `collaborate`).
 pub async fn task_control(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -41,6 +43,11 @@ pub async fn task_control(
             .store
             .control_target(task_id.clone(), credential)
             .await?;
+        if request.operation == ControlOperation::Interrupt {
+            if let Err(error) = interrupt_state(&target) {
+                return Err(error);
+            }
+        }
         let payload = request.into_payload(task_id);
         Ok(Json(answer(&state, &target, payload).await).into_response())
     })
@@ -63,28 +70,66 @@ fn invalid_request(error: ControlRequestError) -> ApiError {
     )
 }
 
-/// Answer one authorized request: locally when the claim rules it out, else by relay.
+/// Interrupt is accepted only for `running` (relayed) or `idle` (idempotent no-op);
+/// `starting`, `draft`, `queued`, `held`, `closing`, `finished`, and `cancelled` reject with
+/// `409 InvalidTransition`.
+fn interrupt_state(target: &ControlTarget) -> Result<(), ApiError> {
+    match target.status {
+        TaskStatus::Running | TaskStatus::Idle => Ok(()),
+        _ => Err(ApiError::from(store::StoreError::InvalidTransition)),
+    }
+}
+
+/// Answer one authorized request: locally when the claim or state rules it out, else by
+/// relay.
 async fn answer(
     state: &HubState,
     target: &ControlTarget,
     payload: TaskControlPayload,
 ) -> TaskControlReply {
-    let answer = match relay_target(target) {
-        Ok(worker_id) => relay(state, worker_id, &payload).await,
+    let answer = match relay_target(target, payload.operation) {
+        Ok(Target::Local(answer)) => answer,
+        Ok(Target::Relay(worker_id)) => relay(state, worker_id, &payload).await,
         Err(answer) => answer,
     };
     TaskControlReply::answering(&payload, answer)
 }
 
+/// Where an authorized control request goes.
+#[derive(Debug)]
+enum Target<'a> {
+    Local(ControlAnswer),
+    Relay(&'a WorkerId),
+}
+
 /// The claiming Worker a control request may be relayed to, or the local answer.
 ///
 /// Only a claimed live Task (`starting`, `running`, `idle`, `closing`) with an interactive
-/// Executor has a Worker to relay to. The `afterRound` guard is enforced at the Worker's
-/// serialized driver, not here.
-fn relay_target(target: &ControlTarget) -> Result<&WorkerId, ControlAnswer> {
+/// Executor has a Worker to relay to. New Append requests are rejected locally while the
+/// Task is `closing`; the Worker-side serialized Closing gate remains the race-safe final
+/// boundary. An Interrupt on an already-`idle` Task is an idempotent success without relay.
+/// The `afterRound` guard is enforced at the Worker's serialized driver, not here.
+fn relay_target(
+    target: &ControlTarget,
+    operation: ControlOperation,
+) -> Result<Target<'_>, ControlAnswer> {
     let not_live = || ControlAnswer::bare(ControlOutcome::Rejected, ControlReason::TaskNotLive);
+    if operation == ControlOperation::Interrupt && target.status == TaskStatus::Idle {
+        return Ok(Target::Local(ControlAnswer {
+            outcome: ControlOutcome::Accepted,
+            reason: None,
+            round_number: None,
+            starts_round: false,
+        }));
+    }
     if !target.status.is_claimed() {
         return Err(not_live());
+    }
+    if operation == ControlOperation::Append && target.status == TaskStatus::Closing {
+        return Err(ControlAnswer::bare(
+            ControlOutcome::Rejected,
+            ControlReason::Closing,
+        ));
     }
     if target.executor_kind == Some(ExecutorKind::Process) {
         return Err(ControlAnswer::bare(
@@ -92,7 +137,8 @@ fn relay_target(target: &ControlTarget) -> Result<&WorkerId, ControlAnswer> {
             ControlReason::NotInteractive,
         ));
     }
-    target.claimed_worker_id.as_ref().ok_or_else(not_live)
+    let worker_id = target.claimed_worker_id.as_ref().ok_or_else(not_live)?;
+    Ok(Target::Relay(worker_id))
 }
 
 /// Queue one `task.control` frame on the claiming Worker's current connection and wait,
@@ -133,16 +179,43 @@ mod tests {
 
     #[test]
     fn only_a_claimed_live_interactive_task_is_relayed() {
-        let rejected = relay_target(&target(TaskStatus::Queued, None)).unwrap_err();
+        let rejected =
+            relay_target(&target(TaskStatus::Queued, None), ControlOperation::Append).unwrap_err();
         assert_eq!(rejected.reason, Some(ControlReason::TaskNotLive));
-        let process =
-            relay_target(&target(TaskStatus::Running, Some(ExecutorKind::Process))).unwrap_err();
+        let process = relay_target(
+            &target(TaskStatus::Running, Some(ExecutorKind::Process)),
+            ControlOperation::Append,
+        )
+        .unwrap_err();
         assert_eq!(process.outcome, ControlOutcome::Unsupported);
         assert_eq!(process.reason, Some(ControlReason::NotInteractive));
-        assert!(relay_target(&target(TaskStatus::Running, Some(ExecutorKind::Codex))).is_ok());
-        for live in [TaskStatus::Starting, TaskStatus::Idle, TaskStatus::Closing] {
-            assert!(relay_target(&target(live, Some(ExecutorKind::Codex))).is_ok());
+        assert!(matches!(
+            relay_target(
+                &target(TaskStatus::Running, Some(ExecutorKind::Codex)),
+                ControlOperation::Append
+            ),
+            Ok(Target::Relay(_))
+        ));
+        for live in [TaskStatus::Starting, TaskStatus::Closing] {
+            assert!(matches!(
+                relay_target(
+                    &target(live, Some(ExecutorKind::Codex)),
+                    ControlOperation::Close
+                ),
+                Ok(Target::Relay(_))
+            ));
         }
+        // A new Append is rejected locally while closing; the Worker gate stays the final race
+        // boundary.
+        let closing = relay_target(
+            &target(TaskStatus::Closing, Some(ExecutorKind::Codex)),
+            ControlOperation::Append,
+        )
+        .unwrap_err();
+        assert_eq!(
+            (closing.outcome, closing.reason),
+            (ControlOutcome::Rejected, Some(ControlReason::Closing))
+        );
         for dead in [
             TaskStatus::Draft,
             TaskStatus::Held,
@@ -150,9 +223,12 @@ mod tests {
             TaskStatus::Cancelled,
         ] {
             assert_eq!(
-                relay_target(&target(dead, Some(ExecutorKind::Codex)))
-                    .unwrap_err()
-                    .reason,
+                relay_target(
+                    &target(dead, Some(ExecutorKind::Codex)),
+                    ControlOperation::Append
+                )
+                .unwrap_err()
+                .reason,
                 Some(ControlReason::TaskNotLive)
             );
         }
@@ -160,8 +236,37 @@ mod tests {
         let mut released = target(TaskStatus::Idle, Some(ExecutorKind::Codex));
         released.claimed_worker_id = None;
         assert_eq!(
-            relay_target(&released).unwrap_err().reason,
+            relay_target(&released, ControlOperation::Append)
+                .unwrap_err()
+                .reason,
             Some(ControlReason::TaskNotLive)
         );
+    }
+
+    #[test]
+    fn idle_interrupt_is_idempotent_and_other_states_reject() {
+        let idle = target(TaskStatus::Idle, Some(ExecutorKind::Codex));
+        match relay_target(&idle, ControlOperation::Interrupt).unwrap() {
+            Target::Local(answer) => assert_eq!(answer.outcome, ControlOutcome::Accepted),
+            Target::Relay(_) => panic!("idle interrupt must not be relayed"),
+        }
+        let running = target(TaskStatus::Running, Some(ExecutorKind::Codex));
+        assert!(matches!(
+            relay_target(&running, ControlOperation::Interrupt),
+            Ok(Target::Relay(_))
+        ));
+        for status in [
+            TaskStatus::Starting,
+            TaskStatus::Draft,
+            TaskStatus::Held,
+            TaskStatus::Queued,
+            TaskStatus::Closing,
+            TaskStatus::Finished,
+            TaskStatus::Cancelled,
+        ] {
+            assert!(interrupt_state(&target(status, Some(ExecutorKind::Codex))).is_err());
+        }
+        assert!(interrupt_state(&target(TaskStatus::Running, None)).is_ok());
+        assert!(interrupt_state(&target(TaskStatus::Idle, None)).is_ok());
     }
 }

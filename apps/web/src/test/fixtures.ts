@@ -134,6 +134,7 @@ export function makeTaskRecord(
     rootTaskId: id,
     depth: 0,
     ownerWorkerId: null,
+    createdByWorkerId: null,
     createdAtMs: 1,
     updatedAtMs: 1,
     terminalAtMs: null,

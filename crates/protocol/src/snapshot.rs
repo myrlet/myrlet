@@ -71,10 +71,6 @@ pub struct SnapshotTaskSummary {
     pub blocked_by: Vec<BlockingDependency>,
     pub space_id: SpaceId,
     pub title: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub trigger_at_ms: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repeat_every_seconds: Option<i64>,
     #[serde(flatten)]
     pub state: crate::TaskState,
     pub created_at_ms: i64,
@@ -190,8 +186,6 @@ mod tests {
             dependencies: Vec::new(),
             blocked_by: Vec::new(),
             space_id: SpaceId::new("general"),
-            trigger_at_ms: None,
-            repeat_every_seconds: None,
             title: "t".into(),
             state: crate::TaskState::Execution(crate::TaskStatus::Running),
             created_at_ms: 1,

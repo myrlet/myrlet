@@ -119,7 +119,7 @@ pub fn claim_task(
         &tx,
         worker_id,
         &row.space_id,
-        protocol::SpaceAccessLevel::Execute,
+        protocol::SpaceAccessLevel::Collaborate,
     )? {
         return Err(StoreError::SpaceAccessDenied);
     }

@@ -2,8 +2,8 @@
 
 use clap::Args;
 use protocol::{
-    valid_control_request_id, AppendDelivery, CompletionPolicy, ControlOperation, Dependency,
-    ExecutorKind, SpaceId, TaskControlRequest, TaskDefinition, TaskExecution, TaskId, TaskRouting,
+    valid_control_request_id, CompletionPolicy, ControlOperation, Dependency, ExecutorKind,
+    SpaceId, TaskControlRequest, TaskDefinition, TaskExecution, TaskId, TaskRouting,
     TaskRoutingUpdate, WorkerId, MAX_WORKER_CAPABILITIES,
 };
 
@@ -131,9 +131,6 @@ impl InlineTask {
                 completion_policy: self.completion_policy.unwrap_or_default(),
                 parameters: serde_json::Map::new(),
             },
-            trigger_at_ms: None,
-            repeat_every_seconds: None,
-            repeat: false,
             metadata: serde_json::Map::new(),
         })
     }
@@ -142,21 +139,6 @@ impl InlineTask {
 /// The editable fields of `update <task-id>`; each value flag conflicts with its clear flag.
 #[derive(Args)]
 pub(super) struct TaskEdit {
-    /// Set the draft's next trigger (UTC Unix milliseconds, direct Owner only)
-    #[arg(long, value_parser = clap::value_parser!(i64).range(0..))]
-    trigger_at_ms: Option<i64>,
-    /// Remove the trigger time and any interval, keeping the draft
-    #[arg(long, conflicts_with_all = ["trigger_at_ms", "repeat_every_seconds"])]
-    clear_trigger: bool,
-    /// Set the fixed interval on a repeating draft
-    #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
-    repeat_every_seconds: Option<i64>,
-    /// Leave future successor drafts unscheduled
-    #[arg(long, conflicts_with = "repeat_every_seconds")]
-    clear_interval: bool,
-    /// Enable or disable a successor at release
-    #[arg(long, value_name = "BOOL", action = clap::ArgAction::Set)]
-    repeat: Option<bool>,
     #[arg(long, allow_hyphen_values = true)]
     title: Option<String>,
     #[arg(long, allow_hyphen_values = true)]
@@ -194,16 +176,8 @@ pub(super) struct TaskEdit {
 
 impl TaskEdit {
     /// Every edit flag and whether it was given, for target checks.
-    pub(super) fn given(&self) -> [(&'static str, bool); 19] {
+    pub(super) fn given(&self) -> [(&'static str, bool); 14] {
         [
-            ("--trigger-at-ms", self.trigger_at_ms.is_some()),
-            ("--clear-trigger", self.clear_trigger),
-            (
-                "--repeat-every-seconds",
-                self.repeat_every_seconds.is_some(),
-            ),
-            ("--clear-interval", self.clear_interval),
-            ("--repeat", self.repeat.is_some()),
             ("--title", self.title.is_some()),
             ("--prompt", self.prompt.is_some()),
             ("--space", self.space.is_some()),
@@ -236,7 +210,7 @@ impl TaskEdit {
         if file.is_none() && !self.given().iter().any(|(_, given)| *given) {
             return Err(usage(
                 "update <task-id> requires at least one of --title, --prompt, --space, \
-                 --depends-on, --depends-on-idle, --completion-policy, --file, a schedule flag, \
+                 --depends-on, --depends-on-idle, --completion-policy, --file, \
                  or a routing flag",
             ));
         }
@@ -282,12 +256,6 @@ impl TaskEdit {
                 ),
             }),
             completion_policy: self.completion_policy,
-            trigger_at_ms: clearable(self.trigger_at_ms, self.clear_trigger),
-            repeat_every_seconds: clearable(
-                self.repeat_every_seconds,
-                self.clear_trigger || self.clear_interval,
-            ),
-            repeat: self.repeat,
             file,
         })
     }
@@ -313,7 +281,8 @@ fn bounded(names: Vec<String>) -> Result<Vec<String>, CliError> {
     Ok(names)
 }
 
-/// Build a live `append` (with a message) or graceful `close` (without one) request.
+/// Build a live `append` (with a message), `pause` (Interrupt), or graceful `close`
+/// request.
 ///
 /// A missing `--request-id` becomes a fresh ID; repeating an uncertain request with the same
 /// ID is safe because the Worker answers a repeated ID instead of applying it twice.
@@ -322,25 +291,19 @@ fn bounded(names: Vec<String>) -> Result<Vec<String>, CliError> {
 pub(super) fn control(
     id: String,
     request_id: Option<String>,
+    operation: ControlOperation,
     message: Option<String>,
-    steer: bool,
     after_round: Option<u32>,
     wait: bool,
     timeout_seconds: Option<u64>,
 ) -> Result<Command, CliError> {
-    if (wait || timeout_seconds.is_some()) && message.is_none() {
+    if (wait || timeout_seconds.is_some()) && operation != ControlOperation::Append {
         return Err(usage("--wait and --timeout apply only to a live append"));
     }
-    let (operation, delivery) = match message {
-        Some(_) if steer => (ControlOperation::Append, Some(AppendDelivery::Steer)),
-        Some(_) => (ControlOperation::Append, Some(AppendDelivery::FollowUp)),
-        None => (ControlOperation::Close, None),
-    };
     let request = TaskControlRequest {
         request_id: request_id.unwrap_or_else(|| format!("cli_{}", uuid::Uuid::new_v4().simple())),
         operation,
         message,
-        delivery,
         after_round,
     };
     request
@@ -353,6 +316,7 @@ pub(super) fn control(
             wait,
             timeout_seconds,
         },
+        ControlOperation::Interrupt => TasksCommand::Pause { id, request },
         ControlOperation::Close => TasksCommand::Close { id, request },
     }))
 }

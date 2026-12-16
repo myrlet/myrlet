@@ -96,7 +96,7 @@ A committed claim moves the Task to `starting`; actual execution opens a Round a
 
 While a Task is `running` or `idle` on a Harness Executor:
 
-- **Minor course correction**: send one in-flight message with `myrlet --json append '<task-id>' --message '...'` (queued follow-up by default, or `--steer` where active-turn steering is supported). Repeat an `uncertain` request with the same `--request-id`.
+- **Minor course correction**: send one in-flight message with `myrlet --json append '<task-id>' --message '...'` (queued follow-up by default, or `--message` where active-turn steering is supported). Repeat an `uncertain` request with the same `--request-id`.
 - **Next interaction after idle**: again `append`; accepted idle input moves the Task to `starting`, and actual work opens the next Round in the same native Session.
 - **Guard against drift**: add `--after-round <n>` to apply the message only if the open Round (running) or last settled Round (idle) still matches the Round you reviewed. A mismatch returns `roundMismatch` and applies nothing. `--wait` then correlates the exact request ID with the Round that actually starts; an earlier idle never satisfies it.
 - **Nothing live**: `taskNotLive` or `controlAvailable: false` means the current connection cannot prove a usable control channel. Do not infer a hidden replay or a reopened stdin.
@@ -113,7 +113,7 @@ Use `rounds.current`, `rounds.observed`, `rounds.settled`, `rounds.completedStep
 ### 8. Follow up or retry
 
 - Submit `{"kind":"coordination","title":"Verify"}` with `myrlet --json submit --file group.json`. A group reflects its children. An execution parent ends through its own Worker report.
-- A Worker may manage a Task only if it is the effective owner of that Task or an ancestor. Take ownership with `myrlet take <task-id>`; see [Task ownership](../architecture/authorization.md#task-ownership).
+- Task owner assignment is coordination metadata, not an authorization boundary: Owner-tier Workers and the Admin coordinate any Task, and `createdByWorkerId` is immutable creator provenance. Take ownership with `myrlet take <task-id>`; see [Task ownership](../architecture/authorization.md#task-ownership).
 - Keep the collaboration in one Task across Rounds when it is the same ongoing work. Use a new `submit --source-task-id <task-id>` only for deliberately separate work with fresh native execution; use `myrlet retry <task-id>` to rerun the exact same definition. Copying or retrying never cancels or overwrites the source Task.
 - After a Task is `finished`, verify `claimReleasedAtMs` before assuming the Slot is reusable. `cancelled` alone retains the claim until the Worker confirms Finish.
 - Never assume a disconnected Worker stopped executing.

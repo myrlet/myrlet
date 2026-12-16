@@ -72,7 +72,7 @@ async fn admin_commands_never_send_a_worker_credential() {
     std::fs::write(&prompt, "# Hub\n").unwrap();
 
     for args in [
-        vec!["list", "devices"],
+        vec!["list", "credentials"],
         vec!["create", "space:ops", "--name", "Ops"],
         vec!["create", "capability:docker", "--description", "containers"],
         vec!["delete", "space:ops"],
@@ -83,8 +83,6 @@ async fn admin_commands_never_send_a_worker_credential() {
         vec!["update", "policy", "--auto-approve", "true"],
         vec!["enroll"],
         vec!["approve", "worker:0000000000000000"],
-        vec!["approve", "device:req_1"],
-        vec!["deny", "device:req_1"],
         vec!["rotate", "worker:0000000000000000"],
         vec!["rotate", "webtoken"],
         vec!["revoke", "worker:0000000000000000"],

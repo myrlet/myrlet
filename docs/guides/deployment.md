@@ -44,18 +44,18 @@ The Hub starts with no Admin credential; it does not read `MYRLET_ADMIN_TOKEN`. 
 Hub Local Root is the first-Admin path and the recovery path. It is available only to the OS administrator on the Hub host, over the local socket, never over HTTP:
 
 ```bash
+# On the Hub host, issue a per-device Admin CLI credential over Local Root and note the secret:
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet login --local
+
 # On another trusted operator machine, set the Hub URL and the data root that will hold the
-# new credential, then start a Device Authorization login and note the Request ID:
+# credential, then store the issued secret (the credential ID is printed with it):
 export MYRLET_HOME="$HOME/.local/share/myrlet"     # trusted operator path, not a Worker root
 export MYRLET_HUB_URL='https://hub.example.invalid'
 install -d -m 0700 "$MYRLET_HOME"
-myrlet login
-
-# On the Hub host, approve that request over Local Root:
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local
+myrlet login --token '<secret>' --credential-id '<credential-id>'
 ```
 
-`myrlet login` requires `MYRLET_HOME` because it writes the per-device credential there (`$MYRLET_HOME/credentials.json`, `0600`); unset, the command exits with a usage error. Never point that root at a Worker or Harness environment. The operator machine then receives and stores its own credential, bound to the Hub's origin. When browser access is wanted, create the one shared Web login credential on the Hub host — either a passphrase (entered twice, echo disabled) or a random token (printed once):
+`myrlet login` requires `MYRLET_HOME` because it writes the per-device credential there (`$MYRLET_HOME/credentials.json`, `0600`); unset, the command exits with a usage error. Never point that root at a Worker or Harness environment. The credential is validated against the configured Hub and stored bound to its origin. When browser access is wanted, create the one shared Web login credential on the Hub host — either a passphrase (entered twice, echo disabled) or a random token (printed once):
 
 ```bash
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create password --local
@@ -63,7 +63,7 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet create password --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create webtoken --local
 ```
 
-Further CLI devices run `myrlet login` and are approved with `myrlet approve device:<request-id>` from an existing Admin or the Web UI. Revoke a lost device with `myrlet revoke credential:<credential-id>`; only Local Root can `revoke --all --local`. In a container, run these as UID 0 inside the Hub container, for example `docker exec --user 0 --env MYRLET_HOME=/var/lib/myrlet <hub-container> myrlet approve device:<request-id> --local`.
+An authenticated Admin issues further per-device CLI credentials with `POST /v1/admin/credentials` (or the Web UI Admin access dialog); each returns the secret once and stores only its verifier. Store one on a machine with `myrlet login --token <secret> --credential-id <id>`. Revoke a lost device with `myrlet revoke credential:<credential-id>`; only Local Root can `revoke --all --local`. In a container, run Local Root commands as UID 0 inside the Hub container, for example `docker exec --user 0 --env MYRLET_HOME=/var/lib/myrlet <hub-container> myrlet revoke --all --local`.
 
 The Hub listens on `127.0.0.1:4140` by default and serves the Web UI same-origin. Configuration lives only in `$MYRLET_HOME/hub/hub.yaml`; environment variables never override it. To serve the API without the Web UI, set `uiEnabled: false` there. See [`hub.yaml`](../architecture/storage.md#hubyaml) for the accepted keys and [Fixed constants](../architecture/storage.md#fixed-constants) for the bounds. Put a TLS reverse proxy in front of the Hub for any non-loopback network.
 

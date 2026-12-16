@@ -6,9 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use protocol::{
-    AppendDelivery, ControlAnswer, ControlOperation, ControlOutcome, ControlReason, ExecutorKind,
-};
+use protocol::{ControlAnswer, ControlOperation, ControlOutcome, ControlReason, ExecutorKind};
 use serde_json::{json, Value};
 
 use crate::support::interactive::{FakeInteractive, Responder};
@@ -92,7 +90,6 @@ async fn append_round_trips_and_a_duplicate_request_is_forwarded_unchanged() {
                     round_number: Some(1),
                     starts_round: false,
                     outcome: ControlOutcome::Accepted,
-                    delivery: Some(AppendDelivery::FollowUp),
                     reason: None,
                 },
             )
@@ -110,7 +107,6 @@ async fn append_round_trips_and_a_duplicate_request_is_forwarded_unchanged() {
     assert_eq!(reply["payload"]["requestId"], "req_append");
     assert_eq!(reply["payload"]["operation"], "append");
     assert_eq!(reply["payload"]["outcome"], "accepted");
-    assert_eq!(reply["payload"]["delivery"], "followUp");
     assert!(reply["payload"]["reason"].is_null());
     assert!(
         reply["payload"].get("state").is_none(),

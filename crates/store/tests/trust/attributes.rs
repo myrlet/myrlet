@@ -44,7 +44,10 @@ async fn name_and_roles_are_stored_and_exposed_on_the_owner_and_admin_views() {
     );
 
     // The Snapshot and both detail views carry the same stored attributes.
-    let snapshot = store.list_workers(HashSet::new()).await.unwrap();
+    let snapshot = store
+        .list_workers(HashSet::new(), Default::default())
+        .await
+        .unwrap();
     assert_eq!(snapshot[0].name.as_deref(), Some("builder"));
     assert_eq!(snapshot[0].roles, vec!["gpu", "nightly"]);
 
@@ -52,6 +55,7 @@ async fn name_and_roles_are_stored_and_exposed_on_the_owner_and_admin_views() {
         .worker_detail(
             worker_id.clone(),
             HashSet::new(),
+            Default::default(),
             store::access::WorkerView::Admin,
             50,
         )
@@ -65,6 +69,7 @@ async fn name_and_roles_are_stored_and_exposed_on_the_owner_and_admin_views() {
         .worker_detail(
             worker_id.clone(),
             HashSet::new(),
+            Default::default(),
             store::access::WorkerView::Owner,
             0,
         )
@@ -133,7 +138,7 @@ async fn a_revoked_worker_cannot_have_attributes_changed() {
     assert!(matches!(denied, Err(StoreError::InvalidTransition)));
     assert_eq!(
         store
-            .get_worker(worker_id, HashSet::new())
+            .get_worker(worker_id, HashSet::new(), Default::default())
             .await
             .unwrap()
             .approval,

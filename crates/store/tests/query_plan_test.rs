@@ -95,15 +95,3 @@ fn the_abandoned_artifact_prune_uses_the_partial_receiving_index() {
     let plan = plan_text(store::deliverable::explain_prune_artifacts(&conn).unwrap());
     assert!(plan.contains("idx_task_artifacts_receiving"), "{plan}");
 }
-
-#[test]
-fn the_latest_worker_metric_lookup_seeks_the_primary_key() {
-    let conn = in_memory_connection().unwrap();
-    let plan = plan_text(store::metrics::explain_latest_sample(&conn).unwrap());
-    assert!(plan.contains("SEARCH"), "{plan}");
-    assert!(!plan.contains("SCAN worker_metric_samples"), "{plan}");
-    assert!(
-        !plan.contains("USE TEMP B-TREE FOR ORDER BY"),
-        "the latest lookup must seek the primary key, not sort: {plan}"
-    );
-}

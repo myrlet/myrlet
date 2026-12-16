@@ -1,6 +1,6 @@
-//! Transition rules of [`Machine`] for Append and Close requests.
+//! Transition rules of [`Machine`] for Append, Interrupt, and Close requests.
 
-use protocol::{AppendDelivery, ControlOutcome, ControlReason};
+use protocol::{ControlOutcome, ControlReason};
 
 use super::{running_correlation, Call, Command, Machine, PendingAnswer, Purpose};
 
@@ -10,7 +10,6 @@ impl Machine {
         call: Call,
         request_id: &str,
         text: String,
-        delivery: Option<AppendDelivery>,
         after_round: Option<u32>,
     ) {
         self.calls.insert(
@@ -20,24 +19,14 @@ impl Machine {
                 correlation: running_correlation(self.open_round),
             },
         );
-        let steer = delivery == Some(AppendDelivery::Steer);
         // The Hub rejects a blank message before relaying, so this is a contract guard for
         // a malformed payload rather than an ordinary client path.
         if text.trim().is_empty() {
             self.reply(
                 call,
                 ControlOutcome::Unsupported,
-                None,
                 Some(ControlReason::NotSupported),
-            );
-            return;
-        }
-        if steer && !self.profile.steer {
-            self.reply(
-                call,
-                ControlOutcome::Unsupported,
-                None,
-                Some(ControlReason::NotSupported),
+                running_correlation(self.open_round),
             );
             return;
         }
@@ -45,8 +34,8 @@ impl Machine {
             self.reply(
                 call,
                 ControlOutcome::Rejected,
-                None,
                 Some(ControlReason::Closing),
+                running_correlation(self.open_round),
             );
             return;
         }
@@ -56,21 +45,12 @@ impl Machine {
             self.reply(
                 call,
                 ControlOutcome::Rejected,
-                None,
                 Some(ControlReason::RoundMismatch),
+                running_correlation(self.open_round),
             );
             return;
         }
         if !self.turn_active {
-            if steer {
-                self.reply(
-                    call,
-                    ControlOutcome::Rejected,
-                    None,
-                    Some(ControlReason::NoActiveTurn),
-                );
-                return;
-            }
             if self.is_usable_idle() && !self.optimistic_prompt_taken() {
                 self.start_idle_append(call, request_id, text);
                 self.advance();
@@ -78,24 +58,13 @@ impl Machine {
                 self.reply(
                     call,
                     ControlOutcome::Rejected,
-                    None,
                     Some(ControlReason::ControlBusy),
+                    running_correlation(self.open_round),
                 );
             }
             return;
         }
-        if steer && !self.turn_ready {
-            self.reply(
-                call,
-                ControlOutcome::Rejected,
-                None,
-                Some(ControlReason::NoActiveTurn),
-            );
-            return;
-        }
-        if steer {
-            self.issue(Purpose::Steer { call }, Command::Steer(text));
-        } else if self.profile.native_follow_up {
+        if self.profile.native_follow_up {
             self.issue(Purpose::FollowUp { call }, Command::FollowUp(text));
         } else {
             // While a turn runs, a follow-up stays in the same Round; an unsupported one is
@@ -103,9 +72,100 @@ impl Machine {
             self.reply(
                 call,
                 ControlOutcome::Unsupported,
-                None,
                 Some(ControlReason::NotSupported),
+                running_correlation(self.open_round),
             );
+        }
+    }
+
+    /// An explicit Interrupt asks the current Harness turn to stop while preserving the
+    /// live execution, control pipe and native Session.
+    ///
+    /// The `accepted` answer is released only after an explicit native interrupted terminal
+    /// event settles the running Round to `interrupted` and its durable settlement is
+    /// confirmed. An already-usable idle execution is an idempotent success without relay.
+    /// An adapter without a verified native interruption path answers `unsupported`; no
+    /// signal or process cancellation is ever used as a fallback.
+    pub(super) fn on_interrupt(&mut self, call: Call, request_id: &str) {
+        self.calls.insert(
+            call,
+            PendingAnswer {
+                request_id: request_id.to_owned(),
+                correlation: running_correlation(self.open_round),
+            },
+        );
+        if self.ended {
+            self.reply(
+                call,
+                ControlOutcome::Unavailable,
+                Some(ControlReason::NoLiveExecution),
+                running_correlation(self.open_round),
+            );
+            return;
+        }
+        if !self.profile.native_interrupt {
+            self.reply(
+                call,
+                ControlOutcome::Unsupported,
+                Some(ControlReason::NotSupported),
+                running_correlation(self.open_round),
+            );
+            return;
+        }
+        if self.close_requested || self.closing || self.control_lost {
+            self.reply(
+                call,
+                ControlOutcome::Rejected,
+                Some(ControlReason::Closing),
+                running_correlation(self.open_round),
+            );
+            return;
+        }
+        if self.pending_interrupt.is_some() {
+            self.reply(
+                call,
+                ControlOutcome::Rejected,
+                Some(ControlReason::ControlBusy),
+                running_correlation(self.open_round),
+            );
+            return;
+        }
+        // Only a running Round has an active turn to interrupt. An already-idle execution is
+        // an idempotent success; a `starting` execution has no established Round yet.
+        if self.open_round.is_none() {
+            if self.is_usable_idle() {
+                self.reply(
+                    call,
+                    ControlOutcome::Accepted,
+                    None,
+                    running_correlation(None),
+                );
+            } else {
+                self.reply(
+                    call,
+                    ControlOutcome::Rejected,
+                    Some(ControlReason::NoActiveTurn),
+                    running_correlation(None),
+                );
+            }
+            return;
+        }
+        if !self.turn_active {
+            // The Round is open but no turn is active (a settlement is being applied).
+            self.reply(
+                call,
+                ControlOutcome::Rejected,
+                Some(ControlReason::NoActiveTurn),
+                running_correlation(self.open_round),
+            );
+            return;
+        }
+        self.pending_interrupt = Some(call);
+        // Pi withdraws its pending native queue before the abort; Codex interrupts directly.
+        if self.profile.native_follow_up {
+            self.issue(Purpose::WithdrawQueue { call }, Command::ClearQueue);
+        } else {
+            self.issue(Purpose::Interrupt { call }, Command::Interrupt);
         }
     }
 
@@ -128,8 +188,8 @@ impl Machine {
             self.reply(
                 call,
                 ControlOutcome::Unavailable,
-                None,
                 Some(ControlReason::NoLiveExecution),
+                running_correlation(self.open_round),
             );
             return;
         }
@@ -140,7 +200,12 @@ impl Machine {
         if first {
             self.announce_closing();
         }
-        self.reply(call, ControlOutcome::Accepted, None, None);
+        self.reply(
+            call,
+            ControlOutcome::Accepted,
+            None,
+            running_correlation(self.open_round),
+        );
         self.advance();
     }
 }

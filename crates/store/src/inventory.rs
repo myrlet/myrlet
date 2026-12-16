@@ -16,7 +16,6 @@ use protocol::{
 
 use crate::error::StoreError;
 use crate::events::invalidation;
-use crate::metrics;
 use crate::workers::{
     list_worker_rows, load_worker, WorkerRow, EVENT_WORKER_INVENTORY_REPORTED, EVENT_WORKER_UPDATED,
 };
@@ -103,7 +102,6 @@ pub fn update_worker_attributes(
         .clone()
         .unwrap_or_else(|| worker.roles.clone());
     let mut changed_fields = Vec::new();
-    let demoted = worker.permission_tier.is_global() && !permission_tier.is_global();
     if permission_tier != worker.permission_tier {
         changed_fields.push("permissionTier".to_string());
     }
@@ -123,10 +121,6 @@ pub fn update_worker_attributes(
                 worker_id.as_str()
             ],
         )?;
-    }
-    if demoted {
-        // A standing draft grant never outlives the owner-tier authority that armed it.
-        crate::commands::scheduling::clear_owned_schedules(&tx, worker_id, now_ms)?;
     }
     let event = if changed_fields.is_empty() {
         None
@@ -211,12 +205,13 @@ fn into_snapshot(
     conn: &rusqlite::Connection,
     row: WorkerRow,
     online_map: &HashSet<WorkerId>,
+    latest_metrics: &HashMap<WorkerId, WorkerMetricSampleRecord>,
     now_ms: i64,
 ) -> Result<SnapshotWorker, StoreError> {
     let online = !row.revoked && online_map.contains(&row.worker_id);
     let inventory = row.inventory()?;
     let unknown = unknown_capabilities(conn, &inventory)?;
-    let metrics = WorkerMetricsSummary::new(metrics::latest_sample(conn, &row.worker_id)?, now_ms);
+    let metrics = WorkerMetricsSummary::new(latest_metrics.get(&row.worker_id).cloned(), now_ms);
     Ok(SnapshotWorker {
         worker_id: row.worker_id.clone(),
         online,
@@ -314,16 +309,11 @@ pub fn scheduling_workers(
 pub fn list_workers(
     conn: &rusqlite::Connection,
     online_map: &HashSet<WorkerId>,
+    latest_metrics: &HashMap<WorkerId, WorkerMetricSampleRecord>,
 ) -> Result<Vec<SnapshotWorker>, StoreError> {
     let listed = listed_capabilities(conn)?;
     let claimed = claimed_task_counts(conn)?;
     let rows = list_worker_rows(conn)?;
-    let mut latest_metrics = HashMap::with_capacity(rows.len());
-    for row in &rows {
-        if let Some(sample) = metrics::latest_sample(conn, &row.worker_id)? {
-            latest_metrics.insert(row.worker_id.clone(), sample);
-        }
-    }
     let now_ms = protocol::now_ms();
     let mut workers = Vec::new();
     for row in rows {
@@ -332,7 +322,7 @@ pub fn list_workers(
             online_map,
             &listed,
             &claimed,
-            &latest_metrics,
+            latest_metrics,
             now_ms,
         )?);
     }
@@ -344,9 +334,10 @@ pub fn get_worker(
     conn: &rusqlite::Connection,
     worker_id: &WorkerId,
     online_map: &HashSet<WorkerId>,
+    latest_metrics: &HashMap<WorkerId, WorkerMetricSampleRecord>,
 ) -> Result<SnapshotWorker, StoreError> {
     let row = load_worker(conn, worker_id)?;
-    into_snapshot(conn, row, online_map, protocol::now_ms())
+    into_snapshot(conn, row, online_map, latest_metrics, protocol::now_ms())
 }
 
 /// One Worker's detail. The Owner view carries status, inventory, `name`/`roles`, and
@@ -356,6 +347,7 @@ pub fn worker_detail_view(
     conn: &rusqlite::Connection,
     worker_id: &WorkerId,
     online_map: &HashSet<WorkerId>,
+    latest_metrics: &HashMap<WorkerId, WorkerMetricSampleRecord>,
     caller: crate::access::WorkerView,
     claimable_limit: usize,
 ) -> Result<WorkerDetailView, StoreError> {
@@ -371,7 +363,13 @@ pub fn worker_detail_view(
     } else {
         Vec::new()
     };
-    let worker = into_snapshot(conn, row.clone(), online_map, protocol::now_ms())?;
+    let worker = into_snapshot(
+        conn,
+        row.clone(),
+        online_map,
+        latest_metrics,
+        protocol::now_ms(),
+    )?;
     Ok(WorkerDetailView {
         worker,
         created_at_ms: admin.then_some(row.created_at_ms),

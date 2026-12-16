@@ -90,13 +90,13 @@ async fn owner_tier_reads_globally_and_coordinates_but_cannot_administer() {
             .await;
         assert_eq!(status, 200, "an owner tier may read {path}: {body}");
     }
-    // An owner coordinates Tasks it owns but cannot administer Workers or settings.
+    // An owner-tier Worker coordinates any Task (Task owner assignment is coordination
+    // metadata, not an authorization boundary) but cannot administer Workers or settings.
     let owned = hub
         .post_admin("/v1/tasks", Some("owner-task"), Some(&definition))
         .await;
-    let owned_id = owned.1["task"]["id"].as_str().unwrap().to_string();
-    // The Admin-submitted Task has no owner, so the owner-tier Worker is denied.
-    let denied = hub
+    let _owned_id = owned.1["task"]["id"].as_str().unwrap().to_string();
+    let cancelled = hub
         .request(
             "POST",
             &format!("/v1/tasks/{task_id}/cancel"),
@@ -105,12 +105,11 @@ async fn owner_tier_reads_globally_and_coordinates_but_cannot_administer() {
             Some("{}"),
         )
         .await;
-    assert_eq!(denied.0, 403, "{}", denied.1);
-    assert_eq!(denied.1["error"], "NotTaskOwner");
+    assert_eq!(cancelled.0, 200, "{}", cancelled.1);
     let takeover = hub
         .request(
             "POST",
-            &format!("/v1/tasks/{owned_id}/owner"),
+            &format!("/v1/tasks/{task_id}/owner"),
             Some(&credential),
             Some("owner-take"),
             Some("{}"),

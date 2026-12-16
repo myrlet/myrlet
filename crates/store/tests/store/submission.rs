@@ -270,7 +270,10 @@ async fn bundle_import_is_atomic_and_authorizes_within_one_transaction() {
         )
         .await;
     assert!(matches!(failed, Err(StoreError::NotFound)));
-    let snapshot = store.list_snapshot(HashSet::new(), 100, T0).await.unwrap();
+    let snapshot = store
+        .list_snapshot(HashSet::new(), Default::default(), 100, T0)
+        .await
+        .unwrap();
     assert_eq!((snapshot.total_tasks, snapshot.tasks.len() as u64), (3, 3));
 }
 

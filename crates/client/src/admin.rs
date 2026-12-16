@@ -1,12 +1,12 @@
-//! Remote Admin onboarding over the native transport: Device Authorization, Web login, and
-//! Admin credential management (`hub-api.md#authentication-and-admin-credential-lifecycle`).
+//! Remote Admin credential management over the native transport: per-device Admin CLI
+//! credential issuance and Web login credential rotation
+//! (`hub-api.md#authentication-and-admin-credential-lifecycle`).
 //!
 //! Every call here is credential-scoped: a `HubAdmin` is built only from an Admin bearer,
 //! and is never attached to an unauthenticated request.
 
 use protocol::{
-    AdminCredentialListResponse, AdminDeviceRequestListResponse, DeviceAuthorizationResponse,
-    DeviceTokenResponse, RotateWebAdminTokenResponse,
+    AdminCredentialListResponse, IssueAdminCredentialResponse, RotateWebAdminTokenResponse,
 };
 
 use crate::error::ClientError;
@@ -23,34 +23,6 @@ pub struct HubAdmin {
     http: reqwest::Client,
 }
 
-/// Start one Device Authorization request (`POST /v1/auth/device-requests`).
-pub async fn start_device_authorization(
-    base_url: &str,
-    ca_file: Option<&std::path::Path>,
-) -> Result<DeviceAuthorizationResponse, ClientError> {
-    let http = transport::client(ca_file)?;
-    let url = format!("{}/v1/auth/device-requests", normalize_origin(base_url)?);
-    let body = transport::send(&http, reqwest::Method::POST, &url, None, None, None).await?;
-    decode_direct(&body)
-}
-
-/// Poll one Device Authorization request with `Authorization: Device <deviceCode>`.
-pub async fn poll_device_token(
-    base_url: &str,
-    ca_file: Option<&std::path::Path>,
-    device_code: &str,
-) -> Result<DeviceTokenResponse, ClientError> {
-    let http = transport::client(ca_file)?;
-    let url = format!("{}/v1/auth/device-token", normalize_origin(base_url)?);
-    let authorization = format!("Device {device_code}");
-    let request = http
-        .post(url)
-        .header(reqwest::header::AUTHORIZATION, authorization);
-    // Both 202 and 200 carry the tagged response. Reject other statuses.
-    let body = transport::execute(request, |status| matches!(status, 200 | 202)).await?;
-    decode_direct(&body)
-}
-
 impl HubAdmin {
     /// Build an Admin-authenticated client for exactly `base_url`.
     pub fn new(
@@ -65,31 +37,10 @@ impl HubAdmin {
         })
     }
 
-    /// Pending Device Authorization requests.
-    pub async fn list_device_requests(
-        &self,
-    ) -> Result<AdminDeviceRequestListResponse, ClientError> {
-        decode_direct(&self.get("/v1/admin/device-requests").await?)
-    }
-
-    /// Approve one pending request.
-    pub async fn approve_device_request(&self, request_id: &str) -> Result<(), ClientError> {
-        self.post_empty(&format!(
-            "/v1/admin/device-requests/{}/approve",
-            encode_segment(request_id)?
-        ))
-        .await
-        .map(|_| ())
-    }
-
-    /// Deny one pending request.
-    pub async fn deny_device_request(&self, request_id: &str) -> Result<(), ClientError> {
-        self.post_empty(&format!(
-            "/v1/admin/device-requests/{}/deny",
-            encode_segment(request_id)?
-        ))
-        .await
-        .map(|_| ())
+    /// Issue one new per-device Admin CLI credential; the secret is returned once.
+    pub async fn issue_credential(&self) -> Result<IssueAdminCredentialResponse, ClientError> {
+        let body = self.post_empty("/v1/admin/credentials").await?;
+        decode_direct(&body)
     }
 
     /// Issued Admin CLI credentials.

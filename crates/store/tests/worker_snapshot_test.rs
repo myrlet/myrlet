@@ -47,7 +47,10 @@ async fn each_worker_gets_its_own_claimed_count_and_unknown_capabilities() {
     submit_and_claim(&store, &worker_a, "a-2", "slot-2").await;
     submit_and_claim(&store, &worker_b, "b-1", "slot-1").await;
 
-    let snapshot = store.list_workers(HashSet::new()).await.unwrap();
+    let snapshot = store
+        .list_workers(HashSet::new(), Default::default())
+        .await
+        .unwrap();
     assert_eq!(snapshot.len(), 2);
     let a = snapshot
         .iter()
@@ -64,13 +67,13 @@ async fn each_worker_gets_its_own_claimed_count_and_unknown_capabilities() {
 
     // The single-Worker read keeps the identical projection.
     let single_a = store
-        .get_worker(worker_a.clone(), HashSet::new())
+        .get_worker(worker_a.clone(), HashSet::new(), Default::default())
         .await
         .unwrap();
     assert_eq!(single_a.active_tasks, 2);
     assert_eq!(single_a.unknown_capabilities, ["gone"]);
     let single_b = store
-        .get_worker(worker_b.clone(), HashSet::new())
+        .get_worker(worker_b.clone(), HashSet::new(), Default::default())
         .await
         .unwrap();
     assert_eq!(single_b.active_tasks, 1);

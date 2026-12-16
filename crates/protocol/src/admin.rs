@@ -17,106 +17,31 @@ use serde::{Deserialize, Serialize};
 use crate::paths::{open_root_private_read, write_root_private_file_atomic, PathError};
 
 /// Device Authorization request lifetime, from creation to expiry.
-pub const DEVICE_REQUEST_LIFETIME_MS: i64 = 10 * 60 * 1_000;
-/// Minimum interval a polling CLI waits between requests.
-pub const DEVICE_POLL_INTERVAL_SECONDS: u64 = 5;
-/// Maximum successful creations per rolling minute per Hub.
-pub const DEVICE_CREATION_RATE_PER_MINUTE: usize = 30;
-/// A terminal request row is kept this long after its original expiry.
-pub const DEVICE_TERMINAL_RETENTION_MS: i64 = 10 * 60 * 1_000;
 /// Random bytes behind one Admin CLI credential.
 pub const ADMIN_CREDENTIAL_BYTES: usize = 32;
-/// Random bytes behind one Device Authorization device code.
-pub const ADMIN_DEVICE_CODE_BYTES: usize = 32;
-/// Characters in one display user code.
-pub const ADMIN_USER_CODE_CHARS: usize = 8;
 /// Random bytes behind the shared Web Admin Token.
 pub const WEB_ADMIN_TOKEN_BYTES: usize = 32;
 /// Browser cookie carrying the Web Admin Token.
 pub const WEB_ADMIN_COOKIE: &str = "myrlet_admin";
 /// Browser persistence of that cookie: 365 days.
 pub const WEB_ADMIN_COOKIE_MAX_AGE_SECONDS: u64 = 365 * 24 * 60 * 60;
-/// Crockford Base32 alphabet without the ambiguous `I`, `L`, `O`, and `U`.
-const USER_CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-
-/// `POST /v1/auth/device-requests` response.
+/// `POST /v1/admin/credentials` response: a newly issued per-device Admin CLI credential.
+/// The secret is returned once and only its verifier is stored.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DeviceAuthorizationResponse {
-    /// Non-secret identifier the approving operator matches.
-    pub request_id: String,
-    /// High-entropy polling secret, held only in CLI process memory.
-    pub device_code: String,
-    /// Short display code for the approving operator.
-    pub user_code: String,
-    pub verification_url: String,
-    pub expires_at_ms: i64,
-    pub poll_interval_seconds: u64,
+pub struct IssueAdminCredentialResponse {
+    pub credential_id: String,
+    pub credential: String,
 }
 
-impl fmt::Debug for DeviceAuthorizationResponse {
+impl fmt::Debug for IssueAdminCredentialResponse {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
-            .debug_struct("DeviceAuthorizationResponse")
-            .field("request_id", &self.request_id)
-            .field("device_code", &"<redacted>")
-            .field("user_code", &self.user_code)
-            .field("expires_at_ms", &self.expires_at_ms)
-            .field("poll_interval_seconds", &self.poll_interval_seconds)
-            .finish_non_exhaustive()
+            .debug_struct("IssueAdminCredentialResponse")
+            .field("credential_id", &self.credential_id)
+            .field("credential", &"<redacted>")
+            .finish()
     }
-}
-
-/// `POST /v1/auth/device-token` success body, tagged by `status`.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(
-    tag = "status",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum DeviceTokenResponse {
-    /// `202`: the request exists and is still awaiting approval.
-    Pending { poll_interval_seconds: u64 },
-    /// `200`: one-time redemption of the newly issued Admin CLI credential.
-    Approved {
-        credential_id: String,
-        credential: String,
-    },
-}
-
-impl fmt::Debug for DeviceTokenResponse {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Pending {
-                poll_interval_seconds,
-            } => formatter
-                .debug_struct("Pending")
-                .field("poll_interval_seconds", poll_interval_seconds)
-                .finish(),
-            Self::Approved { credential_id, .. } => formatter
-                .debug_struct("Approved")
-                .field("credential_id", credential_id)
-                .field("credential", &"<redacted>")
-                .finish(),
-        }
-    }
-}
-
-/// One pending Device Authorization request, without its device code.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AdminDeviceRequestSummary {
-    pub request_id: String,
-    pub user_code: String,
-    pub created_at_ms: i64,
-    pub expires_at_ms: i64,
-}
-
-/// `GET /v1/admin/device-requests` response.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AdminDeviceRequestListResponse {
-    pub requests: Vec<AdminDeviceRequestSummary>,
 }
 
 /// One issued Admin CLI credential; never carries token material.
@@ -301,28 +226,6 @@ pub fn random_secret(bytes: usize) -> String {
     hex(&buffer)
 }
 
-/// One short display user code, e.g. `7K3M9QZX`.
-pub fn random_user_code() -> String {
-    use rand::RngCore;
-    let mut buffer = [0u8; 5];
-    rand::thread_rng().fill_bytes(&mut buffer);
-    let mut bits: u64 = 0;
-    for byte in buffer {
-        bits = (bits << 8) | u64::from(byte);
-    }
-    let mut code = String::with_capacity(ADMIN_USER_CODE_CHARS);
-    for shift in (0..ADMIN_USER_CODE_CHARS).rev() {
-        let index = ((bits >> (shift * 5)) & 0x1f) as usize;
-        code.push(USER_CODE_ALPHABET[index] as char);
-    }
-    code
-}
-
-/// One high-entropy non-secret request identifier.
-pub fn random_request_id() -> String {
-    format!("req_{}", random_secret(16))
-}
-
 /// One opaque credential identity, stable for the credential's lifetime.
 pub fn random_credential_id() -> String {
     format!("adm_{}", random_secret(16))
@@ -343,17 +246,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn secrets_are_hex_and_user_codes_use_the_unambiguous_alphabet() {
+    fn secrets_are_hex() {
         let secret = random_secret(32);
         assert_eq!(secret.len(), 64);
         assert!(secret.bytes().all(|byte| byte.is_ascii_hexdigit()));
-        for _ in 0..64 {
-            let code = random_user_code();
-            assert_eq!(code.len(), ADMIN_USER_CODE_CHARS);
-            assert!(code.bytes().all(|byte| USER_CODE_ALPHABET.contains(&byte)));
-            assert!(!code.contains(['I', 'L', 'O', 'U']));
-        }
-        assert!(random_request_id().starts_with("req_"));
         assert!(random_credential_id().starts_with("adm_"));
     }
 
@@ -377,26 +273,18 @@ mod tests {
 
     #[test]
     fn wire_shapes_are_camel_case_and_never_debug_the_token() {
-        let pending = DeviceTokenResponse::Pending {
-            poll_interval_seconds: 5,
-        };
-        assert_eq!(
-            serde_json::to_value(&pending).unwrap(),
-            serde_json::json!({ "status": "pending", "pollIntervalSeconds": 5 })
-        );
-        let approved = DeviceTokenResponse::Approved {
+        let issued = IssueAdminCredentialResponse {
             credential_id: "adm_1".into(),
             credential: "secret".into(),
         };
         assert_eq!(
-            serde_json::to_value(&approved).unwrap(),
+            serde_json::to_value(&issued).unwrap(),
             serde_json::json!({
-                "status": "approved",
                 "credentialId": "adm_1",
                 "credential": "secret",
             })
         );
-        assert!(!format!("{approved:?}").contains("secret"));
+        assert!(!format!("{issued:?}").contains("secret"));
         let rotated = RotateWebAdminTokenResponse {
             web_admin_token: "secret".into(),
         };

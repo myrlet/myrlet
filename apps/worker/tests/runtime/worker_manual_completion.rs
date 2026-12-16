@@ -46,7 +46,6 @@ fn control_frame(request_id: &str, operation: &str, message: Option<&str>) -> (V
     let mut payload = json!({ "taskId": TASK, "requestId": request_id, "operation": operation });
     if let Some(message) = message {
         payload["message"] = json!(message);
-        payload["delivery"] = json!("followUp");
     }
     let frame = support::hub_frame("task.control", payload);
     let message_id = frame["messageId"].as_str().unwrap().to_owned();
@@ -135,7 +134,6 @@ async fn a_manual_task_idles_then_runs_a_delayed_append_and_closes_on_request() 
     hub.send_frame(frame);
     let reply = control_reply(&mut hub, "req_idle", Duration::from_secs(10)).await;
     assert_eq!(reply["outcome"], "accepted");
-    assert_eq!(reply["delivery"], "followUp");
     assert!(
         support::eventually(|| turns_received(&dir) >= 2, Duration::from_secs(10)).await,
         "the appended message reached the same native process"
@@ -153,7 +151,6 @@ async fn a_manual_task_idles_then_runs_a_delayed_append_and_closes_on_request() 
     hub.send_frame(frame);
     let reply = control_reply(&mut hub, "req_close", Duration::from_secs(10)).await;
     assert_eq!(reply["outcome"], "accepted");
-    assert!(reply.get("delivery").is_none());
     let finish = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             if let Report::Lifecycle {

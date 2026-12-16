@@ -49,7 +49,5 @@ export type WorkspaceHub = Pick<
       ReturnType<typeof useHub>,
       | "invalidateCardsRef"
       | "lastSyncedAtMs"
-      | "fetchWorkerMetricsHistory"
-      | "setMetricsVisible"
     >
   >;

@@ -3,7 +3,7 @@
 //! Every input (a control request, a decoded native record, a write result, a timer, the
 //! execution exit) is applied in one serialized place and answers with [`Action`]s for the
 //! driver to perform. Nothing here does I/O or reads a clock, so append acceptance,
-//! settlement and closing are ordered exactly as they are fed in.
+//! interruption, settlement and closing are ordered exactly as they are fed in.
 //!
 //! Rounds open only on actual native execution evidence, never on accepting a prompt or
 //! handing one to the Harness (and never on Claude's pipe write). A settlement that is itself
@@ -14,8 +14,8 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use protocol::{
-    AppendDelivery, CompletionPolicy, ControlAnswer, ControlOperation, ControlOutcome,
-    ControlReason, RoundEndReason, TaskControlPayload, NATIVE_CONTROL_BOUND_MS,
+    CompletionPolicy, ControlAnswer, ControlOperation, ControlOutcome, ControlReason,
+    RoundEndReason, TaskControlPayload, NATIVE_CONTROL_BOUND_MS,
 };
 
 use super::recent::{Fingerprint, Recent, Registered};
@@ -51,10 +51,15 @@ enum Purpose {
         call: Call,
         request_id: String,
     },
-    Steer {
+    FollowUp {
         call: Call,
     },
-    FollowUp {
+    /// A native session-preserving interrupt awaiting the resolved terminal observation.
+    Interrupt {
+        call: Call,
+    },
+    /// Pi queue withdrawal issued before the native abort of an Interrupt.
+    WithdrawQueue {
         call: Call,
     },
 }
@@ -62,7 +67,7 @@ enum Purpose {
 impl Purpose {
     /// Whether settlement must wait for this operation's answer before closing.
     fn may_add_work(&self) -> bool {
-        !matches!(self, Self::Prompt | Self::IdleAppend { .. })
+        matches!(self, Self::FollowUp { .. })
     }
 }
 
@@ -102,6 +107,10 @@ pub struct Machine {
     /// The native control channel is unusable (stdin loss or a failed reply). The execution
     /// never becomes usable idle again; it converges through the ordinary close path.
     control_lost: bool,
+    /// An explicit native Interrupt was requested by `call`; it is awaiting native
+    /// interruption evidence. The accepted answer is released only after the Round settles
+    /// with reason `interrupted` and the durable settlement is confirmed.
+    pending_interrupt: Option<Call>,
     inflight: HashMap<Op, InFlight>,
     next_op: Op,
     /// Outstanding calls and what each answers.
@@ -141,6 +150,7 @@ impl Machine {
             closing: false,
             ended: false,
             control_lost: false,
+            pending_interrupt: None,
             inflight: HashMap::new(),
             next_op: 0,
             calls: HashMap::new(),
@@ -181,14 +191,11 @@ impl Machine {
     /// Apply one control request. Its answer is an [`Action::Reply`] for `call`, now or once
     /// the native outcome is observed.
     pub fn control(&mut self, call: Call, request: &TaskControlPayload) -> Vec<Action> {
-        // An Append without a delivery is a follow-up.
-        let delivery = request.delivery.or(Some(AppendDelivery::FollowUp));
-        // A close carries no message or delivery; its empty fingerprint can never match an
+        // A close or interrupt carries no message; its empty fingerprint can never match an
         // append, so reusing an ID across operations is detected as a reused request.
         let fingerprint = Fingerprint {
             operation: request.operation,
             message: request.message.clone().unwrap_or_default(),
-            delivery,
             after_round: request.after_round,
         };
         // Registered before any native write, so a repeat can never apply twice.
@@ -197,13 +204,11 @@ impl Machine {
             Registered::Answered(answer) => Some(answer),
             Registered::InFlight => Some(self.answer(
                 ControlOutcome::Uncertain,
-                None,
                 Some(ControlReason::RequestInFlight),
                 running_correlation(self.open_round),
             )),
             Registered::Reused => Some(self.answer(
                 ControlOutcome::Rejected,
-                None,
                 Some(ControlReason::RequestIdReused),
                 running_correlation(self.open_round),
             )),
@@ -218,10 +223,10 @@ impl Machine {
                     call,
                     &request.request_id,
                     request.message.clone().unwrap_or_default(),
-                    request.delivery,
                     request.after_round,
                 );
             }
+            ControlOperation::Interrupt => self.on_interrupt(call, &request.request_id),
             ControlOperation::Close => self.on_close(call, &request.request_id),
         }
         self.take()
@@ -233,7 +238,7 @@ impl Machine {
             match event {
                 Native::Response { op, result } => self.on_response(op, result),
                 Native::TurnStarted => self.on_turn_started(),
-                Native::Settled => self.on_settled(),
+                Native::Settled { interrupted } => self.on_settled(interrupted),
                 Native::Observed => self.on_observation(),
                 Native::Note { text, usage } => self.note(text, usage),
                 Native::QueueChanged(count) => {
@@ -287,14 +292,24 @@ impl Machine {
         self.closing = true;
         self.turn_active = false;
         self.inflight.clear();
+        // An Interrupt whose native terminal event was never observed cannot be claimed as
+        // accepted; the live execution itself has ended. Answer it as uncertain.
+        if let Some(call) = self.pending_interrupt.take() {
+            self.reply(
+                call,
+                ControlOutcome::Uncertain,
+                Some(ControlReason::NativeDeliveryUnknown),
+                running_correlation(self.open_round),
+            );
+        }
         // An Append still waiting for its native answer may or may not have landed.
         let calls: Vec<Call> = self.calls.keys().copied().collect();
         for call in calls {
             self.reply(
                 call,
                 ControlOutcome::Uncertain,
-                None,
                 Some(ControlReason::NativeDeliveryUnknown),
+                running_correlation(self.open_round),
             );
         }
         self.take()
@@ -316,13 +331,11 @@ impl Machine {
     fn answer(
         &self,
         outcome: ControlOutcome,
-        delivery: Option<AppendDelivery>,
         reason: Option<ControlReason>,
         correlation: Correlation,
     ) -> ControlAnswer {
         ControlAnswer {
             outcome,
-            delivery,
             reason,
             round_number: correlation.round_number,
             starts_round: correlation.starts_round,
@@ -334,13 +347,14 @@ impl Machine {
         &mut self,
         call: Call,
         outcome: ControlOutcome,
-        delivery: Option<AppendDelivery>,
         reason: Option<ControlReason>,
+        correlation: Correlation,
     ) {
         let Some(pending) = self.calls.remove(&call) else {
             return;
         };
-        let answer = self.answer(outcome, delivery, reason, pending.correlation);
+        let _ = correlation;
+        let answer = self.answer(outcome, reason, pending.correlation);
         self.recent.record(&pending.request_id, answer.clone());
         self.out.push(Action::Reply { call, answer });
     }

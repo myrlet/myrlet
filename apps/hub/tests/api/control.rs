@@ -107,7 +107,7 @@ async fn grant_access(hub: &Hub, space: &str, worker_id: &str, level: &str) {
     assert_eq!(status, 200, "{response}");
 }
 
-/// An approved Worker with only `execute` in a restricted Space holding a claimed Task.
+/// An approved Worker with only `collaborate` in a restricted Space holding a claimed Task.
 async fn claimed_in_restricted_space(
     hub: &Hub,
     space: &str,
@@ -115,7 +115,7 @@ async fn claimed_in_restricted_space(
 ) -> (String, String, Socket, String) {
     let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
     restricted_space(hub, space).await;
-    grant_access(hub, space, &worker_id, "execute").await;
+    grant_access(hub, space, &worker_id, "collaborate").await;
     let definition = json!({
         "title": "Verify",
         "prompt": "run the suite",
@@ -145,24 +145,24 @@ async fn claimed_in_restricted_space(
 #[tokio::test]
 async fn control_needs_task_write_authority_and_a_valid_body() {
     let hub = start().await;
-    let (_worker_id, credential, _socket, task_id) =
+    let (_worker_id, _credential, _socket, task_id) =
         claimed_in_restricted_space(&hub, "ops", "auto").await;
     let path = format!("/v1/tasks/{task_id}/control");
 
-    // A claiming Worker with only execute access cannot coordinate live control.
-    let (status, body) = hub
-        .request("POST", &path, Some(&credential), None, Some(APPEND))
+    // A Worker-tier credential without collaborate in the Task's Space is refused.
+    let (stranger_id, stranger_credential) = hub.pair().await;
+    hub.approve(&stranger_id).await;
+    let denied = hub
+        .request(
+            "POST",
+            &path,
+            Some(&stranger_credential),
+            None,
+            Some(APPEND),
+        )
         .await;
-    assert_eq!(status, 403, "{body}");
-
-    // An `owner`-tier Worker that does not own the Task is refused as well.
-    let (owner_id, owner_credential) = hub.pair().await;
-    hub.set_tier(&owner_id, "owner").await;
-    let (status, body) = hub
-        .request("POST", &path, Some(&owner_credential), None, Some(APPEND))
-        .await;
-    assert_eq!(status, 403, "{body}");
-    assert_eq!(body["error"], "NotTaskOwner", "{body}");
+    assert_eq!(denied.0, 403, "{}", denied.1);
+    assert_eq!(denied.1["error"], "NotTaskOwner");
 
     // The live status read is gone: a GET is not a route.
     let (_other_id, other_credential) = hub.pair().await;
@@ -182,7 +182,9 @@ async fn control_needs_task_write_authority_and_a_valid_body() {
     // Undecodable bodies keep the Hub's ordinary JSON-decode rejection.
     for undecodable in [
         r#"{"requestId":"req_1","operation":"append"}"#,
-        r#"{"requestId":"req_1","operation":"pause"}"#,
+        r#"{"requestId":"req_1","operation":"unknown"}"#,
+        r#"{"requestId":"req_1","operation":"append","message":"x","delivery":"followUp"}"#,
+        r#"{"requestId":"req_1","operation":"close","message":"x"}"#,
         r#"{"requestId":"req_1","operation":"append","message":"x","extra":true}"#,
         "not json",
     ] {
@@ -265,7 +267,7 @@ async fn a_correlated_reply_round_trips_and_nothing_is_persisted() {
     let message_id = frame["messageId"].as_str().unwrap().to_owned();
     let reply = json!({
         "taskId": task_id, "requestId": "req_append", "operation": "append",
-        "outcome": "accepted", "delivery": "followUp", "reason": null, "startsRound": false,
+        "outcome": "accepted", "reason": null, "startsRound": false,
     });
     send_json(
         &mut socket,
@@ -275,7 +277,6 @@ async fn a_correlated_reply_round_trips_and_nothing_is_persisted() {
     let (status, body, _) = request.await.unwrap();
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["outcome"], "accepted");
-    assert_eq!(body["delivery"], "followUp");
     assert!(body["reason"].is_null());
     assert!(body.get("state").is_none(), "append carries no live state");
 
@@ -302,14 +303,19 @@ async fn a_second_request_for_a_busy_task_is_refused() {
     let (_, same) = hub.post_admin(&path, None, Some(APPEND)).await;
     assert_eq!(same["outcome"], "uncertain");
     assert_eq!(same["reason"], "requestInFlight");
+    // A concurrent request with another ID now waits briefly behind the active request
+    // instead of receiving controlBusy, and is relayed after the first settles.
     let other = r#"{"requestId":"req_other","operation":"append","message":"other"}"#;
-    let (_, busy) = hub.post_admin(&path, None, Some(other)).await;
-    assert_eq!(busy["outcome"], "rejected");
-    assert_eq!(busy["reason"], "controlBusy");
-
+    let waiting = spawn_request(&hub, "POST", &task_id, ADMIN, Some(other));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        waiting.is_finished() == false,
+        "the second request waits behind the first"
+    );
+    // Answer the first; the waiting request then relays as its own frame.
     let reply = json!({
         "taskId": task_id, "requestId": "req_append", "operation": "append",
-        "outcome": "rejected", "reason": "closing", "startsRound": false,
+        "outcome": "accepted", "startsRound": false,
     });
     let message_id = frame["messageId"].as_str().unwrap().to_owned();
     send_json(
@@ -317,8 +323,27 @@ async fn a_second_request_for_a_busy_task_is_refused() {
         control_result(&worker_id, Some(&message_id), reply),
     )
     .await;
-    let (_, body, _) = first.await.unwrap();
-    assert_eq!(body["reason"], "closing");
+    let (_, first_body, _) = first.await.unwrap();
+    assert_eq!(first_body["outcome"], "accepted");
+    let second_frame = next_control(&mut socket).await;
+    assert_eq!(second_frame["payload"]["requestId"], "req_other");
+    let second_id = second_frame["messageId"].as_str().unwrap().to_owned();
+    let second_reply = json!({
+        "taskId": task_id, "requestId": "req_other", "operation": "append",
+        "outcome": "accepted", "startsRound": false,
+    });
+    send_json(
+        &mut socket,
+        control_result(&worker_id, Some(&second_id), second_reply),
+    )
+    .await;
+    let (_, waiting_body, _) = waiting.await.unwrap();
+    assert_eq!(waiting_body["outcome"], "accepted");
+    assert_eq!(
+        hub.state().control.pending_for(&WorkerId::new(&worker_id)),
+        0
+    );
+    return;
 }
 
 #[tokio::test]
@@ -440,19 +465,14 @@ async fn close_relays_one_correlated_request_with_write_authority() {
         claimed_in_restricted_space(&hub, "close-ops", "auto").await;
     let path = format!("/v1/tasks/{task_id}/control");
 
-    // An execute-only claiming Worker and an unrelated Owner are refused in a restricted
-    // Space; neither holds collaborate access there.
+    // A Worker-tier credential without collaborate in the Task's Space is refused; an
+    // owner-tier Worker holds coordination authority regardless of Task owner assignment.
+    let (stranger_id, stranger_credential) = hub.pair().await;
+    hub.approve(&stranger_id).await;
     let (status, _) = hub
-        .request("POST", &path, Some(&credential), None, Some(CLOSE))
+        .request("POST", &path, Some(&stranger_credential), None, Some(CLOSE))
         .await;
     assert_eq!(status, 403);
-    let (owner_id, owner_credential) = hub.pair().await;
-    hub.set_tier(&owner_id, "owner").await;
-    let (status, body) = hub
-        .request("POST", &path, Some(&owner_credential), None, Some(CLOSE))
-        .await;
-    assert_eq!(status, 403, "{body}");
-    assert_eq!(body["error"], "NotTaskOwner");
 
     let mut changes = hub.state().events_tx.subscribe();
     let request = spawn_request(&hub, "POST", &task_id, ADMIN, Some(CLOSE));
@@ -475,7 +495,6 @@ async fn close_relays_one_correlated_request_with_write_authority() {
     let (status, body, _) = request.await.unwrap();
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["outcome"], "accepted");
-    assert!(body.get("delivery").is_none(), "close carries no delivery");
     assert!(matches!(
         changes.try_recv(),
         Err(tokio::sync::broadcast::error::TryRecvError::Empty)
@@ -491,7 +510,8 @@ async fn malformed_close_payloads_are_invalid_input() {
     let path = format!("/v1/tasks/{task_id}/control");
     for malformed in [
         r#"{"requestId":"req_1","operation":"close","message":"not close"}"#,
-        r#"{"requestId":"req_1","operation":"close","delivery":"steer"}"#,
+        r#"{"requestId":"req_1","operation":"close","afterRound":1}"#,
+        r#"{"requestId":"req_1","operation":"interrupt","message":"no"}"#,
         r#"{"requestId":"has space","operation":"close"}"#,
     ] {
         let (status, body) = hub.post_admin(&path, None, Some(malformed)).await;
@@ -710,8 +730,17 @@ async fn collaborate_grant_allows_append_and_close_but_lower_grants_do_not() {
     assert_eq!(claim.0, 403, "{}", claim.1);
     assert_eq!(claim.1["error"], "Forbidden");
 
-    // Execute admits the claim but not live control.
-    grant_access(&hub, "collab", &worker_id, "execute").await;
+    let path = format!("/v1/tasks/{task_id}/control");
+    let append = r#"{"requestId":"req_collab_append","operation":"append","message":"Continue."}"#;
+    // Read alone cannot control a live Task even before it is claimed.
+    let denied = hub
+        .request("POST", &path, Some(&credential), None, Some(append))
+        .await;
+    assert_eq!(denied.0, 403, "{}", denied.1);
+    assert_eq!(denied.1["error"], "NotTaskOwner");
+
+    // Collaborate includes claim admission and live Append/Interrupt/Close control.
+    grant_access(&hub, "collab", &worker_id, "collaborate").await;
     let wakeup = read_frame(&mut socket).await;
     assert_eq!(wakeup["kind"], "hub.wakeup");
     assert_eq!(wakeup["payload"]["taskId"], task_id);
@@ -724,16 +753,6 @@ async fn collaborate_grant_allows_append_and_close_but_lower_grants_do_not() {
         )
         .await;
     assert_eq!(claim.0, 200, "{}", claim.1);
-    let path = format!("/v1/tasks/{task_id}/control");
-    let append = r#"{"requestId":"req_collab_append","operation":"append","message":"Continue."}"#;
-    let denied = hub
-        .request("POST", &path, Some(&credential), None, Some(append))
-        .await;
-    assert_eq!(denied.0, 403, "{}", denied.1);
-    assert_eq!(denied.1["error"], "NotTaskOwner");
-
-    // Collaborate admits Append and graceful Close through the existing relay.
-    grant_access(&hub, "collab", &worker_id, "collaborate").await;
     let request = spawn_request(&hub, "POST", &task_id, &credential, Some(append));
     let frame = next_control(&mut socket).await;
     assert_eq!(frame["payload"]["operation"], "append");
@@ -741,7 +760,7 @@ async fn collaborate_grant_allows_append_and_close_but_lower_grants_do_not() {
     let message_id = frame["messageId"].as_str().unwrap().to_owned();
     let reply = json!({
         "taskId": task_id, "requestId": "req_collab_append", "operation": "append",
-        "outcome": "accepted", "delivery": "followUp", "startsRound": false,
+        "outcome": "accepted", "startsRound": false,
     });
     send_json(
         &mut socket,

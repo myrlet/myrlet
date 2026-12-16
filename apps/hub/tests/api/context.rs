@@ -78,7 +78,7 @@ async fn admin_cruds_scoped_prompts_and_a_claim_captures_the_three() {
             &format!("/v1/spaces/release-1/grants/{worker_id}"),
             Some(ADMIN),
             None,
-            Some(r#"{"level":"execute"}"#),
+            Some(r#"{"level":"collaborate"}"#),
         )
         .await;
     assert_eq!(grant.0, 200, "{}", grant.1);

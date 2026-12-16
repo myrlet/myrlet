@@ -6,8 +6,8 @@ use axum::routing::{delete, get, post, put};
 use axum::Router;
 
 use super::{
-    auth, capabilities, context, control, downloads, events, inbox, reports, settings, spaces,
-    stats, tasks, ui, workers,
+    auth, capabilities, context, control, downloads, events, inbox, reports, schedules, settings,
+    spaces, stats, tasks, ui, workers,
 };
 use crate::{error::ApiError, state::HubState};
 
@@ -59,14 +59,9 @@ pub fn build_router(state: HubState) -> Router {
     routes! { guard;
         "/v1/health" => get(workers::health),
         "/v1/worker/pair" => post(workers::pair_worker),
-        "/v1/auth/device-requests" => post(auth::create_device_request),
-        "/v1/auth/device-token" => post(auth::device_token),
         "/v1/auth/web/login" => post(auth::web_login),
         "/v1/auth/web/logout" => post(auth::web_logout),
-        "/v1/admin/device-requests" => get(auth::list_device_requests),
-        "/v1/admin/device-requests/:request_id/approve" => post(auth::approve_device_request),
-        "/v1/admin/device-requests/:request_id/deny" => post(auth::deny_device_request),
-        "/v1/admin/credentials" => get(auth::list_credentials),
+        "/v1/admin/credentials" => get(auth::list_credentials).post(auth::issue_credential),
         "/v1/admin/credentials/:credential_id" => delete(auth::revoke_credential),
         "/v1/admin/web-token/rotate" => post(auth::rotate_web_token),
         "/v1/snapshot" => get(events::snapshot),
@@ -81,6 +76,8 @@ pub fn build_router(state: HubState) -> Router {
         "/v1/tasks/:id/trigger" => post(tasks::trigger_task),
         "/v1/tasks/:id/cancel" => post(tasks::cancel_task),
         "/v1/tasks/:id/owner" => post(tasks::take_ownership),
+        "/v1/schedules" => get(schedules::list_schedules).post(schedules::create_schedule),
+        "/v1/schedules/:id" => get(schedules::get_schedule).patch(schedules::update_schedule).delete(schedules::delete_schedule),
         "/v1/tasks/:id/control" => post(control::task_control),
         "/v1/tasks/:id/eligibility" => get(tasks::task_eligibility),
         "/v1/tasks/:id/activity" => get(tasks::task_activity),
@@ -101,8 +98,6 @@ pub fn build_router(state: HubState) -> Router {
         "/v1/workers" => get(workers::list_workers),
         "/v1/worker/connect" => get(crate::ws::connect_worker),
         "/v1/worker/claim" => post(workers::claim_task),
-        "/v1/worker/metrics" => post(workers::report_metrics),
-        "/v1/workers/:id/metrics/history" => get(workers::worker_metrics_history),
         "/v1/workers/:id" => get(workers::get_worker).patch(workers::update_worker),
         "/v1/workers/:id/rotate" => post(workers::rotate_worker),
         "/v1/workers/:id/revoke" => post(workers::revoke_worker),

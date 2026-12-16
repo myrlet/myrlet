@@ -21,10 +21,6 @@ fn create(markdown: &str, task_id: Option<protocol::TaskId>) -> CreateMessageReq
     }
 }
 
-fn replace(markdown: &str) -> UpdateMessageRequest {
-    UpdateMessageRequest::Markdown(markdown.to_owned())
-}
-
 async fn owner(store: &HubStore) -> (WorkerId, String) {
     let (worker_id, credential) = enrolled(store).await;
     store
@@ -232,87 +228,10 @@ async fn admin_alone_manages_the_shared_marker_and_never_writes_content() {
     assert_eq!(same.read_at_ms, Some(T0 + 1));
     assert!(event.is_none());
 
-    // A sender edit clears the shared marker in the same write.
-    let (edited, _, _) = store
-        .inbox_update(
-            "edit".into(),
-            caller,
-            message.id.clone(),
-            replace("note v2"),
-            T0 + 3,
-        )
-        .await
-        .unwrap();
-    assert_eq!(edited.markdown, "note v2");
-    assert_eq!(edited.read_at_ms, None);
-    assert_eq!(edited.updated_at_ms, T0 + 3);
-
-    assert!(matches!(
-        store
-            .inbox_update(
-                "admin-edit".into(),
-                Coordinator::Admin,
-                message.id,
-                replace("admin cannot edit"),
-                T0 + 4
-            )
-            .await,
-        Err(StoreError::Forbidden)
-    ));
-}
-
-#[tokio::test]
-async fn append_is_verbatim_and_replay_keeps_the_original_response() {
-    let store = HubStore::open_in_memory().unwrap();
-    let (worker_id, credential) = enrolled(&store).await;
-    let task_id = claimed_task(&store, &worker_id).await;
-    let caller = Coordinator::worker(worker_id, &credential);
-    let (message, _, _) = store
-        .inbox_create(
-            "c".into(),
-            caller.clone(),
-            create("# Head\n", Some(task_id)),
-            T0,
-        )
-        .await
-        .unwrap();
-
-    let append = UpdateMessageRequest::Append("body".into());
-    let (appended, _, replay) = store
-        .inbox_update(
-            "a".into(),
-            caller.clone(),
-            message.id.clone(),
-            append.clone(),
-            T0 + 1,
-        )
-        .await
-        .unwrap();
-    assert!(!replay);
-    assert_eq!(appended.markdown, "# Head\nbody");
-
-    // The replay returns the first response and never appends again.
-    let (replayed, event, replay) = store
-        .inbox_update(
-            "a".into(),
-            caller.clone(),
-            message.id.clone(),
-            append,
-            T0 + 2,
-        )
-        .await
-        .unwrap();
-    assert!(replay);
-    assert!(event.is_none());
-    assert_eq!(replayed, appended);
-
-    let oversized = UpdateMessageRequest::Append("x".repeat(protocol::MAX_INBOX_MARKDOWN_BYTES));
-    assert!(matches!(
-        store
-            .inbox_update("big".into(), caller, message.id, oversized, T0 + 3)
-            .await,
-        Err(StoreError::InvalidInput(_))
-    ));
+    // Content is immutable: no PATCH can replace or append Markdown.
+    for raw in [r#"{"markdown":"x"}"#, r#"{"append":"x"}"#] {
+        assert!(serde_json::from_str::<UpdateMessageRequest>(raw).is_err());
+    }
 }
 
 #[tokio::test]
@@ -361,7 +280,7 @@ async fn demotion_hides_a_message_that_no_longer_has_task_scope() {
                 "edit".into(),
                 caller.clone(),
                 message.id.clone(),
-                replace("unauthorized"),
+                UpdateMessageRequest::Read(true),
                 T0 + 2
             )
             .await,
@@ -459,4 +378,49 @@ async fn escaped_content_shortens_a_page_without_losing_equal_time_messages() {
         .collect();
     assert_eq!(ids.len(), 7);
     assert!(ids.windows(2).all(|pair| pair[0] > pair[1]));
+}
+
+#[tokio::test]
+async fn inbox_messages_are_immutable_after_creation() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (worker_id, credential) = enrolled(&store).await;
+    let task_id = claimed_task(&store, &worker_id).await;
+    let caller = Coordinator::worker(worker_id, &credential);
+    let (message, _, _) = store
+        .inbox_create(
+            "c".into(),
+            caller.clone(),
+            create("original", Some(task_id)),
+            T0,
+        )
+        .await
+        .unwrap();
+    assert_eq!(message.markdown, "original");
+    // The read marker is the only mutable field and never changes content or created time.
+    let (marked, _, _) = store
+        .inbox_update(
+            "m".into(),
+            Coordinator::Admin,
+            message.id.clone(),
+            UpdateMessageRequest::Read(true),
+            T0 + 5,
+        )
+        .await
+        .unwrap();
+    assert_eq!(marked.markdown, "original");
+    assert_eq!(marked.created_at_ms, T0);
+    assert_eq!(marked.read_at_ms, Some(T0 + 5));
+    // There is no content-update path: a sender read attempt is refused.
+    assert!(matches!(
+        store
+            .inbox_update(
+                "w".into(),
+                caller,
+                message.id,
+                UpdateMessageRequest::Read(false),
+                T0 + 6
+            )
+            .await,
+        Err(StoreError::Forbidden)
+    ));
 }

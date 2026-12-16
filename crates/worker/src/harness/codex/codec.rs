@@ -1,6 +1,6 @@
 //! Codex App Server (`codex app-server`, stdio JSON-RPC 2.0). Method and field names are
 //! the 0.172.0 generated schema's: `initialize`/`initialized`, `thread/start`,
-//! `turn/start|steer`, and the `turn/started`/`turn/completed` notifications.
+//! `turn/start`, `turn/interrupt`, and the `turn/started`/`turn/completed` notifications.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
@@ -81,8 +81,8 @@ impl Codec {
 
     pub fn encode(&mut self, op: Op, command: &Command) -> Option<Vec<u8>> {
         let thread = self.thread_id.clone()?;
-        // Only a prompt starts a new native turn; it gets the next monotone sequence. Steer
-        // addresses the active turn and carries the last adopted sequence.
+        // Only a prompt starts a new native turn; it gets the next monotone sequence.
+        // Interrupt addresses the active turn and carries the last adopted sequence.
         let (method, params, seq) = match command {
             Command::Prompt(message) => {
                 self.next_turn_seq += 1;
@@ -93,12 +93,15 @@ impl Codec {
                     seq,
                 )
             }
-            Command::Steer(message) => (
-                "turn/steer",
-                json!({"threadId": thread, "expectedTurnId": self.turn_id.clone()?, "input": input(message)}),
-                self.adopted_seq.unwrap_or(0),
-            ),
-            Command::FollowUp(_) => return None,
+            Command::Interrupt => {
+                let turn = self.turn_id.clone()?;
+                (
+                    "turn/interrupt",
+                    json!({"threadId": thread, "turnId": turn}),
+                    self.adopted_seq.unwrap_or(0),
+                )
+            }
+            Command::FollowUp(_) | Command::ClearQueue => return None,
         };
         let (id, bytes) = self.request(method, params);
         self.pending.insert(id, Pending { op, seq });
@@ -279,16 +282,19 @@ impl Codec {
                     .as_deref()
                     .is_some_and(|turn| self.completes(turn))
                 {
+                    let interrupted = turn_status(params) == Some("interrupted");
                     if let Some(turn) = completed {
                         self.mark_settled(&turn);
                     }
                     self.turn_id = None;
                     self.adopted_seq = None;
-                    decoded.events.push(Native::Settled);
+                    decoded.events.push(Native::Settled { interrupted });
                 } else if completed.is_none() && self.turn_id.is_none() {
                     // A completion without a turn id settles an execution whose turn was
                     // never identified (for example after a restart that lost the id).
-                    decoded.events.push(Native::Settled);
+                    decoded.events.push(Native::Settled {
+                        interrupted: turn_status(params) == Some("interrupted"),
+                    });
                 }
             }
             _ => {}
@@ -302,6 +308,11 @@ fn input(message: &str) -> Value {
 
 fn turn_id(value: &Value) -> Option<&str> {
     value.get("turn").and_then(|turn| text(turn, "id"))
+}
+
+/// The terminal status of a `turn/completed` notification's turn, e.g. `"interrupted"`.
+fn turn_status(params: &Value) -> Option<&str> {
+    params.get("turn").and_then(|turn| text(turn, "status"))
 }
 
 /// Answer a server-initiated request the Worker cannot honour: decline approvals and
@@ -385,7 +396,7 @@ mod tests {
     }
 
     #[test]
-    fn turns_are_started_and_steered_on_the_active_turn() {
+    fn turns_are_started_and_interrupted_on_the_active_turn() {
         let mut codec = opened();
         let start: Value =
             serde_json::from_slice(&codec.encode(1, &Command::Prompt("go".into())).unwrap())
@@ -396,7 +407,7 @@ mod tests {
             json!({"threadId":"th1","input":[{"type":"text","text":"go"}]})
         );
         assert!(
-            codec.encode(2, &Command::Steer("s".into())).is_none(),
+            codec.encode(2, &Command::Interrupt).is_none(),
             "no turn id yet"
         );
         let id = start["id"].as_i64().unwrap();
@@ -416,9 +427,17 @@ mod tests {
                 Native::TurnStarted
             ]
         );
-        let steer: Value =
-            serde_json::from_slice(&codec.encode(3, &Command::Steer("s".into())).unwrap()).unwrap();
-        assert_eq!(steer["params"]["expectedTurnId"], "tu1");
+        let interrupt: Value =
+            serde_json::from_slice(&codec.encode(3, &Command::Interrupt).unwrap()).unwrap();
+        assert_eq!(interrupt["method"], "turn/interrupt");
+        assert_eq!(
+            interrupt["params"],
+            json!({"threadId":"th1","turnId":"tu1"})
+        );
+        assert!(
+            codec.encode(4, &Command::FollowUp("x".into())).is_none(),
+            "active follow-up is unsupported"
+        );
     }
 
     #[test]
@@ -436,7 +455,7 @@ mod tests {
                 r#"{"method":"turn/completed","params":{"threadId":"th1","turn":{"id":"tu1","status":"interrupted","items":[]}}}"#
             )
             .events,
-            vec![Native::Settled]
+            vec![Native::Settled { interrupted: true }]
         );
     }
 
@@ -513,7 +532,7 @@ mod tests {
                 r#"{"method":"turn/completed","params":{"threadId":"th1","turn":{"id":"tu1","status":"completed"}}}"#
             )
             .events,
-            vec![Native::Settled]
+            vec![Native::Settled { interrupted: false }]
         );
         // A duplicate completion after settlement is stale.
         assert!(decode(
@@ -601,7 +620,7 @@ mod tests {
                 r#"{"method":"turn/completed","params":{"threadId":"th1","turn":{"id":"tu1","status":"completed"}}}"#
             )
             .events,
-            vec![Native::Settled]
+            vec![Native::Settled { interrupted: false }]
         );
         // The delayed successful response for the settled turn only reconciles its prompt.
         assert_eq!(
@@ -618,8 +637,8 @@ mod tests {
             }],
             "a settled turn is never reactivated by its late response"
         );
-        // Steering has no active turn to address now.
-        assert!(codec.encode(3, &Command::Steer("s".into())).is_none());
+        // Interrupt has no active turn to address now.
+        assert!(codec.encode(3, &Command::Interrupt).is_none());
     }
 
     /// Output belongs to the active turn. A foreign turn's late item is ignored, while an item
@@ -744,7 +763,7 @@ mod tests {
                     ),
                 )
                 .events,
-                vec![Native::Settled],
+                vec![Native::Settled { interrupted: false }],
                 "completion before its start response still settles the turn"
             );
         }
@@ -833,10 +852,10 @@ mod tests {
                 result: Ok(NativeReply::default())
             }]
         );
-        // Steer still targets B.
-        let steer: Value =
-            serde_json::from_slice(&codec.encode(3, &Command::Steer("s".into())).unwrap()).unwrap();
-        assert_eq!(steer["params"]["expectedTurnId"], "tuB");
+        // Interrupt still targets B.
+        let target: Value =
+            serde_json::from_slice(&codec.encode(3, &Command::Interrupt).unwrap()).unwrap();
+        assert_eq!(target["params"]["turnId"], "tuB");
         // B settles normally; the stale A response is still inert.
         assert_eq!(
             decode(
@@ -844,7 +863,7 @@ mod tests {
                 r#"{"method":"turn/completed","params":{"threadId":"th1","turn":{"id":"tuB","status":"completed"}}}"#
             )
             .events,
-            vec![Native::Settled]
+            vec![Native::Settled { interrupted: false }]
         );
         assert!(decode(
             &mut codec,
@@ -894,16 +913,16 @@ mod tests {
         .events
         .is_empty());
         // B is still the active turn, and its own completion settles it.
-        let steer: Value =
-            serde_json::from_slice(&codec.encode(1, &Command::Steer("s".into())).unwrap()).unwrap();
-        assert_eq!(steer["params"]["expectedTurnId"], "tuB");
+        let target: Value =
+            serde_json::from_slice(&codec.encode(1, &Command::Interrupt).unwrap()).unwrap();
+        assert_eq!(target["params"]["turnId"], "tuB");
         assert_eq!(
             decode(
                 &mut codec,
                 r#"{"method":"turn/completed","params":{"threadId":"th1","turn":{"id":"tuB","status":"completed"}}}"#
             )
             .events,
-            vec![Native::Settled]
+            vec![Native::Settled { interrupted: false }]
         );
     }
 
@@ -974,7 +993,6 @@ mod tests {
             request_id: "close".into(),
             operation: ControlOperation::Close,
             message: None,
-            delivery: None,
             after_round: None,
         };
         assert!(machine

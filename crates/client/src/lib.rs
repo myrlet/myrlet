@@ -18,7 +18,7 @@ mod transport;
 mod wire;
 mod workers;
 
-pub use admin::{poll_device_token, start_device_authorization, HubAdmin};
+pub use admin::HubAdmin;
 pub use error::{ClientError, HttpDetail, UnauthorizedDetail};
 pub use ops::Client;
 pub use stream::EventStream;

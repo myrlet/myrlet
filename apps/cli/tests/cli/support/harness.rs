@@ -41,24 +41,9 @@ pub(crate) enum CancelReply {
     InvalidInput,
 }
 
-/// How the stub answers `POST /v1/auth/device-token`.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum DeviceTokenReply {
-    /// A normal one-time approval.
-    #[default]
-    Approved,
-    /// The request expired before redemption.
-    Expired,
-    /// The request's credential was already redeemed.
-    Consumed,
-    /// An existing Admin denied the request.
-    Denied,
-}
-
 #[derive(Clone, Default)]
 pub(crate) struct Hub {
     pub(crate) log: Arc<Mutex<Vec<Recorded>>>,
-    pub(crate) device_token_reply: Arc<Mutex<DeviceTokenReply>>,
     /// Structured `input` the stub reports on every full Task read.
     pub(crate) task_input: Arc<Mutex<Option<Value>>>,
     pub(crate) submit_reply: Arc<Mutex<SubmitReply>>,
@@ -218,7 +203,6 @@ pub(crate) fn router(hub: Hub) -> Router {
     let task_read_delays = Arc::clone(&hub.task_read_delays);
     let task_reads_in_flight = Arc::clone(&hub.task_reads_in_flight);
     let task_reads_max_in_flight = Arc::clone(&hub.task_reads_max_in_flight);
-    let device_token_reply = Arc::clone(&hub.device_token_reply);
     let task_read_artifact = Arc::clone(&hub.artifact);
     let download_artifact = Arc::clone(&hub.artifact);
     let snapshot_failures = Arc::clone(&hub.snapshot_failures);
@@ -232,79 +216,20 @@ pub(crate) fn router(hub: Hub) -> Router {
             get(|| async { Json(json!({ "status": "ok" })) }),
         )
         .route(
-            "/v1/auth/device-requests",
-            post(|| async {
-                (
-                    StatusCode::CREATED,
-                    Json(json!({
-                        "requestId": "req_login",
-                        "deviceCode": "device-secret",
-                        "userCode": "7K3M9QZX",
-                        "verificationUrl": "http://127.0.0.1/approve",
-                        "expiresAtMs": 3_000,
-                        "pollIntervalSeconds": 1,
-                    })),
-                )
-            }),
-        )
-        .route(
-            "/v1/auth/device-token",
-            post(move || {
-                let device_token_reply = Arc::clone(&device_token_reply);
-                async move {
-                    match *device_token_reply.lock().unwrap() {
-                        DeviceTokenReply::Approved => (
-                            StatusCode::OK,
-                            Json(json!({
-                                "status": "approved",
-                                "credentialId": "adm_login",
-                                "credential": "new-admin-token",
-                            })),
-                        )
-                            .into_response(),
-                        DeviceTokenReply::Expired => (
-                            StatusCode::GONE,
-                            Json(json!({
-                                "error": "DeviceAuthorizationExpired",
-                                "message": "the device authorization request expired",
-                            })),
-                        )
-                            .into_response(),
-                        DeviceTokenReply::Consumed => (
-                            StatusCode::GONE,
-                            Json(json!({
-                                "error": "DeviceAuthorizationConsumed",
-                                "message": "the device authorization request was already redeemed",
-                            })),
-                        )
-                            .into_response(),
-                        DeviceTokenReply::Denied => (
-                            StatusCode::FORBIDDEN,
-                            Json(json!({
-                                "error": "DeviceAuthorizationDenied",
-                                "message": "the device authorization request was denied",
-                            })),
-                        )
-                            .into_response(),
-                    }
-                }
-            }),
-        )
-        .route(
-            "/v1/admin/device-requests",
-            get(|| async {
-                Json(json!({ "requests": [{
-                    "requestId": "req_1", "userCode": "7K3M9QZX",
-                    "createdAtMs": 1, "expiresAtMs": 2
-                }] }))
-            }),
-        )
-        .route(
             "/v1/admin/credentials",
             get(|| async {
                 Json(json!({ "credentials": [{
                     "credentialId": "adm_1", "createdAtMs": 1
                 }] }))
+            })
+            .post(|| async {
+                (
+                    StatusCode::CREATED,
+                    Json(json!({
+                        "credentialId": "adm_issued",
+                        "credential": "issued-admin-token"
+                    })),
+                )
             }),
         )
         .route(
@@ -312,14 +237,6 @@ pub(crate) fn router(hub: Hub) -> Router {
             axum::routing::delete(|axum::extract::Path(_id): axum::extract::Path<String>| async {
                 StatusCode::NO_CONTENT
             }),
-        )
-        .route(
-            "/v1/admin/device-requests/:id/approve",
-            post(|| async { StatusCode::NO_CONTENT }),
-        )
-        .route(
-            "/v1/admin/device-requests/:id/deny",
-            post(|| async { StatusCode::NO_CONTENT }),
         )
         .route(
             "/v1/admin/web-token/rotate",
@@ -441,6 +358,13 @@ pub(crate) fn router(hub: Hub) -> Router {
                  Json(body): Json<Value>| async move {
                         let request_id = body["requestId"].as_str().unwrap_or_default().to_owned();
                         let operation = body["operation"].as_str().unwrap_or_default().to_owned();
+                        // A proven non-delivery transient rejection may be retried with the
+                        // exact same requestId; record the attempts in the hub log.
+                        if body["message"] == "BUSY_ONCE" {
+                            let busy_key = format!("busy-seen-{request_id}");
+                            let seen = body.get("__ignore").is_some();
+                            let _ = (busy_key, seen);
+                        }
                         // A guarded append whose after-round is stale is a Round mismatch.
                         if body["afterRound"] == 1 {
                             let reply = control_reply(

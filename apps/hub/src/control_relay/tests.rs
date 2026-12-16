@@ -1,7 +1,8 @@
-//! Relay bookkeeping without a socket: busy rules, reply matching, stale discard, and the
-//! connection-ended split between "never written" and "maybe delivered".
+//! Relay bookkeeping without a socket: per-Task serialization, bounded waiters, reply
+//! matching, stale discard, connection-ended semantics, and the Interrupt barrier.
 
 use super::*;
+use tokio::sync::mpsc;
 
 const WORKER: &str = "0000000000000000";
 
@@ -15,7 +16,16 @@ fn request(task: &str, request_id: &str) -> TaskControlPayload {
         request_id: request_id.to_owned(),
         operation: ControlOperation::Append,
         message: Some("more".into()),
-        delivery: None,
+        after_round: None,
+    }
+}
+
+fn interrupt(task: &str, request_id: &str) -> TaskControlPayload {
+    TaskControlPayload {
+        task_id: TaskId::new(task),
+        request_id: request_id.to_owned(),
+        operation: ControlOperation::Interrupt,
+        message: None,
         after_round: None,
     }
 }
@@ -25,7 +35,6 @@ fn reply(request: &TaskControlPayload, outcome: ControlOutcome) -> TaskControlRe
         request,
         ControlAnswer {
             outcome,
-            delivery: None,
             reason: None,
             round_number: None,
             starts_round: false,
@@ -33,13 +42,39 @@ fn reply(request: &TaskControlPayload, outcome: ControlOutcome) -> TaskControlRe
     )
 }
 
+fn submit(
+    relay: &Arc<ControlRelay>,
+    worker: &WorkerId,
+    conn: &str,
+    tx: &mpsc::Sender<Outbound>,
+    payload: &TaskControlPayload,
+    message_id: &str,
+) -> Result<ControlWaiter, ControlAnswer> {
+    relay.submit(
+        worker,
+        conn,
+        tx.clone(),
+        payload,
+        message_id,
+        format!("frame_{message_id}"),
+    )
+}
+
+/// Take the next queued frame and mark it written.
+fn next_written(rx: &mut mpsc::Receiver<Outbound>) -> String {
+    let outbound = rx.try_recv().expect("a frame was queued");
+    assert!(outbound.writable(), "the active frame is written");
+    outbound.frame
+}
+
 #[tokio::test]
 async fn a_matching_reply_on_the_same_connection_answers_the_waiter() {
     let relay = relay(5_000);
     let worker = WorkerId::new(WORKER);
+    let (tx, mut rx) = mpsc::channel(8);
     let append = request("task_1", "req_1");
-    let (guard, waiter) = relay.begin(&worker, "conn_a", &append, "msg_1").unwrap();
-    assert!(guard.claim_write());
+    let waiter = submit(&relay, &worker, "conn_a", &tx, &append, "msg_1").unwrap();
+    next_written(&mut rx);
     assert!(relay.deliver(
         &worker,
         "conn_a",
@@ -58,8 +93,10 @@ async fn a_matching_reply_on_the_same_connection_answers_the_waiter() {
 async fn a_reply_that_does_not_match_is_ignored() {
     let relay = relay(100);
     let worker = WorkerId::new(WORKER);
+    let (tx, mut rx) = mpsc::channel(8);
     let append = request("task_1", "req_1");
-    let (_guard, waiter) = relay.begin(&worker, "conn_a", &append, "msg_1").unwrap();
+    let waiter = submit(&relay, &worker, "conn_a", &tx, &append, "msg_1").unwrap();
+    next_written(&mut rx);
     let mut other_id = reply(&append, ControlOutcome::Accepted);
     other_id.request_id = "req_2".into();
     let accepted = reply(&append, ControlOutcome::Accepted);
@@ -75,15 +112,56 @@ async fn a_reply_that_does_not_match_is_ignored() {
 }
 
 #[tokio::test]
-async fn one_request_per_task_and_a_bounded_number_per_worker() {
+async fn concurrent_appends_wait_and_relay_individually_in_order() {
     let relay = relay(5_000);
     let worker = WorkerId::new(WORKER);
+    let (tx, mut rx) = mpsc::channel(8);
     let first = request("task_1", "req_1");
-    let _held = relay.begin(&worker, "conn_a", &first, "msg_1").unwrap();
-    let same = relay
-        .begin(&worker, "conn_a", &first, "msg_2")
-        .err()
-        .unwrap();
+    let second = request("task_1", "req_2");
+    let third = request("task_1", "req_3");
+    let w1 = submit(&relay, &worker, "conn_a", &tx, &first, "msg_1").unwrap();
+    let w2 = submit(&relay, &worker, "conn_a", &tx, &second, "msg_2").unwrap();
+    let w3 = submit(&relay, &worker, "conn_a", &tx, &third, "msg_3").unwrap();
+    assert_eq!(relay.pending_for(&worker), 3);
+    // Only the first frame is queued; later requests wait without a frame.
+    assert_eq!(next_written(&mut rx), "frame_msg_1");
+    assert!(rx.try_recv().is_err());
+    assert!(relay.deliver(
+        &worker,
+        "conn_a",
+        "msg_1",
+        reply(&first, ControlOutcome::Accepted)
+    ));
+    assert_eq!(w1.wait().await.outcome, ControlOutcome::Accepted);
+    // The second is promoted only after the first settles.
+    assert_eq!(next_written(&mut rx), "frame_msg_2");
+    assert!(relay.deliver(
+        &worker,
+        "conn_a",
+        "msg_2",
+        reply(&second, ControlOutcome::Accepted)
+    ));
+    assert_eq!(w2.wait().await.outcome, ControlOutcome::Accepted);
+    assert_eq!(next_written(&mut rx), "frame_msg_3");
+    assert!(relay.deliver(
+        &worker,
+        "conn_a",
+        "msg_3",
+        reply(&third, ControlOutcome::Accepted)
+    ));
+    assert_eq!(w3.wait().await.outcome, ControlOutcome::Accepted);
+    assert_eq!(relay.pending_for(&worker), 0);
+}
+
+#[tokio::test]
+async fn a_duplicate_request_id_in_flight_is_uncertain_and_waiters_are_bounded() {
+    let relay = relay(5_000);
+    let worker = WorkerId::new(WORKER);
+    let (tx, mut rx) = mpsc::channel(16);
+    let first = request("task_1", "req_1");
+    let _w1 = submit(&relay, &worker, "conn_a", &tx, &first, "msg_1").unwrap();
+    next_written(&mut rx);
+    let same = submit(&relay, &worker, "conn_a", &tx, &first, "msg_dup").unwrap_err();
     assert_eq!(
         (same.outcome, same.reason),
         (
@@ -91,32 +169,49 @@ async fn one_request_per_task_and_a_bounded_number_per_worker() {
             Some(ControlReason::RequestInFlight)
         )
     );
-    let other = request("task_1", "req_9");
-    let busy = relay
-        .begin(&worker, "conn_a", &other, "msg_3")
-        .err()
-        .unwrap();
+    let mut waiters = Vec::new();
+    for index in 0..MAX_TASK_CONTROL_WAITERS {
+        let payload = request("task_1", &format!("req_w{index}"));
+        waiters.push(
+            submit(
+                &relay,
+                &worker,
+                "conn_a",
+                &tx,
+                &payload,
+                &format!("msg_w{index}"),
+            )
+            .unwrap(),
+        );
+    }
+    let over = request("task_1", "req_over");
+    let busy = submit(&relay, &worker, "conn_a", &tx, &over, "msg_over").unwrap_err();
     assert_eq!(
         (busy.outcome, busy.reason),
         (ControlOutcome::Rejected, Some(ControlReason::ControlBusy))
     );
-    let mut held = Vec::new();
-    for index in 1..MAX_PENDING_CONTROLS_PER_WORKER {
-        let task = format!("task_extra_{index}");
-        let payload = request(&task, "req_x");
-        held.push(
-            relay
-                .begin(&worker, "conn_a", &payload, &format!("msg_x{index}"))
-                .unwrap(),
+    // The per-Worker aggregate bound still counts active and waiting entries.
+    let mut other_waiters = Vec::new();
+    let occupied = 1 + MAX_TASK_CONTROL_WAITERS;
+    for index in occupied..MAX_PENDING_CONTROLS_PER_WORKER {
+        let payload = request(&format!("task_extra_{index}"), "req_x");
+        other_waiters.push(
+            submit(
+                &relay,
+                &worker,
+                "conn_a",
+                &tx,
+                &payload,
+                &format!("msg_x{index}"),
+            )
+            .unwrap(),
         );
     }
-    let over = request("task_over", "req_x");
-    let full = relay
-        .begin(&worker, "conn_a", &over, "msg_over")
-        .err()
-        .unwrap();
+    let over_worker = request("task_too_many", "req_y");
+    let full = submit(&relay, &worker, "conn_a", &tx, &over_worker, "msg_y").unwrap_err();
     assert_eq!(full.reason, Some(ControlReason::ControlBusy));
-    drop(held);
+    drop(waiters);
+    drop(other_waiters);
     assert_eq!(
         relay.pending_for(&worker),
         1,
@@ -125,43 +220,101 @@ async fn one_request_per_task_and_a_bounded_number_per_worker() {
 }
 
 #[tokio::test]
-async fn a_timed_out_frame_is_never_written_or_redelivered() {
+async fn a_timed_out_active_frame_is_never_written_and_promotes_the_next() {
     let relay = relay(20);
     let worker = WorkerId::new(WORKER);
-    let append = request("task_1", "req_1");
-    let (guard, waiter) = relay.begin(&worker, "conn_a", &append, "msg_1").unwrap();
-    assert_eq!(
-        waiter.wait().await.reason,
-        Some(ControlReason::ReplyTimeout)
-    );
+    let (tx, mut rx) = mpsc::channel(8);
+    let first = request("task_1", "req_1");
+    let second = request("task_1", "req_2");
+    let w1 = submit(&relay, &worker, "conn_a", &tx, &first, "msg_1").unwrap();
+    let w2 = submit(&relay, &worker, "conn_a", &tx, &second, "msg_2").unwrap();
+    let outbound = rx.try_recv().unwrap();
+    assert_eq!(w1.wait().await.reason, Some(ControlReason::ReplyTimeout));
     assert!(
-        !guard.claim_write(),
+        !outbound.writable(),
         "the stale frame is discarded at the socket"
     );
+    let outbound = rx.try_recv().expect("the waiter is promoted");
+    assert!(outbound.writable());
+    assert_eq!(outbound.frame, "frame_msg_2");
+    assert!(relay.deliver(
+        &worker,
+        "conn_a",
+        "msg_2",
+        reply(&second, ControlOutcome::Accepted)
+    ));
+    assert_eq!(w2.wait().await.outcome, ControlOutcome::Accepted);
 }
 
 #[tokio::test]
-async fn a_frame_from_an_abandoned_request_is_never_written() {
+async fn a_cancelled_waiter_is_removed_and_never_delivered_later() {
     let relay = relay(5_000);
     let worker = WorkerId::new(WORKER);
-    let append = request("task_1", "req_1");
-    let (guard, waiter) = relay.begin(&worker, "conn_a", &append, "msg_1").unwrap();
-    drop(waiter);
-    assert!(!guard.claim_write());
+    let (tx, mut rx) = mpsc::channel(8);
+    let first = request("task_1", "req_1");
+    let second = request("task_1", "req_2");
+    let w1 = submit(&relay, &worker, "conn_a", &tx, &first, "msg_1").unwrap();
+    let w2 = submit(&relay, &worker, "conn_a", &tx, &second, "msg_2").unwrap();
+    next_written(&mut rx);
+    drop(w2);
+    assert_eq!(relay.pending_for(&worker), 1);
+    assert!(relay.deliver(
+        &worker,
+        "conn_a",
+        "msg_1",
+        reply(&first, ControlOutcome::Accepted)
+    ));
+    assert_eq!(w1.wait().await.outcome, ControlOutcome::Accepted);
+    assert!(
+        rx.try_recv().is_err(),
+        "a cancelled waiter never gets a frame"
+    );
+    assert_eq!(relay.pending_for(&worker), 0);
 }
 
 #[tokio::test]
 async fn an_ended_connection_splits_unwritten_from_written_requests() {
     let relay = relay(5_000);
     let worker = WorkerId::new(WORKER);
+    let (tx_a, mut rx_a) = mpsc::channel(8);
+    let (tx_b, mut rx_b) = mpsc::channel(8);
     let unwritten = request("task_1", "req_1");
     let written = request("task_2", "req_2");
+    let waiting = request("task_1", "req_4");
     let elsewhere = request("task_3", "req_3");
-    let (_g1, w1) = relay.begin(&worker, "conn_a", &unwritten, "msg_1").unwrap();
-    let (g2, w2) = relay.begin(&worker, "conn_a", &written, "msg_2").unwrap();
-    let (_g3, _w3) = relay.begin(&worker, "conn_b", &elsewhere, "msg_3").unwrap();
-    assert!(g2.claim_write());
+    let w1 = submit(&relay, &worker, "conn_a", &tx_a, &unwritten, "msg_1").unwrap();
+    let w2 = submit(&relay, &worker, "conn_a", &tx_a, &written, "msg_2").unwrap();
+    let w3 = submit(&relay, &worker, "conn_a", &tx_a, &elsewhere, "msg_3").unwrap();
+    let w4 = submit(&relay, &worker, "conn_a", &tx_a, &waiting, "msg_4").unwrap();
+    // task_2's frame is written; task_1's and task_3's are not; task_4 waits behind task_1.
+    let out1 = rx_a.try_recv().unwrap();
+    assert_eq!(out1.frame, "frame_msg_1");
+    let out2 = rx_a.try_recv().unwrap();
+    assert!(out2.writable());
+    let out3 = rx_a.try_recv().unwrap();
+    assert_eq!(out3.frame, "frame_msg_3");
+    // Task 4 waits behind task 1, so it has no frame queued yet.
+    assert!(rx_a.try_recv().is_err());
+    // A second worker connection stays untouched.
+    let w_other = submit(
+        &relay,
+        &worker,
+        "conn_b",
+        &tx_b,
+        &request("task_9", "req_9"),
+        "msg_9",
+    )
+    .unwrap();
+    assert!(rx_b.try_recv().is_ok());
     relay.connection_ended(&worker, "conn_a");
+    assert!(
+        !out1.writable(),
+        "an unwritten frame is discarded on connection loss"
+    );
+    assert!(
+        !out3.writable(),
+        "an unwritten frame is discarded on connection loss"
+    );
     let first = w1.wait().await;
     assert_eq!(
         (first.outcome, first.reason),
@@ -178,9 +331,157 @@ async fn an_ended_connection_splits_unwritten_from_written_requests() {
             Some(ControlReason::ConnectionChanged)
         )
     );
+    let waiting_answer = w4.wait().await;
+    assert_eq!(
+        (waiting_answer.outcome, waiting_answer.reason),
+        (
+            ControlOutcome::Unavailable,
+            Some(ControlReason::WorkerOffline)
+        )
+    );
     assert_eq!(
         relay.pending_for(&worker),
         1,
-        "another connection's entry is untouched"
+        "only the conn_b request remains until settled"
     );
+    assert!(relay.deliver(
+        &worker,
+        "conn_b",
+        "msg_9",
+        reply(&request("task_9", "req_9"), ControlOutcome::Accepted)
+    ));
+    let _ = w_other;
+    drop(w3);
+}
+
+#[tokio::test]
+async fn an_interrupt_preempts_unwritten_queued_appends_and_bars_later_ones() {
+    let relay = relay(5_000);
+    let worker = WorkerId::new(WORKER);
+    let (tx, mut rx) = mpsc::channel(8);
+    let first = request("task_1", "req_1");
+    let queued = request("task_1", "req_2");
+    let paused = interrupt("task_1", "req_pause");
+    let later = request("task_1", "req_3");
+    let w1 = submit(&relay, &worker, "conn_a", &tx, &first, "msg_1").unwrap();
+    let w2 = submit(&relay, &worker, "conn_a", &tx, &queued, "msg_2").unwrap();
+    next_written(&mut rx);
+    // The first frame is written; the second waits without a frame.
+    let wp = submit(&relay, &worker, "conn_a", &tx, &paused, "msg_p").unwrap();
+    // The unwritten queued Append is preempted immediately.
+    let preempted = w2.wait().await;
+    assert_eq!(
+        (preempted.outcome, preempted.reason),
+        (
+            ControlOutcome::Rejected,
+            Some(ControlReason::SupersededByInterrupt)
+        )
+    );
+    // An Append arriving behind the barrier waits until the interrupt settles.
+    let wl = submit(&relay, &worker, "conn_a", &tx, &later, "msg_3").unwrap();
+    assert!(
+        rx.try_recv().is_err(),
+        "the barrier holds the interrupt behind the active frame"
+    );
+    // Already-written Append keeps its original Accepted semantics.
+    assert!(relay.deliver(
+        &worker,
+        "conn_a",
+        "msg_1",
+        reply(&first, ControlOutcome::Accepted)
+    ));
+    assert_eq!(w1.wait().await.outcome, ControlOutcome::Accepted);
+    // Now the Interrupt is relayed.
+    assert_eq!(next_written(&mut rx), "frame_msg_p");
+    assert!(relay.deliver(
+        &worker,
+        "conn_a",
+        "msg_p",
+        reply(&paused, ControlOutcome::Accepted)
+    ));
+    assert_eq!(wp.wait().await.outcome, ControlOutcome::Accepted);
+    // Only after confirmation is the later Append relayed.
+    assert_eq!(next_written(&mut rx), "frame_msg_3");
+    assert!(relay.deliver(
+        &worker,
+        "conn_a",
+        "msg_3",
+        reply(&later, ControlOutcome::Accepted)
+    ));
+    assert_eq!(wl.wait().await.outcome, ControlOutcome::Accepted);
+}
+
+#[tokio::test]
+async fn an_unconfirmed_interrupt_fails_queued_appends_without_delivery() {
+    for outcome in [
+        ControlOutcome::Unsupported,
+        ControlOutcome::Rejected,
+        ControlOutcome::Uncertain,
+    ] {
+        let relay = relay(5_000);
+        let worker = WorkerId::new(WORKER);
+        let (tx, mut rx) = mpsc::channel(8);
+        let active = request("task_1", "req_1");
+        let paused = interrupt("task_1", "req_pause");
+        let later = request("task_1", "req_3");
+        let w1 = submit(&relay, &worker, "conn_a", &tx, &active, "msg_1").unwrap();
+        next_written(&mut rx);
+        let wp = submit(&relay, &worker, "conn_a", &tx, &paused, "msg_p").unwrap();
+        let wl = submit(&relay, &worker, "conn_a", &tx, &later, "msg_3").unwrap();
+        assert!(relay.deliver(
+            &worker,
+            "conn_a",
+            "msg_1",
+            reply(&active, ControlOutcome::Accepted)
+        ));
+        assert_eq!(w1.wait().await.outcome, ControlOutcome::Accepted);
+        assert_eq!(next_written(&mut rx), "frame_msg_p");
+        assert!(relay.deliver(&worker, "conn_a", "msg_p", reply(&paused, outcome)));
+        let answer = wp.wait().await;
+        assert_eq!(answer.outcome, outcome);
+        let dropped = wl.wait().await;
+        assert_eq!(
+            (dropped.outcome, dropped.reason),
+            (
+                ControlOutcome::Rejected,
+                Some(ControlReason::InterruptFailed)
+            )
+        );
+        assert!(
+            rx.try_recv().is_err(),
+            "a dropped Append never gets a frame"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_interrupt_preempts_an_active_unwritten_append_frame() {
+    let relay = relay(5_000);
+    let worker = WorkerId::new(WORKER);
+    let (tx, mut rx) = mpsc::channel(8);
+    let append = request("task_1", "req_1");
+    let paused = interrupt("task_1", "req_pause");
+    let w1 = submit(&relay, &worker, "conn_a", &tx, &append, "msg_1").unwrap();
+    let outbound = rx.try_recv().expect("the append frame is queued");
+    // Not yet written to the socket when the Interrupt arrives.
+    let wp = submit(&relay, &worker, "conn_a", &tx, &paused, "msg_p").unwrap();
+    let answer = w1.wait().await;
+    assert_eq!(
+        (answer.outcome, answer.reason),
+        (
+            ControlOutcome::Rejected,
+            Some(ControlReason::SupersededByInterrupt)
+        )
+    );
+    assert!(!outbound.writable(), "the preempted frame is discarded");
+    let frame = rx.try_recv().unwrap();
+    assert!(frame.writable());
+    assert_eq!(frame.frame, "frame_msg_p");
+    assert!(relay.deliver(
+        &worker,
+        "conn_a",
+        "msg_p",
+        reply(&paused, ControlOutcome::Accepted)
+    ));
+    assert_eq!(wp.wait().await.outcome, ControlOutcome::Accepted);
 }

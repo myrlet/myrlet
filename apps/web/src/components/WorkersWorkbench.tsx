@@ -17,7 +17,6 @@ type WorkersSurfaceProps = Pick<
   | "onRevokeWorker"
   | "onUpdateWorker"
   | "onFetchWorkerDetail"
-  | "onFetchWorkerMetricsHistory"
   | "refreshRevision"
   | "workerRevision"
   | "onSelectTask"

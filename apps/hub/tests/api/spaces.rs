@@ -288,11 +288,11 @@ async fn space_grants_are_admin_managed_and_drive_worker_discovery() {
             &format!("/v1/spaces/ops/grants/{worker_id}"),
             Some(ADMIN),
             None,
-            Some(r#"{"level":"execute"}"#),
+            Some(r#"{"level":"collaborate"}"#),
         )
         .await;
     assert_eq!(changed.0, 200, "{}", changed.1);
-    assert_eq!(changed.1["level"], "execute");
+    assert_eq!(changed.1["level"], "collaborate");
     assert_eq!(changed.1["createdAtMs"], created.1["createdAtMs"]);
     for (path, body, status) in [
         (
@@ -308,6 +308,11 @@ async fn space_grants_are_admin_managed_and_drive_worker_discovery() {
         (
             "/v1/spaces/ops/grants/0000000000000000",
             r#"{"level":"owner"}"#,
+            400,
+        ),
+        (
+            "/v1/spaces/ops/grants/0000000000000000",
+            r#"{"level":"execute"}"#,
             400,
         ),
         (

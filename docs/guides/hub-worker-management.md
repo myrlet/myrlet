@@ -15,7 +15,7 @@ install -d -m 0700 "$MYRLET_HOME"
 myrlet login
 ```
 
-`myrlet login` needs `MYRLET_HOME` because it writes `$MYRLET_HOME/credentials.json` (`0600`); without it the command exits with a usage error. Never point that root at a Worker or Harness environment. Approve the printed request from an existing Admin CLI, the Web UI, or, for the first Admin, on the Hub host with `sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local`. The credential is bound to the Hub's origin. To revoke a lost device, list and revoke it from another Admin: `myrlet list devices` and `myrlet revoke credential:<credential-id>`.
+`myrlet login` needs `MYRLET_HOME` because it writes `$MYRLET_HOME/credentials.json` (`0600`); without it the command exits with a usage error. Never point that root at a Worker or Harness environment. Approve the printed request from an existing Admin CLI, the Web UI, or, for the first Admin, on the Hub host with `sudo env MYRLET_HOME=/var/lib/myrlet myrlet login --local`. The credential is bound to the Hub's origin. To revoke a lost device, list and revoke it from another Admin: `myrlet list devices` and `myrlet revoke credential:<credential-id>`.
 
 ## Pair, approve, and inspect Workers
 
@@ -110,7 +110,7 @@ myrlet --json delete space:release-1
 
 `general` always exists and cannot be deleted. A Space referenced by any Task, including a terminal Task, cannot be deleted. Tasks select one with `--space`; an unknown id is rejected. Deleting a Space also deletes its explicit grants and Space Prompt.
 
-`general` grants `collaborate` to every approved Worker. Every other Space is restricted until an Admin grants a Worker `read` (discover and read Tasks), `execute` (also claim and run queued Tasks), or `collaborate` (also Append/Close another live Task in the Space). Grants are not Worker affinity.
+`general` grants `collaborate` to every approved Worker. Every other Space is restricted until an Admin grants a Worker `read` (discovery only) or `collaborate` (claim, run, and live control).
 
 ```bash
 myrlet --json update space:release-1 --grant-worker <worker-id> --access execute

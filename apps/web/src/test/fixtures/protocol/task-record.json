@@ -5,6 +5,7 @@
   "kind": "execution",
   "status": "finished",
   "ownerWorkerId": null,
+  "createdByWorkerId": null,
   "createdAtMs": 1797120000100,
   "updatedAtMs": 1797120300000,
   "terminalAtMs": 1797120300000,

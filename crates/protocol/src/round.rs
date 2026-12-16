@@ -30,6 +30,8 @@ pub enum RoundEndReason {
     Cancelled,
     /// The whole-execution timeout ended the execution.
     Timeout,
+    /// An explicit native Interrupt ended the active Round; the execution stays live and idle.
+    Interrupted,
 }
 
 wire_tokens! {
@@ -39,6 +41,7 @@ wire_tokens! {
         Terminated => "terminated",
         Cancelled => "cancelled",
         Timeout => "timeout",
+        Interrupted => "interrupted",
     }
 }
 

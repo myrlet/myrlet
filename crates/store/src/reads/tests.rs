@@ -125,6 +125,7 @@ fn seed(conn: &Connection, prefix: usize, count: usize, now_ms: i64) {
                 root_task_id: &id,
                 depth: 1,
                 owner_worker_id: None,
+                created_by_worker_id: None,
             },
             &definition,
             now_ms,
@@ -143,12 +144,16 @@ fn snapshot_statement_count_is_independent_of_task_count_within_a_chunk() {
     let conn = Connection::open_in_memory().unwrap();
     schema::initialize(&conn, false).unwrap();
     seed(&conn, 0, 5, 1);
-    let (small, small_count) =
-        count_statements(&conn, |conn| list_snapshot(conn, &HashSet::new(), 1_000, 1)).unwrap();
+    let (small, small_count) = count_statements(&conn, |conn| {
+        list_snapshot(conn, &HashSet::new(), &Default::default(), 1_000, 1)
+    })
+    .unwrap();
     assert_eq!(small.tasks.len(), 5);
     seed(&conn, 1, 200, 2);
-    let (large, large_count) =
-        count_statements(&conn, |conn| list_snapshot(conn, &HashSet::new(), 1_000, 1)).unwrap();
+    let (large, large_count) = count_statements(&conn, |conn| {
+        list_snapshot(conn, &HashSet::new(), &Default::default(), 1_000, 1)
+    })
+    .unwrap();
     assert_eq!(large.tasks.len(), 205);
     assert_eq!(
         small_count, large_count,
@@ -334,6 +339,7 @@ fn records_batch_dependency_edges_across_chunk_boundaries() {
             root_task_id: &root,
             depth: 1,
             owner_worker_id: None,
+            created_by_worker_id: None,
         },
         &root_def,
         1,
@@ -355,6 +361,7 @@ fn records_batch_dependency_edges_across_chunk_boundaries() {
             root_task_id: &root,
             depth: 2,
             owner_worker_id: None,
+            created_by_worker_id: None,
         },
         &dep_def,
         1,
@@ -386,6 +393,7 @@ fn records_batch_dependency_edges_across_chunk_boundaries() {
                 root_task_id: &root,
                 depth: 2,
                 owner_worker_id: None,
+                created_by_worker_id: None,
             },
             &def,
             1,
@@ -445,7 +453,7 @@ fn records_batch_dependency_edges_across_chunk_boundaries() {
     // and keeps both dependencies and blockedBy correct on each chunk.
     let (snapshot, dep_queries) =
         count_statements_containing(&conn, "FROM task_dependencies WHERE task_id IN", |conn| {
-            list_snapshot(conn, &HashSet::new(), 1_000, 1)
+            list_snapshot(conn, &HashSet::new(), &Default::default(), 1_000, 1)
         })
         .unwrap();
     assert_eq!(
@@ -496,6 +504,7 @@ fn related_summary_statement_count_is_fixed_within_a_chunk() {
             root_task_id: &parent,
             depth: 1,
             owner_worker_id: None,
+            created_by_worker_id: None,
         },
         &parent_def,
         1,
@@ -521,6 +530,7 @@ fn related_summary_statement_count_is_fixed_within_a_chunk() {
                     root_task_id: &parent,
                     depth: 2,
                     owner_worker_id: None,
+                    created_by_worker_id: None,
                 },
                 &def,
                 1,
@@ -573,6 +583,7 @@ fn related_summary_statement_count_is_fixed_within_a_chunk() {
                 root_task_id: id,
                 depth: 1,
                 owner_worker_id: None,
+                created_by_worker_id: None,
             },
             &def,
             0,
@@ -604,6 +615,7 @@ fn related_summary_statement_count_is_fixed_within_a_chunk() {
                 root_task_id: id,
                 depth: 1,
                 owner_worker_id: None,
+                created_by_worker_id: None,
             },
             &def,
             0,
@@ -630,7 +642,7 @@ fn summary_reads_select_only_the_narrow_projection() {
     let ids = vec![TaskId::new("task_00000000"), TaskId::new("task_00000001")];
     for needle in ["definition_json", "run_json", "deliverable_result_markdown"] {
         let (snapshot, count) = count_statements_containing(&conn, needle, |conn| {
-            list_snapshot(conn, &HashSet::new(), 1_000, 1)
+            list_snapshot(conn, &HashSet::new(), &Default::default(), 1_000, 1)
         })
         .unwrap();
         assert_eq!(snapshot.tasks.len(), 2);
@@ -680,6 +692,7 @@ fn large_task_pages_resume_at_the_last_delivered_summary_and_clip_the_tree() {
                 root_task_id: &root,
                 depth: if index == 0 { 1 } else { 2 },
                 owner_worker_id: None,
+                created_by_worker_id: None,
             },
             &def,
             0,

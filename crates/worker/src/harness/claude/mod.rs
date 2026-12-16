@@ -10,10 +10,12 @@ pub(super) fn harness() -> Harness {
     Harness {
         launch: &LAUNCH,
         profile: super::state::Profile {
-            steer: false,
             acks_prompt: false,
             native_follow_up: false,
             turn_id_required: false,
+            // No safe, session-preserving native interruption path has been verified for
+            // Claude Code; Interrupt stays `unsupported` rather than falling back to signals.
+            native_interrupt: false,
         },
         codec: || super::codec::Codec::Claude(codec::Codec),
     }

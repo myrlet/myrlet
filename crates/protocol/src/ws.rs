@@ -81,21 +81,25 @@ pub struct HubWelcomePayload {
     pub lease_ttl_ms: u64,
 }
 
-/// `worker.heartbeat`: connection liveness plus the current freshness of the Worker's live
-/// interactive executions. It never resends inventory, Task IDs, or a lifecycle state.
+/// `worker.heartbeat`: connection liveness, the current freshness of the Worker's live
+/// interactive executions, and optionally its latest resource-metric sample. It never
+/// resends inventory, Task IDs, or a lifecycle state.
 ///
 /// `liveTaskIds` is freshness data only: the Task IDs for which this connection currently
 /// proves a usable live interactive control channel with no active turn or pending work. It
 /// carries no business state and is not a lifecycle transition; the Hub derives an
 /// actionable `idle` from the last committed lifecycle plus this freshness, never from a
 /// heartbeat.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkerHeartbeatPayload {
     /// Task IDs with a usable live interactive execution on this connection; omitted
     /// entirely when the Worker holds none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub live_task_ids: Vec<TaskId>,
+    //// The latest resource-metric sample observed since the previous heartbeat, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metrics: Option<crate::metrics::WorkerMetricSample>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -285,6 +289,7 @@ mod tests {
 
         let sample = WorkerHeartbeatPayload {
             live_task_ids: vec![TaskId::new("task_1")],
+            metrics: None,
         };
         let value = serde_json::to_value(&sample).unwrap();
         assert_eq!(value["liveTaskIds"][0], "task_1");

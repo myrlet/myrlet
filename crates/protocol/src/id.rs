@@ -106,6 +106,10 @@ define_canonical_id!(
     TaskId
 );
 define_canonical_id!(
+    /// Stable identity of one standalone Schedule.
+    ScheduleId
+);
+define_canonical_id!(
     /// Enrolled machine identity, independent of hardware, hostname, or display name.
     WorkerId
 );

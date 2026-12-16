@@ -82,7 +82,7 @@ export REPO="$HOME/path/to/myrlet"     # 与步骤 1 相同的仓库路径
 export HUB_HOME="$HOME/.local/share/myrlet"
 
 sudo env MYRLET_HOME="$HUB_HOME" \
-  "$REPO/target/release/myrlet" approve device:<request-id> --local
+  "$REPO/target/release/myrlet" login --local
 
 # 创建用于浏览器访问的 Web 登录凭据。二选一：
 #  - 输入两次的 passphrase（回显关闭，不打印任何内容）：

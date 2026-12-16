@@ -27,7 +27,12 @@ pub async fn snapshot(
     crate::http::read_page(&state, async {
         let mut snapshot = state
             .store
-            .list_snapshot(state.online_map(), SNAPSHOT_MAX_TASKS, now_ms())
+            .list_snapshot(
+                state.online_map(),
+                state.metrics.all(),
+                SNAPSHOT_MAX_TASKS,
+                now_ms(),
+            )
             .await?;
         for task in &mut snapshot.tasks {
             crate::http::tasks::decorate_summary(&state, task);

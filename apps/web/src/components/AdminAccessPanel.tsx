@@ -1,21 +1,20 @@
 /**
  * Admin access settings (a modal over the workspace).
  *
- * Two read-only-plus-action views over the credential model: pending Admin CLI
- * Device Authorization requests (approve or deny) and issued Admin CLI credentials
- * (revoke). The shared Web login credential never appears here: it is not readable
- * by page scripts, and only the Hub CLI can rotate it.
+ * Issues new per-device Admin CLI credentials (the secret is shown once) and lists or
+ * revokes issued credentials. The shared Web login credential never appears here: it is
+ * not readable by page scripts, and only the Hub CLI can rotate it.
  */
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { Loader2, RefreshCw, ShieldCheck, X } from "lucide-react";
+import { Loader2, Plus, RefreshCw, ShieldCheck, X } from "lucide-react";
 
 import type { HubClient } from "../api/client";
 import { describeHubError } from "../api/errors";
 import type {
   AdminCredentialSummary,
-  AdminDeviceRequestSummary,
+  IssueAdminCredentialResponse,
 } from "../api/types";
 import { formatTimestamp } from "../format";
 import { Dialog } from "../shared/ui/Dialog";
@@ -29,14 +28,12 @@ export interface AdminAccessPanelProps {
 }
 
 interface AccessState {
-  requests: AdminDeviceRequestSummary[];
   credentials: AdminCredentialSummary[];
   loading: boolean;
   error: string | null;
 }
 
 const EMPTY: AccessState = {
-  requests: [],
   credentials: [],
   loading: true,
   error: null,
@@ -53,6 +50,7 @@ export function AdminAccessPanel({
   const closeRef = useRef<HTMLButtonElement | null>(null);
 
   const [state, setState] = useState<AccessState>(EMPTY);
+  const [issued, setIssued] = useState<IssueAdminCredentialResponse | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
 
@@ -71,11 +69,9 @@ export function AdminAccessPanel({
     do {
       read.again = false;
       try {
-        const [requests, credentials] = await Promise.all([
-          client.listAdminDeviceRequests(), client.listAdminCredentials(),
-        ]);
+        const credentials = await client.listAdminCredentials();
         if (inFlight.current !== read) return;
-        setState({ requests: requests.requests, credentials: credentials.credentials, loading: false, error: null });
+        setState({ credentials: credentials.credentials, loading: false, error: null });
       } catch (error) {
         if (inFlight.current !== read) return;
         setState((current) => ({
@@ -91,6 +87,7 @@ export function AdminAccessPanel({
   useEffect(() => {
     if (open) {
       setConfirmRevokeId(null);
+      setIssued(null);
       void load();
     }
     return () => { inFlight.current = null; };
@@ -106,22 +103,19 @@ export function AdminAccessPanel({
     return null;
   }
 
-  const decide = async (requestId: string, approve: boolean): Promise<void> => {
+  const issue = async (): Promise<void> => {
     if (!client) {
       return;
     }
-    setBusy(requestId);
+    setBusy("issue");
     try {
-      if (approve) {
-        await client.approveAdminDeviceRequest(requestId);
-      } else {
-        await client.denyAdminDeviceRequest(requestId);
-      }
+      const response = await client.issueAdminCredential();
+      setIssued(response);
       await load();
     } catch (error) {
       setState((current) => ({
         ...current,
-        error: describeHubError(error, "The device request could not be updated."),
+        error: describeHubError(error, "The Admin CLI credential could not be issued."),
       }));
     } finally {
       setBusy(null);
@@ -155,9 +149,9 @@ export function AdminAccessPanel({
               Admin access
             </h2>
             <p className="dialog-description">
-              Approve CLI devices that ran <code>myrlet login</code>, and revoke
-              any issued Admin CLI credential. The shared Web login credential is
-              never shown.
+              Issue a new per-device Admin CLI credential, or revoke an issued one.
+              The secret is shown once; only its verifier is stored. The shared Web
+              login credential is never shown.
             </p>
           </div>
           <button
@@ -191,49 +185,35 @@ export function AdminAccessPanel({
             </p>
           ) : null}
 
-          <div className="capability-list-head">
-            <ShieldCheck size={14} aria-hidden="true" />
-            <span className="field-label">Pending CLI devices</span>
-          </div>
-          {state.requests.length === 0 ? (
-            <p className="settings-hint">No CLI device is waiting for approval.</p>
-          ) : (
-            <ul className="capability-rows capability-rows-capability">
-              {state.requests.map((request) => (
-                <li key={request.requestId} className="capability-row">
-                  <div className="capability-row-body">
-                    <span className="capability-row-name mono">{request.userCode}</span>
-                    <span className="capability-row-description mono">
-                      {request.requestId}
-                    </span>
-                    <span className="capability-row-created">
-                      expires {formatTimestamp(request.expiresAtMs)}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="button button-primary"
-                    onClick={() => void decide(request.requestId, true)}
-                    disabled={busy === request.requestId}
-                  >
-                    Approve
-                  </button>
-                  <button
-                    type="button"
-                    className="button button-ghost"
-                    onClick={() => void decide(request.requestId, false)}
-                    disabled={busy === request.requestId}
-                  >
-                    Deny
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+          {issued ? (
+            <section className="alert alert-info" role="status" aria-label="Issued Admin CLI credential">
+              <div>
+                <strong>Store this credential now; it is not shown again.</strong>
+                <p className="mono">Credential ID: {issued.credentialId}</p>
+                <p className="mono" data-testid="issued-admin-credential">{issued.credential}</p>
+                <button
+                  type="button"
+                  className="button button-sm"
+                  onClick={() => setIssued(null)}
+                >
+                  Stored it
+                </button>
+              </div>
+            </section>
+          ) : null}
 
           <div className="capability-list-head">
             <ShieldCheck size={14} aria-hidden="true" />
             <span className="field-label">CLI credentials</span>
+            <button
+              type="button"
+              className="button button-primary button-sm"
+              onClick={() => void issue()}
+              disabled={busy === "issue"}
+            >
+              <Plus size={12} aria-hidden="true" />
+              Issue credential
+            </button>
           </div>
           {state.credentials.length === 0 ? (
             <p className="settings-hint">No Admin CLI credential is issued.</p>

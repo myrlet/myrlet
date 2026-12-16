@@ -81,8 +81,11 @@
       "requestId": "req_7f3c",
       "operation": "append",
       "message": "Also update the changelog.",
-      "delivery": "steer",
       "afterRound": 2
+    },
+    {
+      "requestId": "req_pause_1",
+      "operation": "interrupt"
     },
     {
       "requestId": "req_close_1",

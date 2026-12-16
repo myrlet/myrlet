@@ -5,6 +5,7 @@
   "kind": "coordination",
   "status": "finished",
   "ownerWorkerId": "0123456789ABCDEF",
+  "createdByWorkerId": null,
   "createdAtMs": 1797110000000,
   "updatedAtMs": 1797110000000,
   "terminalAtMs": null,

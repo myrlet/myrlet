@@ -21,7 +21,10 @@ async fn the_policy_defaults_on_and_a_pending_worker_cannot_claim() {
     );
     list_capability(&store, "shell").await;
     let (worker_id, credential) = pair(&store).await;
-    let snapshot = store.list_workers(HashSet::new()).await.unwrap();
+    let snapshot = store
+        .list_workers(HashSet::new(), Default::default())
+        .await
+        .unwrap();
     assert_eq!(snapshot[0].approval, WorkerApprovalStatus::Pending);
     assert!(snapshot[0].inventory.is_none(), "no report yet");
 
@@ -35,7 +38,10 @@ async fn the_policy_defaults_on_and_a_pending_worker_cannot_claim() {
             .worker_id,
         worker_id
     );
-    let snapshot = store.list_workers(HashSet::new()).await.unwrap();
+    let snapshot = store
+        .list_workers(HashSet::new(), Default::default())
+        .await
+        .unwrap();
     assert_eq!(snapshot[0].inventory.as_ref().unwrap().slots, 1);
     let (record, _, _) = store
         .create_task(
@@ -91,7 +97,7 @@ async fn a_pending_worker_can_be_revoked_and_a_repaired_id_starts_fresh() {
     store.revoke_worker(worker(), T0).await.unwrap();
     assert_eq!(
         store
-            .get_worker(worker(), HashSet::new())
+            .get_worker(worker(), HashSet::new(), Default::default())
             .await
             .unwrap()
             .approval,
@@ -108,7 +114,10 @@ async fn a_pending_worker_can_be_revoked_and_a_repaired_id_starts_fresh() {
     // Re-pairing the revoked ID starts a fresh decision and clears the stored inventory.
     let (repaired, credential) = pair(&store).await;
     assert_eq!(repaired, worker());
-    let row = store.get_worker(worker(), HashSet::new()).await.unwrap();
+    let row = store
+        .get_worker(worker(), HashSet::new(), Default::default())
+        .await
+        .unwrap();
     assert_eq!(row.approval, WorkerApprovalStatus::Pending);
     assert!(
         row.inventory.is_none(),
@@ -131,7 +140,10 @@ async fn rotation_preserves_approval_and_inventory() {
     connect(&store, inventory(&["shell"])).await;
     approve(&store).await;
     store.rotate_worker_credential(worker(), T0).await.unwrap();
-    let row = store.get_worker(worker(), HashSet::new()).await.unwrap();
+    let row = store
+        .get_worker(worker(), HashSet::new(), Default::default())
+        .await
+        .unwrap();
     assert_eq!(row.approval, WorkerApprovalStatus::Approved);
     assert_eq!(row.inventory.unwrap().slots, 1);
 }

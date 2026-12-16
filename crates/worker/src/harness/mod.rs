@@ -225,12 +225,12 @@ mod tests {
     }
 
     #[test]
-    fn profiles_follow_the_append_capability_matrix() {
+    fn profiles_follow_the_append_and_interrupt_capability_matrix() {
         let claude = HarnessKind::Claude.harness().profile;
-        assert!(!claude.steer && !claude.native_follow_up);
+        assert!(!claude.native_follow_up && !claude.native_interrupt);
         let codex = HarnessKind::Codex.harness().profile;
-        assert!(codex.steer && !codex.native_follow_up && codex.turn_id_required);
+        assert!(!codex.native_follow_up && codex.turn_id_required && codex.native_interrupt);
         let pi = HarnessKind::Pi.harness().profile;
-        assert!(pi.steer && pi.native_follow_up && !pi.turn_id_required);
+        assert!(pi.native_follow_up && !pi.turn_id_required && pi.native_interrupt);
     }
 }

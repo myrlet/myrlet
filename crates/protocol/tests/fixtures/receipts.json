@@ -19,7 +19,7 @@
     "status": null,
     "ownerWorkerId": "0123456789ABCDEF"
   },
-  "trigger": { "taskId": "ABCDEFGHJKMNPQ20", "status": "queued", "nextDraftId": null },
+  "trigger": { "taskId": "ABCDEFGHJKMNPQ20", "status": "queued" },
   "bundleImport": {
     "clientRefToTaskId": {
       "build": "ABCDEFGHJKMNPQ01",

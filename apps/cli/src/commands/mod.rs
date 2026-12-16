@@ -15,12 +15,14 @@ use crate::CliError;
 
 mod admin;
 mod auth;
+mod control_retry;
 mod credential;
 mod download;
 mod inbox;
 mod local;
 mod password;
 mod prompts;
+mod schedules;
 mod setup;
 mod spaces;
 mod tasks;
@@ -79,13 +81,13 @@ pub async fn execute<W: Write, E: Write>(
         }
         Command::Local(command) => local::execute(env, command, json, stdout),
         Command::Auth(command) => match command {
-            AuthCommand::Login | AuthCommand::Logout | AuthCommand::Whoami => {
+            AuthCommand::Login { .. } | AuthCommand::Logout | AuthCommand::Whoami => {
                 auth::execute(env, command, json, stdout, stderr).await
             }
             other => admin::execute(env, other, json, stdout).await,
         },
-        Command::List(ListCommand::Devices { local: false }) => {
-            admin::devices_list(env, json, stdout).await
+        Command::List(ListCommand::Credentials { local: false }) => {
+            admin::credentials_list(env, json, stdout).await
         }
         operation => {
             let client = authorize(env, operation.requires_admin()).await?;
@@ -163,6 +165,19 @@ async fn run_hub<W: Write>(
         Command::List(ListCommand::Prompts) => prompts::list(client, json, stdout).await,
         Command::List(ListCommand::Capabilities) => {
             setup::capabilities_list(client, json, stdout).await
+        }
+        Command::List(ListCommand::Schedules) => schedules::list(client, json, stdout).await,
+        Command::Show(ShowCommand::Schedule { id }) => {
+            schedules::show(client, id, json, stdout).await
+        }
+        Command::Create(create @ CreateCommand::Schedule { .. }) => {
+            schedules::create(client, create, json, stdout).await
+        }
+        Command::Update(update @ UpdateCommand::Schedule { .. }) => {
+            schedules::update(client, update, json, stdout).await
+        }
+        Command::Delete(DeleteCommand::Schedule { id }) => {
+            schedules::delete(client, id, json, stdout).await
         }
         Command::Show(ShowCommand::Task { id }) => tasks::show(client, id, json, stdout).await,
         Command::Show(ShowCommand::Round { id, number }) => {

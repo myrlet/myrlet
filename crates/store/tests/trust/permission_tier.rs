@@ -108,7 +108,7 @@ async fn repairing_a_revoked_worker_resets_the_tier() {
     assert_eq!(repaired, worker_id);
     assert_eq!(
         store
-            .get_worker(worker_id.clone(), HashSet::new())
+            .get_worker(worker_id.clone(), HashSet::new(), Default::default())
             .await
             .unwrap()
             .permission_tier,

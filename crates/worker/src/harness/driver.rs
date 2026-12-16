@@ -580,7 +580,6 @@ mod tests {
                 request_id: "after_follower_loss".into(),
                 operation: ControlOperation::Append,
                 message: Some("must not be accepted".into()),
-                delivery: None,
                 after_round: None,
             },
         );
@@ -677,7 +676,9 @@ mod tests {
         tokio::join!(perform, received);
 
         driver.machine.observe(Span { start: 12, end: 40 });
-        let settle = driver.machine.native(Native::Settled);
+        let settle = driver
+            .machine
+            .native(Native::Settled { interrupted: false });
         let perform = driver.perform(settle);
         let received = async {
             let signal = lifecycle.recv().await.expect("a Settle is emitted");

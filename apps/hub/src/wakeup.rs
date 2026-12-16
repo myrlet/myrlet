@@ -131,7 +131,7 @@ impl Scheduler {
                     .store
                     .workers_with_space_access(
                         definition.space_id.clone(),
-                        protocol::SpaceAccessLevel::Execute,
+                        protocol::SpaceAccessLevel::Collaborate,
                     )
                     .await
                 {

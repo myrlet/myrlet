@@ -173,6 +173,7 @@ export const RUN_END_OUTCOME_LABELS: Readonly<Record<RunEndOutcome, string>> = {
 export const ROUND_END_REASON_LABELS: Readonly<Record<RoundEndReason, string>> = {
   idle: "Idle",
   closed: "Closed",
+  interrupted: "Interrupted",
   terminated: "Terminated",
   cancelled: "Cancelled",
   timeout: "Timeout",

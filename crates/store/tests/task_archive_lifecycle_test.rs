@@ -244,7 +244,7 @@ async fn summaries_carry_the_archive_stamp_and_the_list_filter_selects_it() {
     assert_eq!(sweep.archived_tasks, 1);
 
     let snapshot = store
-        .list_snapshot(HashSet::new(), 100, archived_at_ms)
+        .list_snapshot(HashSet::new(), Default::default(), 100, archived_at_ms)
         .await
         .unwrap();
     let summary = |id: &TaskId| {

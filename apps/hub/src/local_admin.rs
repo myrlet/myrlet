@@ -83,7 +83,7 @@ async fn handle_connection(mut stream: UnixStream, state: &HubState) -> std::io:
     {
         Some(command) => run_command(state.clone(), command).await,
         None => LocalAdminReply::refused(
-            &LocalAdminCommand::DeviceRequestsList,
+            &LocalAdminCommand::CredentialsList,
             "the local request could not be decoded",
         ),
     };
@@ -118,14 +118,13 @@ async fn run_command(state: HubState, command: LocalAdminCommand) -> LocalAdminR
 /// Map a store failure to the fixed safe text Local Root can show an operator.
 fn safe_message(error: &store::StoreError) -> String {
     match error {
-        store::StoreError::NotFound => "no such pending request or credential".into(),
+        store::StoreError::NotFound => "no such credential".into(),
         store::StoreError::WebAdminTokenNotProvisioned => {
             "no Web login credential exists yet; create one first".into()
         }
         store::StoreError::WebAdminCredentialExists => {
             "a Web login credential already exists; rotate it instead".into()
         }
-        store::StoreError::RateLimited => "rate limited; retry later".into(),
         _ => "the operation could not be completed".into(),
     }
 }
@@ -191,7 +190,7 @@ mod tests {
         let socket = home.path().join("hub/admin.sock");
         let handle = spawn_admin_socket(state.clone()).unwrap();
         let result = tokio::task::spawn_blocking(move || {
-            protocol::send_local_admin(&socket, &LocalAdminCommand::DeviceRequestsList)
+            protocol::send_local_admin(&socket, &LocalAdminCommand::CredentialsList)
         })
         .await
         .unwrap();

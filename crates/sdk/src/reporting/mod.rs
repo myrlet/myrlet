@@ -16,8 +16,8 @@ use protocol::{
 use protocol::{
     ClaimTaskRequest, ClaimTaskResponse, ErrorResponse, LifecycleReceipt, LifecycleReport,
     ProgressReceipt, ProgressReportRequest, ResultReceipt, ResultReportRequest, RoundResultReceipt,
-    RoundResultReport, TaskId, TaskReadResponse, TaskRecord, WorkerMetricsReportReceipt,
-    WorkerMetricsReportRequest, WorkerResultView, CONNECTION_ID_HEADER,
+    RoundResultReport, TaskId, TaskReadResponse, TaskRecord, WorkerResultView,
+    CONNECTION_ID_HEADER,
 };
 use serde::Serialize;
 
@@ -100,27 +100,6 @@ impl HubReporter {
             .await?;
         serde_json::from_slice(&body)
             .map_err(|error| ReportError::Decode(format!("invalid Activity receipt: {error}")))
-    }
-
-    /// Append one bounded batch of resource samples (`POST /v1/worker/metrics`).
-    pub async fn post_metrics(
-        &self,
-        connection_id: &str,
-        request: &WorkerMetricsReportRequest,
-    ) -> Result<WorkerMetricsReportReceipt, ReportError> {
-        let url = format!("{}/v1/worker/metrics", self.base_url());
-        let response = self
-            .http
-            .post(url)
-            .bearer_auth(&self.bearer)
-            .header(CONNECTION_ID_HEADER, connection_id)
-            .json(request);
-        let (status, bytes) = receive(response).await?;
-        if !status.is_success() {
-            return Err(self.classify("metrics", status.as_u16(), &bytes));
-        }
-        serde_json::from_slice(&bytes)
-            .map_err(|error| ReportError::Decode(format!("invalid metrics receipt: {error}")))
     }
 
     /// Submit one ordered lifecycle report (`POST .../lifecycle`).

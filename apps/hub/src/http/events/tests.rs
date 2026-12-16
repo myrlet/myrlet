@@ -95,9 +95,6 @@ fn task_definition(title: &str) -> protocol::TaskDefinition {
         external_references: Vec::new(),
         routing: Default::default(),
         execution: Default::default(),
-        trigger_at_ms: None,
-        repeat_every_seconds: None,
-        repeat: false,
         metadata: Default::default(),
     }
 }

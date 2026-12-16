@@ -45,7 +45,7 @@ fn diagnostics(
     let space_execute = crate::grants::workers_with_access(
         conn,
         &definition.space_id,
-        protocol::SpaceAccessLevel::Execute,
+        protocol::SpaceAccessLevel::Collaborate,
     )?;
     let eligible_count = online
         .iter()

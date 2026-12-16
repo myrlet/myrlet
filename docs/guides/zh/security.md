@@ -55,7 +55,7 @@ Worker 或 Owner Agent 使用位于 `$MYRLET_HOME/worker/credentials.json` 的 W
 
 ```bash
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet list devices --local
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet login --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create password --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create webtoken --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local

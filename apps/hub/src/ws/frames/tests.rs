@@ -76,7 +76,7 @@ async fn install(
 async fn last_seen(state: &HubState, worker_id: &WorkerId) -> Option<i64> {
     state
         .store
-        .get_worker(worker_id.clone(), state.online_map())
+        .get_worker(worker_id.clone(), state.online_map(), Default::default())
         .await
         .unwrap()
         .last_seen_at_ms

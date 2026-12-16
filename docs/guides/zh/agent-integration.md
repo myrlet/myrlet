@@ -96,7 +96,7 @@ myrlet --json watch '<task-id>' --round 2 --timeout 600
 
 当任务在 Harness Executor 上处于 `running` 或 `idle` 时：
 
-- **小幅纠偏**：用 `myrlet --json append '<task-id>' --message '...'` 发送一条飞行中消息（默认排队为后续消息，或在支持活动轮次转向时使用 `--steer`）。用相同的 `--request-id` 重复 `uncertain` 请求。
+- **小幅纠偏**：用 `myrlet --json append '<task-id>' --message '...'` 发送一条飞行中消息（默认排队为后续消息，或在支持活动轮次转向时使用 `--message`）。用相同的 `--request-id` 重复 `uncertain` 请求。
 - **空闲后的下一次交互**：再次 `append`；已接受的 idle 输入会把任务移到 `starting`，实际工作在同一原生 Session 中打开下一个 Round。
 - **防止状态漂移**：加上 `--after-round <n>`，仅当运行中的当前 Round 或空闲时最后结算的 Round 与你已评审的 Round 一致时才应用消息。不匹配时返回 `roundMismatch` 且不应用任何内容。`--wait` 随后把确切的请求 ID 与实际开启的 Round 关联；更早的 idle 绝不满足它。
 - **没有实时执行**：`taskNotLive` 或 `controlAvailable: false` 表示当前连接无法证明可用的控制通道。不要推断隐藏的重放或重新打开的 stdin。

@@ -21,12 +21,10 @@ pub enum StoreError {
     LifecycleConflict,
     #[error("the worker lacks owner-tier coordination authority")]
     OwnerTierRequired,
-    #[error("the worker is not the effective owner of this task or an ancestor")]
+    #[error("the worker does not have collaborate access to this task's Space")]
     NotTaskOwner,
-    #[error("the worker does not have execute access to this task's Space")]
+    #[error("the worker does not have collaborate access to this task's Space")]
     SpaceAccessDenied,
-    #[error("only the direct effective Owner may schedule a draft. An ownerless draft requires Owner takeover first")]
-    ScheduleOwnerRequired,
     #[error("a capability with this name already exists")]
     CapabilityExists,
     #[error("a live task still requires this capability")]
@@ -65,14 +63,6 @@ pub enum StoreError {
     Unauthorized,
     #[error("the operation is not available to this principal")]
     Forbidden,
-    #[error("device authorization was denied")]
-    DeviceDenied,
-    #[error("device authorization expired")]
-    DeviceExpired,
-    #[error("device authorization was already redeemed")]
-    DeviceConsumed,
-    #[error("device authorization creation rate exceeded")]
-    RateLimited,
     #[error("a remote admin cannot revoke its own credential")]
     CannotRevokeOwnCredential,
     #[error("no Web login credential is provisioned")]

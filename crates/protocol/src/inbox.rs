@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::id::{TaskId, WorkerId};
 
-/// Maximum content size of one message after any edit or append, in UTF-8 bytes.
+/// Maximum content size of one immutable message, in UTF-8 bytes.
 pub const MAX_INBOX_MARKDOWN_BYTES: usize = 64 * 1024;
 /// Default page size of `GET /v1/inbox`.
 pub const DEFAULT_INBOX_LIMIT: usize = 20;
@@ -24,7 +24,6 @@ pub struct InboxMessage {
     pub task_id: Option<TaskId>,
     pub markdown: String,
     pub created_at_ms: i64,
-    pub updated_at_ms: i64,
     pub read_at_ms: Option<i64>,
 }
 
@@ -61,20 +60,16 @@ impl CreateMessageRequest {
     }
 }
 
-/// Externally tagged so a PATCH must carry exactly one non-null operation.
+/// Externally tagged so a PATCH carries exactly one non-null read-marker operation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UpdateMessageRequest {
-    Markdown(String),
-    Append(String),
     Read(bool),
 }
 
 impl UpdateMessageRequest {
     pub fn validate(&self) -> Result<(), InboxValidationError> {
         match self {
-            Self::Markdown(text) => validate_markdown(text, InboxValidationError::EmptyMarkdown),
-            Self::Append(text) => validate_markdown(text, InboxValidationError::EmptyAppend),
             Self::Read(_) => Ok(()),
         }
     }
@@ -87,8 +82,6 @@ pub enum InboxValidationError {
     EmptyMarkdown,
     #[error("content exceeds the 64 KiB UTF-8 limit")]
     MarkdownTooLong,
-    #[error("append must not be blank")]
-    EmptyAppend,
     #[error("taskId is not a canonical task identifier")]
     InvalidTaskId,
 }
@@ -172,20 +165,19 @@ mod tests {
 
     #[test]
     fn update_accepts_exactly_one_member() {
-        let replace: UpdateMessageRequest = serde_json::from_str(r#"{"markdown":"new"}"#).unwrap();
-        assert_eq!(replace.validate(), Ok(()));
-        for raw in [r#"{"append":"more"}"#, r#"{"read":false}"#] {
-            let request: UpdateMessageRequest = serde_json::from_str(raw).unwrap();
-            assert_eq!(request.validate(), Ok(()));
-            assert_eq!(serde_json::to_string(&request).unwrap(), raw);
-        }
+        let unread: UpdateMessageRequest = serde_json::from_str(r#"{"read":false}"#).unwrap();
+        assert_eq!(unread.validate(), Ok(()));
+        assert_eq!(serde_json::to_string(&unread).unwrap(), r#"{"read":false}"#);
         for raw in [
-            "{}",
-            r#"{"markdown":"a","read":false}"#,
+            r#"{"markdown":"new"}"#,
+            r#"{"append":"more"}"#,
             r#"{"read":true,"append":null}"#,
             r#"{"sender":"x"}"#,
         ] {
-            assert!(serde_json::from_str::<UpdateMessageRequest>(raw).is_err());
+            assert!(
+                serde_json::from_str::<UpdateMessageRequest>(raw).is_err(),
+                "{raw}"
+            );
         }
     }
 
@@ -223,7 +215,6 @@ mod tests {
             task_id: Some(TaskId::new("ABCDEFGHJKMNPQRS")),
             markdown: "note".into(),
             created_at_ms: 1,
-            updated_at_ms: 2,
             read_at_ms: None,
         };
         let value = serde_json::to_value(&message).unwrap();

@@ -13,12 +13,7 @@ use super::{label, list, optional, sanitize_terminal, truncate};
 /// Print the receipt of one manual draft trigger.
 pub fn task_trigger<W: Write>(out: &mut W, response: &TriggerTaskResponse) -> io::Result<()> {
     writeln!(out, "Task: {}", response.task_id)?;
-    writeln!(out, "Status: {}", response.status.as_str())?;
-    writeln!(
-        out,
-        "NextDraft: {}",
-        optional(response.next_draft_id.as_ref())
-    )
+    writeln!(out, "Status: {}", response.status.as_str())
 }
 
 /// Print one Task read within the credential's visibility.
@@ -226,15 +221,6 @@ pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()>
     writeln!(out, "Space: {}", record.task.space_id)?;
     writeln!(out, "Status: {}", record.state.as_str())?;
     writeln!(out, "Owner: {}", optional(record.owner_worker_id.as_ref()))?;
-    if record.state == protocol::TaskState::Execution(protocol::TaskStatus::Draft) {
-        writeln!(out, "Repeat: {}", record.task.repeat)?;
-        if let Some(at) = record.task.trigger_at_ms {
-            writeln!(out, "TriggerAtMs: {at}")?;
-        }
-        if let Some(interval) = record.task.repeat_every_seconds {
-            writeln!(out, "RepeatEverySeconds: {interval}")?;
-        }
-    }
     writeln!(out, "Root: {}", record.root_task_id)?;
     writeln!(
         out,
@@ -389,13 +375,6 @@ pub fn task_list<W: Write>(out: &mut W, page: &TaskListResponse) -> io::Result<(
             truncate(&sanitize_terminal(&task.title), 24),
             blocked
         )?;
-        if let Some(at) = task.trigger_at_ms {
-            writeln!(
-                out,
-                "  TriggerAtMs: {at}  RepeatEverySeconds: {}",
-                optional(task.repeat_every_seconds.as_ref())
-            )?;
-        }
     }
     writeln!(
         out,

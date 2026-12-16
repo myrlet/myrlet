@@ -241,6 +241,13 @@ async fn heartbeat(
         );
         return Dispatched::ProtocolError("worker.heartbeat carries too many liveTaskIds");
     }
+    if let Some(sample) = &payload.metrics {
+        if let Err(error) = sample.validate() {
+            tracing::warn!(%worker_id, %error, "worker.heartbeat carries an invalid metric sample");
+            return Dispatched::ProtocolError("worker.heartbeat carries an invalid metric sample");
+        }
+    }
+    let metrics = payload.metrics.clone();
     let persist = liveness.persist_due(now);
     let worker = worker_id.clone();
     let recorded = state
@@ -254,6 +261,13 @@ async fn heartbeat(
             Ok::<_, StoreError>(())
         })
         .await;
+    if recorded.as_ref().is_some_and(|result| result.is_ok()) {
+        if let Some(sample) = metrics {
+            // The latest heartbeat-carried sample replaces the in-memory snapshot; a delayed
+            // older sample never moves it backwards.
+            state.metrics.record(worker_id.clone(), sample, now);
+        }
+    }
     let Some(recorded) = recorded else {
         return Dispatched::Superseded;
     };

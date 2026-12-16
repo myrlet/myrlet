@@ -25,9 +25,10 @@ export MYRLET_HOME='<data-root>'   # credentials.json (Admin) and worker/credent
 
 A Worker or Owner Agent uses its Worker credential at `$MYRLET_HOME/worker/credentials.json`
 and inherits the Hub-assigned `worker` or `owner` tier; there is no separate Agent credential.
-Admin commands need a per-device Admin credential from `myrlet login`, approved by an existing
-Admin, the Web UI, or on the Hub host with `myrlet approve device:<request-id> --local`. Never
-place tokens in arguments, committed files, Task prompts, or logs.
+Admin commands need a per-device Admin CLI credential issued once by an authenticated Admin
+operation (`POST /v1/admin/credentials`, the Web Admin dialog, or `myrlet login --local` on the
+Hub host) and stored with `myrlet login --token <secret> --credential-id <id>`. Never place tokens
+in arguments, committed files, Task prompts, or logs.
 
 ## Start every Task with the context read
 
@@ -130,7 +131,7 @@ myrlet --json update '<task-id>' --depends-on '<other-id>'
 myrlet --json update '<task-id>' --depends-on-idle '<prereq-id>'  # satisfied by a durable idle Round or Finish
 myrlet --json update '<task-id>' --capability gpu --capability docker
 myrlet --json append '<task-id>' --message 'Skip e2e benchmarks; run unit tests only.'
-myrlet --json append '<task-id>' --message 'Stop editing tests and revert them.' --steer
+myrlet --json pause '<task-id>'   # session-preserving Interrupt; resume with append
 myrlet --json append '<task-id>' --message 'Fix the findings' --after-round 2
 myrlet --json append '<task-id>' --message 'Fix the findings' --after-round 2 --wait --timeout 600
 myrlet --json cancel '<task-id>'
@@ -151,10 +152,11 @@ myrlet --json retry '<task-id>'    # new Task linked by sourceTaskId
   A running append waits for the exact returned active Round to settle. The bounded wait prints
   one object and exits 0 only on `settled`, 8 on `timeout`, 1 otherwise.
 - **Minor in-flight adjustment** (`running`/`idle` Task): send one message with `append`
-  (next-turn follow-up by default, or `--steer` where the Harness supports active-turn
-  steering). During an active turn only Pi supports native follow-up; Claude and Codex require
-  actionable idle for the next prompt. Inspect `uncertain` outcomes before any retry. Deduplication covers only the last 128 request IDs of a live execution.
-  A Task either keeps running or is cancelled; never synthesize a pause/resume loop.
+  (Harness-native FollowUp; there is no steering mode). During an active turn only Pi supports
+  native follow-up; Claude and Codex require actionable idle for the next prompt. Use `myrlet pause
+  <task-id>` for a session-preserving Interrupt: the active Round settles `interrupted`, the Task
+  stays live idle, and a later `append` resumes the same native Session. Inspect `uncertain`
+  outcomes before any retry. Deduplication covers only the last 128 request IDs of a live execution.
 - **Major course change or continuation**: `cancel` the running Task if needed, read
   `show '<task-id>'` and `activity '<task-id>'` to preserve what was discovered, and
   `submit --source-task-id '<task-id>'` a clean Task naming concrete findings, repository/branch

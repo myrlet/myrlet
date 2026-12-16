@@ -424,7 +424,11 @@ async fn a_cancelled_claim_still_blocks_its_slot_until_finish() {
         .await
         .unwrap();
     assert_eq!(
-        store.list_workers(Default::default()).await.unwrap()[0].active_tasks,
+        store
+            .list_workers(Default::default(), Default::default())
+            .await
+            .unwrap()[0]
+            .active_tasks,
         1
     );
     // A Closing signal may already have been durably queued when cancellation won.
@@ -513,4 +517,180 @@ async fn automatic_completion_cannot_enter_idle_or_reuse_the_claim() {
     let finished = store.get_task(task.id).await.unwrap();
     assert_eq!(finished.rounds.settled, 1);
     assert!(finished.claim_released_at_ms.is_some());
+}
+
+#[tokio::test]
+async fn an_auto_task_stays_live_idle_after_interrupt_and_yields_only_an_idle_dependency() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let auto = claimed(&store, definition("auto-interrupt"), "auto-interrupt").await;
+    // Round 1 settles `interrupted`: the session-preserving Interrupt path.
+    store
+        .report_lifecycle(worker(), auto.id.clone(), begin_first(T0), T0)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(
+            worker(),
+            auto.id.clone(),
+            report(
+                2,
+                T0 + 1,
+                LifecycleEvent::Settle {
+                    round_number: 1,
+                    reason: RoundEndReason::Interrupted,
+                },
+            ),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    let idle = store.get_task(auto.id.clone()).await.unwrap();
+    assert_eq!(idle.state, protocol::TaskState::Execution(TaskStatus::Idle));
+    assert!(
+        idle.claim_released_at_ms.is_none(),
+        "Interrupted keeps the live claim and Slot"
+    );
+    // An Auto Task may Begin the next Round from Idle only after Interrupted.
+    store
+        .report_lifecycle(
+            worker(),
+            auto.id.clone(),
+            report(
+                3,
+                T0 + 2,
+                LifecycleEvent::Begin {
+                    round_number: 2,
+                    request_id: Some("append_after_interrupt".into()),
+                },
+            ),
+            T0 + 2,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_task(auto.id.clone()).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Running)
+    );
+    // A normal Closed settlement of an Auto Task moves to Closing.
+    store
+        .report_lifecycle(
+            worker(),
+            auto.id.clone(),
+            report(
+                4,
+                T0 + 3,
+                LifecycleEvent::Settle {
+                    round_number: 2,
+                    reason: RoundEndReason::Closed,
+                },
+            ),
+            T0 + 3,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_task(auto.id.clone()).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Closing)
+    );
+    let after_close = store
+        .report_lifecycle(
+            worker(),
+            auto.id.clone(),
+            report(
+                5,
+                T0 + 4,
+                LifecycleEvent::Begin {
+                    round_number: 3,
+                    request_id: Some("append_after_close".into()),
+                },
+            ),
+            T0 + 4,
+        )
+        .await;
+    assert!(matches!(after_close, Err(StoreError::InvalidTransition)));
+}
+
+#[tokio::test]
+async fn interrupted_does_not_satisfy_an_idle_dependency() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let parent = submit(&store, "idle-parent", definition("idle-parent"))
+        .await
+        .id;
+    let blocker = submit(&store, "idle-blocker", {
+        let mut d = manual_definition("idle-blocker");
+        d.parent_task_id = Some(parent.clone());
+        d
+    })
+    .await;
+    let dependent = submit(&store, "idle-dependent", {
+        let mut d = manual_definition("idle-dependent");
+        d.parent_task_id = Some(parent.clone());
+        d.dependencies = vec![protocol::Dependency {
+            task_id: blocker.id.clone(),
+            condition: protocol::DependencyCondition::Idle,
+        }];
+        d
+    })
+    .await;
+    store
+        .claim_task(worker(), claim(&blocker.id), T0)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(worker(), blocker.id.clone(), begin_first(T0), T0)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(
+            worker(),
+            blocker.id.clone(),
+            report(
+                2,
+                T0 + 1,
+                LifecycleEvent::Settle {
+                    round_number: 1,
+                    reason: RoundEndReason::Interrupted,
+                },
+            ),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_task(dependent.id.clone()).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Held),
+        "Interrupted does not satisfy an idle dependency"
+    );
+    // Starting another Round and settling it as Idle satisfies the idle dependency.
+    store
+        .report_lifecycle(
+            worker(),
+            blocker.id.clone(),
+            report(
+                3,
+                T0 + 2,
+                LifecycleEvent::Begin {
+                    round_number: 2,
+                    request_id: Some("resume_manual".into()),
+                },
+            ),
+            T0 + 2,
+        )
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(
+            worker(),
+            blocker.id.clone(),
+            settle_idle(4, 2, T0 + 3),
+            T0 + 3,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_task(dependent.id).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Queued)
+    );
 }

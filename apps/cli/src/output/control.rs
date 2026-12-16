@@ -2,7 +2,7 @@
 
 use std::io::{self, Write};
 
-use protocol::{AppendDelivery, TaskControlReply};
+use protocol::TaskControlReply;
 use serde::Serialize;
 
 use super::label;
@@ -66,7 +66,7 @@ pub fn control_outcome(reply: &TaskControlReply) -> String {
     }
 }
 
-/// Print one append/close answer: outcome, delivery, Round correlation, and reason.
+/// Print one append/interrupt/close answer: outcome, Round correlation, and reason.
 pub fn task_control<W: Write>(out: &mut W, reply: &TaskControlReply) -> io::Result<()> {
     writeln!(out, "Task: {}", reply.task_id)?;
     writeln!(out, "Operation: {}", reply.operation.as_str())?;
@@ -74,13 +74,6 @@ pub fn task_control<W: Write>(out: &mut W, reply: &TaskControlReply) -> io::Resu
     writeln!(out, "Outcome: {}", label(&reply.outcome))?;
     if let Some(reason) = &reply.reason {
         writeln!(out, "Reason: {}", label(reason))?;
-    }
-    if let Some(delivery) = reply.delivery {
-        let delivery = match delivery {
-            AppendDelivery::Steer => "steer",
-            AppendDelivery::FollowUp => "followUp",
-        };
-        writeln!(out, "Delivery: {delivery}")?;
     }
     if let Some(round) = reply.round_number {
         writeln!(

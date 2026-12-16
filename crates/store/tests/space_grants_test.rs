@@ -47,7 +47,7 @@ async fn grants_are_ordered_admin_managed_and_general_is_implicit() {
     // Approved Workers implicitly collaborate on general; a pending Worker does not.
     for level in [
         SpaceAccessLevel::Read,
-        SpaceAccessLevel::Execute,
+        SpaceAccessLevel::Collaborate,
         SpaceAccessLevel::Collaborate,
     ] {
         assert!(store
@@ -78,7 +78,7 @@ async fn grants_are_ordered_admin_managed_and_general_is_implicit() {
     // Another Space is restricted until an explicit grant.
     for level in [
         SpaceAccessLevel::Read,
-        SpaceAccessLevel::Execute,
+        SpaceAccessLevel::Collaborate,
         SpaceAccessLevel::Collaborate,
     ] {
         assert!(!store
@@ -108,7 +108,7 @@ async fn grants_are_ordered_admin_managed_and_general_is_implicit() {
         .await
         .unwrap());
     assert!(!store
-        .worker_space_access(worker.clone(), ops.clone(), SpaceAccessLevel::Execute)
+        .worker_space_access(worker.clone(), ops.clone(), SpaceAccessLevel::Collaborate)
         .await
         .unwrap());
     assert!(!store
@@ -139,7 +139,7 @@ async fn grants_are_ordered_admin_managed_and_general_is_implicit() {
         .put_space_grant(
             ops.clone(),
             worker.clone(),
-            grant(SpaceAccessLevel::Execute),
+            grant(SpaceAccessLevel::Collaborate),
             T0 + 3,
         )
         .await
@@ -149,27 +149,10 @@ async fn grants_are_ordered_admin_managed_and_general_is_implicit() {
         .await
         .unwrap());
     assert!(store
-        .worker_space_access(worker.clone(), ops.clone(), SpaceAccessLevel::Execute)
-        .await
-        .unwrap());
-    assert!(!store
         .worker_space_access(worker.clone(), ops.clone(), SpaceAccessLevel::Collaborate)
         .await
         .unwrap());
-    store
-        .put_space_grant(
-            ops.clone(),
-            worker.clone(),
-            grant(SpaceAccessLevel::Collaborate),
-            T0 + 4,
-        )
-        .await
-        .unwrap();
-    for level in [
-        SpaceAccessLevel::Read,
-        SpaceAccessLevel::Execute,
-        SpaceAccessLevel::Collaborate,
-    ] {
+    for level in [SpaceAccessLevel::Read, SpaceAccessLevel::Collaborate] {
         assert!(store
             .worker_space_access(worker.clone(), ops.clone(), level)
             .await
@@ -181,7 +164,7 @@ async fn grants_are_ordered_admin_managed_and_general_is_implicit() {
     assert_eq!(listed.grants[0].worker_id, worker);
     assert_eq!(listed.grants[0].level, SpaceAccessLevel::Collaborate);
     assert_eq!(listed.grants[0].created_at_ms, T0 + 1);
-    assert_eq!(listed.grants[0].updated_at_ms, T0 + 4);
+    assert_eq!(listed.grants[0].updated_at_ms, T0 + 3);
 
     // General cannot be overridden or revoked; unknown identities are not found.
     for error in [
@@ -259,7 +242,7 @@ async fn shared_space_capabilities_cannot_bypass_claim_admission() {
     let mut task = definition("restricted");
     task.space_id = ops.clone();
     let task_id = submit(&store, "restricted", task).await;
-    // Both Workers have compatible inventory and capabilities; neither has execute yet.
+    // Both Workers have compatible inventory and capabilities; neither has collaborate yet.
     for claimant in [worker.clone(), other_worker.clone()] {
         let error = store
             .claim_task(claimant, claim(&task_id), T0)
@@ -272,7 +255,7 @@ async fn shared_space_capabilities_cannot_bypass_claim_admission() {
         protocol::TaskState::Execution(TaskStatus::Queued)
     );
 
-    // A read grant still does not admit a claim; execute does.
+    // A read grant still does not admit a claim; collaborate does.
     store
         .put_space_grant(
             ops.clone(),
@@ -291,7 +274,7 @@ async fn shared_space_capabilities_cannot_bypass_claim_admission() {
         .put_space_grant(
             ops.clone(),
             worker.clone(),
-            grant(SpaceAccessLevel::Execute),
+            grant(SpaceAccessLevel::Collaborate),
             T0,
         )
         .await
@@ -485,12 +468,12 @@ async fn cross_space_dependencies_and_edges_are_rejected_or_concealed() {
         .unwrap_err();
     assert!(matches!(denied, StoreError::NotTaskOwner), "{denied:?}");
 
-    // Granting execute only is still insufficient for live control.
+    // A read grant alone is still insufficient for live control; collaborate admits it.
     store
         .put_space_grant(
             ops.clone(),
             worker.clone(),
-            grant(SpaceAccessLevel::Execute),
+            grant(SpaceAccessLevel::Read),
             T0,
         )
         .await

@@ -317,6 +317,7 @@ impl RuntimeCore {
     fn heartbeat_payload(&self) -> WorkerHeartbeatPayload {
         WorkerHeartbeatPayload {
             live_task_ids: super::control::live_control_task_ids(self),
+            metrics: self.latest_metrics.take(),
         }
     }
 

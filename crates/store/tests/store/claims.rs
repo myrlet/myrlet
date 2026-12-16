@@ -547,6 +547,7 @@ async fn auto_completion_keeps_process_eligibility_and_diagnostics_agree() {
         .worker_detail(
             worker_id.clone(),
             online.clone(),
+            Default::default(),
             store::access::WorkerView::Admin,
             16,
         )

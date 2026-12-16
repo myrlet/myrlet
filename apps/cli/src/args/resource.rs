@@ -10,7 +10,9 @@ use protocol::{PermissionTier, SpaceAccessLevel, SpaceId};
 
 use super::locator::{tokens, worker_id as parse_worker_id, Target};
 use super::task::TaskEdit;
-use super::{usage, AuthCommand, CreateCommand, DeleteCommand, ShowCommand, UpdateCommand};
+use super::{
+    read_json_file, usage, AuthCommand, CreateCommand, DeleteCommand, ShowCommand, UpdateCommand,
+};
 use crate::CliError;
 
 pub(super) fn show(
@@ -27,13 +29,14 @@ pub(super) fn show(
         (Target::Space(id), None) if grants => ShowCommand::SpaceGrants { id },
         (Target::Space(id), None) => ShowCommand::Space { id },
         (Target::Prompt(id), None) if !grants => ShowCommand::Prompt { id },
+        (Target::Schedule(id), None) if !grants => ShowCommand::Schedule { id },
         (Target::Policy, None) if !grants => ShowCommand::Policy,
         (_, None) if grants => return Err(usage("--grants applies only to space:<id>")),
         (other, None) => {
             return Err(unsupported(
                 "show",
                 &other,
-                "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<scope>, or policy",
+                "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<scope>, schedule:<id>, or policy",
             ))
         }
     })
@@ -44,11 +47,12 @@ pub(super) fn delete(target: Target) -> Result<DeleteCommand, CliError> {
         Target::Space(id) => DeleteCommand::Space { id },
         Target::Prompt(id) => DeleteCommand::Prompt { id },
         Target::Capability(name) => DeleteCommand::Capability { name },
+        Target::Schedule(id) => DeleteCommand::Schedule { id },
         other => {
             return Err(unsupported(
                 "delete",
                 &other,
-                "space:<id>, prompt:<scope>, or capability:<name>",
+                "space:<id>, prompt:<scope>, capability:<name>, or schedule:<id>",
             ))
         }
     })
@@ -68,15 +72,21 @@ pub(super) struct CreateArgs {
     /// Space ID (default general)
     #[arg(long, value_name = "ID", help_heading = "Task")]
     space: Option<SpaceId>,
-    /// Create one successor draft at each release
-    #[arg(long, help_heading = "Task")]
-    repeat: bool,
-    /// UTC Unix milliseconds, set by the direct Owner only
-    #[arg(long, help_heading = "Task", value_parser = clap::value_parser!(i64).range(0..))]
-    trigger_at_ms: Option<i64>,
-    /// Fixed release interval for a scheduled repeat draft
-    #[arg(long, help_heading = "Task", requires_all = ["trigger_at_ms", "repeat"], value_parser = clap::value_parser!(i64).range(1..))]
+    /// Name of the Space or standalone Schedule (required)
+    #[arg(long)]
+    name: Option<String>,
+    /// Schedule definition JSON file (required for schedule)
+    #[arg(long, value_name = "PATH", help_heading = "Schedule")]
+    file: Option<String>,
+    /// First trigger instant in UTC Unix milliseconds (required for schedule)
+    #[arg(long, help_heading = "Schedule", value_parser = clap::value_parser!(i64).range(0..))]
+    next_trigger_at_ms: Option<i64>,
+    /// Optional fixed repeat interval in whole seconds (schedule only)
+    #[arg(long, help_heading = "Schedule", value_parser = clap::value_parser!(i64).range(1..))]
     repeat_every_seconds: Option<i64>,
+    /// Create the Schedule disabled (schedule only)
+    #[arg(long, help_heading = "Schedule")]
+    disabled: bool,
     /// Inbox Markdown
     #[arg(long, allow_hyphen_values = true, help_heading = "Message")]
     message: Option<String>,
@@ -86,9 +96,6 @@ pub(super) struct CreateArgs {
     /// Key for retrying a Task or message creation
     #[arg(long)]
     idempotency_key: Option<String>,
-    /// Space name (required for space:<id>)
-    #[arg(long)]
-    name: Option<String>,
     /// Capability description (required for capability:<name>)
     #[arg(long)]
     description: Option<String>,
@@ -103,18 +110,32 @@ impl CreateArgs {
             ("--title", self.title.is_some()),
             ("--prompt", self.prompt.is_some()),
             ("--space", self.space.is_some()),
-            ("--repeat", self.repeat),
-            ("--trigger-at-ms", self.trigger_at_ms.is_some()),
+        ];
+        let schedule = [
+            ("--name", self.name.is_some()),
+            ("--file", self.file.is_some()),
+            ("--next-trigger-at-ms", self.next_trigger_at_ms.is_some()),
             (
                 "--repeat-every-seconds",
                 self.repeat_every_seconds.is_some(),
             ),
+            ("--disabled", self.disabled),
+        ];
+        let schedule_only = [
+            ("--file", self.file.is_some()),
+            ("--next-trigger-at-ms", self.next_trigger_at_ms.is_some()),
+            (
+                "--repeat-every-seconds",
+                self.repeat_every_seconds.is_some(),
+            ),
+            ("--disabled", self.disabled),
         ];
         let name = ("--name", self.name.is_some());
         let description = ("--description", self.description.is_some());
         let local = ("--local", self.local);
         if matches!(&self.target, Target::Task(word) if word == "message") {
             reject("create message", &task)?;
+            reject("create message", &schedule)?;
             reject("create message", &[name, description, local])?;
             return Ok(CreateCommand::Message {
                 request: protocol::CreateMessageRequest {
@@ -140,18 +161,36 @@ impl CreateArgs {
         match self.target {
             Target::Task(word) if word == "task" => {
                 reject("create task", &[name, description, local])?;
+                reject("create task", &schedule)?;
                 Ok(CreateCommand::Task {
                     idempotency_key: self.idempotency_key,
                     title: required(self.title, "create task", "--title")?,
                     prompt: self.prompt,
                     space_id: self.space,
-                    repeat: self.repeat,
-                    trigger_at_ms: self.trigger_at_ms,
-                    repeat_every_seconds: self.repeat_every_seconds,
+                })
+            }
+            Target::Schedule(id) if id == "schedule" => {
+                reject("create schedule", &task)?;
+                reject("create schedule", &[description, local])?;
+                let path = required(self.file, "create schedule", "--file")?;
+                let definition: protocol::TaskDefinition = read_json_file(&path)?;
+                Ok(CreateCommand::Schedule {
+                    request: protocol::CreateScheduleRequest {
+                        name: required(self.name, "create schedule", "--name")?,
+                        definition,
+                        next_trigger_at_ms: required(
+                            self.next_trigger_at_ms,
+                            "create schedule",
+                            "--next-trigger-at-ms",
+                        )?,
+                        repeat_every_seconds: self.repeat_every_seconds,
+                        enabled: !self.disabled,
+                    },
                 })
             }
             Target::Space(id) => {
                 reject("create space:<id>", &task)?;
+                reject("create space:<id>", &schedule_only)?;
                 reject("create space:<id>", &[description, local])?;
                 Ok(CreateCommand::Space {
                     id,
@@ -160,6 +199,7 @@ impl CreateArgs {
             }
             Target::Capability(name_value) => {
                 reject("create capability:<name>", &task)?;
+                reject("create capability:<name>", &schedule)?;
                 reject("create capability:<name>", &[name, local])?;
                 Ok(CreateCommand::Capability {
                     name: name_value,
@@ -173,6 +213,7 @@ impl CreateArgs {
             target @ (Target::WebToken | Target::Password) => {
                 let form = format!("create {}", target.label());
                 reject(&form, &task)?;
+                reject(&form, &schedule)?;
                 reject(&form, &[name, description])?;
                 if !self.local {
                     return Err(require_local(&form));
@@ -234,13 +275,35 @@ pub(super) struct UpdateArgs {
     grant_worker: Option<String>,
     /// Access level for --grant-worker
     #[arg(long, value_name = "LEVEL", value_parser = tokens(
-        &["read", "execute", "collaborate"],
+        &["read", "collaborate"],
         SpaceAccessLevel::parse,
     ), help_heading = "Space")]
     access: Option<SpaceAccessLevel>,
     /// Revoke this Worker's explicit access to space:<id> (Admin)
     #[arg(long, value_name = "WORKER_ID", help_heading = "Space")]
     revoke_worker: Option<String>,
+    /// Schedule: definition template JSON file
+    #[arg(long, value_name = "PATH", help_heading = "Schedule")]
+    schedule_file: Option<String>,
+    /// Schedule: next trigger instant in UTC Unix milliseconds
+    #[arg(long, help_heading = "Schedule", value_parser = clap::value_parser!(i64).range(0..))]
+    next_trigger_at_ms: Option<i64>,
+    /// Schedule: clear the next trigger instant
+    #[arg(long, help_heading = "Schedule", conflicts_with = "next_trigger_at_ms")]
+    clear_next_trigger: bool,
+    /// Schedule: fixed repeat interval in whole seconds
+    #[arg(long, help_heading = "Schedule", value_parser = clap::value_parser!(i64).range(1..))]
+    repeat_every_seconds: Option<i64>,
+    /// Schedule: clear the repeat interval
+    #[arg(
+        long,
+        help_heading = "Schedule",
+        conflicts_with = "repeat_every_seconds"
+    )]
+    clear_interval: bool,
+    /// Schedule: enable or disable the Schedule
+    #[arg(long, help_heading = "Schedule", value_name = "BOOL", value_parser = BoolishValueParser::new())]
+    schedule_enabled: Option<bool>,
 }
 
 impl UpdateArgs {
@@ -255,6 +318,15 @@ impl UpdateArgs {
         let grant_worker = ("--grant-worker", self.grant_worker.is_some());
         let access = ("--access", self.access.is_some());
         let revoke_worker = ("--revoke-worker", self.revoke_worker.is_some());
+        let schedule_flag = (
+            "--next-trigger-at-ms",
+            self.schedule_file.is_some()
+                || self.next_trigger_at_ms.is_some()
+                || self.clear_next_trigger
+                || self.repeat_every_seconds.is_some()
+                || self.clear_interval
+                || self.schedule_enabled.is_some(),
+        );
         let (form, inapplicable): (&str, Vec<_>) =
             match &self.target {
                 Target::Message(_) => (
@@ -316,14 +388,21 @@ impl UpdateArgs {
                         revoke_worker,
                     ],
                 ),
+                Target::Schedule(_) => (
+                    "update schedule:<id>",
+                    vec![key, tier, roles, auto_approve, grant_worker, access, revoke_worker],
+                ),
                 other => return Err(unsupported(
                     "update",
                     other,
-                    "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<scope>, or policy",
+                    "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<scope>, schedule:<id>, or policy",
                 )),
             };
         if !matches!(self.target, Target::Task(_)) {
             reject(form, &task)?;
+        }
+        if !matches!(self.target, Target::Schedule(_)) {
+            reject(form, &[schedule_flag])?;
         }
         if !matches!(self.target, Target::Message(_)) {
             reject(
@@ -338,17 +417,54 @@ impl UpdateArgs {
         reject(form, &inapplicable)?;
         Ok(match self.target {
             Target::Message(id) => {
-                if self.message.is_none() && !self.read && !self.unread {
+                if self.message.is_some() {
                     return Err(usage(
-                        "update message:<id> requires --message, --read or --unread",
+                        "Inbox messages are immutable; send a new message instead of --message",
                     ));
+                }
+                if !self.read && !self.unread {
+                    return Err(usage("update message:<id> requires --read or --unread"));
                 }
                 UpdateCommand::Message {
                     id,
                     idempotency_key: self.idempotency_key,
-                    request: match self.message {
-                        Some(markdown) => protocol::UpdateMessageRequest::Markdown(markdown),
-                        None => protocol::UpdateMessageRequest::Read(self.read),
+                    request: protocol::UpdateMessageRequest::Read(self.read),
+                }
+            }
+            Target::Schedule(id) => {
+                let definition = self
+                    .schedule_file
+                    .as_deref()
+                    .map(read_json_file)
+                    .transpose()?;
+                let next_trigger_at_ms = if self.clear_next_trigger {
+                    Some(None)
+                } else {
+                    self.next_trigger_at_ms.map(Some)
+                };
+                let repeat_every_seconds = if self.clear_interval {
+                    Some(None)
+                } else {
+                    self.repeat_every_seconds.map(Some)
+                };
+                if name.1 == false
+                    && definition.is_none()
+                    && next_trigger_at_ms.is_none()
+                    && repeat_every_seconds.is_none()
+                    && self.schedule_enabled.is_none()
+                {
+                    return Err(usage(
+                        "update schedule:<id> requires --name, --schedule-file,                          --next-trigger-at-ms, --repeat-every-seconds, or --schedule-enabled",
+                    ));
+                }
+                UpdateCommand::Schedule {
+                    id,
+                    request: protocol::UpdateScheduleRequest {
+                        name: self.name,
+                        definition,
+                        next_trigger_at_ms,
+                        repeat_every_seconds,
+                        enabled: self.schedule_enabled,
                     },
                 }
             }
@@ -388,7 +504,7 @@ impl UpdateArgs {
                     let level = required(
                         self.access,
                         form,
-                        "--access read|execute|collaborate with --grant-worker",
+                        "--access read|collaborate with --grant-worker",
                     )?;
                     UpdateCommand::SpaceGrant {
                         id,
@@ -434,23 +550,10 @@ impl UpdateArgs {
 pub(super) fn approve(target: Target, local: bool) -> Result<AuthCommand, CliError> {
     match target {
         Target::Worker(_) if local => Err(usage(
-            "`--local` is only valid with approve device:<request-id>; Worker approval uses the \
-             Hub API",
+            "`--local` is not valid with approve; Worker approval uses the Hub API",
         )),
         Target::Worker(id) => Ok(AuthCommand::ApproveWorker { id }),
-        Target::Device(request_id) => Ok(AuthCommand::ApproveDevice { request_id, local }),
-        other => Err(unsupported(
-            "approve",
-            &other,
-            "worker:<id> or device:<request-id>",
-        )),
-    }
-}
-
-pub(super) fn deny(target: Target, local: bool) -> Result<AuthCommand, CliError> {
-    match target {
-        Target::Device(request_id) => Ok(AuthCommand::DenyDevice { request_id, local }),
-        other => Err(unsupported("deny", &other, "device:<request-id>")),
+        other => Err(unsupported("approve", &other, "worker:<id>")),
     }
 }
 

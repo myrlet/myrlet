@@ -232,7 +232,6 @@ mod tests {
             request_id: "request_1".into(),
             operation: protocol::ControlOperation::Append,
             message: Some("follow up".into()),
-            delivery: None,
             after_round: None,
         };
         let control = || registry.control(&id, &request);

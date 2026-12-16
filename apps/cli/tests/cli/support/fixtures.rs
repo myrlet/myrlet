@@ -214,9 +214,6 @@ pub(crate) fn control_reply(
     if let Some(reason) = reason {
         reply["reason"] = json!(reason);
     }
-    if operation == "append" {
-        reply["delivery"] = json!("followUp");
-    }
     reply
 }
 
@@ -231,7 +228,6 @@ pub(crate) fn control_reply_anticipating_round(
         "requestId": request_id,
         "operation": "append",
         "outcome": "accepted",
-        "delivery": "followUp",
         "roundNumber": round,
         "startsRound": true,
     })
@@ -244,7 +240,6 @@ pub(crate) fn control_reply_running_round(task_id: &str, request_id: &str, round
         "requestId": request_id,
         "operation": "append",
         "outcome": "accepted",
-        "delivery": "followUp",
         "roundNumber": round,
         "startsRound": false,
     })

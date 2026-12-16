@@ -7,6 +7,7 @@
       "kind": "execution",
       "status": "idle",
       "ownerWorkerId": null,
+      "createdByWorkerId": null,
       "createdAtMs": 1797120000200,
       "updatedAtMs": 1797120310000,
       "terminalAtMs": null,

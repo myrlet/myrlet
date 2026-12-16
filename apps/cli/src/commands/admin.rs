@@ -9,7 +9,6 @@ use std::io::Write;
 use super::{authorize, authorize_admin, render, render_result, runtime, workers, Env};
 use crate::args::AuthCommand;
 use crate::output;
-use crate::output::auth::DevicesListView;
 use crate::CliError;
 
 pub(super) async fn execute<W: Write>(
@@ -38,28 +37,6 @@ pub(super) async fn execute<W: Write>(
             let client = authorize(env, true).await?;
             workers::revoke(&client, id, json, stdout).await
         }
-        AuthCommand::ApproveDevice {
-            request_id,
-            local: false,
-        } => {
-            let admin = authorize_admin(env).await?;
-            admin
-                .approve_device_request(&request_id)
-                .await
-                .map_err(runtime)?;
-            render_result(output::approved_device(stdout, &request_id, json))
-        }
-        AuthCommand::DenyDevice {
-            request_id,
-            local: false,
-        } => {
-            let admin = authorize_admin(env).await?;
-            admin
-                .deny_device_request(&request_id)
-                .await
-                .map_err(runtime)?;
-            render_result(output::denied_device(stdout, &request_id, json))
-        }
         AuthCommand::RotateWebToken { local: false } => {
             let admin = authorize_admin(env).await?;
             let response = admin.rotate_web_token().await.map_err(runtime)?;
@@ -86,20 +63,15 @@ pub(super) async fn execute<W: Write>(
     }
 }
 
-/// `list devices`: pending Device Authorization requests and issued Admin CLI credentials.
-pub(super) async fn devices_list<W: Write>(
+/// `list credentials`: issued Admin CLI credentials.
+pub(super) async fn credentials_list<W: Write>(
     env: &Env<'_>,
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
     let admin = authorize_admin(env).await?;
-    let requests = admin.list_device_requests().await.map_err(runtime)?;
     let credentials = admin.list_credentials().await.map_err(runtime)?;
-    let view = DevicesListView {
-        requests: requests.requests,
-        credentials: credentials.credentials,
-    };
-    render(stdout, &view, json, |out| {
-        output::auth::devices_list(out, &view)
+    render(stdout, &credentials.credentials, json, |out| {
+        output::auth::credential_list(out, &credentials.credentials)
     })
 }

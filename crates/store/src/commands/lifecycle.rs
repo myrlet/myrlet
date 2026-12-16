@@ -10,9 +10,7 @@ use crate::error::StoreError;
 use crate::events::invalidation;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
-use crate::tasks::{
-    are_dependencies_satisfied, require_authority, transition_task, EVENT_TASK_CANCELLED,
-};
+use crate::tasks::{are_dependencies_satisfied, transition_task, EVENT_TASK_CANCELLED};
 use crate::CancellationOutcome;
 
 const OP_CANCEL: &str = "tasks.cancel";
@@ -45,16 +43,12 @@ pub fn cancel_task(
         let record: TaskReceipt = serde_json::from_str(&hit.response_json)?;
         return Ok((record, None, None, true));
     }
-    require_authority(&tx, task_id, credential)?;
     let row = load_task(&tx, task_id)?;
     if row.status.is_some_and(|s| s.is_terminal()) {
         return Err(StoreError::InvalidTransition);
     }
     let claimed = row.claimed_worker_id().cloned();
     transition_task(&tx, &row, TaskStatus::Cancelled, now_ms)?;
-    if row.trigger_at_ms.is_some() {
-        super::scheduling::clear_task_schedule(&tx, task_id, now_ms)?;
-    }
     tx.execute(
         "UPDATE tasks SET cancel_reason = ?1 WHERE id = ?2",
         params![request.reason, task_id.as_str()],
