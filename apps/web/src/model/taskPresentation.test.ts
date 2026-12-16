@@ -84,7 +84,7 @@ describe("Task presentation signal priority", () => {
   it("keeps a blocking dependency ahead of a missing capability for a held Task", () => {
     const record = makeTaskRecord("t_held_blocked", {
       status: "held",
-      blockedBy: [{ taskId: "AAAAAA000001", status: "queued" }],
+      blockedBy: [{ taskId: "AAAAAA000001", status: "queued", condition: "finished" as const }],
       task: { routing: { requiredCapabilities: ["tpu"] } },
     });
     const presentation = selectTaskPresentation(record, { workers });
@@ -109,9 +109,9 @@ describe("Task presentation signal priority", () => {
     const held = makeSnapshot("t_held", {
       status: "held",
       blockedBy: [
-        { taskId: "AAAAAA000001", status: "running" },
-        { taskId: "BBBBBB000002", status: "queued" },
-        { taskId: "CCCCCC000003", status: "held" },
+        { taskId: "AAAAAA000001", status: "running", condition: "finished" as const },
+        { taskId: "BBBBBB000002", status: "queued", condition: "finished" as const },
+        { taskId: "CCCCCC000003", status: "held", condition: "finished" as const },
       ],
     });
     expect(selectTaskPresentation(held).signal.text).toBe(
@@ -247,9 +247,9 @@ describe("progress presentation", () => {
 describe("relation index", () => {
   const tasks = [
     makeSnapshot("AAAAAA000001", { status: "finished" }),
-    makeSnapshot("BBBBBB000002", { parentTaskId: "AAAAAA000001", dependencies: ["AAAAAA000001"] }),
+    makeSnapshot("BBBBBB000002", { parentTaskId: "AAAAAA000001", dependencies: [{ taskId: "AAAAAA000001", condition: "finished" as const }] }),
     makeSnapshot("CCCCCC000003", { sourceTaskId: "AAAAAA000001" }),
-    makeSnapshot("DDDDDD000004", { dependencies: ["AAAAAA000001", "BBBBBB000002"] }),
+    makeSnapshot("DDDDDD000004", { dependencies: [{ taskId: "AAAAAA000001", condition: "finished" as const }, { taskId: "BBBBBB000002", condition: "finished" as const }] }),
   ];
 
   it("indexes upstream, downstream, children, and retries from one global set", () => {

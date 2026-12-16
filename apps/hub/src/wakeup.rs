@@ -121,12 +121,36 @@ impl Scheduler {
         };
         self.visit(page.tasks.iter().map(|(id, _)| id));
         self.advance(page.next);
+        let mut space_workers: HashMap<protocol::SpaceId, HashSet<WorkerId>> = HashMap::new();
         for (task_id, definition) in page.tasks {
             if state.is_shutting_down() {
                 return;
             }
+            if !space_workers.contains_key(&definition.space_id) {
+                match state
+                    .store
+                    .workers_with_space_access(
+                        definition.space_id.clone(),
+                        protocol::SpaceAccessLevel::Execute,
+                    )
+                    .await
+                {
+                    Ok(allowed) => {
+                        space_workers.insert(definition.space_id.clone(), allowed);
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "could not read Space grants");
+                        continue;
+                    }
+                }
+            }
+            let allowed = &space_workers[&definition.space_id];
+            let eligible_workers: Vec<&SchedulingWorker> = workers
+                .iter()
+                .filter(|worker| allowed.contains(&worker.worker_id))
+                .collect();
             let hints = self.tasks.entry(task_id.clone()).or_default();
-            let Some(worker) = hints.next_worker(&workers, &definition) else {
+            let Some(worker) = hints.next_worker(&eligible_workers, &definition) else {
                 continue;
             };
             let payload = HubWakeupPayload { task_id };
@@ -190,7 +214,7 @@ impl TaskHints {
     /// next eligible Worker after the last one, at most once per [`HINT_INTERVAL`].
     fn next_worker<'a>(
         &self,
-        workers: &'a [SchedulingWorker],
+        workers: &[&'a SchedulingWorker],
         definition: &TaskDefinition,
     ) -> Option<&'a SchedulingWorker> {
         if self
@@ -202,6 +226,7 @@ impl TaskHints {
         }
         let eligible: Vec<&SchedulingWorker> = workers
             .iter()
+            .copied()
             .filter(|worker| {
                 worker.supports(definition) && !self.refused.contains(&worker.worker_id)
             })
@@ -491,8 +516,9 @@ mod tests {
             context_changed: changed,
         };
         let chosen = |scheduler: &Scheduler| {
+            let refs: Vec<&SchedulingWorker> = workers.iter().collect();
             scheduler.tasks[&task]
-                .next_worker(&workers, &definition())
+                .next_worker(&refs, &definition())
                 .map(|worker| worker.worker_id.to_string())
         };
 
@@ -512,13 +538,11 @@ mod tests {
             last: Some((workers[0].worker_id.clone(), Instant::now())),
             ..TaskHints::default()
         };
-        assert!(hints.next_worker(&workers, &definition()).is_none());
+        let refs: Vec<&SchedulingWorker> = workers.iter().collect();
+        assert!(hints.next_worker(&refs, &definition()).is_none());
         hints.last = Some((workers[0].worker_id.clone(), Instant::now() - HINT_INTERVAL));
         assert_eq!(
-            hints
-                .next_worker(&workers, &definition())
-                .unwrap()
-                .worker_id,
+            hints.next_worker(&refs, &definition()).unwrap().worker_id,
             workers[1].worker_id
         );
     }

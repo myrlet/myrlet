@@ -11,12 +11,20 @@ async fn the_default_catalog_is_admin_writable_and_owner_readable() {
     assert_eq!(admin.0, 200, "{}", admin.1);
     assert_eq!(admin.1["spaces"][0]["id"], "general");
 
-    // A worker-tier principal cannot read the global catalog.
+    // A pending Worker has no implicit general access and sees an empty catalog.
+    let pending_read = hub
+        .request("GET", "/v1/spaces", Some(&credential), None, None)
+        .await;
+    assert_eq!(pending_read.0, 200, "{}", pending_read.1);
+    assert_eq!(pending_read.1["spaces"], json!([]));
+
+    // An approved Worker discovers the shared general Space.
+    hub.approve(&worker_id).await;
     let worker_read = hub
         .request("GET", "/v1/spaces", Some(&credential), None, None)
         .await;
-    assert_eq!(worker_read.0, 403, "{}", worker_read.1);
-    assert_eq!(worker_read.1["requiredTier"], "owner");
+    assert_eq!(worker_read.0, 200, "{}", worker_read.1);
+    assert_eq!(worker_read.1["spaces"][0]["id"], "general");
 
     // An owner-tier principal may read but never write.
     hub.set_tier(&worker_id, "owner").await;
@@ -163,4 +171,313 @@ async fn create_task(hub: &Hub, key: &str, space_id: &str) -> (u16, serde_json::
     })
     .to_string();
     hub.post_admin("/v1/tasks", Some(key), Some(&body)).await
+}
+
+#[tokio::test]
+async fn space_grants_are_admin_managed_and_drive_worker_discovery() {
+    let hub = start().await;
+    let (status, _) = hub
+        .post_admin(
+            "/v1/spaces",
+            None,
+            Some(r#"{"id":"ops","name":"Operations"}"#),
+        )
+        .await;
+    assert_eq!(status, 201);
+    let (worker_id, credential) = hub.pair().await;
+    hub.approve(&worker_id).await;
+
+    // General is visible to an approved Worker; another Space is concealed.
+    let spaces = hub
+        .request("GET", "/v1/spaces", Some(&credential), None, None)
+        .await;
+    assert_eq!(spaces.0, 200, "{}", spaces.1);
+    assert_eq!(spaces.1["spaces"].as_array().unwrap().len(), 1);
+    assert_eq!(spaces.1["spaces"][0]["id"], "general");
+    let hidden = hub
+        .request("GET", "/v1/spaces/ops", Some(&credential), None, None)
+        .await;
+    assert_eq!(hidden.0, 404, "{}", hidden.1);
+
+    // Only Admin may grant, change, or revoke; Owner may inspect.
+    let denied = hub
+        .request(
+            "PUT",
+            &format!("/v1/spaces/ops/grants/{worker_id}"),
+            Some(&credential),
+            None,
+            Some(r#"{"level":"read"}"#),
+        )
+        .await;
+    assert_eq!(denied.0, 403, "{}", denied.1);
+    assert_eq!(denied.1["requiredTier"], "admin");
+    let created = hub
+        .request(
+            "PUT",
+            &format!("/v1/spaces/ops/grants/{worker_id}"),
+            Some(ADMIN),
+            None,
+            Some(r#"{"level":"read"}"#),
+        )
+        .await;
+    assert_eq!(created.0, 200, "{}", created.1);
+    assert_eq!(created.1["spaceId"], "ops");
+    assert_eq!(created.1["workerId"], worker_id);
+    assert_eq!(created.1["level"], "read");
+    let repeated = hub
+        .request(
+            "PUT",
+            &format!("/v1/spaces/ops/grants/{worker_id}"),
+            Some(ADMIN),
+            None,
+            Some(r#"{"level":"read"}"#),
+        )
+        .await;
+    assert_eq!(repeated.0, 200, "{}", repeated.1);
+    assert_eq!(repeated.1, created.1);
+
+    // The Worker now discovers the Space and reads its catalog entry.
+    let spaces = hub
+        .request("GET", "/v1/spaces", Some(&credential), None, None)
+        .await;
+    assert_eq!(spaces.0, 200, "{}", spaces.1);
+    let ids: Vec<&str> = spaces.1["spaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|space| space["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec!["general", "ops"]);
+    let opened = hub
+        .request("GET", "/v1/spaces/ops", Some(&credential), None, None)
+        .await;
+    assert_eq!(opened.0, 200, "{}", opened.1);
+    assert_eq!(opened.1["name"], "Operations");
+
+    // Workers cannot inspect grants; Owner can read the grant list.
+    let worker_list = hub
+        .request(
+            "GET",
+            "/v1/spaces/ops/grants",
+            Some(&credential),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(worker_list.0, 403, "{}", worker_list.1);
+    let (owner_id, owner_credential) = hub.pair().await;
+    hub.set_tier(&owner_id, "owner").await;
+    let owner_list = hub
+        .request(
+            "GET",
+            "/v1/spaces/ops/grants",
+            Some(&owner_credential),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(owner_list.0, 200, "{}", owner_list.1);
+    assert_eq!(owner_list.1["spaceId"], "ops");
+    assert_eq!(owner_list.1["grants"][0]["workerId"], worker_id);
+    assert_eq!(owner_list.1["grants"][0]["level"], "read");
+
+    // Updates are ordered and validated.
+    let changed = hub
+        .request(
+            "PUT",
+            &format!("/v1/spaces/ops/grants/{worker_id}"),
+            Some(ADMIN),
+            None,
+            Some(r#"{"level":"execute"}"#),
+        )
+        .await;
+    assert_eq!(changed.0, 200, "{}", changed.1);
+    assert_eq!(changed.1["level"], "execute");
+    assert_eq!(changed.1["createdAtMs"], created.1["createdAtMs"]);
+    for (path, body, status) in [
+        (
+            "/v1/spaces/ops/grants/00000000000A0000",
+            r#"{"level":"read"}"#,
+            404,
+        ),
+        (
+            "/v1/spaces/missing/grants/0000000000000000",
+            r#"{"level":"read"}"#,
+            404,
+        ),
+        (
+            "/v1/spaces/ops/grants/0000000000000000",
+            r#"{"level":"owner"}"#,
+            400,
+        ),
+        (
+            "/v1/spaces/general/grants/0000000000000000",
+            r#"{"level":"read"}"#,
+            400,
+        ),
+    ] {
+        let response = hub
+            .request("PUT", path, Some(ADMIN), None, Some(body))
+            .await;
+        assert_eq!(response.0, status, "{path}: {}", response.1);
+    }
+
+    // Revocation removes visibility; an absent grant is `404`; general cannot be revoked.
+    let revoked = hub
+        .request(
+            "DELETE",
+            &format!("/v1/spaces/ops/grants/{worker_id}"),
+            Some(ADMIN),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(revoked.0, 200, "{}", revoked.1);
+    assert_eq!(revoked.1["removed"], true);
+    let hidden = hub
+        .request("GET", "/v1/spaces/ops", Some(&credential), None, None)
+        .await;
+    assert_eq!(hidden.0, 404, "{}", hidden.1);
+    let missing = hub
+        .request(
+            "DELETE",
+            &format!("/v1/spaces/ops/grants/{worker_id}"),
+            Some(ADMIN),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(missing.0, 404, "{}", missing.1);
+    let general = hub
+        .request(
+            "DELETE",
+            "/v1/spaces/general/grants/0000000000000000",
+            Some(ADMIN),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(general.0, 400, "{}", general.1);
+}
+
+#[tokio::test]
+async fn cross_space_dependencies_are_rejected_on_submit_edit_and_import() {
+    let hub = start().await;
+    let (status, _) = hub
+        .post_admin(
+            "/v1/spaces",
+            None,
+            Some(r#"{"id":"ops","name":"Operations"}"#),
+        )
+        .await;
+    assert_eq!(status, 201);
+    let general = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("general"),
+            Some(r#"{"title":"General","prompt":"p"}"#),
+        )
+        .await
+        .1["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let ops = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("ops"),
+            Some(r#"{"title":"Ops","prompt":"p","spaceId":"ops"}"#),
+        )
+        .await
+        .1["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let cross = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("cross"),
+            Some(
+                &json!({
+                    "title": "Cross",
+                    "prompt": "p",
+                    "spaceId": "ops",
+                    "dependencies": [{ "taskId": general, "condition": "idle" }],
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(cross.0, 400, "{}", cross.1);
+    assert_eq!(cross.1["error"], "InvalidInput");
+
+    let edit = hub
+        .request(
+            "PATCH",
+            &format!("/v1/tasks/{general}"),
+            Some(ADMIN),
+            Some("cross-edit"),
+            Some(
+                &json!({
+                    "dependencies": [{ "taskId": ops, "condition": "finished" }]
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(edit.0, 400, "{}", edit.1);
+    assert_eq!(edit.1["error"], "InvalidInput");
+
+    let bundle = hub
+        .post_admin(
+            "/v1/task-bundles/import",
+            Some("cross-bundle"),
+            Some(
+                &json!({
+                    "tasks": [
+                        { "clientRef": "a", "title": "A", "prompt": "p", "spaceId": "general" },
+                        {
+                            "clientRef": "b",
+                            "title": "B",
+                            "prompt": "p",
+                            "spaceId": "ops",
+                            "dependencies": [{ "taskId": "a" }]
+                        }
+                    ]
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(bundle.0, 400, "{}", bundle.1);
+    assert_eq!(bundle.1["error"], "InvalidInput");
+
+    // Structured conditions are serialized on reads and an omitted condition means finished.
+    let idle_dependent = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("idle-dependent"),
+            Some(
+                &json!({
+                    "title": "Idle dependent",
+                    "prompt": "p",
+                    "dependencies": [{ "taskId": general, "condition": "idle" }],
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(idle_dependent.0, 201, "{}", idle_dependent.1);
+    assert_eq!(idle_dependent.1["task"]["status"], "held");
+    let id = idle_dependent.1["task"]["id"].as_str().unwrap();
+    let detail = hub.get_admin(&format!("/v1/tasks/{id}")).await;
+    assert_eq!(
+        detail.1["task"]["task"]["dependencies"],
+        json!([{ "taskId": general, "condition": "idle" }])
+    );
+    assert_eq!(
+        detail.1["task"]["blockedBy"],
+        json!([{ "taskId": general, "status": "queued", "condition": "idle" }])
+    );
 }

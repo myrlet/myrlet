@@ -1,8 +1,9 @@
 //! Scoped Prompt management, the claim snapshot, and the fixed Context budget.
 
 use protocol::{
-    ClaimContextSnapshot, CreateSpaceRequest, DeletePromptResponse, PutPromptRequest, SpaceId,
-    TaskStatus, DEFAULT_HUB_PROMPT, MAX_CONTEXT_BYTES,
+    ClaimContextSnapshot, CreateSpaceRequest, DeletePromptResponse, PutPromptRequest,
+    PutSpaceGrantRequest, SpaceAccessLevel, SpaceId, TaskStatus, DEFAULT_HUB_PROMPT,
+    MAX_CONTEXT_BYTES,
 };
 use store::{HubStore, StoreError};
 
@@ -240,6 +241,17 @@ async fn claim_captures_the_three_prompts_and_replay_is_immutable() {
     let store = HubStore::open_in_memory().unwrap();
     let (worker, _credential) = enrolled(&store).await;
     create_space(&store, "release-1").await;
+    store
+        .put_space_grant(
+            SpaceId::new("release-1"),
+            worker.clone(),
+            PutSpaceGrantRequest {
+                level: SpaceAccessLevel::Execute,
+            },
+            T0,
+        )
+        .await
+        .unwrap();
     put_prompt(&store, "hub", "hub v1").await;
     put_prompt(&store, "space:release-1", "space v1").await;
     put_prompt(&store, &format!("worker:{}", worker.as_str()), "worker v1").await;
@@ -344,7 +356,8 @@ async fn the_exact_budget_commits_and_one_byte_more_does_not() {
         .await
         .unwrap();
     let mut task = definition("budget");
-    task.dependencies.push(dep.clone());
+    task.dependencies
+        .push(protocol::Dependency::finished(dep.clone()));
     let fixed = serde_json::to_vec(&task).unwrap().len()
         + serde_json::to_vec(&ClaimContextSnapshot {
             space_id: SpaceId::new("general"),

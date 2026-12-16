@@ -35,7 +35,8 @@ async fn a_mutation_returns_every_event_its_transaction_committed_after_commit()
         protocol::TaskState::Execution(TaskStatus::Starting)
     );
     let mut dependent_definition = child("dependent", &root.id);
-    dependent_definition.dependencies = vec![prerequisite.id.clone()];
+    dependent_definition.dependencies =
+        vec![protocol::Dependency::finished(prerequisite.id.clone())];
     let dependent = submit(&store, "dependent", dependent_definition).await;
     assert_eq!(
         dependent.state,

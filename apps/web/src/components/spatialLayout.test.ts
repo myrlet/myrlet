@@ -99,7 +99,7 @@ describe("buildSpatialLayout standalone grid", () => {
 describe("buildSpatialLayout relation groups", () => {
   const dependencyPair = () => [
     makeSnapshot("upstream", { status: "finished", createdAtMs: 1 }),
-    makeSnapshot("downstream", { status: "queued", dependencies: ["upstream"], createdAtMs: 2 }),
+    makeSnapshot("downstream", { status: "queued", dependencies: [{ taskId: "upstream", condition: "finished" as const }], createdAtMs: 2 }),
   ];
   const independent = (count: number) => tasks(count);
 
@@ -109,11 +109,11 @@ describe("buildSpatialLayout relation groups", () => {
     // grid where only its one edge would cross arbitrary rows.
     const linked = [
       makeSnapshot("dep-a", { status: "finished", createdAtMs: 1 }),
-      makeSnapshot("dep-b", { status: "finished", dependencies: ["dep-a"], createdAtMs: 2 }),
-      makeSnapshot("dep-c", { status: "finished", dependencies: ["dep-b"], createdAtMs: 3 }),
-      makeSnapshot("dep-d", { status: "queued", dependencies: ["dep-c"], createdAtMs: 4 }),
-      makeSnapshot("dep-e", { status: "queued", dependencies: ["dep-d"], createdAtMs: 5 }),
-      makeSnapshot("dep-f", { status: "queued", dependencies: ["dep-e"], createdAtMs: 6 }),
+      makeSnapshot("dep-b", { status: "finished", dependencies: [{ taskId: "dep-a", condition: "finished" as const }], createdAtMs: 2 }),
+      makeSnapshot("dep-c", { status: "finished", dependencies: [{ taskId: "dep-b", condition: "finished" as const }], createdAtMs: 3 }),
+      makeSnapshot("dep-d", { status: "queued", dependencies: [{ taskId: "dep-c", condition: "finished" as const }], createdAtMs: 4 }),
+      makeSnapshot("dep-e", { status: "queued", dependencies: [{ taskId: "dep-d", condition: "finished" as const }], createdAtMs: 5 }),
+      makeSnapshot("dep-f", { status: "queued", dependencies: [{ taskId: "dep-e", condition: "finished" as const }], createdAtMs: 6 }),
     ];
     const layout = buildSpatialLayout([...linked, ...independent(2)], new Set(), 3);
     expect(layout.groups).toHaveLength(1);
@@ -171,7 +171,7 @@ describe("buildSpatialLayout relation groups", () => {
 describe("wide workflow layout", () => {
   const root = makeSnapshot("root");
   const branches = tasks(8).map(task => ({ ...task, parentTaskId: root.id, rootTaskId: root.id }));
-  const gate = makeSnapshot("gate", { dependencies: branches.slice(0, 4).map(task => task.id) });
+  const gate = makeSnapshot("gate", { dependencies: branches.slice(0, 4).map(task => ({ taskId: task.id, condition: "finished" as const })) });
   const members = [root, ...branches, gate];
   const fit = (w: number, h: number) => (width: number, height: number) =>
     fitWholeAtlas(w, h, { width, height, minX: 0, minY: 0 }).scale;
@@ -191,7 +191,7 @@ describe("wide workflow layout", () => {
     expect(wide.positions.get(root.id)!.x).toBeLessThan(left);
     expect(left).toBeLessThan(right);
     expect(right).toBeLessThan(wide.positions.get(gate.id)!.x);
-    expect(gate.dependencies.every(id => wide.positions.get(id)!.x === right)).toBe(true);
+    expect(gate.dependencies.every((dependency) => wide.positions.get(dependency.taskId)!.x === right)).toBe(true);
     expect(buildSpatialLayout(members.slice().reverse(), new Set(), 4, desktop).positions).toEqual(wide.positions);
     expect(buildSpatialLayout(members, new Set([root.id]), 4, desktop).nodes.map(n => n.task.id)).toEqual([root.id]);
   });
@@ -276,7 +276,7 @@ describe("dependency routing between rows", () => {
     const source = reverse ? "lower" : "upper";
     const target = reverse ? "upper" : "lower";
     const nodes = ["upper", "middle", "lower"].map(id => makeSnapshot(id, {
-      status: "queued", dependencies: id === target ? [source] : [],
+      status: "queued", dependencies: id === target ? [{ taskId: source, condition: "finished" as const }] : [],
     }));
     const positions = new Map([
       ["upper", { x: 600, y: 0 }], ["middle", { x: 300, y: 0 }], ["lower", { x: 0, y: 150 }],

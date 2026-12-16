@@ -80,7 +80,7 @@ Hub 和 Worker 把日志写入 `stdout`/`stderr`，交给 supervisor（`systemd`
 | --- | --- |
 | 刚配对的 Worker 从不领取工作 | 批准仍处于待处理状态。运行 `list workers`，然后 `approve worker:<id>`；用 `show policy` 确认门禁策略。 |
 | Worker 离线 | 检查 Worker 进程及其 Supervisor 日志。Hub 在缺失帧超过固定租约 TTL 后将 Worker 标记为离线；缺失心跳不能证明执行已停止。 |
-| 任务一直处于 `held` | `show <task-id>` 列出 `blockedBy`。完成前置条件或编辑依赖。取消前置条件不会释放依赖者。 |
+| 任务一直处于 `held` | `show <task-id>` 列出 `blockedBy` 及每个依赖的状态和条件。完成前置任务、让 manual 前置任务结算持久的 `idle` Round 以满足 `idle` 条件，或编辑依赖。取消前置任务不会释放依赖者，除非持久的 `idle` Round 已满足该条件。 |
 | 任务一直处于 `queued` | `eligibility <task-id>` 报告缺失的 capability、在线且符合条件的 Worker 数量，以及软偏好匹配情况。Slot 数量和 capability 是硬约束；偏好不是。 |
 | 任务一直处于 `starting` | claim 已提交但尚未打开 Round，或已接受的 idle 输入尚未运行。检查领取 Worker 的日志以及 `show` 中的 `workerOnline`、`controlAvailable`。启动被明确判定为失败时不产生 Round。 |
 | 任务处于 `idle` 但 `controlAvailable` 为 false | 当前连接无法证明可用的实时控制通道。不要发送 `append`；等待新连接或提交后续任务。 |

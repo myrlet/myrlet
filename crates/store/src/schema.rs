@@ -5,7 +5,7 @@
 
 use rusqlite::Connection;
 
-const FORMAT: i64 = 0x4D59_5205; // MYR, format 5
+const FORMAT: i64 = 0x4D59_5206; // MYR, format 6
 
 use protocol::DEFAULT_HUB_PROMPT;
 
@@ -147,12 +147,28 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_task_claims_active_slot
 CREATE INDEX IF NOT EXISTS idx_task_claims_worker ON task_claims(worker_id);
 
 -- Declared dependency edges. A Task row is inserted before its edges, so the immediate
--- Task FKs are satisfiable in insertion order.
+-- Task FKs are satisfiable in insertion order. `condition` is `finished` or `idle`;
+-- readiness is always derived from these durable edges and the prerequisite's durable state.
 CREATE TABLE IF NOT EXISTS task_dependencies (
     task_id            TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     depends_on_task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    condition          TEXT NOT NULL CHECK (condition IN ('finished', 'idle')),
     PRIMARY KEY (task_id, depends_on_task_id)
 );
+
+-- Explicit per-Space Worker grants. `general` grants collaborate to every approved Worker
+-- without a row here; every other Space is restricted until an Admin writes one of these.
+CREATE TABLE IF NOT EXISTS space_worker_grants (
+    space_id       TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+    worker_id      TEXT NOT NULL REFERENCES workers(worker_id) ON DELETE CASCADE,
+    access_level   TEXT NOT NULL CHECK (access_level IN ('read', 'execute', 'collaborate')),
+    created_at_ms  INTEGER NOT NULL,
+    updated_at_ms  INTEGER NOT NULL,
+    PRIMARY KEY (space_id, worker_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_space_worker_grants_worker
+    ON space_worker_grants(worker_id, space_id);
 
 -- One row per contiguous interval of actual work. Round numbers are Task-local from 1.
 -- Progress, Result text and Usage are Round-owned. None of them reference Activity.

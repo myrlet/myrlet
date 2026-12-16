@@ -113,6 +113,16 @@ pub fn claim_task(
     if !worker.may_claim() {
         return Err(StoreError::InvalidTransition);
     }
+    // Execution requires the Space `execute` grant even when capabilities match. A claim
+    // replay above stays recoverable after a grant is revoked so the claim is never stranded.
+    if !crate::grants::has_access(
+        &tx,
+        worker_id,
+        &row.space_id,
+        protocol::SpaceAccessLevel::Execute,
+    )? {
+        return Err(StoreError::SpaceAccessDenied);
+    }
     if row.status != Some(TaskStatus::Queued) || !are_dependencies_satisfied(&tx, &request.task_id)?
     {
         return Err(StoreError::InvalidTransition);

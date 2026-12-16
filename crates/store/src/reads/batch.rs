@@ -12,8 +12,9 @@ use std::fmt::Write as _;
 use rusqlite::{params_from_iter, Connection};
 
 use protocol::{
-    ArtifactMetadata, BlockingDependency, Deliverable, DeliverableResult, LinkMetadata,
-    RelatedTaskSummary, SnapshotTaskSummary, SubtreeCounts, TaskId, TaskRecord, TaskStatus,
+    ArtifactMetadata, BlockingDependency, Deliverable, DeliverableResult, Dependency,
+    DependencyCondition, LinkMetadata, RelatedTaskSummary, SnapshotTaskSummary, SubtreeCounts,
+    TaskId, TaskRecord, TaskStatus,
 };
 
 use crate::error::StoreError;
@@ -25,7 +26,7 @@ use crate::task_row::{summary_row, task_row, TaskRow, TASK_COLUMNS, TASK_SUMMARY
 #[derive(Default)]
 pub(crate) struct Derived {
     groups: HashMap<TaskId, protocol::CoordinationState>,
-    dependencies: HashMap<TaskId, Vec<TaskId>>,
+    dependencies: HashMap<TaskId, Vec<Dependency>>,
     blocked_by: HashMap<TaskId, Vec<BlockingDependency>>,
     rounds: HashMap<TaskId, Vec<RoundRow>>,
     /// Aggregated Round totals for a Summary projection, which never reads Round histories.
@@ -234,7 +235,7 @@ pub(crate) fn record(
     derived.record(row, freshness)
 }
 
-/// Declared dependencies of `task_id` that are not yet `finished`, ordered by ID.
+/// Declared dependencies of `task_id` that are not yet satisfied, ordered by ID.
 ///
 /// This is the one expression of the blocked-dependency rule; the batched reader above and
 /// the scalar submission gate both project through it.
@@ -331,44 +332,16 @@ pub(crate) fn placeholders(count: usize) -> String {
     clause
 }
 
-/// Declared dependency IDs per Task, ascending.
+/// Declared dependency edges per Task, ascending by dependency Task ID.
 pub(crate) fn load_dependencies(
     conn: &Connection,
     ids: &[TaskId],
-) -> Result<HashMap<TaskId, Vec<TaskId>>, StoreError> {
-    let mut map: HashMap<TaskId, Vec<TaskId>> = HashMap::new();
+) -> Result<HashMap<TaskId, Vec<Dependency>>, StoreError> {
+    let mut map: HashMap<TaskId, Vec<Dependency>> = HashMap::new();
     for chunk in ids.chunks(PARAM_CHUNK) {
         let sql = format!(
-            "SELECT task_id, depends_on_task_id FROM task_dependencies WHERE task_id IN ({}) \
-             ORDER BY task_id ASC, depends_on_task_id ASC",
-            placeholders(chunk.len())
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        for row in rows {
-            let (task_id, depends_on) = row?;
-            map.entry(TaskId::new(task_id))
-                .or_default()
-                .push(TaskId::new(depends_on));
-        }
-    }
-    Ok(map)
-}
-
-/// Blocking dependencies per Task (every declared dependency that is not `finished`),
-/// ordered by dependency Task ID.
-fn load_blocked_dependencies(
-    conn: &Connection,
-    ids: &[TaskId],
-) -> Result<HashMap<TaskId, Vec<BlockingDependency>>, StoreError> {
-    let mut map: HashMap<TaskId, Vec<BlockingDependency>> = HashMap::new();
-    for chunk in ids.chunks(PARAM_CHUNK) {
-        let sql = format!(
-            "SELECT d.task_id, t.id, t.status FROM task_dependencies d \
-             JOIN tasks t ON t.id = d.depends_on_task_id \
-             WHERE d.task_id IN ({}) ORDER BY d.task_id ASC, t.id ASC",
+            "SELECT task_id, depends_on_task_id, condition FROM task_dependencies \
+             WHERE task_id IN ({}) ORDER BY task_id ASC, depends_on_task_id ASC",
             placeholders(chunk.len())
         );
         let mut stmt = conn.prepare(&sql)?;
@@ -380,16 +353,77 @@ fn load_blocked_dependencies(
             ))
         })?;
         for row in rows {
-            let (task_id, dependency, status) = row?;
-            let status = TaskStatus::parse(&status).ok_or_else(|| {
-                StoreError::corrupt(format!("unknown stored task status {status}"))
+            let (task_id, depends_on, raw_condition) = row?;
+            let condition = DependencyCondition::parse(&raw_condition).ok_or_else(|| {
+                StoreError::corrupt(format!(
+                    "unknown stored dependency condition {raw_condition}"
+                ))
             })?;
-            if status != TaskStatus::Finished {
+            map.entry(TaskId::new(task_id))
+                .or_default()
+                .push(Dependency {
+                    task_id: TaskId::new(depends_on),
+                    condition,
+                });
+        }
+    }
+    Ok(map)
+}
+
+/// Blocking dependencies per Task: every declared dependency whose condition is not
+/// satisfied by the prerequisite's durable state.
+fn load_blocked_dependencies(
+    conn: &Connection,
+    ids: &[TaskId],
+) -> Result<HashMap<TaskId, Vec<BlockingDependency>>, StoreError> {
+    let mut map: HashMap<TaskId, Vec<BlockingDependency>> = HashMap::new();
+    for chunk in ids.chunks(PARAM_CHUNK) {
+        let sql = format!(
+            "SELECT d.task_id, t.id, t.status, d.condition, \
+                    EXISTS(SELECT 1 FROM task_rounds r \
+                           WHERE r.task_id = t.id AND r.reason = 'idle' AND r.ended_at_ms IS NOT NULL) \
+             FROM task_dependencies d \
+             JOIN tasks t ON t.id = d.depends_on_task_id \
+             WHERE d.task_id IN ({}) ORDER BY d.task_id ASC, t.id ASC",
+            placeholders(chunk.len())
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, bool>(4)?,
+            ))
+        })?;
+        for row in rows {
+            let (task_id, dependency, raw_status, raw_condition, idle_round) = row?;
+            let status = raw_status
+                .as_deref()
+                .and_then(TaskStatus::parse)
+                .ok_or_else(|| {
+                    StoreError::corrupt(format!(
+                        "unknown stored task status {}",
+                        raw_status.as_deref().unwrap_or("NULL")
+                    ))
+                })?;
+            let condition = DependencyCondition::parse(&raw_condition).ok_or_else(|| {
+                StoreError::corrupt(format!(
+                    "unknown stored dependency condition {raw_condition}"
+                ))
+            })?;
+            let satisfied = match condition {
+                DependencyCondition::Finished => status == TaskStatus::Finished,
+                DependencyCondition::Idle => status == TaskStatus::Finished || idle_round,
+            };
+            if !satisfied {
                 map.entry(TaskId::new(task_id))
                     .or_default()
                     .push(BlockingDependency {
                         task_id: TaskId::new(dependency),
                         status,
+                        condition,
                     });
             }
         }

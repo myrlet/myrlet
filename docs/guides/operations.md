@@ -80,7 +80,7 @@ Hub and Worker log to `stdout`/`stderr` for the supervisor (`systemd`, `launchd`
 | --- | --- |
 | A freshly paired Worker never claims | Approval is pending. `list workers`, then `approve worker:<id>`; confirm the gate policy with `show policy`. |
 | A Worker is offline | Check the Worker process and its Supervisor logs. The Hub marks a Worker offline after the fixed lease TTL of missing frames; missing heartbeats do not prove execution stopped. |
-| A Task stays `held` | `show <task-id>` lists `blockedBy`. Finish the prerequisite or edit the dependencies. Cancelling a prerequisite does not release dependents. |
+| A Task stays `held` | `show <task-id>` lists `blockedBy` with each dependency's status and condition. Finish the prerequisite, let a manual prerequisite settle a durable `idle` Round for an `idle` condition, or edit the dependencies. Cancelling a prerequisite does not release dependents unless a durable `idle` Round already satisfied the condition. |
 | A Task stays `queued` | `eligibility <task-id>` reports missing capabilities, online eligible Worker count, and soft-preference matches. Slot count and capabilities are hard constraints; preferences are not. |
 | A Task stays `starting` | The claim committed but no Round has opened yet, or accepted idle input is not yet running. Check the claiming Worker's logs and `show` for `workerOnline` and `controlAvailable`. A start that conclusively fails to launch produces no Round. |
 | A Task is `idle` but `controlAvailable` is false | The current connection cannot prove a usable live control channel. Do not send `append`; wait for a fresh connection or submit a follow-up Task. |

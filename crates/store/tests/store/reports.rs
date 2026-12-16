@@ -337,7 +337,7 @@ async fn finish_releases_ready_siblings_in_the_same_commit() {
     let root = submit(&store, "root", definition("root")).await;
     let first = submit(&store, "a", child("a", &root.id)).await;
     let mut second_definition = child("b", &root.id);
-    second_definition.dependencies = vec![first.id.clone()];
+    second_definition.dependencies = vec![protocol::Dependency::finished(first.id.clone())];
     let second = submit(&store, "b", second_definition).await;
     let _ = enrolled(&store).await;
     execute(&store, &first.id).await;

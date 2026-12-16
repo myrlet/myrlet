@@ -63,7 +63,7 @@ async fn coordination_groups_follow_only_their_immediate_children() {
     assert_eq!(done.subtree.total, 2);
     assert_eq!(done.terminal_at_ms, None);
     let mut invalid = child("invalid", &root.id);
-    invalid.dependencies = vec![nested.id];
+    invalid.dependencies = vec![protocol::Dependency::finished(nested.id)];
     assert!(store
         .create_task(
             "invalid".into(),
@@ -73,7 +73,7 @@ async fn coordination_groups_follow_only_their_immediate_children() {
         )
         .await
         .is_err());
-    group.dependencies = vec![next.id];
+    group.dependencies = vec![protocol::Dependency::finished(next.id)];
     assert!(store
         .create_task(
             "invalid-group".into(),
@@ -98,7 +98,7 @@ async fn finishing_a_prerequisite_promotes_only_its_ready_dependents() {
     let root = submit(&store, "root", definition("root")).await;
     let first = submit(&store, "a", child("a", &root.id)).await;
     let mut second_definition = child("b", &root.id);
-    second_definition.dependencies = vec![first.id.clone()];
+    second_definition.dependencies = vec![protocol::Dependency::finished(first.id.clone())];
     let second = submit(&store, "b", second_definition).await;
     assert_eq!(
         second.state,
@@ -122,7 +122,10 @@ async fn a_multi_dependency_dependent_waits_for_every_prerequisite() {
     let first = submit(&store, "a", child("a", &root.id)).await;
     let second = submit(&store, "b", child("b", &root.id)).await;
     let mut dependent_definition = child("c", &root.id);
-    dependent_definition.dependencies = vec![first.id.clone(), second.id.clone()];
+    dependent_definition.dependencies = vec![
+        protocol::Dependency::finished(first.id.clone()),
+        protocol::Dependency::finished(second.id.clone()),
+    ];
     let dependent = submit(&store, "c", dependent_definition).await;
     assert_eq!(
         dependent.state,
@@ -204,7 +207,8 @@ async fn cancelled_prerequisite_keeps_dependents_held_until_the_owner_edits() {
     let root = submit(&store, "root", definition("root")).await;
     let prerequisite = submit(&store, "a", child("a", &root.id)).await;
     let mut dependent_definition = child("b", &root.id);
-    dependent_definition.dependencies = vec![prerequisite.id.clone()];
+    dependent_definition.dependencies =
+        vec![protocol::Dependency::finished(prerequisite.id.clone())];
     let dependent = submit(&store, "b", dependent_definition).await;
     assert_eq!(
         dependent.state,
@@ -247,7 +251,11 @@ async fn cancelled_prerequisite_keeps_dependents_held_until_the_owner_edits() {
         eligible.state,
         protocol::TaskState::Execution(TaskStatus::Queued)
     );
-    assert!(eligible.task.dependencies.contains(&replacement.id));
+    assert!(eligible
+        .task
+        .dependencies
+        .iter()
+        .any(|dependency| dependency.task_id == replacement.id));
 }
 
 #[tokio::test]
@@ -362,7 +370,8 @@ async fn nested_patches_preserve_unrelated_fields_and_explicit_null_clears() {
     let store = HubStore::open_in_memory().unwrap();
     let predecessor = submit(&store, "prereq", definition("first")).await;
     let mut def = definition("second");
-    def.dependencies.push(predecessor.id.clone());
+    def.dependencies
+        .push(protocol::Dependency::finished(predecessor.id.clone()));
     def.execution.timeout_seconds = Some(30);
     let id = submit(&store, "second", def).await.id;
     let edits = [
@@ -383,7 +392,10 @@ async fn nested_patches_preserve_unrelated_fields_and_explicit_null_clears() {
             .await
             .unwrap();
         let task = store.get_task(id.clone()).await.unwrap().task;
-        assert_eq!(task.dependencies, std::slice::from_ref(&predecessor.id));
+        assert_eq!(
+            task.dependencies,
+            vec![protocol::Dependency::finished(predecessor.id.clone())]
+        );
         assert_eq!(task.execution.timeout_seconds, Some(30));
         assert_eq!(
             task.routing.preferred_role.as_deref(),

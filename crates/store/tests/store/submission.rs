@@ -19,7 +19,7 @@ async fn submission_authorizes_ready_tasks_and_holds_blocked_ones() {
     );
 
     let mut blocked_definition = child("b", &root.id);
-    blocked_definition.dependencies = vec![first.id.clone()];
+    blocked_definition.dependencies = vec![protocol::Dependency::finished(first.id.clone())];
     let blocked = submit(&store, "b", blocked_definition).await;
     assert_eq!(
         blocked.state,
@@ -242,7 +242,10 @@ async fn bundle_import_is_atomic_and_authorizes_within_one_transaction() {
         (blocked.depth, blocked.state),
         (2, protocol::TaskState::Execution(TaskStatus::Held))
     );
-    assert_eq!(blocked.task.dependencies, vec![first]);
+    assert_eq!(
+        blocked.task.dependencies,
+        vec![protocol::Dependency::finished(first)]
+    );
     let (replayed, events, replay) = store
         .import_bundle(
             "bundle".into(),
@@ -312,7 +315,7 @@ async fn reads_expose_blockers_and_claimability() {
     let root = submit(&store, "root", definition("root")).await;
     let first = submit(&store, "a", child("a", &root.id)).await;
     let mut blocked_definition = child("b", &root.id);
-    blocked_definition.dependencies = vec![first.id.clone()];
+    blocked_definition.dependencies = vec![protocol::Dependency::finished(first.id.clone())];
     let blocked = submit(&store, "b", blocked_definition).await;
 
     let ready = store.task_eligibility(first.id.clone()).await.unwrap();

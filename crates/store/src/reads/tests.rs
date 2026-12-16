@@ -273,7 +273,14 @@ fn claimable_scan_propagates_a_corrupt_definition() {
     seed(&conn, 0, 1, 1);
     conn.execute("UPDATE tasks SET definition_json = 'not json'", [])
         .unwrap();
-    let result = claimable_for_worker(&conn, Some(&inventory(&[])), 10);
+    let worker = protocol::WorkerId::new("0000000000000000");
+    conn.execute(
+        "INSERT INTO workers (worker_id, token_sha256, revoked, approval, permission_tier, roles_json, created_at_ms) \
+         VALUES (?1, 'x', 0, 'approved', 'worker', '[]', 0)",
+        [worker.as_str()],
+    )
+    .unwrap();
+    let result = claimable_for_worker(&conn, &worker, Some(&inventory(&[])), 10);
     assert!(
         matches!(result, Err(StoreError::Json(_))),
         "a corrupt definition propagates instead of being skipped: {result:?}"
@@ -369,7 +376,7 @@ fn records_batch_dependency_edges_across_chunk_boundaries() {
             "title": "child",
             "prompt": "p",
             "parentTaskId": root.as_str(),
-            "dependencies": [dep.as_str()],
+            "dependencies": [{ "taskId": dep.as_str() }],
         }))
         .unwrap();
         crate::tasks::insert_task(
@@ -412,7 +419,10 @@ fn records_batch_dependency_edges_across_chunk_boundaries() {
         .map(|(_index, task)| task)
         .expect("a child record in the second 500-ID chunk");
     for child in [first_chunk, second_chunk] {
-        assert_eq!(child.task.dependencies, vec![dep.clone()]);
+        assert_eq!(
+            child.task.dependencies,
+            vec![protocol::Dependency::finished(dep.clone())]
+        );
         assert_eq!(child.blocked_by.len(), 1);
         assert_eq!(child.blocked_by[0].task_id, dep);
         assert_eq!(child.blocked_by[0].status, TaskStatus::Queued);
@@ -424,7 +434,10 @@ fn records_batch_dependency_edges_across_chunk_boundaries() {
         })
         .unwrap();
     assert_eq!(dep_queries, 1, "one edge query for one record");
-    assert_eq!(record.task.dependencies, vec![dep.clone()]);
+    assert_eq!(
+        record.task.dependencies,
+        vec![protocol::Dependency::finished(dep.clone())]
+    );
     assert_eq!(record.blocked_by.len(), 1);
     assert_eq!(record.blocked_by[0].task_id, dep);
 
@@ -452,7 +465,10 @@ fn records_batch_dependency_edges_across_chunk_boundaries() {
         .map(|(_index, task)| task)
         .expect("a child summary in the second 500-ID chunk");
     for child in [summary, second_summary] {
-        assert_eq!(child.dependencies, vec![dep.clone()]);
+        assert_eq!(
+            child.dependencies,
+            vec![protocol::Dependency::finished(dep.clone())]
+        );
         assert_eq!(child.blocked_by.len(), 1);
         assert_eq!(child.blocked_by[0].task_id, dep);
     }
@@ -495,7 +511,7 @@ fn related_summary_statement_count_is_fixed_within_a_chunk() {
                 "title": "child",
                 "prompt": "p",
                 "parentTaskId": parent.as_str(),
-                "dependencies": [parent.as_str()],
+                "dependencies": [{ "taskId": parent.as_str() }],
             }))
             .unwrap();
             crate::tasks::insert_task(

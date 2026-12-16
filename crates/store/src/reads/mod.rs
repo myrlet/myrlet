@@ -12,15 +12,15 @@ use std::collections::HashSet;
 use rusqlite::{params, Connection};
 
 use protocol::{
-    BlockingDependency, EligibilityDiagnostics, GlobalSnapshot, TaskCursor, TaskEligibility,
-    TaskId, TaskListQuery, TaskListResponse, TaskRecord, TaskStatus, TaskTreeDirection,
-    TaskTreeResponse, WorkerId, SNAPSHOT_SCHEMA_VERSION,
+    BlockingDependency, Dependency, EligibilityDiagnostics, GlobalSnapshot, SpaceAccessLevel,
+    TaskCursor, TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskRecord, TaskStatus,
+    TaskTreeDirection, TaskTreeResponse, WorkerId, SNAPSHOT_SCHEMA_VERSION,
 };
 
 use crate::error::StoreError;
 use crate::inventory;
 use crate::task_row::{list_task_rows, load_task, TaskRow};
-use list::count_filtered_tasks;
+use list::count_filtered_tasks_for;
 #[cfg(any(test, feature = "test-support"))]
 pub use list::{explain_global_task_list, list_filtered_task_rows};
 
@@ -64,7 +64,7 @@ impl Freshness {
     }
 }
 
-pub(crate) fn dependencies(conn: &Connection, id: &TaskId) -> Result<Vec<TaskId>, StoreError> {
+pub(crate) fn dependencies(conn: &Connection, id: &TaskId) -> Result<Vec<Dependency>, StoreError> {
     Ok(batch::load_dependencies(conn, std::slice::from_ref(id))?
         .remove(id)
         .unwrap_or_default())
@@ -238,8 +238,20 @@ pub fn list_tasks(
     conn: &Connection,
     query: &TaskListQuery,
 ) -> Result<TaskListResponse, StoreError> {
-    let total_tasks = count_filtered_tasks(conn, query)?;
-    let (rows, truncated) = list::list_filtered_task_rows(conn, query)?;
+    list_tasks_for_worker(conn, query, None)
+}
+
+/// Bounded, filtered, keyset-paginated Task summaries for a Worker credential.
+///
+/// Only Tasks in Spaces the Worker may read are counted and returned; the same filters and
+/// keyset continuation apply within that Space boundary.
+pub fn list_tasks_for_worker(
+    conn: &Connection,
+    query: &TaskListQuery,
+    worker: Option<&WorkerId>,
+) -> Result<TaskListResponse, StoreError> {
+    let total_tasks = count_filtered_tasks_for(conn, query, worker)?;
+    let (rows, truncated) = list::list_filtered_task_rows_for(conn, query, worker)?;
     let tasks = bounded_page(&rows, PARAM_CHUNK, |chunk| {
         batch::summaries(conn, chunk, &HashSet::new())
     })?;
@@ -302,6 +314,7 @@ fn queued_keyset_bounds(after: Option<&TaskCursor>) -> (i64, &str) {
 /// a silently skipped Task.
 pub fn claimable_for_worker(
     conn: &Connection,
+    worker_id: &WorkerId,
     inventory: Option<&protocol::WorkerInventory>,
     limit: usize,
 ) -> Result<Vec<TaskId>, StoreError> {
@@ -311,6 +324,8 @@ pub fn claimable_for_worker(
     if limit == 0 {
         return Ok(Vec::new());
     }
+    let mut accessible: std::collections::HashMap<protocol::SpaceId, bool> =
+        std::collections::HashMap::new();
     let batch = i64::try_from(CLAIM_SCAN_BATCH.max(limit)).unwrap_or(i64::MAX);
     let mut stmt = conn.prepare(QUEUED_KEYSET_SQL)?;
     let mut claimable = Vec::new();
@@ -330,7 +345,20 @@ pub fn claimable_for_worker(
         for (id, created_at_ms, definition_json) in rows {
             let definition: protocol::TaskDefinition = serde_json::from_str(&definition_json)?;
             let task_id = TaskId::new(id);
-            if definition.is_supported_by(inventory) {
+            let allowed = match accessible.get(&definition.space_id) {
+                Some(allowed) => *allowed,
+                None => {
+                    let allowed = crate::grants::has_access(
+                        conn,
+                        worker_id,
+                        &definition.space_id,
+                        SpaceAccessLevel::Execute,
+                    )?;
+                    accessible.insert(definition.space_id.clone(), allowed);
+                    allowed
+                }
+            };
+            if allowed && definition.is_supported_by(inventory) {
                 claimable.push(task_id.clone());
                 if claimable.len() >= limit {
                     return Ok(claimable);

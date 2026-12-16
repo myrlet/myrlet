@@ -127,6 +127,7 @@ fields you name and the Hub merges them. Among authorized writers the last write
 
 ```bash
 myrlet --json update '<task-id>' --depends-on '<other-id>'
+myrlet --json update '<task-id>' --depends-on-idle '<prereq-id>'  # satisfied by a durable idle Round or Finish
 myrlet --json update '<task-id>' --capability gpu --capability docker
 myrlet --json append '<task-id>' --message 'Skip e2e benchmarks; run unit tests only.'
 myrlet --json append '<task-id>' --message 'Stop editing tests and revert them.' --steer
@@ -173,6 +174,9 @@ myrlet --json approve worker:<worker-id>
 myrlet --json update worker:<worker-id> --permission-tier owner --name 'Builder' --role coding
 myrlet --json list capabilities
 myrlet --json list spaces
+myrlet --json update space:release-1 --grant-worker '<worker-id>' --access execute
+myrlet --json show space:release-1 --grants
+myrlet --json update space:release-1 --revoke-worker '<worker-id>'
 myrlet --json update prompt:hub --file prompts/myrlet.md
 ```
 

@@ -70,6 +70,10 @@ pub(crate) async fn settle(store: &HubStore, id: &TaskId, now_ms: i64) {
 }
 
 pub(crate) fn update_request(dependencies: Vec<TaskId>) -> PendingTaskUpdate {
+    let dependencies: Vec<protocol::Dependency> = dependencies
+        .into_iter()
+        .map(protocol::Dependency::finished)
+        .collect();
     serde_json::from_value(serde_json::json!({ "dependencies": dependencies })).unwrap()
 }
 
@@ -281,7 +285,7 @@ pub(crate) fn bundle_request() -> TaskBundleImportRequest {
             { "clientRef": "root", "title": "root", "prompt": "p" },
             { "clientRef": "a", "title": "a", "prompt": "p", "parentTaskId": "root" },
             { "clientRef": "b", "title": "b", "prompt": "p", "parentTaskId": "root",
-              "dependencies": ["a"] }
+              "dependencies": [{"taskId":"a"}] }
         ]
     }))
     .unwrap()

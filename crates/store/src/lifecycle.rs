@@ -229,6 +229,12 @@ fn apply(
             let round = crate::rounds::require_open_round(tx, &task.id, *round_number)?;
             crate::rounds::close_round(tx, &task.id, *round_number, *reason, observed)?;
             debug_assert_eq!(round.number, *round_number);
+            if *reason == RoundEndReason::Idle {
+                // A durable Round settlement is the only evidence that satisfies an
+                // `idle` dependency. Promotion is monotonic: later Rounds or cancellation
+                // never remove the settled Round, so dependents stay eligible.
+                events.extend(crate::commands::promote_siblings(tx, task, now_ms)?);
+            }
             if cancelled(task) || task.status == Some(TaskStatus::Closing) {
                 return Ok(());
             }

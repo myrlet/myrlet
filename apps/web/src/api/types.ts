@@ -110,13 +110,22 @@ export interface TaskExecutionHints {
 /** Execution completion policy; omitted `completionPolicy` means `auto`. */
 export type ExecutionCompletionPolicy = "auto" | "manual";
 
+/** Condition that satisfies one declared sibling dependency. */
+export type DependencyCondition = "finished" | "idle";
+
+/** One declared sibling dependency and the durable condition that satisfies it. */
+export interface Dependency {
+  taskId: TaskId;
+  condition: DependencyCondition;
+}
+
 export interface TaskDefinition {
   /** The submitted kind, repeated from the record's `kind`. */
   kind: TaskKind;
   clientRef: string | null;
   parentTaskId: TaskId | null;
   sourceTaskId: TaskId | null;
-  dependencies: TaskId[];
+  dependencies: Dependency[];
   spaceId: SpaceId;
   tags: string[];
   title: string;
@@ -488,7 +497,7 @@ export interface SnapshotTaskSummaryFields {
   rootTaskId: TaskId;
   depth: number;
   sourceTaskId: TaskId | null;
-  dependencies: TaskId[];
+  dependencies: Dependency[];
   /** Dependencies that are not `finished`, so `held` has a visible reason. */
   blockedBy: BlockingDependency[];
   spaceId: SpaceId;
@@ -543,7 +552,7 @@ export interface RelatedTaskSummaryFields {
   id: TaskId;
   parentTaskId: TaskId | null;
   depth: number;
-  dependencies: TaskId[];
+  dependencies: Dependency[];
   blockedBy: BlockingDependency[];
   title: string;
 }
@@ -891,6 +900,7 @@ export interface RemovePromptResponse {
 export interface BlockingDependency {
   taskId: TaskId;
   status: TaskStatus;
+  condition: DependencyCondition;
 }
 
 /* --------------------------------------------------------------------- */

@@ -258,7 +258,7 @@ describe("TaskGraphView relation groups", () => {
       title: "Downstream",
       status: "queued",
       createdAtMs: 2,
-      dependencies: ["task-source"],
+      dependencies: [{ taskId: "task-source", condition: "finished" as const }],
     }),
   ];
 
@@ -293,7 +293,7 @@ describe("TaskGraphView narrow stage", () => {
       title: "Linked B",
       status: "queued",
       createdAtMs: 2,
-      dependencies: ["task-a"],
+      dependencies: [{ taskId: "task-a", condition: "finished" as const }],
     }),
     makeSnapshot("task-c", { title: "Independent C", status: "queued", createdAtMs: 3 }),
   ];

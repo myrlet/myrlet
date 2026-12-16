@@ -42,7 +42,7 @@ describe("Relations completeness", () => {
           makeSnapshot("BBBBBB0000000002", {
             status: "queued",
             title: "Build after publish",
-            dependencies: ["AAAAAA0000000001"],
+            dependencies: [{ taskId: "AAAAAA0000000001", condition: "finished" as const }],
           }),
         ]}
       />,
@@ -92,8 +92,8 @@ describe("Relations completeness", () => {
 });
 
 it("keeps finished prerequisites accessible when blockers are already shown", () => {
-  const task = makeTaskRecord("held", { status: "held", task: { dependencies: ["wait", "done"] },
-    blockedBy: [{ taskId: "wait", status: "idle" }] });
+  const task = makeTaskRecord("held", { status: "held", task: { dependencies: [{ taskId: "wait", condition: "finished" as const }, { taskId: "done", condition: "finished" as const }] },
+    blockedBy: [{ taskId: "wait", status: "idle", condition: "finished" as const }] });
   render(<Relations task={task} tree={null} blockersShown snapshotTasks={[
     makeSnapshot("wait", { status: "idle", title: "Already listed" }),
     makeSnapshot("done", { status: "finished", title: "Ready" }),

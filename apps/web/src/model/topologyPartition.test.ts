@@ -6,7 +6,7 @@ import { partitionTopologyTasks } from "./topologyPartition";
 describe("partitionTopologyTasks", () => {
   it("keeps active/blocked tasks and connected DAG islands on canvas while moving isolated terminal tasks to history", () => {
     const dispatched = makeSnapshot("t_live", { status: "running", updatedAtMs: 500 });
-    const held = makeSnapshot("t_held", { status: "held", dependencies: ["t_fin_dep"], updatedAtMs: 400 });
+    const held = makeSnapshot("t_held", { status: "held", dependencies: [{ taskId: "t_fin_dep", condition: "finished" }], updatedAtMs: 400 });
     const finDep = makeSnapshot("t_fin_dep", { status: "finished", updatedAtMs: 300 });
     const parentFin = makeSnapshot("t_parent", { status: "finished", updatedAtMs: 250 });
     const childCan = makeSnapshot("t_child", { status: "cancelled", parentTaskId: "t_parent", updatedAtMs: 260 });
@@ -59,8 +59,8 @@ describe("partitionTopologyTasks", () => {
 
 it("keeps an archived endpoint in History and includes every terminal task in By Worker", () => {
   const archived = makeSnapshot("archived", { status: "finished", archivedAtMs: 1 });
-  const connected = makeSnapshot("connected", { status: "finished", dependencies: ["active"] });
-  const active = makeSnapshot("active", { status: "queued", dependencies: ["archived"] });
+  const connected = makeSnapshot("connected", { status: "finished", dependencies: [{ taskId: "active", condition: "finished" }] });
+  const active = makeSnapshot("active", { status: "queued", dependencies: [{ taskId: "archived", condition: "finished" }] });
   const tasks = [archived, connected, active];
   expect(partitionTopologyTasks(tasks).standaloneFinished).toEqual([archived]);
   expect(partitionTopologyTasks(tasks, "workers").canvasTasks).toEqual([active]);

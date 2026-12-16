@@ -248,7 +248,13 @@ pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()>
     } else {
         writeln!(out, "BlockedBy:")?;
         for blocker in &record.blocked_by {
-            writeln!(out, "  {} ({})", blocker.task_id, blocker.status.as_str())?;
+            writeln!(
+                out,
+                "  {} ({}, {})",
+                blocker.task_id,
+                blocker.status.as_str(),
+                blocker.condition.as_str()
+            )?;
         }
     }
     write_claim(out, record)?;

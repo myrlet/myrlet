@@ -36,6 +36,7 @@ fn label(command: &Command) -> &'static str {
         Command::Show(ShowCommand::Round { .. }) => "show round",
         Command::Show(ShowCommand::Worker { .. }) => "show worker",
         Command::Show(ShowCommand::Space { .. }) => "show space",
+        Command::Show(ShowCommand::SpaceGrants { .. }) => "show space grants",
         Command::Show(ShowCommand::Prompt { .. }) => "show prompt",
         Command::Show(ShowCommand::Policy) => "show policy",
         Command::Download(_) => "download",
@@ -47,6 +48,8 @@ fn label(command: &Command) -> &'static str {
         Command::Update(UpdateCommand::Task { .. }) => "update task",
         Command::Update(UpdateCommand::Worker { .. }) => "update worker",
         Command::Update(UpdateCommand::Space { .. }) => "update space",
+        Command::Update(UpdateCommand::SpaceGrant { .. }) => "update space grant",
+        Command::Update(UpdateCommand::SpaceRevoke { .. }) => "update space revoke",
         Command::Update(UpdateCommand::Prompt { .. }) => "update prompt",
         Command::Update(UpdateCommand::Policy { .. }) => "update policy",
         Command::Delete(DeleteCommand::Space { .. }) => "delete space",
@@ -134,6 +137,7 @@ fn every_command_parses_to_its_operation() {
         (&["show", "R1DX502S605EFK24"], "show task"),
         (&["show", "worker:0000000000000000"], "show worker"),
         (&["show", "space:myrlet"], "show space"),
+        (&["show", "space:myrlet", "--grants"], "show space grants"),
         (&["show", "prompt:hub"], "show prompt"),
         (&["show", "prompt:space:myrlet"], "show prompt"),
         (&["show", "policy"], "show policy"),
@@ -175,6 +179,21 @@ fn every_command_parses_to_its_operation() {
         (
             &["update", "space:ops", "--name", "Renamed"],
             "update space",
+        ),
+        (
+            &[
+                "update",
+                "space:ops",
+                "--grant-worker",
+                "0000000000000000",
+                "--access",
+                "read",
+            ],
+            "update space grant",
+        ),
+        (
+            &["update", "space:ops", "--revoke-worker", "0000000000000000"],
+            "update space revoke",
         ),
         (
             &["update", "prompt:hub", "--file", "hub.md"],

@@ -195,6 +195,12 @@ pub fn redeem_pairing_code(
         "UPDATE enrollment_codes SET consumed_at_ms = ?1 WHERE code_sha256 = ?2",
         params![now_ms, matched_hash],
     )?;
+    // Re-pairing a revoked Worker is a fresh trust decision: explicit Space grants from
+    // the earlier enrollment do not follow the new credential.
+    tx.execute(
+        "DELETE FROM space_worker_grants WHERE worker_id = ?1",
+        params![worker_id.as_str()],
+    )?;
     let event = invalidation(
         EVENT_WORKER_PAIRED,
         serde_json::json!({

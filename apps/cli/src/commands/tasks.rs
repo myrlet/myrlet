@@ -85,8 +85,8 @@ pub(super) async fn update<W: Write>(
         Some(path) => read_json(&path)?,
         None => Default::default(),
     };
-    if let Some(ids) = dependencies {
-        update.dependencies = Some(ids.into_iter().map(TaskId::new).collect());
+    if let Some(dependencies) = dependencies {
+        update.dependencies = Some(dependencies);
     }
     if space_id.is_some() {
         update.space_id = space_id;

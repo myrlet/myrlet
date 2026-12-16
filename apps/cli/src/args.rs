@@ -94,6 +94,7 @@ enum Verb {
     ///
     /// A prompt prints its Markdown, or the full record including isDefault with --json.
     /// `--round <n>` prints that Round's summary, latest Progress, and Result.
+    /// `space:<id> --grants` lists that Space's explicit Worker grants for Owner/Admin.
     ///
     /// Credential: Worker, Owner, or Admin for a Task or Inbox message; Owner or Admin otherwise.
     Show {
@@ -103,6 +104,9 @@ enum Verb {
         /// With a Task target, show this Round number
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
         round: Option<u32>,
+        /// With a space:<id> target, list explicit Worker grants
+        #[arg(long)]
+        grants: bool,
     },
     /// Download one confirmed Artifact to --output <path>
     ///
@@ -135,7 +139,8 @@ enum Verb {
     ///
     /// update <task-id> edits an unclaimed Task; omitted fields stay unchanged and at least
     /// one edit is required. update worker:<id> sets --permission-tier, --name, or --role;
-    /// update space:<id> --name; update prompt:<scope> --file <path> creates or replaces the
+    /// update space:<id> sets --name, --grant-worker <id> --access read|execute|collaborate,
+    /// or --revoke-worker <id>; update prompt:<scope> --file <path> creates or replaces the
     /// scope's Prompt; update policy --auto-approve <bool>.
     ///
     /// Credential: Owner or Admin for a Task, sender for message text, Admin for read state or administration.

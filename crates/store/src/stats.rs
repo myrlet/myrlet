@@ -107,14 +107,24 @@ fn queued_stats(conn: &Connection, now_ms: i64) -> Result<QueuedStats, StoreErro
         [],
         |row| row.get(0),
     )?;
-    // A queued Task is dependency-ready when every declared dependency is `finished`. This
-    // is only the dependency condition: Worker connectivity, approval, Slots, and capability
-    // fit are scheduling concerns and are intentionally not evaluated here.
+    // A queued Task is dependency-ready when every declared dependency's condition is
+    // satisfied: `finished` requires the prerequisite to be finished, and `idle` accepts
+    // a finished prerequisite or a durable Round settled with reason `idle`. This is only
+    // the dependency condition: Worker connectivity, approval, Slots, and capability fit
+    // are scheduling concerns and are intentionally not evaluated here.
     let dependency_ready = count_where(
         conn,
         "SELECT COUNT(*) FROM tasks t WHERE t.status = 'queued' AND NOT EXISTS ( \
              SELECT 1 FROM task_dependencies d JOIN tasks dep ON dep.id = d.depends_on_task_id \
-             WHERE d.task_id = t.id AND dep.status != 'finished' \
+             WHERE d.task_id = t.id AND NOT ( \
+                 dep.status = 'finished' OR ( \
+                     d.condition = 'idle' AND EXISTS ( \
+                         SELECT 1 FROM task_rounds r \
+                         WHERE r.task_id = dep.id AND r.reason = 'idle' \
+                           AND r.ended_at_ms IS NOT NULL \
+                     ) \
+                 ) \
+             ) \
          )",
     )?;
     Ok(QueuedStats {

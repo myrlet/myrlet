@@ -90,10 +90,15 @@ pub fn place_new_task(
         None => (id.clone(), 1),
     };
     for dependency in &def.dependencies {
-        let dep = load_task(tx, dependency)?;
+        let dep = load_task(tx, &dependency.task_id)?;
         if dep.status.is_none() || dep.parent_task_id != def.parent_task_id {
             return Err(StoreError::invalid(
                 "dependencies must be execution siblings",
+            ));
+        }
+        if dep.space_id != def.space_id {
+            return Err(StoreError::invalid(
+                "dependencies must be in the same Space",
             ));
         }
     }
@@ -151,8 +156,13 @@ pub fn insert_task_with_status(
     )?;
     for dependency in &def.dependencies {
         tx.execute(
-            "INSERT INTO task_dependencies (task_id, depends_on_task_id) VALUES (?1, ?2)",
-            params![id.as_str(), dependency.as_str()],
+            "INSERT INTO task_dependencies (task_id, depends_on_task_id, condition) \
+             VALUES (?1, ?2, ?3)",
+            params![
+                id.as_str(),
+                dependency.task_id.as_str(),
+                dependency.condition.as_str()
+            ],
         )?;
     }
     Ok(())
@@ -261,7 +271,7 @@ pub fn claim_is_active(conn: &Connection, task_id: &TaskId) -> Result<bool, Stor
         .unwrap_or(false))
 }
 
-/// Declared dependencies whose status is not `finished`, with that status.
+/// Declared dependencies whose condition is not yet satisfied, with status and condition.
 ///
 /// Delegates to the batched reader so this rule has exactly one implementation.
 pub fn blocked_dependencies(
@@ -271,13 +281,13 @@ pub fn blocked_dependencies(
     reads::blocked_dependencies(conn, task_id)
 }
 
-/// Deterministic submission gate: every declared dependency is already `finished`.
+/// Deterministic submission gate: every declared dependency's condition is satisfied.
 pub fn are_dependencies_satisfied(conn: &Connection, task_id: &TaskId) -> Result<bool, StoreError> {
     Ok(blocked_dependencies(conn, task_id)?.is_empty())
 }
 
 /// The status a released Task takes under the readiness rule: `queued` once every declared
-/// dependency is `finished`, otherwise `held`.
+/// dependency is satisfied, otherwise `held`.
 ///
 /// This is the single expression of the readiness mapping; submission, a draft
 /// trigger, and a readiness recompute all resolve through it.

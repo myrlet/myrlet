@@ -274,7 +274,7 @@ async fn held_tasks_and_cancelled_tasks_cannot_be_claimed() {
     let root = submit(&store, "root", definition("root")).await;
     let prerequisite = submit(&store, "a", child("a", &root.id)).await;
     let mut blocked_definition = child("b", &root.id);
-    blocked_definition.dependencies = vec![prerequisite.id.clone()];
+    blocked_definition.dependencies = vec![protocol::Dependency::finished(prerequisite.id.clone())];
     let blocked = submit(&store, "b", blocked_definition).await;
     let held = store.claim_task(worker(), claim(&blocked.id), T0).await;
     assert!(matches!(held, Err(StoreError::InvalidTransition)));

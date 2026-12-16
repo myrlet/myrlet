@@ -34,7 +34,8 @@ export function sourceTitle(task: TaskTreeSource): string {
 }
 
 function sourceDependencies(task: TaskTreeSource): readonly string[] {
-  return "task" in task ? task.task.dependencies : task.dependencies;
+  const dependencies = "task" in task ? task.task.dependencies : task.dependencies;
+  return dependencies.map((dependency) => dependency.taskId);
 }
 
 function sourceSourceTaskId(task: TaskTreeSource): string | null {

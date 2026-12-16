@@ -164,8 +164,8 @@ describe("Floating workbench", () => {
     const dialog = open(
       makeTaskRecord("held", {
         status: "held",
-        task: { dependencies: ["up"] },
-        blockedBy: [{ taskId: "up", status: "running" }],
+        task: { dependencies: [{ taskId: "up", condition: "finished" as const }] },
+        blockedBy: [{ taskId: "up", status: "running", condition: "finished" as const }],
       }),
       makeTaskRecord("up", { status: "running", task: { title: "Prepare release" } }),
     );
@@ -183,8 +183,8 @@ describe("Floating workbench", () => {
   it("explains a cancelled blocker and keeps diagnostics available when changing views", () => {
     open(makeTaskRecord("held", {
       status: "held",
-      task: { dependencies: ["cancelled"] },
-      blockedBy: [{ taskId: "cancelled", status: "cancelled" }],
+      task: { dependencies: [{ taskId: "cancelled", condition: "finished" as const }] },
+      blockedBy: [{ taskId: "cancelled", status: "cancelled", condition: "finished" as const }],
     }));
     const panel = screen.getByRole("tabpanel", { name: "Blockers" });
     expect(within(panel).getByText(/A cancelled prerequisite still blocks/)).toBeTruthy();

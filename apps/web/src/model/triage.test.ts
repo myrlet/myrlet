@@ -13,8 +13,8 @@ it("derives Round step facts and downstream titles from one index", () => {
   const held = makeSnapshot("held", {
     status: "held",
     title: "Ship",
-    dependencies: ["active", "done"],
-    blockedBy: [{ taskId: "active", status: "running" }],
+    dependencies: [{ taskId: "active", condition: "finished" as const }, { taskId: "done", condition: "finished" as const }],
+    blockedBy: [{ taskId: "active", status: "running", condition: "finished" as const }],
   });
   const graph = buildTaskRelationIndex([active, held, makeSnapshot("done", { status: "finished" })]);
   const model = selectTaskPresentation(active, { graph, nowMs: 240000 });

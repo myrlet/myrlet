@@ -42,9 +42,14 @@ fn diagnostics(
 ) -> Result<EligibilityDiagnostics, StoreError> {
     let definition = row.definition()?;
     let online = inventory::scheduling_workers(conn, online_map)?;
+    let space_execute = crate::grants::workers_with_access(
+        conn,
+        &definition.space_id,
+        protocol::SpaceAccessLevel::Execute,
+    )?;
     let eligible_count = online
         .iter()
-        .filter(|worker| worker.supports(&definition))
+        .filter(|worker| space_execute.contains(&worker.worker_id) && worker.supports(&definition))
         .count();
 
     let missing_capabilities: Vec<String> = definition

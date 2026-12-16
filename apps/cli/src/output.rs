@@ -26,8 +26,8 @@ pub use self::control::{
 pub use self::download::{download_receipt, DownloadReceipt};
 pub use self::prompts::{prompt_list, prompt_removed, prompt_saved};
 pub use self::setup::{
-    capability_added, capability_list, capability_removed, policy, space_list, space_record,
-    space_removed, stats,
+    capability_added, capability_list, capability_removed, policy, space_grant, space_grant_list,
+    space_grant_removed, space_list, space_record, space_removed, stats,
 };
 pub use self::workers::{
     approved, enrollment, revoked, rotate, worker_detail, worker_list, worker_updated,

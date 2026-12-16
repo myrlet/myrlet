@@ -6,23 +6,29 @@
 
 use clap::builder::BoolishValueParser;
 use clap::Args;
-use protocol::{PermissionTier, SpaceId};
+use protocol::{PermissionTier, SpaceAccessLevel, SpaceId};
 
-use super::locator::{tokens, Target};
+use super::locator::{tokens, worker_id as parse_worker_id, Target};
 use super::task::TaskEdit;
 use super::{usage, AuthCommand, CreateCommand, DeleteCommand, ShowCommand, UpdateCommand};
 use crate::CliError;
 
-pub(super) fn show(target: Target, round: Option<u32>) -> Result<ShowCommand, CliError> {
+pub(super) fn show(
+    target: Target,
+    round: Option<u32>,
+    grants: bool,
+) -> Result<ShowCommand, CliError> {
     Ok(match (target, round) {
-        (Target::Task(id), Some(number)) => ShowCommand::Round { id, number },
-        (Target::Task(id), None) => ShowCommand::Task { id },
+        (Target::Task(id), Some(number)) if !grants => ShowCommand::Round { id, number },
+        (Target::Task(id), None) if !grants => ShowCommand::Task { id },
         (_, Some(_)) => return Err(usage("--round applies only when showing a Task")),
-        (Target::Message(id), None) => ShowCommand::Message { id },
-        (Target::Worker(id), None) => ShowCommand::Worker { id },
+        (Target::Message(id), None) if !grants => ShowCommand::Message { id },
+        (Target::Worker(id), None) if !grants => ShowCommand::Worker { id },
+        (Target::Space(id), None) if grants => ShowCommand::SpaceGrants { id },
         (Target::Space(id), None) => ShowCommand::Space { id },
-        (Target::Prompt(id), None) => ShowCommand::Prompt { id },
-        (Target::Policy, None) => ShowCommand::Policy,
+        (Target::Prompt(id), None) if !grants => ShowCommand::Prompt { id },
+        (Target::Policy, None) if !grants => ShowCommand::Policy,
+        (_, None) if grants => return Err(usage("--grants applies only to space:<id>")),
         (other, None) => {
             return Err(unsupported(
                 "show",
@@ -223,6 +229,18 @@ pub(super) struct UpdateArgs {
     /// Enable or disable automatic Worker approval
     #[arg(long, value_name = "BOOL", value_parser = BoolishValueParser::new(), help_heading = "Policy")]
     auto_approve: Option<bool>,
+    /// Grant this Worker explicit access to space:<id> (Admin)
+    #[arg(long, value_name = "WORKER_ID", help_heading = "Space")]
+    grant_worker: Option<String>,
+    /// Access level for --grant-worker
+    #[arg(long, value_name = "LEVEL", value_parser = tokens(
+        &["read", "execute", "collaborate"],
+        SpaceAccessLevel::parse,
+    ), help_heading = "Space")]
+    access: Option<SpaceAccessLevel>,
+    /// Revoke this Worker's explicit access to space:<id> (Admin)
+    #[arg(long, value_name = "WORKER_ID", help_heading = "Space")]
+    revoke_worker: Option<String>,
 }
 
 impl UpdateArgs {
@@ -234,23 +252,70 @@ impl UpdateArgs {
         let tier = ("--permission-tier", self.permission_tier.is_some());
         let roles = ("--role", self.roles.is_some());
         let auto_approve = ("--auto-approve", self.auto_approve.is_some());
+        let grant_worker = ("--grant-worker", self.grant_worker.is_some());
+        let access = ("--access", self.access.is_some());
+        let revoke_worker = ("--revoke-worker", self.revoke_worker.is_some());
         let (form, inapplicable): (&str, Vec<_>) =
             match &self.target {
                 Target::Message(_) => (
                     "update message:<id>",
-                    vec![file, name, tier, roles, auto_approve],
+                    vec![
+                        file,
+                        name,
+                        tier,
+                        roles,
+                        auto_approve,
+                        grant_worker,
+                        access,
+                        revoke_worker,
+                    ],
                 ),
-                Target::Task(_) => ("update <task-id>", vec![name, tier, roles, auto_approve]),
-                Target::Worker(_) => ("update worker:<id>", vec![key, file, auto_approve]),
+                Target::Task(_) => (
+                    "update <task-id>",
+                    vec![
+                        name,
+                        tier,
+                        roles,
+                        auto_approve,
+                        grant_worker,
+                        access,
+                        revoke_worker,
+                    ],
+                ),
+                Target::Worker(_) => (
+                    "update worker:<id>",
+                    vec![key, file, auto_approve, grant_worker, access, revoke_worker],
+                ),
                 Target::Space(_) => (
                     "update space:<id>",
                     vec![key, file, tier, roles, auto_approve],
                 ),
                 Target::Prompt(_) => (
                     "update prompt:<scope>",
-                    vec![key, name, tier, roles, auto_approve],
+                    vec![
+                        key,
+                        name,
+                        tier,
+                        roles,
+                        auto_approve,
+                        grant_worker,
+                        access,
+                        revoke_worker,
+                    ],
                 ),
-                Target::Policy => ("update policy", vec![key, file, name, tier, roles]),
+                Target::Policy => (
+                    "update policy",
+                    vec![
+                        key,
+                        file,
+                        name,
+                        tier,
+                        roles,
+                        grant_worker,
+                        access,
+                        revoke_worker,
+                    ],
+                ),
                 other => return Err(unsupported(
                     "update",
                     other,
@@ -301,10 +366,60 @@ impl UpdateArgs {
                     roles: self.roles,
                 }
             }
-            Target::Space(id) => UpdateCommand::Space {
-                id,
-                name: required(self.name, form, "--name")?,
-            },
+            Target::Space(id) => {
+                let worker = |raw: String| parse_worker_id(&raw).map_err(usage);
+                if self.name.is_some() {
+                    if grant_worker.1 || access.1 || revoke_worker.1 {
+                        return Err(usage(
+                            "update space:<id> accepts exactly one of --name, --grant-worker, \
+                             or --revoke-worker",
+                        ));
+                    }
+                    UpdateCommand::Space {
+                        id,
+                        name: required(self.name, form, "--name")?,
+                    }
+                } else if grant_worker.1 {
+                    if revoke_worker.1 {
+                        return Err(usage(
+                            "--grant-worker and --revoke-worker cannot be combined",
+                        ));
+                    }
+                    let level = required(
+                        self.access,
+                        form,
+                        "--access read|execute|collaborate with --grant-worker",
+                    )?;
+                    UpdateCommand::SpaceGrant {
+                        id,
+                        worker_id: worker(required(
+                            self.grant_worker,
+                            form,
+                            "--grant-worker <worker-id>",
+                        )?)?,
+                        level,
+                    }
+                } else if revoke_worker.1 {
+                    if access.1 {
+                        return Err(usage("--access applies only with --grant-worker"));
+                    }
+                    UpdateCommand::SpaceRevoke {
+                        id,
+                        worker_id: worker(required(
+                            self.revoke_worker,
+                            form,
+                            "--revoke-worker <worker-id>",
+                        )?)?,
+                    }
+                } else if access.1 {
+                    Err(usage("--access requires --grant-worker"))?
+                } else {
+                    return Err(usage(
+                        "update space:<id> requires --name, --grant-worker --access <level>, \
+                         or --revoke-worker <worker-id>",
+                    ));
+                }
+            }
             Target::Prompt(id) => UpdateCommand::Prompt {
                 id,
                 file: required(self.file, form, "--file")?,

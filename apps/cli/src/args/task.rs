@@ -2,8 +2,8 @@
 
 use clap::Args;
 use protocol::{
-    valid_control_request_id, AppendDelivery, CompletionPolicy, ControlOperation, ExecutorKind,
-    SpaceId, TaskControlRequest, TaskDefinition, TaskExecution, TaskId, TaskRouting,
+    valid_control_request_id, AppendDelivery, CompletionPolicy, ControlOperation, Dependency,
+    ExecutorKind, SpaceId, TaskControlRequest, TaskDefinition, TaskExecution, TaskId, TaskRouting,
     TaskRoutingUpdate, WorkerId, MAX_WORKER_CAPABILITIES,
 };
 
@@ -40,9 +40,12 @@ struct InlineTask {
     parent_task_id: Option<TaskId>,
     #[arg(long)]
     source_task_id: Option<TaskId>,
-    /// Sibling dependency (repeatable)
+    /// Sibling dependency satisfied when the Task finishes (repeatable)
     #[arg(long = "depends-on", value_name = "ID")]
     dependencies: Vec<TaskId>,
+    /// Sibling dependency satisfied by a durable idle Round or Finish (repeatable)
+    #[arg(long = "depends-on-idle", value_name = "ID")]
+    dependencies_idle: Vec<TaskId>,
     /// Space ID (default general)
     #[arg(long, value_name = "ID")]
     space: Option<SpaceId>,
@@ -103,7 +106,12 @@ impl InlineTask {
             client_ref: None,
             parent_task_id: self.parent_task_id,
             source_task_id: self.source_task_id,
-            dependencies: self.dependencies,
+            dependencies: self
+                .dependencies
+                .into_iter()
+                .map(Dependency::finished)
+                .chain(self.dependencies_idle.into_iter().map(Dependency::idle))
+                .collect(),
             space_id: self.space.unwrap_or_else(protocol::default_space_id),
             tags: self.tags,
             title,
@@ -156,9 +164,13 @@ pub(super) struct TaskEdit {
     /// Existing Space ID
     #[arg(long, value_name = "ID")]
     space: Option<SpaceId>,
-    /// Replace the dependencies (repeatable)
+    /// Replace dependencies with these finished-condition edges (repeatable)
     #[arg(long = "depends-on", value_name = "ID")]
     dependencies: Option<Vec<String>>,
+    /// Replace dependencies with these idle-condition edges (repeatable; combine with
+    /// --depends-on to replace the whole list)
+    #[arg(long = "depends-on-idle", value_name = "ID")]
+    dependencies_idle: Option<Vec<String>>,
     /// Replace the required capabilities (repeatable)
     #[arg(long = "capability", value_name = "NAME", value_parser = capability_name)]
     capabilities: Option<Vec<String>>,
@@ -182,7 +194,7 @@ pub(super) struct TaskEdit {
 
 impl TaskEdit {
     /// Every edit flag and whether it was given, for target checks.
-    pub(super) fn given(&self) -> [(&'static str, bool); 18] {
+    pub(super) fn given(&self) -> [(&'static str, bool); 19] {
         [
             ("--trigger-at-ms", self.trigger_at_ms.is_some()),
             ("--clear-trigger", self.clear_trigger),
@@ -196,6 +208,7 @@ impl TaskEdit {
             ("--prompt", self.prompt.is_some()),
             ("--space", self.space.is_some()),
             ("--depends-on", self.dependencies.is_some()),
+            ("--depends-on-idle", self.dependencies_idle.is_some()),
             ("--capability", self.capabilities.is_some()),
             ("--clear-capabilities", self.clear_capabilities),
             ("--preferred-worker-id", self.preferred_worker_id.is_some()),
@@ -223,9 +236,27 @@ impl TaskEdit {
         if file.is_none() && !self.given().iter().any(|(_, given)| *given) {
             return Err(usage(
                 "update <task-id> requires at least one of --title, --prompt, --space, \
-                 --depends-on, --completion-policy, --file, a schedule flag, or a routing flag",
+                 --depends-on, --depends-on-idle, --completion-policy, --file, a schedule flag, \
+                 or a routing flag",
             ));
         }
+        let dependencies = if self.dependencies.is_none() && self.dependencies_idle.is_none() {
+            None
+        } else {
+            Some(
+                self.dependencies
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|id| Dependency::finished(TaskId::new(id)))
+                    .chain(
+                        self.dependencies_idle
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|id| Dependency::idle(TaskId::new(id))),
+                    )
+                    .collect(),
+            )
+        };
         let required_capabilities = if self.clear_capabilities {
             Some(Vec::new())
         } else {
@@ -234,7 +265,7 @@ impl TaskEdit {
         Ok(UpdateCommand::Task {
             id,
             idempotency_key,
-            dependencies: self.dependencies,
+            dependencies,
             space_id: self.space,
             title: self.title,
             prompt: self.prompt,

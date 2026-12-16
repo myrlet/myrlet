@@ -209,7 +209,7 @@ export function projectSpatialFrames(
        dependency arc; otherwise the frame hugs its occupied columns. */
     const gutter = group.tasks.some(task => {
       const target = projectedPositions.get(task.id);
-      return target && [...task.dependencies, task.sourceTaskId].some(id => {
+      return target && [...task.dependencies.map((dependency) => dependency.taskId), task.sourceTaskId].some(id => {
         const source = id ? projectedPositions.get(id) : null;
         return source && source.x >= target.x;
       });

@@ -5,7 +5,7 @@ import { compareTasks } from "./taskIndex";
 export function visitTaskSources(task: SnapshotTaskSummary, link: (from: string, to: string) => void) {
   if (task.parentTaskId !== null) link(task.parentTaskId, task.id);
   if (task.sourceTaskId !== null) link(task.sourceTaskId, task.id);
-  for (const dependencyId of task.dependencies) link(dependencyId, task.id);
+  for (const dependency of task.dependencies) link(dependency.taskId, task.id);
 }
 
 /**

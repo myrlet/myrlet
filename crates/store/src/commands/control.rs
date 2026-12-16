@@ -11,7 +11,6 @@ use protocol::{ExecutorKind, TaskId, TaskStatus, WorkerId};
 use crate::access::Coordinator;
 use crate::error::StoreError;
 use crate::task_row::load_task;
-use crate::tasks::require_authority;
 
 /// The claim facts a live control request is relayed on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,16 +20,31 @@ pub struct ControlTarget {
     pub executor_kind: Option<ExecutorKind>,
 }
 
-/// Recheck the caller's Task write authority (as for cancel) and read the claim facts.
+/// Recheck the caller's live-control authority and read the claim facts.
+///
+/// Admin and a Task's effective owner keep their existing Task write authority. A Worker
+/// credential also qualifies when it holds `collaborate` on the Task's Space. A `worker`
+/// tier credential without collaborate (for example read-only or execute-only) is refused
+/// with `NotTaskOwner`, preserving the existing denial shape.
 pub fn control_target(
     conn: &Connection,
     task_id: &TaskId,
     credential: &Coordinator,
 ) -> Result<ControlTarget, StoreError> {
-    credential.authenticate(conn)?;
-
-    require_authority(conn, task_id, credential)?;
+    credential.verified_worker(conn)?;
     let row = load_task(conn, task_id)?;
+    if let Some(worker_id) = credential.owner() {
+        let owns = crate::tasks::effective_owner(conn, task_id, worker_id)?;
+        let collaborates = crate::grants::has_access(
+            conn,
+            worker_id,
+            &row.space_id,
+            protocol::SpaceAccessLevel::Collaborate,
+        )?;
+        if !owns && !collaborates {
+            return Err(StoreError::NotTaskOwner);
+        }
+    }
     Ok(ControlTarget {
         status: row.status.ok_or(StoreError::InvalidTransition)?,
         claimed_worker_id: row

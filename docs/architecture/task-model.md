@@ -10,8 +10,13 @@ Harness Sessions and Harness-managed Workspaces are private to the Harness and a
 - A Task Tree has at most **5 levels** including the Root (`depth` 1..=5).
 - A Root has `parentTaskId: null` and `rootTaskId == taskId`. `parentTaskId` is immutable.
 - No self-parenting and no parent cycles.
-- **Sibling dependencies only**: `dependencies` may reference only Tasks with the same `parentTaskId` (Roots may depend on other Roots). Cycles are rejected, both at submission and when dependencies are edited.
-- Dependency satisfaction is a deterministic readiness check, not a DAG workflow engine: a declared dependency is satisfied **only** when its status is `finished`.
+- **Sibling dependencies only, same Space**: `dependencies` may reference only Tasks with the same `parentTaskId` and the same `spaceId` (Roots may depend on other Roots in the same Space). Cycles are rejected, both at submission and when dependencies are edited.
+- Each dependency is a structured `{ taskId, condition }` object. `condition` is `finished` (the default when omitted) or `idle`:
+  - `finished` is satisfied only when the prerequisite Task is `finished`.
+  - `idle` is satisfied when the prerequisite has at least one durable Round settled with reason `idle`, or when the prerequisite Task is `finished`. `TaskStatus::Idle` alone never satisfies it: a startup rejection with no Idle Round does not count.
+- Dependency satisfaction is a deterministic readiness check, not a DAG workflow engine. It is **monotonic**: once an `idle` condition is satisfied by a durable idle Round, later Rounds or cancellation never unsatisfy it. If a prerequisite is cancelled before its condition is met, dependents stay `held`. A prerequisite that already settled an idle Round and is later cancelled still satisfies `idle`.
+- The Hub recomputes dependent readiness when a Round settles with reason `idle` and when a prerequisite Task finishes. When every dependency is satisfied, a `held` dependent atomically becomes `queued` and the Hub requests normal Worker wakeup.
+- A dependency is not a Space access grant; see [Spaces — Worker Space grants](spaces.md#worker-space-grants).
 - An execution parent ends through its own Worker report regardless of its children. [Coordination Tasks](#coordination-only-parents) derive their display from children.
 
 ## Ownership
@@ -24,16 +29,16 @@ There is **no separate dispatch step**: `submit` authorizes a Task for execution
 
 | Submitted status | Condition | What the caller observes |
 | --- | --- | --- |
-| `queued` | Every declared dependency is already `finished` (or there are none). | The Task waits for an eligible Worker to claim it. It is claimable immediately. |
-| `held` | At least one declared dependency has any other status, including `cancelled`. | The Task names its blocking dependency IDs and statuses in `blockedBy`. |
+| `queued` | Every declared dependency's condition is satisfied (or there are none). | The Task waits for an eligible Worker to claim it. It is claimable immediately. |
+| `held` | At least one declared dependency's condition is not satisfied. | The Task names its blocking dependency IDs, statuses, and conditions in `blockedBy`. |
 
-- A `finished` prerequisite releases its waiting siblings; a `cancelled` prerequisite **keeps them `held`**.
+- A prerequisite satisfying its condition releases its waiting siblings; a `cancelled` prerequisite **keeps them `held`** unless a durable idle Round had already satisfied an `idle` condition.
 - Only an explicit authorized action changes a dependency or cancels a dependent. Cancellation never edits the graph or cascades on its own.
 - `submit` and `import` are idempotent under `Idempotency-Key`, scoped to the effective caller (the Admin principal or one Worker). A retry by the same caller with the same key and request returns the original receipt(s), even if the Tasks changed since; reusing that key for a different request body returns `409 IdempotencyConflict`; a different caller reusing that key never receives another caller's cached result and performs its own operation instead.
 
 ### Edits to an unclaimed Task
 
-While a Task is `draft`, `held`, or `queued` (unclaimed), any `TaskDefinition` field or `dependencies` may be edited (`PATCH /v1/tasks/{id}`) by a principal with authority on the Task, except `kind`, `parentTaskId`, `sourceTaskId`, and `clientRef`, which are immutable. The Hub merges supplied fields inside the transaction, including individual `routing` and `execution` fields. Omission preserves the stored value. Null clears `input`, `expectedOutput`, optional preferences or `timeoutSeconds`. Arrays and opaque maps replace their entire field. Only a changed dependency set triggers sibling and cycle checks, edge replacement and readiness recomputation. A `draft` is the one exception to the executable-definition requirement: its `prompt` may stay blank, and no edit releases it from `draft`. There is no version fence: the single SQLite writer checks the Task is still unclaimed inside the transaction, and among authorized writers the last write wins. An edit that races a claim fails with `409 InvalidTransition`, so a claimed Task keeps the execution context it was claimed with.
+While a Task is `draft`, `held`, or `queued` (unclaimed), any `TaskDefinition` field or `dependencies` may be edited (`PATCH /v1/tasks/{id}`) by a principal with authority on the Task, except `kind`, `parentTaskId`, `sourceTaskId`, and `clientRef`, which are immutable. The Hub merges supplied fields inside the transaction, including individual `routing` and `execution` fields. Omission preserves the stored value. Null clears `input`, `expectedOutput`, optional preferences or `timeoutSeconds`. Arrays and opaque maps replace their entire field. Only a changed dependency set triggers sibling, same-Space, and cycle checks, edge replacement and readiness recomputation. A `draft` is the one exception to the executable-definition requirement: its `prompt` may stay blank, and no edit releases it from `draft`. There is no version fence: the single SQLite writer checks the Task is still unclaimed inside the transaction, and among authorized writers the last write wins. An edit that races a claim fails with `409 InvalidTransition`, so a claimed Task keeps the execution context it was claimed with.
 
 ## Draft Capture, Trigger, and Repeat
 
@@ -41,7 +46,7 @@ A `draft` is a normal Task row with a stable Task ID and the stored `draft` stat
 
 - **Visibility and counts**: a draft appears in the Space, `GET /v1/tasks` (including `?status=draft`), Task detail and tree reads, the Snapshot, and `GET /v1/stats` as its own `tasks.draft` count. It is excluded from the active/queued backlog, `queued.count`, `dependencyReady`, wakeup selection, and claim candidates.
 - **No implicit release**: available Workers, free Slots and satisfied dependencies never release a draft. An unscheduled draft waits for manual trigger.
-- **Trigger**: `POST /v1/tasks/{id}/trigger` requires `Idempotency-Key` and the same Task write authority as an edit. It validates the complete executable definition, the listed required capabilities, the referenced Space, and dependency validity before writing. It then applies the ordinary [readiness rule](#submission-and-readiness) at that moment: every declared dependency is already `finished` gives `queued`, otherwise `held`. The existing Task ID never changes; a Worker claim then moves it to `starting` as usual.
+- **Trigger**: `POST /v1/tasks/{id}/trigger` requires `Idempotency-Key` and the same Task write authority as an edit. It validates the complete executable definition, the listed required capabilities, the referenced Space, and dependency validity before writing. It then applies the ordinary [readiness rule](#submission-and-readiness) at that moment: every declared dependency condition already satisfied gives `queued`, otherwise `held`. The existing Task ID never changes; a Worker claim then moves it to `starting` as usual.
 - **Eligible statuses**: only a `draft` can be triggered. A `held`, `queued`, `starting`, `running`, `idle`, `closing`, `finished`, or `cancelled` Task returns `409 InvalidTransition`; a cancelled draft is terminal. An incomplete definition is `400 InvalidInput` and leaves the Task `draft`.
 - **Repeat**: a draft may set `repeat` (default `false`). A repeat draft's successful trigger releases the original ID and creates **exactly one** successor draft in the same SQLite transaction. The response returns `{ taskId, status, nextDraftId }`; for an ordinary draft `nextDraftId` is `null`. The successor is immediately visible, independently editable, and may stay a draft indefinitely. Triggering it later releases it and creates the next draft. Finishing, cancelling, or failing the released Task never triggers the successor.
 - **Atomicity and replay**: definition validation, the draft transition, and successor creation commit or roll back together. An invalid definition or failed successor insert leaves the original `draft` with no extra Task. Idempotency is caller-scoped: a retry with the same key returns the original receipt including the same `nextDraftId`; two concurrent requests with different keys can perform the draft transition at most once, and the loser receives `409 InvalidTransition`.
@@ -82,7 +87,7 @@ A Task is the unit of work; a [Round](#rounds) is the unit of interaction. Every
 | Status | Meaning |
 | --- | --- |
 | `draft` | Captured, visible, and editable, but not authorized for execution. Unclaimable until released by a trigger. |
-| `held` | Submitted or triggered, but at least one dependency is not `finished`. Not claimable. |
+| `held` | Submitted or triggered, but at least one dependency condition is not satisfied. Not claimable. |
 | `queued` | Authorized and readiness-satisfied, waiting for an eligible Worker to claim it. No claim yet. |
 | `starting` | The Worker has claimed a Slot or accepted input from Idle. Execution has yet to open a Round. |
 | `running` | Actual execution evidence opened a Round. |
@@ -96,7 +101,7 @@ The claim spans every Round and Idle boundary. Capacity follows unreleased claim
 ### Legal Transitions
 
 - `draft -> queued` or `draft -> held` (an authorized manual or scheduled trigger) or `draft -> cancelled`.
-- `held -> queued` (a dependency `finished` or an edit made the Task ready), `queued -> held` (an edit added or reactivated an unfinished dependency), or `held -> cancelled`.
+- `held -> queued` (a dependency condition became satisfied through Finish or a durable idle Round, or an edit made the Task ready), `queued -> held` (an edit added or reactivated an unsatisfied dependency), or `held -> cancelled`.
 - `queued -> starting` (a Worker's committed claim) or `queued -> cancelled`.
 - `starting -> running` when actual execution begins and a Round opens; `starting -> idle` when input was conclusively rejected and no Round opened but native control remains usable; `starting -> finished` on a definite no-launch, or once the Worker has proven the claimed execution gone.
 - `starting -> closing` on Close before any Round opens; `running -> idle` on Round settlement under manual completion; `running -> closing` on Close or on automatic settlement that closes; `idle -> closing` on Close. A proven exit while Idle permits `idle -> finished` without another Round.
@@ -137,7 +142,7 @@ Archived is a lifecycle attribute, not a tenth status; the nine `status` values 
 Client-supplied fields may be changed only by the pending edits above. `kind`, `parentTaskId`, `sourceTaskId`, and `clientRef` are always immutable.
 
 - **Kind**: `kind` (`execution` by default, or `coordination`; see [Coordination-only Parents](#coordination-only-parents)).
-- **Relationships**: `parentTaskId`, `sourceTaskId`, `dependencies`.
+- **Relationships**: `parentTaskId`, `sourceTaskId`, `dependencies` (structured sibling edges `{ taskId, condition }`, each condition `finished` or `idle`).
 - **Classification**: `spaceId` (stable identifier of an existing [Space](spaces.md), default `"general"`, retrieval/filter and Prompt scope), `tags` (unchanged, independent free-form labels).
 - **Instruction**: `title`, `prompt`, optional `input`, `expectedOutput`, `externalReferences`, `metadata`.
 - **Routing**: `requiredCapabilities` (each must name a Hub-listed capability, see [Authorization — Capability list](authorization.md#capability-list)) and Slot choice are **hard** constraints; `preferredWorkerId`, `preferredRole`, `preferredExecutorKind` are **soft** preferences the Hub never uses to block a claim.
@@ -169,7 +174,7 @@ Task mutations (draft creation, submit, edit, manual trigger, cancel) accept an 
 
 ## Task Bundle Import
 
-- **Task Bundle Import**: A single atomic endpoint `POST /v1/task-bundles/import` submits up to 100 Tasks in one SQLite transaction, resolving bundle-local `clientRef` parent and sibling dependency references. A `clientRef` that is itself a canonical 16-character Hub Task ID is rejected before persistence. Each Task is authorized with the same readiness rules: those whose prerequisites are all `finished` after the transaction become `queued` (and appear in `eligibleTaskIds`); the rest stay `held`. It never picks a Worker and never claims a Task. Every `spaceId` must reference an existing [Space](spaces.md).
+- **Task Bundle Import**: A single atomic endpoint `POST /v1/task-bundles/import` submits up to 100 Tasks in one SQLite transaction, resolving bundle-local `clientRef` parent and sibling dependency references. A `clientRef` that is itself a canonical 16-character Hub Task ID is rejected before persistence. Each Task is authorized with the same readiness rules: those whose dependency conditions are all satisfied after the transaction become `queued` (and appear in `eligibleTaskIds`); the rest stay `held`. It never picks a Worker and never claims a Task. Every `spaceId` must reference an existing [Space](spaces.md); every dependency uses the structured `{ taskId, condition }` shape and stays within one Space.
 
 ## Business Retry
 
@@ -181,4 +186,4 @@ Submit or import a Task with immutable `kind: "coordination"` and a title. `kind
 
 Read `kind` and `status` together. A nonempty group whose children are all terminal displays `finished`. A child in `starting`, `running`, `idle` or `closing`, or an active nested group, makes it `active`. All other groups, including empty ones, display `pending`. A cancelled child counts as terminal and stays visible in subtree counts. Follow only coordination children recursively. An execution child contributes its own state even if it has children. New unfinished children change the projection immediately. No parent writes or scheduling occur.
 
-Status filters, fleet status totals and subtree counters count executions only. Unfiltered lists and snapshots include both kinds. Coordination groups have no terminal timestamp, so archival sweeps leave them in place even when all children have been archived. `archived=only` selects executions. Only execution siblings can depend on each other. Name the individual known prerequisite IDs explicitly. Adding more children never changes those edges. A cancelled execution still blocks dependents. Keep already claimed work as execution and use an explicit follow-up sibling when useful.
+Status filters, fleet status totals and subtree counters count executions only. Unfiltered lists and snapshots include both kinds. Coordination groups have no terminal timestamp, so archival sweeps leave them in place even when all children have been archived. `archived=only` selects executions. Only execution siblings in the same Space can depend on each other. Name the individual known prerequisite IDs explicitly. Adding more children never changes those edges. A cancelled execution still blocks dependents unless a durable idle Round already satisfied an `idle` condition. Keep already claimed work as execution and use an explicit follow-up sibling when useful.
