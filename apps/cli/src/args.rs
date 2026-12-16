@@ -306,9 +306,9 @@ enum Verb {
     },
     /// Follow the Hub event stream, or wait for named Tasks to change
     ///
-    /// Without targets, follow the Snapshot and event stream until --limit events. With bare
-    /// Task IDs, wait until any named Task is finished or cancelled, with --until idle until
-    /// it is actionable idle, or with --round <n> until that Round is durably settled;
+    /// Without targets, follow the Snapshot and event stream until --limit events. With up to
+    /// 64 bare Task IDs, wait until any named Task is finished or cancelled, with --until idle
+    /// until it is actionable idle, or with --round <n> until that Round is durably settled;
     /// --timeout bounds the whole wait and reaching it exits 8.
     ///
     /// Credential: Owner or Admin.
