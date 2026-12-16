@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { ArrowLeft, ArrowUpRight, ChevronDown, Mail, MailOpen } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, ChevronDown, ListFilter, Mail, MailOpen } from "lucide-react";
 import type { SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { formatCompactDateTime, formatTimestamp } from "../format";
 import { markdownParagraphs } from "../model/triage";
@@ -25,7 +25,8 @@ interface Props {
 }
 
 export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, onOpenTask, onClose, children }: Props) {
-  const { messages, marker, loading, error, hasMore, load, toggleRead } = inbox;
+  const { messages: loaded, marker, loading, error, hasMore, load, toggleRead } = inbox;
+  const [unreadOnly, setUnreadOnly] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
   const split = useRef<HTMLDivElement>(null);
@@ -33,6 +34,10 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
   const reader = useRef<HTMLDivElement>(null);
   const returning = useRef(false);
   const paging = useRef<{ button: HTMLButtonElement; last: string } | null>(null);
+  // Never replace a message under the reader when its shared marker changes.
+  const messages = useMemo(() => unreadOnly
+    ? loaded.filter(message => message.readAtMs === null || message.id === selected)
+    : loaded, [loaded, unreadOnly, selected]);
   const current = messages.find(message => message.id === selected) ?? messages[0];
   const index = messages.indexOf(current);
   const linkedId = current?.taskId;
@@ -57,13 +62,14 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
     const pending = paging.current;
     if (!pending || loading) return;
     paging.current = null;
-    const last = messages.findIndex(m => m.id === pending.last);
-    if (last < 0 || !messages[last + 1]) return;
+    const last = loaded.findIndex(m => m.id === pending.last);
+    const firstNew = loaded.slice(last + 1).find(message => !unreadOnly || message.readAtMs === null);
+    if (last < 0 || !firstNew) return;
     if (document.activeElement !== pending.button && (pending.button.isConnected || document.activeElement !== document.body)) return;
-    const next = list.current?.querySelectorAll<HTMLButtonElement>("button[data-message]")[last + 1];
+    const next = list.current?.querySelectorAll<HTMLButtonElement>("button[data-message]")[messages.indexOf(firstNew)];
     next?.focus({ preventScroll: true });
     next?.scrollIntoView?.({ block: "nearest" });
-  }, [loading, messages]);
+  }, [loading, loaded, messages, unreadOnly]);
   function select(id: string) {
     setSelected(id);
     setReading(true);
@@ -75,10 +81,17 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
       row?.focus();
       return;
     }
-    if (!reading) return;
-    if (list.current && getComputedStyle(list.current).visibility !== "hidden") row?.scrollIntoView?.({ block: "nearest" });
-    else reader.current?.focus({ preventScroll: true });
-  }, [reading, selected]);
+    if (!list.current) return;
+    if (getComputedStyle(list.current).visibility !== "hidden") row?.scrollIntoView?.({ block: "nearest" });
+    else if (reading) reader.current?.focus({ preventScroll: true });
+  }, [reading, selected, unreadOnly]);
+
+  const more = hasMore && <button type="button" className="inbox-more" aria-disabled={loading || undefined}
+    onClick={event => {
+      if (loading || !loaded.length) return;
+      paging.current = { button: event.currentTarget, last: loaded.at(-1)!.id };
+      void load(true);
+    }}>{loading && paging.current ? "Loading…" : error === "more" ? "Retry" : "Load older messages"}</button>;
 
   return (
     <WorkbenchShell label="Inbox" className="inbox-bench" fallbackRef={fallbackRef} onClose={onClose}
@@ -86,6 +99,17 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
         const next = messages[index + delta];
         if (next) select(next.id);
       }}
+      actions={loaded.length > 0 && <button type="button" className="inbox-filter" aria-pressed={unreadOnly}
+        title={unreadOnly ? "Show all messages" : "Show unread messages"} onClick={() => {
+          paging.current = null;
+          const keep = unreadOnly || unread;
+          if (!keep) {
+            setSelected(null);
+            setReading(false);
+            if (list.current) list.current.scrollTop = 0;
+          }
+          setUnreadOnly(!unreadOnly);
+        }}><ListFilter size={14} aria-hidden />Unread</button>}
       header={<div className="bench-nav">
         <button type="button" className="inbox-back" hidden={!reading} aria-label="Back to messages" onClick={event => {
           // Move focus inside the modal before hiding the compact back button.
@@ -94,18 +118,20 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
           setReading(false);
         }}><ArrowLeft size={16} aria-hidden /></button>
         <h2>Inbox</h2>
-        <span className="text-muted">{connected ? "Shared" : "Reconnecting…"}</span>
+        <span className="text-muted inbox-shared">{connected ? "Shared" : "Reconnecting…"}</span>
       </div>}
     >
       {error === "refresh" && <div className="alert alert-error" role="alert">Could not refresh Inbox.
         <button type="button" className="bench-copy" disabled={loading} onClick={() => void load()}>Retry</button>
       </div>}
       {!current ? (
-        !error && <div className="inbox-empty" role="status">
+        error !== "refresh" && <div className="inbox-empty" role="status">
           {!loading && <div className="inbox-illustration" aria-hidden>
             <TrailAnt /><TrailAnt /><Mail size={42} strokeWidth={1.2} />
           </div>}
-          {loading ? "Loading messages…" : "No messages yet"}
+          {loading ? "Loading messages…" : error === "more" ? "Could not load older messages."
+            : unreadOnly ? hasMore ? "No unread messages on loaded pages" : "No unread messages" : "No messages yet"}
+          {more}
         </div>
       ) : (
         <div ref={split} className="inbox-split" data-reading={reading || undefined}>
@@ -129,18 +155,15 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
                 tabIndex={message.id === current.id ? 0 : -1}
                 data-unread={message.readAtMs === null || undefined} onClick={() => select(message.id)}>
                 <WorkerMark id={message.senderWorkerId} label={name} />
-                <span className="inbox-sender truncate" title={message.senderWorkerId}>{name}</span>
+                <span className="inbox-sender truncate" title={message.senderWorkerId}>
+                  {name}{unreadOnly && message.readAtMs !== null && <span className="text-muted"> · Read</span>}
+                </span>
                 <time className="tabular" title={formatTimestamp(message.updatedAtMs)}>{formatCompactDateTime(message.updatedAtMs)}</time>
                 <span className="inbox-preview">{message.readAtMs === null && <span className="visually-hidden">Unread · </span>}{previews[i]}</span>
               </button>;
             })}
             {error === "more" && <p role="alert" className="text-muted">Could not load older messages.</p>}
-            {hasMore && <button type="button" className="inbox-more" aria-disabled={loading || undefined}
-              onClick={event => {
-                if (loading) return;
-                paging.current = { button: event.currentTarget, last: messages.at(-1)!.id };
-                void load(true);
-              }}>{loading && paging.current ? "Loading…" : error === "more" ? "Retry" : "Load older messages"}</button>}
+            {more}
           </nav>
           <article key={current.id} className="inbox-reader" aria-label="Message">
             <header>

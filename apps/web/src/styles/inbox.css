@@ -82,7 +82,22 @@
   overflow-wrap: anywhere;
   color: var(--text-secondary);
 }
-.inbox-list .inbox-more { display: block; text-align: center; color: var(--accent); }
+.inbox-list .inbox-more, .inbox-empty .inbox-more {
+  display: block;
+  background: transparent;
+  border: 0;
+  padding: var(--space-3);
+  cursor: pointer;
+  text-align: center;
+  color: var(--accent);
+}
+.inbox-more:hover { text-decoration: underline; }
+.inbox-bench .bench-bar .inbox-filter[aria-pressed="true"] {
+  background: var(--bg-selected);
+  color: var(--accent);
+}
+.inbox-bench .bench-nav .inbox-shared { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-bench .bench-nav { min-width: 0; }
 .inbox-reader {
   --reader-inset: clamp(20px, 3vw, 44px);
   display: flex;

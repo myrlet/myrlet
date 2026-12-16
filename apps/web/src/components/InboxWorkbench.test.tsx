@@ -12,13 +12,13 @@ const first: InboxMessage = {
 };
 const second = { ...first, id: "two", taskId: null, markdown: "Independent message", readAtMs: 2500 };
 
-function open() {
+function open(hasMore = false) {
   const toggleRead = vi.fn();
   const onOpenTask = vi.fn();
   const view = (messages: InboxMessage[], connected = true) => (
     <InboxWorkbench workers={[worker]} tasks={[makeSnapshot("linked-task", { title: "Release notes" })]}
       connected={connected} fallbackRef={{ current: null }} onOpenTask={onOpenTask} onClose={vi.fn()}
-      inbox={{ messages, loading: false, marker: null, error: null, load: vi.fn(), hasMore: false, toggleRead }} />
+      inbox={{ messages, loading: false, marker: null, error: null, load: vi.fn(), hasMore, toggleRead }} />
   );
   const { rerender } = render(view([first, second]));
   return { toggleRead, onOpenTask, update: (messages: InboxMessage[], connected = true) => rerender(view(messages, connected)) };
@@ -75,4 +75,32 @@ it("keeps one message in the tab order and supports unmodified Home and End", ()
   fireEvent.keyDown(b, { key: "Home" });
   expect(document.activeElement).toBe(a);
   expect(a.getAttribute("aria-current")).toBe("true");
+});
+
+it("retains the message being read in the unread view until the operator moves on", async () => {
+  const { update } = open();
+  fireEvent.click(screen.getByRole("button", { name: "Unread" }));
+  const list = within(screen.getByRole("navigation", { name: "Messages" }));
+  expect(list.getAllByRole("button")).toHaveLength(1);
+  const content = screen.getByRole("region", { name: "Message content" });
+  content.scrollTop = 280;
+  update([{ ...first, readAtMs: 4 }, { ...second, readAtMs: null }]);
+  expect(list.getAllByRole("button")).toHaveLength(2);
+  expect(screen.getByRole("region", { name: "Message content" })).toBe(content);
+  expect(content.scrollTop).toBe(280);
+  fireEvent.click(list.getByRole("button", { name: /Independent message/ }));
+  expect(list.getAllByRole("button")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Unread" }));
+  expect(list.getAllByRole("button")).toHaveLength(2);
+  expect(list.getByRole("button", { name: /Independent message/ }).getAttribute("aria-current")).toBe("true");
+});
+
+it("distinguishes unread filter misses on partial pages from a fully read inbox", () => {
+  const { update } = open(true);
+  update([second]);
+  fireEvent.click(screen.getByRole("button", { name: "Unread" }));
+  expect(screen.getByText("No unread messages on loaded pages")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Load older messages" })).toBeTruthy();
+  update([second, first]);
+  expect(screen.getByRole("button", { name: "Open task Release notes" })).toBeTruthy();
 });
