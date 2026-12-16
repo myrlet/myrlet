@@ -61,3 +61,18 @@ it("retains the selected message, scroll and keyboard target through an insertio
   expect(await within(content).findByText("Updated by sender")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Mark as read" })).toBeTruthy();
 });
+
+it("keeps one message in the tab order and supports unmodified Home and End", () => {
+  open();
+  const [a, b] = within(screen.getByRole("navigation", { name: "Messages" })).getAllByRole("button");
+  expect([a.tabIndex, b.tabIndex]).toEqual([0, -1]);
+  act(() => a.focus());
+  fireEvent.keyDown(a, { key: "End", shiftKey: true });
+  expect(document.activeElement).toBe(a);
+  fireEvent.keyDown(a, { key: "End" });
+  expect([a.tabIndex, b.tabIndex]).toEqual([-1, 0]);
+  expect(document.activeElement).toBe(b);
+  fireEvent.keyDown(b, { key: "Home" });
+  expect(document.activeElement).toBe(a);
+  expect(a.getAttribute("aria-current")).toBe("true");
+});

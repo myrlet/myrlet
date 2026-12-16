@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ArrowLeft, ArrowUpRight, ChevronDown, Mail, MailOpen } from "lucide-react";
 import type { SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { formatCompactDateTime, formatTimestamp } from "../format";
@@ -38,7 +38,12 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
   const linkedId = current?.taskId;
   const linkedTitle = linkedId && tasks.find(task => task.id === linkedId)?.title.trim();
   useReportPosition(split, ".inbox-content", undefined, current?.id);
-  const sender = (id: string) => workerLabel(workers.find(worker => worker.workerId === id)) || `Worker ${id.slice(-5)}`;
+  const names = useMemo(() => new Map(workers.map(worker => [worker.workerId, workerLabel(worker)])), [workers]);
+  const sender = (id: string) => names.get(id) ?? `Worker ${id.slice(-5)}`;
+  const previews = useMemo(() => messages.map(message => {
+    const [heading, body] = markdownParagraphs(message.markdown);
+    return [heading, body].filter(Boolean).join(" · ").slice(0, 240);
+  }), [messages]);
   const busy = marker !== null && !marker.error;
   const unread = current?.readAtMs === null;
   const markerError = current && marker?.id === current.id && marker.read === unread ? marker.error : null;
@@ -107,24 +112,26 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
           <nav className="inbox-list" ref={list} aria-label="Messages" onKeyDown={event => {
             if (!isPlainKey(event)) return;
             const key = event.key.toLowerCase();
-            const delta = key === "arrowdown" || key === "j" ? 1 : key === "arrowup" || key === "k" ? -1 : 0;
-            if (!delta) return;
-            event.preventDefault();
             const rows = Array.from(event.currentTarget.querySelectorAll("button"));
-            const next = rows.indexOf(event.target as HTMLButtonElement) + delta;
+            const position = rows.indexOf(event.target as HTMLButtonElement);
+            const next = {
+              arrowdown: position + 1, j: position + 1, arrowup: position - 1, k: position - 1,
+              home: 0, end: messages.length - 1,
+            }[key];
+            if (next === undefined) return;
+            event.preventDefault();
             rows[next]?.focus();
             if (messages[next]) setSelected(messages[next].id);
           }}>
-            {messages.map(message => {
+            {messages.map((message, i) => {
               const name = sender(message.senderWorkerId);
-              const [heading, body] = markdownParagraphs(message.markdown);
-              const preview = [heading, body].filter(Boolean).join(" · ").slice(0, 240);
               return <button type="button" data-message="" key={message.id} aria-current={message.id === current.id || undefined}
+                tabIndex={message.id === current.id ? 0 : -1}
                 data-unread={message.readAtMs === null || undefined} onClick={() => select(message.id)}>
                 <WorkerMark id={message.senderWorkerId} label={name} />
                 <span className="inbox-sender truncate" title={message.senderWorkerId}>{name}</span>
                 <time className="tabular" title={formatTimestamp(message.updatedAtMs)}>{formatCompactDateTime(message.updatedAtMs)}</time>
-                <span className="inbox-preview">{message.readAtMs === null && <span className="visually-hidden">Unread · </span>}{preview}</span>
+                <span className="inbox-preview">{message.readAtMs === null && <span className="visually-hidden">Unread · </span>}{previews[i]}</span>
               </button>;
             })}
             {error === "more" && <p role="alert" className="text-muted">Could not load older messages.</p>}
