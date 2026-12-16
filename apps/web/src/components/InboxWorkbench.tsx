@@ -1,19 +1,22 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { ArrowLeft, ArrowUpRight, Mail, MailOpen } from "lucide-react";
-import type { WorkerRecord } from "../api/types";
+import { ArrowLeft, ArrowUpRight, ChevronDown, Mail, MailOpen } from "lucide-react";
+import type { SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { formatCompactDateTime, formatTimestamp } from "../format";
 import { markdownParagraphs } from "../model/triage";
 import { workerLabel } from "../model/workerPresence";
 import type { useInbox } from "../state/useInbox";
+import { Popover } from "../shared/ui/Popover";
 import { isPlainKey } from "../shared/ui/isPlainKey";
 import { WorkbenchShell } from "./WorkbenchShell";
 import { TrailAnt } from "./TrailAnt";
 import { WorkerMark } from "./workers/WorkerMark";
+import { useReportPosition } from "./taskDetail/useReportPosition";
 import { MarkdownText } from "./taskDetail/MarkdownText";
 
 interface Props {
   inbox: ReturnType<typeof useInbox>;
   workers: readonly WorkerRecord[];
+  tasks: readonly SnapshotTaskSummary[];
   connected: boolean;
   fallbackRef: RefObject<HTMLButtonElement | null>;
   onOpenTask: (id: string) => void;
@@ -21,15 +24,20 @@ interface Props {
   children?: ReactNode;
 }
 
-export function InboxWorkbench({ inbox, workers, connected, fallbackRef, onOpenTask, onClose, children }: Props) {
+export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, onOpenTask, onClose, children }: Props) {
   const { messages, marker, loading, error, hasMore, load, toggleRead } = inbox;
   const [selected, setSelected] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
+  const split = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLElement>(null);
-  const reader = useRef<HTMLElement>(null);
+  const reader = useRef<HTMLDivElement>(null);
+  const returning = useRef(false);
   const paging = useRef<{ button: HTMLButtonElement; last: string } | null>(null);
   const current = messages.find(message => message.id === selected) ?? messages[0];
   const index = messages.indexOf(current);
+  const linkedId = current?.taskId;
+  const linkedTitle = linkedId && tasks.find(task => task.id === linkedId)?.title.trim();
+  useReportPosition(split, ".inbox-content", undefined, current?.id);
   const sender = (id: string) => workerLabel(workers.find(worker => worker.workerId === id)) || `Worker ${id.slice(-5)}`;
   const busy = marker !== null && !marker.error;
   const unread = current?.readAtMs === null;
@@ -56,8 +64,13 @@ export function InboxWorkbench({ inbox, workers, connected, fallbackRef, onOpenT
     setReading(true);
   }
   useLayoutEffect(() => {
-    if (!reading) return;
     const row = list.current?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (returning.current) {
+      returning.current = false;
+      row?.focus();
+      return;
+    }
+    if (!reading) return;
     if (list.current && getComputedStyle(list.current).visibility !== "hidden") row?.scrollIntoView?.({ block: "nearest" });
     else reader.current?.focus({ preventScroll: true });
   }, [reading, selected]);
@@ -69,10 +82,12 @@ export function InboxWorkbench({ inbox, workers, connected, fallbackRef, onOpenT
         if (next) select(next.id);
       }}
       header={<div className="bench-nav">
-        {reading && <button type="button" className="inbox-back" aria-label="Back to messages" onClick={() => {
+        <button type="button" className="inbox-back" hidden={!reading} aria-label="Back to messages" onClick={event => {
+          // Move focus inside the modal before hiding the compact back button.
+          event.currentTarget.closest<HTMLElement>(".bench")?.focus({ preventScroll: true });
+          returning.current = true;
           setReading(false);
-          requestAnimationFrame(() => list.current?.querySelector<HTMLElement>('[aria-current="true"]')?.focus());
-        }}><ArrowLeft size={16} aria-hidden /></button>}
+        }}><ArrowLeft size={16} aria-hidden /></button>
         <h2>Inbox</h2>
         <span className="text-muted">{connected ? "Shared" : "Reconnecting…"}</span>
       </div>}
@@ -88,7 +103,7 @@ export function InboxWorkbench({ inbox, workers, connected, fallbackRef, onOpenT
           {loading ? "Loading messages…" : "No messages yet"}
         </div>
       ) : (
-        <div className="inbox-split" data-reading={reading || undefined}>
+        <div ref={split} className="inbox-split" data-reading={reading || undefined}>
           <nav className="inbox-list" ref={list} aria-label="Messages" onKeyDown={event => {
             if (!isPlainKey(event)) return;
             const key = event.key.toLowerCase();
@@ -120,15 +135,28 @@ export function InboxWorkbench({ inbox, workers, connected, fallbackRef, onOpenT
                 void load(true);
               }}>{loading && paging.current ? "Loading…" : error === "more" ? "Retry" : "Load older messages"}</button>}
           </nav>
-          <article key={current.id} ref={reader} className="inbox-reader" tabIndex={-1} aria-label="Message">
+          <article key={current.id} className="inbox-reader" aria-label="Message">
             <header>
-              <WorkerMark id={current.senderWorkerId} label={sender(current.senderWorkerId)} />
-              <div className="inbox-identity">
-                <h3 title={current.senderWorkerId}>{sender(current.senderWorkerId)}</h3>
-                <time className="tabular" title={`Sent ${formatTimestamp(current.createdAtMs)}`}>
-                  {current.updatedAtMs !== current.createdAtMs && "Updated "}{formatTimestamp(current.updatedAtMs)}
-                </time>
-              </div>
+              <Popover className="inbox-details" label="Message details" trigger={
+                <button className="inbox-identity" type="button" aria-label={`Message details from ${sender(current.senderWorkerId)}`}>
+                  <WorkerMark id={current.senderWorkerId} label={sender(current.senderWorkerId)} />
+                  <span className="inbox-from truncate">{sender(current.senderWorkerId)}</span>
+                  <ChevronDown size={13} aria-hidden />
+                  <time className="tabular">{current.updatedAtMs !== current.createdAtMs && "Updated "}
+                    {formatCompactDateTime(current.updatedAtMs)}
+                  </time>
+                </button>
+              }>
+                <strong>{sender(current.senderWorkerId)}</strong>
+                <div className="mono text-muted">{current.senderWorkerId}</div>
+                <dl className="context-values">
+                  <div><dt>Sent</dt><dd>{formatTimestamp(current.createdAtMs)}</dd></div>
+                  {current.updatedAtMs !== current.createdAtMs && (
+                    <div><dt>Updated</dt><dd>{formatTimestamp(current.updatedAtMs)}</dd></div>
+                  )}
+                  <div><dt>Shared status</dt><dd>{current.readAtMs === null ? "Unread" : `Read ${formatTimestamp(current.readAtMs)}`}</dd></div>
+                </dl>
+              </Popover>
               <button type="button" className="bench-copy" aria-disabled={!connected || busy || undefined}
                 title="Changes the read status for all operators" onClick={() => {
                   if (connected && !busy) void toggleRead(current);
@@ -140,9 +168,17 @@ export function InboxWorkbench({ inbox, workers, connected, fallbackRef, onOpenT
             {markerError && <p className="alert alert-error" role="alert">{markerError}
               <button type="button" className="bench-copy" disabled={!connected} onClick={() => void toggleRead(current)}>Retry</button>
             </p>}
-            {current.taskId && <button type="button" className="task-section-link inbox-task" title={current.taskId}
-              onClick={() => current.taskId && onOpenTask(current.taskId)}>Open task #{current.taskId.slice(-6)} <ArrowUpRight size={14} aria-hidden /></button>}
-            <MarkdownText markdown={current.markdown} />
+            {linkedId && <button type="button" className="task-section-link inbox-task" title={linkedId}
+              aria-label={`Open task ${linkedTitle || linkedId}`} onClick={() => onOpenTask(linkedId)}>
+              <span className="truncate">{linkedTitle || `Open task #${linkedId.slice(-6)}`}</span>
+              <ArrowUpRight size={14} aria-hidden />
+            </button>}
+            <div ref={reader} tabIndex={0} className="inbox-content" role="region" aria-label="Message content"
+              onKeyDown={event => {
+                if (event.key === "ArrowUp" || event.key === "ArrowDown") event.stopPropagation();
+              }}>
+              <MarkdownText markdown={current.markdown} />
+            </div>
           </article>
         </div>
       )}

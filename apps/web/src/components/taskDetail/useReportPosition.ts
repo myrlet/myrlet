@@ -38,7 +38,7 @@ export function reportPosition(reader: HTMLElement, split: HTMLElement) {
   const header = reader.querySelector(".bench-result > .detail-section-head")?.getBoundingClientRect();
   if (header && header.top > bounds.top + 1) return saved;
   const edge = header?.bottom ?? bounds.top;
-  const markdown = reader.querySelector(".bench-result .result-markdown, .round-result .result-markdown");
+  const markdown = reader.querySelector(".bench-result .result-markdown, .round-result .result-markdown, .inbox-content > .result-markdown");
   if (!markdown || markdown.getBoundingClientRect().top > edge + 32) return saved;
   const block = readingBlock(markdown, edge);
   if (!block) return saved;

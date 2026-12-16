@@ -260,6 +260,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             <InboxWorkbench
               inbox={inbox}
               workers={workers}
+              tasks={tasks}
               connected={hub.connection === "connected"}
               fallbackRef={inboxTriggerRef}
               onOpenTask={id => navigation.open(id, "Inbox")}
