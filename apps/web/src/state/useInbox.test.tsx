@@ -76,3 +76,21 @@ it("clears forbidden content and reports an expired session", async () => {
   await act(() => result.current.load());
   expect(fail).toHaveBeenCalledWith(client);
 });
+
+it("finishes an in-flight continuation before applying a burst of live updates", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  let finish!: (p: InboxPage) => void;
+  const read = vi.spyOn(client, "listInbox").mockResolvedValueOnce(page("ab", "cursor"))
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce(page("xyzab", "after-b")).mockResolvedValueOnce(page("cd", "after-d"));
+  const { result, rerender } = mount(client);
+  await waitFor(() => expect(result.current.messages).toHaveLength(2));
+  act(() => { void result.current.load(true); });
+  rerender({ session: client, revision: 1 });
+  rerender({ session: client, revision: 2 });
+  expect(read).toHaveBeenCalledTimes(2);
+  await act(async () => finish(page("cd", "old")));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  expect(read.mock.calls.map(call => call[0])).toEqual([null, "cursor", null, "after-b"]);
+  expect(result.current.messages.map(m => m.id).join("")).toEqual("xyzabcd");
+});

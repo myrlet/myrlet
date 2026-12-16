@@ -12,6 +12,7 @@ import { useCallback, useState } from "react";
 import type { ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { HubClient } from "../api/client";
 import type { SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { makeSnapshot, makeTaskRecord, makeWorker, workerDetail } from "../test/fixtures";
 import { taskStateOf } from "../model/taskState";
@@ -34,6 +35,7 @@ type WorkspaceHub = ComponentProps<typeof AuthenticatedWorkspace>["hub"];
 
 function Harness({
   calls,
+  client = null,
   tasks = [TARGET, OTHER, ENDED],
   settings = { requireWorkerApproval: false },
   settingsError = null,
@@ -43,6 +45,7 @@ function Harness({
   logout = () => undefined,
 }: {
   readonly calls: (string | null)[];
+  readonly client?: HubClient | null;
   readonly tasks?: readonly SnapshotTaskSummary[];
   readonly settings?: { requireWorkerApproval: boolean } | null;
   readonly settingsError?: string | null;
@@ -106,7 +109,7 @@ function Harness({
     settingsError,
     adminAuthorization,
     updateSecurityTrust: async () => undefined,
-    clientRef: { current: null },
+    clientRef: { current: client },
     activityHint: null,
   } as unknown as WorkspaceHub;
 
@@ -628,4 +631,28 @@ describe("AuthenticatedWorkspace sign-out guard", () => {
     const disconnect = screen.getByRole("menuitem", { name: /Disconnect/ });
     expect(disconnect.getAttribute("aria-disabled")).toBe("true");
   });
+});
+
+it("only loads Inbox for a confirmed Admin and immediately discards it after access loss", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const list = vi.spyOn(client, "listInbox").mockResolvedValue({
+    messages: [{ id: "sample", senderWorkerId: WORKER.workerId, taskId: null, markdown: "Review handoff",
+      createdAtMs: 1, updatedAtMs: 1, readAtMs: null }], nextCursor: null,
+  });
+  const app = (adminAuthorization: "confirmed" | "denied" | "unknown") => (
+    <Harness calls={[]} client={client} tasks={[]} adminAuthorization={adminAuthorization} />
+  );
+  const view = render(app("unknown"));
+  expect(screen.queryByRole("button", { name: "Inbox" })).toBeNull();
+  expect(list).not.toHaveBeenCalled();
+  view.rerender(app("confirmed"));
+  const trigger = screen.getByRole("button", { name: "Inbox" });
+  await waitFor(() => expect(trigger.hasAttribute("data-unread")).toBe(true));
+  fireEvent.click(trigger);
+  const panel = screen.getByRole("dialog", { name: "Inbox" });
+  expect(within(panel).getByRole("button", { name: "Mark as read" })).toBeTruthy();
+  view.rerender(app("denied"));
+  expect(screen.queryByRole("dialog", { name: "Inbox" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Inbox" })).toBeNull();
+  expect(list).toHaveBeenCalledTimes(1);
 });
