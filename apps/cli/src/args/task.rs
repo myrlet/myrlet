@@ -357,8 +357,17 @@ pub(super) fn control(
     }))
 }
 
-/// A targeted wait names each Task once.
+/// Most Task IDs one targeted wait accepts; bounds a polling round's aggregate read fan-out.
+pub(super) const MAX_WATCH_TARGETS: usize = 64;
+
+/// A targeted wait names each Task once, within the bounded target list.
 pub(super) fn distinct(targets: &[String]) -> Result<(), CliError> {
+    if targets.len() > MAX_WATCH_TARGETS {
+        return Err(usage(format!(
+            "watch accepts at most {MAX_WATCH_TARGETS} Task IDs, got {}",
+            targets.len()
+        )));
+    }
     for (index, target) in targets.iter().enumerate() {
         if targets[..index].contains(target) {
             return Err(usage(format!(

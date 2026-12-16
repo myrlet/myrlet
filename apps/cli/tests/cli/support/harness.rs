@@ -72,6 +72,10 @@ pub(crate) struct Hub {
     pub(crate) unavailable_tasks: Arc<Mutex<HashSet<String>>>,
     /// Per-Task delay before a full Task read answers, used to exercise the deadline.
     pub(crate) task_read_delays: Arc<Mutex<HashMap<String, std::time::Duration>>>,
+    /// Full Task reads currently awaiting a response in the stub.
+    pub(crate) task_reads_in_flight: Arc<Mutex<usize>>,
+    /// Peak concurrent full Task reads observed by the stub.
+    pub(crate) task_reads_max_in_flight: Arc<Mutex<usize>>,
     /// One confirmed Artifact advertised on Task detail and served by its download route.
     pub(crate) artifact: Arc<Mutex<Option<ArtifactStub>>>,
     /// Number of upcoming `GET /v1/snapshot` reads to answer with a retryable `503`.
@@ -84,6 +88,27 @@ pub(crate) struct Hub {
     pub(crate) rejected_request_ids: Arc<Mutex<HashMap<String, String>>>,
     /// Task IDs whose protected claim the stub reports as released.
     pub(crate) released_claims: Arc<Mutex<HashSet<String>>>,
+}
+
+/// Tracks concurrent full Task reads in the stub and the peak observed.
+struct ReadInFlight(Arc<Mutex<usize>>);
+
+impl ReadInFlight {
+    fn enter(current: Arc<Mutex<usize>>, peak: Arc<Mutex<usize>>) -> Self {
+        let mut active = current.lock().unwrap();
+        *active += 1;
+        let mut highest = peak.lock().unwrap();
+        *highest = (*highest).max(*active);
+        drop(highest);
+        drop(active);
+        Self(current)
+    }
+}
+
+impl Drop for ReadInFlight {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap() -= 1;
+    }
 }
 
 /// A confirmed Artifact the stub advertises and serves.
@@ -191,6 +216,8 @@ pub(crate) fn router(hub: Hub) -> Router {
     let unavailable_tasks = Arc::clone(&hub.unavailable_tasks);
     let forbidden_tasks = Arc::clone(&hub.forbidden_tasks);
     let task_read_delays = Arc::clone(&hub.task_read_delays);
+    let task_reads_in_flight = Arc::clone(&hub.task_reads_in_flight);
+    let task_reads_max_in_flight = Arc::clone(&hub.task_reads_max_in_flight);
     let device_token_reply = Arc::clone(&hub.device_token_reply);
     let task_read_artifact = Arc::clone(&hub.artifact);
     let download_artifact = Arc::clone(&hub.artifact);
@@ -544,11 +571,15 @@ pub(crate) fn router(hub: Hub) -> Router {
                 let unavailable_tasks = Arc::clone(&unavailable_tasks);
                 let forbidden_tasks = Arc::clone(&forbidden_tasks);
                 let task_read_delays = Arc::clone(&task_read_delays);
+                let task_reads_in_flight = Arc::clone(&task_reads_in_flight);
+                let task_reads_max_in_flight = Arc::clone(&task_reads_max_in_flight);
                 let task_input = Arc::clone(&task_input);
                 let artifact = Arc::clone(&task_read_artifact);
                 let rejected_request_ids = Arc::clone(&rejected_request_ids);
                 let released_claims = Arc::clone(&released_claims);
                 async move {
+                    let _in_flight =
+                        ReadInFlight::enter(task_reads_in_flight, task_reads_max_in_flight);
                     let delay = task_read_delays.lock().unwrap().get(&id).copied();
                     if let Some(delay) = delay {
                         tokio::time::sleep(delay).await;

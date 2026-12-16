@@ -509,3 +509,82 @@ async fn round_watch_distinguishes_settled_and_not_yet_observed() {
         .iter()
         .any(|request| request.path == format!("/v1/tasks/{id}/rounds/9")));
 }
+
+#[tokio::test]
+async fn targeted_watch_bounds_concurrent_task_reads() {
+    let hub = Hub::default();
+    let targets: Vec<String> = (0..24).map(|index| format!("WATCH{index:011}")).collect();
+    for id in &targets[..targets.len() - 1] {
+        set_status(&hub, id, "running");
+    }
+    let terminal = targets.last().unwrap();
+    set_status(&hub, terminal, "finished");
+    for id in &targets {
+        delay_task_read(&hub, id, Duration::from_millis(80));
+    }
+    let url = start(hub.clone()).await;
+    let mut args: Vec<&str> = vec!["--json", "watch"];
+    args.extend(targets.iter().map(String::as_str));
+
+    let (out, err) = ok(&args, &url).await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "terminal");
+    assert_eq!(decision["terminal"][0]["id"], terminal.as_str());
+    assert_eq!(
+        decision["remaining"],
+        json!(targets[..targets.len() - 1]
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()),
+        "argument order is preserved"
+    );
+    let peak = *hub.task_reads_max_in_flight.lock().unwrap();
+    assert!(peak > 1, "healthy targets still poll concurrently: {peak}");
+    assert!(peak <= 8, "aggregate request fan-out is bounded: {peak}");
+}
+
+#[tokio::test]
+async fn a_slow_concurrency_window_does_not_starve_a_later_terminal_target() {
+    let hub = Hub::default();
+    let targets: Vec<String> = (0..9).map(|index| format!("WATCH{index:011}")).collect();
+    for id in &targets[..8] {
+        set_status(&hub, id, "running");
+        delay_task_read(&hub, id, Duration::from_secs(5));
+    }
+    let terminal = targets.last().unwrap();
+    set_status(&hub, terminal, "finished");
+    let url = start(hub.clone()).await;
+    let mut args: Vec<&str> = vec!["--json", "watch", "--timeout", "4"];
+    args.extend(targets.iter().map(String::as_str));
+
+    let started = Instant::now();
+    let (out, err) = ok(&args, &url).await;
+    assert_eq!(err, "");
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "the later target is read once a bounded read finishes"
+    );
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "terminal");
+    assert_eq!(decision["terminal"][0]["id"], terminal.as_str());
+    assert_eq!(decision["remaining"].as_array().unwrap().len(), 8);
+}
+
+#[tokio::test]
+async fn targeted_watch_rejects_more_targets_than_the_bound_before_contacting_the_hub() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let targets: Vec<String> = (0..65).map(|index| format!("WATCH{index:011}")).collect();
+    let mut args: Vec<&str> = vec!["watch"];
+    args.extend(targets.iter().map(String::as_str));
+
+    let (code, out, err) = ok_err(&args, &url).await;
+    assert_eq!(code, ExitCode::from(2u8), "{err}");
+    assert!(out.is_empty(), "{out}");
+    assert!(err.contains("64"), "{err}");
+    assert!(
+        hub.all().is_empty(),
+        "a usage error never starts a Hub request"
+    );
+}
