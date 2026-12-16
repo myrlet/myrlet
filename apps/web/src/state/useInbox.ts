@@ -49,9 +49,17 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
       return true;
     }
     if (cause.status === 403) {
+      // A late response from before the denial must not restore message text.
+      request.current?.controller.abort();
+      write.current?.abort();
+      request.current = null;
+      write.current = null;
       latest.current = null;
       setPage(null);
       setMarker(null);
+      setLoading(false);
+      setError("refresh");
+      return true;
     }
     return false;
   }, [client, failSession]);
@@ -103,7 +111,8 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
         setError(null);
       } catch (cause) {
         if (read.controller.signal.aborted) return;
-        if (!rejected(cause)) setError(more && latest.current ? "more" : "refresh");
+        if (rejected(cause)) return;
+        setError(more && latest.current ? "more" : "refresh");
       }
       more = false;
     } while (read.again);

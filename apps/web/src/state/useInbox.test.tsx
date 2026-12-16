@@ -145,3 +145,21 @@ it("retires a failed marker attempt after another operator changes it", async ()
   await act(() => result.current.toggleRead(m));
   expect(write.mock.calls[0][2]).not.toBe(write.mock.calls[1][2]);
 });
+
+it("discards a stale list response after the read-marker request is forbidden", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  let finish!: (p: InboxPage) => void;
+  const read = vi.spyOn(client, "listInbox").mockResolvedValueOnce(page("a"))
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  vi.spyOn(client, "setInboxRead").mockRejectedValueOnce(new HubApiError(403, "Forbidden", "Denied"));
+  const { result, rerender } = mount(client);
+  await waitFor(() => expect(result.current.messages).toHaveLength(1));
+  rerender({ session: client, revision: 1 });
+  await act(() => result.current.toggleRead(message("a")));
+  expect(result.current.messages).toHaveLength(0);
+  await act(async () => finish(page("a")));
+  expect(result.current.messages).toHaveLength(0);
+  expect(read.mock.calls[1][1]?.aborted).toBe(true);
+  expect(result.current.loading).toBe(false);
+  expect(result.current.marker).toBeNull();
+});

@@ -194,7 +194,10 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
         }
         if (loadError instanceof HubApiError && loadError.status === 404) {
           resetDetail();
-          setDetailError("This Task no longer exists on the Hub.");
+          // Drop any previously visible record, but keep the reference that
+          // the workbench's Retry action must read if access is restored.
+          selectedIdRef.current = taskId;
+          setDetailError("This task is missing or you no longer have access.");
           return;
         }
         // A foreground failure is stated in the panel with the last known
