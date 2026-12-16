@@ -159,7 +159,10 @@ function buildSignal(
         completionPolicy === "manual"
           ? eligible.filter((worker) => worker.inventory?.executors.some((e) => e.kind !== "process"))
           : eligible;
-      if (allEligibleSlotsFull(compatible)) {
+      // The global inventory carries no explicit Space grants. A custom Space
+      // can exclude every otherwise matching Worker, even when all are busy.
+      const spaceId = "task" in task ? task.task.spaceId : task.spaceId;
+      if (spaceId === "general" && allEligibleSlotsFull(compatible)) {
         return simpleSignal("Waiting for a free Slot", "Waiting for a free Slot", "slot");
       }
       return simpleSignal("Waiting for a Worker to claim", "Waiting for a Worker to claim", "worker");

@@ -317,3 +317,9 @@ it("distinguishes scheduled and manual repeats without releasing a draft by its 
   expect(selectTaskPresentation(makeTaskRecord("once", { status: "draft", task: { repeat: true, triggerAtMs: 3000 } })).signal.text)
     .toContain("Next draft is manual");
 });
+
+it("does not infer a slot wait from the global fleet in a restricted Space", () => {
+  const task = makeSnapshot("restricted", { status: "queued", spaceId: "private" });
+  const full = makeWorker("full", { activeTasks: 1, inventory: { slots: 1, capabilities: [], executors: [] } });
+  expect(selectTaskPresentation(task, { workers: [full] }).signal.text).toBe("Waiting for a Worker to claim");
+});

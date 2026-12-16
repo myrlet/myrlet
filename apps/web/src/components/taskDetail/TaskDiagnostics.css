@@ -91,3 +91,14 @@
   .bench-reader .blocker-link { position: relative; }
   .bench-reader .blocker-id { position: absolute; right: var(--space-2); top: var(--space-3); }
 }
+
+.queue-diagnostic { padding-block: var(--space-3); overflow-wrap: anywhere; font-size: var(--type-body); }
+.queue-diagnostic header, .queue-scope { display: flex; align-items: center; gap: var(--space-2); }
+.queue-diagnostic h3 { margin: 0; font-size: var(--type-panel-title); font-weight: 600; }
+.queue-diagnostic header svg { flex: none; color: var(--text-secondary); }
+.queue-scope { flex-wrap: wrap; margin-top: var(--space-2); color: var(--text-muted); font-size: var(--type-fact); }
+.queue-scope > span + span::before { content: "·"; margin-inline-end: var(--space-2); }
+.queue-diagnostic p { color: var(--text-secondary); margin: var(--space-5) 0 var(--space-3); line-height: 1.6; }
+.queue-diagnostic .context-values { margin-bottom: var(--space-3); }
+.queue-diagnostic .context-values div { flex-wrap: wrap; }
+.queue-diagnostic .context-values dt { min-width: 0; max-width: 100%; }

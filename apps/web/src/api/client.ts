@@ -26,7 +26,9 @@ import type {
   RoundDetail,
   RoundPage,
   SecurityTrustSettings,
+  SpaceGrantList,
   SpaceListResponse,
+  TaskEligibility,
   TaskActivityResponse,
   TaskListResponse,
   TaskReadResponse,
@@ -317,6 +319,14 @@ export class HubClient {
   /** The Admin-managed capability list, available to any authenticated tier. */
   async listCapabilities(): Promise<CapabilityListResponse> {
     return this.request<CapabilityListResponse>("GET", "/v1/capabilities");
+  }
+
+  getTaskEligibility(id: string, signal?: AbortSignal): Promise<TaskEligibility> {
+    return this.request("GET", `/v1/tasks/${encodeURIComponent(id)}/eligibility`, { signal });
+  }
+
+  listSpaceGrants(id: string, signal?: AbortSignal): Promise<SpaceGrantList> {
+    return this.request("GET", `/v1/spaces/${encodeURIComponent(id)}/grants`, { signal });
   }
 
   /** The Space catalog (Owner/Admin). */

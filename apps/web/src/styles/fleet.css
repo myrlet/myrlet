@@ -828,3 +828,16 @@
   .worker-columns { scroll-snap-type: x proximity; }
   .worker-column { scroll-snap-align: start; }
 }
+
+.worker-grant {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--type-fact);
+  color: var(--text-primary);
+}
+.worker-grant .bench-copy { padding-inline: 0; font-size: var(--type-body); font-weight: 500; }
+.worker-grant svg, .worker-grant > span { flex: none; }
+.worker-access p.worker-section-note { white-space: normal; margin: var(--space-1) 0 0; line-height: 1.5; }
+.worker-grant-level { margin-inline-start: auto; font-size: var(--type-meta); }

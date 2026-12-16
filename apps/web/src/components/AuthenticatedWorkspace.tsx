@@ -48,6 +48,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const inbox = useInbox(inboxEnabled ? hub.clientRef.current : null, hub.inboxRevision, inboxOpen, hub.failSession);
   const inboxTriggerRef = useRef<HTMLButtonElement>(null);
   const workersOpen = surface === "workers" || fromWorkers;
+  const inspectSpace = useWorkspaceStore(s => s.surface?.kind === "workers" ? s.surface.spaceId : undefined);
   const openOverlay = useWorkspaceStore((s) => s.openOverlay);
   const closeSurface = useWorkspaceStore((s) => s.closeSurface);
   useEffect(() => {
@@ -140,7 +141,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       fallbackRef={listTriggerRef}
       onInspectWorkers={() => {
         clearSelection();
-        if (!fromWorkers) selectProjection("workers");
+        if (!fromWorkers) useWorkspaceStore.getState().openWorkersWorkbench(undefined, hub.selectedTask?.task.spaceId);
       }}
     />
   );
@@ -153,6 +154,9 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
          failure proves nothing: fail closed until the Admin-only read succeeds. */
       canManage={hub.adminAuthorization === "confirmed"}
       returnFocusRef={settingsTriggerRef}
+      spaces={spaces}
+      initialSpace={inspectSpace ?? currentSpace}
+      accessSession={hub}
       baseUrl={baseUrl}
       workers={workers}
       tasks={tasks}

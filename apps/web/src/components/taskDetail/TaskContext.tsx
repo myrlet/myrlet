@@ -22,6 +22,7 @@ export function TaskContext({
   onSelect,
   onOpenPlan,
   blockersInReader,
+  queueInReader,
   cancellationInReader,
   initiallyExpanded = false,
   compact,
@@ -34,6 +35,7 @@ export function TaskContext({
   onSelect: (id: string) => void;
   onOpenPlan?: () => void;
   blockersInReader: boolean;
+  queueInReader: boolean;
   cancellationInReader: boolean;
   initiallyExpanded?: boolean;
   compact: boolean;
@@ -179,7 +181,7 @@ export function TaskContext({
           )}
         </div>
       )}
-      {m.status === "queued" && (
+      {m.status === "queued" && !queueInReader && (
         <CapabilityDiagnostic
           required={m.requiredCapabilities}
           workers={hub.workers}

@@ -26,8 +26,8 @@ export type TaskKind = "execution" | "coordination";
 /**
  * The nine Hub-owned execution states; no success/failure verdict.
  *
- * A `draft` captures work without authorizing execution; only an explicit
- * manual trigger releases it. `starting`, `running`, `idle`, and `closing` are
+ * A `draft` captures work without authorizing execution. A manual or
+ * scheduled trigger releases it. `starting`, `running`, `idle`, and `closing` are
  * the claimed states: they hold the Task's claim and Slot, and `idle` is
  * availability between Rounds rather than evidence of completed work. `closing`
  * drains accepted work before Finish. `finished` and `cancelled` are terminal.
@@ -726,6 +726,31 @@ export interface WorkerUpdateResponse {
   permissionTier: PermissionTier;
   name: string | null;
   roles: string[];
+}
+
+export interface TaskEligibility {
+  taskId: TaskId;
+  claimable: boolean;
+  blockedBy: BlockingDependency[];
+  diagnostics: {
+    onlineEligibleWorkerCount: number;
+    missingCapabilities: string[];
+    workerWithPreferredRoleOnline: boolean | null;
+    workerWithPreferredExecutorKindOnline: boolean | null;
+    queuedForMs: number | null;
+  };
+}
+
+export type SpaceAccessLevel = "read" | "execute" | "collaborate";
+export interface SpaceGrantList {
+  spaceId: SpaceId;
+  grants: {
+    spaceId: SpaceId;
+    workerId: WorkerId;
+    level: SpaceAccessLevel;
+    createdAtMs: number;
+    updatedAtMs: number;
+  }[];
 }
 
 /** One persistent logical Space grouping Tasks. */
