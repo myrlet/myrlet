@@ -136,17 +136,24 @@ pub async fn web_logout(
     // mismatched one, so a bare cross-site form cannot silently clear a session either.
     ensure_same_origin(&headers)?;
     let secure = request_is_https(&headers);
-    let mut invalidation = None;
-    if let Some(session) = web_cookie_token(&headers) {
-        // A failed server-side delete must not look like a successful logout: the cookie
-        // would be cleared in the browser while a copied session row stayed valid.
-        let (_, event) = state
-            .store
-            .delete_web_admin_session(session.to_string(), now_ms())
-            .await
-            .map_err(ApiError::from)?;
-        invalidation = event;
-    }
+    let invalidation = match web_cookie_token(&headers) {
+        Some(session) => {
+            let session = session.to_owned();
+            let timestamp = now_ms();
+            crate::http::run_bounded(state.clone(), async move {
+                // A failed server-side delete must not look like a successful logout: the
+                // cookie would be cleared in the browser while a copied session row stayed
+                // valid.
+                let (_, event) = state
+                    .store
+                    .delete_web_admin_session(session, timestamp)
+                    .await?;
+                Ok(event)
+            })
+            .await?
+        }
+        None => None,
+    };
     // Reuse the existing Web-session invalidation so streams authenticated by this session
     // revalidate and close now, rather than waiting for the periodic safety tick. Streams
     // belonging to other browser sessions revalidate successfully and keep running.

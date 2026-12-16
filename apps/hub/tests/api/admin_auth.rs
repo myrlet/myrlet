@@ -565,6 +565,23 @@ async fn logout_clears_the_cookie_without_revoking_the_shared_token() {
 }
 
 #[tokio::test]
+async fn logout_is_a_bounded_command_refused_during_shutdown() {
+    let hub = start().await;
+    let token = create_web_token(&hub).await;
+    let cookie = login(&hub, &token).await;
+    hub.state().begin_shutdown();
+
+    let response = reqwest::Client::new()
+        .post(format!("{}/v1/auth/web/logout", hub.base))
+        .header(ORIGIN, &hub.base)
+        .header(COOKIE, &cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 503);
+}
+
+#[tokio::test]
 async fn a_cookie_authenticated_write_requires_a_matching_origin() {
     let hub = start().await;
     let token = create_web_token(&hub).await;
