@@ -14,10 +14,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use execution::{ExecutorAdapter, LocalTaskRecord, Probe};
+use execution::{ExecutorAdapter, LocalTaskRecord};
 use protocol::{
-    ControlAnswer, ControlOperation, ControlOutcome, ControlReason, TaskControlPayload,
-    TaskControlReply, NATIVE_CONTROL_BOUND_MS,
+    ControlAnswer, ControlOutcome, ControlReason, TaskControlPayload, TaskControlReply,
+    NATIVE_CONTROL_BOUND_MS,
 };
 use tokio::sync::mpsc;
 
@@ -73,33 +73,6 @@ impl RuntimeCore {
         let Some(record) = self.store.get(&request.task_id) else {
             return unavailable(ControlReason::NoLiveExecution);
         };
-        let recovered_close = entry.as_ref().filter(|entry| {
-            entry.is_recovered_manual_idle()
-                && record.awaiting_manual_input()
-                && request.operation == ControlOperation::Close
-        });
-        if let Some(entry) = recovered_close {
-            // The restarted Worker holds no live native control for the idle Task, but an
-            // authorized Close still finishes it once the old execution is proven gone (or
-            // immediately when the recovery probe proved it already gone).
-            let gone = record
-                .execution_ref
-                .as_ref()
-                .is_none_or(|reference| super::recovery::probe(reference.as_str()) == Probe::Gone);
-            if gone {
-                self.conclude_handling(&record.task_id, protocol::RoundEndReason::Terminated)
-                    .await;
-            } else {
-                entry.mark_finish_recovered_idle_requested();
-            }
-            return ControlAnswer {
-                outcome: ControlOutcome::Accepted,
-                delivery: None,
-                reason: None,
-                round_number: None,
-                starts_round: false,
-            };
-        }
         if handling_ended(&record) {
             return unavailable(ControlReason::NoLiveExecution);
         }

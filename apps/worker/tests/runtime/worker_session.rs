@@ -530,6 +530,11 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     .expect("control socket reachable");
     assert!(done.local_receipt);
     assert_eq!(done.hub_confirmed, Some(true));
+    assert!(
+        !done.outcome.contains("handling ended") && !done.outcome.contains("handling recorded"),
+        "done reconciles the Result and never claims handling ended: {}",
+        done.outcome
+    );
     assert!(matches!(hub.next_report().await, Report::Result { .. }));
 
     let check = protocol::send(
