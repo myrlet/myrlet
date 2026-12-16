@@ -249,15 +249,15 @@ function TriageBody({ model: m, density }: { model: TaskPresentation; density?: 
   if (status === "held" && signal.tone === "blocked") {
     const { blockers } = m;
     return (
-      <div className="triage-plan" title={signal.ariaText}>
+      <div className="triage-plan triage-blockers" title={signal.ariaText}>
         <div className="triage-line">
           <Lock size={12} aria-hidden />
           <span className="truncate">{blockers.length === 1 ? "Blocked by 1 task" : signal.text}</span>
         </div>
         {blockers.slice(0, expanded ? 4 : 2).map(task => (
-          <div className="triage-line" key={task.id} title={`Requires ${DEPENDENCY_LABELS[task.condition].toLowerCase()}`}>
+          <div className="triage-line" key={task.id} title={`${task.title} · Requires ${DEPENDENCY_LABELS[task.condition].toLowerCase()}`}>
             <span className="truncate">{task.title}</span>
-            {expanded && <span>{DEPENDENCY_LABELS[task.condition]}</span>}
+            {expanded && <span className="triage-condition">{DEPENDENCY_LABELS[task.condition]}</span>}
             {expanded && !!task.rounds?.knownSteps && (
               <span className="triage-blocker-progress tabular" title="Reported steps across rounds">
                 {formatRoundStepCounts(task.rounds)}

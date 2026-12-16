@@ -545,7 +545,20 @@
   line-height: 1.24;
 }
 .atlas-node[data-density="expanded"] .triage-plan .triage-line span:last-child:not(.truncate) { flex: none; }
-.triage-blocker-progress { margin-left: auto; color: var(--text-muted); flex: none; }
+/* Shared columns keep the outcome edge stable when only some prerequisites report steps. */
+.atlas-node[data-density="expanded"] .triage-blockers {
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  column-gap: var(--space-2);
+  & > .triage-line { grid-column: 1 / -1; }
+  & > .triage-line:not(:first-child) {
+    display: grid;
+    grid-template-columns: subgrid;
+    column-gap: inherit;
+  }
+  & .triage-condition { color: var(--text-secondary); white-space: nowrap; }
+  & .triage-line > :last-child { grid-column: -2; text-align: end; }
+}
+.triage-blocker-progress { justify-self: end; color: var(--text-muted); }
 .atlas-node[data-density="expanded"] .triage-line .triage-chip { min-width: 0; }
 .triage-metrics, .triage-agent { position: relative; }
 .atlas-node .triage-metrics + .triage-footer { padding-top: 0; margin-top: var(--card-gap); }
