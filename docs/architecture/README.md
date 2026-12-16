@@ -58,7 +58,7 @@ document catalog.
 | Worker resource metric sampling, boundary/units, best-effort delivery, latest-by-sequence projection | [Worker protocol — Worker resource metrics](worker-protocol.md#worker-resource-metrics) |
 | Worker metric HTTP report/history routes, DTOs, pagination, freshness projection | [Hub API — Worker resource metric reporting](hub-api.md#worker-resource-metric-reporting) |
 | Current connection | [Worker protocol — Current connection](worker-protocol.md#current-connection) |
-| Live Harness control (Append and Close), idle start correlation | [Worker protocol — Live Harness Control](worker-protocol.md#live-harness-control) |
+| Live Harness control (Append, Interrupt/Pause, Close), per-Task ordering and idle start correlation | [Worker protocol — Live Harness Control](worker-protocol.md#live-harness-control) |
 | Worker lifecycle reporting (begin, settle, finish) and actionable-idle freshness | [Worker protocol — Task Lifecycle Reporting](worker-protocol.md#task-lifecycle-reporting) and [Worker protocol — Live control freshness](worker-protocol.md#live-control-freshness) |
 | Wakeup and claim, handoff and idempotency | [Worker protocol — Wakeup and claim](worker-protocol.md#wakeup-and-claim) |
 | Restart recovery | [Worker protocol — Restart recovery](worker-protocol.md#restart-recovery) |
@@ -103,8 +103,8 @@ Myrlet has two principal kinds — a Worker principal with a server-controlled `
 ## Glossary
 
 - **Task** — the durable unit of work owned by the Hub and the single identity of a Hub-to-Worker handoff.
-- **Round** — one durable, Task-local interval of actual execution, numbered from `1`. It owns its Progress snapshot, Round Result and optional Usage. At most one Round is open per Task. Owned by [Task model — Rounds](task-model.md#rounds).
-- **Idle** — the durable `idle` status outside any Round, where accepted work is drained but the claim, Slot and usable native control are retained. It is not suspension, requeue, Session restoration or resource release.
+- **Round** — one durable, Task-local interval of actual execution, numbered from `1`. It owns its Progress snapshot, Round Result and optional Usage. At most one Round is open per Task; an explicit Pause/Interrupt settles the active Round with reason `interrupted`. Owned by [Task model — Rounds](task-model.md#rounds).
+- **Idle** — the durable `idle` status outside any Round, where accepted work is drained but the claim, Slot and usable native control are retained. It is not suspension, requeue, Session restoration or resource release. An explicit Interrupt can return a Task to Idle while its native execution and Session remain live; its `interrupted` Round does not satisfy an Idle dependency.
 - **Draft** — a Task in the `draft` status. It captures a reusable definition. An authorized manual or scheduled trigger releases it and atomically creates one successor when `repeat` is set.
 - **Worker** — one enrolled machine with a stable `workerId`; every Agent and Harness inside it shares that Worker's identity and tier. Its optional display `name` and its `roles` are Hub-stored attributes set by Admin (display and soft `preferredRole` matching only), never part of `worker.yaml`.
 - **Slot** — one of a Worker's `slot-1`…`slot-N` execution/concurrency units, where N is the Worker's `slots` count; not a separate Worker or OS sandbox.
