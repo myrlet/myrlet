@@ -330,7 +330,7 @@ impl Driver {
                             _ => {}
                         }
                     }
-                    self.emit_lifecycle(event).await;
+                    self.emit_lifecycle(event, end_offset).await;
                     if self.persistence_lost {
                         self.replies.clear();
                         self.published.send_replace(None);
@@ -349,7 +349,7 @@ impl Driver {
     ///
     /// A lost confirmation is unsafe: the durable state is unknown, so the driver stops
     /// accepting native work and converges through the ordinary close path.
-    async fn emit_lifecycle(&mut self, event: LifecycleEvent) {
+    async fn emit_lifecycle(&mut self, event: LifecycleEvent, end_offset: u64) {
         let Some(lifecycle) = self.lifecycle.as_ref() else {
             return;
         };
@@ -362,6 +362,7 @@ impl Driver {
         let signal = RoundSignal {
             event,
             observed_at_ms: protocol::now_ms(),
+            end_offset,
             facts,
             persisted,
         };

@@ -72,11 +72,12 @@ impl RuntimeCore {
             let execution::RoundSignal {
                 event,
                 observed_at_ms,
+                end_offset,
                 facts,
                 persisted,
             } = signal;
             match self
-                .checkpoint_signal(&entry, event, observed_at_ms, facts)
+                .checkpoint_signal(&entry, event, observed_at_ms, end_offset, facts)
                 .await
             {
                 Ok(()) => {
@@ -101,6 +102,7 @@ impl RuntimeCore {
         entry: &Arc<TaskEntry>,
         event: LifecycleEvent,
         observed_at_ms: i64,
+        end_offset: u64,
         facts: Option<execution::RoundFacts>,
     ) -> Result<(), String> {
         let task_id = entry.task_id();
@@ -108,7 +110,7 @@ impl RuntimeCore {
             if record.lifecycle_concluded() {
                 return;
             }
-            if !apply_round_event(record, &event, observed_at_ms, facts.as_ref()) {
+            if !apply_round_event(record, &event, observed_at_ms, end_offset, facts.as_ref()) {
                 return;
             }
             record.lifecycle.enqueue(event, observed_at_ms);
@@ -215,6 +217,7 @@ fn apply_round_event(
     record: &mut LocalTaskRecord,
     event: &LifecycleEvent,
     observed_at_ms: i64,
+    end_offset: u64,
     facts: Option<&execution::RoundFacts>,
 ) -> bool {
     match event {
@@ -227,6 +230,8 @@ fn apply_round_event(
                     number: *round_number,
                     started_at_ms: observed_at_ms,
                     ended_at_ms: None,
+                    start_offset: Some(end_offset),
+                    end_offset: None,
                     request_id: request_id.clone(),
                     result_text: None,
                     usage: None,
@@ -248,6 +253,9 @@ fn apply_round_event(
                 return false;
             }
             round.ended_at_ms = Some(observed_at_ms);
+            if round.start_offset.is_some() {
+                round.end_offset = Some(end_offset);
+            }
             if let Some(facts) = facts {
                 if let Some(text) = facts.text.clone() {
                     round.result_text = Some(text);

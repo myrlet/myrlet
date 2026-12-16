@@ -45,6 +45,10 @@ pub(crate) mod state;
 pub struct RoundSignal {
     pub event: protocol::LifecycleEvent,
     pub observed_at_ms: i64,
+    /// Exact `events.jsonl` offset the driver observed for this transition: before the
+    /// proving record for `Begin`, and after the draining record for `Settle`. Persisted
+    /// independently with the durable lifecycle observation for recovery.
+    pub end_offset: u64,
     /// Native Round Result text and Usage observed for a Settle. Independent of Activity.
     pub facts: Option<RoundFacts>,
     pub persisted: tokio::sync::oneshot::Sender<()>,

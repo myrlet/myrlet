@@ -1001,3 +1001,69 @@ fn restart_preserves_a_pending_items_round_after_the_next_round_begins() {
         .expect("the new round item");
     assert_eq!(message.round_number, Some(2));
 }
+
+#[test]
+fn driver_boundary_publication_does_not_wait_for_activity_drain() {
+    let store = Arc::new(RoundBoundaryStore::new());
+    // Hold the receive-side lock as a slow Activity drain would; publisher uses only the
+    // lock-free send side.
+    let held = store.received.lock().unwrap();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let publisher = Arc::clone(&store);
+    std::thread::spawn(move || {
+        let task = protocol::TaskId::new("ABCDEFGHJKMNPQRS");
+        publisher.begin(task.clone(), 1, 0);
+        publisher.settle(&task, 1, 10);
+        let _ = done_tx.send(());
+    });
+    done_rx
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .expect("the driver boundary update never waits for Activity");
+    drop(held);
+    assert_eq!(store.drain_updates().len(), 2);
+}
+
+#[test]
+fn malformed_utf8_does_not_shift_the_next_records_raw_boundary() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let task = protocol::TaskId::new("ABCDEFGHJKMNPQRS");
+    // One invalid byte becomes a 3-byte U+FFFD in lossy decoded text, so decoded lengths
+    // exceed raw `events.jsonl` byte offsets.
+    let malformed = b"{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"bad\xff\"}]},\"parent_tool_use_id\":null}\n";
+    std::fs::write(&events, malformed).unwrap();
+    let round_one_end = malformed.len() as u64;
+    let boundaries = Arc::new(RoundBoundaryStore::new());
+    boundaries.begin(task.clone(), 1, 0);
+    boundaries.settle(&task, 1, round_one_end);
+    boundaries.begin(task.clone(), 2, round_one_end);
+    {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&events)
+            .unwrap();
+        write!(file, "{}", line("after malformed")).unwrap();
+    }
+    boundaries.settle(&task, 2, std::fs::metadata(&events).unwrap().len());
+
+    let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh())
+        .with_task_id(task)
+        .with_boundaries(boundaries);
+    let batch = tailer.poll(&events);
+    assert_eq!(batch.items.len(), 2, "{:?}", batch.items);
+    assert!(matches!(
+        &batch.items[0].data,
+        ActivityData::Message(data) if data.text == "bad\u{fffd}"
+    ));
+    assert_eq!(batch.items[0].round_number, Some(1));
+    assert!(matches!(
+        &batch.items[1].data,
+        ActivityData::Message(data) if data.text == "after malformed"
+    ));
+    assert_eq!(
+        batch.items[1].round_number,
+        Some(2),
+        "the next record uses its raw byte offset, not the expanded lossy length"
+    );
+}

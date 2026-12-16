@@ -306,6 +306,34 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
         events_dir.clone(),
     );
     record.execution_ref = None;
+    // Durable lifecycle observations: Round 1 settled and Round 2 opened. The boundary
+    // offsets live in task.json, independently of whether Activity checkpointed.
+    record.rounds.push(execution::LocalRound {
+        number: 1,
+        started_at_ms: 1,
+        ended_at_ms: Some(2),
+        start_offset: Some(0),
+        end_offset: Some(accepted.len() as u64),
+        request_id: None,
+        result_text: None,
+        usage: None,
+        result_pending: false,
+        usage_pending: false,
+    });
+    record.rounds.push(execution::LocalRound {
+        number: 2,
+        started_at_ms: 3,
+        ended_at_ms: None,
+        start_offset: Some(accepted.len() as u64),
+        end_offset: None,
+        request_id: None,
+        result_text: None,
+        usage: None,
+        result_pending: false,
+        usage_pending: false,
+    });
+    // The last Activity checkpoint happened before Round 1 settled and Round 2 began, so its
+    // collector snapshot still has Round 1 open (no end offset) and no Round 2 collector.
     let checkpoint = ActivityCheckpoint {
         offset: accepted.len() as u64,
         next_seq: 3,
@@ -324,7 +352,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
             task_id: TaskId::new("EBG07C41Z7BN7X9J"),
             round_number: 1,
             start_offset: 0,
-            end_offset: Some(accepted.len() as u64),
+            end_offset: None,
         }],
     };
     execution::save_activity_checkpoint(&events_dir.join("activity.json"), &checkpoint)
@@ -387,6 +415,13 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
             .iter()
             .any(|(seq, round)| *seq == 2 && *round == Some(1)),
         "the restarted item keeps its checkpointed Round attribution: {rounds:?}"
+    );
+    assert!(
+        rounds
+            .iter()
+            .any(|(seq, round)| *seq == 3 && *round == Some(2)),
+        "recovery closes Round 1 and opens Round 2 from durable lifecycle offsets even when \
+         Activity checkpointed before the boundary changes: {rounds:?}"
     );
     // Everything else parsed after the restart takes a fresh sequence (the checkpoint's
     // `nextSeq`), never one the accepted prefix already spent.

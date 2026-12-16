@@ -23,6 +23,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use protocol::{ActivityItem, ActivityStatus, TaskId, MAX_OUTPUT_TEXT_BYTES};
+use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use super::{message_event, ActivityEvent, ActivityParser, RunFacts};
 use crate::HarnessKind;
@@ -49,26 +50,36 @@ impl ActivityRoundCollector {
     }
 }
 
-/// One-way in-memory boundary store the driver publishes into at the Round boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RoundBoundaryUpdate {
+    Begin(ActivityRoundCollector),
+    Settle {
+        task_id: TaskId,
+        round_number: u32,
+        end_offset: u64,
+    },
+}
+
+/// One-way boundary publication from the driver to Activity.
 ///
-/// The driver updates it synchronously with immutable identity and observed byte offsets; the
-/// Activity tailer snapshots it before polling and persists the collectors in its own
-/// checkpoint. No lock or failure here is on the Lifecycle persistence path beyond the
-/// driver's non-blocking snapshot update.
-#[derive(Debug, Default)]
+/// The driver only pushes immutable updates into a lock-free unbounded channel; it never takes
+/// a lock or waits for Activity. The receive-side mutex is touched only when the Activity
+/// tailer drains queued updates, so a slow or failed Activity poll cannot block `begin`/`settle`.
+/// Durable recovery reads the same boundary offsets from the Task's lifecycle Round record
+/// instead of depending on Activity uploads.
+#[derive(Debug)]
 pub struct RoundBoundaryStore {
-    collectors: Mutex<Vec<ActivityRoundCollector>>,
+    updates: UnboundedSender<RoundBoundaryUpdate>,
+    received: Mutex<UnboundedReceiver<RoundBoundaryUpdate>>,
 }
 
 impl RoundBoundaryStore {
     pub fn new() -> Self {
-        Self::default()
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<ActivityRoundCollector>> {
-        self.collectors
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        let (updates, received) = mpsc::unbounded_channel();
+        Self {
+            updates,
+            received: Mutex::new(received),
+        }
     }
 
     /// Bind one immutable collector for a Round at its observed start offset.
@@ -76,37 +87,39 @@ impl RoundBoundaryStore {
         if round_number == 0 {
             return;
         }
-        let mut collectors = self.lock();
-        if collectors
-            .iter()
-            .any(|collector| collector.round_number == round_number && collector.task_id == task_id)
-        {
-            return;
-        }
-        collectors.push(ActivityRoundCollector {
-            task_id,
-            round_number,
-            start_offset,
-            end_offset: None,
-        });
-        collectors.sort_by_key(|collector| (collector.start_offset, collector.round_number));
+        let _ = self
+            .updates
+            .send(RoundBoundaryUpdate::Begin(ActivityRoundCollector {
+                task_id,
+                round_number,
+                start_offset,
+                end_offset: None,
+            }));
     }
 
     /// Close an existing collector at the Round's observed settlement offset.
     pub fn settle(&self, task_id: &TaskId, round_number: u32, end_offset: u64) {
-        let mut collectors = self.lock();
-        if let Some(collector) = collectors.iter_mut().find(|collector| {
-            collector.task_id == *task_id && collector.round_number == round_number
-        }) {
-            if collector.end_offset.is_none() {
-                collector.end_offset = Some(end_offset.max(collector.start_offset));
-            }
-        }
+        let _ = self.updates.send(RoundBoundaryUpdate::Settle {
+            task_id: task_id.clone(),
+            round_number,
+            end_offset,
+        });
     }
 
-    /// A snapshot of every immutable collector known so far.
-    pub fn snapshot(&self) -> Vec<ActivityRoundCollector> {
-        self.lock().clone()
+    /// Drain queued updates without touching any lock the driver uses.
+    fn drain_updates(&self) -> Vec<RoundBoundaryUpdate> {
+        let mut received = self.received.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut updates = Vec::new();
+        while let Ok(update) = received.try_recv() {
+            updates.push(update);
+        }
+        updates
+    }
+}
+
+impl Default for RoundBoundaryStore {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -258,37 +271,68 @@ impl ActivityTailer {
         self
     }
 
+    /// Merge one immutable collector without ever revising an observed start or attribution.
+    fn merge_collector(&mut self, collector: ActivityRoundCollector) {
+        if collector.round_number == 0 {
+            return;
+        }
+        if self
+            .task_id
+            .as_ref()
+            .is_some_and(|task_id| *task_id != collector.task_id)
+        {
+            return;
+        }
+        if let Some(existing) = self.round_collectors.iter_mut().find(|stored| {
+            stored.round_number == collector.round_number && stored.task_id == collector.task_id
+        }) {
+            if existing.end_offset.is_none() {
+                existing.end_offset = collector.end_offset;
+            }
+        } else {
+            self.round_collectors.push(collector);
+        }
+    }
+
     /// Merge incoming collectors without ever revising an observed start or attribution.
     pub fn sync_collectors(&mut self, incoming: Vec<ActivityRoundCollector>) {
         for collector in incoming {
-            if collector.round_number == 0 {
-                continue;
-            }
-            if self
-                .task_id
-                .as_ref()
-                .is_some_and(|task_id| *task_id != collector.task_id)
-            {
-                continue;
-            }
-            if let Some(existing) = self.round_collectors.iter_mut().find(|stored| {
-                stored.round_number == collector.round_number && stored.task_id == collector.task_id
-            }) {
-                if existing.end_offset.is_none() {
-                    existing.end_offset = collector.end_offset;
-                }
-            } else {
-                self.round_collectors.push(collector);
-            }
+            self.merge_collector(collector);
         }
         self.round_collectors
             .sort_by_key(|collector| (collector.start_offset, collector.round_number));
     }
 
+    fn close_collector(&mut self, task_id: &TaskId, round_number: u32, end_offset: u64) {
+        if self.task_id.as_ref().is_some_and(|bound| bound != task_id) {
+            return;
+        }
+        if let Some(collector) = self.round_collectors.iter_mut().find(|collector| {
+            collector.task_id == *task_id && collector.round_number == round_number
+        }) {
+            if collector.end_offset.is_none() {
+                collector.end_offset = Some(end_offset.max(collector.start_offset));
+            }
+        }
+    }
+
     fn sync_boundaries(&mut self) {
         if let Some(boundaries) = &self.shared_boundaries {
-            let snapshot = boundaries.snapshot();
-            self.sync_collectors(snapshot);
+            let updates = boundaries.drain_updates();
+            if !updates.is_empty() {
+                for update in updates {
+                    match update {
+                        RoundBoundaryUpdate::Begin(collector) => self.merge_collector(collector),
+                        RoundBoundaryUpdate::Settle {
+                            task_id,
+                            round_number,
+                            end_offset,
+                        } => self.close_collector(&task_id, round_number, end_offset),
+                    }
+                }
+                self.round_collectors
+                    .sort_by_key(|collector| (collector.start_offset, collector.round_number));
+            }
         }
     }
 
@@ -351,8 +395,13 @@ impl ActivityTailer {
         }
         if let Some(text) = chunk.text {
             let mut line_end = chunk.base;
+            let mut raw_lengths = chunk.line_lengths.into_iter();
             for line in text.split_inclusive('\n') {
-                line_end = line_end.saturating_add(line.len() as u64);
+                // Offsets are raw `events.jsonl` bytes. Lossy UTF-8 decoding can expand an
+                // invalid byte to a 3-byte U+FFFD, so never derive the next offset from the
+                // decoded string's length.
+                let raw_length = raw_lengths.next().unwrap_or(line.len() as u64);
+                line_end = line_end.saturating_add(raw_length);
                 for event in self.parser.push_line(line.trim_end_matches('\n')) {
                     events.push((event, line_end));
                 }
@@ -569,6 +618,8 @@ const POLL_READ_LIMIT: u64 = 4 * 1024 * 1024;
 #[derive(Debug, Default)]
 struct ReadChunk {
     text: Option<String>,
+    /// Raw byte length of each complete line in `text`, including its trailing newline.
+    line_lengths: Vec<u64>,
     /// Byte offset the chunk's first line starts at.
     base: u64,
     more: bool,
@@ -633,9 +684,18 @@ fn read_new_lines(
     if let Some(newline) = bytes.iter().rposition(|byte| *byte == b'\n') {
         let complete = &bytes[..=newline];
         let base = start;
+        let mut line_lengths = Vec::new();
+        let mut line_start = 0usize;
+        for (index, byte) in complete.iter().enumerate() {
+            if *byte == b'\n' {
+                line_lengths.push((index - line_start + 1) as u64);
+                line_start = index + 1;
+            }
+        }
         *offset += complete.len() as u64;
         return Ok(ReadChunk {
             text: Some(String::from_utf8_lossy(complete).into_owned()),
+            line_lengths,
             base,
             more: full,
             oversized_end: None,

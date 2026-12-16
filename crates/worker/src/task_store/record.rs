@@ -228,6 +228,15 @@ pub struct LocalRound {
     /// When the Worker observed the Round settle.
     #[serde(default)]
     pub ended_at_ms: Option<i64>,
+    /// Exact `events.jsonl` byte offset before the native record that opened the Round,
+    /// recorded with the durable lifecycle observation. `None` when no boundary evidence was
+    /// captured (for example a pre-provenance record); recovery never infers an offset.
+    #[serde(default)]
+    pub start_offset: Option<u64>,
+    /// Exact `events.jsonl` byte offset after the native record that settled the Round,
+    /// recorded independently of Activity uploads. `None` while open or when unknown.
+    #[serde(default)]
+    pub end_offset: Option<u64>,
     /// The idle input request ID that produced this Round, when known.
     #[serde(default)]
     pub request_id: Option<String>,
