@@ -534,9 +534,9 @@
   height: 1.1em;
 }
 .atlas-node[data-density="expanded"] .triage-plan { gap: var(--card-gap); }
-/* Protect the footer at the lower edge of reading zoom, even with two
-   lines each for the task title and current step. */
-.atlas-node[data-density="expanded"]:has(.triage-step-preview) {
+/* Leave room for a two-line title above a plan or a report with outputs
+   at the lower edge of reading zoom. */
+.atlas-node[data-density="expanded"]:has(.triage-step-preview, .triage-excerpt + .card-outputs) {
   --card-gap: clamp(2px, calc(20px - 22px / var(--atlas-zoom)), 5px);
   padding-block: clamp(6px, calc(26px - 26px / var(--atlas-zoom)), 10px);
 }
