@@ -111,7 +111,7 @@ export function workerPresentation(
     slotId,
     title:
       task.status === "draft"
-        ? "Captured draft; trigger it to release it for execution"
+        ? "Captured draft awaiting release"
         : "No Worker has claimed this Task",
   };
 }

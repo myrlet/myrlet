@@ -12,7 +12,10 @@ import type {
 import {
   CANCEL_STATE_LABELS,
   DEPENDENCY_LABELS,
+  formatCompactDateTime,
   formatDuration,
+  formatRepeatInterval,
+  formatTimestamp,
   formatRoundStepCounts,
   formatRelativeTime,
   taskStateMeta,
@@ -89,6 +92,7 @@ function buildSignal(
   completionPolicy: ExecutionCompletionPolicy | undefined,
   availability: TaskAvailability,
   blockers: readonly DependencyRow[],
+  repeat: boolean | undefined,
 ): TaskSignal {
   if (task.kind === "coordination") {
     // The served state and execution counts only; never recomputed from loaded children.
@@ -123,8 +127,18 @@ function buildSignal(
   }
 
   switch (task.status) {
-    case "draft":
-      return simpleSignal("Not released for execution", "Draft, not released for execution", "draft");
+    case "draft": {
+      const { triggerAtMs, repeatEverySeconds } = "task" in task ? task.task : task;
+      if (triggerAtMs == null) {
+        const text = repeat ? "Manual trigger · Repeats" : "Manual trigger";
+        return simpleSignal(text, text, "draft");
+      }
+      const interval = repeatEverySeconds != null ? formatRepeatInterval(repeatEverySeconds)
+        : repeat ? "Next draft is manual" : null;
+      const text = [formatCompactDateTime(triggerAtMs), interval].filter(Boolean).join(" · ");
+      const description = [`Scheduled for ${formatTimestamp(triggerAtMs)} local time`, interval].filter(Boolean).join(" · ");
+      return simpleSignal(text, description, "draft");
+    }
 
     case "held": {
       if (!blockers.length) {
@@ -355,7 +369,7 @@ export function selectTaskPresentation(
   const signal =
     task.status === "queued" && !routing && context.factsById !== undefined
       ? simpleSignal(pendingText, pendingText, "checking")
-      : buildSignal(task, workers.length ? match : null, requiredCapabilities, completionPolicy, availability, blockers);
+      : buildSignal(task, workers.length ? match : null, requiredCapabilities, completionPolicy, availability, blockers, facts?.repeat);
   const rounds = task.rounds;
   const progress = progressPresentation(rounds, executionStatusOf(task));
   const nowMs = context.nowMs ?? Date.now();

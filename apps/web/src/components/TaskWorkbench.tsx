@@ -74,7 +74,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
   }
   // A coordination Task has no Activity, Rounds, or Deliverable content to read.
   const coordination = task?.kind === "coordination";
-  const hasInstructions = task && hasTaskInstructions(task);
+  const hasInstructions = task && (task.status === "draft" || hasTaskInstructions(task));
   const modes: readonly Mode[] = hasInstructions ? [...executionModes, "Instructions"] : executionModes;
   const [choice, setChoice] = useState<{
     id: string;
@@ -98,10 +98,11 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
     }
     const restore = restoring.current;
     setChoice((previous) => {
-      if (previous?.id === task.id) return previous;
+      if (previous?.id === task.id && (previous.mode !== "Instructions" || hasInstructions)) return previous;
       if (restore?.id === task.id && (restore.mode !== "Instructions" || hasInstructions)) {
         return { id: task.id, mode: restore.mode, round: restore.round, expanded: restore.expanded };
       }
+      if (task.status === "draft" && hasInstructions) return { id: task.id, mode: "Instructions" };
       return { id: task.id, mode: isTaskTerminal(task) ? "Deliverables" : "Activity" };
     });
   }, [task, hasInstructions]);

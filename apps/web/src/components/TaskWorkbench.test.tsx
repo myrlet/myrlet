@@ -354,3 +354,23 @@ it("explains mixed dependency conditions without deriving readiness from the lat
   expect(list.queryByText(/must reach Finished|cancelled prerequisite/i)).toBeNull();
   expect(screen.getByText("Other upstream")).toBeTruthy();
 });
+
+it("opens a draft on its instructions and follows release without forcing a tab change", async () => {
+  const draft = makeTaskRecord("nightly", { status: "draft", task: {
+    prompt: "Check the changes", repeat: true, triggerAtMs: 5000, repeatEverySeconds: 3600,
+  } });
+  const view = render(<Harness tasks={[draft]} />);
+  fireEvent.click(screen.getByText("Open"));
+  expect(screen.getByRole("tab", { name: "Instructions", selected: true })).toBeTruthy();
+  expect(screen.getByText("Every hour")).toBeTruthy();
+  expect(await screen.findByText("Check the changes")).toBeTruthy();
+  view.rerender(<Harness tasks={[makeTaskRecord("nightly", { status: "queued", task: { prompt: "Check the changes" } })]} />);
+  expect(screen.queryByText("Every hour")).toBeNull();
+  expect(screen.getByRole("tab", { name: "Instructions", selected: true })).toBeTruthy();
+});
+
+it("explains a blank manual draft without offering a task mutation", () => {
+  open(makeTaskRecord("blank", { status: "draft", task: { prompt: "" } }));
+  expect(screen.getByText("A prompt is needed before this draft can run.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /trigger/i })).toBeNull();
+});

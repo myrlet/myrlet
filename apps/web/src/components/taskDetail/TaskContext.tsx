@@ -1,8 +1,8 @@
 import { WorkerMark } from "../workers/WorkerMark";
 import { ModelGlyph } from "../workers/ModelGlyph";
 import { useMemo, useState, type ReactNode } from "react";
-import { formatRelativeTime, formatTimestamp, slotLabel } from "../../format";
-import { ChevronDown, ChevronRight, Copy, Monitor, Timer, Clock3 } from "lucide-react";
+import { formatRepeatInterval, formatRelativeTime, formatTimestamp, slotLabel } from "../../format";
+import { CalendarClock, ChevronDown, ChevronRight, Copy, Monitor, Timer, Clock3 } from "lucide-react";
 import type { TaskRecord } from "../../api/types";
 import { TaskStatusBadge } from "../StatusBadge";
 import { holdsClaim, isLiveStatus } from "../../model/taskState";
@@ -46,6 +46,7 @@ export function TaskContext({
   const executor = task.run?.executorKind ?? m.executorKind;
   const preferredHarness = executor && !task.executorKind && !task.run?.executorKind;
   const assigned = m.worker.kind === "assigned" && m.worker.workerId;
+  const showWorker = m.worker.kind !== "none" && !(task.status === "draft" && m.worker.kind === "unclaimed");
   const runModel = task.run?.model?.trim();
   const harness = executor ? `${preferredHarness ? "Preferred harness" : "Harness"} · ${harnessName(executor)}` : undefined;
   const harnessIcon = executor && (
@@ -64,6 +65,7 @@ export function TaskContext({
     ["Timeout", m.timeout],
     ["Capabilities", m.requiredCapabilities.join(", ")],
   ].filter(([, value]) => value);
+  const { repeatEverySeconds, triggerAtMs, repeat } = task.task;
   const slot = holdsClaim(task) ? slotLabel(task.slotId) : null;
   return (
     <aside className="bench-context min-w-0 overflow-y-auto bg-canvas" aria-label="Task context">
@@ -84,11 +86,11 @@ export function TaskContext({
           </button>
         </div>
         {!connected && <p role="status">Reconnecting · Last known task data</p>}
-        {(m.worker.kind !== "none" || executor || compact) && (
+        {(showWorker || executor || compact) && (
           <div className="context-identity">
-            {assigned ? <WorkerMark id={assigned} label={m.worker.label} /> : m.worker.kind !== "none" && <Monitor size={16} aria-hidden />}
+            {assigned ? <WorkerMark id={assigned} label={m.worker.label} /> : showWorker && <Monitor size={16} aria-hidden />}
             <div className="context-agent">
-              {m.worker.kind !== "none" && (
+              {showWorker && (
                 <div className="context-worker" title={m.worker.title}>
                   <span className="truncate">
                     {m.worker.kind === "preferred" && "Preferred "}{m.worker.label}
@@ -115,6 +117,16 @@ export function TaskContext({
             )}
           </div>
         )}
+        {task.status === "draft" && <div className="draft-timing">
+          <CalendarClock size={15} aria-hidden />
+          <div>
+            {triggerAtMs == null ? "Manual trigger" : <time className="tabular" title="Scheduled trigger in local time">
+              {formatTimestamp(triggerAtMs)}
+            </time>}
+            {repeat && <div className="text-muted">{repeatEverySeconds != null
+              ? formatRepeatInterval(repeatEverySeconds) : "Next draft is manual"}</div>}
+          </div>
+        </div>}
         {plan && plan.knownSteps > 0 && (
           <button type="button" className="context-plan" data-source-round={plan.number} onClick={onOpenPlan}
             title={`Open Round ${plan.number} plan`}

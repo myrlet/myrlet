@@ -281,6 +281,14 @@ export function formatCompactDateTime(ms: number): string {
     : `${date.getFullYear()}-${day}`;
 }
 
+/** Fixed intervals have no calendar semantics, including across DST changes. */
+export function formatRepeatInterval(seconds: number): string {
+  const unit = seconds % 86400 === 0 ? 86400 : seconds % 3600 === 0 ? 3600 : seconds % 60 === 0 ? 60 : 1;
+  const count = seconds / unit;
+  const name = unit === 86400 ? "day" : unit === 3600 ? "hour" : unit === 60 ? "minute" : "second";
+  return count === 1 ? `Every ${name}` : `Every ${formatCount(count)} ${name}s`;
+}
+
 /** Slot display label for a Task's raw Slot id (`slot-2` → `Slot 2`). */
 export function slotLabel(slotId: string | null): string | null {
   if (slotId === null) return null;

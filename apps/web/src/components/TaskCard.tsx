@@ -1,7 +1,7 @@
 import { WorkerMark } from "./workers/WorkerMark";
 import { ModelGlyph } from "./workers/ModelGlyph";
 import { Tooltip } from "../shared/ui/Tooltip";
-import { Activity, ArrowUpRight, Check, Copy, CornerDownRight, FileText, Layers, Lock, Timer, X, ZoomIn, ZoomOut } from "lucide-react";
+import { Activity, ArrowUpRight, CalendarClock, Check, Copy, CornerDownRight, FileText, Layers, Lock, Timer, X, ZoomIn, ZoomOut } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import type { AtlasDensity } from "./atlas/atlasViewport";
 import { StepMark, stepStatusLabel } from "./taskDetail/ExecutionPlan";
@@ -237,6 +237,15 @@ function TriageBody({ model: m, density }: { model: TaskPresentation; density?: 
   const { signal } = m;
   // A group finished state is derived from children, so it never shows execution output.
   const status = m.kind === "execution" ? m.status : null;
+  if (status === "draft") {
+    return <>
+      <div className="triage-line draft-trigger tabular" title={signal.ariaText}>
+        <CalendarClock size={14} aria-hidden />
+        <span className="truncate">{signal.text}</span>
+      </div>
+      {excerpt && <div className="triage-excerpt">{excerpt}</div>}
+    </>;
+  }
   if (status === "held" && signal.tone === "blocked") {
     const { blockers } = m;
     return (
@@ -267,7 +276,7 @@ function TriageBody({ model: m, density }: { model: TaskPresentation; density?: 
         <CardOutputs model={m} expanded={expanded} />
       ) : status === "queued" && !m.routingPending && m.missingCapabilities.length ? (
         <CapabilityDiff model={m} />
-      ) : status === "draft" ? null : (
+      ) : (
         <span className="truncate" title={signal.ariaText}>
           {signal.text}
         </span>
@@ -334,10 +343,10 @@ export const TaskCard = memo(function TaskCard({
         <span className="triage-agent">
           <CardRuntime model={m} />
           {!slot && worker.kind === "assigned" && worker.workerId && <WorkerMark id={worker.workerId} label={worker.label} />}
-          <span className="triage-owner truncate" title={worker.title} data-kind={worker.kind}>
+          {!(status === "draft" && worker.kind === "unclaimed") && <span className="triage-owner truncate" title={worker.title} data-kind={worker.kind}>
             {slot ?? (m.routingPending ? "…" : worker.kind === "preferred" && !m.executorPreferred ? `Pref ${worker.label}` : worker.label)}
             {worker.kind === "assigned" && worker.online === false && " · offline"}
-          </span>
+          </span>}
         </span>
       </div>
       <div className="triage-title" title={m.title}>
