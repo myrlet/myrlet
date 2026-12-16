@@ -28,16 +28,12 @@ function edgeTone(edge: AtlasEdge): EdgeTone {
   return "default";
 }
 
-function markerId(kind: AtlasEdgeKind, tone: EdgeTone, highlighted: boolean): string {
-  const solid = kind === "parent";
-  if (highlighted || tone === "running") {
-    return solid ? "atlas-arrow-solid-running" : "atlas-arrow-open-running";
-  }
-  if (tone === "blocked") {
-    return solid ? "atlas-arrow-solid-blocked" : "atlas-arrow-open-blocked";
-  }
-  return solid ? "atlas-arrow-solid" : "atlas-arrow-open";
-}
+const colors = {
+  running: "var(--atlas-running-blue)",
+  blocked: "var(--atlas-edge-dependency)",
+  terminal: "var(--text-muted)",
+  default: "var(--text-muted)",
+};
 
 const edgePillText = (kind: AtlasEdgeKind): string | null =>
   kind === "dependency" ? "dep" : kind === "source" ? "retry" : null;
@@ -45,24 +41,13 @@ const edgePillText = (kind: AtlasEdgeKind): string | null =>
 function AtlasEdgeMarkers() {
   return (
     <defs>
-      <marker id="atlas-arrow-solid" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6.5" markerHeight="6.5" orient="auto">
-        <path d="M0 0 L8 4 L0 8 Z" fill="var(--text-muted)" />
-      </marker>
-      <marker id="atlas-arrow-solid-running" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-        <path d="M0 0 L8 4 L0 8 Z" fill="var(--atlas-running-blue)" />
-      </marker>
-      <marker id="atlas-arrow-solid-blocked" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-        <path d="M0 0 L8 4 L0 8 Z" fill="var(--atlas-edge-dependency)" />
-      </marker>
-      <marker id="atlas-arrow-open" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6.5" markerHeight="6.5" orient="auto">
-        <path d="M1 1 L7 4 L1 7" fill="none" stroke="var(--text-muted)" strokeWidth="1.3" />
-      </marker>
-      <marker id="atlas-arrow-open-running" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-        <path d="M1 1 L7 4 L1 7" fill="none" stroke="var(--atlas-running-blue)" strokeWidth="1.4" />
-      </marker>
-      <marker id="atlas-arrow-open-blocked" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-        <path d="M1 1 L7 4 L1 7" fill="none" stroke="var(--atlas-edge-dependency)" strokeWidth="1.5" />
-      </marker>
+      {Object.entries(colors).map(([tone, color]) => (
+        <marker key={tone} id={`atlas-arrow-${tone}`} viewBox="0 0 12 12" markerUnits="userSpaceOnUse"
+          refX="6" refY="6" markerWidth="12" markerHeight="12" orient="auto">
+          <path d="M2 1.75 7 6 2 10.25 M2 6 H6.5" stroke={color} strokeWidth="1.9"
+            strokeLinecap="round" strokeLinejoin="round" fill="none" />
+        </marker>
+      ))}
     </defs>
   );
 }
@@ -77,8 +62,19 @@ interface AtlasEdgeLayerProps {
 
 export function AtlasEdgeLayer({ width, height, edges, subgraph, traceFrom }: AtlasEdgeLayerProps) {
   const [hoveredEdgeKey, setHoveredEdgeKey] = useState<string | null>(null);
-  // Several routes can share a port. Trace it only once, and keep high-degree
-  // nodes quiet. Only inspection triggers a walk, never a status change.
+  // Paint each shared port once. Give the inspected path priority so a quiet
+  // sibling cannot cover its arrow, even when their last segments coincide.
+  const sources = new Map<string, AtlasEdge>();
+  const targets = new Map<string, AtlasEdge>();
+  const priority = (edge: AtlasEdge) => edge.key === hoveredEdgeKey ? 2 : subgraph?.edgeKeys.has(edge.key) ? 1 : 0;
+  function claim(ports: Map<string, AtlasEdge>, key: string, edge: AtlasEdge) {
+    const current = ports.get(key);
+    if (!current || priority(edge) > priority(current)) ports.set(key, edge);
+  }
+  for (const edge of edges) {
+    claim(sources, `${edge.sourceX},${edge.sourceY}`, edge);
+    claim(targets, `${edge.targetX},${edge.targetY}`, edge);
+  }
   const traced: AtlasEdge[] = [];
   if (traceFrom && subgraph && !hoveredEdgeKey) {
     for (const edge of edges) {
@@ -99,19 +95,15 @@ export function AtlasEdgeLayer({ width, height, edges, subgraph, traceFrom }: At
     >
       <AtlasEdgeMarkers />
       {edges.map((edge) => {
-        const highlighted = subgraph !== null && subgraph.edgeKeys.has(edge.key);
+        const highlighted = hoveredEdgeKey === edge.key || !!subgraph?.edgeKeys.has(edge.key);
         const dimmed = subgraph !== null && !highlighted;
         const tone = edgeTone(edge);
         const pillText = edgePillText(edge.kind);
         const pillWidth = pillText === null ? 0 : pillText.length * 5.6 + 12;
 
-        const strokeColor =
-          highlighted || tone === "running"
-            ? "var(--atlas-running-blue)"
-            : tone === "blocked"
-              ? "var(--atlas-edge-dependency)"
-              : "var(--text-muted)";
-
+        const ink = highlighted ? "running" : tone;
+        const strokeColor = colors[ink];
+        const portOpacity = dimmed ? 0.18 : highlighted ? 1 : tone === "terminal" ? 0.68 : 0.8;
         const strokeWidth =
           highlighted
             ? 2
@@ -160,16 +152,17 @@ export function AtlasEdgeLayer({ width, height, edges, subgraph, traceFrom }: At
               strokeWidth={strokeWidth}
               strokeDasharray={dashArray}
               opacity={baseOpacity}
-              markerEnd={`url(#${markerId(edge.kind, tone, highlighted)})`}
             />
 
-            {/* A wider transparent hit path reveals the relationship label on
-                edge hover only, never on card hover. */}
+            {/* The hit path carries the arrow so its opacity stays independent
+                of the dashed line. Only a direct hover reveals the label. */}
             <path
               d={edge.path}
               fill="none"
               stroke="transparent"
               strokeWidth={16}
+              opacity={portOpacity}
+              markerEnd={targets.get(`${edge.targetX},${edge.targetY}`) === edge ? `url(#atlas-arrow-${ink})` : undefined}
               style={{ pointerEvents: "stroke", cursor: pillText === null ? "default" : "help" }}
               onPointerDown={(event) => event.stopPropagation()}
               onPointerEnter={() => setHoveredEdgeKey(edge.key)}
@@ -198,25 +191,10 @@ export function AtlasEdgeLayer({ width, height, edges, subgraph, traceFrom }: At
               </g>
             ) : null}
 
-            {/* Connection port dots on DAG nodes (never rendered for standalone tasks) */}
-            <g className="atlas-port" opacity={dimmed ? 0.28 : 1} aria-hidden="true">
-              <circle
-                className="atlas-port-dot"
-                data-tone={highlighted ? "running" : tone}
-                cx={edge.sourceX}
-                cy={edge.sourceY}
-                r={3.5}
-                fill={strokeColor}
-              />
-              <circle
-                className="atlas-port-dot"
-                data-tone={highlighted ? "running" : tone}
-                cx={edge.targetX}
-                cy={edge.targetY}
-                r={3.5}
-                fill={strokeColor}
-              />
-            </g>
+            {sources.get(`${edge.sourceX},${edge.sourceY}`) === edge && (
+              <circle className="atlas-port-dot" cx={edge.sourceX} cy={edge.sourceY} r={2.5}
+                fill={strokeColor} opacity={portOpacity} />
+            )}
           </g>
         );
       })}

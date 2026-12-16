@@ -150,8 +150,11 @@
 }
 
 .atlas-port-dot {
-  stroke: var(--bg-surface);
-  stroke-width: 1.5;
+  stroke: var(--bg-canvas);
+  stroke-width: 1;
+}
+.atlas-port-dot, .atlas-edges [marker-end] {
+  transition: fill var(--duration-fast) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
 }
 
 /* Reserve a map gutter, keeping the entire camera inside the remaining stage. */
