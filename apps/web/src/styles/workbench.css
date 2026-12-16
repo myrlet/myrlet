@@ -531,15 +531,15 @@
   font-weight: 400;
 }
 .context-model {
-  display: grid;
-  grid-template-columns: max-content 14px minmax(0, 1fr);
-  gap: 3px var(--space-1);
-  margin-top: var(--space-1);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px var(--space-3);
   font-size: var(--type-fact);
   overflow-wrap: anywhere;
 }
-.context-model .context-engine { display: contents; }
-.engine-role { color: var(--text-muted); font-size: var(--type-meta); margin-inline-end: var(--space-1); }
+.context-engine { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
+.context-engine + .context-engine { color: var(--text-muted); }
 .context-id { margin-left: auto; padding-inline: 0; color: var(--text-muted); font-size: var(--type-meta); }
 .context-times {
   display: grid;

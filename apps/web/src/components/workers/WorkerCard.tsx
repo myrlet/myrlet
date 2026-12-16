@@ -30,7 +30,7 @@ export function WorkerRow({
       onClick={() => onSelect(worker.workerId)}
     >
       <span>
-        <WorkerMark id={worker.workerId} />
+        <WorkerMark id={worker.workerId} label={name} />
         <strong className="truncate" title={name}>
           {name}
         </strong>

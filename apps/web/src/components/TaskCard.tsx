@@ -1,7 +1,7 @@
 import { WorkerMark } from "./workers/WorkerMark";
 import { ModelGlyph } from "./workers/ModelGlyph";
 import { Tooltip } from "../shared/ui/Tooltip";
-import { Activity, ArrowRight, ArrowUpRight, Check, Copy, CornerDownRight, FileText, Layers, Lock, Timer, X, ZoomIn, ZoomOut } from "lucide-react";
+import { Activity, ArrowUpRight, Check, Copy, CornerDownRight, FileText, Layers, Lock, Timer, X, ZoomIn, ZoomOut } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import type { AtlasDensity } from "./atlas/atlasViewport";
 import { StepMark, stepStatusLabel } from "./taskDetail/ExecutionPlan";
@@ -116,7 +116,6 @@ export function CardRuntime({ model }: { model: TaskPresentation }) {
     }>
       <span className="card-runtime">
         {harness}
-        <ArrowRight className="runtime-arrow" aria-hidden />
         <ModelGlyph model={runModel} />
       </span>
     </Tooltip>
@@ -325,7 +324,7 @@ export const TaskCard = memo(function TaskCard({
         <span>{m.statusLabel}</span>
         <span className="triage-agent">
           <CardRuntime model={m} />
-          {!slot && worker.kind === "assigned" && worker.workerId && <WorkerMark id={worker.workerId} />}
+          {!slot && worker.kind === "assigned" && worker.workerId && <WorkerMark id={worker.workerId} label={worker.label} />}
           <span className="triage-owner truncate" title={worker.title} data-kind={worker.kind}>
             {slot ?? (m.routingPending ? "…" : worker.kind === "preferred" && !m.executorPreferred ? `Pref ${worker.label}` : worker.label)}
             {worker.kind === "assigned" && worker.online === false && " · offline"}

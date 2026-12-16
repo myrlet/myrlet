@@ -83,7 +83,7 @@ export function TaskContext({
         {!connected && <p role="status">Reconnecting · Last known task data</p>}
         {(m.worker.kind !== "none" || executor || compact) && (
           <div className="context-identity">
-            {assigned ? <WorkerMark id={assigned} /> : m.worker.kind !== "none" && <Monitor size={16} aria-hidden />}
+            {assigned ? <WorkerMark id={assigned} label={m.worker.label} /> : m.worker.kind !== "none" && <Monitor size={16} aria-hidden />}
             <div className="context-agent">
               {m.worker.kind !== "none" && (
                 <div className="context-worker" title={m.worker.title}>
@@ -96,11 +96,9 @@ export function TaskContext({
               {(executor || runModel) && (
                 <div className="context-model">
                   {executor && <span className="context-engine">
-                    <span className="engine-role">{preferredHarness ? "Preferred harness" : "Harness"}</span>
-                    {harnessIcon}{harnessName(executor)}
+                    {harnessIcon}{preferredHarness && "Pref "}{harnessName(executor)}
                   </span>}
                   {runModel && <span className="context-engine">
-                    <span className="engine-role">Model</span>
                     <ModelGlyph model={runModel} />{runModel}
                   </span>}
                 </div>

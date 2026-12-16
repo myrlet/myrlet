@@ -39,7 +39,7 @@ export function WorkerLaneHeader({ worker, claims, onSelect }: {
       >
         <span className="lane-heading">
           <span className="connection-dot" data-state={online ? "online" : "offline"} />
-          <WorkerMark id={worker.workerId} />
+          <WorkerMark id={worker.workerId} label={workerLabel(worker)} />
           <strong className="truncate" title={workerLabel(worker)}>
             {workerLabel(worker)}
           </strong>

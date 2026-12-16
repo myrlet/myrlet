@@ -1,17 +1,18 @@
-import { Aperture, Box, Command, Diamond, Flower, Hexagon, Layers, Orbit, Sparkle, Triangle, Waves, Waypoints } from "lucide-react";
+// Keep the color tied to the enrollment. Use the display name for the mark
+// so operators can recognize a worker without learning a set of symbols.
+function initials(label: string, id: string) {
+  const words = label.match(/[\p{L}\p{N}]+/gu);
+  if (!words || label === `Worker ${id.slice(-5)}` || label === id.slice(0, 12)) return id.slice(-2).toUpperCase();
+  const [first, second] = Array.from(words[0]);
+  if (/\p{Script=Han}/u.test(first)) return first;
+  const last = words.length > 1 ? Array.from(words[words.length - 1])[0] : second;
+  return Array.from((first + (last ?? "")).toUpperCase()).slice(0, 2).join("");
+}
 
-// The mark belongs to the enrolled worker. Presence, name, roles and the
-// current sort order can all change without changing this visual identity.
-const marks = [Aperture, Box, Command, Diamond, Flower, Hexagon, Layers, Orbit, Sparkle, Triangle, Waves, Waypoints];
-
-export function WorkerMark({ id }: { id: string }) {
+export function WorkerMark({ id, label }: { id: string; label: string }) {
   let hash = 2166136261;
   for (let i = 0; i < id.length; i++) hash = Math.imul(hash ^ id.charCodeAt(i), 16777619);
-  const shape = (hash >>> 0) % marks.length;
-  const Glyph = marks[shape];
   return (
-    <span className="worker-mark" data-shape={shape} data-ink={(hash >>> 12) % 6} aria-hidden="true">
-      <Glyph strokeWidth={2.2} />
-    </span>
+    <span className="worker-mark" data-initials={initials(label, id)} data-ink={(hash >>> 12) % 6} aria-hidden="true" />
   );
 }

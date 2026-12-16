@@ -395,7 +395,7 @@ export function TaskListPanel({
                             <HarnessGlyph kind={executorKind} />
                           </span>
                         )}
-                        {row.task.claimedWorkerId && <WorkerMark id={row.task.claimedWorkerId} />}
+                        {row.task.claimedWorkerId && <WorkerMark id={row.task.claimedWorkerId} label={model.worker.label} />}
                         <span className="truncate">{workerName || "—"}</span>
                       </span>
                       <span className="list-panel-slot-steps" title={model.progress.ariaText}>

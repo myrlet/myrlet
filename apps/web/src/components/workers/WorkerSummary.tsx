@@ -2,7 +2,7 @@ import { ModelGlyph } from "./ModelGlyph";
 import { WorkerMark } from "./WorkerMark";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { MenuItem } from "../../shared/ui/DropdownMenu";
-import { ArrowRight, ArrowUpRight, Copy, Check, Braces, Pencil, Shield, Terminal, ListChecks, Activity } from "lucide-react";
+import { ArrowUpRight, Copy, Check, Braces, Pencil, Shield, Terminal, ListChecks, Activity } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import type {
@@ -156,7 +156,7 @@ export function WorkerDetailCanvas({
       <header className="fleet-identity flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="fleet-name">
-            <WorkerMark id={worker.workerId} />
+            <WorkerMark id={worker.workerId} label={workerLabel(worker)} />
             <h2>{workerLabel(worker)}</h2>
             <WorkerStatusBadge online={worker.online} revoked={worker.revoked} approval={worker.approval} />
             <span className="lane-scope">
@@ -396,7 +396,6 @@ export function WorkerDetailCanvas({
                                 <HarnessGlyph kind={task.executorKind} />
                               </span>
                             )}
-                            {task.executorKind && model && <ArrowRight size={12} aria-hidden />}
                             {model && <><ModelGlyph model={model} /><span className="truncate">{model}</span></>}
                           </span>
                         )}
