@@ -11,7 +11,8 @@ export function QueueDiagnostic({ task, hub, onInspect }: {
   hub: WorkspaceHub;
   onInspect: () => void;
 }) {
-  const { value, retry } = useEligibility(hub, task.id, task.updatedAtMs);
+  const { value: fresh, previous, retry } = useEligibility(hub, task.id, task.updatedAtMs);
+  const value = fresh === undefined ? previous : fresh;
   if (value === undefined) return <p role="status" className="reading-empty">Checking worker eligibility…</p>;
   if (!value || value.taskId !== task.id) return (
     <div role="alert" className="alert alert-error">Eligibility unavailable.
@@ -28,10 +29,11 @@ export function QueueDiagnostic({ task, hub, onInspect }: {
     { label: "Preferred harness", name: routing.preferredExecutorKind, online: workerWithPreferredExecutorKindOnline },
   ].filter(item => item.name && item.online != null);
   return (
-    <section className="queue-diagnostic" aria-label="Worker eligibility">
+    <section className="queue-diagnostic" aria-label="Worker eligibility" aria-busy={fresh === undefined}>
       <header><Server size={17} aria-hidden /><h3>{title}</h3></header>
       <div className="queue-scope">
         <span title={spaceId}>{space}</span>
+        {fresh === undefined && <span>Refreshing…</span>}
         {queuedForMs != null && <span className="tabular">Created {formatTimestamp(task.createdAtMs)}</span>}
       </div>
       {!value.claimable ? <p>This task is currently unavailable to claim.</p>

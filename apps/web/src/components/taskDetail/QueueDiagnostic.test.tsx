@@ -41,3 +41,26 @@ it("keeps failed eligibility reads retryable and shows missing capabilities", as
   fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   await waitFor(() => expect(screen.getByText(/Missing capabilities · video/)).toBeTruthy());
 });
+
+it("retains the inspection target through a burst and only commits the trailing read", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  let complete!: (data: TaskEligibility) => void;
+  const read = vi.spyOn(client, "getTaskEligibility").mockResolvedValueOnce(response)
+    .mockReturnValueOnce(new Promise(resolve => { complete = resolve; }))
+    .mockResolvedValueOnce({ ...response, diagnostics: { ...response.diagnostics, onlineEligibleWorkerCount: 1 } });
+  const hub = { clientRef: { current: client }, failSession: vi.fn(), spaceRevision: 0 } as unknown as WorkspaceHub;
+  const panel = (workerRevision: number) => <QueueDiagnostic hub={{ ...hub, workerRevision }} task={task} onInspect={vi.fn()} />;
+  const view = render(panel(0));
+  const button = await screen.findByRole("button", { name: "Inspect workers" });
+  button.focus();
+  view.rerender(panel(1));
+  view.rerender(panel(2));
+  view.rerender(panel(3));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(document.activeElement).toBe(button);
+  expect(screen.getByRole("region").getAttribute("aria-busy")).toBe("true");
+  complete(response);
+  await screen.findByText("1 eligible worker online");
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(document.activeElement).toBe(button);
+});
