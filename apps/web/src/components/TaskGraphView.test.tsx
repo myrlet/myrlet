@@ -1,5 +1,5 @@
 import { useWorkspaceStore } from "../state/useWorkspaceStore";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import type { MutableRefObject } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -77,6 +77,23 @@ function wheel(stage: HTMLElement): void {
 }
 
 describe("TaskGraphView relation framing", () => {
+  it("exposes the camera tools directly and restores focus after closing the map", () => {
+    const view = renderGraph(TASKS, { current: null }, { selectedTaskId: null });
+    const toolbar = view.getByRole("toolbar", { name: "Dependency graph controls" });
+    const map = view.getByRole("button", { name: "Minimap" });
+    const reset = view.getByRole("button", { name: "Restore auto layout" });
+    expect(reset.getAttribute("aria-disabled")).toBe("true");
+    expect(view.getByRole("button", { name: "Related nodes" }).getAttribute("aria-disabled")).toBe("true");
+    expect(toolbar.querySelectorAll("button")).toHaveLength(8);
+    fireEvent.keyDown(map, { key: "Home" });
+    expect(document.activeElement).toBe(view.getByRole("button", { name: "Zoom out" }));
+    fireEvent.click(map);
+    expect(map.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.keyDown(view.getByRole("button", { name: "Dependency graph map" }), { key: "Escape" });
+    expect(map.getAttribute("aria-pressed")).toBe("false");
+    expect(document.activeElement).toBe(map);
+  });
+
   it("keeps the same viewport when a task is selected or dismissed", async () => {
     const controls: MutableRefObject<TaskGraphControls | null> = { current: null };
     const board = renderGraph(TASKS, controls, { selectedTaskId: null });
