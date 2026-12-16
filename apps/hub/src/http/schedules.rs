@@ -59,14 +59,14 @@ pub async fn create_schedule(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let caller = caller(&state, &headers).await?;
+    let (key, caller) = crate::http::authorize_command(&state, &headers).await?;
     run_bounded(state.clone(), async move {
         let request: CreateScheduleRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
         let (schedule, event) = state
             .store
-            .create_schedule(request, caller, now_ms())
+            .create_schedule(key, request, caller, now_ms())
             .await?;
-        state.publish_event(Some(event));
+        state.publish_event(event);
         Ok((StatusCode::CREATED, Json(schedule)).into_response())
     })
     .await
@@ -79,15 +79,15 @@ pub async fn update_schedule(
     Path(id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let caller = caller(&state, &headers).await?;
+    let (key, caller) = crate::http::authorize_command(&state, &headers).await?;
     let id = super::ids::schedule_id(id)?;
     run_bounded(state.clone(), async move {
         let request: UpdateScheduleRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
         let (schedule, event) = state
             .store
-            .update_schedule(id, request, caller, now_ms())
+            .update_schedule(key, id, request, caller, now_ms())
             .await?;
-        state.publish_event(Some(event));
+        state.publish_event(event);
         Ok(Json(schedule).into_response())
     })
     .await
@@ -99,11 +99,14 @@ pub async fn delete_schedule(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    let caller = caller(&state, &headers).await?;
+    let (key, caller) = crate::http::authorize_command(&state, &headers).await?;
     let id = super::ids::schedule_id(id)?;
     run_bounded(state.clone(), async move {
-        let (response, event) = state.store.delete_schedule(id, caller, now_ms()).await?;
-        state.publish_event(Some(event));
+        let (response, event) = state
+            .store
+            .delete_schedule(key, id, caller, now_ms())
+            .await?;
+        state.publish_event(event);
         Ok(Json(response).into_response())
     })
     .await

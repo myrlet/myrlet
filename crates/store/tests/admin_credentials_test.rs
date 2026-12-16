@@ -284,11 +284,6 @@ async fn local_root_issues_one_time_credentials_distinct_from_web_rotation() {
     assert!(store.has_remote_admin().await.unwrap());
 }
 
-/// A file-backed store, so a test can close and reopen it as a Hub restart would.
-fn file_store(dir: &tempfile::TempDir) -> HubStore {
-    HubStore::open(&dir.path().join("hub").join("hub.sqlite")).unwrap()
-}
-
 #[tokio::test]
 async fn logging_out_one_session_emits_an_invalidation_and_spares_the_others() {
     let store = store().await;

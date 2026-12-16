@@ -93,7 +93,7 @@ pub struct LocalAdminReply {
     pub operation: String,
     pub ok: bool,
     pub message: String,
-    /// Whether a shared Web login credential is provisioned. `list devices --local`
+    /// Whether a shared Web login credential is provisioned. `list credentials --local`
     /// carries this so the CLI can refuse an invalid password create/rotate before
     /// reading a passphrase.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

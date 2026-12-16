@@ -36,7 +36,11 @@ fn retryable_error(error: &ClientError) -> bool {
     matches!(error, ClientError::Http { status: 503, .. })
 }
 
-/// Send one Append, retrying only proven non-delivery within the bounded window.
+/// Send one Append, retrying only proven non-delivery within the bounded total window.
+///
+/// The whole operation (including every attempt and every Hub-side wait) is bounded by
+/// `RETRY_WINDOW`: an attempt that does not answer within the remaining budget ends as an
+/// uncertain transport failure and is never retried.
 pub(super) async fn send_append(
     client: &Client,
     task_id: &TaskId,
@@ -45,15 +49,33 @@ pub(super) async fn send_append(
     let started = Instant::now();
     let mut delay = RETRY_BASE;
     loop {
-        let retry_after = match client.control_task(task_id, request).await {
+        let remaining = RETRY_WINDOW.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            return Err(ClientError::Transport(
+                "the bounded control retry window expired before a definite outcome".to_string(),
+            ));
+        }
+        let attempt = tokio::time::timeout(remaining, client.control_task(task_id, request))
+            .await
+            .map_err(|_| {
+                ClientError::Transport(
+                    "the control request outcome is uncertain: no answer within the bounded \
+                     retry window"
+                        .to_string(),
+                )
+            });
+        let attempt: Result<TaskControlReply, ClientError> = attempt.and_then(|result| result);
+        let retry_after = match attempt {
             Ok(reply) if retryable_reply(&reply) => {
-                if started.elapsed() + delay > RETRY_WINDOW {
+                let remaining = RETRY_WINDOW.saturating_sub(started.elapsed());
+                if remaining <= delay {
                     return Ok(reply);
                 }
                 true
             }
             Err(error) if retryable_error(&error) => {
-                if started.elapsed() + delay > RETRY_WINDOW {
+                let remaining = RETRY_WINDOW.saturating_sub(started.elapsed());
+                if remaining <= delay {
                     return Err(error);
                 }
                 true

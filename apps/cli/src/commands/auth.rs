@@ -3,7 +3,7 @@
 //! The local family connects only to `$MYRLET_HOME/hub/admin.sock`, ignores
 //! `MYRLET_HUB_URL` and `MYRLET_ADMIN_TOKEN`, and never falls back to HTTP.
 
-use std::io::{self, Read, Write};
+use std::io::Write;
 
 use client::HubAdmin;
 use protocol::{
@@ -22,15 +22,14 @@ pub(super) async fn execute<W: Write, E: Write>(
     env: &Env<'_>,
     command: AuthCommand,
     json: bool,
+    stdin_line: Option<&str>,
     stdout: &mut W,
     _stderr: &mut E,
 ) -> Result<(), CliError> {
     match command {
-        AuthCommand::Login {
-            token,
-            credential_id,
-            local,
-        } => login(env, token, credential_id, local, json, stdout).await,
+        AuthCommand::Login { credential_id } => {
+            login(env, credential_id, stdin_line, json, stdout).await
+        }
         AuthCommand::Whoami => whoami(env, json, stdout),
         AuthCommand::Logout => logout(env, json, stdout),
         _ => Err(CliError::Runtime(
@@ -41,44 +40,45 @@ pub(super) async fn execute<W: Write, E: Write>(
 
 /// `login`: store a per-device Admin CLI credential at `$MYRLET_HOME/credentials.json`.
 ///
-/// The credential comes from `--token`, standard input (when not a terminal), or a
-/// Hub-local Root issuance with `--local`. It is validated against the configured Hub
+/// The credential comes from standard input (one line; never a command argument, so the
+/// secret cannot appear in shell history or `ps`, and terminal echo is disabled on a TTY),
+/// or a Hub-local Root issuance with `--local`. It is validated against the configured Hub
 /// before being persisted `0600` bound to that origin. The secret is never printed.
 async fn login<W: Write>(
     env: &Env<'_>,
-    token: Option<String>,
     credential_id: Option<String>,
-    local: bool,
+    stdin_line: Option<&str>,
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
     let origin = configured_origin(env.hub_url)?;
     let ca = env.hub_ca_file.map(std::path::Path::new);
     let home = myrlet_home(env)?;
-    let (credential_id, secret) = if local {
-        let home = local_admin_home(env)?;
-        let reply = request_local(&home, &LocalAdminCommand::CredentialIssue)?;
-        let issued = reply.admin_credential.ok_or_else(|| {
-            CliError::Runtime("Hub-local Root did not return an issued credential".to_string())
-        })?;
-        (issued.credential_id, issued.credential)
-    } else {
-        let secret = match token {
-            Some(token) if !token.trim().is_empty() => token.trim().to_string(),
-            Some(_) => return Err(CliError::Usage("--token must not be empty".to_string())),
-            None => read_stdin_token()?,
-        };
-        let credential_id = credential_id.ok_or_else(|| {
-            CliError::Usage(
-                "pass --credential-id with --token so the stored credential is identifiable"
-                    .to_string(),
+    let secret = match stdin_line {
+        Some(line) => {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                return Err(CliError::Runtime(
+                    "no credential was provided on standard input".to_string(),
+                ));
+            }
+            trimmed.to_string()
+        }
+        None => read_stdin_token()?,
+    };
+    // Validate the credential against the configured Hub before storing it. The
+    // authenticated list response names the credential ID the bearer itself represents, so
+    // --credential-id is optional.
+    let admin = HubAdmin::new(&origin, secret.clone(), ca).map_err(runtime)?;
+    let listed = admin.list_credentials().await.map_err(runtime)?;
+    let credential_id = credential_id
+        .or(listed.current_credential_id)
+        .ok_or_else(|| {
+            CliError::Runtime(
+                "the Hub did not identify this credential; pass --credential-id <id>".to_string(),
             )
         })?;
-        // Validate the credential against the configured Hub before storing it.
-        let admin = HubAdmin::new(&origin, secret.clone(), ca).map_err(runtime)?;
-        admin.list_credentials().await.map_err(runtime)?;
-        (credential_id, secret)
-    };
+    let (credential_id, secret) = (credential_id, secret);
     let stored = AdminCredentials {
         hub_origin: origin.clone(),
         credential_id: credential_id.clone(),
@@ -94,21 +94,11 @@ async fn login<W: Write>(
     ))
 }
 
-/// Read one Admin CLI credential from standard input (one line, trimmed).
+/// Read one Admin CLI credential from standard input (one line, trimmed). On a terminal
+/// the read disables echo so the secret is not displayed; it is never accepted as a flag.
 fn read_stdin_token() -> Result<String, CliError> {
-    let mut input = String::new();
-    io::stdin()
-        .read_to_string(&mut input)
-        .map_err(|error| CliError::Runtime(format!("could not read the credential: {error}")))?;
-    let token = input.trim().to_string();
-    if token.is_empty() {
-        return Err(CliError::Usage(
-            "no Admin credential was provided; pass --token, pipe one on standard input, or use \
-             --local"
-                .to_string(),
-        ));
-    }
-    Ok(token)
+    super::password::read_secret_line("Admin credential (input hidden): ")
+        .map_err(CliError::Runtime)
 }
 
 /// `whoami`: report the credential that would be selected, without sending it.

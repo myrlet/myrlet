@@ -14,62 +14,89 @@ fn save_admin(home: &std::path::Path, hub_origin: &str, credential_id: &str) {
     save_admin_credentials(&home.join("credentials.json"), &credentials).unwrap();
 }
 
+/// Run one CLI command with stdin supplied to the in-process CLI.
+async fn run_with_stdin(
+    args: &[&str],
+    url: &str,
+    home: &std::path::Path,
+    stdin: &str,
+) -> (ExitCode, String, String) {
+    let mut env = std::collections::HashMap::new();
+    env.insert("MYRLET_HUB_URL".to_string(), url.to_string());
+    env.insert(
+        "MYRLET_HOME".to_string(),
+        home.to_string_lossy().into_owned(),
+    );
+    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let code = myrlet::run_with_io_with_stdin(
+        &args,
+        |k| env.get(k).cloned(),
+        stdin,
+        &mut stdout,
+        &mut stderr,
+    )
+    .await;
+    (
+        code,
+        String::from_utf8(stdout).unwrap(),
+        String::from_utf8(stderr).unwrap(),
+    )
+}
+
 #[tokio::test]
-async fn login_stores_an_issued_credential_and_never_prints_the_secret() {
+async fn login_reads_the_secret_from_stdin_and_derives_the_credential_id() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
     let home = short_worker_home("worker-bearer", &url);
 
-    let (code, out, err) = run_with_home(
-        &[
-            "--json",
-            "login",
-            "--token",
-            "issued-admin-token",
-            "--credential-id",
-            "adm_issued",
-        ],
+    let (code, out, err) = run_with_stdin(
+        &["--json", "login"],
         &url,
-        None,
         home.path(),
+        "issued-admin-token\n",
     )
     .await;
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
     let receipt: Value = serde_json::from_str(out.trim()).expect("stdout is one JSON object");
     assert_eq!(receipt["hubOrigin"], Value::String(url.clone()));
-    assert_eq!(receipt["credentialId"], "adm_issued");
+    // The Hub list response identifies the credential the bearer represents.
+    assert_eq!(receipt["credentialId"], "adm_1");
     assert!(!out.contains("issued-admin-token") && !err.contains("issued-admin-token"));
-    // The credential was validated against the Hub before being written 0600.
-    let println_requests: Vec<_> = hub
-        .all()
-        .into_iter()
-        .filter(|request| request.path == "/v1/admin/credentials")
-        .collect();
-    assert!(!println_requests.is_empty());
     let stored = protocol::load_admin_credentials(&home.path().join("credentials.json")).unwrap();
-    assert_eq!(stored.credential_id, "adm_issued");
+    assert_eq!(stored.credential_id, "adm_1");
     assert_eq!(stored.token, "issued-admin-token");
     assert_eq!(stored.hub_origin, url);
 }
 
 #[tokio::test]
-async fn login_requires_a_credential_id_with_an_explicit_token() {
+async fn login_rejects_a_secret_passed_as_a_command_argument() {
     let url = start(Hub::default()).await;
     let home = short_worker_home("worker-bearer", &url);
     let (code, _out, err) = run_with_home(
-        &["--json", "login", "--token", "issued-admin-token"],
+        &["--json", "login", "--token", "leaked-secret"],
         &url,
         None,
         home.path(),
     )
     .await;
     assert_eq!(code, ExitCode::from(2u8), "{err}");
-    assert!(err.contains("credential-id"), "{err}");
+    assert!(err.contains("--token"), "{err}");
+    assert!(!err.contains("leaked-secret"), "{err}");
     assert!(!home.path().join("credentials.json").exists());
 }
 
 #[tokio::test]
-async fn login_local_issues_a_per_device_credential_over_the_local_socket() {
+async fn login_without_a_stdin_secret_changes_nothing() {
+    let url = start(Hub::default()).await;
+    let home = short_worker_home("worker-bearer", &url);
+    let (code, _out, err) = run_with_stdin(&["--json", "login"], &url, home.path(), "").await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(!home.path().join("credentials.json").exists());
+}
+
+#[tokio::test]
+async fn create_credential_local_prints_a_new_credential_once() {
     let url = "http://127.0.0.1:1";
     let home = short_worker_home("worker-bearer", url);
     let reply = json!({
@@ -79,19 +106,23 @@ async fn login_local_issues_a_per_device_credential_over_the_local_socket() {
         "adminCredential": { "credentialId": "adm_local", "credential": "local-issued-token" },
     });
     let server = serve_one_local_admin_request(home.path(), reply);
-    let (code, out, err) =
-        run_with_home(&["--json", "login", "--local"], url, None, home.path()).await;
+    let (code, out, err) = run_with_home(
+        &["--json", "create", "credential", "--local"],
+        url,
+        None,
+        home.path(),
+    )
+    .await;
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
-    let receipt: Value = serde_json::from_str(out.trim()).unwrap();
-    assert_eq!(receipt["credentialId"], "adm_local");
     let request: Value = serde_json::from_str(&server.join().unwrap()).unwrap();
     assert_eq!(request["operation"], "credential_issue");
-    let stored = protocol::load_admin_credentials(&home.path().join("credentials.json")).unwrap();
-    assert_eq!(stored.credential_id, "adm_local");
-    assert_eq!(stored.token, "local-issued-token");
-    assert!(!out.contains("local-issued-token") && !err.contains("local-issued-token"));
+    let receipt: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(receipt["adminCredential"]["credentialId"], "adm_local");
+    assert_eq!(
+        receipt["adminCredential"]["credential"],
+        "local-issued-token"
+    );
 }
-
 #[tokio::test]
 async fn a_readable_root_credential_is_preferred_over_the_worker_file() {
     let hub = Hub::default();

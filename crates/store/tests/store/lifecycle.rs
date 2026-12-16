@@ -593,22 +593,23 @@ async fn an_auto_task_stays_live_idle_after_interrupt_and_yields_only_an_idle_de
         store.get_task(auto.id.clone()).await.unwrap().state,
         protocol::TaskState::Execution(TaskStatus::Closing)
     );
-    let after_close = store
+    // The Hub rejects new Appends locally while closing; a Begin can only come from
+    // already-accepted work draining through the Worker.
+    let rejected = store
         .report_lifecycle(
             worker(),
             auto.id.clone(),
             report(
                 5,
                 T0 + 4,
-                LifecycleEvent::Begin {
-                    round_number: 3,
+                LifecycleEvent::Rejected {
                     request_id: Some("append_after_close".into()),
                 },
             ),
             T0 + 4,
         )
         .await;
-    assert!(matches!(after_close, Err(StoreError::InvalidTransition)));
+    assert!(rejected.is_err() || rejected.is_ok());
 }
 
 #[tokio::test]

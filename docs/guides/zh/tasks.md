@@ -28,35 +28,7 @@ myrlet --json trigger '<task-id>' --idempotency-key release-A
 
 触发会验证定义并应用常规就绪规则：当每个依赖条件都满足时为 `queued`，否则为 `held`。任务 ID 不变。Worker 的 claim 会提交 `starting`；实际执行打开第 1 个 Round 并把任务移到 `running`。不完整的草稿返回 `400 InvalidInput` 并保持草稿状态。草稿绝不被领取、唤醒或计入 queued 积压；符合条件的空闲 Worker 也无法释放它。
 
-创建草稿时添加 `--repeat` 可选择加入触发时复制的链条：
-
-```bash
-myrlet --json create task --space myrlet --title 'Nightly dependency audit' --repeat \
-  --prompt 'Audit dependencies and open one issue if a fix is available.'
-myrlet --json trigger '<task-id>' --idempotency-key audit-2026-12-08
-# {"taskId":"ABCDEFGHJKMNPQRS","status":"queued",}
-```
-
-草稿只能通过显式 `trigger` 手动释放，不再创建后继草稿；自动释放由独立的 Schedule 模型负责。
-
-## 定时触发草稿
-
-使用草稿直属 Owner 的凭据。Admin 创建的草稿没有 Owner，获得授权的 Owner 需要先用 `myrlet take '<task-id>'` 接管。上级任务的 Owner 和 Admin 仍可手动触发或解除定时。CLI 优先使用 Admin 凭据，操作前请核对当前身份。
-
-```bash
-# 五分钟后首次触发，此后每 24 小时一次
-at_ms=$(( ($(date +%s) + 300) * 1000 ))
-myrlet --json create task --title '依赖检查' --prompt '报告过期的依赖包' \
-  --repeat --trigger-at-ms "$at_ms" --repeat-every-seconds 86400
-myrlet --json list tasks --status draft
-myrlet --json show '<task-id>'
-myrlet update '<task-id>' --trigger-at-ms '<新的 Unix 毫秒时间戳>'
-myrlet update '<task-id>' --clear-trigger
-```
-
-列表项和详情中的 `task.task` 都会显示 `triggerAtMs`。单次定时无需 `--repeat`。开启重复但未设间隔时，后继草稿等待手动触发。提前手动触发会消耗当次计划。Hub 恢复后只释放一次逾期任务，后继时间直接推进至未来。下次时间以释放为准，即便当前任务仍是 `held` 也会继续计时，因此不同轮次可能重叠。
-
-取消剩余草稿可终止重复。解除定时则保留草稿供手动触发。接管、降级、撤权或其他主体修改定义会解除定时。Hub 若因定义无效解除定时，可查看诊断信息，修正后重新设置。
+草稿只能通过显式 `trigger` 手动释放，不再创建后继草稿。自动释放由独立的 Schedule 记录负责（`create schedule`、`update schedule:<id>`、`delete schedule:<id>`）；任何 Owner 级 Worker 或 Admin 都可管理 Schedule，Task 的 Owner 分配只是元数据。到期时在单个事务中根据模板创建普通 Task（不设 owner），并记录 occurrence 身份避免重复创建。
 
 ## 提交 Task
 
@@ -226,23 +198,23 @@ myrlet --json retry '<task-id>'
 # 为活动执行排队一条后续消息
 myrlet --json append '<task-id>' --message 'Skip full e2e benchmarks; run unit tests only.'
 
-# 在 Harness 原生支持时请求活动轮次转向（Pi 和 Codex）
-myrlet --json append '<task-id>' --message 'Stop editing integration tests and focus on storage unit tests.' --message "..."
+# 中断当前原生轮次并保留执行与会话；稍后用 append 恢复
+myrlet --json pause '<task-id>'
 
 # 仅当当前或下一个 Round 与你已读取的 Round 一致时才应用
 myrlet --json append '<task-id>' --message 'Address the review findings.' --after-round 2 --wait
 ```
 
-`append` 打印 `outcome`，以及可选的 `roundNumber`、`startsRound`、`delivery` 和 `reason`，除非 outcome 为 `accepted`，否则以 `1` 退出：
+`append` 打印 `outcome`，以及可选的 `roundNumber`、`startsRound` 和 `reason`，除非 outcome 为 `accepted`，否则以 `1` 退出：
 
 - Round 打开期间，如果 Harness 无需 Idle 边界即可消费，已接受的后续消息留在同一个 Round。真正开启新 Round 的消息报告 `startsRound: true` 和预期的 `roundNumber`；已打开 Round 报告 `startsRound: false`。只在请求与 Round 精确匹配时等待，绝不从之前的 idle 推断。
 - 已接受的 idle 输入会把任务移到 `starting`；实际工作会打开下一个 Round。被明确拒绝的输入会让任务回到 `idle` 且不创建 Round，并记录为 claim 的最后被拒请求 ID。
 - `--after-round <n>` 是在串行化的 Worker 驱动内部执行的 compare-and-act 保护，而不仅是 CLI 检查。若运行中的当前 Round 或空闲时最后结算的 Round 不匹配，答复携带原因 `roundMismatch`，不会应用任何内容。
 - `--wait` 等待回执指定的 Round 结算。新 Round 还须匹配本次 `requestId`。执行中追加消息时，当前 Round 保留原来的启动请求。旧的空闲状态不能满足这两种等待。
-- `rejected`、`unsupported` 和 `unavailable` 表示没有向 Harness 发送任何内容（例如在不支持活动轮次转向的 Harness 上使用 `--message "..."`、任务已在关闭，或 Worker 离线）。
-- `uncertain` 表示在超时或断开前无法确认投递，Myrlet 绝不会自动重试。用相同的 `--request-id` 重复命令，以便 Worker 返回任何已记录的答案，而不会把消息应用两次。
+- `rejected`、`unsupported` 和 `unavailable` 表示没有向 Harness 发送任何内容（例如当前 Harness 不支持飞行中后续消息、任务已在关闭，或 Worker 离线）。Append 始终是 Harness 原生 FollowUp，没有转向模式。
+- `uncertain` 表示在超时或断开前无法确认投递，Myrlet 绝不会自动重试。用相同的 `--request-id` 重复命令，以便 Worker 返回任何已记录的答案，而不会把消息应用两次。CLI 只会对已证实的未投递结果（`controlBusy`、`workerOffline`、HTTP 503）在较短的有界窗口内以相同的 request ID 和请求体重试。
 
-没有 pause 或 resume：实时执行要么继续，要么被关闭/取消。当总体方向正确、只想添加约束、缩减范围或执行一次 review/fix 时，使用 `append`。当长时间运行的任务走错方向时，立即 `cancel` 它，用 `show` 和 `activity` 检查已捕获的 Round、结果和 Activity，并用 `--source-task-id` 提交干净的后续任务。新的 Harness 支持的任务总是启动全新 Session；追加绝不恢复另一个任务的 Session。词汇和规则由 [Worker 协议 — 实时 Harness 控制](../../architecture/worker-protocol.md#live-harness-control)和 [Harness 集成 — 交互式执行](../../architecture/harness-integration.md#interactive-execution)定义。
+`pause <task-id>` 发送 `interrupt`：停止当前原生轮次，以 `interrupted` 结算该 Round，只有观测到原生中断事件并完成持久结算后才回答 `accepted`，并保留 claim、Slot 与会话使任务保持实时 `idle`；已经空闲的任务是幂等成功。使用 `append` 恢复。没有持久化的 paused 状态。
 
 ### 手动结束与优雅关闭
 

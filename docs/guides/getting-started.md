@@ -91,10 +91,10 @@ sudo env MYRLET_HOME="$HUB_HOME" \
 Open `http://127.0.0.1:4140` for the built-in Web UI and sign in with that passphrase or Web Admin Token. Open the Admin access dialog and click **Issue credential** to mint a one-time per-device Admin CLI credential; copy the secret immediately. On the operator machine (terminal 2), store it bound to the Hub origin:
 
 ```bash
-"$REPO/target/release/myrlet" login --token '<secret>' --credential-id '<credential-id>'
+printf '%s\n' '<secret>' | "$REPO/target/release/myrlet" login --credential-id '<credential-id>'
 ```
 
-Each CLI device gets its own independently revocable credential the same way. `myrlet login` writes `$MYRLET_HOME/credentials.json` (`0600`); if `sudo` cannot execute the repository path, copy the binaries to a root-readable directory and use that path instead. The Web UI is a Task monitor plus operator console (Workers, capabilities, scoped Prompts, Security & Trust, and Admin CLI credential issuance); Task submission and coordination stay on `myrlet`. The Hub keeps only a separate HttpOnly browser-session cookie; the credential is never stored by the browser.
+Each CLI device gets its own independently revocable credential the same way; the secret is always read from stdin, never a command argument. `myrlet login` writes `$MYRLET_HOME/credentials.json` (`0600`); if `sudo` cannot execute the repository path, copy the binaries to a root-readable directory and use that path instead. The Web UI is a Task monitor plus operator console (Workers, capabilities, scoped Prompts, Security & Trust, and Admin CLI credential issuance); Task submission and coordination stay on `myrlet`. The Hub keeps only a separate HttpOnly browser-session cookie; the credential is never stored by the browser.
 
 ## 4. Pair and start a Worker (terminals 2 and 4)
 
@@ -162,7 +162,7 @@ export MYRLET_HUB_URL='http://127.0.0.1:4140'
 "$REPO/target/release/myrlet" watch
 ```
 
-Submission authorizes execution. With no earlier prerequisites the Task becomes `queued`, the Hub wakes an eligible Worker, and that Worker claims it for a free Slot: the claim moves it to `starting`, actual execution opens Round 1 and moves it to `running`, and a settled Round can leave it `idle` or close it to `finished`. A `draft` is the exception: `myrlet create task --title …` captures it without authorizing execution, and `myrlet trigger <task-id>` or an [authorized schedule](tasks.md#schedule-a-draft) releases it. The lifecycle and readiness rules are owned by the [Task model](../architecture/task-model.md#lifecycle). `finished` means handling ended; it is not a success or failure verdict.
+Submission authorizes execution. With no earlier prerequisites the Task becomes `queued`, the Hub wakes an eligible Worker, and that Worker claims it for a free Slot: the claim moves it to `starting`, actual execution opens Round 1 and moves it to `running`, and a settled Round can leave it `idle` or close it to `finished`. A `draft` is the exception: `myrlet create task --title …` captures it without authorizing execution, and `myrlet trigger <task-id>` releases it manually, and a standalone [Schedule](tasks.md#schedule-work-with-standalone-schedules) creates ordinary Tasks when due. The lifecycle and readiness rules are owned by the [Task model](../architecture/task-model.md#lifecycle). `finished` means handling ended; it is not a success or failure verdict.
 
 A Harness can publish per-Round execution steps to `rounds/<number>/progress.json` and a Task-wide Markdown report to `result.md` in the Task directory. The Worker reconciles both to the Hub, and `myrlet show <task-id>`, `myrlet rounds <task-id>`, and `myrlet show <task-id> --round <number>` show the Rounds, Round results, and Task Result even if the Worker later disconnects. The exact file rules are owned by [Harness integration — Progress and Result files](../architecture/harness-integration.md#progress-and-result-files).
 

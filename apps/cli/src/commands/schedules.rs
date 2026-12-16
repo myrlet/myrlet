@@ -8,7 +8,7 @@ use protocol::{
     UpdateScheduleRequest,
 };
 
-use super::{render, runtime};
+use super::{new_key, render, runtime, runtime_idempotent};
 use crate::args::{CreateCommand, UpdateCommand};
 use crate::output;
 use crate::CliError;
@@ -45,12 +45,20 @@ pub(super) async fn create<W: Write>(
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
-    let CreateCommand::Schedule { request } = command else {
+    let CreateCommand::Schedule {
+        idempotency_key,
+        request,
+    } = command
+    else {
         return Err(CliError::Runtime(
             "internal error: non-Schedule create routed to Schedule execution".into(),
         ));
     };
-    let schedule = client.create_schedule(&request).await.map_err(runtime)?;
+    let key = idempotency_key.unwrap_or_else(new_key);
+    let schedule = client
+        .create_schedule(&key, &request)
+        .await
+        .map_err(|error| runtime_idempotent(error, &key))?;
     render(stdout, &schedule, json, |out| {
         output::schedule_record(out, &schedule)
     })
@@ -62,15 +70,21 @@ pub(super) async fn update<W: Write>(
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
-    let UpdateCommand::Schedule { id, request } = command else {
+    let UpdateCommand::Schedule {
+        id,
+        idempotency_key,
+        request,
+    } = command
+    else {
         return Err(CliError::Runtime(
             "internal error: non-Schedule update routed to Schedule execution".into(),
         ));
     };
+    let key = idempotency_key.unwrap_or_else(new_key);
     let schedule = client
-        .update_schedule(&ScheduleId::new(id), &request)
+        .update_schedule(&key, &ScheduleId::new(id), &request)
         .await
-        .map_err(runtime)?;
+        .map_err(|error| runtime_idempotent(error, &key))?;
     render(stdout, &schedule, json, |out| {
         output::schedule_record(out, &schedule)
     })
@@ -83,7 +97,7 @@ pub(super) async fn delete<W: Write>(
     stdout: &mut W,
 ) -> Result<(), CliError> {
     let response: DeleteScheduleResponse = client
-        .delete_schedule(&ScheduleId::new(id))
+        .delete_schedule(&new_key(), &ScheduleId::new(id))
         .await
         .map_err(runtime)?;
     render(stdout, &response, json, |out| {

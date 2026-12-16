@@ -485,3 +485,162 @@ async fn an_interrupt_preempts_an_active_unwritten_append_frame() {
     ));
     assert_eq!(wp.wait().await.outcome, ControlOutcome::Accepted);
 }
+
+#[tokio::test]
+async fn an_abandoned_or_timed_out_interrupt_fails_barrier_appends() {
+    // Timeout of the active Interrupt's reply: Appends waiting behind it must fail
+    // interruptFailed and never receive a frame.
+    let r = relay(30);
+    let worker = WorkerId::new(WORKER);
+    let (tx, mut rx) = mpsc::channel(8);
+    let paused = interrupt("task_1", "req_pause");
+    let later = request("task_1", "req_after");
+    let wp = submit(&r, &worker, "conn_a", &tx, &paused, "msg_p").unwrap();
+    next_written(&mut rx);
+    let wl = submit(&r, &worker, "conn_a", &tx, &later, "msg_after").unwrap();
+    let timed_out = wp.wait().await;
+    assert_eq!(timed_out.outcome, ControlOutcome::Uncertain);
+    assert_eq!(timed_out.reason, Some(ControlReason::ReplyTimeout));
+    let failed = wl.wait().await;
+    assert_eq!(
+        (failed.outcome, failed.reason),
+        (
+            ControlOutcome::Rejected,
+            Some(ControlReason::InterruptFailed)
+        )
+    );
+    assert!(rx.try_recv().is_err(), "a barrier Append is never queued");
+
+    // A cancelled (dropped) waiting Interrupt fails its barrier Appends even while the
+    // request ahead of it is still active.
+    let r = relay(5_000);
+    let worker = WorkerId::new(WORKER);
+    let (tx, mut rx) = mpsc::channel(8);
+    let active = request("task_1", "req_active");
+    let paused = interrupt("task_1", "req_pause");
+    let later = request("task_1", "req_after");
+    let w1 = submit(&r, &worker, "conn_a", &tx, &active, "msg_1").unwrap();
+    next_written(&mut rx);
+    let wp = submit(&r, &worker, "conn_a", &tx, &paused, "msg_p").unwrap();
+    let wl = submit(&r, &worker, "conn_a", &tx, &later, "msg_after").unwrap();
+    drop(wp);
+    let failed = wl.wait().await;
+    assert_eq!(
+        (failed.outcome, failed.reason),
+        (
+            ControlOutcome::Rejected,
+            Some(ControlReason::InterruptFailed)
+        )
+    );
+    assert!(r.deliver(
+        &worker,
+        "conn_a",
+        "msg_1",
+        reply(&active, ControlOutcome::Accepted)
+    ));
+    assert_eq!(w1.wait().await.outcome, ControlOutcome::Accepted);
+    assert!(rx.try_recv().is_err());
+    assert_eq!(r.pending_for(&worker), 0);
+}
+
+#[tokio::test]
+async fn a_connection_end_or_cancelled_active_interrupt_fails_barrier_appends() {
+    // Connection loss while an Interrupt is active or waiting fails its barrier Appends.
+    let r = relay(5_000);
+    let worker = WorkerId::new(WORKER);
+    let (tx, mut rx) = mpsc::channel(8);
+    let active = request("task_1", "req_active");
+    let paused = interrupt("task_1", "req_pause");
+    let later = request("task_1", "req_after");
+    let w1 = submit(&r, &worker, "conn_a", &tx, &active, "msg_1").unwrap();
+    next_written(&mut rx);
+    let wp = submit(&r, &worker, "conn_a", &tx, &paused, "msg_p").unwrap();
+    let wl = submit(&r, &worker, "conn_a", &tx, &later, "msg_after").unwrap();
+    r.connection_ended(&worker, "conn_a");
+    let first = w1.wait().await;
+    assert_eq!(
+        (first.outcome, first.reason),
+        (
+            ControlOutcome::Uncertain,
+            Some(ControlReason::ConnectionChanged)
+        )
+    );
+    let second = wp.wait().await;
+    assert_eq!(
+        (second.outcome, second.reason),
+        (
+            ControlOutcome::Unavailable,
+            Some(ControlReason::WorkerOffline)
+        )
+    );
+    let failed = wl.wait().await;
+    // Entries on the ended connection settle unavailable without ever being queued.
+    assert_eq!(
+        (failed.outcome, failed.reason),
+        (
+            ControlOutcome::Unavailable,
+            Some(ControlReason::WorkerOffline)
+        )
+    );
+    assert!(rx.try_recv().is_err());
+
+    // Dropping a written active Interrupt (HTTP client cancelled) also fails its barrier.
+    let r = relay(5_000);
+    let worker = WorkerId::new(WORKER);
+    let (tx, mut rx) = mpsc::channel(8);
+    let paused = interrupt("task_2", "req_pause");
+    let later = request("task_2", "req_after");
+    let wp = submit(&r, &worker, "conn_a", &tx, &paused, "msg_p").unwrap();
+    next_written(&mut rx);
+    let wl = submit(&r, &worker, "conn_a", &tx, &later, "msg_after").unwrap();
+    drop(wp);
+    let failed = wl.wait().await;
+    assert_eq!(
+        (failed.outcome, failed.reason),
+        (
+            ControlOutcome::Rejected,
+            Some(ControlReason::InterruptFailed)
+        )
+    );
+    assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_refused_interrupt_never_preempts_existing_appends() {
+    let r = relay(5_000);
+    let worker = WorkerId::new(WORKER);
+    let (tx, mut rx) = mpsc::channel(16);
+    let active = interrupt("task_1", "req_active_pause");
+    let _wa = submit(&r, &worker, "conn_a", &tx, &active, "msg_a").unwrap();
+    next_written(&mut rx);
+    let mut waiters = Vec::new();
+    for index in 0..MAX_TASK_CONTROL_WAITERS {
+        let _ = &waiters;
+        // Close waiters occupy the waiting queue without being preempted by an Interrupt.
+        let payload = TaskControlPayload {
+            task_id: TaskId::new("task_1"),
+            request_id: format!("req_close_{index}"),
+            operation: ControlOperation::Close,
+            message: None,
+            after_round: None,
+        };
+        waiters.push(
+            submit(
+                &r,
+                &worker,
+                "conn_a",
+                &tx,
+                &payload,
+                &format!("msg_c{index}"),
+            )
+            .unwrap(),
+        );
+    }
+    let extra = interrupt("task_1", "req_extra_pause");
+    let refused = submit(&r, &worker, "conn_a", &tx, &extra, "msg_x").unwrap_err();
+    assert_eq!(
+        (refused.outcome, refused.reason),
+        (ControlOutcome::Rejected, Some(ControlReason::ControlBusy))
+    );
+    drop(waiters);
+}

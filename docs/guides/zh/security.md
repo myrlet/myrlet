@@ -39,7 +39,7 @@ export MYRLET_WORKER_EXECUTION_BOUNDARY=shared
 Admin 有三种凭据面，由[授权 — Admin 凭据生命周期](../../architecture/authorization.md#admin-credential-lifecycle)定义：
 
 - **Hub Local Root** 是作用于 `$MYRLET_HOME/hub/admin.sock` 的操作系统能力，只接受操作系统管理员（UID 0）。它只用于 Hub 主机上的 `myrlet … --local` 命令（或 `docker exec --user 0`），绝不通过 HTTP 使用。
-- **Admin CLI 凭据**是每设备且可独立吊销的。在 `MYRLET_HOME` 指向可信操作者根的情况下运行 `myrlet login`，批准请求，CLI 会把凭据保存到 `$MYRLET_HOME/credentials.json`（`0600`）。绝不要在 Worker/Harness 身份下运行远程 `login`，也绝不要把 Admin 凭据放进共享的 Hub/Worker 运行时根。
+- **Admin CLI 凭据**是每设备且可独立吊销的。经过认证的 Admin 操作（`POST /v1/admin/credentials`、Web Admin 对话框或 Local Root `myrlet create credential --local`）一次性签发 secret；在 `MYRLET_HOME` 指向可信操作者根时通过标准输入执行 `myrlet login`，CLI 验证后保存 `$MYRLET_HOME/credentials.json`（`0600`）。绝不要把 secret 作为命令参数，绝不要在 Worker/Harness 身份下运行远程 `login`，也绝不要把 Admin 凭据放进共享的 Hub/Worker 运行时根。
 - **共享 Web 登录凭据**是每个 Hub 一个凭据：要么是随机生成的 Web Admin Token，要么是操作者选择的 passphrase。CLI 会为 passphrase 派生加盐、带代价的验证器；浏览器持有一个独立的 opaque 会话 cookie。它从 Hub 主机创建和轮换。
 
 三者的规则：
@@ -54,8 +54,8 @@ Worker 或 Owner Agent 使用位于 `$MYRLET_HOME/worker/credentials.json` 的 W
 要恢复访问，请在 Hub 主机上使用 Local Root：
 
 ```bash
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet list devices --local
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet login --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet list credentials --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet create credential --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create password --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create webtoken --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local

@@ -258,16 +258,14 @@ async fn heartbeat(
             // Every heartbeat replaces the sample, so a Task the Worker stopped reporting is
             // cleared rather than left as a stale actionable `idle`.
             state.set_live_presence(worker_id, connection_id, Some(live_task_ids));
+            // Record under the same fence so a superseded session can never write its sample
+            // after a replacement connection forgot the snapshot.
+            if let Some(sample) = metrics {
+                state.metrics.record(worker_id.clone(), sample, now);
+            }
             Ok::<_, StoreError>(())
         })
         .await;
-    if recorded.as_ref().is_some_and(|result| result.is_ok()) {
-        if let Some(sample) = metrics {
-            // The latest heartbeat-carried sample replaces the in-memory snapshot; a delayed
-            // older sample never moves it backwards.
-            state.metrics.record(worker_id.clone(), sample, now);
-        }
-    }
     let Some(recorded) = recorded else {
         return Dispatched::Superseded;
     };

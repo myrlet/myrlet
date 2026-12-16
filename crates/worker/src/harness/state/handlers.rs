@@ -103,9 +103,28 @@ impl Machine {
         };
         match purpose {
             Purpose::WithdrawQueue { call } => {
-                // The native queue withdrawal was acknowledged; only now issue the native
-                // abort that stops the active turn while preserving the Session.
-                self.issue(Purpose::Interrupt { call }, Command::Interrupt);
+                // Only the still-pending interrupt may advance to abort, and only on a
+                // successful, non-timed-out withdrawal response. A late reply after the
+                // interrupt timed out or settled must never abort a later turn.
+                if timed_out || self.pending_interrupt != Some(call) {
+                    return;
+                }
+                match result {
+                    Ok(_) => {
+                        // The native queue withdrawal was acknowledged; only now issue the
+                        // native abort that stops the active turn while preserving the Session.
+                        self.issue(Purpose::Interrupt { call }, Command::Interrupt);
+                    }
+                    Err(_) => {
+                        self.pending_interrupt = None;
+                        self.reply(
+                            call,
+                            ControlOutcome::Rejected,
+                            Some(ControlReason::NativeRejected),
+                            running_correlation(self.open_round),
+                        );
+                    }
+                }
             }
             Purpose::Prompt => match result {
                 Ok(reply) if !reply.handled => {
@@ -268,13 +287,17 @@ impl Machine {
         // Append's prompt stays until its own answer arrives, so settlement can never look
         // like an acknowledged append.
         self.inflight.retain(|_, flight| {
-            !matches!(flight.purpose, Purpose::Prompt | Purpose::Interrupt { .. })
+            !matches!(
+                flight.purpose,
+                Purpose::Prompt | Purpose::Interrupt { .. } | Purpose::WithdrawQueue { .. }
+            )
         });
         if interrupted {
             // An explicit native interruption ends the active Round and leaves the live
             // execution idle, regardless of completion policy: it never enters the Auto
             // Graceful Close path or releases the Slot/Session.
             let closed = self.open_round;
+            self.interrupted_idle = true;
             self.settle_round(RoundEndReason::Interrupted);
             if let Some(call) = self.pending_interrupt.take() {
                 if let Some(pending) = self.calls.get_mut(&call) {
@@ -286,6 +309,12 @@ impl Machine {
                     None,
                     running_correlation(closed),
                 );
+            }
+            // An explicit Close accepted while the interrupted turn was still finishing
+            // must now enter the close path instead of leaving the execution stranded.
+            if self.close_requested || self.closing {
+                self.start_closing();
+                self.advance();
             }
             return;
         }

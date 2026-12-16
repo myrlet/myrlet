@@ -935,4 +935,5 @@ export interface AdminCredentialSummary {
 
 export interface AdminCredentialListResponse {
   credentials: AdminCredentialSummary[];
+  currentCredentialId?: string | null;
 }

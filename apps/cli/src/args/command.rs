@@ -58,7 +58,7 @@ impl Command {
                 | CreateCommand::Message { .. }
                 | CreateCommand::Schedule { .. },
             ) => false,
-            Self::Create(CreateCommand::Password) => false,
+            Self::Create(CreateCommand::Password | CreateCommand::Credential) => false,
             Self::Create(_) => true,
             Self::Update(UpdateCommand::Task { .. } | UpdateCommand::Schedule { .. }) => false,
             Self::Update(UpdateCommand::Message { request, .. }) => {
@@ -83,6 +83,7 @@ impl Command {
                 Some(LocalAdminCommand::CredentialsList)
             }
             Self::Create(CreateCommand::WebToken) => Some(LocalAdminCommand::WebTokenCreate),
+            Self::Create(CreateCommand::Credential) => Some(LocalAdminCommand::CredentialIssue),
             Self::Auth(command) => command.local_admin(),
             _ => None,
         }
@@ -219,8 +220,11 @@ pub enum CreateCommand {
     },
     /// One standalone Schedule with a Task Definition template.
     Schedule {
-        request: protocol::CreateScheduleRequest,
+        idempotency_key: Option<String>,
+        request: Box<protocol::CreateScheduleRequest>,
     },
+    /// A new per-device Admin CLI credential; always Hub-local Root, printed once.
+    Credential,
     Space {
         id: String,
         name: String,
@@ -256,7 +260,8 @@ pub enum UpdateCommand {
     },
     Schedule {
         id: String,
-        request: protocol::UpdateScheduleRequest,
+        idempotency_key: Option<String>,
+        request: Box<protocol::UpdateScheduleRequest>,
     },
     Worker {
         id: String,
@@ -369,9 +374,7 @@ pub enum TasksCommand {
 /// Administration and credential lifecycle commands.
 pub enum AuthCommand {
     Login {
-        token: Option<String>,
         credential_id: Option<String>,
-        local: bool,
     },
     Logout,
     Whoami,
@@ -404,7 +407,7 @@ pub enum AuthCommand {
 impl AuthCommand {
     pub(crate) fn requires_admin(&self) -> bool {
         match self {
-            Self::Login { local: _, .. }
+            Self::Login { .. }
             | Self::Logout
             | Self::Whoami
             | Self::RotateWebToken { local: true }

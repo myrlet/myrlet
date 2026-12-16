@@ -1,4 +1,4 @@
-//! Admin credential onboarding on the wire: Device Authorization, Web login/cookie
+//! Admin credential onboarding on the wire: authenticated per-device credential issuance, Web login/cookie
 //! behavior, Admin management routes, and Admin SSE invalidation.
 //!
 //! These cases assert HTTP status, cookie attributes, same-origin enforcement, and the

@@ -6,7 +6,7 @@ By the end of this guide you will be able to back up a Hub and its Workers, rest
 
 | Item | Why | Notes |
 | --- | --- | --- |
-| Hub `hub/hub.sqlite` | Tasks, Rounds, Progress, Task Result, Workers, credentials (as hashes), Spaces, scoped Prompts, Activity, metric history | Back up online; treat as sensitive. |
+| Hub `hub/hub.sqlite` | Tasks, Rounds, Progress, Task Result, Workers, credentials (as hashes), Spaces, scoped Prompts, Activity, standalone Schedules and occurrences | Back up online; treat as sensitive. Metrics are in-memory only (latest heartbeat sample per connected Worker) and are not in SQLite. |
 | Hub `hub/artifacts/` | Confirmed Artifact files | Must be restored with the database. See the warning below. |
 | Hub and Worker YAML | Reproducible configuration | `hub/hub.yaml`, `worker/worker.yaml`. |
 | Worker `worker/credentials.json` | Preserves Worker identity | Mode `0600`; back up separately. |
@@ -58,7 +58,11 @@ Stop Workers first, then the Hub. Retain a consistent private backup of the comp
 
 ## Schema changes
 
-SQLite carries no format or schema version marker (`PRAGMA user_version` stays unset). The current schema covers the Round model plus structured dependency conditions and per-Space Worker grants: `task_claims`, `task_rounds`, `task_activity`, `task_dependencies` (with `condition`), and `space_worker_grants` are distinct tables, and Task-level Progress, Usage, and Summary are not stored. Initialization creates the schema only for an empty database; an existing database is opened as-is without migration or validation. An incompatible pre-cutover database fails at first use and must be exported and recreated by the operator; the old database is neither rewritten nor deleted. Start the new Hub from a new database and keep the old file until you have verified the upgrade. The policy is owned by [Schema cutover](../architecture/storage.md#schema-cutover).
+SQLite carries no format or schema version marker (`PRAGMA user_version` stays unset). The current schema covers the Round model, structured dependency conditions, per-Space Worker grants (`read`/`collaborate`), immutable `created_by_worker_id` provenance, standalone `schedules` / `schedule_occurrences`, immutable Inbox content without `updated_at_ms`, authenticated Admin CLI credentials without `admin_device_requests`, and no `worker_metric_samples` table. Initialization creates the schema only for an empty database; an existing database is opened as-is without migration or validation. An incompatible pre-cutover database fails at first use and must be exported and recreated by the operator; the old database is neither rewritten nor deleted. Start the new Hub from a new database and keep the old file until you have verified the upgrade. The policy is owned by [Schema cutover](../architecture/storage.md#schema-cutover).
+
+### Breaking change: Task control, Schedules, metrics, and auth consolidation
+
+This cutover removes Device Authorization and `admin_device_requests` (use authenticated `create credential`/`POST /v1/admin/credentials`), removes the Space `execute` grant (use `read` or `collaborate`), moves Task scheduling to standalone `schedules` and `schedule_occurrences`, removes `triggerAtMs`/`repeatEverySeconds`/`repeat` and successor-Draft chains, removes `worker_metric_samples` and the HTTP metrics history routes (latest metrics ride in `worker.heartbeat`), removes Append delivery/steer fields (use `pause`/`interrupt` for session-preserving interruption), and makes Inbox content immutable without `updated_at_ms`. The TaskDefinition and Worker protocol reject removed fields; an existing database must be exported and recreated.
 
 ### Breaking change: Task/Round model
 
@@ -68,7 +72,7 @@ This release replaces the one-shot `dispatched` lifecycle with the Round model a
 2. Follow [Upgrade and roll back](#upgrade-and-roll-back) to drain, stop and back up the installation. Verify the backup is readable and leave the old roots intact.
 3. Upgrade the Hub, Workers, CLI, SDK consumers and embedded Web assets together. Start the Hub in a separate fresh data root. First start initializes the current schema.
 4. Use a fresh private data root for each Worker. Keep the old `worker/tasks/` directories for recovery with the corresponding binaries.
-5. The fresh database has no credentials: re-create the first Admin over Local Root (`myrlet create password --local` or `myrlet create webtoken --local`, then `myrlet login` with approval) and re-enroll and re-approve each Worker.
+5. The fresh database has no credentials: re-create the first Admin over Local Root (`myrlet create password --local` or `myrlet create webtoken --local`, then issue a CLI credential with `myrlet create credential --local` and store it by piping its secret to `myrlet login --credential-id <id>`) and re-enroll and re-approve each Worker.
 6. Re-create each Space you need with `myrlet create space:<id> --name <name>`, and publish each scoped Prompt again with `myrlet update prompt:<scope> --file <path>`.
 7. Check the handshake and run a small automatic Task through one settled Round to `finished`. Confirm Slot release. Resubmit only work you explicitly want to continue. A restored old Task cannot be resumed as live execution; carry forward only the durable result text and Artifacts you exported.
 

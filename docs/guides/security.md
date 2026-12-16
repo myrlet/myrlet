@@ -39,7 +39,7 @@ The all-in-one image (`ghcr.io/myrlet/myrlet`) always shares one data root, so i
 Admin has three credential surfaces, owned by [Authorization — Admin credential lifecycle](../architecture/authorization.md#admin-credential-lifecycle):
 
 - **Hub Local Root** is an OS capability over `$MYRLET_HOME/hub/admin.sock`, accepted only from the OS administrator (UID 0). It is used only by `myrlet … --local` commands on the Hub host (or `docker exec --user 0`), never over HTTP.
-- **Admin CLI credentials** are per-device and independently revocable. Run `myrlet login` with `MYRLET_HOME` set to a trusted operator root, approve the request, and the CLI stores the credential in `$MYRLET_HOME/credentials.json` (`0600`). Never run remote `login` under a Worker/Harness identity, and never place an Admin credential in a shared Hub/Worker runtime root.
+- **Admin CLI credentials** are per-device and independently revocable. An authenticated Admin operation (`POST /v1/admin/credentials`, the Web Admin dialog, or Local Root `myrlet create credential --local`) issues the secret once; pipe it on stdin to `myrlet login` with `MYRLET_HOME` set to a trusted operator root, and the CLI validates it and stores `$MYRLET_HOME/credentials.json` (`0600`). Never pass the secret as a command argument, run remote `login` under a Worker/Harness identity, or place an Admin credential in a shared Hub/Worker runtime root.
 - **The shared Web login credential** is one credential per Hub: either a randomly generated Web Admin Token or an operator-chosen passphrase. The CLI derives a salted, costed verifier for a passphrase; the browser holds a separate opaque session cookie. It is created and rotated from the Hub host.
 
 Rules for all three:
@@ -54,8 +54,8 @@ A Worker or Owner Agent uses its Worker's credential at `$MYRLET_HOME/worker/cre
 To recover access, use Local Root on the Hub host:
 
 ```bash
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet list devices --local
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet login --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet list credentials --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet create credential --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create password --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create webtoken --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local

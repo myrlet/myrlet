@@ -101,12 +101,11 @@ impl Verb {
                 target,
                 message,
                 request_id,
-                idempotency_key,
                 after_round,
                 wait,
                 timeout,
             } => match target {
-                Target::Task(id) if idempotency_key.is_none() => task::control(
+                Target::Task(id) => task::control(
                     id,
                     request_id,
                     protocol::ControlOperation::Append,
@@ -115,9 +114,8 @@ impl Verb {
                     wait,
                     timeout,
                 ),
-                Target::Task(_) => Err(usage("use --request-id for a live Task append")),
                 Target::Message(_) => Err(usage(
-                    "Inbox messages are immutable; append applies only to live Tasks",
+                    "Inbox content is immutable; append applies only to live Tasks",
                 )),
                 _ => Err(usage("append requires a bare Task ID")),
             },
@@ -207,15 +205,7 @@ impl Verb {
             Self::Done(task) => local(LocalCommand::Done {
                 task_id: TaskId::new(task.task_id),
             }),
-            Self::Login {
-                token,
-                credential_id,
-                local,
-            } => auth(AuthCommand::Login {
-                token,
-                credential_id,
-                local,
-            }),
+            Self::Login { credential_id } => auth(AuthCommand::Login { credential_id }),
             Self::Logout => auth(AuthCommand::Logout),
             Self::Whoami => auth(AuthCommand::Whoami),
             Self::Enroll {

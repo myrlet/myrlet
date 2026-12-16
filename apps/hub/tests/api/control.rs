@@ -309,7 +309,7 @@ async fn a_second_request_for_a_busy_task_is_refused() {
     let waiting = spawn_request(&hub, "POST", &task_id, ADMIN, Some(other));
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(
-        waiting.is_finished() == false,
+        !waiting.is_finished(),
         "the second request waits behind the first"
     );
     // Answer the first; the waiting request then relays as its own frame.
@@ -461,7 +461,7 @@ async fn claimed_policy(hub: &Hub, policy: &str) -> (String, String, Socket, Str
 #[tokio::test]
 async fn close_relays_one_correlated_request_with_write_authority() {
     let hub = start().await;
-    let (worker_id, credential, mut socket, task_id) =
+    let (worker_id, _credential, mut socket, task_id) =
         claimed_in_restricted_space(&hub, "close-ops", "auto").await;
     let path = format!("/v1/tasks/{task_id}/control");
 
@@ -820,4 +820,90 @@ async fn collaborate_grant_allows_append_and_close_but_lower_grants_do_not() {
         .await;
     assert_eq!(denied.0, 403, "{}", denied.1);
     assert_eq!(denied.1["error"], "NotTaskOwner");
+}
+
+#[tokio::test]
+async fn append_is_refused_locally_while_closing_and_repeated_close_relays() {
+    let hub = start().await;
+    let (worker_id, _credential, mut socket, task_id) = claimed(&hub).await;
+    let _path = format!("/v1/tasks/{task_id}/control");
+
+    // The Worker already announced Closing through its lifecycle; the Hub's Task is closing.
+    hub.set_task_status(&task_id, "closing").await;
+    let append = spawn_request(&hub, "POST", &task_id, ADMIN, Some(APPEND));
+    let (status, body, _) = append.await.unwrap();
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        (body["outcome"].as_str(), body["reason"].as_str()),
+        (Some("rejected"), Some("closing"))
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), next_control(&mut socket))
+            .await
+            .is_err(),
+        "a closing Task's Append is never relayed"
+    );
+
+    // Close remains available while closing and is idempotent on repetition.
+    for request_id in ["req_close_1", "req_close_2"] {
+        let body = json!({ "requestId": request_id, "operation": "close" }).to_string();
+        let request = spawn_request(&hub, "POST", &task_id, ADMIN, Some(&body));
+        let frame = next_control(&mut socket).await;
+        assert_eq!(frame["payload"]["requestId"], request_id);
+        let message_id = frame["messageId"].as_str().unwrap().to_owned();
+        let reply = json!({
+            "taskId": task_id, "requestId": request_id, "operation": "close",
+            "outcome": "accepted", "startsRound": false,
+        });
+        send_json(
+            &mut socket,
+            control_result(&worker_id, Some(&message_id), reply),
+        )
+        .await;
+        let (status, answer, _) = request.await.unwrap();
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(answer["outcome"], "accepted");
+    }
+}
+
+#[tokio::test]
+async fn concurrent_appends_serialize_through_one_task_gate() {
+    let hub = start().await;
+    let (worker_id, _credential, mut socket, task_id) = claimed(&hub).await;
+    let first = spawn_request(&hub, "POST", &task_id, ADMIN, Some(APPEND));
+    let frame = next_control(&mut socket).await;
+    let first_id = frame["messageId"].as_str().unwrap().to_owned();
+    let second_body = r#"{"requestId":"req_second","operation":"append","message":"second"}"#;
+    let second = spawn_request(&hub, "POST", &task_id, ADMIN, Some(second_body));
+    // While the first reply is pending, the second request waits without a frame.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(120), next_control(&mut socket))
+            .await
+            .is_err()
+    );
+    let reply = json!({
+        "taskId": task_id, "requestId": "req_append", "operation": "append",
+        "outcome": "accepted", "startsRound": false,
+    });
+    send_json(
+        &mut socket,
+        control_result(&worker_id, Some(&first_id), reply),
+    )
+    .await;
+    assert_eq!(first.await.unwrap().1["outcome"], "accepted");
+    // The second is then relayed as its own independent frame and request ID.
+    let second_frame = next_control(&mut socket).await;
+    assert_eq!(second_frame["payload"]["requestId"], "req_second");
+    assert_eq!(second_frame["payload"]["message"], "second");
+    let second_id = second_frame["messageId"].as_str().unwrap().to_owned();
+    let second_reply = json!({
+        "taskId": task_id, "requestId": "req_second", "operation": "append",
+        "outcome": "accepted", "startsRound": false,
+    });
+    send_json(
+        &mut socket,
+        control_result(&worker_id, Some(&second_id), second_reply),
+    )
+    .await;
+    assert_eq!(second.await.unwrap().1["outcome"], "accepted");
 }

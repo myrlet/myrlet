@@ -33,7 +33,7 @@ impl Codec {
                 json!({"id": id, "type": "follow_up", "message": message})
             }
             Command::Interrupt => json!({"id": id, "type": "abort"}),
-            Command::ClearQueue => json!({"type": "clear_queue"}),
+            Command::ClearQueue => json!({"id": id, "type": "clear_queue"}),
         };
         self.pending.insert(id, op);
         line(&record)
@@ -171,7 +171,7 @@ mod tests {
         let abort: Value = serde_json::from_slice(&codec.encode(6, &Command::Interrupt)).unwrap();
         assert_eq!(abort, json!({"id":"myrlet-6","type":"abort"}));
         let clear: Value = serde_json::from_slice(&codec.encode(7, &Command::ClearQueue)).unwrap();
-        assert_eq!(clear, json!({"type":"clear_queue"}));
+        assert_eq!(clear, json!({"id":"myrlet-7","type":"clear_queue"}));
     }
 
     #[test]
@@ -187,6 +187,19 @@ mod tests {
             vec![Native::Response {
                 op: 8,
                 result: Err("busy".into())
+            }]
+        );
+        // clear_queue is correlated by the id Myrlet sends, exactly like the other commands.
+        codec.encode(9, &Command::ClearQueue);
+        let cleared = decode(
+            &mut codec,
+            r#"{"id":"myrlet-9","type":"response","command":"clear_queue","success":true,"data":{}}"#,
+        );
+        assert_eq!(
+            cleared.events,
+            vec![Native::Response {
+                op: 9,
+                result: Ok(NativeReply::default())
             }]
         );
         assert_eq!(

@@ -28,8 +28,9 @@
 //! has not been written (and an active Append whose frame is still unwritten) with
 //! `rejected` (`supersededByInterrupt`). It becomes a barrier: Append requests arriving
 //! behind it wait until the Interrupt is confirmed `accepted`; if the Interrupt is
-//! unsupported, rejected, or uncertain, those waiting Appends fail without delivery
-//! (`interruptFailed`). An already-written Append retains its original answer semantics.
+//! unsupported, rejected, uncertain, timed out, abandoned, or cut off by connection loss,
+//! those waiting Appends fail without delivery (`interruptFailed`). An already-written
+//! Append retains its original answer semantics.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -70,6 +71,23 @@ struct Gate {
 }
 
 impl Gate {
+    /// Fail every waiting Append still bounded by an Interrupt barrier that did not
+    /// confirm. Their frames were never written and must not execute later.
+    fn fail_barrier(&mut self, seq: u64) {
+        let mut kept = VecDeque::with_capacity(self.waiting.len());
+        while let Some(waiting) = self.waiting.pop_front() {
+            if waiting.barrier == Some(seq) && waiting.operation == ControlOperation::Append {
+                let _ = waiting.answer.send(ControlAnswer::bare(
+                    ControlOutcome::Rejected,
+                    ControlReason::InterruptFailed,
+                ));
+            } else {
+                kept.push_back(waiting);
+            }
+        }
+        self.waiting = kept;
+    }
+
     fn pending_count(&self) -> usize {
         usize::from(self.active.is_some()) + self.waiting.len()
     }
@@ -176,6 +194,22 @@ impl ControlRelay {
             barrier: None,
         };
         if request.operation == ControlOperation::Interrupt {
+            // Decide first whether this Interrupt fits: it either becomes active (the gate
+            // is free, or its active Append frame is still unwritten and preempted) or it
+            // waits behind an active request with room for one more waiter. A refused
+            // Interrupt must not preempt or fail any existing Append.
+            let preempts_active = gate.active.as_ref().is_some_and(|active| {
+                active.operation == ControlOperation::Append && !active.written
+            });
+            if gate.active.is_some()
+                && !preempts_active
+                && gate.waiting.len() >= MAX_TASK_CONTROL_WAITERS
+            {
+                return Err(ControlAnswer::bare(
+                    ControlOutcome::Rejected,
+                    ControlReason::ControlBusy,
+                ));
+            }
             // Preempt every queued Append whose frame was never written.
             let mut kept = VecDeque::with_capacity(gate.waiting.len());
             while let Some(waiting) = gate.waiting.pop_front() {
@@ -189,14 +223,12 @@ impl ControlRelay {
                 }
             }
             gate.waiting = kept;
-            if let Some(active) = gate.active.as_ref() {
-                if active.operation == ControlOperation::Append && !active.written {
-                    if let Some(active) = gate.active.take() {
-                        let _ = active.answer.send(ControlAnswer::bare(
-                            ControlOutcome::Rejected,
-                            ControlReason::SupersededByInterrupt,
-                        ));
-                    }
+            if preempts_active {
+                if let Some(active) = gate.active.take() {
+                    let _ = active.answer.send(ControlAnswer::bare(
+                        ControlOutcome::Rejected,
+                        ControlReason::SupersededByInterrupt,
+                    ));
                 }
             }
             gate.next_interrupt_seq += 1;
@@ -212,12 +244,6 @@ impl ControlRelay {
                     &request.task_id,
                     message_id,
                     receiver,
-                ));
-            }
-            if gate.waiting.len() >= MAX_TASK_CONTROL_WAITERS {
-                return Err(ControlAnswer::bare(
-                    ControlOutcome::Rejected,
-                    ControlReason::ControlBusy,
                 ));
             }
             let message_id = entry.message_id.clone();
@@ -328,19 +354,7 @@ impl ControlRelay {
                     }
                 }
             } else {
-                let mut kept = VecDeque::with_capacity(gate.waiting.len());
-                while let Some(waiting) = gate.waiting.pop_front() {
-                    if waiting.barrier == Some(seq) && waiting.operation == ControlOperation::Append
-                    {
-                        let _ = waiting.answer.send(ControlAnswer::bare(
-                            ControlOutcome::Rejected,
-                            ControlReason::InterruptFailed,
-                        ));
-                    } else {
-                        kept.push_back(waiting);
-                    }
-                }
-                gate.waiting = kept;
+                gate.fail_barrier(seq);
             }
         }
         promote(self, worker_id, &reply.task_id, gate);
@@ -361,12 +375,16 @@ impl ControlRelay {
             let Some(gate) = worker.gates.get_mut(task_id) else {
                 continue;
             };
+            let mut failed_barriers = Vec::new();
             if gate
                 .active
                 .as_ref()
                 .is_some_and(|active| active.connection_id == connection_id)
             {
                 if let Some(active) = gate.active.take() {
+                    if let Some(seq) = active.interrupt_seq {
+                        failed_barriers.push(seq);
+                    }
                     let answer = if active.written {
                         ControlAnswer::bare(
                             ControlOutcome::Uncertain,
@@ -384,6 +402,9 @@ impl ControlRelay {
             let mut kept = VecDeque::with_capacity(gate.waiting.len());
             while let Some(waiting) = gate.waiting.pop_front() {
                 if waiting.connection_id == connection_id {
+                    if let Some(seq) = waiting.interrupt_seq {
+                        failed_barriers.push(seq);
+                    }
                     answers.push((
                         waiting.answer,
                         ControlAnswer::bare(
@@ -396,6 +417,9 @@ impl ControlRelay {
                 }
             }
             gate.waiting = kept;
+            for seq in failed_barriers {
+                gate.fail_barrier(seq);
+            }
             promote(self, worker_id, task_id, gate);
         }
         drop(state);
@@ -441,7 +465,10 @@ impl ControlRelay {
             .iter()
             .position(|pending| pending.message_id == message_id)
         {
-            gate.waiting.remove(position);
+            let removed = gate.waiting.remove(position).expect("position exists");
+            if let Some(seq) = removed.interrupt_seq {
+                gate.fail_barrier(seq);
+            }
             drop(state);
             cleanup(&mut self.lock(), worker_id);
             return Abandoned::Waiting;
@@ -452,6 +479,9 @@ impl ControlRelay {
             .is_some_and(|active| active.message_id == message_id)
         {
             if let Some(active) = gate.active.take() {
+                if let Some(seq) = active.interrupt_seq {
+                    gate.fail_barrier(seq);
+                }
                 drop(active.answer);
             }
             promote(self, worker_id, task_id, gate);
@@ -494,10 +524,14 @@ fn activate(
         })
         .is_err()
     {
+        let seq = entry.interrupt_seq;
         let _ = entry.answer.send(ControlAnswer::bare(
             ControlOutcome::Unavailable,
             ControlReason::WorkerOffline,
         ));
+        if let Some(seq) = seq {
+            gate.fail_barrier(seq);
+        }
         return;
     }
     gate.active = Some(entry);

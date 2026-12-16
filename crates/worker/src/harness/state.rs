@@ -111,6 +111,10 @@ pub struct Machine {
     /// interruption evidence. The accepted answer is released only after the Round settles
     /// with reason `interrupted` and the durable settlement is confirmed.
     pending_interrupt: Option<Call>,
+    /// The last settled Round ended `interrupted` and no later Round has opened yet. An
+    /// Auto Task in this state stays live idle until an explicit Append, Close, Cancel, or
+    /// termination condition; ordinary Auto settlement-to-Close does not apply.
+    interrupted_idle: bool,
     inflight: HashMap<Op, InFlight>,
     next_op: Op,
     /// Outstanding calls and what each answers.
@@ -151,6 +155,7 @@ impl Machine {
             ended: false,
             control_lost: false,
             pending_interrupt: None,
+            interrupted_idle: false,
             inflight: HashMap::new(),
             next_op: 0,
             calls: HashMap::new(),
@@ -403,6 +408,7 @@ impl Machine {
         }
         let number = self.next_round;
         self.next_round = self.next_round.saturating_add(1);
+        self.interrupted_idle = false;
         self.open_round = Some(number);
         let request_id = self.pending_idle_request.take();
         self.pending_idle_op = None;

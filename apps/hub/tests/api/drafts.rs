@@ -276,7 +276,7 @@ async fn schedules_are_created_and_edited_over_http_with_owner_or_admin_authorit
             "POST",
             "/v1/schedules",
             Some(&owner_token),
-            None,
+            Some("schedule-create"),
             Some(&body),
         )
         .await;
@@ -291,7 +291,7 @@ async fn schedules_are_created_and_edited_over_http_with_owner_or_admin_authorit
             "PATCH",
             &format!("/v1/schedules/{schedule_id}"),
             Some(&owner_token),
-            None,
+            Some("schedule-pause"),
             Some(r#"{"enabled":false}"#),
         )
         .await;
@@ -307,7 +307,7 @@ async fn schedules_are_created_and_edited_over_http_with_owner_or_admin_authorit
             "DELETE",
             &format!("/v1/schedules/{schedule_id}"),
             Some(&owner_token),
-            None,
+            Some("schedule-delete"),
             None,
         )
         .await;
@@ -316,4 +316,78 @@ async fn schedules_are_created_and_edited_over_http_with_owner_or_admin_authorit
     // A malformed Schedule id is InvalidInput before lookup.
     let bad = hub.get_admin("/v1/schedules/not-an-id").await;
     assert_eq!(bad.0, 400, "{}", bad.1);
+}
+
+#[tokio::test]
+async fn schedule_reads_require_owner_tier_and_idempotent_create_replays() {
+    let hub = start().await;
+    let (worker_id, worker_token) = hub.pair().await;
+    hub.approve(&worker_id).await;
+    let body = json!({
+        "name": "tier",
+        "definition": { "title": "T", "prompt": "p" },
+        "nextTriggerAtMs": protocol::now_ms() + 60_000,
+    })
+    .to_string();
+    // Worker tier cannot create or read Schedules, even in general.
+    let denied = hub
+        .request(
+            "POST",
+            "/v1/schedules",
+            Some(&worker_token),
+            Some("w"),
+            Some(&body),
+        )
+        .await;
+    assert_eq!(denied.0, 403, "{}", denied.1);
+    let created = hub
+        .post_admin("/v1/schedules", Some("idem"), Some(&body))
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    let schedule_id = created.1["id"].as_str().unwrap();
+    let replay = hub
+        .post_admin("/v1/schedules", Some("idem"), Some(&body))
+        .await;
+    assert_eq!(replay.0, 201, "{}", replay.1);
+    assert_eq!(replay.1["id"], schedule_id);
+    let list_denied = hub
+        .request("GET", "/v1/schedules", Some(&worker_token), None, None)
+        .await;
+    assert_eq!(list_denied.0, 403, "{}", list_denied.1);
+    let get_denied = hub
+        .request(
+            "GET",
+            &format!("/v1/schedules/{schedule_id}"),
+            Some(&worker_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(get_denied.0, 403, "{}", get_denied.1);
+}
+
+#[tokio::test]
+async fn triggering_an_incomplete_draft_rejects_invalid_input_and_preserves_it() {
+    let hub = start().await;
+    let created = hub
+        .post_admin(
+            "/v1/tasks/drafts",
+            Some("draft-incomplete"),
+            Some(&json!({ "title": "Blank", "prompt": "" }).to_string()),
+        )
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    let task_id = created.1["id"].as_str().unwrap().to_string();
+    let refused = hub
+        .post_admin(
+            &format!("/v1/tasks/{task_id}/trigger"),
+            Some("release-blank"),
+            Some("{}"),
+        )
+        .await;
+    assert_eq!(refused.0, 400, "{}", refused.1);
+    assert_eq!(refused.1["error"], "InvalidInput", "{}", refused.1);
+    let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(shown.1["task"]["status"], "draft");
+    assert_eq!(hub.get_admin("/v1/tasks").await.1["totalTasks"], 1);
 }

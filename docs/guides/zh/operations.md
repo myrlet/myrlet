@@ -43,8 +43,8 @@ Task 与 Round 的变化会发布 `task.lifecycle` 失效提示。把它当作�
 Admin 凭据是每设备且可吊销的。如果最后一个 Admin CLI 凭据丢失，或共享 Web 登录凭据丢失或泄露，请在 Hub 主机上通过 `$MYRLET_HOME/hub/admin.sock` 使用 Hub Local Root 恢复（只接受操作系统管理员；受支持主机上的 UID 0）：
 
 ```bash
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet list devices --local
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet login --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet list credentials --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet create credential --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet rotate webtoken --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet rotate password --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local

@@ -115,7 +115,7 @@ pub fn local_admin_reply<W: Write>(out: &mut W, reply: &LocalAdminReply) -> io::
         writeln!(out)?;
         writeln!(
             out,
-            "Store it as $MYRLET_HOME/credentials.json (0600) or run: myrlet --json login --token <token>"
+            "Store it at $MYRLET_HOME/credentials.json (0600), or pipe it to: myrlet login --credential-id <id>"
         )?;
         return Ok(());
     }

@@ -38,9 +38,17 @@ pub async fn list_credentials(
     State(state): State<HubState>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    auth::require_admin(&state, &headers).await?;
+    let caller = auth::require_admin(&state, &headers).await?;
     let credentials = state.store.list_admin_credentials().await?;
-    Ok(Json(AdminCredentialListResponse { credentials }).into_response())
+    let current_credential_id = caller
+        .admin_credential()
+        .and_then(AdminCredential::credential_id)
+        .map(str::to_owned);
+    Ok(Json(AdminCredentialListResponse {
+        credentials,
+        current_credential_id,
+    })
+    .into_response())
 }
 
 /// `DELETE /v1/admin/credentials/{credentialId}`: revoke another CLI credential.

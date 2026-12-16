@@ -13,8 +13,8 @@
 ```bash
 export MYRLET_HUB_URL='https://hub.example.com'
 export MYRLET_HOME='/var/lib/myrlet-agent'   # 提供 owner 层级的 Worker 凭据
-# 或者，为进行 Admin 级协调和 Worker 管理，在操作者机器上运行一次 `myrlet login`；
-# 它会保存一份可吊销的每设备凭据。
+# 或者，为进行 Admin 级协调和 Worker 管理，由已认证的 Admin 签发一条每设备凭据，
+# 并在操作者机器上通过标准输入交给 `myrlet login` 保存。
 ```
 
 Worker 或 Owner Agent 使用位于 `$MYRLET_HOME/worker/credentials.json` 的 Worker 凭据，并继承 Hub 分配的 `worker` 或 `owner` 层级；没有单独的 Agent 凭据。必须提交和协调任务的 Agent 需要 `owner` 层级或 Admin token。绝不要把 token 放进命令参数、已提交文件、任务 Prompt 或日志中。
@@ -25,11 +25,10 @@ Worker 或 Owner Agent 使用位于 `$MYRLET_HOME/worker/credentials.json` 的 W
 
 ```bash
 myrlet --json create message --task-id '<任务 ID>' --message '评审因权限不足暂停。' --idempotency-key '<唯一键>'
-myrlet --json append 'message:<消息 ID>' --message '权限已恢复。' --idempotency-key '<另一个唯一键>'
-myrlet --json update 'message:<消息 ID>' --message '评审已恢复，无需处理。'
+# Inbox 消息创建后不可变；如需补充信息请创建新消息。
 ```
 
-保存返回的消息 ID。追加操作原样拼接文本，空格或换行需自行提供。若回执丢失，使用同一个键重试原请求。重放会返回最初的回执，需用 `show` 查看当前状态。
+保存返回的消息 ID。Inbox 消息创建后不可变，不能替换或追加 Markdown。若回执丢失，使用同一个键重试原请求。重放会返回最初的回执，需用 `show` 查看当前状态。
 
 操作员可用 Admin 凭据查看共享收件箱，Hub 重启后消息仍在。
 
@@ -40,7 +39,7 @@ myrlet update 'message:<消息 ID>' --read
 myrlet update 'message:<消息 ID>' --unread
 ```
 
-查看消息不会自动标为已读。编辑或追加后，消息会重新变为未读。已读不代表批准。可在后台 Owner 的提示词中加入“将已核实的结果和需要我决定的事项发到收件箱。继续观察其他任务，受阻的工作等待我明确答复。”
+查看消息不会自动标为已读。Inbox 内容不可变；Admin 可设置或清除共享已读标记。已读不代表批准。可在后台 Owner 的提示词中加入“将已核实的结果和需要我决定的事项发到收件箱。继续观察其他任务，受阻的工作等待我明确答复。”
 
 ## 标准循环
 
@@ -92,11 +91,11 @@ myrlet --json watch '<task-id>' --round 2 --timeout 600
 
 提交的 claim 会把任务移到 `starting`；实际执行打开一个 Round 并进入 `running`。claim 和 Slot 会在多个 Round 之间保留，直到确认 Finish。
 
-### 6. 飞行中转向，或开启下一个 Round
+### 6. 飞行中调整，或开启下一个 Round
 
 当任务在 Harness Executor 上处于 `running` 或 `idle` 时：
 
-- **小幅纠偏**：用 `myrlet --json append '<task-id>' --message '...'` 发送一条飞行中消息（默认排队为后续消息，或在支持活动轮次转向时使用 `--message`）。用相同的 `--request-id` 重复 `uncertain` 请求。
+- **小幅纠偏**：用 `myrlet --json append '<task-id>' --message '...'` 发送一条飞行中消息（原生 FollowUp；没有转向模式）。用相同的 `--request-id` 重复 `uncertain` 请求。使用 `myrlet pause '<task-id>'` 进行会话保留的中断；任务保持实时 idle，之后可再次 `append` 恢复。
 - **空闲后的下一次交互**：再次 `append`；已接受的 idle 输入会把任务移到 `starting`，实际工作在同一原生 Session 中打开下一个 Round。
 - **防止状态漂移**：加上 `--after-round <n>`，仅当运行中的当前 Round 或空闲时最后结算的 Round 与你已评审的 Round 一致时才应用消息。不匹配时返回 `roundMismatch` 且不应用任何内容。`--wait` 随后把确切的请求 ID 与实际开启的 Round 关联；更早的 idle 绝不满足它。
 - **没有实时执行**：`taskNotLive` 或 `controlAvailable: false` 表示当前连接无法证明可用的控制通道。不要推断隐藏的重放或重新打开的 stdin。

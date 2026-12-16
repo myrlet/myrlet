@@ -417,5 +417,55 @@ mod tests {
             )
             .unwrap();
         assert_eq!(general, 1);
+        let names = table_names(&conn);
+        for expected in [
+            "schedules",
+            "schedule_occurrences",
+            "tasks",
+            "task_rounds",
+            "task_claims",
+            "inbox_messages",
+            "admin_credentials",
+        ] {
+            assert!(
+                names.contains(&expected.to_string()),
+                "missing {expected}: {names:?}"
+            );
+        }
+        for removed in ["admin_device_requests", "worker_metric_samples"] {
+            assert!(
+                !names.contains(&removed.to_string()),
+                "removed table {removed} remains: {names:?}"
+            );
+        }
+        let task_columns: Vec<String> = conn
+            .prepare("SELECT name FROM pragma_table_info('tasks') ORDER BY name")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        for removed in ["trigger_at_ms", "repeat_every_seconds"] {
+            assert!(!task_columns.contains(&removed.to_string()), "{removed}");
+        }
+        assert!(task_columns.contains(&"created_by_worker_id".to_string()));
+        let inbox_columns: Vec<String> = conn
+            .prepare("SELECT name FROM pragma_table_info('inbox_messages') ORDER BY name")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert!(!inbox_columns.contains(&"updated_at_ms".to_string()));
+        assert!(inbox_columns.contains(&"read_at_ms".to_string()));
+        let grants_sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'space_worker_grants'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(grants_sql.contains("'read'") && grants_sql.contains("'collaborate'"));
+        assert!(!grants_sql.contains("'execute'"), "{grants_sql}");
     }
 }

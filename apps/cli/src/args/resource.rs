@@ -152,7 +152,9 @@ impl CreateArgs {
                 ("--message", self.message.is_some()),
             ],
         )?;
-        if !matches!(&self.target, Target::Task(word) if word == "task") {
+        let accepts_key = matches!(&self.target, Target::Task(word) if word == "task")
+            || matches!(&self.target, Target::Schedule(id) if id == "schedule");
+        if !accepts_key {
             reject(
                 "create",
                 &[("--idempotency-key", self.idempotency_key.is_some())],
@@ -175,7 +177,8 @@ impl CreateArgs {
                 let path = required(self.file, "create schedule", "--file")?;
                 let definition: protocol::TaskDefinition = read_json_file(&path)?;
                 Ok(CreateCommand::Schedule {
-                    request: protocol::CreateScheduleRequest {
+                    idempotency_key: self.idempotency_key,
+                    request: Box::new(protocol::CreateScheduleRequest {
                         name: required(self.name, "create schedule", "--name")?,
                         definition,
                         next_trigger_at_ms: required(
@@ -185,7 +188,7 @@ impl CreateArgs {
                         )?,
                         repeat_every_seconds: self.repeat_every_seconds,
                         enabled: !self.disabled,
-                    },
+                    }),
                 })
             }
             Target::Space(id) => {
@@ -210,7 +213,7 @@ impl CreateArgs {
                     )?,
                 })
             }
-            target @ (Target::WebToken | Target::Password) => {
+            target @ (Target::WebToken | Target::Password | Target::CredentialIssue) => {
                 let form = format!("create {}", target.label());
                 reject(&form, &task)?;
                 reject(&form, &schedule)?;
@@ -220,6 +223,7 @@ impl CreateArgs {
                 }
                 Ok(match target {
                     Target::WebToken => CreateCommand::WebToken,
+                    Target::CredentialIssue => CreateCommand::Credential,
                     _ => CreateCommand::Password,
                 })
             }
@@ -230,7 +234,7 @@ impl CreateArgs {
             other => Err(unsupported(
                 "create",
                 &other,
-                "task, message, space:<id>, capability:<name>, webtoken, or password",
+                "task, message, space:<id>, capability:<name>, schedule, credential, webtoken, or password",
             )),
         }
     }
@@ -239,14 +243,11 @@ impl CreateArgs {
 /// `update <target>`; each target accepts only its own flags.
 #[derive(Args)]
 pub(super) struct UpdateArgs {
-    /// <task-id>, message:<id>, worker:<id>, space:<id>, prompt:<scope>, or policy
+    /// <task-id>, message:<id>, worker:<id>, space:<id>, prompt:<scope>, schedule:<id>, or policy
     #[arg(value_parser = Target::parse)]
     target: Target,
     #[command(flatten, next_help_heading = "Task")]
     task: TaskEdit,
-    /// Replace the Inbox message body
-    #[arg(long, allow_hyphen_values = true, help_heading = "Message", conflicts_with_all = ["read", "unread"])]
-    message: Option<String>,
     /// Mark the shared message read (Admin only)
     #[arg(long, help_heading = "Message", conflicts_with = "unread")]
     read: bool,
@@ -405,23 +406,11 @@ impl UpdateArgs {
             reject(form, &[schedule_flag])?;
         }
         if !matches!(self.target, Target::Message(_)) {
-            reject(
-                form,
-                &[
-                    ("--message", self.message.is_some()),
-                    ("--read", self.read),
-                    ("--unread", self.unread),
-                ],
-            )?;
+            reject(form, &[("--read", self.read), ("--unread", self.unread)])?;
         }
         reject(form, &inapplicable)?;
         Ok(match self.target {
             Target::Message(id) => {
-                if self.message.is_some() {
-                    return Err(usage(
-                        "Inbox messages are immutable; send a new message instead of --message",
-                    ));
-                }
                 if !self.read && !self.unread {
                     return Err(usage("update message:<id> requires --read or --unread"));
                 }
@@ -447,7 +436,7 @@ impl UpdateArgs {
                 } else {
                     self.repeat_every_seconds.map(Some)
                 };
-                if name.1 == false
+                if !name.1
                     && definition.is_none()
                     && next_trigger_at_ms.is_none()
                     && repeat_every_seconds.is_none()
@@ -459,13 +448,14 @@ impl UpdateArgs {
                 }
                 UpdateCommand::Schedule {
                     id,
-                    request: protocol::UpdateScheduleRequest {
+                    idempotency_key: self.idempotency_key,
+                    request: Box::new(protocol::UpdateScheduleRequest {
                         name: self.name,
                         definition,
                         next_trigger_at_ms,
                         repeat_every_seconds,
                         enabled: self.schedule_enabled,
-                    },
+                    }),
                 }
             }
             Target::Task(id) => self.task.into_update(id, self.idempotency_key, self.file)?,

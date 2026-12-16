@@ -98,7 +98,7 @@ enum Verb {
     ///
     /// Credential: Worker, Owner, or Admin for a Task or Inbox message; Owner or Admin otherwise.
     Show {
-        /// <task-id>, worker:<id>, message:<id>, space:<id>, prompt:<scope>, or policy
+        /// <task-id>, worker:<id>, message:<id>, space:<id>, prompt:<scope>, schedule:<id>, or policy
         #[arg(value_parser = Target::parse)]
         target: Target,
         /// With a Task target, show this Round number
@@ -123,33 +123,35 @@ enum Verb {
         #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
         output: String,
     },
-    /// Create a draft Task, Inbox message, space:<id>, capability:<name>, schedule, webtoken, or password
+    /// Create a draft Task, Inbox message, space:<id>, capability:<name>, schedule, credential, webtoken, or password
     ///
     /// create task --title <t> saves a draft for manual release.
     /// create message --message <text> sends to the Inbox with a Worker credential.
     /// create space:<id> --name <name>; create
-    /// capability:<name> --description <text>; create webtoken --local; create password
-    /// --local. A passphrase is read twice from the controlling terminal with echo disabled,
+    /// capability:<name> --description <text>; create schedule --name <n> --file <path>
+    /// --next-trigger-at-ms <ms>; create credential --local; create webtoken --local; create
+    /// password --local. A passphrase is read twice from the controlling terminal with echo disabled,
     /// never from an argument. A scope's Prompt is written with `update prompt:<scope>`.
     ///
     /// Credential: Owner or Admin for task; Admin for space or capability; Local Root with
     /// --local for webtoken or password.
     Create(Box<resource::CreateArgs>),
-    /// Edit a Task, message:<id>, worker:<id>, space:<id>, prompt:<scope>, or the approval policy
+    /// Edit a Task, message:<id> read state, worker:<id>, space:<id>, schedule:<id>, prompt:<scope>, or the approval policy
     ///
     /// update <task-id> edits an unclaimed Task; omitted fields stay unchanged and at least
     /// one edit is required. update worker:<id> sets --permission-tier, --name, or --role;
     /// update space:<id> sets --name, --grant-worker <id> --access read|collaborate,
     /// or --revoke-worker <id>; update prompt:<scope> --file <path> creates or replaces the
-    /// scope's Prompt; update policy --auto-approve <bool>.
+    /// scope's Prompt; update schedule:<id> edits the Schedule record; update policy
+    /// --auto-approve <bool>.
     ///
-    /// Credential: Owner or Admin for a Task, sender for message text, Admin for read state or administration.
+    /// Credential: Owner or Admin for a Task; Admin for read state, administration, or non-Task targets.
     Update(Box<resource::UpdateArgs>),
-    /// Delete space:<id>, prompt:<scope>, or capability:<name>
+    /// Delete space:<id>, prompt:<scope>, capability:<name>, or schedule:<id>
     ///
-    /// Credential: Admin.
+    /// Credential: Admin, or Owner-tier for schedule:<id>.
     Delete {
-        /// space:<id>, prompt:<scope>, or capability:<name>
+        /// space:<id>, prompt:<scope>, capability:<name>, or schedule:<id>
         #[arg(value_parser = Target::parse)]
         target: Target,
     },
@@ -259,19 +261,16 @@ enum Verb {
         #[arg(value_parser = task_target)]
         task_id: String,
     },
-    /// Append to an Inbox message or send input to a live Task
+    /// Send input to a live Task
     ///
     /// Accepted never means consumed; an idle manual Task accepts the input as the next
     /// Round. Exits 1 unless accepted; repeat an uncertain request with the same --request-id.
     ///
-    /// Credential: Owner or Admin for live input. Only the sender can append Inbox text.
+    /// Credential: Owner, Admin, or Worker with collaborate on the Task's Space.
     Append {
-        /// Bare Task ID or message:<id>
+        /// Bare Task ID
         #[arg(value_parser = Target::parse)]
         target: Target,
-        /// Inbox only. Reuse on retries to avoid duplicate text.
-        #[arg(long, conflicts_with_all = ["request_id", "after_round", "wait", "timeout"])]
-        idempotency_key: Option<String>,
         #[arg(long, allow_hyphen_values = true)]
         message: String,
         /// Correlation ID (default: fresh)
@@ -417,20 +416,15 @@ enum Verb {
     Done(LocalTask),
     /// Store an Admin CLI credential issued by an authenticated Admin
     ///
-    /// The credential is read from standard input (or --token) and persisted at
-    /// $MYRLET_HOME/credentials.json (0600).
+    /// The secret is read from standard input (one line; no echo on a TTY), validated
+    /// against the Hub, and persisted at $MYRLET_HOME/credentials.json (0600).
     ///
-    /// Credential: Admin, or Local Root with --local for `create credential`.
+    /// Credential: the issued credential itself.
     Login {
-        /// Admin CLI credential to store (otherwise read from standard input)
-        #[arg(long, value_name = "TOKEN")]
-        token: Option<String>,
-        /// Admin credential ID reported when the credential was issued
+        /// Admin credential ID reported when the credential was issued (optional;
+        /// derived from the Hub when omitted)
         #[arg(long, value_name = "ID")]
         credential_id: Option<String>,
-        /// Use the Hub-local Root socket to issue and store a credential for this device
-        #[arg(long)]
-        local: bool,
     },
     /// Clear the local Admin credential (no server-side revoke)
     ///

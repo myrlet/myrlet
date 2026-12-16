@@ -16,7 +16,7 @@ fn schedule_request(name: &str, at: i64, repeat: Option<i64>) -> CreateScheduleR
 
 async fn create(store: &HubStore, request: CreateScheduleRequest) -> protocol::Schedule {
     store
-        .create_schedule(request, Coordinator::Admin, T0)
+        .create_schedule("create-key".into(), request, Coordinator::Admin, T0)
         .await
         .unwrap()
         .0
@@ -74,6 +74,10 @@ async fn a_due_schedule_transactionally_creates_one_normal_task_with_occurrence_
         protocol::TaskState::Execution(TaskStatus::Queued)
     );
     assert!(task.claimed_worker_id.is_none());
+    assert_eq!(
+        task.owner_worker_id, None,
+        "scheduled Tasks have no owner assignment"
+    );
     // The one-shot Schedule consumed its next trigger; the occurrence is recorded.
     let updated = store
         .get_schedule(schedule.id.clone(), Coordinator::Admin)
@@ -154,6 +158,7 @@ async fn schedule_edits_pause_resume_disable_and_delete_operate_on_the_schedule_
     // Pause: disable without creating or mutating any Task/Draft.
     let (paused, event) = store
         .update_schedule(
+            "k1".into(),
             schedule.id.clone(),
             UpdateScheduleRequest {
                 enabled: Some(false),
@@ -165,7 +170,7 @@ async fn schedule_edits_pause_resume_disable_and_delete_operate_on_the_schedule_
         .await
         .unwrap();
     assert!(!paused.enabled);
-    assert_eq!(event.kind, "schedule.changed");
+    assert_eq!(event.unwrap().kind, "schedule.changed");
     assert!(store
         .due_schedule_ids(T0 + 20_000, None)
         .await
@@ -175,6 +180,7 @@ async fn schedule_edits_pause_resume_disable_and_delete_operate_on_the_schedule_
     // Resume with a retimed next trigger and cleared interval.
     let (resumed, _) = store
         .update_schedule(
+            "k2".into(),
             schedule.id.clone(),
             UpdateScheduleRequest {
                 enabled: Some(true),
@@ -201,11 +207,11 @@ async fn schedule_edits_pause_resume_disable_and_delete_operate_on_the_schedule_
     );
     // Delete removes the Schedule record and emits schedule.changed { removed: true }.
     let (removed, event) = store
-        .delete_schedule(schedule.id.clone(), Coordinator::Admin, T0 + 3)
+        .delete_schedule("k3".into(), schedule.id.clone(), Coordinator::Admin, T0 + 3)
         .await
         .unwrap();
     assert!(removed.removed);
-    assert!(event.payload["removed"].as_bool().unwrap());
+    assert!(event.unwrap().payload["removed"].as_bool().unwrap());
     assert!(matches!(
         store.get_schedule(schedule.id, Coordinator::Admin).await,
         Err(StoreError::NotFound)
@@ -220,6 +226,7 @@ async fn schedule_authorization_uses_admin_or_owner_tier_and_space_read_grant() 
     // A Worker-tier credential cannot create a Schedule.
     let denied = store
         .create_schedule(
+            "denied".into(),
             schedule_request("denied", T0 + 1_000, None),
             Coordinator::worker(worker_tier_id.clone(), &worker_tier_token),
             T0,
@@ -246,21 +253,26 @@ async fn schedule_authorization_uses_admin_or_owner_tier_and_space_read_grant() 
     request.definition.space_id = protocol::SpaceId::new("ops");
     let owner_tier = Coordinator::worker(worker(), &token);
     let schedule = store
-        .create_schedule(request, owner_tier.clone(), T0)
+        .create_schedule("ops".into(), request, owner_tier.clone(), T0)
         .await
         .unwrap()
         .0;
-    assert!(store
-        .list_schedules(owner_tier)
-        .await
-        .unwrap()
-        .schedules
-        .is_empty());
+    // Owner-tier Workers have global coordination reads: they see every Schedule.
+    assert_eq!(
+        store
+            .list_schedules(owner_tier)
+            .await
+            .unwrap()
+            .schedules
+            .len(),
+        1
+    );
     let admin = store.list_schedules(Coordinator::Admin).await.unwrap();
     assert_eq!(admin.schedules.len(), 1);
     // A Worker holding `read` in the Space sees it; collaborate still admits claims/control.
-    let mut restricted = store
+    let restricted = store
         .create_schedule(
+            "restricted".into(),
             {
                 let mut request = schedule_request("restricted", T0 + 1_000, None);
                 request.definition.space_id = protocol::SpaceId::new("ops");
@@ -272,7 +284,6 @@ async fn schedule_authorization_uses_admin_or_owner_tier_and_space_read_grant() 
         .await
         .unwrap()
         .0;
-    restricted.enabled = true;
     store
         .put_space_grant(
             protocol::SpaceId::new("ops"),
@@ -284,15 +295,18 @@ async fn schedule_authorization_uses_admin_or_owner_tier_and_space_read_grant() 
         )
         .await
         .unwrap();
-    let visible = store
-        .list_schedules(Coordinator::worker(
-            worker_tier_id.clone(),
-            &worker_tier_token,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(visible.schedules.len(), 2);
-    let _ = schedule;
+    // A Worker-tier credential cannot read Schedules even with a Space read grant: both
+    // list and get require the Owner tier or Admin.
+    let worker_caller = Coordinator::worker(worker_tier_id.clone(), &worker_tier_token);
+    assert!(matches!(
+        store.list_schedules(worker_caller.clone()).await,
+        Err(StoreError::OwnerTierRequired)
+    ));
+    assert!(matches!(
+        store.get_schedule(schedule.id.clone(), worker_caller).await,
+        Err(StoreError::OwnerTierRequired)
+    ));
+    let _ = restricted;
 }
 
 #[tokio::test]
@@ -316,4 +330,76 @@ async fn task_definition_schedule_fields_and_successor_chains_are_gone() {
         .await
         .is_err());
     assert!(!schedule_id.as_str().is_empty());
+}
+
+#[tokio::test]
+async fn schedule_crud_is_idempotent_and_rejects_retiming_to_a_recorded_occurrence() {
+    let store = HubStore::open_in_memory().unwrap();
+    let occurrence = T0 + 10_000;
+    let request = schedule_request("idem", occurrence, Some(60));
+    let (first, event) = store
+        .create_schedule("same-key".into(), request.clone(), Coordinator::Admin, T0)
+        .await
+        .unwrap();
+    assert!(event.is_some());
+    let (replay, event) = store
+        .create_schedule(
+            "same-key".into(),
+            request.clone(),
+            Coordinator::Admin,
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    assert_eq!(replay, first);
+    assert!(event.is_none(), "idempotent replay emits no second event");
+    let mut other = request.clone();
+    other.name = "different".into();
+    assert!(matches!(
+        store
+            .create_schedule("same-key".into(), other, Coordinator::Admin, T0 + 2)
+            .await,
+        Err(StoreError::IdempotencyConflict)
+    ));
+    // Fire one occurrence, then retiming to that exact instant is rejected rather than
+    // silently wedged forever.
+    store
+        .fire_schedule(first.id.clone(), occurrence)
+        .await
+        .unwrap();
+    let retime = UpdateScheduleRequest {
+        next_trigger_at_ms: Some(Some(occurrence)),
+        ..Default::default()
+    };
+    assert!(matches!(
+        store
+            .update_schedule(
+                "retime".into(),
+                first.id.clone(),
+                retime,
+                Coordinator::Admin,
+                T0 + 3
+            )
+            .await,
+        Err(StoreError::InvalidInput(_))
+    ));
+    // An invalid template does not stay silently due: firing rejects before creating a Task.
+    let invalid = schedule_request("bad", T0 + 1, None);
+    let (bad, _) = store
+        .create_schedule("bad".into(), invalid, Coordinator::Admin, T0)
+        .await
+        .unwrap();
+    store
+        .execute_test_sql(format!(
+            "UPDATE schedules SET definition_json = '{{\"title\":\"\",\"prompt\":\"\"}}' WHERE id = '{}'",
+            bad.id
+        ))
+        .await
+        .unwrap();
+    assert!(store.fire_schedule(bad.id, T0 + 2).await.is_err());
+    assert_eq!(
+        store.list_tasks(list_limit(50)).await.unwrap().total_tasks,
+        1,
+        "an invalid template creates no Task"
+    );
 }

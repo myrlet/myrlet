@@ -1,5 +1,5 @@
-//! Native append interaction against a real Harness: steer and follow-up delivery,
-//! request-ID dedupe, and a follow-up appended at turn completion.
+//! Native append interaction against a real Harness: follow-up delivery, request-ID
+//! dedupe, and a follow-up appended at turn completion.
 
 use std::time::Duration;
 
@@ -19,18 +19,18 @@ pub(crate) fn outcome(reply: &Value) -> (&str, &str) {
     )
 }
 
-/// An active turn can only accept native follow-ups on Pi.
+/// An active turn can only accept a native follow-up on Pi.
 pub(crate) fn active_follow_up(kind: &str, reply: &Value) -> bool {
     if kind == "pi" {
-        outcome(reply).0 == "accepted" && reply["delivery"] == "followUp"
+        outcome(reply).0 == "accepted"
     } else {
         outcome(reply) == ("unsupported", "notSupported")
     }
 }
 
-/// Steer and a follow-up while the model streams; duplicate request IDs are answered, and a
-/// changed payload under the same ID is refused.
-async fn append_steer_and_follow_up(kind: &'static str) {
+/// A follow-up while the model streams; duplicate request IDs are answered, and a changed
+/// payload under the same ID is refused.
+async fn append_follow_up(kind: &'static str) {
     let env = RealEnv::start(kind, 1).await;
     let id = env.submit(
         "Generation",
@@ -45,22 +45,6 @@ async fn append_steer_and_follow_up(kind: &'static str) {
         _ => "\"type\":\"assistant\"",
     };
     env.wait_marker(&id, streaming, LONG);
-
-    let steer = env.control(&[
-        "append",
-        &id,
-        "--steer",
-        "--message",
-        "When you reply at the end, also include the word STEERED.",
-    ]);
-    match kind {
-        "claude" => assert_eq!(outcome(&steer), ("unsupported", "notSupported")),
-        _ => assert_eq!(
-            (outcome(&steer).0, steer["delivery"].as_str()),
-            ("accepted", Some("steer")),
-            "steer: {steer}"
-        ),
-    }
 
     let follow = env.control(&[
         "append",
@@ -102,7 +86,7 @@ async fn append_steer_and_follow_up(kind: &'static str) {
         "the startup prompt is not an Activity item"
     );
 }
-per_harness!(append_steer_and_follow_up);
+per_harness!(append_follow_up);
 
 pub(crate) const TICKS: &str = "Run exactly this shell command with your shell tool and wait for \
      it to finish: for i in $(seq 1 90); do echo tick >> ticks.txt; sleep 1; done ; \

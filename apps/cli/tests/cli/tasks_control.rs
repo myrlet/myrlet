@@ -213,6 +213,75 @@ async fn append_retries_proven_non_delivery_with_the_same_request_id() {
 }
 
 #[tokio::test]
+async fn append_retries_busy_offline_and_503_with_the_same_request_id_and_body() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    for keyword in ["BUSY_ONCE", "OFFLINE_ONCE", "HTTP503_ONCE"] {
+        let request_id = format!("req_{keyword}");
+        let message = format!("hello {keyword}");
+        let (human, _) = ok(
+            &[
+                "append",
+                "R1DX502S605EFK24",
+                "--message",
+                &message,
+                "--request-id",
+                &request_id,
+            ],
+            &url,
+        )
+        .await;
+        assert!(human.contains("Outcome: accepted"), "{keyword}: {human}");
+        let attempts: Vec<_> = hub
+            .all()
+            .into_iter()
+            .filter(|request| request.body["requestId"] == request_id.as_str())
+            .collect();
+        assert_eq!(attempts.len(), 2, "{keyword}: retried once then accepted");
+        assert_eq!(
+            attempts[0].body, attempts[1].body,
+            "{keyword}: the retry reuses the exact same request body and requestId"
+        );
+    }
+}
+
+#[tokio::test]
+async fn append_never_retries_uncertain_or_permanent_outcomes() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    // supersededByInterrupt proves non-delivery but marks the Append preempted by a pause;
+    // it must never be retried automatically. uncertain and permanent rejections also send
+    // exactly once.
+    for (message, request_id, expected) in [
+        ("SUPERSEDED", "req_superseded", "supersededByInterrupt"),
+        ("UNCERTAIN", "req_uncertain", "replyTimeout"),
+        ("REJECT", "req_permanent", "closing"),
+    ] {
+        let (code, out, err) = ok_err(
+            &[
+                "append",
+                "R1DX502S605EFK24",
+                "--message",
+                message,
+                "--request-id",
+                request_id,
+            ],
+            &url,
+        )
+        .await;
+        assert_eq!(code, ExitCode::from(1u8), "{message}: {err}");
+        assert!(out.contains("Outcome:"), "{message}: {out}");
+        assert!(err.contains(expected), "{message}: {err}");
+        let attempts = hub
+            .all()
+            .into_iter()
+            .filter(|request| request.body["requestId"] == request_id)
+            .count();
+        assert_eq!(attempts, 1, "{message} is never automatically retried");
+    }
+}
+
+#[tokio::test]
 async fn a_guarded_append_sends_after_round_and_reports_a_mismatch() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;

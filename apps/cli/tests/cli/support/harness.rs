@@ -73,6 +73,8 @@ pub(crate) struct Hub {
     pub(crate) rejected_request_ids: Arc<Mutex<HashMap<String, String>>>,
     /// Task IDs whose protected claim the stub reports as released.
     pub(crate) released_claims: Arc<Mutex<HashSet<String>>>,
+    /// Remaining scripted failures per control scenario keyword (message substring).
+    pub(crate) control_failures: Arc<Mutex<HashMap<String, usize>>>,
 }
 
 /// Tracks concurrent full Task reads in the stub and the peak observed.
@@ -208,6 +210,7 @@ pub(crate) fn router(hub: Hub) -> Router {
     let snapshot_failures = Arc::clone(&hub.snapshot_failures);
     let rejected_request_ids = Arc::clone(&hub.rejected_request_ids);
     let released_claims = Arc::clone(&hub.released_claims);
+    let control_failures = Arc::clone(&hub.control_failures);
     let round_open = Arc::clone(&hub.open_rounds);
     let round_requests = Arc::clone(&hub.round_request_ids);
     Router::new()
@@ -218,9 +221,10 @@ pub(crate) fn router(hub: Hub) -> Router {
         .route(
             "/v1/admin/credentials",
             get(|| async {
-                Json(json!({ "credentials": [{
-                    "credentialId": "adm_1", "createdAtMs": 1
-                }] }))
+                Json(json!({
+                    "credentials": [{ "credentialId": "adm_1", "createdAtMs": 1 }],
+                    "currentCredentialId": "adm_1"
+                }))
             })
             .post(|| async {
                 (
@@ -354,10 +358,46 @@ pub(crate) fn router(hub: Hub) -> Router {
         .route(
             "/v1/tasks/:id/control",
             axum::routing::post(
-                |axum::extract::Path(id): axum::extract::Path<String>,
-                 Json(body): Json<Value>| async move {
+                move |axum::extract::Path(id): axum::extract::Path<String>,
+                      Json(body): Json<Value>| {
+                    let control_failures = Arc::clone(&control_failures);
+                    async move {
                         let request_id = body["requestId"].as_str().unwrap_or_default().to_owned();
                         let operation = body["operation"].as_str().unwrap_or_default().to_owned();
+                        let message_text = body["message"].as_str().unwrap_or_default();
+                        for keyword in ["BUSY_ONCE", "OFFLINE_ONCE", "HTTP503_ONCE"] {
+                            if message_text.contains(keyword) {
+                                let mut failures = control_failures.lock().unwrap();
+                                let remaining = failures.entry(keyword.to_string()).or_insert(1);
+                                if *remaining > 0 {
+                                    *remaining -= 1;
+                                    drop(failures);
+                                    return match keyword {
+                                        "BUSY_ONCE" => Json(control_reply(
+                                            &id, &request_id, &operation, "rejected", Some("controlBusy"),
+                                        ))
+                                        .into_response(),
+                                        "OFFLINE_ONCE" => Json(control_reply(
+                                            &id, &request_id, &operation, "unavailable", Some("workerOffline"),
+                                        ))
+                                        .into_response(),
+                                        _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+                                    };
+                                }
+                            }
+                        }
+                        if message_text.contains("UNCERTAIN") {
+                            return Json(control_reply(
+                                &id, &request_id, &operation, "uncertain", Some("replyTimeout"),
+                            ))
+                            .into_response();
+                        }
+                        if message_text.contains("SUPERSEDED") {
+                            return Json(control_reply(
+                                &id, &request_id, &operation, "rejected", Some("supersededByInterrupt"),
+                            ))
+                            .into_response();
+                        }
                         // A proven non-delivery transient rejection may be retried with the
                         // exact same requestId; record the attempts in the hub log.
                         if body["message"] == "BUSY_ONCE" {
@@ -374,15 +414,15 @@ pub(crate) fn router(hub: Hub) -> Router {
                                 "rejected",
                                 Some("roundMismatch"),
                             );
-                            return Json(reply);
+                            return Json(reply).into_response();
                         }
                         // An accepted idle input that anticipates a new Round 3.
                         if body["message"] == "START_ROUND" {
-                            return Json(control_reply_anticipating_round(&id, &request_id, 3));
+                            return Json(control_reply_anticipating_round(&id, &request_id, 3)).into_response();
                         }
                         // An accepted running input whose active Round 2 is already open.
                         if body["message"] == "RUNNING_APPEND" {
-                            return Json(control_reply_running_round(&id, &request_id, 2));
+                            return Json(control_reply_running_round(&id, &request_id, 2)).into_response();
                         }
                         // One message value (or a close for a named request) exercises a
                         // non-accepted outcome.
@@ -394,6 +434,8 @@ pub(crate) fn router(hub: Hub) -> Router {
                             ("accepted", None)
                         };
                         Json(control_reply(&id, &request_id, &operation, outcome, reason))
+                            .into_response()
+                    }
                 },
             ),
         )
@@ -483,7 +525,7 @@ pub(crate) fn router(hub: Hub) -> Router {
             "/v1/tasks/:id/trigger",
             post(
                 |axum::extract::Path(id): axum::extract::Path<String>| async move {
-                    Json(json!({ "taskId": id, "status": "queued", "nextDraftId": null }))
+                    Json(json!({ "taskId": id, "status": "queued" }))
                 },
             ),
         )

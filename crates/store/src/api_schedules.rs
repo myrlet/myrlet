@@ -16,20 +16,20 @@ store_facade! {
     get_schedule(id: ScheduleId, caller: Coordinator) -> Schedule {
         schedules::get_schedule(conn, &id, &caller)
     }
-    create_schedule(request: CreateScheduleRequest, caller: Coordinator, now_ms: i64)
-        -> (Schedule, HubEventEnvelope)
+    create_schedule(idempotency_key: String, request: CreateScheduleRequest, caller: Coordinator, now_ms: i64)
+        -> (Schedule, Option<HubEventEnvelope>)
     {
-        schedules::create_schedule(conn, &request, &caller, now_ms)
+        schedules::create_schedule(conn, &idempotency_key, &request, &caller, now_ms)
     }
-    update_schedule(id: ScheduleId, request: UpdateScheduleRequest, caller: Coordinator, now_ms: i64)
-        -> (Schedule, HubEventEnvelope)
+    update_schedule(idempotency_key: String, id: ScheduleId, request: UpdateScheduleRequest, caller: Coordinator, now_ms: i64)
+        -> (Schedule, Option<HubEventEnvelope>)
     {
-        schedules::update_schedule(conn, &id, &request, &caller, now_ms)
+        schedules::update_schedule(conn, &idempotency_key, &id, &request, &caller, now_ms)
     }
-    delete_schedule(id: ScheduleId, caller: Coordinator, now_ms: i64)
-        -> (DeleteScheduleResponse, HubEventEnvelope)
+    delete_schedule(idempotency_key: String, id: ScheduleId, caller: Coordinator, now_ms: i64)
+        -> (DeleteScheduleResponse, Option<HubEventEnvelope>)
     {
-        schedules::delete_schedule(conn, &id, &caller, now_ms)
+        schedules::delete_schedule(conn, &idempotency_key, &id, &caller, now_ms)
     }
     due_schedule_ids(now_ms: i64, after: Option<schedules::DueScheduleCursor>)
         -> schedules::DueSchedulePage

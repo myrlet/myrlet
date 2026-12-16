@@ -55,12 +55,24 @@ impl Env<'_> {
 ///
 /// `stderr` carries human progress and diagnostics. Under `--json`, most commands write a
 /// single JSON result object to `stdout` (and a structured error object to `stderr` on
-/// failure); `watch` streams NDJSON lines instead, and `login` keeps its progress on
-/// `stderr`.
+/// failure); `watch` streams NDJSON lines instead.
 pub async fn execute<W: Write, E: Write>(
     env: &Env<'_>,
     command: Command,
     json: bool,
+    stdout: &mut W,
+    stderr: &mut E,
+) -> Result<(), CliError> {
+    execute_with_stdin(env, command, json, None, stdout, stderr).await
+}
+
+/// Execute one command with an optional injected standard-input line (tests only; the
+/// binary always passes `None` and reads the process stdin).
+pub async fn execute_with_stdin<W: Write, E: Write>(
+    env: &Env<'_>,
+    command: Command,
+    json: bool,
+    stdin_line: Option<&str>,
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<(), CliError> {
@@ -82,7 +94,7 @@ pub async fn execute<W: Write, E: Write>(
         Command::Local(command) => local::execute(env, command, json, stdout),
         Command::Auth(command) => match command {
             AuthCommand::Login { .. } | AuthCommand::Logout | AuthCommand::Whoami => {
-                auth::execute(env, command, json, stdout, stderr).await
+                auth::execute(env, command, json, stdin_line, stdout, stderr).await
             }
             other => admin::execute(env, other, json, stdout).await,
         },

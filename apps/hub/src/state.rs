@@ -73,8 +73,7 @@ type Fence = Arc<AsyncMutex<()>>;
 #[derive(Clone)]
 pub struct HubState {
     pub store: Arc<HubStore>,
-    /// The concrete origin this Hub is reached at, used to build Device Authorization
-    /// verification URLs. Never secret.
+    /// The concrete origin this Hub is reached at. Never secret.
     pub public_origin: String,
     /// Slow subscribers reconnect and refresh after overflowing this bounded ring.
     pub events_tx: tokio::sync::broadcast::Sender<HubEventEnvelope>,

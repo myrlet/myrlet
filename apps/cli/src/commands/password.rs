@@ -35,6 +35,27 @@ fn confirm(first: &str, second: &str) -> Result<String, String> {
     Ok(first.to_string())
 }
 
+/// Read one secret line from standard input. On a TTY, terminal echo is disabled and the prompt is written to stderr; a pipe/redirect is read once without any prompt.
+pub(super) fn read_secret_line(prompt: &str) -> Result<String, String> {
+    if io::stdin().is_terminal() {
+        let _echo =
+            EchoOff::new().map_err(|error| format!("could not disable terminal echo: {error}"))?;
+        return read_hidden(prompt);
+    }
+    let mut line = String::new();
+    let read = io::stdin()
+        .read_line(&mut line)
+        .map_err(|error| format!("could not read the secret: {error}"))?;
+    if read == 0 {
+        return Err("no credential was provided on standard input".to_string());
+    }
+    let trimmed = line.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("no credential was provided on standard input".to_string());
+    }
+    Ok(trimmed)
+}
+
 /// Prompt on stderr, read one line, and return it without its line ending.
 fn read_hidden(prompt: &str) -> Result<String, String> {
     let mut stderr = io::stderr();

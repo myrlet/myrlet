@@ -43,8 +43,8 @@ Task and Round changes publish a `task.lifecycle` invalidation hint. Treat it as
 Admin credentials are per-device and revocable. If the last Admin CLI credential is lost, or the shared Web login credential is lost or compromised, recover on the Hub host with Hub Local Root over `$MYRLET_HOME/hub/admin.sock` (accepted only from the OS administrator; UID 0 on supported hosts):
 
 ```bash
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet list devices --local
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet login --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet list credentials --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet create credential --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet rotate webtoken --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet rotate password --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local

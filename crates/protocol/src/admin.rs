@@ -1,4 +1,4 @@
-//! Admin credential surfaces: Device Authorization wire DTOs, the per-device CLI
+//! Admin credential surfaces: authenticated per-device Admin CLI credential issuance, the
 //! credential document, the shared Web login credential (a randomly generated token or an
 //! operator-chosen passphrase), and its browser sessions
 //! (`authorization.md#admin-credential-lifecycle`).
@@ -16,7 +16,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::paths::{open_root_private_read, write_root_private_file_atomic, PathError};
 
-/// Device Authorization request lifetime, from creation to expiry.
 /// Random bytes behind one Admin CLI credential.
 pub const ADMIN_CREDENTIAL_BYTES: usize = 32;
 /// Random bytes behind the shared Web Admin Token.
@@ -57,6 +56,9 @@ pub struct AdminCredentialSummary {
 #[serde(rename_all = "camelCase")]
 pub struct AdminCredentialListResponse {
     pub credentials: Vec<AdminCredentialSummary>,
+    /// The credential ID authenticating this request, when it is a CLI credential.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_credential_id: Option<String>,
 }
 
 /// `POST /v1/admin/web-token/rotate` response: displayed once, never persisted.

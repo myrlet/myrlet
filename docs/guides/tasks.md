@@ -28,35 +28,27 @@ myrlet --json trigger '<task-id>' --idempotency-key release-A
 
 The trigger validates the definition and applies the ordinary readiness rule: `queued` when every dependency condition is satisfied, otherwise `held`. The Task ID does not change. A Worker claim commits `starting`; actual execution opens Round 1 and moves the Task to `running`. An incomplete draft returns `400 InvalidInput` and remains a draft. A draft is never claimed, woken, or counted in the queued backlog; an eligible idle Worker cannot release it.
 
-Add `--repeat` when creating the draft to opt into a copy-on-trigger chain:
-
-```bash
-myrlet --json create task --space myrlet --title 'Nightly dependency audit' --repeat \
-  --prompt 'Audit dependencies and open one issue if a fix is available.'
-myrlet --json trigger '<task-id>' --idempotency-key audit-2026-12-08
-# {"taskId":"ABCDEFGHJKMNPQRS","status":"queued",}
-```
-
 Drafts release only through an explicit `trigger`. No successor Draft is created; automatic release uses standalone Schedules (`create schedule`, `update schedule:<id>`, `delete schedule:<id>`).
 
-## Schedule a draft
+## Schedule work with standalone Schedules
 
-Use the draft's direct Owner credential. An Admin-created draft starts ownerless. An authorized Owner must first use `myrlet take '<task-id>'` before scheduling it. An ancestor Owner or Admin can still trigger manually or disarm it. Check which credential your CLI will use, since an Admin credential takes precedence.
+Schedules are standalone records, not Drafts or Tasks. Any Owner-tier Worker or Admin may create, list, read, edit, pause, resume, and delete them; Task owner assignment is not an authorization boundary. A due Schedule transactionally creates a normal Task from its Task Definition template (with no Task owner assignment) and records the occurrence identity so restart or duplicate scans cannot create a second Task for one occurrence. A repeating Schedule advances to the first whole interval after the firing time; a one-shot Schedule clears its trigger after firing.
 
 ```bash
 # Start five minutes from now, then repeat every 24 hours.
 at_ms=$(( ($(date +%s) + 300) * 1000 ))
-myrlet --json create task --title 'Dependency audit' --prompt 'Report outdated packages' \
-  --repeat --trigger-at-ms "$at_ms" --repeat-every-seconds 86400
-myrlet --json list tasks --status draft
-myrlet --json show '<task-id>'
-myrlet update '<task-id>' --trigger-at-ms '<new-unix-ms>'
-myrlet update '<task-id>' --clear-trigger
+myrlet --json create schedule --name 'Dependency audit' --file task.json \
+  --next-trigger-at-ms "$at_ms" --repeat-every-seconds 86400 \
+  --idempotency-key audit-schedule-1
+myrlet --json list schedules
+myrlet --json show schedule:<schedule-id>
+myrlet --json update schedule:<schedule-id> --schedule-enabled false   # pause
+myrlet --json update schedule:<schedule-id> --schedule-enabled true    # resume
+myrlet --json update schedule:<schedule-id> --next-trigger-at-ms '<new-unix-ms>'
+myrlet --json delete schedule:<schedule-id>
 ```
 
-Task scheduling fields were removed; automatic release uses standalone Schedules (`create schedule`, `update schedule:<id>`, `delete schedule:<id>`).
-
-To stop a chain, cancel the remaining draft. Clearing its trigger instead keeps it available for manual use. Takeover, demotion, revocation or another principal editing the definition removes its schedule. If the Hub disarms invalid work, inspect the Hub diagnostics, correct the draft and explicitly schedule it again.
+Retiming to an already-recorded occurrence instant is rejected as invalid input. An invalid template fails the firing transaction and creates no Task. Task definitions no longer carry `triggerAtMs`, `repeatEverySeconds`, or `repeat`.
 
 ## Submit a Task
 
@@ -226,23 +218,24 @@ A `claude`, `codex`, or `pi` execution on a `running` or `idle` Task accepts liv
 # Queue a follow-up message for the active execution
 myrlet --json append '<task-id>' --message 'Skip full e2e benchmarks; run unit tests only.'
 
-# Request active-turn steering where the Harness natively supports it (Pi and Codex)
-myrlet --json append '<task-id>' --message 'Stop editing integration tests and focus on storage unit tests.' --message "..."
+# Interrupt the active native turn, preserving the execution and Session;
+# resume later with append
+myrlet --json pause '<task-id>'
 
 # Only apply if the current or next Round matches a Round you have already read
 myrlet --json append '<task-id>' --message 'Address the review findings.' --after-round 2 --wait
 ```
 
-`append` prints an `outcome`, plus optional `roundNumber`, `startsRound`, `delivery`, and `reason`, and exits `1` unless the outcome is `accepted`:
+`append` prints an `outcome`, plus optional `roundNumber`, `startsRound`, and `reason`, and exits `1` unless the outcome is `accepted`:
 
 - While a Round is open, an accepted follow-up stays in the same Round if the Harness can consume it without an Idle boundary. A message that actually opens a new Round reports `startsRound: true` and the anticipated `roundNumber`; an already open Round reports `startsRound: false`. Wait only for an exact request and Round match; never infer it from a prior idle.
 - Accepted idle input moves the Task to `starting`; actual work opens the next Round. A conclusively rejected input returns the Task to `idle` without a new Round and is recorded as the claim's last rejected request ID.
 - `--after-round <n>` is a compare-and-act guard enforced inside the serialized Worker driver, not merely a CLI check. If the open Round (running) or last settled Round (idle) does not match, the answer carries reason `roundMismatch` and nothing is applied.
 - `--wait` waits for the returned Round to settle. A new Round must also carry the same `requestId`. For an in-flight message the open Round keeps its original start request. A prior Idle cannot satisfy either wait.
-- `rejected`, `unsupported`, and `unavailable` mean nothing was sent to the Harness (for example `--message "..."` on a Harness that does not support active-turn steering, a Task that is already closing, or an offline Worker).
-- `uncertain` means delivery could not be confirmed before timeout or disconnect, and Myrlet never retries automatically. Repeat the command with the same `--request-id` so the Worker returns any recorded answer without applying the message twice.
+- `rejected`, `unsupported`, and `unavailable` mean nothing was sent to the Harness (for example a Harness that does not support active-turn follow-up, a Task that is already closing, or an offline Worker). Append always means Harness-native FollowUp; there is no steering mode.
+- `uncertain` means delivery could not be confirmed before timeout or disconnect, and Myrlet never retries automatically. Repeat the command with the same `--request-id` so the Worker returns any recorded answer without applying the message twice. The CLI automatically retries only proven non-delivery (`controlBusy`, `workerOffline`, HTTP 503) for a short bounded window with the same request ID and body.
 
-There is no pause or resume: a live execution either continues or is closed/cancelled. Use `append` when the overall direction is sound and you only want to add a constraint, trim scope, or run a review/fix pass. When a long-running Task has taken the wrong direction, `cancel` it immediately, inspect the already-captured Rounds, results, and Activity with `show` and `activity`, and submit a clean follow-up Task with `--source-task-id`. A new Harness-backed Task always starts a fresh Session; append never restores another Task's Session. Vocabulary and rules are owned by [Worker protocol — Live Harness Control](../architecture/worker-protocol.md#live-harness-control) and [Harness integration — Interactive execution](../architecture/harness-integration.md#interactive-execution).
+`pause <task-id>` sends `interrupt`: it stops the active native turn, settles the Round with reason `interrupted`, answers `accepted` only after the native interrupted event and durable settlement, and keeps the Task live `idle` with its claim, Slot, and Session; an already-idle Task is an idempotent success. Resume with `append`. There is no durable paused status. Use `append` when the overall direction is sound and you only want to add a constraint, trim scope, or run a review/fix pass. A rejected or handled append on an Auto Task that settled interrupted stays live idle until an explicit Append, Close, Cancel, or termination condition. When a long-running Task has taken the wrong direction, `cancel` it immediately, inspect the already-captured Rounds, results, and Activity with `show` and `activity`, and submit a clean follow-up Task with `--source-task-id`. A new Harness-backed Task always starts a fresh Session; append never restores another Task's Session. Vocabulary and rules are owned by [Worker protocol — Live Harness Control](../architecture/worker-protocol.md#live-harness-control) and [Harness integration — Interactive execution](../architecture/harness-integration.md#interactive-execution).
 
 ### Manual completion and graceful Close
 

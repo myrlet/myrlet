@@ -56,6 +56,8 @@ def pi():
             emit({"id": rid, "type": "response", "command": "get_state", "success": True,
                   "data": {"sessionId": "fake-pi-session", "model": {"id": "model-x"}}})
         elif kind == "clear_queue":
+            # Real Pi replies `success(command.id, ...)`; Myrlet sends an id with clear_queue
+            # and correlates the reply by that same id.
             emit({"id": rid, "type": "response", "command": "clear_queue", "success": True,
                   "data": {"steering": [], "followUp": []}})
         elif kind in ("steer", "follow_up"):

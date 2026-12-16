@@ -359,7 +359,7 @@ pub(crate) fn line_count(path: &Path) -> usize {
     std::fs::read_to_string(path).map_or(0, |text| text.lines().count())
 }
 
-/// `outcome`/`delivery`/`reason` (or the CLI error) of one reply, for evidence lines.
+/// `outcome`/`reason` (or the CLI error) of one reply, for evidence lines.
 pub(crate) fn short(reply: &serde_json::Value) -> String {
     if let Some(error) = reply.get("cliError") {
         return format!("cli error {error}");
@@ -375,10 +375,5 @@ pub(crate) fn short(reply: &serde_json::Value) -> String {
             reply["waitRemainingMs"]
         );
     }
-    format!(
-        "outcome={} delivery={} reason={}",
-        field("outcome"),
-        field("delivery"),
-        field("reason")
-    )
+    format!("outcome={} reason={}", field("outcome"), field("reason"))
 }

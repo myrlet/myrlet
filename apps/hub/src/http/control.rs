@@ -44,9 +44,7 @@ pub async fn task_control(
             .control_target(task_id.clone(), credential)
             .await?;
         if request.operation == ControlOperation::Interrupt {
-            if let Err(error) = interrupt_state(&target) {
-                return Err(error);
-            }
+            interrupt_state(&target)?;
         }
         let payload = request.into_payload(task_id);
         Ok(Json(answer(&state, &target, payload).await).into_response())

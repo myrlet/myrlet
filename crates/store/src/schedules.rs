@@ -19,6 +19,7 @@ use protocol::{
 use crate::access::Coordinator;
 use crate::error::StoreError;
 use crate::events::invalidation;
+use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
 use crate::tasks::{
     allocate_task_id, insert_task_with_status, place_new_task, recompute_readiness,
@@ -26,6 +27,10 @@ use crate::tasks::{
 };
 
 pub const EVENT_SCHEDULE_CHANGED: &str = "schedule.changed";
+
+const OP_CREATE: &str = "schedules.create";
+const OP_UPDATE: &str = "schedules.update";
+const OP_DELETE: &str = "schedules.delete";
 
 const COLUMNS: &str = "id, name, definition_json, next_trigger_at_ms, repeat_every_seconds, \
                        enabled, created_by_worker_id, created_at_ms, updated_at_ms";
@@ -76,68 +81,69 @@ fn load_schedule(conn: &Connection, id: &ScheduleId) -> Result<Schedule, StoreEr
         .ok_or(StoreError::NotFound)
 }
 
-/// Whether the Worker may read a Schedule: its template's Space must be readable.
-fn readable_by(
-    conn: &Connection,
-    worker_id: &WorkerId,
-    space_id: &protocol::SpaceId,
-) -> Result<bool, StoreError> {
-    crate::grants::has_access(conn, worker_id, space_id, protocol::SpaceAccessLevel::Read)
-}
-
-/// List Schedules, ID-ordered, filtered to readable Spaces for a Worker credential.
+/// List Schedules, ID-ordered. Schedule management and reads require the Owner tier or
+/// Admin; a Worker-tier credential receives a tier denial.
 pub fn list_schedules(
     conn: &Connection,
     caller: &Coordinator,
 ) -> Result<ScheduleListResponse, StoreError> {
+    caller.authenticate(conn)?;
     let mut stmt = conn.prepare(&format!("SELECT {COLUMNS} FROM schedules ORDER BY id ASC"))?;
     let rows = stmt.query_map([], parse_schedule)?;
     let mut schedules = Vec::new();
     for row in rows {
-        let schedule = row?;
-        if let Some(worker_id) = caller.owner() {
-            if !readable_by(conn, worker_id, &schedule.definition.space_id)? {
-                continue;
-            }
-        }
-        schedules.push(schedule);
+        schedules.push(row?);
     }
     Ok(ScheduleListResponse { schedules })
 }
 
-/// Read one Schedule within the caller's visibility.
+/// Read one Schedule. Requires the Owner tier or Admin.
 pub fn get_schedule(
     conn: &Connection,
     id: &ScheduleId,
     caller: &Coordinator,
 ) -> Result<Schedule, StoreError> {
-    let schedule = load_schedule(conn, id)?;
-    if let Some(worker_id) = caller.owner() {
-        if !readable_by(conn, worker_id, &schedule.definition.space_id)? {
-            return Err(StoreError::NotFound);
-        }
-    }
-    Ok(schedule)
+    caller.authenticate(conn)?;
+    load_schedule(conn, id)
 }
 
 /// Create one Schedule. Only the Admin principal or an owner-tier Worker may write.
 pub fn create_schedule(
     conn: &mut Connection,
+    idempotency_key: &str,
     request: &CreateScheduleRequest,
     caller: &Coordinator,
     now_ms: i64,
-) -> Result<(Schedule, HubEventEnvelope), StoreError> {
+) -> Result<(Schedule, Option<HubEventEnvelope>), StoreError> {
     request
         .validate()
         .map_err(|error| StoreError::invalid(error.to_string()))?;
+    let digest = digest_request(request)?;
     let tx = conn.transaction()?;
     caller.authenticate(&tx)?;
+    if let Some(hit) = check_idempotency(
+        &tx,
+        IdempotencyScope::new(OP_CREATE, caller.owner(), idempotency_key),
+        &digest,
+    )? {
+        let schedule: Schedule = serde_json::from_str(&hit.response_json)?;
+        return Ok((schedule, None));
+    }
     require_space_and_capabilities(&tx, &request.definition)?;
     crate::tasks::validate_definition(&request.definition)?;
+    crate::tasks::validate_source_task(&tx, &request.definition)?;
+    crate::tasks::place_new_task(&tx, &request.definition, &protocol::TaskId::generate())?;
     let schedule = insert_schedule(&tx, request, caller.owner(), now_ms)?;
+    record_idempotency(
+        &tx,
+        IdempotencyScope::new(OP_CREATE, caller.owner(), idempotency_key),
+        &digest,
+        &serde_json::to_string(&schedule)?,
+        now_ms,
+    )?;
     let event = changed_event(&schedule.id, false, now_ms);
     tx.commit()?;
-    Ok((schedule, event))
+    Ok((schedule, Some(event)))
 }
 
 fn insert_schedule(
@@ -179,16 +185,29 @@ fn insert_schedule(
 /// Edit a Schedule. Edits operate on the Schedule record, never on a Draft or Task.
 pub fn update_schedule(
     conn: &mut Connection,
+    idempotency_key: &str,
     id: &ScheduleId,
     request: &UpdateScheduleRequest,
     caller: &Coordinator,
     now_ms: i64,
-) -> Result<(Schedule, HubEventEnvelope), StoreError> {
+) -> Result<(Schedule, Option<HubEventEnvelope>), StoreError> {
     request
         .validate()
         .map_err(|error| StoreError::invalid(error.to_string()))?;
+    let digest = digest_request(&serde_json::json!({
+        "scheduleId": id.as_str(),
+        "request": request,
+    }))?;
     let tx = conn.transaction()?;
     caller.authenticate(&tx)?;
+    if let Some(hit) = check_idempotency(
+        &tx,
+        IdempotencyScope::new(OP_UPDATE, caller.owner(), idempotency_key),
+        &digest,
+    )? {
+        let schedule: Schedule = serde_json::from_str(&hit.response_json)?;
+        return Ok((schedule, None));
+    }
     let current = load_schedule(&tx, id)?;
     let name = request.name.clone().unwrap_or(current.name.clone());
     let definition = request
@@ -198,6 +217,8 @@ pub fn update_schedule(
     if request.definition.is_some() {
         crate::tasks::validate_definition(&definition)?;
         require_space_and_capabilities(&tx, &definition)?;
+        crate::tasks::validate_source_task(&tx, &definition)?;
+        crate::tasks::place_new_task(&tx, &definition, &protocol::TaskId::generate())?;
     }
     let next_trigger_at_ms = match request.next_trigger_at_ms {
         Some(value) => value,
@@ -211,6 +232,21 @@ pub fn update_schedule(
         if at.checked_add(seconds.saturating_mul(1_000)).is_none() {
             return Err(StoreError::invalid(
                 "the next trigger plus the repeat interval overflows",
+            ));
+        }
+    }
+    if let Some(Some(at)) = request.next_trigger_at_ms {
+        // Retiming to an already recorded occurrence would be skipped forever by the
+        // occurrence dedup and silently wedge the Schedule; reject it as invalid input.
+        let recorded: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM schedule_occurrences \
+             WHERE schedule_id = ?1 AND occurrence_at_ms = ?2",
+            params![id.as_str(), at],
+            |row| row.get(0),
+        )?;
+        if recorded > 0 {
+            return Err(StoreError::invalid(
+                "nextTriggerAtMs already has a recorded occurrence for this Schedule",
             ));
         }
     }
@@ -239,33 +275,55 @@ pub fn update_schedule(
         created_at_ms: current.created_at_ms,
         updated_at_ms: now_ms,
     };
+    record_idempotency(
+        &tx,
+        IdempotencyScope::new(OP_UPDATE, caller.owner(), idempotency_key),
+        &digest,
+        &serde_json::to_string(&updated)?,
+        now_ms,
+    )?;
     let event = changed_event(id, false, now_ms);
     tx.commit()?;
-    Ok((updated, event))
+    Ok((updated, Some(event)))
 }
 
 /// Delete one Schedule and its occurrence records (cascade).
 pub fn delete_schedule(
     conn: &mut Connection,
+    idempotency_key: &str,
     id: &ScheduleId,
     caller: &Coordinator,
     now_ms: i64,
-) -> Result<(DeleteScheduleResponse, HubEventEnvelope), StoreError> {
+) -> Result<(DeleteScheduleResponse, Option<HubEventEnvelope>), StoreError> {
+    let digest = digest_request(&serde_json::json!({ "scheduleId": id.as_str() }))?;
     let tx = conn.transaction()?;
     caller.authenticate(&tx)?;
+    if let Some(hit) = check_idempotency(
+        &tx,
+        IdempotencyScope::new(OP_DELETE, caller.owner(), idempotency_key),
+        &digest,
+    )? {
+        let response: DeleteScheduleResponse = serde_json::from_str(&hit.response_json)?;
+        return Ok((response, None));
+    }
     let removed = tx.execute("DELETE FROM schedules WHERE id = ?1", params![id.as_str()])?;
     if removed == 0 {
         return Err(StoreError::NotFound);
     }
+    let response = DeleteScheduleResponse {
+        id: id.clone(),
+        removed: true,
+    };
+    record_idempotency(
+        &tx,
+        IdempotencyScope::new(OP_DELETE, caller.owner(), idempotency_key),
+        &digest,
+        &serde_json::to_string(&response)?,
+        now_ms,
+    )?;
     let event = changed_event(id, true, now_ms);
     tx.commit()?;
-    Ok((
-        DeleteScheduleResponse {
-            id: id.clone(),
-            removed: true,
-        },
-        event,
-    ))
+    Ok((response, Some(event)))
 }
 
 /// One due Schedule ID in `(next_trigger_at_ms, id)` order.
@@ -360,15 +418,15 @@ pub fn fire_schedule(
     validate_source_task(&tx, definition)?;
     let id = allocate_task_id(&tx, &mut std::collections::HashSet::new())?;
     let (root_task_id, depth) = place_new_task(&tx, definition, &id)?;
-    let owner_worker_id = schedule.created_by_worker_id.clone();
+    let created_by_worker_id = schedule.created_by_worker_id.clone();
     insert_task_with_status(
         &tx,
         &NewTask {
             id: &id,
             root_task_id: &root_task_id,
             depth,
-            owner_worker_id: owner_worker_id.as_ref(),
-            created_by_worker_id: owner_worker_id.as_ref(),
+            owner_worker_id: None,
+            created_by_worker_id: created_by_worker_id.as_ref(),
         },
         definition,
         TaskStatus::Held,

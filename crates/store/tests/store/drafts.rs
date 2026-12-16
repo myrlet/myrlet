@@ -105,7 +105,19 @@ async fn triggering_an_incomplete_draft_reports_invalid_input_and_preserves_it()
         created.state,
         protocol::TaskState::Execution(TaskStatus::Draft)
     );
-    // Edit the blank draft to a complete executable definition, then release it.
+    // Trigger validates the complete executable definition exactly as submission does.
+    let refused = trigger(&store, "release", &created.id).await;
+    assert!(
+        matches!(refused, Err(StoreError::InvalidInput(_))),
+        "{refused:?}"
+    );
+    let still = store.get_task(created.id.clone()).await.unwrap();
+    assert_eq!(
+        still.state,
+        protocol::TaskState::Execution(TaskStatus::Draft)
+    );
+    assert_eq!(total_tasks(&store).await, 1);
+    // Filling in the definition lets the same draft be released.
     let edit: PendingTaskUpdate =
         serde_json::from_value(serde_json::json!({ "prompt": "fill in the prompt" })).unwrap();
     store
@@ -118,9 +130,8 @@ async fn triggering_an_incomplete_draft_reports_invalid_input_and_preserves_it()
         )
         .await
         .unwrap();
-    let response = trigger(&store, "release", &created.id).await.unwrap();
+    let response = trigger(&store, "release-2", &created.id).await.unwrap();
     assert_eq!(response.status, TaskStatus::Queued);
-    assert_eq!(total_tasks(&store).await, 1);
 }
 
 #[tokio::test]

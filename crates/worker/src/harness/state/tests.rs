@@ -1391,3 +1391,87 @@ fn delayed_native_records_cannot_reopen_an_idle_task() {
     assert!(machine.is_usable_idle());
     assert_eq!(machine.open_round(), None);
 }
+
+#[test]
+fn late_clear_queue_reply_never_issues_abort_after_timeout_or_settlement() {
+    // Pi: pause issues clear_queue; its response times out and the interrupt answers
+    // uncertain. A late response must not issue abort for that stale interrupt.
+    let mut machine = started(HarnessKind::Pi);
+    machine.native(Native::TurnStarted);
+    let actions = drive!(machine, machine.control(1, &interrupt("pause")));
+    let (clear_op, command) = commands(&actions)[0].clone();
+    assert_eq!(command, Command::ClearQueue);
+    let timed_out = machine.timer(Timer::Response(clear_op));
+    assert_eq!(reply(&timed_out, 1).outcome, ControlOutcome::Uncertain);
+    let late = machine.native(Native::Response {
+        op: clear_op,
+        result: Ok(NativeReply::default()),
+    });
+    assert!(
+        !commands(&late)
+            .iter()
+            .any(|(_, command)| *command == Command::Interrupt),
+        "a late clear_queue reply must not abort: {late:?}"
+    );
+}
+
+#[test]
+fn clear_queue_rejection_rejects_interrupt_without_abort() {
+    let mut machine = started(HarnessKind::Pi);
+    machine.native(Native::TurnStarted);
+    let actions = drive!(machine, machine.control(1, &interrupt("pause")));
+    let (clear_op, command) = commands(&actions)[0].clone();
+    assert_eq!(command, Command::ClearQueue);
+    let rejected = machine.native(Native::Response {
+        op: clear_op,
+        result: Err("clear failed".into()),
+    });
+    assert!(commands(&rejected).is_empty());
+    let answer = reply(&rejected, 1);
+    assert_eq!(answer.outcome, ControlOutcome::Rejected);
+    assert_eq!(answer.reason, Some(ControlReason::NativeRejected));
+}
+
+#[test]
+fn a_close_accepted_while_an_interrupted_turn_is_finishing_enters_closing() {
+    let mut machine = Machine::new(HarnessKind::Codex.harness().profile, CompletionPolicy::Auto);
+    let actions = drive!(machine, machine.start("startup".into()));
+    let (op, _) = commands(&actions)[0].clone();
+    let _ = machine.native(ok(op));
+    machine.native(Native::TurnStarted);
+    let _ = drive!(machine, machine.control(1, &interrupt("pause")));
+    // The turn takes longer than the interrupt bound; the interrupt answers uncertain.
+    let closed = drive!(machine, machine.control(2, &close("shutdown")));
+    assert_eq!(reply(&closed, 2).outcome, ControlOutcome::Accepted);
+    assert!(!closes(&closed), "the turn is still active while draining");
+    let settled = machine.native(Native::Settled { interrupted: true });
+    assert_eq!(settles(&settled), vec![(1, RoundEndReason::Interrupted, 0)]);
+    assert!(
+        closes(&settled),
+        "latched Close starts closing after the turn ends"
+    );
+    assert!(has_close_grace(&settled));
+}
+
+#[test]
+fn a_rejected_append_does_not_auto_close_an_interrupted_auto_task() {
+    let mut machine = started(HarnessKind::Pi);
+    machine.native(Native::TurnStarted);
+    let _ = drive!(machine, machine.control(1, &interrupt("pause")));
+    let settled = machine.native(Native::Settled { interrupted: true });
+    assert!(!closes(&settled));
+    // A rejected idle Append (handled disposition) must leave the Auto Task live idle with
+    // no Close, until an explicit Append, Close, or Cancel.
+    let appended = drive!(machine, machine.control(2, &follow("bad", "/unknown")));
+    let (op, _) = commands(&appended)[0].clone();
+    let handled = machine.native(Native::Response {
+        op,
+        result: Ok(NativeReply { handled: true }),
+    });
+    assert_eq!(reply(&handled, 2).outcome, ControlOutcome::Accepted);
+    assert!(
+        !closes(&handled),
+        "auto must stay idle after interrupted settlement"
+    );
+    assert!(machine.control_available());
+}

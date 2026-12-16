@@ -2,7 +2,7 @@
 
 By the end of this guide, an Owner Agent will be able to authenticate, submit a Task, follow its Rounds, send in-flight guidance or new idle input, cancel, read Round and Task results, and decide whether to follow up or retry. The Owner Agent keeps the user's conversation, planning, and decisions in its own session (for example a local Claude Code, Codex, or Pi session equipped with the [Myrlet Agent Skill](../../skills/myrlet/SKILL.md)), delegates scoped work to remote Workers over `myrlet`, and evaluates the result. The embedded Web UI stays a read-only Task monitor and Admin console. It never selects a Worker for a claim and never waits for the Hub to declare success or failure.
 
-This guide is about the Owner Agent that submits, observes, steers, and coordinates Tasks. It is not the Worker Harness that executes a claimed Task; that execution-side workflow is covered in [Worker Harness Execution](worker-harness-execution.md).
+This guide is about the Owner Agent that submits, observes, pauses, and coordinates Tasks. It is not the Worker Harness that executes a claimed Task; that execution-side workflow is covered in [Worker Harness Execution](worker-harness-execution.md).
 
 Use an owner-tier Worker credential or an Admin token. If you still need a paired Worker, start with [Getting started](getting-started.md). Exact commands are in the [CLI reference](../../skills/myrlet/references/cli.md); authorization semantics are owned by [Authorization](../architecture/authorization.md#principals-and-permission-tiers); the wire contract by [Hub API](../architecture/hub-api.md).
 
@@ -13,8 +13,8 @@ Use an owner-tier Worker credential or an Admin token. If you still need a paire
 ```bash
 export MYRLET_HUB_URL='https://hub.example.com'
 export MYRLET_HOME='/var/lib/myrlet-agent'   # supplies an owner-tier Worker credential
-# or, for Admin-level coordination and Worker administration, run `myrlet login`
-# once on the operator machine; it stores a revocable per-device credential.
+# or, for Admin-level coordination and Worker administration, issue a per-device credential
+# and pipe it to `myrlet login` on the operator machine.
 ```
 
 A Worker or Owner Agent uses its Worker's credential at `$MYRLET_HOME/worker/credentials.json` and inherits the Hub-assigned `worker` or `owner` tier; there is no separate Agent credential. An Agent that must submit and coordinate Tasks needs the `owner` tier or the Admin token. Never place tokens in command arguments, committed files, Task prompts, or logs.
@@ -25,8 +25,7 @@ Use the Worker credential for sending. If the CLI selects an Admin credential, u
 
 ```bash
 myrlet --json create message --task-id '<task-id>' --message 'Review blocked on missing access.' --idempotency-key '<unique-key>'
-myrlet --json append 'message:<id>' --message ' Access was restored.' --idempotency-key '<second-key>'
-myrlet --json update 'message:<id>' --message 'Review resumed. No action needed.'
+# Inbox messages are immutable after creation; send a new message instead of appending.
 ```
 
 Keep the returned message ID. Append adds the exact text, including any leading space or newline you supply. For a lost reply retry the same request with the same key. Fetch current state with `show` because a replay returns the original response.
@@ -40,7 +39,7 @@ myrlet update 'message:<id>' --read
 myrlet update 'message:<id>' --unread
 ```
 
-Opening a message leaves its marker alone. Editing or appending makes it unread again. A read marker does not authorize an action. A useful instruction for an unattended Owner is “Send verified outcomes and requests for my input to the Inbox. Keep watching unrelated Tasks. Wait for my explicit decision on the blocked work.”
+Inbox content is immutable after creation: replacing or appending Markdown is removed. Admin alone sets or clears the shared read marker with `update message:<id> --read` / `--unread`; a read marker does not authorize an action. A useful instruction for an unattended Owner is “Send verified outcomes and requests for my input to the Inbox. Keep watching unrelated Tasks. Wait for my explicit decision on the blocked work.”
 
 ## Standard loop
 
@@ -96,7 +95,7 @@ A committed claim moves the Task to `starting`; actual execution opens a Round a
 
 While a Task is `running` or `idle` on a Harness Executor:
 
-- **Minor course correction**: send one in-flight message with `myrlet --json append '<task-id>' --message '...'` (queued follow-up by default, or `--message` where active-turn steering is supported). Repeat an `uncertain` request with the same `--request-id`.
+- **Minor course correction**: send one in-flight message with `myrlet --json append '<task-id>' --message '...'` (Harness-native FollowUp; there is no steering mode). Repeat an `uncertain` request with the same `--request-id`. Use `myrlet pause '<task-id>'` for a session-preserving Interrupt; the Task stays live idle and a later `append` resumes it.
 - **Next interaction after idle**: again `append`; accepted idle input moves the Task to `starting`, and actual work opens the next Round in the same native Session.
 - **Guard against drift**: add `--after-round <n>` to apply the message only if the open Round (running) or last settled Round (idle) still matches the Round you reviewed. A mismatch returns `roundMismatch` and applies nothing. `--wait` then correlates the exact request ID with the Round that actually starts; an earlier idle never satisfies it.
 - **Nothing live**: `taskNotLive` or `controlAvailable: false` means the current connection cannot prove a usable control channel. Do not infer a hidden replay or a reopened stdin.

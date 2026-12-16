@@ -9,6 +9,7 @@ use protocol::{
     MAX_TREE_DEPTH,
 };
 
+pub use crate::capability::validate_required_capabilities as validate_capabilities;
 use crate::error::StoreError;
 use crate::reads;
 use crate::task_row::{load_task, TaskRow};

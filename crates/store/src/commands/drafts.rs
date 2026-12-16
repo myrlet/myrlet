@@ -18,7 +18,10 @@ use crate::access::Coordinator;
 use crate::error::StoreError;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::{load_task, TaskRow};
-use crate::tasks::{transition_task, validate_draft_definition};
+use crate::tasks::{
+    place_new_task, transition_task, validate_capabilities, validate_definition,
+    validate_draft_definition, validate_source_task,
+};
 use crate::{TaskMutation, TriggerOutcome};
 
 const OP_CREATE: &str = "tasks.draft";
@@ -90,6 +93,14 @@ pub fn trigger_task(
     if row.status != Some(TaskStatus::Draft) {
         return Err(StoreError::InvalidTransition);
     }
+    // Trigger authorizes execution: validate the complete executable definition exactly as
+    // submission does before the first write. Any failure rolls back leaving the draft.
+    let definition = row.claim_definition(&tx)?;
+    validate_definition(&definition)?;
+    validate_capabilities(&tx, &definition)?;
+    crate::space::require_space(&tx, &definition)?;
+    validate_source_task(&tx, &definition)?;
+    place_new_task(&tx, &definition, &row.id)?;
     let (response, events) = release_draft(&tx, &row, now_ms)?;
     record_idempotency(
         &tx,
