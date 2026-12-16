@@ -42,12 +42,36 @@ interface Props {
 
 export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWorkers }: Props) {
   const { detailError, detailLoading, clientRef } = hub;
-  const { reading, index, step, clearSelection } = nav;
+  const { reading, index, clearSelection } = nav;
   const id = reading?.id;
   // Resizing can replace an Atlas card with a compact row while the dialog
   // owns focus. Resolve the original task in the new layout on dismissal.
   const source = useRef(reading?.origin === "Topology" ? id : null);
-  const task = hub.selectedTask?.id === id ? hub.selectedTask : null;
+  const selected = hub.selectedTask?.id === id ? hub.selectedTask : null;
+  // Keep only the outgoing view during a foreground navigation. Never promote
+  // it to the new selection or let it survive a session or access change.
+  const [outgoing, setOutgoing] = useState<{
+    task: NonNullable<WorkspaceHub["selectedTask"]>;
+    tree: WorkspaceHub["selectedTree"];
+    client: typeof clientRef.current;
+    access: number;
+  } | null>(null);
+  const previous = !selected && detailLoading && !detailError && outgoing &&
+    outgoing.client === clientRef.current && outgoing.access === hub.accessRevision ? outgoing : null;
+  const task = selected ?? previous?.task;
+  const switching = !!previous;
+  useLayoutEffect(() => {
+    if (outgoing && !switching) setOutgoing(null);
+  }, [outgoing, switching]);
+  function holdView() {
+    if (!selected) return;
+    setOutgoing({ task: selected, tree: hub.selectedTree, client: clientRef.current, access: hub.accessRevision });
+  }
+  function step(delta: number) {
+    if (index < 0 || !reading?.order[index + delta]) return;
+    holdView();
+    nav.step(delta);
+  }
   // A coordination Task has no Activity, Rounds, or Deliverable content to read.
   const coordination = task?.kind === "coordination";
   const hasInstructions = task && hasTaskInstructions(task);
@@ -81,7 +105,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
       return { id: task.id, mode: isTaskTerminal(task) ? "Deliverables" : "Activity" };
     });
   }, [task, hasInstructions]);
-  const mode = choice?.id === id ? choice?.mode : null;
+  const mode = choice?.id === task?.id ? choice?.mode : null;
   // Preserve the rendered report after its first visit. The narrow layout
   // shares a scrollport with task context, desktop has an independent reader.
   const saved = choice?.report;
@@ -104,7 +128,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
   const readingReport = mode === "Deliverables" || mode === "Round history";
   const savedRound = choice?.roundPosition?.number === selectedRound ? choice.roundPosition.position : undefined;
   useReportPosition(split, readingReport ? readerSelector : undefined, mode === "Round history" ? savedRound : saved,
-    mode === "Round history" ? `${id}/${selectedRound}` : id);
+    mode === "Round history" ? `${task?.id}/${selectedRound}` : task?.id);
   function visitRelation(next: string) {
     if (!reading || reading.id === next) return;
     const pane = split.current;
@@ -117,17 +141,22 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
       sharedTop: pane?.scrollTop ?? 0,
     };
     restoring.current = null;
+    // The activated link becomes inert, then unmounts. Keep shortcuts local.
+    pane?.closest<HTMLElement>(".bench")?.focus({ preventScroll: true });
+    holdView();
     nav.related(next);
   }
   function returnToTask() {
     if (!reading) return;
     restoring.current = trail.current.splice(reading.stack.length - 1)[0] ?? null;
+    split.current?.closest<HTMLElement>(".bench")?.focus({ preventScroll: true });
+    holdView();
     nav.back();
   }
   useLayoutEffect(() => {
     const position = restoring.current;
     const pane = split.current;
-    if (!pane || !position || task?.id !== position.id) return;
+    if (switching || !pane || !position || task?.id !== position.id) return;
     if (mode === "Round history" && !roundRead.detail && !roundRead.error) return;
     restoring.current = null;
     const rail = pane.querySelector<HTMLElement>(".bench-context");
@@ -139,7 +168,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
     const body = pane.querySelector<HTMLElement>(readerSelector);
     if (body) body.scrollTop = position.readerTop;
     pane.scrollTop = position.sharedTop;
-  }, [mode, task?.id, roundRead.detail, roundRead.error, showBlockers, readerSelector]);
+  }, [switching, mode, task?.id, roundRead.detail, roundRead.error, showBlockers, readerSelector]);
   const changeMode = (next: Mode, round = choice?.round) => {
     restoring.current = null;
     const pane = split.current;
@@ -167,6 +196,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
   return (
     <WorkbenchShell
       label="Task workbench"
+      className="task-workbench"
       onClose={clearSelection}
       onStep={step}
       fallbackRef={source.current ? {
@@ -177,7 +207,11 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
           return trigger ?? fallbackRef.current;
         },
       } : fallbackRef}
-      actions={task && <TaskActions key={task.id} archiveRevision={hub.archiveRevision} task={task} clientRef={clientRef} onCopyText={onCopyText} />}
+      actions={task && (
+        <div inert={switching}>
+          <TaskActions key={task.id} archiveRevision={hub.archiveRevision} task={task} clientRef={clientRef} onCopyText={onCopyText} />
+        </div>
+      )}
       header={
         <>
           <div className="bench-nav">
@@ -185,17 +219,6 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
               <ArrowLeft size={15} />
               {reading?.origin}
             </button>
-            {!!reading?.stack.length && (
-              <button
-                type="button"
-                onClick={returnToTask}
-                title="Back to previous task"
-                aria-label="Back to previous task"
-              >
-                <Undo2 size={14} />
-                <span>Back to previous task</span>
-              </button>
-            )}
             <div className="bench-stepper">
               <Tooltip label="Previous task (K)">
                 <button type="button" aria-label="Previous task" disabled={index <= 0} onClick={() => step(-1)}>
@@ -216,10 +239,22 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                 {index < 0 ? "—" : index + 1} / {total}
               </span>
             </div>
+            {!!reading?.stack.length && (
+              <button
+                type="button"
+                onClick={returnToTask}
+                title="Back to previous task"
+                aria-label="Back to previous task"
+              >
+                <Undo2 size={14} />
+                <span>Back to previous task</span>
+              </button>
+            )}
           </div>
           {!coordination && <div
             className="bench-modes"
             role="tablist"
+            inert={switching}
             aria-label="Workbench views"
             ref={tabs}
             onKeyDown={(event) => {
@@ -256,6 +291,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
         </>
       }
     >
+      {switching && <span role="status" className="bench-switching">Loading task…</span>}
       {detailError && (
         <DetailErrorNotice
           message={detailError}
@@ -265,10 +301,10 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
         />
       )}
       {task && (mode || coordination) ? (
-        <div ref={split} className="bench-split min-h-0 flex-1" key={task.id}>
+        <div ref={split} className="bench-split min-h-0 flex-1" key={task.id} inert={switching} aria-busy={switching || undefined}>
           <TaskContext
             task={task}
-            hub={hub}
+            hub={previous ? { ...hub, selectedTree: previous.tree } : hub}
             onCopyText={onCopyText}
             blockersInReader={blockersInReader}
             initiallyExpanded={choice?.expanded}

@@ -640,9 +640,23 @@
 }
 
 /* A shared reading measure for instructions and both kinds of result. */
-.bench:has(.bench-split) {
-  max-width: 1248px;
+.task-workbench { max-width: 1248px; }
+.task-workbench .bench-actions { grid-column: -2; }
+.bench-switching {
+  position: absolute;
+  z-index: var(--z-chrome);
+  inset: auto 0 var(--space-4);
+  margin-inline: auto;
+  width: fit-content;
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-popover);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--type-fact);
+  pointer-events: none;
+  animation: bench-wait var(--duration-fast) var(--ease-out) var(--duration-base) backwards;
 }
+@keyframes bench-wait { from { opacity: 0; } }
 .bench-bar:has(.bench-modes) { border-color: var(--border-subtle); }
 .bench-modes button { font-size: var(--type-body); position: relative; transition: var(--transition-colors); }
 .bench-modes button .tabular { font-size: var(--type-meta); font-weight: 400; }
@@ -689,7 +703,7 @@
 .bench-outputs .output-link svg { flex: none; }
 .bench-outputs .bench-result:not(:first-child) { border-top: 1px solid var(--border-subtle); padding-top: var(--space-4); }
 @media (min-width: 761px) {
-  .bench-bar:has(.bench-modes) { height: var(--view-header-height); }
+  .task-workbench .bench-bar { height: var(--view-header-height); }
 }
 @media (max-width: 990px) {
   .bench-modes { gap: var(--space-3); }

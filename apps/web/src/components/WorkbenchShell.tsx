@@ -6,6 +6,7 @@ import { Tooltip } from "../shared/ui/Tooltip";
 
 interface Props {
   label: string;
+  className?: string;
   header: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
@@ -15,12 +16,12 @@ interface Props {
 }
 
 /** A fixed frame with an inert canvas and independently scrolling panes. */
-export function WorkbenchShell({ label, header, actions, children, onClose, onStep, fallbackRef }: Props) {
+export function WorkbenchShell({ label, className = "", header, actions, children, onClose, onStep, fallbackRef }: Props) {
   return (
     <Dialog
       label={label}
       workbench
-      className="bench flex flex-col overflow-clip bg-surface text-ink"
+      className={`bench flex flex-col overflow-clip bg-surface text-ink ${className}`}
       onClose={onClose}
       returnFocus={fallbackRef}
       onKeyDown={(event) => {
