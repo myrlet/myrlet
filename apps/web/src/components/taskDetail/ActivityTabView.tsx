@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { ArrowDownToLine, ArrowUpToLine, Activity, ChevronsDownUp, ChevronsUpDown, ChevronRight, Search, X } from "lucide-react";
 
 import type { ActivityItem, TaskRecord } from "../../api/types";
+import { isTaskTerminal } from "../../model/taskState";
 import type { ActivityFilter } from "../../model/activityFilters";
 import { SearchTrail } from "../TrailAnt";
 import { SelectionLine } from "../../shared/ui/SelectionLine";
@@ -316,7 +317,8 @@ function ActivityTimeline({
   const showTotal = !roundScoped && complete && filter === "all" && !trimmedQuery;
   return (
     <section className="detail-section detail-section-inline log-stream" data-pinned={following || undefined}>
-      <div ref={controlsRef} className="activity-controls activity-controls-unified">
+      <div ref={controlsRef} className="activity-controls activity-controls-unified"
+        hidden={!hasTimeline && !searchOpen && !activity.hasMore}>
         <div className="log-controls">
           <div className="log-filters" role="group" aria-label="Filter Activity">
             <SelectionLine value={filter} />
@@ -457,7 +459,7 @@ function ActivityTimeline({
                   ? "Activity is not loaded yet."
                   : roundScoped
                     ? <>No activity captured.<span className="visually-hidden"> Round {round}</span></>
-                    : "No Activity captured yet."}
+                    : isTaskTerminal(task) ? "No Activity captured." : "No Activity captured yet."}
             </p>
           </div>
         )
