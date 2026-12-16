@@ -15,9 +15,12 @@ function useAccessFacts<T>(session: Session | undefined, id: string | null, revi
   const [attempt, retry] = useState(0);
   const [result, setResult] = useState<(Revision & { client: HubClient; id: string; value: T | null }) | null>(null);
   const running = useRef<{ controller: AbortController; next?: Revision } | null>(null);
-  useEffect(() => () => {
-    running.current?.controller.abort();
-    running.current = null;
+  useEffect(() => {
+    setResult(null);
+    return () => {
+      running.current?.controller.abort();
+      running.current = null;
+    };
   }, [client, id]);
 
   useEffect(() => {

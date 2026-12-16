@@ -57,3 +57,18 @@ it("drops a revoked grant immediately on invalidation and scopes retry to the cu
   await waitFor(() => expect(session.failSession).toHaveBeenCalledWith(client));
   expect(read).toHaveBeenCalledTimes(4);
 });
+
+it("does not resurrect a superseded grant when returning through implicit General", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const session = { clientRef: { current: client }, failSession: vi.fn() };
+  let finish!: (page: SpaceGrantList) => void;
+  vi.spyOn(client, "listSpaceGrants").mockResolvedValueOnce(testing)
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  const { result, rerender } = renderHook((id: string) => useSpaceGrants(session, id, 1), { initialProps: "testing" });
+  await waitFor(() => expect(result.current.value).toBe(testing));
+  rerender("general");
+  rerender("testing");
+  expect(result.current.value).toBeUndefined();
+  await act(async () => finish({ ...testing, grants: [] }));
+  expect(result.current.value?.grants).toHaveLength(0);
+});
