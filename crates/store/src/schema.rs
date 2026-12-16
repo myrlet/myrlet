@@ -5,7 +5,7 @@
 
 use rusqlite::Connection;
 
-const FORMAT: i64 = 0x4D59_5204; // MYR, format 4
+const FORMAT: i64 = 0x4D59_5205; // MYR, format 5
 
 use protocol::DEFAULT_HUB_PROMPT;
 
@@ -179,7 +179,8 @@ CREATE TABLE IF NOT EXISTS task_rounds (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_task_rounds_open
     ON task_rounds(task_id) WHERE ended_at_ms IS NULL;
 
--- Task-global Activity sequence. Items are not attributed to a Round.
+-- Task-global Activity sequence. The canonical payload carries optional Round provenance;
+-- the row has no Round foreign-key dependency.
 CREATE TABLE IF NOT EXISTS task_activity (
     task_id      TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     seq          INTEGER NOT NULL,
@@ -200,23 +201,25 @@ CREATE TABLE task_archives (
 -- One row per Artifact of a Task's one Deliverable. Bytes live under
 -- hub/artifacts/{taskId}/{artifactId}; unconfirmed rows are not exposed in Task detail.
 CREATE TABLE IF NOT EXISTS task_artifacts (
-    task_id         TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-    artifact_id     TEXT NOT NULL,
-    name            TEXT NOT NULL,
-    media_type      TEXT,
-    size_bytes      INTEGER NOT NULL,
-    sha256          TEXT NOT NULL,
-    created_at_ms   INTEGER NOT NULL,
-    confirmed_at_ms INTEGER,
+    task_id             TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    artifact_id         TEXT NOT NULL,
+    name                TEXT NOT NULL,
+    media_type          TEXT,
+    size_bytes          INTEGER NOT NULL,
+    sha256              TEXT NOT NULL,
+    source_round_number INTEGER,
+    created_at_ms       INTEGER NOT NULL,
+    confirmed_at_ms     INTEGER,
     PRIMARY KEY (task_id, artifact_id)
 );
 
 -- One row per Link of a Task's one Deliverable: metadata only, never fetched.
 CREATE TABLE IF NOT EXISTS task_links (
-    task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-    link_id TEXT NOT NULL,
-    title   TEXT,
-    url     TEXT NOT NULL,
+    task_id             TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    link_id             TEXT NOT NULL,
+    title               TEXT,
+    url                 TEXT NOT NULL,
+    source_round_number INTEGER,
     PRIMARY KEY (task_id, link_id)
 );
 

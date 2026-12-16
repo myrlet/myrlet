@@ -24,7 +24,8 @@ pub const MAX_OUTPUT_TEXT_BYTES: usize = 64 * 1024;
 ///
 /// The request path identifies the Task. `seq` and `kind` are always present; `data` is the
 /// typed payload selected by `kind`. The remaining fields are optional provenance: absent and
-/// null both mean unknown. Activity is Task-scoped: it carries no Round identity.
+/// null both mean unknown. `round_number` is the optional, immutable, evidence-backed Round
+/// attribution; Activity remains one Task-global timeline with a single `seq` sequence.
 /// `parent_seq` stays optional because a parent may be unknown.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -32,6 +33,10 @@ pub struct ActivityItem {
     pub seq: u64,
     #[serde(flatten)]
     pub data: ActivityData,
+    /// The Task-local source Round when the execution boundary proves it; absent means the
+    /// origin is not established.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round_number: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -52,12 +57,21 @@ impl ActivityItem {
         Self {
             seq,
             data,
+            round_number: None,
             source_type: None,
             source_subtype: None,
             source_id: None,
             parent_seq: None,
             timestamp_ms: None,
         }
+    }
+
+    /// Reject a supplied zero Round; absence stays valid for unknown provenance.
+    pub fn validate_round_number(&self) -> Result<(), String> {
+        if self.round_number == Some(0) {
+            return Err("activity roundNumber must be positive".to_owned());
+        }
+        Ok(())
     }
 
     /// The documented oversized-item placeholder: the same `seq` with only the

@@ -110,6 +110,7 @@ impl ExecutorAdapter for HarnessCliAdapter {
             task_dir: req.task_dir,
             runner: self.runner.clone(),
             lifecycle: Some(req.lifecycle),
+            activity_boundaries: req.activity_boundaries,
         });
         // Only the process watcher can prove termination. Delay its notification until
         // the driver has consumed and checkpointed the final native records.

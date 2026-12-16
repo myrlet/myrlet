@@ -387,6 +387,8 @@ mod tests {
             number: 1,
             started_at_ms: 1,
             ended_at_ms: None,
+            start_offset: None,
+            end_offset: None,
             request_id: None,
             result_text: None,
             usage: None,

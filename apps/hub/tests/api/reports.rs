@@ -568,3 +568,67 @@ async fn socket_send(socket: &mut common::Socket, frame: &serde_json::Value) {
         .await
         .expect("send frame");
 }
+
+#[tokio::test]
+async fn activity_round_provenance_is_exposed_and_conflicting_replays_are_rejected() {
+    let hub = start().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "activity-provenance")
+        .await;
+    let path = format!("/v1/worker/tasks/{task_id}/activity");
+
+    // Accepted before Begin arrives; metadata never creates a Round or changes status.
+    let upload = json!({
+        "items": [
+            { "seq": 0, "roundNumber": 1, "kind": "message",
+              "data": { "role": "user", "status": "completed", "text": "one" } },
+            { "seq": 1, "kind": "message",
+              "data": { "role": "user", "status": "completed", "text": "unknown" } }
+        ]
+    });
+    let posted = hub
+        .post_worker(&path, &credential, &connection, &upload.to_string())
+        .await;
+    assert_eq!(posted.0, 200, "{}", posted.1);
+
+    // A repeat with different attribution is 400 and does not overwrite the stored item.
+    let conflict = json!({
+        "items": [
+            { "seq": 0, "roundNumber": 2, "kind": "message",
+              "data": { "role": "user", "status": "completed", "text": "rewritten" } }
+        ]
+    });
+    let rejected = hub
+        .post_worker(&path, &credential, &connection, &conflict.to_string())
+        .await;
+    assert_eq!(rejected.0, 400, "{}", rejected.1);
+    assert_eq!(rejected.1["error"], "InvalidInput");
+    let zero = json!({
+        "items": [
+            { "seq": 2, "roundNumber": 0, "kind": "error", "data": { "text": "zero" } }
+        ]
+    });
+    let zero_reply = hub
+        .post_worker(&path, &credential, &connection, &zero.to_string())
+        .await;
+    assert_eq!(zero_reply.0, 400, "{}", zero_reply.1);
+
+    // Lifecycle still opens Round 1 unaffected by the rejected Activity uploads.
+    let (status, body) = begin(&hub, &credential, &connection, &task_id, 1, 1).await;
+    assert_eq!(status, 200, "{body}");
+    let activity = hub
+        .get_admin(&format!("/v1/tasks/{task_id}/activity"))
+        .await;
+    assert_eq!(activity.0, 200, "{}", activity.1);
+    assert_eq!(activity.1["items"][0]["roundNumber"], 1);
+    assert!(activity.1["items"][1].get("roundNumber").is_none());
+    assert!(activity.1["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|item| item["seq"] != 2));
+    let detail = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(detail.1["task"]["status"], "running");
+    assert_eq!(detail.1["task"]["rounds"]["current"], 1);
+}

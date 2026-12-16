@@ -116,6 +116,7 @@ export function ActivityRow({
         expanded={expanded}
         bodyId={bodyId}
         kind={logKind(item)}
+        roundNumber={item.roundNumber}
         trailing={trailing}
         onToggle={toggle}
       />

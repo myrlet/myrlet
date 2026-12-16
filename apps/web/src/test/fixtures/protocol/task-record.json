@@ -59,14 +59,16 @@
         "name": "release.tar.gz",
         "mediaType": "application/gzip",
         "sizeBytes": 1048576,
-        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sourceRoundNumber": 1
       }
     ],
     "links": [
       {
         "id": "lnk_fedcba9876543210fedcba9876543210",
         "title": "Pull request",
-        "url": "https://example.com/pull/1"
+        "url": "https://example.com/pull/1",
+        "sourceRoundNumber": 1
       }
     ]
   },

@@ -22,7 +22,7 @@ pub mod config;
 
 pub use activity::tail::{
     load_activity_checkpoint, process_output, save_activity_checkpoint, ActivityCheckpoint,
-    ActivityTailer, PendingCorrelation,
+    ActivityRoundCollector, ActivityTailer, PendingCorrelation, RoundBoundaryStore,
 };
 pub use activity::{ActivityEvent, ActivityParser, RunFacts};
 pub use adapter::harness::HarnessCliAdapter;

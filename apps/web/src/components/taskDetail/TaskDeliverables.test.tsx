@@ -156,3 +156,31 @@ describe("Artifact downloads the Hub cannot serve", () => {
     expect(screen.queryByText("Unavailable")).toBeNull();
   });
 });
+
+it("shows each current Deliverable entry's own source Round", () => {
+  const task = makeTaskRecord("deliverable-rounds", {
+    deliverable: makeDeliverable({
+      artifacts: [
+        {
+          id: "art_1",
+          name: "report.md",
+          mediaType: "text/markdown",
+          sizeBytes: 5,
+          sha256: "b".repeat(64),
+          sourceRoundNumber: 1,
+        },
+      ],
+      links: [
+        {
+          id: "lnk_1",
+          title: "Pull request",
+          url: "https://example.com/pr/1",
+          sourceRoundNumber: 2,
+        },
+      ],
+    }),
+  });
+  render(<ResultAndArtifacts task={task} onCopyText={vi.fn()} />);
+  expect(screen.getByText("Round 1")).toBeTruthy();
+  expect(screen.getByText("Round 2")).toBeTruthy();
+});

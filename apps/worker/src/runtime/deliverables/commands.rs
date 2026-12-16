@@ -58,6 +58,7 @@ impl RuntimeCore {
             return LocalReply::rejected(command, "this Task already has the maximum Artifacts");
         }
         let artifact_id = self.next_artifact_id(&record);
+        let source_round_number = record.open_round().map(|round| round.number);
         let source = path.to_path_buf();
         let task_dir = record.task_dir.clone();
         let id = artifact_id.clone();
@@ -83,6 +84,7 @@ impl RuntimeCore {
                 media_type: staged.media_type,
                 size_bytes: staged.size_bytes,
                 sha256: staged.sha256.clone(),
+                source_round_number,
                 staged_path: staged.staged_path.clone(),
                 confirmed: false,
                 remove_pending: false,
@@ -191,6 +193,7 @@ impl RuntimeCore {
         let request = LinkRegistrationRequest {
             title: title.map(str::to_owned),
             url: url.to_string(),
+            source_round_number: None,
         };
         if let Err(error) = request.validate() {
             return LocalReply::rejected(command, error.to_string());
@@ -205,10 +208,12 @@ impl RuntimeCore {
             return LocalReply::rejected(command, "this Task already has the maximum Links");
         }
         let link_id = self.next_link_id(&record);
+        let source_round_number = record.open_round().map(|round| round.number);
         let pending = PendingLink {
             link_id: link_id.clone(),
             title: request.title,
             url: request.url,
+            source_round_number,
             registered: false,
             remove_pending: false,
         };

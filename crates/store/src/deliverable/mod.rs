@@ -8,7 +8,10 @@ mod recovery;
 mod storage;
 mod upload;
 
-#[cfg(any(test, feature = "test-support"))]
+use rusqlite::{params, Connection, OptionalExtension};
+
+use protocol::TaskId;
+
 use crate::error::StoreError;
 
 pub use links::{delete_link, register_link};
@@ -17,6 +20,37 @@ pub(crate) use upload::publish;
 pub use upload::{
     delete_artifact, load_confirmed_artifact_metadata, read_artifact_file, VerifiedArtifact,
 };
+
+/// A supplied source Round must be positive and exist on the same Task, open or settled.
+///
+/// Absence is valid and means the origin is unknown. This validates metadata only; it never
+/// creates a Round and never depends on Begin arrival order.
+pub(crate) fn validate_source_round(
+    conn: &Connection,
+    task_id: &TaskId,
+    source_round_number: Option<u32>,
+) -> Result<(), StoreError> {
+    let Some(number) = source_round_number else {
+        return Ok(());
+    };
+    if number == 0 {
+        return Err(StoreError::invalid("the source Round must be positive"));
+    }
+    let exists = conn
+        .query_row(
+            "SELECT 1 FROM task_rounds WHERE task_id = ?1 AND number = ?2",
+            params![task_id.as_str(), i64::from(number)],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()?
+        .is_some();
+    if !exists {
+        return Err(StoreError::invalid(
+            "the source Round does not belong to this Task",
+        ));
+    }
+    Ok(())
+}
 
 /// One verified, confirmed Artifact ready to download.
 pub struct ArtifactDownload {

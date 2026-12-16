@@ -124,6 +124,10 @@ pub struct PendingArtifact {
     pub size_bytes: u64,
     /// Lowercase hex SHA-256 of the staged bytes.
     pub sha256: String,
+    /// Immutable source Round captured when the local command was accepted; absent when no
+    /// Round was provably open then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_round_number: Option<u32>,
     /// `worker/tasks/<taskId>/artifacts/<artifactId>`.
     pub staged_path: PathBuf,
     /// The Hub verified and published the Artifact; the staged copy may be released.
@@ -139,6 +143,10 @@ pub struct PendingLink {
     pub link_id: String,
     pub title: Option<String>,
     pub url: String,
+    /// Immutable source Round captured when the local command was accepted; absent when no
+    /// Round was provably open then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_round_number: Option<u32>,
     /// The Hub stored this Link.
     pub registered: bool,
     /// A removal was requested and still owes a Hub DELETE.
@@ -220,6 +228,15 @@ pub struct LocalRound {
     /// When the Worker observed the Round settle.
     #[serde(default)]
     pub ended_at_ms: Option<i64>,
+    /// Exact `events.jsonl` byte offset before the native record that opened the Round,
+    /// recorded with the durable lifecycle observation. `None` when no boundary evidence was
+    /// captured (for example a pre-provenance record); recovery never infers an offset.
+    #[serde(default)]
+    pub start_offset: Option<u64>,
+    /// Exact `events.jsonl` byte offset after the native record that settled the Round,
+    /// recorded independently of Activity uploads. `None` while open or when unknown.
+    #[serde(default)]
+    pub end_offset: Option<u64>,
     /// The idle input request ID that produced this Round, when known.
     #[serde(default)]
     pub request_id: Option<String>,

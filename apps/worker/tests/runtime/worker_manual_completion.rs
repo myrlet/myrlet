@@ -874,6 +874,21 @@ done\n",
         "the appended turn ran"
     );
     wait_rounds_settled(&running.home, 2).await;
+    let record = support::stored_record(&running.home, TASK).expect("stored Task record");
+    assert_eq!(record.rounds.len(), 2);
+    for round in &record.rounds {
+        let start = round
+            .start_offset
+            .expect("each settled Round persisted its observed start offset");
+        let end = round
+            .end_offset
+            .expect("each settled Round persisted its observed end offset");
+        assert!(
+            end >= start,
+            "Round {} offsets: {start}..{end}",
+            round.number
+        );
+    }
 
     // Close drains and ends the execution, so the final Activity flush and archive follow.
     let (frame, _) = control_frame("req_close", "close", None);
@@ -960,6 +975,20 @@ done\n",
         assistant,
         ["answer 1", "answer 2"],
         "each turn's assistant output is uploaded once, in order"
+    );
+    let assistant_rounds: Vec<Option<u32>> = items
+        .iter()
+        .filter_map(|item| match &item.data {
+            ActivityData::Message(data) if data.role == protocol::MessageRole::Assistant => {
+                Some(item.round_number)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        assistant_rounds,
+        [Some(1), Some(2)],
+        "the two Rounds' Activity stays attributed to its source Round on one Task timeline"
     );
 
     // The startup prompt is not an Activity item (it is the first replay); the appended

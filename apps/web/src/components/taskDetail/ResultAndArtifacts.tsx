@@ -166,6 +166,7 @@ export function ResultAndArtifacts({
             {links.map((link) => (
               <li key={link.id}>
                 <OutputLink link={link} />
+                {link.sourceRoundNumber != null && <small>Round {link.sourceRoundNumber}</small>}
                 <button
                   className="icon-button"
                   title="Copy URL"
@@ -216,6 +217,7 @@ export function ResultAndArtifacts({
                     <Icon size={14} />
                     <span className="truncate">{file.name}</span>
                     <small>{formatBytes(file.sizeBytes)}</small>
+                    {file.sourceRoundNumber != null && <small>Round {file.sourceRoundNumber}</small>}
                     {unavailable ? <small>Unavailable</small> : !matchesReport && <Download size={12} />}
                   </button>
                 </li>

@@ -354,6 +354,8 @@ fn pending_round_facts_keep_the_task_in_the_work_set_after_finish() {
                 number: 1,
                 started_at_ms: 1,
                 ended_at_ms: Some(2),
+                start_offset: None,
+                end_offset: None,
                 request_id: None,
                 result_text: Some("final answer".to_owned()),
                 usage: None,

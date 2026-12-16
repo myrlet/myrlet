@@ -79,6 +79,7 @@ fn request(
         hub_url: None,
         hub_ca_file: None,
         lifecycle,
+        activity_boundaries: None,
     }
 }
 

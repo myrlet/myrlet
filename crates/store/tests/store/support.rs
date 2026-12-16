@@ -131,11 +131,13 @@ pub(crate) fn finish_at(seq: u64, now_ms: i64) -> LifecycleReport {
 }
 
 /// A complete assistant output Activity with the given task-global sequence, naming its Round.
-pub(crate) fn output_for(seq: u64, _round_number: u32, text: &str) -> ActivityItem {
-    ActivityItem::new(
+pub(crate) fn output_for(seq: u64, round_number: u32, text: &str) -> ActivityItem {
+    let mut item = ActivityItem::new(
         seq,
         ActivityData::Output(protocol::OutputData { text: text.into() }),
-    )
+    );
+    item.round_number = Some(round_number);
+    item
 }
 
 /// Round 1's canonical output.

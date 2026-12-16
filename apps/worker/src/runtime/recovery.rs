@@ -41,15 +41,33 @@ impl RuntimeCore {
             }
             let entry = self.registry.entry(&record.task_id);
             // An observed exit or an accepted events prefix can outlive the execution reference.
-            let checkpoint =
+            let mut checkpoint =
                 execution::load_activity_checkpoint(&record.task_dir.join("activity.json"));
+            // Round boundary offsets are owned by the durable lifecycle Round record, not by
+            // whether an Activity upload happened to checkpoint after the transition. Drop any
+            // older Activity-only collector snapshot and rebuild from the durable observations.
+            checkpoint.rounds.clear();
+            let boundaries = entry.activity_boundaries();
+            for round in &record.rounds {
+                if round.number == 0 {
+                    continue;
+                }
+                if let Some(start_offset) = round.start_offset {
+                    boundaries.begin(record.task_id.clone(), round.number, start_offset);
+                    if let Some(end_offset) = round.end_offset {
+                        boundaries.settle(&record.task_id, round.number, end_offset);
+                    }
+                }
+            }
             let submitted = record.execution_ref.is_some()
                 || record.group_observed_gone
                 || checkpoint.offset > 0;
             if let Some(harness) = HarnessKind::for_kind(record.executor_kind)
                 .filter(|_| submitted && record.submit_error.is_none())
             {
-                let tailer = ActivityTailer::new(harness, checkpoint);
+                let tailer = ActivityTailer::new(harness, checkpoint)
+                    .with_task_id(record.task_id.clone())
+                    .with_boundaries(boundaries);
                 entry.seed_activity(ActivityTracker::new(tailer, record.events_path()));
             }
             let Some(execution_ref) = record.execution_ref.clone() else {

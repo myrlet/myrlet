@@ -343,3 +343,126 @@ async fn interrupted_publication_fences_delete_and_releases_its_private_staging_
         BYTES
     );
 }
+
+#[tokio::test]
+async fn artifact_and_link_registrations_expose_and_preserve_source_provenance() {
+    let hub = start().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "provenance")
+        .await;
+    let begin = serde_json::json!({
+        "seq": 1,
+        "observedAtMs": 1,
+        "event": { "kind": "begin", "roundNumber": 1 },
+    });
+    assert_eq!(
+        hub.post_worker(
+            &format!("/v1/worker/tasks/{task_id}/lifecycle"),
+            &credential,
+            &connection,
+            &begin.to_string(),
+        )
+        .await
+        .0,
+        200
+    );
+
+    let body = serde_json::json!({
+        "name": "report.txt",
+        "mediaType": "text/plain",
+        "sizeBytes": BYTES.len(),
+        "sha256": protocol::sha256_hex(BYTES),
+        "sourceRoundNumber": 1,
+    })
+    .to_string();
+    let registered =
+        put_artifact(&hub, &credential, &connection, &task_id, "art_round", &body).await;
+    assert_eq!(registered.0, 200, "{}", registered.1);
+
+    let (status, receipt) = hub
+        .request_with(
+            "PUT",
+            &format!("/v1/worker/tasks/{task_id}/deliverable/links/lnk_round"),
+            Some(&credential),
+            None,
+            Some(
+                &serde_json::json!({
+                    "title": "Round one",
+                    "url": "https://example.com/round",
+                    "sourceRoundNumber": 1,
+                })
+                .to_string(),
+            ),
+            Some(&connection),
+        )
+        .await;
+    assert_eq!(status, 200, "{receipt}");
+
+    let (_, task) = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(
+        task["task"]["deliverable"]["artifacts"][0]["sourceRoundNumber"],
+        1
+    );
+    assert_eq!(
+        task["task"]["deliverable"]["links"][0]["sourceRoundNumber"],
+        1
+    );
+
+    // Different provenance under the same immutable ID conflicts.
+    let conflict = serde_json::json!({
+        "name": "report.txt",
+        "mediaType": "text/plain",
+        "sizeBytes": BYTES.len(),
+        "sha256": protocol::sha256_hex(BYTES),
+    })
+    .to_string();
+    let refused = put_artifact(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        "art_round",
+        &conflict,
+    )
+    .await;
+    assert_eq!(refused.0, 409, "{}", refused.1);
+    let (status, error) = hub
+        .request_with(
+            "PUT",
+            &format!("/v1/worker/tasks/{task_id}/deliverable/links/lnk_round"),
+            Some(&credential),
+            None,
+            Some(
+                &serde_json::json!({
+                    "title": "Round one",
+                    "url": "https://example.com/round",
+                })
+                .to_string(),
+            ),
+            Some(&connection),
+        )
+        .await;
+    assert_eq!(status, 409, "{error}");
+    assert_eq!(error["error"], "LinkConflict");
+
+    // A source Round that does not exist on the Task is invalid input.
+    let unknown = serde_json::json!({
+        "name": "report.txt",
+        "mediaType": "text/plain",
+        "sizeBytes": BYTES.len(),
+        "sha256": protocol::sha256_hex(BYTES),
+        "sourceRoundNumber": 99,
+    })
+    .to_string();
+    let rejected = put_artifact(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        "art_unknown_round",
+        &unknown,
+    )
+    .await;
+    assert_eq!(rejected.0, 400, "{}", rejected.1);
+}

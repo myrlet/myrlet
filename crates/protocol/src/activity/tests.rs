@@ -71,8 +71,8 @@ fn unknown_keeps_its_source_and_count() {
 }
 
 #[test]
-fn activity_items_do_not_carry_a_round_number() {
-    let message = ActivityItem::new(
+fn activity_items_carry_optional_round_provenance() {
+    let mut message = ActivityItem::new(
         0,
         ActivityData::Message(MessageData {
             role: MessageRole::Assistant,
@@ -84,15 +84,27 @@ fn activity_items_do_not_carry_a_round_number() {
     let value = serde_json::to_value(&message).unwrap();
     assert!(
         value.get("roundNumber").is_none(),
-        "unknown Round is omitted"
+        "unknown Round is omitted rather than guessed"
     );
 
-    let mut with_round = serde_json::to_value(&message).unwrap();
-    with_round["roundNumber"] = serde_json::json!(2);
-    assert!(
-        serde_json::from_value::<ActivityItem>(with_round).is_err(),
-        "a Round id is not part of an Activity item"
+    message.round_number = Some(2);
+    let value = serde_json::to_value(&message).unwrap();
+    assert_eq!(value["roundNumber"], 2);
+    assert_eq!(
+        serde_json::from_value::<ActivityItem>(value).unwrap(),
+        message
     );
+
+    let mut null_round = serde_json::to_value(&message).unwrap();
+    null_round.as_object_mut().unwrap().remove("roundNumber");
+    null_round["roundNumber"] = serde_json::Value::Null;
+    let parsed: ActivityItem = serde_json::from_value(null_round).unwrap();
+    assert_eq!(parsed.round_number, None, "null means unknown");
+
+    let mut zero = serde_json::to_value(&message).unwrap();
+    zero["roundNumber"] = serde_json::json!(0);
+    let parsed: ActivityItem = serde_json::from_value(zero).unwrap();
+    assert!(parsed.validate_round_number().is_err());
 }
 
 #[test]

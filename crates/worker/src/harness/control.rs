@@ -16,6 +16,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use super::driver;
 use super::{Harness, RoundSignal};
+use crate::activity::tail::RoundBoundaryStore;
 use crate::adapter::runner::{ExecutionPhase, ProcessRunner};
 
 /// Ended executions remembered to answer `noLiveExecution` rather than `controlChannelLost`.
@@ -44,6 +45,8 @@ pub struct NativeLaunch {
     /// Lifecycle transitions the driver observes, in serialized order. Absent for a driver
     /// built without a runtime that reports Rounds.
     pub lifecycle: Option<mpsc::UnboundedSender<RoundSignal>>,
+    /// One-way immutable Round boundaries for Activity provenance.
+    pub activity_boundaries: Option<Arc<RoundBoundaryStore>>,
 }
 
 /// How the native Session open ended, reported to `submit`.

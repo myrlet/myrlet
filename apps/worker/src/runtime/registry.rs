@@ -19,6 +19,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use execution::RoundBoundaryStore;
 use protocol::TaskId;
 
 use super::activity::ActivityTracker;
@@ -28,6 +29,8 @@ pub(super) struct TaskEntry {
     pub(super) task_id: TaskId,
     /// Incremental Activity state, present only for a Harness Executor.
     activity: Mutex<Option<ActivityTracker>>,
+    /// One-way immutable Round boundaries published by the serialized driver.
+    activity_boundaries: Arc<RoundBoundaryStore>,
     /// Oversized evidence is retained locally and never recompressed by this process.
     pub(super) archive_blocked: AtomicBool,
     /// The one independent async lock serializing all reconciliation of this Task.
@@ -52,6 +55,7 @@ impl TaskEntry {
         Self {
             task_id,
             activity: Mutex::new(None),
+            activity_boundaries: Arc::new(RoundBoundaryStore::new()),
             archive_blocked: AtomicBool::new(false),
             reconcile: Arc::default(),
             admission: Arc::default(),
@@ -108,6 +112,11 @@ impl TaskEntry {
     /// Attach the live Activity tracker for a Task this process is handling.
     pub(super) fn seed_activity(&self, tracker: ActivityTracker) {
         *self.activity.lock().unwrap_or_else(PoisonError::into_inner) = Some(tracker);
+    }
+
+    /// The one-way Round boundary store the serialized driver publishes into.
+    pub(super) fn activity_boundaries(&self) -> Arc<RoundBoundaryStore> {
+        Arc::clone(&self.activity_boundaries)
     }
 
     pub(super) fn drop_activity(&self) {

@@ -147,6 +147,9 @@ impl RuntimeCore {
             return;
         };
         let process_result = self.process_result_text(&record);
+        let observed_end_offset = std::fs::metadata(record.events_path())
+            .ok()
+            .map(|metadata| metadata.len());
         let reason = match (record.executor_kind, reason) {
             (protocol::ExecutorKind::Process, RoundEndReason::Terminated) => RoundEndReason::Closed,
             _ => reason,
@@ -175,6 +178,9 @@ impl RuntimeCore {
                         .find(|round| round.number == number)
                     {
                         round.ended_at_ms = Some(now);
+                        if round.start_offset.is_some() && round.end_offset.is_none() {
+                            round.end_offset = observed_end_offset;
+                        }
                         if round.result_text.is_none() {
                             if let Some(text) = process_result.clone() {
                                 round.result_text = Some(text);

@@ -16,6 +16,7 @@ pub(super) struct StoredArtifact {
     pub(super) media_type: Option<String>,
     pub(super) size_bytes: u64,
     pub(super) sha256: String,
+    pub(super) source_round_number: Option<i64>,
     pub(super) confirmed: bool,
 }
 
@@ -26,6 +27,7 @@ pub(super) fn stored_artifact(row: &rusqlite::Row<'_>) -> rusqlite::Result<Store
         media_type: row.get("media_type")?,
         size_bytes: u64::try_from(size).unwrap_or(0),
         sha256: row.get("sha256")?,
+        source_round_number: row.get("source_round_number")?,
         confirmed: row.get::<_, Option<i64>>("confirmed_at_ms")?.is_some(),
     })
 }
@@ -36,7 +38,7 @@ pub(super) fn load_artifact(
     artifact_id: &str,
 ) -> Result<Option<StoredArtifact>, StoreError> {
     conn.query_row(
-        "SELECT name, media_type, size_bytes, sha256, confirmed_at_ms \
+        "SELECT name, media_type, size_bytes, sha256, source_round_number, confirmed_at_ms \
          FROM task_artifacts WHERE task_id = ?1 AND artifact_id = ?2",
         params![task_id.as_str(), artifact_id],
         stored_artifact,

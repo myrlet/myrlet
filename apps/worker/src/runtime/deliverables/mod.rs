@@ -102,6 +102,7 @@ impl RuntimeCore {
             media_type: artifact.media_type.clone(),
             size_bytes: artifact.size_bytes,
             sha256: artifact.sha256.clone(),
+            source_round_number: artifact.source_round_number,
         };
         match self
             .reporter
@@ -125,7 +126,13 @@ impl RuntimeCore {
             }
             Ok(_) => Flow::Retry,
             Err(error) => {
-                let flow = self.failure_flow(task_id, connection_id, &error);
+                let flow = if artifact.source_round_number.is_some()
+                    && is_unresolved_source_round(&error)
+                {
+                    Flow::Retry
+                } else {
+                    self.failure_flow(task_id, connection_id, &error)
+                };
                 if matches!(flow, Flow::Discard) {
                     self.drop_artifact(task_id, &artifact.artifact_id).await;
                 }
@@ -165,6 +172,7 @@ impl RuntimeCore {
         let request = LinkRegistrationRequest {
             title: link.title.clone(),
             url: link.url.clone(),
+            source_round_number: link.source_round_number,
         };
         match self
             .reporter
@@ -186,7 +194,12 @@ impl RuntimeCore {
                 Flow::Confirmed
             }
             Err(error) => {
-                let flow = self.failure_flow(task_id, connection_id, &error);
+                let flow =
+                    if link.source_round_number.is_some() && is_unresolved_source_round(&error) {
+                        Flow::Retry
+                    } else {
+                        self.failure_flow(task_id, connection_id, &error)
+                    };
                 if matches!(flow, Flow::Discard) {
                     self.drop_link(task_id, &link.link_id).await;
                 }
@@ -352,6 +365,21 @@ fn is_not_found(error: &ReportError) -> bool {
     matches!(error, ReportError::Response { status: 404, .. })
 }
 
+/// Whether the Hub has not yet observed the source Round captured by the pending intent.
+///
+/// The local Begin may still be queued for independent lifecycle submission, so the pending
+/// Deliverable intent is retained instead of discarded. This never gates lifecycle.
+fn is_unresolved_source_round(error: &ReportError) -> bool {
+    matches!(
+        error,
+        ReportError::Response {
+            status: 400,
+            code: Some(code),
+            message,
+        } if code == "InvalidInput" && message.contains("source Round")
+    )
+}
+
 /// Whether the staged copy is a regular file a chunk read can use.
 ///
 /// `Ok(false)` is a confirmed absence or a non-regular entry; `Err` is a metadata failure
@@ -361,5 +389,39 @@ async fn staged_state(path: &std::path::Path) -> std::io::Result<bool> {
         Ok(metadata) => Ok(metadata.is_file()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_unresolved_source_round;
+    use worker_sdk::reporting::ReportError;
+
+    #[test]
+    fn only_an_unobserved_source_round_keeps_the_pending_deliverable_intent() {
+        assert!(is_unresolved_source_round(&ReportError::Response {
+            status: 400,
+            code: Some("InvalidInput".into()),
+            message: "invalid input: the source Round does not belong to this Task".into(),
+        }));
+        for error in [
+            ReportError::Response {
+                status: 400,
+                code: Some("InvalidInput".into()),
+                message: "invalid input: the Artifact name must be a display basename".into(),
+            },
+            ReportError::Response {
+                status: 409,
+                code: Some("InvalidInput".into()),
+                message: "invalid input: the source Round does not belong to this Task".into(),
+            },
+            ReportError::Response {
+                status: 400,
+                code: Some("ArtifactConflict".into()),
+                message: "invalid input: the source Round does not belong to this Task".into(),
+            },
+        ] {
+            assert!(!is_unresolved_source_round(&error), "{error}");
+        }
     }
 }
