@@ -123,7 +123,7 @@
   .round-history-list .round-row { column-gap: var(--space-1); }
   .round-row-time { font-size: var(--type-fact); }
   .round-row-steps.tabular { flex-direction: column-reverse; gap: 2px; }
-  .round-completion { width: 30px; }
+  .round-row-steps .round-completion { width: 30px; }
 }
 .round-row-outcome { text-align: end; }
 .round-row-steps { display: flex; align-items: center; justify-content: end; gap: var(--space-2); }
