@@ -151,3 +151,31 @@ it("refreshes visible links at an unchanged timestamp and fences invalidated rep
     reads.dispose();
   }
 });
+
+it("shows only linked PR mentions from the latest settled reply when Task output is absent", async () => {
+  const rounds = emptyRoundStats({ observed: 3, settled: 3 });
+  const snapshot = makeSnapshot("run", { status: "idle", updatedAtMs: 3, rounds });
+  const task = makeTaskRecord("run", { status: "idle", updatedAtMs: 3, rounds });
+  const getTask = vi.fn().mockResolvedValue({ task });
+  const getTaskRound = vi.fn().mockResolvedValue({ ...detail(3), endedAtMs: 8, hasResult: true,
+    result: "[Patch](https://github.com/a/b/pull/323) https://github.com/a/b/pull/323#notes " +
+      "`https://github.com/a/b/pull/99` https://github.com/a/b/issues/2" });
+  const visible = new Set(["run"]);
+  const seen = vi.fn();
+  const reads = createCardFactReads({ getTask, getTaskRound } as unknown as HubClient, facts => seen(facts.get("run")));
+  try {
+    reads.update([snapshot], visible, undefined, null, []);
+    await waitFor(() => expect(seen).toHaveBeenLastCalledWith(expect.objectContaining({
+      resultExcerpt: "", links: [expect.objectContaining({ shortLabel: "PR #323", mentionedInRound: 3 })],
+    })));
+    reads.update([snapshot], visible, "run", task, []);
+    reads.update([snapshot], visible, undefined, null, []);
+    expect(getTaskRound).toHaveBeenCalledExactlyOnceWith("run", 3, expect.any(AbortSignal));
+    reads.update([snapshot], visible, "run", { ...task, deliverable: { ...task.deliverable,
+      links: [{ id: "link", url: "https://github.com/a/b/pull/324", title: null }] } }, []);
+    await waitFor(() => expect(seen.mock.lastCall?.[0].links).toMatchObject([{ shortLabel: "PR #324" }]));
+    expect(getTaskRound).toHaveBeenCalledTimes(1);
+  } finally {
+    reads.dispose();
+  }
+});

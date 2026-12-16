@@ -22,7 +22,15 @@ export function classifyLink(link: LinkMetadata) {
   }
 }
 
-export type ClassifiedLink = NonNullable<ReturnType<typeof classifyLink>>;
+export type ClassifiedLink = NonNullable<ReturnType<typeof classifyLink>> & {
+  /** A card shortcut from a reply, independent of registered Link provenance. */
+  readonly mentionedInRound?: number;
+};
+
+export function linkSource(link: ClassifiedLink) {
+  if (link.mentionedInRound != null) return `Mentioned in Round ${link.mentionedInRound} result`;
+  if (link.sourceRoundNumber != null) return `Registered in Round ${link.sourceRoundNumber}`;
+}
 
 /** Only rendered GitHub anchors supplement registered outputs. Keep authored links first. */
 export function outputLinks(registered: readonly ClassifiedLink[], urls: readonly string[]) {
@@ -42,6 +50,7 @@ export function outputsOf(deliverable?: Deliverable) {
   const artifacts = deliverable?.artifacts ?? [];
   const isImage = (file: (typeof artifacts)[number]) => file.mediaType?.toLowerCase().startsWith("image/");
   const imageArtifacts = artifacts.filter(isImage);
+  const links: ClassifiedLink[] = (deliverable?.links ?? []).map(classifyLink).filter((link) => link !== null);
   const paragraphs = deliverable?.result?.markdown
     .trim()
     .slice(0, 1024)
@@ -51,7 +60,7 @@ export function outputsOf(deliverable?: Deliverable) {
   return {
     resultExcerpt: (paragraphs?.[0] ?? "").replace(/\s+/g, " ").trim().slice(0, 320),
     resultPreview: (paragraphs?.join(" · ") ?? "").replace(/\s+/g, " ").trim().slice(0, 320),
-    links: (deliverable?.links ?? []).map(classifyLink).filter((link) => link !== null),
+    links,
     imageArtifacts,
     documentArtifacts: artifacts.filter((file) => !isImage(file)),
     totalArtifacts: artifacts.length,

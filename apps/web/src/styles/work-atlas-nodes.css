@@ -300,11 +300,7 @@
   font-weight: 500;
   text-decoration: none;
 }
-.output-link[data-pr] {
-  color: var(--status-online-fg);
-  border-color: var(--status-online-border);
-  background: var(--status-online-bg);
-}
+.output-link[data-pr] { color: var(--accent); }
 .output-link:hover {
   border-color: currentColor;
 }
