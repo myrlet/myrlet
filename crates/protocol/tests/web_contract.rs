@@ -12,7 +12,6 @@ use protocol::{
     HubEventEnvelope, PermissionTier, RoundDetail, RoundEndReason, RoundPage, RoundStats,
     RoundSummary, RunEndOutcome, SnapshotTaskSummary, TaskCursor, TaskKind, TaskListResponse,
     TaskReadResponse, TaskRecord, TaskState, TaskStatus, WorkerApprovalStatus, WorkerInventory,
-    SNAPSHOT_SCHEMA_VERSION,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -94,7 +93,6 @@ fn snapshot_fixtures_match_the_rust_wire_shape() {
         "the fixture summary is not archived"
     );
     let snapshot: GlobalSnapshot = assert_round_trip("snapshot.json");
-    assert_eq!(snapshot.schema_version, SNAPSHOT_SCHEMA_VERSION);
     assert_eq!(snapshot.tasks.len(), 4);
     assert_eq!(snapshot.tasks.len() as u64, snapshot.total_tasks);
     let group = snapshot

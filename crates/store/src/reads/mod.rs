@@ -14,7 +14,7 @@ use rusqlite::{params, Connection};
 use protocol::{
     BlockingDependency, Dependency, EligibilityDiagnostics, GlobalSnapshot, SpaceAccessLevel,
     TaskCursor, TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskRecord, TaskStatus,
-    TaskTreeDirection, TaskTreeResponse, WorkerId, SNAPSHOT_SCHEMA_VERSION,
+    TaskTreeDirection, TaskTreeResponse, WorkerId,
 };
 
 use crate::error::StoreError;
@@ -220,7 +220,6 @@ pub fn list_snapshot(
         batch::summaries(conn, chunk, online_map)
     })?;
     Ok(GlobalSnapshot {
-        schema_version: SNAPSHOT_SCHEMA_VERSION.to_string(),
         generated_at_ms: now_ms,
         tasks_truncated: total_tasks > tasks.len() as u64,
         total_tasks,

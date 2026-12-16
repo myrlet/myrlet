@@ -5,30 +5,22 @@
 
 use rusqlite::Connection;
 
-const FORMAT: i64 = 0x4D59_5206; // MYR, format 6
-
 use protocol::DEFAULT_HUB_PROMPT;
 
-/// Apply the durability pragmas and create the V1 schema.
+/// Apply the durability pragmas and create the current schema on an empty database.
 ///
-/// The DDL runs in one SQLite transaction: a database that cannot accept the new
-/// schema fails without leaving a partially created catalog or seed row behind. A fresh
-/// installation seeds the editable Hub Prompt in that same transaction; an existing file
-/// never seeds or replaces it.
+/// There is no format or schema version marker and no migration path. The DDL runs in one
+/// SQLite transaction: a database that cannot accept the schema fails without leaving a
+/// partially created catalog or seed row behind. A fresh installation seeds the editable
+/// Hub Prompt in that same transaction; an existing non-empty database is left untouched
+/// and never seeds or replaces it. An incompatible pre-release data root must be exported
+/// and recreated by the operator rather than silently altered.
 pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqlite::Error> {
-    // Reject foreign files before even the persistent journal-mode pragma.
-    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     let empty: bool = conn.query_row(
         "SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)",
         [],
         |row| row.get(0),
     )?;
-    if !(version == FORMAT && !empty || version == 0 && empty) {
-        return Err(rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
-            Some(format!("unsupported Hub format {version}, export with the previous CLI and start from a fresh hub.sqlite")),
-        ));
-    }
     for pragma in [
         "PRAGMA journal_mode = WAL",
         "PRAGMA synchronous = FULL",
@@ -41,7 +33,6 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
         return Ok(());
     }
     let tx = conn.unchecked_transaction()?;
-    tx.pragma_update(None, "user_version", FORMAT)?;
     tx.execute_batch(SCHEMA)?;
     if seed_hub_prompt {
         // A real initialization stamp: the UI renders `updatedAtMs` relative to now, and a
@@ -399,24 +390,24 @@ mod tests {
     }
 
     #[test]
-    fn unknown_formats_do_not_touch_operator_data() {
-        for version in [0, 1, 0x4D59_5202, FORMAT - 1, FORMAT + 1] {
-            let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join("hub.sqlite");
-            let conn = Connection::open(&path).unwrap();
-            conn.execute_batch(
-                "CREATE TABLE evidence(value TEXT); INSERT INTO evidence VALUES ('keep')",
-            )
+    fn an_existing_database_is_left_untouched_without_a_format_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hub.sqlite");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE evidence(value TEXT); INSERT INTO evidence VALUES ('keep')",
+        )
+        .unwrap();
+        initialize(&conn, true).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-            conn.pragma_update(None, "user_version", version).unwrap();
-            let before = std::fs::read(&path).unwrap();
-            assert!(initialize(&conn, true)
-                .unwrap_err()
-                .to_string()
-                .contains("unsupported Hub format"));
-            drop(conn);
-            assert_eq!(std::fs::read(&path).unwrap(), before);
-        }
+        assert_eq!(version, 0, "initialization writes no format marker");
+        let kept: String = conn
+            .query_row("SELECT value FROM evidence", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(kept, "keep");
+        assert!(!table_names(&conn).contains(&"tasks".to_string()));
     }
 
     #[test]
@@ -425,6 +416,10 @@ mod tests {
         initialize(&conn, false).unwrap();
         initialize(&conn, true).unwrap();
         assert!(table_names(&conn).contains(&"spaces".to_string()));
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 0, "initialization writes no format marker");
         let general: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM spaces WHERE id = 'general'",

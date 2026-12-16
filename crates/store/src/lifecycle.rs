@@ -221,15 +221,25 @@ fn apply(
             round_number,
             reason,
         } => {
-            if *reason == RoundEndReason::Idle
+            // A Task already cancelled cannot gain new idle satisfaction from a late
+            // report: cancellation was durable before this settlement. The report still
+            // drains the open Round, recorded as `cancelled`, and never promotes
+            // dependents. An idle Round settled before cancellation keeps its own row and
+            // stays monotonically satisfied.
+            let effective = if *reason == RoundEndReason::Idle && cancelled(task) {
+                RoundEndReason::Cancelled
+            } else {
+                *reason
+            };
+            if effective == RoundEndReason::Idle
                 && (!manual()? || task.status == Some(TaskStatus::Closing))
             {
                 return Err(StoreError::InvalidTransition);
             }
             let round = crate::rounds::require_open_round(tx, &task.id, *round_number)?;
-            crate::rounds::close_round(tx, &task.id, *round_number, *reason, observed)?;
+            crate::rounds::close_round(tx, &task.id, *round_number, effective, observed)?;
             debug_assert_eq!(round.number, *round_number);
-            if *reason == RoundEndReason::Idle {
+            if effective == RoundEndReason::Idle {
                 // A durable Round settlement is the only evidence that satisfies an
                 // `idle` dependency. Promotion is monotonic: later Rounds or cancellation
                 // never remove the settled Round, so dependents stay eligible.
@@ -241,7 +251,7 @@ fn apply(
             if task.status != Some(TaskStatus::Running) {
                 return Err(StoreError::InvalidTransition);
             }
-            let next = match reason {
+            let next = match effective {
                 RoundEndReason::Idle => TaskStatus::Idle,
                 RoundEndReason::Closed
                 | RoundEndReason::Terminated

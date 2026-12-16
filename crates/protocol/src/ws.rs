@@ -1,4 +1,4 @@
-//! Worker WSS frame envelope and typed payloads for the closed V1 11-kind matrix
+//! Worker WSS frame envelope and typed payloads for the closed 11-kind matrix
 //! (`worker-protocol.md#minimal-wss-frame-matrix`).
 //!
 //! The Hub keeps one in-memory current connection per Worker and hands it an opaque
@@ -18,7 +18,7 @@ pub const MAX_WS_FRAME_BYTES: usize = 512 * 1024;
 /// Header carrying the current connection token on every Worker HTTP write.
 pub const CONNECTION_ID_HEADER: &str = "Myrlet-Connection-Id";
 
-/// Closed set of the 11 V1 Worker WSS frame kinds: the nine base kinds plus the live
+/// Closed set of the 11 Worker WSS frame kinds: the nine base kinds plus the live
 /// control request/reply pair (`task.control`, `task.control_result`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum WorkerWireKind {
@@ -50,7 +50,6 @@ pub enum WorkerWireKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkerWireEnvelope<T = serde_json::Value> {
-    pub v: String,
     pub kind: WorkerWireKind,
     pub message_id: String,
     pub worker_id: WorkerId,
@@ -188,7 +187,6 @@ mod tests {
 
     fn envelope<T>(kind: WorkerWireKind, payload: T) -> WorkerWireEnvelope<T> {
         WorkerWireEnvelope {
-            v: crate::WORKER_PROTOCOL_VERSION.to_string(),
             kind,
             message_id: "msg_1".into(),
             worker_id: WorkerId::new("0000000000000000"),
@@ -206,8 +204,11 @@ mod tests {
             WorkerByePayload { reason: None },
         ))
         .unwrap();
-        assert_eq!(value["v"], crate::WORKER_PROTOCOL_VERSION);
         assert_eq!(value["messageId"], "msg_1");
+        assert!(
+            value.get("v").is_none(),
+            "the envelope carries no protocol version field"
+        );
         assert_eq!(value["sentAtMs"], 1_764_070_000_000_i64);
         assert!(value.get("slotId").is_none());
         assert!(value.get("connectionId").is_none());

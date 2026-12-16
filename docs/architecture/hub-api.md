@@ -513,7 +513,7 @@ Any change to the Task Result, Artifact metadata, or Link metadata emits `task.d
 
 `GET /v1/snapshot` remains Owner/Admin-only and builds a consistent read from Hub SQLite and in-memory Worker connection state without calling Workers synchronously. It returns:
 
-- `schemaVersion` (`"myrlet.snapshot/v1"`), `generatedAtMs`, and `tasksTruncated` (boolean + total count when Task summaries exceed the Snapshot page bound of 500 per [Storage and configuration](storage.md#fixed-constants));
+- `generatedAtMs` and `tasksTruncated` (boolean + total count when Task summaries exceed the Snapshot page bound of 500 per [Storage and configuration](storage.md#fixed-constants)); there is no independent schema version.
 - connected/disconnected Workers with approval status, permission tier, Hub-stored `name` and `roles`, scheduling inventory (`slots`, `capabilities`, ordered `executors` with their advisory `models`, and the derived `unknownCapabilities` list), observation timestamps, and a `metrics` projection carrying only the latest accepted resource sample plus `freshness`. The Snapshot never embeds raw metric history and never calls a Worker. The Snapshot is a bounded, potentially stale **observation** read model, not a concurrency authority;
 - Task summaries (`kind` and `status`, hierarchy, `spaceId`, structured `dependencies` `{ taskId, condition }`, `blockedBy` with condition, claim summary, the derived `rounds` `RoundStats`, `claimReleasedAtMs`, `workerOnline`, `controlAvailable`, `activityCount`, and the lifecycle stamp `archivedAtMs`). The full Task record additionally carries `lastRejectedRequestId`. Summaries never carry Activity item bodies, Round Progress or Result text, Deliverable contents or metadata, or any claim-captured context.
 

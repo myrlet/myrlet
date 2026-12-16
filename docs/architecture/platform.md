@@ -4,7 +4,7 @@ This document owns the Cargo workspace layout, crate boundaries, shipped binarie
 
 ## Cargo Workspace Layout and Crate Boundaries
 
-Myrlet uses single-word directory names under `crates/` and `apps/`, shipping three binaries over five shared crates with strict one-way dependencies (zero duplicated domain vs. wire structs):
+The Cargo workspace `[workspace.package].version` is the single canonical project release version shared by Hub, Worker, CLI, and every crate. There are no independent storage, record, snapshot, HTTP API, or Worker protocol versions. Myrlet uses single-word directory names under `crates/` and `apps/`, shipping three binaries over five shared crates with strict one-way dependencies (zero duplicated domain vs. wire structs):
 
 ```text
 crates/protocol (protocol: canonical Task, IDs, enums, HTTP/WSS DTOs & path safety)

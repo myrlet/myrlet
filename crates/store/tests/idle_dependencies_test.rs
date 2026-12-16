@@ -390,6 +390,101 @@ async fn cancelled_or_idle_prerequisites_do_not_satisfy_finished_condition() {
     );
 }
 
+#[tokio::test]
+async fn a_late_idle_settlement_after_cancellation_does_not_satisfy_dependents() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (worker, _credential) = enrolled(&store).await;
+
+    let prereq = submit(&store, "prereq", manual_definition("Prereq")).await;
+    let existing = submit(&store, "existing", {
+        let mut def = definition("Existing dependent");
+        def.dependencies = vec![Dependency::idle(prereq.clone())];
+        def
+    })
+    .await;
+    assert_eq!(
+        store.get_task(existing.clone()).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Held)
+    );
+    claim_as(&store, worker.clone(), &prereq).await;
+    store
+        .report_lifecycle(worker.clone(), prereq.clone(), begin_first(T0 + 1), T0 + 1)
+        .await
+        .unwrap();
+
+    // Cancel while Round 1 is open and no durable idle Round exists yet.
+    store
+        .cancel_task(
+            "cancel-open".into(),
+            prereq.clone(),
+            cancel_request(),
+            store::access::Coordinator::Admin,
+            T0 + 2,
+        )
+        .await
+        .unwrap();
+
+    // The late Worker report claims reason=idle. It still drains the open Round, but the
+    // cancellation was durable first, so it must not satisfy the idle dependency.
+    let (_, events) = store
+        .report_lifecycle(
+            worker.clone(),
+            prereq.clone(),
+            settle_idle(2, 1, T0 + 3),
+            T0 + 3,
+        )
+        .await
+        .unwrap();
+    assert!(
+        !events.iter().any(|event| event.kind == "task.queued"),
+        "a late idle settlement must not publish a promotion: {events:?}"
+    );
+    let round = store.task_round(prereq.clone(), 1).await.unwrap();
+    assert_eq!(round.summary.reason, Some(RoundEndReason::Cancelled));
+
+    let held = store.get_task(existing.clone()).await.unwrap();
+    assert_eq!(held.state, protocol::TaskState::Execution(TaskStatus::Held));
+    assert_eq!(held.blocked_by.len(), 1);
+    assert_eq!(held.blocked_by[0].task_id, prereq);
+    assert_eq!(held.blocked_by[0].status, TaskStatus::Cancelled);
+    assert_eq!(held.blocked_by[0].condition, DependencyCondition::Idle);
+
+    // A dependent evaluated later from the same durable facts is held as well.
+    let later = submit(&store, "later", {
+        let mut def = definition("Later dependent");
+        def.dependencies = vec![Dependency::idle(prereq.clone())];
+        def
+    })
+    .await;
+    let later_held = store.get_task(later.clone()).await.unwrap();
+    assert_eq!(
+        later_held.state,
+        protocol::TaskState::Execution(TaskStatus::Held)
+    );
+    assert_eq!(later_held.blocked_by[0].status, TaskStatus::Cancelled);
+    assert_eq!(
+        later_held.blocked_by[0].condition,
+        DependencyCondition::Idle
+    );
+
+    // Finish drains the cancelled claim; neither dependent becomes satisfiable.
+    store
+        .report_lifecycle(
+            worker,
+            prereq.clone(),
+            report(3, LifecycleEvent::Finish, T0 + 4),
+            T0 + 4,
+        )
+        .await
+        .unwrap();
+    for dependent in [existing, later] {
+        assert_eq!(
+            store.get_task(dependent).await.unwrap().state,
+            protocol::TaskState::Execution(TaskStatus::Held)
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn concurrent_idle_settlements_promote_a_dependent_exactly_once() {
     let store = Arc::new(HubStore::open_in_memory().unwrap());

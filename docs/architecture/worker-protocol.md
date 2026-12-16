@@ -78,7 +78,9 @@ with no browser or client connected.
 ## Minimal WSS Frame Matrix
 
 Every WSS frame uses a closed `camelCase` JSON envelope (`deny_unknown_fields`):
-`{ v, kind, messageId, workerId, slotId?, sentAtMs, replyTo?, payload }`.
+`{ kind, messageId, workerId, slotId?, sentAtMs, replyTo?, payload }`. The envelope carries no
+protocol version field or negotiation: Hub and Worker are released together with one shared
+project version.
 Frames, inventory payloads, Slots, and advertised models are bounded by the fixed constants in
 [Storage and configuration](storage.md#fixed-constants). The matrix is closed to these eleven kinds:
 the nine base kinds plus the one [live control](#live-harness-control) request/reply pair. No other
@@ -100,7 +102,6 @@ frame kind is accepted.
 
 ```json
 {
-  "v": "myrlet.worker/2",
   "kind": "hub.wakeup",
   "messageId": "msg_wakeup",
   "workerId": "ABCDEFGHJKMNPQRT",

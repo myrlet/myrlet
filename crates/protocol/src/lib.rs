@@ -1,7 +1,7 @@
-//! Canonical Myrlet V1 domain types, HTTP/WSS wire DTOs, and runtime path safety.
+//! Canonical Myrlet domain types, HTTP/WSS wire DTOs, and runtime path safety.
 
 #[cfg(not(unix))]
-compile_error!("Myrlet V1 is Unix-only");
+compile_error!("Myrlet is Unix-only");
 
 /// Generates the two associated token methods from one variant-to-literal list, so a closed
 /// enum names each token exactly once.
@@ -56,12 +56,6 @@ mod time;
 mod trust;
 mod worker_api;
 mod ws;
-
-/// Protocol version identifier for the Myrlet Worker WSS channel.
-pub const WORKER_PROTOCOL_VERSION: &str = "myrlet.worker/2";
-
-/// Schema version identifier for `GET /v1/snapshot`.
-pub const SNAPSHOT_SCHEMA_VERSION: &str = "myrlet.snapshot/v1";
 
 pub use activity::*;
 pub use admin::*;
