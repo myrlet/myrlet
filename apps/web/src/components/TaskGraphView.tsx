@@ -546,7 +546,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
               selectedTaskId={selectedTaskId}
               onIsolateSelected={isolateSelected}
               restoreSnapshot={restoreSnapshot !== null}
-              onArrange={arrange}
               onRestore={restore}
             />
           </>

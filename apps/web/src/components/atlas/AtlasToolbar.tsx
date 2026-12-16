@@ -1,20 +1,8 @@
-/** Fit and the current zoom stay visible. Other canvas tools share the zoom menu. */
-import { useEffect, useRef, useState } from "react";
-import {
-  GitFork,
-  LayoutGrid,
-  Map as MapIcon,
-  Maximize2,
-  Minimize2,
-  ChevronDown,
-  Minus,
-  Plus,
-  Check,
-  RotateCcw,
-  Scan,
-} from "lucide-react";
-
-import { DropdownMenu, MenuCheckbox, MenuItem } from "../../shared/ui/DropdownMenu";
+import { useEffect, useRef, useState, type Ref } from "react";
+import { GitFork, LayoutGrid, Map as MapIcon, Maximize2, Minimize2, Minus, Plus, Scan, type LucideIcon } from "lucide-react";
+import { Tooltip } from "../../shared/ui/Tooltip";
+import { isPlainKey } from "../../shared/ui/isPlainKey";
+import { MAX_SCALE, MIN_FIT_SCALE, MIN_SCALE } from "./atlasViewport";
 import { AtlasMinimap } from "./AtlasMinimap";
 import type { AtlasLayout } from "../workAtlasLayout";
 import type { AtlasFramingBounds, AtlasPosition } from "../workAtlasLayout";
@@ -34,8 +22,27 @@ export interface AtlasToolbarProps {
   readonly selectedTaskId: string | null;
   readonly onIsolateSelected: () => void;
   readonly restoreSnapshot: boolean;
-  readonly onArrange: () => void;
   readonly onRestore: () => void;
+}
+
+function Tool({ label, hint = label, glyph: Glyph, pressed, unavailable, onClick, shortcut, ref }: {
+  label: string;
+  hint?: string;
+  glyph: LucideIcon;
+  pressed?: boolean;
+  unavailable?: boolean;
+  onClick: () => void;
+  shortcut?: string;
+  ref?: Ref<HTMLButtonElement>;
+}) {
+  return (
+    <Tooltip label={hint}>
+      <button ref={ref} type="button" className="atlas-pill-btn" aria-label={label} aria-keyshortcuts={shortcut}
+        aria-pressed={pressed} aria-disabled={unavailable || undefined} onClick={unavailable ? undefined : onClick}>
+        <Glyph size={16} strokeWidth={1.75} aria-hidden />
+      </button>
+    </Tooltip>
+  );
 }
 
 export function AtlasToolbar({
@@ -53,11 +60,10 @@ export function AtlasToolbar({
   selectedTaskId,
   onIsolateSelected,
   restoreSnapshot,
-  onArrange,
   onRestore,
 }: AtlasToolbarProps) {
   const [mapOpen, setMapOpen] = useState(false);
-  const zoomTrigger = useRef<HTMLButtonElement>(null);
+  const mapTrigger = useRef<HTMLButtonElement>(null);
   const [fullscreen, setFullscreen] = useState(
     () => typeof document !== "undefined" && document.fullscreenElement !== null,
   );
@@ -78,103 +84,51 @@ export function AtlasToolbar({
     }
   };
 
+  const minimum = zoomPercent < MIN_SCALE * 100 ? MIN_FIT_SCALE : MIN_SCALE;
+  const fullscreenLabel = fullscreen ? "Exit fullscreen" : "Enter fullscreen";
+  function closeMap() {
+    setMapOpen(false);
+    mapTrigger.current?.focus({ preventScroll: true });
+  }
   return (
-    <div className="atlas-cluster atlas-cluster-left" role="toolbar" aria-label="Dependency graph controls">
-      {mapOpen && bounds !== null ? (
-        <AtlasMinimap
-          nodes={nodes}
-          positions={positions}
-          bounds={bounds}
-          nodeCount={nodes.length}
-          viewWorld={viewWorld}
-          onPanTo={onPanTo}
-          onClose={() => {
-            setMapOpen(false);
-            zoomTrigger.current?.focus({ preventScroll: true });
-          }}
-        />
-      ) : null}
-
-      <div className="atlas-cluster-row atlas-pill">
-        <button
-          type="button"
-          className="atlas-pill-btn"
-          aria-label="Fit view"
-          aria-keyshortcuts="f"
-          title="Fit view (F)"
-          onClick={onFit}
-        >
-          <Scan size={14} strokeWidth={1.75} aria-hidden />
-          Fit
-        </button>
+    <div className="atlas-cluster atlas-cluster-left" onKeyDown={event => {
+      if (event.key !== "Escape" || !mapOpen || !isPlainKey(event)) return;
+      event.preventDefault();
+      closeMap();
+    }}>
+      <div className="atlas-cluster-row atlas-pill" role="toolbar" aria-label="Dependency graph controls"
+        onKeyDown={event => {
+          if (!isPlainKey(event)) return;
+          const buttons = Array.from(event.currentTarget.querySelectorAll("button"));
+          const index = buttons.indexOf(event.target as HTMLButtonElement);
+          const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: buttons.length - 1 }[event.key];
+          if (next === undefined || index < 0) return;
+          event.preventDefault();
+          buttons[(next + buttons.length) % buttons.length].focus({ preventScroll: true });
+        }}>
+        <Tool label="Zoom out" glyph={Minus} onClick={zoomOut} unavailable={zoomPercent <= minimum * 100} />
+        <Tooltip label="Reset to 100% (0)">
+          <button type="button" className="atlas-pill-btn atlas-scale tabular" aria-keyshortcuts="0"
+            aria-label={`Zoom ${zoomPercent}%, reset to 100%`} onClick={resetZoom}>{zoomPercent}%</button>
+        </Tooltip>
+        <Tool label="Zoom in" glyph={Plus} onClick={zoomIn} unavailable={zoomPercent >= MAX_SCALE * 100} />
         <span className="atlas-floating-divider" aria-hidden />
-        <DropdownMenu
-          label="Canvas tools"
-          align="start"
-          className="min-w-[176px]"
-          trigger={
-            <button ref={zoomTrigger} type="button" className="atlas-pill-btn tabular" aria-label={`Zoom ${zoomPercent}%`}>
-              {zoomPercent}% <ChevronDown size={12} aria-hidden />
-            </button>
-          }
-        >
-          <MenuItem className="atlas-more-item" closeOnClick={false} onClick={zoomIn}>
-            <Plus size={14} />
-            Zoom in
-          </MenuItem>
-          <MenuItem className="atlas-more-item" closeOnClick={false} onClick={zoomOut}>
-            <Minus size={14} />
-            Zoom out
-          </MenuItem>
-          <MenuItem className="atlas-more-item" onClick={resetZoom}>
-            <Scan size={14} />
-            1:1
-          </MenuItem>
-          <MenuCheckbox className="atlas-more-item" checked={mapOpen} onCheckedChange={setMapOpen} closeOnClick>
-            <MapIcon size={14} />
-            Minimap {mapOpen && <Check size={13} className="ml-auto" />}
-          </MenuCheckbox>
-          {restoreSnapshot && (
-            <MenuItem className="atlas-more-item" onClick={onRestore}>
-              <RotateCcw size={14} />
-              Restore
-            </MenuItem>
-          )}
-          {selectedTaskId !== null || isolated ? (
-            <MenuItem
-              className="atlas-more-item"
-              data-active={isolated ? "true" : undefined}
-              aria-pressed={isolated}
-              aria-label="Related nodes"
-              title="Show only the current Task and its directly related nodes"
-              onClick={onIsolateSelected}
-            >
-              <GitFork size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>Related nodes</span>
-            </MenuItem>
-          ) : null}
-          <MenuItem
-            className="atlas-more-item"
-            title="Reset manual card positions to auto layout"
-            onClick={onArrange}
-          >
-            <LayoutGrid size={13} strokeWidth={1.75} aria-hidden="true" />
-            <span>Rearrange</span>
-          </MenuItem>
-          <MenuItem
-            className="atlas-more-item"
-            title={fullscreen ? "Exit fullscreen" : "Enter fullscreen"}
-            onClick={toggleFullscreen}
-          >
-            {fullscreen ? (
-              <Minimize2 size={13} strokeWidth={1.75} aria-hidden="true" />
-            ) : (
-              <Maximize2 size={13} strokeWidth={1.75} aria-hidden="true" />
-            )}
-            <span>{fullscreen ? "Exit fullscreen" : "Fullscreen"}</span>
-          </MenuItem>
-        </DropdownMenu>
+        <Tool label="Fit view" glyph={Scan} hint="Fit view (F)" shortcut="f" onClick={onFit} />
+        <Tool ref={mapTrigger} label="Minimap" glyph={MapIcon} pressed={mapOpen} unavailable={!bounds}
+          hint={mapOpen ? "Hide minimap" : "Show minimap"} onClick={() => setMapOpen(open => !open)} />
+        <Tool label="Related nodes" glyph={GitFork} pressed={isolated} unavailable={!selectedTaskId}
+          hint={!selectedTaskId ? "Locate a task in List first (Shift+Enter)" : isolated ? "Show all tasks" : "Focus related tasks"}
+          onClick={onIsolateSelected} />
+        <Tool label="Restore auto layout" glyph={LayoutGrid} unavailable={!restoreSnapshot}
+          hint={restoreSnapshot ? "Reset manual card positions" : "Already using auto layout"} onClick={onRestore} />
+        <span className="atlas-floating-divider" aria-hidden />
+        <Tool label={fullscreenLabel} glyph={fullscreen ? Minimize2 : Maximize2} onClick={toggleFullscreen}
+          unavailable={!document.fullscreenEnabled} />
       </div>
+      {mapOpen && bounds !== null && (
+        <AtlasMinimap nodes={nodes} positions={positions} bounds={bounds} nodeCount={nodes.length}
+          viewWorld={viewWorld} onPanTo={onPanTo} onClose={closeMap} />
+      )}
     </div>
   );
 }
