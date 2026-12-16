@@ -165,6 +165,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
                 </dl>
               </Popover>
               <button type="button" className="bench-copy" aria-disabled={!connected || busy || undefined}
+                aria-busy={busy && marker.id === current.id || undefined}
                 title="Changes the read status for all operators" onClick={() => {
                   if (connected && !busy) void toggleRead(current);
                 }}>

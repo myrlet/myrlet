@@ -111,3 +111,37 @@ it("stops once a formerly byte-limited page includes the old tail before its las
   await act(() => result.current.load(true));
   expect(read.mock.calls[3][0]).toBe("end");
 });
+
+it("blocks duplicate writes until the committed marker has been reread", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const m = message("a");
+  let resolve!: (p: InboxPage) => void;
+  vi.spyOn(client, "listInbox").mockResolvedValueOnce(page("a"))
+    .mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  const write = vi.spyOn(client, "setInboxRead").mockResolvedValue({ ...m, readAtMs: 2 });
+  const { result } = mount(client);
+  await waitFor(() => expect(result.current.messages).toHaveLength(1));
+  await act(() => result.current.toggleRead(m));
+  expect(result.current.loading).toBe(true);
+  await act(() => result.current.toggleRead(m));
+  expect(write).toHaveBeenCalledTimes(1);
+  await act(async () => resolve({ messages: [{ ...m, readAtMs: 2 }], nextCursor: null }));
+  expect(result.current.messages[0].readAtMs).toBe(2);
+});
+
+it("retires a failed marker attempt after another operator changes it", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const m = message("a");
+  const read = vi.spyOn(client, "listInbox").mockResolvedValue(page("a"));
+  const write = vi.spyOn(client, "setInboxRead").mockRejectedValue(new Error("lost receipt"));
+  const { result } = mount(client);
+  await waitFor(() => expect(result.current.messages).toHaveLength(1));
+  await act(() => result.current.toggleRead(m));
+  expect(result.current.marker?.error).toBeTruthy();
+  read.mockResolvedValueOnce({ messages: [{ ...m, readAtMs: 2 }], nextCursor: null });
+  await act(() => result.current.load());
+  await act(() => result.current.load());
+  expect(result.current.marker).toBeNull();
+  await act(() => result.current.toggleRead(m));
+  expect(write.mock.calls[0][2]).not.toBe(write.mock.calls[1][2]);
+});

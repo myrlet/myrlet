@@ -10,6 +10,7 @@ interface LoadedInbox extends InboxPage {
 interface Marker {
   id: string;
   read: boolean;
+  updatedAtMs: number;
   key: string;
   error?: string;
 }
@@ -50,6 +51,7 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
     if (cause.status === 403) {
       latest.current = null;
       setPage(null);
+      setMarker(null);
     }
     return false;
   }, [client, failSession]);
@@ -91,6 +93,13 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
         } while (cursor !== null);
         latest.current = { client, messages, nextCursor: cursor };
         setPage(latest.current);
+        if (!write.current && !read.again) {
+          // Only an unchanged message with the original marker can still
+          // retry a failed write. Never replay a key after a sender edit.
+          setMarker(attempt => attempt?.error && messages.some(message =>
+            message.id === attempt.id && message.updatedAtMs === attempt.updatedAtMs &&
+            (message.readAtMs === null) === attempt.read) ? attempt : null);
+        }
         setError(null);
       } catch (cause) {
         if (read.controller.signal.aborted) return;
@@ -108,21 +117,20 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
   }, [load, revision]);
 
   async function toggleRead(message: InboxMessage) {
-    if (!client || write.current) return;
+    if (!client || write.current || (marker && !marker.error)) return;
     const read = message.readAtMs === null;
     // getRandomValues is also available when a local Hub is served over HTTP.
     const key = marker?.id === message.id && marker.read === read
       ? marker.key : crypto.getRandomValues(new Uint32Array(4)).join("-");
     const controller = new AbortController();
     write.current = controller;
-    setMarker({ id: message.id, read, key });
+    const attempt = { id: message.id, updatedAtMs: message.updatedAtMs, read, key };
+    setMarker(attempt);
     try {
       await client.setInboxRead(message.id, read, key, controller.signal);
-      if (controller.signal.aborted) return;
-      setMarker(null);
     } catch (cause) {
       if (controller.signal.aborted || rejected(cause)) return;
-      setMarker({ id: message.id, read, key, error: "Could not update the shared read status." });
+      setMarker({ ...attempt, error: "Could not update the shared read status." });
     } finally {
       if (write.current === controller) {
         write.current = null;
