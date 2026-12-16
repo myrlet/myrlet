@@ -110,6 +110,22 @@ export interface TaskExecutionHints {
 /** Execution completion policy; omitted `completionPolicy` means `auto`. */
 export type ExecutionCompletionPolicy = "auto" | "manual";
 
+/** Shared operator Inbox. Reading a message does not change the shared marker. */
+export interface InboxMessage {
+  id: string;
+  senderWorkerId: WorkerId;
+  taskId: TaskId | null;
+  markdown: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+  readAtMs: number | null;
+}
+
+export interface InboxPage {
+  messages: InboxMessage[];
+  nextCursor: string | null;
+}
+
 /** Condition that satisfies one declared sibling dependency. */
 export type DependencyCondition = "finished" | "idle";
 

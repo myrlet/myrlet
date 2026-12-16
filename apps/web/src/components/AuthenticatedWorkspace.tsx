@@ -10,6 +10,8 @@ import { useWorkspaceShortcuts } from "../state/useWorkspaceShortcuts";
 import { useWorkspaceNavigation } from "../state/useWorkspaceNavigation";
 import { AdminAccessPanel } from "./AdminAccessPanel";
 import { CapabilitiesPanel } from "./CapabilitiesPanel";
+import { useInbox } from "../state/useInbox";
+import { InboxWorkbench } from "./InboxWorkbench";
 import { TaskWorkbench } from "./TaskWorkbench";
 import { PromptsModal } from "./prompts/PromptsModal";
 import { ShortcutsModal } from "./ShortcutsModal";
@@ -40,9 +42,20 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const navigation = useWorkspaceNavigation(hub.selectTask);
   const { reading, clearSelection } = navigation;
   const fromWorkers = reading?.origin === "Workers";
+  const fromInbox = reading?.origin === "Inbox";
+  const inboxEnabled = hub.adminAuthorization === "confirmed";
+  const inboxOpen = surface === "inbox" || fromInbox;
+  const inbox = useInbox(inboxEnabled ? hub.clientRef.current : null, hub.inboxRevision, inboxOpen, hub.failSession);
+  const inboxTriggerRef = useRef<HTMLButtonElement>(null);
   const workersOpen = surface === "workers" || fromWorkers;
   const openOverlay = useWorkspaceStore((s) => s.openOverlay);
   const closeSurface = useWorkspaceStore((s) => s.closeSurface);
+  useEffect(() => {
+    if (!inboxEnabled && inboxOpen) {
+      closeSurface();
+      if (fromInbox) void hub.selectTask(null);
+    }
+  }, [inboxEnabled, inboxOpen, fromInbox, closeSurface, hub.selectTask]);
   const reset = useWorkspaceStore((s) => s.resetWorkspaceUi);
   useEffect(() => reset, [reset]);
   const workspaceRef = useRef<HTMLDivElement>(null);
@@ -190,6 +203,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             onChangeSecurityTrust={changeSecurityTrust}
             settingsTriggerRef={settingsTriggerRef}
             listTriggerRef={listTriggerRef}
+            inboxTriggerRef={inboxEnabled ? inboxTriggerRef : undefined}
+            hasUnread={inbox.messages.some(message => message.readAtMs === null)}
             perspective={perspective}
             activeCount={activeCount}
             onSelectPerspective={setPerspective}
@@ -236,7 +251,19 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             listTriggerRef={listTriggerRef}
             relationTasks={tasks}
           />
-          {!fromWorkers && taskPanel}
+          {!fromWorkers && !fromInbox && taskPanel}
+          {inboxEnabled && inboxOpen && (
+            <InboxWorkbench
+              inbox={inbox}
+              workers={workers}
+              connected={hub.connection === "connected"}
+              fallbackRef={inboxTriggerRef}
+              onOpenTask={id => navigation.open(id, "Inbox")}
+              onClose={closeSurface}
+            >
+              {fromInbox && taskPanel}
+            </InboxWorkbench>
+          )}
           {workersPanel}
           {surface === "prompts" ? (
             <PromptsModal

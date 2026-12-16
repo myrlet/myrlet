@@ -16,6 +16,8 @@ import type {
   CreateEnrollmentCodeRequest,
   CreateEnrollmentCodeResponse,
   GlobalSnapshot,
+  InboxMessage,
+  InboxPage,
   PromptListResponse,
   PromptRecord,
   RemoveCapabilityResponse,
@@ -58,6 +60,7 @@ type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 interface RequestOptions {
   readonly body?: unknown;
+  readonly idempotencyKey?: string;
   readonly signal?: AbortSignal;
   readonly query?: QueryParams;
 }
@@ -69,6 +72,14 @@ export class HubClient {
 
   constructor(options: HubClientOptions) {
     this.baseUrl = normalizeBaseUrl(options.baseUrl);
+  }
+
+  listInbox(cursor: string | null, signal?: AbortSignal, limit?: number): Promise<InboxPage> {
+    return this.request("GET", "/v1/inbox", { query: { cursor: cursor ?? undefined, limit }, signal });
+  }
+
+  setInboxRead(id: string, read: boolean, idempotencyKey: string, signal?: AbortSignal): Promise<InboxMessage> {
+    return this.request("PATCH", `/v1/inbox/${encodeURIComponent(id)}`, { body: { read }, idempotencyKey, signal });
   }
 
   /* -------------------------------- Reads ------------------------------ */
@@ -387,6 +398,7 @@ export class HubClient {
     accept = "application/json",
   ): Promise<Response> {
     const headers: Record<string, string> = { Accept: accept };
+    if (options.idempotencyKey) headers["Idempotency-Key"] = options.idempotencyKey;
     if (options.body !== undefined) {
       headers["Content-Type"] = "application/json";
     }

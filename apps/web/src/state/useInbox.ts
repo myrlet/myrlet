@@ -1,0 +1,134 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { HubClient } from "../api/client";
+import { HubApiError } from "../api/http";
+import type { InboxMessage, InboxPage } from "../api/types";
+
+interface LoadedInbox extends InboxPage {
+  client: HubClient;
+}
+
+interface Marker {
+  id: string;
+  read: boolean;
+  key: string;
+  error?: string;
+}
+
+/** The list already contains the full Markdown. Keep a single copy in memory
+ * and refresh only the loaded range when the Hub invalidates it. */
+export function useInbox(client: HubClient | null, revision: number, open: boolean, failSession: (client: HubClient) => void) {
+  const [page, setPage] = useState<LoadedInbox | null>(null);
+  const expanded = useRef(open);
+  expanded.current = open;
+  const latest = useRef<LoadedInbox | null>(null);
+  const [error, setError] = useState<"refresh" | "more" | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [marker, setMarker] = useState<Marker | null>(null);
+  const write = useRef<AbortController | null>(null);
+  const request = useRef<{ controller: AbortController; again: boolean } | null>(null);
+
+  useEffect(() => {
+    latest.current = null;
+    setPage(null);
+    setError(null);
+    setLoading(false);
+    setMarker(null);
+    return () => {
+      request.current?.controller.abort();
+      write.current?.abort();
+      request.current = null;
+      write.current = null;
+    };
+  }, [client]);
+
+  const rejected = useCallback((cause: unknown) => {
+    if (!client || !(cause instanceof HubApiError)) return false;
+    if (cause.status === 401) {
+      failSession(client);
+      return true;
+    }
+    if (cause.status === 403) {
+      latest.current = null;
+      setPage(null);
+    }
+    return false;
+  }, [client, failSession]);
+
+  const load = useCallback(async (more = false) => {
+    if (!client) return;
+    if (request.current) {
+      if (!more) request.current.again = true;
+      return;
+    }
+    const read = { controller: new AbortController(), again: false };
+    request.current = read;
+    setLoading(true);
+    do {
+      read.again = false;
+      const previous = latest.current;
+      const prior = !more && expanded.current ? previous?.messages : undefined;
+      const messages = more && previous ? [...previous.messages] : [];
+      let cursor = more ? previous?.nextCursor ?? null : null;
+      try {
+        // A new message can push the last visible row onto another page.
+        // Use opaque cursors, including when a byte-limited page is short.
+        let limit: number | undefined;
+        do {
+          const next = await client.listInbox(cursor, read.controller.signal, limit);
+          if (read.controller.signal.aborted) return;
+          messages.push(...next.messages);
+          cursor = next.nextCursor;
+          if (!prior?.length || !next.messages.length || !expanded.current) break;
+          const last = next.messages.at(-1)!.id;
+          const position = prior.findIndex(message => message.id === last);
+          if (position === prior.length - 1) break;
+          // Request exactly the rows displaced by insertions. Reading another
+          // full page for every new message would eventually load the archive.
+          limit = position < 0 ? undefined : Math.min(50, prior.length - position - 1);
+        } while (cursor !== null);
+        latest.current = { client, messages, nextCursor: cursor };
+        setPage(latest.current);
+        setError(null);
+      } catch (cause) {
+        if (read.controller.signal.aborted) return;
+        if (!rejected(cause)) setError(more && latest.current ? "more" : "refresh");
+      }
+      more = false;
+    } while (read.again);
+    request.current = null;
+    setLoading(false);
+  }, [client, rejected]);
+
+  useEffect(() => {
+    // The write's trailing read also covers invalidations received in flight.
+    if (!write.current) void load();
+  }, [load, revision]);
+
+  async function toggleRead(message: InboxMessage) {
+    if (!client || write.current) return;
+    const read = message.readAtMs === null;
+    // getRandomValues is also available when a local Hub is served over HTTP.
+    const key = marker?.id === message.id && marker.read === read
+      ? marker.key : crypto.getRandomValues(new Uint32Array(4)).join("-");
+    const controller = new AbortController();
+    write.current = controller;
+    setMarker({ id: message.id, read, key });
+    try {
+      await client.setInboxRead(message.id, read, key, controller.signal);
+      if (controller.signal.aborted) return;
+      setMarker(null);
+    } catch (cause) {
+      if (controller.signal.aborted || rejected(cause)) return;
+      setMarker({ id: message.id, read, key, error: "Could not update the shared read status." });
+    } finally {
+      if (write.current === controller) {
+        write.current = null;
+        // An idempotent replay can return an older receipt after a sender edit.
+        if (!controller.signal.aborted && latest.current) void load();
+      }
+    }
+  }
+
+  const visible = page?.client === client ? page : null;
+  return { messages: visible?.messages ?? [], hasMore: visible?.nextCursor != null, loading, error, load, marker, toggleRead };
+}

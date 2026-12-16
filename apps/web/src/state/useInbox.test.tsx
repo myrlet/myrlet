@@ -1,0 +1,78 @@
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { HubClient } from "../api/client";
+import { HubApiError } from "../api/http";
+import type { InboxMessage, InboxPage } from "../api/types";
+import { useInbox } from "./useInbox";
+
+afterEach(cleanup);
+
+function message(id: string): InboxMessage {
+  return { id, taskId: null, senderWorkerId: "w", markdown: id, createdAtMs: 1, updatedAtMs: 1, readAtMs: null };
+}
+function page(ids: string, nextCursor: string | null = null): InboxPage {
+  return { messages: ids.split("").map(message), nextCursor };
+}
+function mount(client: HubClient) {
+  const fail = vi.fn();
+  return { fail, ...renderHook(({ session, revision }) => useInbox(session, revision, true, fail),
+    { initialProps: { session: client as HubClient | null, revision: 0 } }) };
+}
+
+it("keeps the last visible message across live insertions and short pages", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const read = vi.spyOn(client, "listInbox").mockResolvedValueOnce(page("ab", "c1"))
+    .mockResolvedValueOnce(page("c", "c2")).mockResolvedValueOnce(page("xa", "new"))
+    .mockResolvedValueOnce(page("bc", "old")).mockResolvedValueOnce(page("d"));
+  const { result, rerender } = mount(client);
+  await waitFor(() => expect(result.current.messages).toHaveLength(2));
+  await act(() => result.current.load(true));
+  rerender({ session: client, revision: 1 });
+  await waitFor(() => expect(result.current.messages.map(m => m.id).join("")).toBe("xabc"));
+  expect(read).toHaveBeenLastCalledWith("new", expect.anything(), 2);
+  await act(() => result.current.load(true));
+  expect(read.mock.calls.map(call => call[0])).toEqual([null, "c1", null, "new", "old"]);
+  expect(result.current.hasMore).toBe(false);
+});
+
+it("drops late reads after losing Admin access and fences the next session", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  let finish!: (page: InboxPage) => void;
+  const read = vi.spyOn(client, "listInbox").mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  const { result, rerender } = mount(client);
+  rerender({ session: null, revision: 1 });
+  expect(read.mock.calls[0][1]?.aborted).toBe(true);
+  await act(async () => finish(page("a")));
+  expect(result.current.messages).toHaveLength(0);
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it("reuses the write key on retry and reads the authoritative result of a concurrent edit", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const m = message("a");
+  vi.spyOn(client, "listInbox").mockResolvedValue(page("a"));
+  const write = vi.spyOn(client, "setInboxRead").mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ ...m, readAtMs: 2 });
+  const { result } = mount(client);
+  await waitFor(() => expect(result.current.messages).toHaveLength(1));
+  expect(write).not.toHaveBeenCalled();
+  await act(() => result.current.toggleRead(m));
+  expect(result.current.marker?.error).toBeTruthy();
+  await act(() => result.current.toggleRead(m));
+  expect(write.mock.calls[0][2]).toBeTruthy();
+  expect(write.mock.calls[1][2]).toBe(write.mock.calls[0][2]);
+  expect(result.current.messages[0].readAtMs).toBeNull();
+});
+
+it("clears forbidden content and reports an expired session", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  vi.spyOn(client, "listInbox").mockResolvedValueOnce(page("a"))
+    .mockRejectedValueOnce(new HubApiError(403, "Forbidden", "Denied"))
+    .mockRejectedValueOnce(new HubApiError(401, "Unauthorized", "Expired"));
+  const { result, fail } = mount(client);
+  await waitFor(() => expect(result.current.messages).toHaveLength(1));
+  await act(() => result.current.load());
+  expect(result.current.messages).toHaveLength(0);
+  await act(() => result.current.load());
+  expect(fail).toHaveBeenCalledWith(client);
+});

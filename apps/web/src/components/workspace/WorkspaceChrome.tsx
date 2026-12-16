@@ -1,7 +1,7 @@
 /** Workspace navigation chrome: one 48px row with brand, Space scope, projection switcher, filters, fleet, List, and Settings. */
 
 import { isPlainKey } from "../../shared/ui/isPlainKey";
-import { CircleAlert, GitBranch, Layers, ListTree, Server, WifiOff } from "lucide-react";
+import { CircleAlert, GitBranch, Inbox, Layers, ListTree, Server, WifiOff } from "lucide-react";
 import { useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
@@ -43,6 +43,8 @@ export interface WorkspaceChromeProps {
   readonly settingsError: string | null;
   readonly onChangeSecurityTrust: (request: UpdateSecurityTrustRequest) => Promise<void>;
   readonly settingsTriggerRef?: RefObject<HTMLButtonElement | null>;
+  readonly inboxTriggerRef?: RefObject<HTMLButtonElement | null>;
+  readonly hasUnread?: boolean;
   readonly listTriggerRef?: RefObject<HTMLButtonElement | null>;
   readonly perspective: TaskPerspective;
   readonly activeCount: number;
@@ -78,6 +80,8 @@ export function WorkspaceChrome({
   onChangeSecurityTrust,
   settingsTriggerRef,
   listTriggerRef,
+  inboxTriggerRef,
+  hasUnread,
   perspective,
   activeCount,
   onSelectPerspective,
@@ -262,6 +266,14 @@ export function WorkspaceChrome({
             </button>
           </div>
 
+          {inboxTriggerRef && (
+            <button type="button" ref={inboxTriggerRef} className="icon-button inbox-trigger"
+              title={hasUnread ? "Inbox · Unread messages" : "Inbox"} aria-label="Inbox"
+              aria-description={hasUnread ? "Unread messages" : undefined} aria-haspopup="dialog"
+              data-unread={hasUnread || undefined} onClick={() => openOverlay("inbox")}>
+              <Inbox size={16} strokeWidth={1.8} aria-hidden />
+            </button>
+          )}
           <RightIsland
             theme={theme}
             onChangeTheme={onChangeTheme}
