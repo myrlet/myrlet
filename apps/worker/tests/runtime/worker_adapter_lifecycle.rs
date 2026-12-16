@@ -519,7 +519,7 @@ async fn an_unprovable_then_gone_group_frees_its_slot_and_finishes() {
 }
 
 /// A slow native open can emit Harness stdout before it reports failure. No Activity may be
-/// uploaded until submission and durable identity persistence both succeed.
+/// uploaded until submission succeeds.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_slow_failed_submission_never_uploads_activity() {
     const TASK: &str = "H7K3M9Q2R5T8W6NX";
@@ -564,7 +564,10 @@ async fn a_slow_failed_submission_never_uploads_activity() {
             Err(_) => break false,
         }
     };
-    assert!(finished, "a slow failed submission converges through Finish");
+    assert!(
+        finished,
+        "a slow failed submission converges through Finish"
+    );
     saw_activity |= hub.saw_activity();
     assert!(
         !saw_activity,
