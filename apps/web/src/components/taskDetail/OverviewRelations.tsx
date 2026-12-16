@@ -13,8 +13,8 @@
  * related read resolved. Nothing here invents a relationship.
  */
 
-import type { SnapshotTaskSummary, TaskRecord, TaskState, TaskTreeResponse } from "../../api/types";
-import { taskStateMeta } from "../../format";
+import type { DependencyCondition, SnapshotTaskSummary, TaskRecord, TaskState, TaskTreeResponse } from "../../api/types";
+import { DEPENDENCY_LABELS, taskStateMeta } from "../../format";
 import { taskDisplayTitle } from "../../model/taskDisplay";
 import { buildTaskRelationIndex } from "../../model/taskRelations";
 import type { TaskGraphRow, TaskRelationIndex } from "../../model/taskRelations";
@@ -27,6 +27,7 @@ import { DetailSection } from "./DetailSection";
 /* --------------------------------------------------------------------- */
 
 interface RelationRow {
+  readonly condition?: DependencyCondition;
   readonly id: string;
   readonly title: string;
   /** The served pair; `null` when no read returned the related Task. */
@@ -84,11 +85,15 @@ function RelationGroup({
               aria-label={`Open ${title.toLowerCase()} Task ${taskDisplayTitle(row)} · ${row.id}${
                 row.state === null ? "" : ` (${taskStateMeta(row.state).label})`
               }`}
+              aria-description={row.condition && `Dependency · ${DEPENDENCY_LABELS[row.condition]}`}
               title={`${taskDisplayTitle(row)} · ${row.id}`}
             >
               <span className="dep-card-title">{taskDisplayTitle(row)}</span>
               {row.state === null ? <span className="cell-empty">—</span> : <TaskStatusBadge state={row.state} />}
-              {row.title.trim() && <span className="dep-card-id mono">#{row.id.slice(-6)}</span>}
+              {(row.title.trim() || row.condition) && <span className="dep-card-id">
+                {row.title.trim() && <span className="mono">#{row.id.slice(-6)}</span>}
+                {row.condition && <span>{row.title.trim() && " · "}{DEPENDENCY_LABELS[row.condition]}</span>}
+              </span>}
             </button>
           </li>
         ))}
@@ -154,17 +159,19 @@ export function Relations({
   };
 
   const displayedBlockers = new Set(blockersShown
-    ? task.blockedBy.filter(dep => dep.status !== "finished").map(dep => dep.taskId) : []);
-  const upstream = [...task.task.dependencies.map((dependency) => dependency.taskId), ...blockedStatusById.keys()].filter(id => !displayedBlockers.has(id));
+    ? task.blockedBy.map(dep => dep.taskId) : []);
+  const upstream = [...task.task.dependencies, ...task.blockedBy]
+    .filter(dep => !displayedBlockers.has(dep.taskId))
+    .map(dep => ({ ...resolve(dep.taskId), condition: dep.condition }));
   const groups: readonly { title: string; rows: readonly RelationRow[] }[] = [
     { title: "Parent", rows: parentId === null ? [] : [resolve(parentId)] },
     {
       title: displayedBlockers.size ? "Other upstream" : "Upstream",
-      rows: uniqueRows(upstream.map(resolve), task.id),
+      rows: uniqueRows(upstream, task.id),
     },
     {
       title: "Downstream",
-      rows: uniqueRows((dependedOnBy.get(task.id) ?? []).map(relationRow), task.id),
+      rows: uniqueRows((dependedOnBy.get(task.id) ?? []).map(row => ({ ...relationRow(row), condition: row.condition })), task.id),
     },
     {
       title: "Subtasks",

@@ -334,3 +334,23 @@ it("opens the live plan from Activity and removes stale step text when the worke
   expect(screen.getByRole("region", { name: "Selected Round" })).toBeTruthy();
   expect(client.getTaskRound).toHaveBeenCalledTimes(1);
 });
+
+it("explains mixed dependency conditions without deriving readiness from the latest status", () => {
+  const task = makeTaskRecord("waiting", {
+    status: "held",
+    task: { dependencies: [
+      { taskId: "a", condition: "idle" }, { taskId: "b", condition: "finished" }, { taskId: "c", condition: "idle" },
+    ] },
+    blockedBy: [
+      { taskId: "a", status: "idle", condition: "idle" },
+      { taskId: "b", status: "running", condition: "finished" },
+    ],
+  });
+  open(task, makeTaskRecord("a", { status: "idle" }), makeTaskRecord("b", { status: "running" }),
+    makeTaskRecord("c", { status: "cancelled" }));
+  const list = within(screen.getByRole("tabpanel", { name: "Blockers" }));
+  expect(list.getByText("Requires Idle round or finish").closest("button")?.dataset.relationId).toBe("a");
+  expect(list.getByText("Requires Finish").closest("button")?.dataset.relationId).toBe("b");
+  expect(list.queryByText(/must reach Finished|cancelled prerequisite/i)).toBeNull();
+  expect(screen.getByText("Other upstream")).toBeTruthy();
+});

@@ -102,3 +102,16 @@ it("keeps finished prerequisites accessible when blockers are already shown", ()
   expect(screen.getByText("Ready")).toBeTruthy();
   expect(screen.queryByText("Already listed")).toBeNull();
 });
+
+it("preserves the declared idle edge in both directions after an upstream cancellation", () => {
+  const upstream = makeTaskRecord("earlier", { status: "cancelled", task: { title: "Review" } });
+  const dependencies = [{ taskId: upstream.id, condition: "idle" as const }];
+  const next = makeTaskRecord("next", { status: "queued", task: { title: "Summary", dependencies } });
+  const tree = makeTree(upstream.id, [upstream, next]);
+  const view = render(<Relations task={next} tree={tree} />);
+  expect(screen.getByRole("button", { name: /Open upstream Task Review/ }).getAttribute("aria-description"))
+    .toBe("Dependency · Idle round or finish");
+  view.rerender(<Relations task={upstream} tree={tree} />);
+  expect(screen.getByRole("button", { name: /Open downstream Task Summary/ }).getAttribute("aria-description"))
+    .toBe("Dependency · Idle round or finish");
+});

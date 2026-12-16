@@ -109,8 +109,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
   // Preserve the rendered report after its first visit. The narrow layout
   // shares a scrollport with task context, desktop has an independent reader.
   const saved = choice?.report;
-  const showBlockers = task?.status === "held" && task.activityCount === 0 &&
-    task.blockedBy.some(dep => dep.status !== "finished");
+  const showBlockers = task?.status === "held" && task.activityCount === 0 && task.blockedBy.length > 0;
   const blockersInReader = mode === "Activity" && showBlockers;
   const cancelledWithoutOutput = task?.status === "cancelled" && !hasResult(task) &&
     !task.deliverable.artifacts.length && !task.deliverable.links.length;

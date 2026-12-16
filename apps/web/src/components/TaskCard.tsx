@@ -10,7 +10,7 @@ import { CardUsage } from "./taskDetail/TokenUsage";
 import { CardOutputs, CardPullRequests } from "./CardOutputs";
 import { TaskCardStatus } from "./StatusBadge";
 import { HarnessGlyph, harnessName } from "./workers/WorkerInventory";
-import { formatCount, formatRoundStepCounts, formatTimestamp, slotLabel, taskStateMeta } from "../format";
+import { DEPENDENCY_LABELS, formatCount, formatRoundStepCounts, formatTimestamp, slotLabel, taskStateMeta } from "../format";
 import type { TaskPresentation } from "../model/taskPresentation";
 
 export interface TaskCardProps {
@@ -246,8 +246,9 @@ function TriageBody({ model: m, density }: { model: TaskPresentation; density?: 
           <span className="truncate">{blockers.length === 1 ? "Blocked by 1 task" : signal.text}</span>
         </div>
         {blockers.slice(0, expanded ? 4 : 2).map(task => (
-          <div className="triage-line" key={task.id}>
+          <div className="triage-line" key={task.id} title={`Requires ${DEPENDENCY_LABELS[task.condition].toLowerCase()}`}>
             <span className="truncate">{task.title}</span>
+            {expanded && <span>{DEPENDENCY_LABELS[task.condition]}</span>}
             {expanded && !!task.rounds?.knownSteps && (
               <span className="triage-blocker-progress tabular" title="Reported steps across rounds">
                 {formatRoundStepCounts(task.rounds)}

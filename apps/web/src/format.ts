@@ -12,6 +12,7 @@ import type {
   ActivityStatus,
   CancelState,
   CoordinationState,
+  DependencyCondition,
   ExecutorKind,
   RoundEndReason,
   RoundStats,
@@ -19,6 +20,12 @@ import type {
   TaskState,
   TaskStatus,
 } from "./api/types";
+
+/** Labels describe the edge, separately from the upstream Task's current state. */
+export const DEPENDENCY_LABELS: Record<DependencyCondition, string> = {
+  idle: "Idle round or finish",
+  finished: "Finish",
+};
 
 /* --------------------------------------------------------------------- */
 /* Task status                                                            */
