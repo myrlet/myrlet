@@ -16,7 +16,10 @@ impl RuntimeCore {
             tick.tick().await;
             let now = crate::now_ms();
             seq = (seq + 1).max(now.max(0) as u64);
-            let sample = collector.collect(seq, now);
+            // An all-unsupported boundary is a gap, not an empty reading.
+            let Some(sample) = collector.collect(seq, now) else {
+                continue;
+            };
             let Some(connection) = self.session.connection_id() else {
                 continue;
             };

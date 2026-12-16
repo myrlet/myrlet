@@ -1,15 +1,34 @@
-//! Linux execution-boundary resource sampling for Worker metric history.
+//! Execution-boundary resource sampling for Worker metric history.
 //!
 //! Measurements come from the boundary the Worker runs in: a cgroup/container when one is
-//! detected, otherwise the VM or host. CPU and disk I/O are deltas over the actual elapsed
-//! interval; gauges (memory, disk capacity) are current readings. A missing, unsupported,
-//! unbounded, or unattributable value stays `None`; an observed zero stays `Some(0)`.
+//! detected, otherwise the VM or host. Linux reads cgroup files and `/proc`; a macOS host has
+//! neither and reads its native host statistics instead. CPU and disk I/O are deltas over the
+//! actual elapsed interval; gauges (memory, disk capacity) are current readings. A missing,
+//! unsupported, unbounded, or unattributable value stays `None`; an observed zero stays
+//! `Some(0)`. A sample with no measurement at all is not produced.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use protocol::{CpuMetrics, DiskMetrics, MemoryMetrics, MetricScope, WorkerMetricSample};
+
+#[cfg(target_os = "macos")]
+use super::macos as native;
+#[cfg(target_os = "macos")]
+use native::disk_capacity;
+
+/// Host readings for a platform without `/proc`. Linux reads its host through `/proc`.
+#[cfg(not(target_os = "macos"))]
+mod native {
+    pub(super) fn cpu_busy_ticks() -> Option<u64> {
+        None
+    }
+
+    pub(super) fn memory() -> Option<(u64, u64)> {
+        None
+    }
+}
 
 /// One collector bound to a filesystem root (`/` in production, a fixture in tests).
 pub struct MetricsCollector {
@@ -49,7 +68,11 @@ impl MetricsCollector {
     /// Collect one sample. The caller supplies the persistent `sampleSeq`; `intervalMs` is
     /// measured from the previous collection attempt, and rates are `None` on the first
     /// sample or after a counter reset.
-    pub fn collect(&mut self, sample_seq: u64, sampled_at_ms: i64) -> WorkerMetricSample {
+    ///
+    /// Returns `None` when no CPU usage, memory, or disk value was measured, so an unsupported
+    /// boundary cannot pass for a fresh reading. The CPU count alone does not count: it falls
+    /// back to the process's available parallelism on every platform.
+    pub fn collect(&mut self, sample_seq: u64, sampled_at_ms: i64) -> Option<WorkerMetricSample> {
         let now = Instant::now();
         let previous = self.last_collect_at.unwrap_or(self.started_at);
         let interval_ms = now.duration_since(previous).as_millis() as u64;
@@ -84,7 +107,17 @@ impl MetricsCollector {
         let (memory_used, memory_capacity) = read_memory(&self.root, self.scope, &membership);
         let (disk_total, disk_available) = disk_capacity(&self.home);
 
-        WorkerMetricSample {
+        let measured = [usage_cores, read_bytes_per_second, write_bytes_per_second]
+            .iter()
+            .any(Option::is_some)
+            || [memory_used, memory_capacity, disk_total, disk_available]
+                .iter()
+                .any(Option::is_some);
+        if !measured {
+            return None;
+        }
+
+        Some(WorkerMetricSample {
             sample_seq,
             sampled_at_ms,
             interval_ms,
@@ -103,7 +136,7 @@ impl MetricsCollector {
                 read_bytes_per_second,
                 write_bytes_per_second,
             },
-        }
+        })
     }
 }
 
@@ -214,11 +247,12 @@ fn read_counters(root: &Path, scope: MetricScope, membership: &CgroupMembership)
     let io = read_cgroup_io(root, membership);
     Counters {
         cpu_ns: read_cgroup_cpu_ns(root, membership).or_else(|| {
-            // A bare host or VM reports its whole /proc/stat, which is the host boundary.
+            // A bare host or VM reports its whole /proc/stat, which is the host boundary;
+            // without /proc the platform's native host counters are that boundary.
             if scope == MetricScope::Container {
                 None
             } else {
-                read_proc_stat_busy_ns(root)
+                read_proc_stat_busy_ns(root).or_else(|| ticks_to_ns(native::cpu_busy_ticks()?))
             }
         }),
         read_bytes: io.map(|(read, _)| read),
@@ -332,22 +366,17 @@ fn read_memory(
         return (None, None);
     }
     // A host or VM reports its own memory; the boundary is the machine.
-    let Some(meminfo) = read_text(root, "proc/meminfo") else {
-        return (None, None);
-    };
-    let Some(total_kib) = meminfo_field(&meminfo, "MemTotal") else {
-        return (None, None);
-    };
-    let Some(available_kib) = meminfo_field(&meminfo, "MemAvailable") else {
-        return (None, None);
-    };
-    let Some(total) = total_kib.checked_mul(1_024) else {
-        return (None, None);
-    };
-    let Some(available) = available_kib.checked_mul(1_024) else {
-        return (None, None);
-    };
-    (Some(total.saturating_sub(available)), Some(total))
+    read_text(root, "proc/meminfo")
+        .and_then(|meminfo| parse_meminfo(&meminfo))
+        .or_else(native::memory)
+        .map_or((None, None), |(used, total)| (Some(used), Some(total)))
+}
+
+/// `(MemTotal - MemAvailable, MemTotal)` in bytes.
+fn parse_meminfo(meminfo: &str) -> Option<(u64, u64)> {
+    let total = meminfo_field(meminfo, "MemTotal")?.checked_mul(1_024)?;
+    let available = meminfo_field(meminfo, "MemAvailable")?.checked_mul(1_024)?;
+    Some((total.saturating_sub(available), total))
 }
 
 /// `max` and the near-`u64::MAX` v1 sentinel both mean unbounded.
@@ -386,18 +415,22 @@ fn read_proc_stat_busy_ns(root: &Path) -> Option<u64> {
     let total: u64 = ticks.iter().sum();
     let idle = ticks.get(3).copied().unwrap_or(0) + ticks.get(4).copied().unwrap_or(0);
     let busy = total.saturating_sub(idle);
-    let hz = clock_ticks_per_second()?;
-    busy.checked_mul(1_000_000_000).map(|ns| ns / hz)
+    ticks_to_ns(busy)
 }
 
-#[cfg(target_os = "linux")]
+fn ticks_to_ns(ticks: u64) -> Option<u64> {
+    let hz = clock_ticks_per_second()?;
+    ticks.checked_mul(1_000_000_000).map(|ns| ns / hz)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn clock_ticks_per_second() -> Option<u64> {
     // SAFETY: sysconf with _SC_CLK_TCK has no pointer arguments or preconditions.
     let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
     (ticks > 0).then_some(ticks as u64)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn clock_ticks_per_second() -> Option<u64> {
     None
 }
@@ -502,7 +535,7 @@ fn disk_capacity(path: &Path) -> (Option<u64>, Option<u64>) {
     )
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn disk_capacity(_path: &Path) -> (Option<u64>, Option<u64>) {
     (None, None)
 }
@@ -555,7 +588,7 @@ mod tests {
         let directory = fixture(&[]);
         let mut collector = MetricsCollector::new(directory.path(), directory.path());
         std::thread::sleep(std::time::Duration::from_millis(25));
-        let sample = collector.collect(1, 1_000);
+        let sample = collector.collect(1, 1_000).expect("measured sample");
         assert!(
             sample.interval_ms >= 10,
             "the first interval measures from construction, not a 1 ms sentinel: {}",
@@ -591,7 +624,7 @@ mod tests {
         let mut collector = MetricsCollector::new(directory.path(), directory.path());
         assert_eq!(collector.scope, MetricScope::Container);
 
-        let first = collector.collect(1, 1_000);
+        let first = collector.collect(1, 1_000).expect("measured sample");
         assert_eq!(first.memory.used_bytes, Some(2_048));
         assert_eq!(first.memory.capacity_bytes, Some(8_192));
 
@@ -610,7 +643,7 @@ mod tests {
             "8:0 rbytes=300 wbytes=600\n",
         )
         .unwrap();
-        let second = collector.collect(2, 2_000);
+        let second = collector.collect(2, 2_000).expect("measured sample");
         assert!(second.cpu.usage_cores.expect("cpu rate") > 0.0);
         assert!(second.disk.read_bytes_per_second.expect("read rate") > 0.0);
         assert!(second.disk.write_bytes_per_second.expect("write rate") > 0.0);
@@ -652,7 +685,7 @@ mod tests {
         let mut collector = MetricsCollector::new(directory.path(), directory.path());
         assert_eq!(collector.scope, MetricScope::Container);
 
-        let first = collector.collect(1, 1_000);
+        let first = collector.collect(1, 1_000).expect("measured sample");
         // The first sample has no counter baseline, so rates are unknown, not zero.
         assert_eq!(first.sample_seq, 1);
         assert_eq!(first.cpu.usage_cores, None);
@@ -674,7 +707,7 @@ mod tests {
             "8:0 rbytes=3000 wbytes=6000 rios=1 wios=2\n",
         )
         .unwrap();
-        let second = collector.collect(2, 2_000);
+        let second = collector.collect(2, 2_000).expect("measured sample");
         assert!(second.interval_ms >= 1);
         let usage = second.cpu.usage_cores.expect("a positive delta rates");
         assert!(usage > 0.0, "usage {usage}");
@@ -688,7 +721,7 @@ mod tests {
     fn an_unsupported_cgroup_reports_unknown_not_zero() {
         let directory = fixture(&[(".dockerenv", ""), ("proc/self/cgroup", "0::/docker/abc\n")]);
         let mut collector = MetricsCollector::new(directory.path(), directory.path());
-        let sample = collector.collect(1, 1_000);
+        let sample = collector.collect(1, 1_000).expect("measured sample");
         assert_eq!(sample.cpu.usage_cores, None);
         assert_eq!(sample.memory.used_bytes, None);
         assert_eq!(sample.memory.capacity_bytes, None);
@@ -699,6 +732,17 @@ mod tests {
     }
 
     #[test]
+    fn a_sample_with_no_measurement_is_not_produced() {
+        // An unsupported cgroup and an unreadable Worker home leave every reading unknown;
+        // the CPU count alone must not make that look like a fresh sample.
+        let directory = fixture(&[(".dockerenv", ""), ("proc/self/cgroup", "0::/docker/abc\n")]);
+        let home = directory.path().join("missing-home");
+        let mut collector = MetricsCollector::new(home, directory.path());
+        assert!(collector.collect(1, 1_000).is_none());
+        assert!(collector.collect(2, 2_000).is_none());
+    }
+
+    #[test]
     fn a_counter_reset_reports_unknown_for_that_interval() {
         let directory = fixture(&[
             (".dockerenv", ""),
@@ -706,13 +750,13 @@ mod tests {
             ("sys/fs/cgroup/docker/abc/cpu.stat", "usage_usec 5000\n"),
         ]);
         let mut collector = MetricsCollector::new(directory.path(), directory.path());
-        collector.collect(1, 1_000);
+        collector.collect(1, 1_000).expect("measured sample");
         fs::write(
             directory.path().join("sys/fs/cgroup/docker/abc/cpu.stat"),
             "usage_usec 1\n",
         )
         .unwrap();
-        let reset = collector.collect(2, 2_000);
+        let reset = collector.collect(2, 2_000).expect("measured sample");
         assert_eq!(
             reset.cpu.usage_cores, None,
             "a reset is not a negative rate"
@@ -722,7 +766,7 @@ mod tests {
             "usage_usec 5001\n",
         )
         .unwrap();
-        let recovered = collector.collect(3, 3_000);
+        let recovered = collector.collect(3, 3_000).expect("measured sample");
         assert!(
             recovered.cpu.usage_cores.is_some(),
             "the new baseline rates"
@@ -753,7 +797,14 @@ mod tests {
             ("sys/fs/cgroup/docker/new/memory.current", "4096\n"),
         ]);
         let mut collector = MetricsCollector::new(directory.path(), directory.path());
-        assert_eq!(collector.collect(1, 1_000).memory.used_bytes, Some(1_024));
+        assert_eq!(
+            collector
+                .collect(1, 1_000)
+                .expect("measured sample")
+                .memory
+                .used_bytes,
+            Some(1_024)
+        );
 
         // The process moved cgroups; the next collection must follow the new membership
         // instead of reusing the membership captured with the previous sample.
@@ -762,7 +813,14 @@ mod tests {
             "0::/docker/new\n",
         )
         .unwrap();
-        assert_eq!(collector.collect(2, 2_000).memory.used_bytes, Some(4_096));
+        assert_eq!(
+            collector
+                .collect(2, 2_000)
+                .expect("measured sample")
+                .memory
+                .used_bytes,
+            Some(4_096)
+        );
     }
 
     #[test]
@@ -779,9 +837,9 @@ mod tests {
         assert_eq!(parse_io_stat(""), None);
     }
 
-    /// `clock_ticks_per_second` is Linux-only, so this conversion cannot be exercised
-    /// on another platform.
-    #[cfg(target_os = "linux")]
+    /// `clock_ticks_per_second` is only known on Linux and macOS, so this conversion cannot
+    /// be exercised on another platform.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn proc_stat_busy_time_parses_without_a_cgroup() {
         let directory = fixture(&[("proc/stat", "cpu  10 0 10 80 0 0 0 0 0 0\n")]);
