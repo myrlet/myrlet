@@ -1,7 +1,7 @@
 import { Tooltip as Base } from "@base-ui/react/tooltip";
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 
-export function Tooltip({ label, children }: { label: string; children: ReactElement }) {
+export function Tooltip({ label, children }: { label: ReactNode; children: ReactElement }) {
   return (
     <Base.Root disableHoverablePopup>
       <Base.Trigger render={children} delay={150} />

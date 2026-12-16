@@ -50,10 +50,10 @@ describe("ResultAndArtifacts Task Result presence", () => {
     await waitFor(() => expect(screen.queryByRole("navigation")).toBeNull());
   });
 
-  it("states the empty case for a Task with no Result and no artifacts", () => {
+  it("states the empty case for a Task with no Result, links or artifacts", () => {
     renderDeliverables(makeTaskRecord("neither"));
     expect(screen.queryByRole("button", { name: "View result" })).toBeNull();
-    expect(screen.getByText("No Result or artifacts yet.")).toBeTruthy();
+    expect(screen.getByText("No deliverables yet.")).toBeTruthy();
   });
 
   it("shows an Artifact-only Task without inventing a Result", () => {
@@ -82,16 +82,15 @@ it("keeps attachments download-only, without reading their bytes on render", () 
   expect(client.getTaskArtifact).not.toHaveBeenCalled();
 });
 
-it("keeps GitHub links distinct from code samples and never duplicates them", async () => {
+it("keeps unregistered GitHub links inside the original report", async () => {
   const url = "https://github.com/example/demo/issues/29";
   renderDeliverables(
     makeTaskRecord("links", {
       deliverable: withResult(`[Issue](${url}) ${url} \`https://github.com/example/demo/pull/31\` \`{ status }\``),
     }),
   );
-  const strip = await screen.findByRole("list", { name: "Deliverable links" });
-  expect(strip.querySelectorAll("a")).toHaveLength(1);
-  expect(strip.querySelector("a")?.href).toBe(url);
+  expect((await screen.findByRole("link", { name: /Issue/ })).getAttribute("href")).toBe(url);
+  expect(screen.queryByRole("list", { name: "Deliverable links" })).toBeNull();
   expect(screen.getByText("{ status }").hasAttribute("data-short")).toBe(true);
 });
 
@@ -205,6 +204,7 @@ it("shows each current Deliverable entry's own source Round", () => {
     }),
   });
   render(<ResultAndArtifacts task={task} onCopyText={vi.fn()} />);
-  expect(screen.getByText("Round 1")).toBeTruthy();
-  expect(screen.getByText("Round 2")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Download report.md" }).getAttribute("aria-description")).toBe("Registered in Round 1");
+  expect(screen.getByRole("link").getAttribute("aria-description")).toBe("Registered in Round 2");
+  expect(screen.queryByText(/^Round \d+$/)).toBeNull();
 });

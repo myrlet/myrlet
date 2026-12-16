@@ -1,6 +1,6 @@
 import type { HubClient } from "../api/client";
 import type { SnapshotTaskSummary, TaskRecord } from "../api/types";
-import { cardFacts, cardRound, cardRoundNumber, outputLinks, type CardRound } from "../model/triage";
+import { cardFacts, cardRound, cardRoundNumber, type CardRound } from "../model/triage";
 
 type CardFacts = ReturnType<typeof cardFacts>;
 export type CardFactsMap = ReadonlyMap<string, CardFacts | null>;
@@ -12,7 +12,6 @@ const MAX_READS = 3;
 export function createCardFactReads(client: HubClient, publish: (facts: CardFactsMap, rounds: CardRoundsMap) => void) {
   const cache = new Map<string, CardFacts | null>();
   const rounds = new Map<string, CardRound>();
-  const reports = new Map<string, { sha: string; urls: string[] }>();
   // A revision fences replies that started before a link was added or removed.
   const invalidated = new Map<string, symbol>();
   const active = new Map<string, AbortController>();
@@ -37,25 +36,8 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
   }
 
   function store(record: TaskRecord) {
-    const { id, deliverable: { result } } = record;
-    invalidated.delete(id);
-    const facts = cardFacts(record);
-    const previous = reports.get(id);
-    if (result && previous?.sha === result.sha256) {
-      facts.links = outputLinks(facts.links, previous.urls);
-    } else {
-      reports.delete(id);
-      if (result && /github\.com\//i.test(result.markdown)) {
-        void import("../model/resultLinks").then(({ resultLinks }) => {
-          if (cache.get(id) !== facts) return;
-          const urls = resultLinks(result.markdown);
-          reports.set(id, { sha: result.sha256, urls });
-          cache.set(id, { ...facts, links: outputLinks(facts.links, urls) });
-          changed();
-        }).catch(() => { /* Registered links remain available without the Markdown chunk. */ });
-      }
-    }
-    cache.set(id, facts);
+    invalidated.delete(record.id);
+    cache.set(record.id, cardFacts(record));
     changed();
   }
 
@@ -136,7 +118,6 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
     for (const id of cache.keys()) {
       if (!byId.has(id)) {
         cache.delete(id);
-        reports.delete(id);
         changed();
       }
     }
@@ -183,7 +164,6 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
     active.clear();
     lastSelected = null;
     cache.clear();
-    reports.clear();
     invalidated.clear();
     rounds.clear();
   }

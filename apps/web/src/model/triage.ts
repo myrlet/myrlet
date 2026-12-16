@@ -24,20 +24,11 @@ export function classifyLink(link: LinkMetadata) {
 
 export type ClassifiedLink = NonNullable<ReturnType<typeof classifyLink>>;
 
-/** Only rendered GitHub anchors supplement registered outputs. Keep authored links first. */
-export function outputLinks(registered: readonly ClassifiedLink[], urls: readonly string[]) {
-  const links = [...registered];
-  const key = (link: ClassifiedLink) => `${link.kind}:${link.fullLabel.toLowerCase()}`;
-  const seen = new Set(registered.map(key));
-  for (const url of urls) {
-    const link = classifyLink({ id: url, url, title: null });
-    if (!link || link.kind === "external" || seen.has(key(link))) continue;
-    seen.add(key(link));
-    links.push(link);
-  }
-  return links;
+export function linkSource(link: ClassifiedLink) {
+  if (link.sourceRoundNumber != null) return `Registered in Round ${link.sourceRoundNumber}`;
 }
 
+/** Cards and the Links section use only explicitly registered Deliverable Links. */
 export function outputsOf(deliverable?: Deliverable) {
   const artifacts = deliverable?.artifacts ?? [];
   const isImage = (file: (typeof artifacts)[number]) => file.mediaType?.toLowerCase().startsWith("image/");

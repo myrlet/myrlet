@@ -272,10 +272,13 @@ export function computeAtlasEdges(
     const sourceY = down ? upperBottom + 5 : lower.y - 5;
     const targetY = down ? lower.y - 5 : upperBottom + 5;
     const labelY = round((ceiling + lower.y) / 2);
-    return {
-      path: `M ${sourceX} ${sourceY} V ${labelY} H ${targetX} V ${targetY}`,
-      labelX: (sourceX + targetX) / 2, labelY, sourceX, sourceY, targetX, targetY,
-    };
+    // Leave a short straight approach so the arrow points at the card edge.
+    const radius = Math.min(8, Math.abs(labelY - sourceY) / 2, Math.abs(targetY - labelY) / 2);
+    const dx = Math.sign(targetX - sourceX) * radius;
+    const dy = (down ? 1 : -1) * radius;
+    const path = `M ${sourceX} ${sourceY} V ${labelY - dy} Q ${sourceX} ${labelY} ${sourceX + dx} ${labelY} ` +
+      `H ${targetX - dx} Q ${targetX} ${labelY} ${targetX} ${labelY + dy} V ${targetY}`;
+    return { path, labelX: (sourceX + targetX) / 2, labelY, sourceX, sourceY, targetX, targetY };
   }
 
   // A link that skips a lane needs a clear horizontal corridor between

@@ -15,18 +15,19 @@ import { TaskWorkbench } from "./TaskWorkbench";
 const empty = { current: null };
 const copy = vi.fn();
 const inspect = vi.fn();
-function Harness({ tasks }: { tasks: TaskRecord[] }) {
+function Harness({ tasks, pending, error }: { tasks: TaskRecord[]; pending?: string; error?: string }) {
   const [id, setId] = useState<string | null>(null);
   const nav = useWorkspaceNavigation(async (next) => setId(next));
   const hub = {
     connection: "connected",
-    selectedTask: tasks.find((t) => t.id === id),
+    selectedTask: id === pending ? null : tasks.find((t) => t.id === id),
+    detailLoading: id === pending && !error,
     tasks: tasks.map((t) =>
       makeSnapshot(t.id, { title: t.task.title, ...taskStateOf(t), dependencies: t.task.dependencies }),
     ),
     workers: [makeWorker("online", { inventory: { slots: 2, capabilities: ["cpu"], executors: [] } })],
     selectedTree: null,
-    detailError: null,
+    detailError: error ?? null,
     clientRef: empty,
     snapshot: null,
   } as unknown as WorkspaceHub;
@@ -68,7 +69,7 @@ describe("Floating workbench", () => {
     expect(screen.getByRole("tabpanel", { name: "Activity" })).toBeTruthy();
     expect(screen.queryByText("Recent activity")).toBeNull();
     fireEvent.keyDown(dialog, { key: "j" });
-    expect(screen.getByText("No Result or artifacts yet.")).toBeTruthy();
+    expect(screen.getByText("No deliverables yet.")).toBeTruthy();
     expect(screen.getByText("2 / 2")).toBeTruthy();
     expect(screen.queryByRole("tab", {name:"JSON"})).toBeNull();
     fireEvent.click(screen.getByRole("button", {name:"Task actions"}));
@@ -85,6 +86,19 @@ describe("Floating workbench", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(screen.getByText("Open")));
   });
+  it("shares a matching recorded time but keeps different durations distinct", () => {
+    const finished = (activeMs: number) => makeTaskRecord(`time-${activeMs}`, {
+      status: "finished", createdAtMs: 1000, finishedAtMs: 91000,
+      rounds: emptyRoundStats({ observed: 1, settled: 1, activeMs }),
+    });
+    const dialog = open(finished(90000), finished(60000));
+    expect(screen.getByText("Active time & duration")).toBeTruthy();
+    expect(screen.getAllByText("1m 30s")).toHaveLength(1);
+    fireEvent.keyDown(dialog, { key: "j" });
+    expect(screen.getByText("Active time").nextElementSibling?.textContent).toBe("1m");
+    expect(screen.getByText("Duration").nextElementSibling?.textContent).toBe("1m 30s");
+  });
+
   it("opens an Idle claim on Activity and keeps the selected view when it finishes", async () => {
     const idle = makeTaskRecord("live", {
       status: "idle", claimedWorkerId: "online", slotId: "slot-2", claimedAtMs: Date.now() - 600000,
@@ -180,6 +194,43 @@ describe("Floating workbench", () => {
     expect(screen.getByText("Task held")).toBeTruthy();
     expect(screen.getByRole("dialog")).toBe(dialog);
   });
+  it("holds the outgoing panes inert until the related task arrives", () => {
+    const tasks = [makeTaskRecord("one", { task: { dependencies: [{ taskId: "two", condition: "finished" }] } }),
+      makeTaskRecord("two", { status: "finished" })];
+    const view = render(<Harness tasks={tasks} pending="two" />);
+    fireEvent.click(screen.getByText("Open"));
+    const dialog = screen.getByRole("dialog");
+    const original = dialog.querySelector(".bench-split");
+    const relation = dialog.querySelector<HTMLButtonElement>('[data-relation-id="two"]')!;
+    relation.focus();
+    fireEvent.click(relation);
+    expect(document.activeElement).toBe(dialog);
+    expect(dialog.querySelector(".bench-split[inert]")).toBe(original);
+    expect(dialog.querySelector(".bench-modes[inert]")).toBeTruthy();
+    expect(dialog.querySelector('[aria-label="Task actions"]')?.closest("[inert]")).toBeTruthy();
+    expect(screen.getByLabelText("Back to previous task").closest("[inert]")).toBeNull();
+    view.rerender(<Harness tasks={tasks} />);
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(screen.getByRole("heading", { name: "Task two" })).toBeTruthy();
+    expect(dialog.querySelector(".bench-split[inert]")).toBeNull();
+    expect(screen.getByRole("tab", { name: "Deliverables", selected: true })).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Back to previous task"));
+    expect(document.activeElement?.getAttribute("data-relation-id")).toBe("two");
+  });
+  it("drops the previous view on a failed step without replacing the task dialog", () => {
+    const tasks = [makeTaskRecord("one"), makeTaskRecord("two")];
+    const view = render(<Harness tasks={tasks} pending="two" />);
+    fireEvent.click(screen.getByText("Open"));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.keyDown(dialog, { key: "j" });
+    expect(dialog.querySelector(".bench-split[inert]")).toBeTruthy();
+    view.rerender(<Harness tasks={tasks} pending="two" error="Read failed" />);
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(dialog.classList.contains("task-workbench")).toBe(true);
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.queryByText("Task one")).toBeNull();
+    expect(screen.queryByLabelText("Task actions")).toBeNull();
+  });
   it("explains a cancelled blocker and keeps diagnostics available when changing views", () => {
     open(makeTaskRecord("held", {
       status: "held",
@@ -194,7 +245,7 @@ describe("Floating workbench", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(screen.getByRole("tab", { name: "Round history" }));
     expect(within(screen.getByLabelText("Task context")).getByText(/A cancelled prerequisite/)).toBeTruthy();
-    expect(screen.getByText(/No Rounds yet/)).toBeTruthy();
+    expect(screen.getByText(/No rounds yet/)).toBeTruthy();
   });
   it("shows only real capability gaps and opens the worker view", () => {
     open(

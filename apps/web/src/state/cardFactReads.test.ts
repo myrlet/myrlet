@@ -85,11 +85,11 @@ it("shares one Round read with the reader, then drops it on Idle and rejects an 
   }
 });
 
-it("keeps running progress visible while reading PRs and drops links when the Result is replaced", async () => {
+it("keeps progress independent and drops a removed registration even when its URL remains in the Result", async () => {
   const getTaskRound = vi.fn().mockResolvedValue(detail(2));
   const task = makeTaskRecord("run", {
     status: "running", updatedAtMs: 2, rounds: running(2).rounds,
-    deliverable: { links: [], artifacts: [], result: {
+    deliverable: { links: [{ id: "pr", url: "https://github.com/org/project/pull/42", title: null }], artifacts: [], result: {
       markdown: "https://github.com/org/project/pull/42", sha256: "a".repeat(64), recordedAtMs: 2,
     } },
   });
@@ -111,7 +111,7 @@ it("keeps running progress visible while reading PRs and drops links when the Re
     expect(getTask).toHaveBeenCalledTimes(1);
     expect(getTaskRound).toHaveBeenCalledTimes(1);
     reads.update([running(2)], visible, "run", { ...task, updatedAtMs: 3, deliverable: {
-      ...task.deliverable, result: { markdown: "New report", sha256: "b".repeat(64), recordedAtMs: 3 },
+      ...task.deliverable, links: [],
     } }, []);
     await waitFor(() => expect(links).toEqual([]));
   } finally {
@@ -147,6 +147,22 @@ it("refreshes visible links at an unchanged timestamp and fences invalidated rep
     await waitFor(() => expect(seen).toEqual(["PR #1", "PR #3"]));
     render(true);
     expect(getTask).toHaveBeenCalledTimes(3);
+  } finally {
+    reads.dispose();
+  }
+});
+
+it("does not read settled replies to find unregistered PR links", async () => {
+  const rounds = emptyRoundStats({ observed: 1, settled: 1 });
+  const task = makeTaskRecord("run", { status: "idle", rounds, updatedAtMs: 1 });
+  const getTask = vi.fn().mockResolvedValue({ task });
+  const getTaskRound = vi.fn();
+  const seen = vi.fn();
+  const reads = createCardFactReads({ getTask, getTaskRound } as unknown as HubClient, facts => seen(facts.get("run")?.links));
+  try {
+    reads.update([makeSnapshot("run", { status: "idle", rounds, updatedAtMs: 1 })], new Set(["run"]), undefined, null, []);
+    await waitFor(() => expect(seen).toHaveBeenCalledWith([]));
+    expect(getTaskRound).not.toHaveBeenCalled();
   } finally {
     reads.dispose();
   }

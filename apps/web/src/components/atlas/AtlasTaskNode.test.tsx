@@ -64,6 +64,32 @@ function visibleFacts(container: HTMLElement): readonly string[] {
 }
 
 describe("Atlas Task card information allocation", () => {
+  it("distinguishes a worker from its harness and the model reported by the run", () => {
+    const card = (model: string | null, name: string) => {
+      const task = makeTaskRecord("identity", { status: "running", claimedWorkerId: "machine", executorKind: "codex",
+        run: { executorKind: "codex", model, startedAtMs: 1, endedAtMs: null, sessionId: null } });
+      return <TaskCard presentation={selectTaskPresentation(task, { workers: [makeWorker("machine", { name })] })} />;
+    };
+    const view = render(card("gateway/deepseek-v3", "Build A"));
+    const identity = () => view.container.querySelector<HTMLElement>(".worker-mark")?.dataset;
+    const color = identity()?.ink;
+    expect(color).toBeDefined();
+    expect(identity()?.initials).toBe("BA");
+    expect(view.container.querySelector('.triage-executor [data-kind="codex"]')).toBeTruthy();
+    expect(view.container.querySelector('.card-runtime .triage-executor + [data-family="deepseek"]')).toBeTruthy();
+    expect(view.container.querySelector('.card-runtime .worker-mark')).toBeNull();
+    view.rerender(card("gpt-5", "Renamed"));
+    expect(identity()?.ink).toBe(color);
+    expect(identity()?.initials).toBe("RE");
+    expect(view.container.querySelector('.model-glyph[data-family="openai"]')).toBeTruthy();
+    view.rerender(card("custom/model", "Renamed"));
+    expect(view.container.querySelector(".model-glyph[data-family]")).toBeNull();
+    expect(view.container.querySelector(".model-glyph")?.getAttribute("title")).toContain("custom/model");
+    view.rerender(card(null, "Renamed"));
+    expect(view.container.querySelector(".model-glyph")).toBeNull();
+    expect(view.container.querySelector(".card-runtime")).toBeNull();
+  });
+
   it("keeps the Worker, Harness and live Round separate from cumulative counts in Fit", () => {
     const task = makeSnapshot("multi", {
       status: "running", claimedWorkerId: "w", executorKind: "codex", workerOnline: true,

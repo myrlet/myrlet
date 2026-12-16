@@ -1,5 +1,5 @@
 import { ArrowUpRight, CircleDot, GitPullRequest, Link } from "lucide-react";
-import type { ClassifiedLink } from "../../model/triage";
+import { linkSource, type ClassifiedLink } from "../../model/triage";
 
 export function OutputLink({ link, compact = false }: { link: ClassifiedLink; compact?: boolean }) {
   const pr = link.kind === "github_pr";
@@ -11,7 +11,8 @@ export function OutputLink({ link, compact = false }: { link: ClassifiedLink; co
       rel="noopener noreferrer"
       className="triage-chip output-link"
       data-pr={pr || undefined}
-      title={link.title ? `${link.title} · ${link.url}` : link.url}
+      aria-description={linkSource(link)}
+      title={[link.title, linkSource(link), link.url].filter(Boolean).join(" · ")}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >

@@ -1,3 +1,5 @@
+import { WorkerMark } from "../workers/WorkerMark";
+import { ModelGlyph } from "../workers/ModelGlyph";
 import { useMemo, useState, type ReactNode } from "react";
 import { formatRelativeTime, formatTimestamp, slotLabel } from "../../format";
 import { ChevronDown, ChevronRight, Copy, Monitor, Timer, Clock3 } from "lucide-react";
@@ -43,9 +45,19 @@ export function TaskContext({
   const connected = hub.connection === "connected";
   const executor = task.run?.executorKind ?? m.executorKind;
   const preferredHarness = executor && !task.executorKind && !task.run?.executorKind;
-  const harness = executor ? `${preferredHarness ? "Preferred harness" : "Harness"} · ${harnessName(executor)}` : null;
+  const assigned = m.worker.kind === "assigned" && m.worker.workerId;
+  const runModel = task.run?.model?.trim();
+  const harness = executor ? `${preferredHarness ? "Preferred harness" : "Harness"} · ${harnessName(executor)}` : undefined;
+  const harnessIcon = executor && (
+    <span className="context-harness" role="img" title={harness} aria-label={harness}>
+      <HarnessGlyph kind={executor} />
+    </span>
+  );
   const plan = task.status === "running" && connected && task.workerOnline && onOpenPlan ? m.currentPlan : null;
   const live = task.kind === "execution" ? isLiveStatus(task.status) : false;
+  // Share the displayed value only at the current precision, never while the
+  // wall clock is ticking. Neither measure substitutes for missing telemetry.
+  const sameTime = !live && m.activeTime !== "—" && m.activeTime === m.duration;
   const [expanded, setExpanded] = useState(initiallyExpanded);
   const routing = [
     ["Preferred model", task.task.execution?.preferredModel],
@@ -74,11 +86,7 @@ export function TaskContext({
         {!connected && <p role="status">Reconnecting · Last known task data</p>}
         {(m.worker.kind !== "none" || executor || compact) && (
           <div className="context-identity">
-            {executor && harness ? (
-              <span className="context-harness" role="img" title={harness} aria-label={harness}>
-                <HarnessGlyph kind={executor} />
-              </span>
-            ) : m.worker.kind !== "none" && <Monitor size={16} aria-hidden />}
+            {assigned ? <WorkerMark id={assigned} label={m.worker.label} /> : m.worker.kind !== "none" && <Monitor size={16} aria-hidden />}
             <div className="context-agent">
               {m.worker.kind !== "none" && (
                 <div className="context-worker" title={m.worker.title}>
@@ -88,10 +96,14 @@ export function TaskContext({
                   {slot && <span>{slot}</span>}
                 </div>
               )}
-              {(executor || task.run?.model) && (
+              {(executor || runModel) && (
                 <div className="context-model">
-                  {executor && <span>{preferredHarness && m.worker.kind !== "preferred" && "Pref "}{harnessName(executor)}</span>}
-                  {task.run?.model && <span title={`Model · ${task.run.model}`}>{task.run.model}</span>}
+                  {executor && <span className="context-engine">
+                    {harnessIcon}{preferredHarness && "Pref "}{harnessName(executor)}
+                  </span>}
+                  {runModel && <span className="context-engine">
+                    <ModelGlyph model={runModel} />{runModel}
+                  </span>}
                 </div>
               )}
             </div>
@@ -103,12 +115,13 @@ export function TaskContext({
             )}
           </div>
         )}
-        {plan && (
-          <button type="button" className="context-plan" onClick={onOpenPlan}
+        {plan && plan.knownSteps > 0 && (
+          <button type="button" className="context-plan" data-source-round={plan.number} onClick={onOpenPlan}
+            title={`Open Round ${plan.number} plan`}
             aria-label={`Open Round ${plan.number} plan${plan.focus ? ` · ${plan.focus}` : ""}`}>
             <span className="context-plan-head tabular">
               <span>Current plan</span>
-              <span>{plan.knownSteps ? `${plan.completedSteps}/${plan.knownSteps} steps` : "No steps reported"}</span>
+              <span>{plan.completedSteps}/{plan.knownSteps} steps</span>
               <ChevronRight size={14} aria-hidden />
             </span>
             {plan.focus && <span className="context-plan-title" title={plan.focus}>
@@ -119,14 +132,16 @@ export function TaskContext({
       </header>
       {(live || m.duration) && (
         <dl className="context-times tabular">
-          <div title="Measured execution across rounds">
-            <dt><Timer size={13} aria-hidden /> Active time</dt>
+          <div title={sameTime ? "Active time and recorded duration at display precision" : "Measured execution across rounds"}>
+            <dt><Timer size={13} aria-hidden /> {sameTime ? "Active time & duration" : "Active time"}</dt>
             <dd>{m.activeTime}</dd>
           </div>
-          <div title={live ? "Time since the claim, including idle time" : "Recorded duration"}>
-            <dt><Clock3 size={13} aria-hidden /> {live ? "Elapsed" : "Duration"}</dt>
-            <dd>{(live ? m.elapsed : m.duration) ?? "—"}</dd>
-          </div>
+          {!sameTime && (
+            <div title={live ? "Time since the claim, including idle time" : "Recorded duration"}>
+              <dt><Clock3 size={13} aria-hidden /> {live ? "Elapsed" : "Duration"}</dt>
+              <dd>{(live ? m.elapsed : m.duration) ?? "—"}</dd>
+            </div>
+          )}
         </dl>
       )}
       {children}

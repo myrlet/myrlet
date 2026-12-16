@@ -108,6 +108,32 @@ describe("useRoundHistory", () => {
     expect(getTaskRounds).toHaveBeenNthCalledWith(4, "t1", 4, 20, expect.anything());
   });
 
+  it("finishes a continuation before coalescing live revisions into one refresh", async () => {
+    let finish!: (value: RoundPage) => void;
+    const continuation = new Promise<RoundPage>(resolve => { finish = resolve; });
+    const getTaskRounds = vi.fn()
+      .mockResolvedValueOnce(page([1], 1))
+      .mockReturnValueOnce(continuation)
+      .mockResolvedValueOnce(page([1], 1))
+      .mockResolvedValueOnce(page([3]));
+    const clientRef = { current: clientWith({ getTaskRounds }) };
+    const { result, rerender } = renderHook(
+      ({ revision }) => useRoundHistory({ taskId: "t1", clientRef, revision }),
+      { initialProps: { revision: 0 } },
+    );
+    await waitFor(() => expect(result.current.hasMore).toBe(true));
+    act(() => { void result.current.loadMore(); });
+    rerender({ revision: 1 });
+    rerender({ revision: 2 });
+    expect(getTaskRounds).toHaveBeenCalledTimes(2);
+    expect(getTaskRounds.mock.calls[1][3].aborted).toBe(false);
+    await act(async () => { finish(page([2], 2)); });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(() => result.current.loadMore());
+    expect(getTaskRounds.mock.calls.map(call => call[1])).toEqual([null, 1, null, 2]);
+    expect(result.current.rounds.map(round => round.number)).toEqual([1, 2, 3]);
+  });
+
   it("uses the fresh cursor when the previous history was complete", async () => {
     const getTaskRounds = vi
       .fn()

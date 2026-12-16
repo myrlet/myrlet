@@ -150,12 +150,12 @@
   white-space: nowrap;
   text-indent: 4px;
 }
-.triage-open:focus-visible + .triage .triage-harness-name {
+.triage-open:focus-visible + .triage .triage-agent > .triage-executor .triage-harness-name {
   grid-template-columns: 1fr;
   opacity: 1;
 }
 @media (hover: hover) and (pointer: fine) {
-  :is(.atlas-node, .slot-task-card):hover .triage-harness-name {
+  :is(.atlas-node, .slot-task-card):hover .triage-agent > .triage-executor .triage-harness-name {
     grid-template-columns: 1fr;
     opacity: 1;
   }
@@ -300,11 +300,7 @@
   font-weight: 500;
   text-decoration: none;
 }
-.output-link[data-pr] {
-  color: var(--status-online-fg);
-  border-color: var(--status-online-border);
-  background: var(--status-online-bg);
-}
+.output-link[data-pr] { color: var(--accent); }
 .output-link:hover {
   border-color: currentColor;
 }
@@ -538,9 +534,9 @@
   height: 1.1em;
 }
 .atlas-node[data-density="expanded"] .triage-plan { gap: var(--card-gap); }
-/* Protect the footer at the lower edge of reading zoom, even with two
-   lines each for the task title and current step. */
-.atlas-node[data-density="expanded"]:has(.triage-step-preview) {
+/* Leave room for a two-line title above a plan or a report with outputs
+   at the lower edge of reading zoom. */
+.atlas-node[data-density="expanded"]:has(.triage-step-preview, .triage-excerpt + .card-outputs) {
   --card-gap: clamp(2px, calc(20px - 22px / var(--atlas-zoom)), 5px);
   padding-block: clamp(6px, calc(26px - 26px / var(--atlas-zoom)), 10px);
 }
@@ -602,8 +598,8 @@
   font-size: var(--card-meta);
   white-space: nowrap;
 }
-.triage-metrics > span { display: inline-flex; align-items: center; gap: 0.35em; }
-.triage-metrics svg, .triage-downstream-title svg { width: 1.1em; height: 1.1em; color: var(--text-muted); }
+.triage-metrics > span, .triage-rounds { display: inline-flex; align-items: center; gap: 0.35em; }
+.triage-metrics svg, .triage-rounds svg, .triage-downstream-title svg { width: 1.1em; height: 1.1em; color: var(--text-muted); }
 .triage-downstream-title svg { display: inline-block; vertical-align: middle; }
 .triage-downstream-title { font-size: var(--card-meta); }
 .triage-run-model { flex: 0 1 auto; max-width: 32%; }
@@ -758,3 +754,39 @@
     height: var(--action-height);
   }
 }
+
+.card-runtime {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  position: relative;
+  font-size: var(--type-fact);
+}
+.card-runtime > * { pointer-events: none; }
+.card-runtime .model-glyph {
+  width: 13px;
+  height: 13px;
+  translate: 0 2px;
+}
+.card-runtime .triage-executor { translate: 0 -1px; }
+.card-runtime .model-glyph > svg { width: 100%; height: 100%; }
+.atlas-node .card-runtime .model-glyph {
+  width: clamp(10px, calc(14px / var(--atlas-zoom)), 17px);
+  height: clamp(10px, calc(14px / var(--atlas-zoom)), 17px);
+}
+.runtime-key {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 2px var(--space-2);
+  line-height: 1.5;
+}
+.runtime-key > span { color: var(--text-muted); }
+.runtime-key strong { font-weight: 550; }
+.triage-agent .worker-mark { margin-inline-start: var(--space-1); }
+.atlas-node .triage-agent .worker-mark {
+  width: clamp(15px, calc(19px / var(--atlas-zoom)), 25px);
+  height: clamp(14px, calc(18px / var(--atlas-zoom)), 22px);
+}
+.atlas-node .worker-mark::before { font-size: clamp(7px, calc(9px / var(--atlas-zoom)), 12px); }

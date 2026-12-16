@@ -46,6 +46,17 @@ describe("AtlasEdgeLayer emphasis", () => {
     }
   });
 
+  it("shares one arrow at a common endpoint and keeps it on the highlighted route", () => {
+    const { container } = render(
+      <AtlasEdgeLayer width={100} height={100} edges={EDGES}
+        subgraph={{ nodeIds: new Set(["c", "d"]), edgeKeys: new Set([EDGES[1].key]) }} />,
+    );
+    expect(container.querySelectorAll(".atlas-port-dot")).toHaveLength(1);
+    expect(container.querySelectorAll("[marker-end]")).toHaveLength(1);
+    expect(container.querySelector("[marker-end]")?.parentElement).toBe(edgePaths(container)[1].parentElement);
+    expect(container.querySelector("marker")?.getAttribute("markerUnits")).toBe("userSpaceOnUse");
+  });
+
   it("emphasizes the selected lineage and recedes unrelated edges", () => {
     const { container } = render(
       <AtlasEdgeLayer

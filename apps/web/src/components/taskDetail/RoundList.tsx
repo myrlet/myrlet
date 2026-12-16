@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { ChevronLeft, ChevronRight, FileText } from "lucide-react";
 import type { HubClient } from "../../api/client";
 import type { RoundDetail, RoundSummary, TaskRecord } from "../../api/types";
@@ -13,6 +13,9 @@ function RoundRow({
   selected,
   report,
   showSeconds,
+  repeatDate,
+  highlighted,
+  inlineOutcome,
   commonOutcome,
   allResults,
   onSelect,
@@ -21,6 +24,9 @@ function RoundRow({
   readonly selected: boolean;
   readonly report: ReturnType<typeof stepReport> | null;
   readonly showSeconds: boolean;
+  readonly repeatDate?: boolean;
+  readonly highlighted?: boolean;
+  readonly inlineOutcome?: string;
   readonly commonOutcome: boolean;
   readonly allResults: boolean;
   readonly onSelect: () => void;
@@ -40,6 +46,8 @@ function RoundRow({
         type="button"
         className="round-row"
         data-round={round.number}
+        data-highlighted={highlighted || undefined}
+        title={`Round ${round.number} · ${formatTimestamp(round.startedAtMs)} · ${outcome}`}
         data-open={round.endedAtMs === null || undefined}
         aria-pressed={selected}
         aria-label={`Round ${round.number}, ${outcome}${round.hasResult ? ", result available" : ""}`}
@@ -47,8 +55,9 @@ function RoundRow({
         onClick={onSelect}
       >
         <span className="round-row-time tabular" title={formatTimestamp(round.startedAtMs)}>
-          {date && <span className="round-row-date">{date}</span>}
+          {date && <span className="round-row-date" data-repeat={repeatDate || undefined}>{date}</span>}
           <span>{time}</span>
+          {inlineOutcome && <span className="round-row-outcome">{inlineOutcome}</span>}
           {round.hasResult && !allResults && <FileText size={12} aria-label="Result available" />}
         </span>
         {!commonOutcome && (
@@ -57,18 +66,16 @@ function RoundRow({
           </span>
         )}
         <span className="round-row-duration tabular">{duration}</span>
-        <span className="round-row-steps tabular" title={knownSteps ? tooltip : steps}>
-          {knownSteps > 0 ? (
-            <>
-              <span className="round-completion" aria-hidden>
-                {report ? <StepMeter report={report} /> : (
-                  <span className="round-summary-fill" style={{ transform: `scaleX(${completedSteps / knownSteps})` }} />
-                )}
-              </span>
-              <span>{count}<span className="visually-hidden"> steps</span></span>
-            </>
-          ) : "—"}
-        </span>
+        {knownSteps > 0 && (
+          <span className="round-row-steps tabular" title={tooltip}>
+            <span className="round-completion" aria-hidden>
+              {report ? <StepMeter report={report} /> : (
+                <span className="round-summary-fill" style={{ transform: `scaleX(${completedSteps / knownSteps})` }} />
+              )}
+            </span>
+            <span>{count}<span className="visually-hidden"> steps</span></span>
+          </span>
+        )}
       </button>
     </li>
   );
@@ -101,13 +108,41 @@ export function RoundList({ task, clientRef, active, selectedNumber, selectedDet
     stats.settled === stats.observed && rounds.every(round => round.endedAtMs !== null);
   const commonReason = complete && rounds.every(round => round.reason === rounds[0].reason) ? rounds[0].reason : null;
   const only = !hasMore && rounds.length === 1 && stats.observed === 1 ? rounds[0] : null;
-  const allResults = only ? only.hasResult : complete && rounds.every(round => round.hasResult);
-  const resultLabel = only ? "Result available" : "All rounds have results";
-  const outcome = only ? roundOutcomeLabel(only.reason, only.endedAtMs) : null;
+  const allResults = complete && rounds.every(round => round.hasResult);
+  const singleOutcome = only && only.reason !== task.status
+    ? only.reason ? ROUND_END_REASON_LABELS[only.reason] : roundOutcomeLabel(null, only.endedAtMs)
+    : undefined;
   const reason = commonReason && ROUND_END_REASON_LABELS[commonReason];
   const pending = loading || (rounds.length === 0 && awaitingFirstPage);
   const list = useRef<HTMLElement>(null);
+  // Link a hovered or focused fact to its source without switching the reader,
+  // moving the list, or mounting a listener for every Activity row.
+  const [highlighted, setHighlighted] = useState<number>();
+  const canHighlight = !active && stats.observed > 1;
+  useEffect(() => {
+    const split = list.current?.closest<HTMLElement>(".bench-split");
+    if (!canHighlight || !split) return;
+    function identify(event: Event) {
+      const source = event.target instanceof Element && event.target.closest<HTMLElement>("[data-source-round]");
+      setHighlighted(source ? Number(source.dataset.sourceRound) : undefined);
+    }
+    const clear = () => setHighlighted(undefined);
+    split.addEventListener("pointerover", identify);
+    split.addEventListener("pointerleave", clear);
+    split.addEventListener("focusin", identify);
+    split.addEventListener("focusout", clear);
+    return () => {
+      split.removeEventListener("pointerover", identify);
+      split.removeEventListener("pointerleave", clear);
+      split.removeEventListener("focusin", identify);
+      split.removeEventListener("focusout", clear);
+      clear();
+    };
+  }, [canHighlight, taskId]);
   const selectedLoaded = rounds.some(round => round.number === selectedNumber);
+  const sourceBeyondPage = canHighlight && hasMore && highlighted != null && highlighted <= stats.observed &&
+    !rounds.some(round => round.number === highlighted);
+  const totals = reason ? `${stats.settled} · ${reason}` : `${formatRoundTotals(stats)} settled`;
   // Round detail already contains its authoritative summary. Keep it visible
   // beyond the page boundary without walking every intervening cursor.
   const outside = hasMore && !selectedLoaded ? detail : null;
@@ -191,18 +226,14 @@ export function RoundList({ task, clientRef, active, selectedNumber, selectedDet
   return (
     <section ref={list} className="round-history-list" aria-label="Round history" onKeyDown={navigate}
       data-common={commonReason || undefined} data-single={only ? true : undefined}>
-      <header className="round-history-head">
-        <span className="round-history-title">{only ? "Round" : "Rounds"}</span>
-        <span className="round-history-count tabular" title={outcome ?? `${formatRoundTotals(stats)} settled`}>
-          {only ? (only.reason ? ROUND_END_REASON_LABELS[only.reason] : outcome)
-            : reason ? <>
-              <span className="round-outcome-full">{stats.settled} settled · {reason}</span>
-              <span className="round-outcome-short">{stats.settled} · {reason}</span>
-            </> : `${formatRoundTotals(stats)} settled`}
+      {stats.observed > 1 && <header className="round-history-head">
+        <span className="round-history-title">Rounds</span>
+        <span className="round-history-count tabular" title={`${formatRoundTotals(stats)} settled`}>
+          {sourceBeyondPage ? `Source · ${highlighted}` : totals}
         </span>
         {allResults && (
-          <span className="round-all-results" title={resultLabel}>
-            <FileText size={13} aria-label={resultLabel} />
+          <span className="round-all-results" title="All rounds have results">
+            <FileText size={13} aria-label="All rounds have results" />
           </span>
         )}
         {latest > 1 && (
@@ -217,7 +248,7 @@ export function RoundList({ task, clientRef, active, selectedNumber, selectedDet
             </button>
           </div>
         )}
-      </header>
+      </header>}
       {error !== null ? (
         <div className="alert alert-error" role="alert">
           <span>{error}</span>
@@ -238,6 +269,10 @@ export function RoundList({ task, clientRef, active, selectedNumber, selectedDet
             <RoundRow
               key={round.number}
               round={round}
+              inlineOutcome={singleOutcome}
+              highlighted={canHighlight && highlighted === round.number}
+              repeatDate={index > 0 && formatTimestamp(rounds[index - 1].startedAtMs).slice(0, 10) ===
+                formatTimestamp(round.startedAtMs).slice(0, 10)}
               report={round === detail ? report : null}
               commonOutcome={commonReason !== null || only !== null}
               allResults={allResults}

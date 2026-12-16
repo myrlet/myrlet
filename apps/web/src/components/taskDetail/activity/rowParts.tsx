@@ -47,14 +47,25 @@ const clock = new Intl.DateTimeFormat(undefined, {
   second: "2-digit",
 });
 
-export function ActivityTime({ ms }: { ms?: number | null }) {
+export function ActivityTime({ ms, source }: { ms?: number | null; source?: string }) {
   if (ms == null) return null;
   const date = new Date(ms);
   if (!Number.isFinite(date.getTime())) return null;
   return (
-    <time className="activity-clock tabular" dateTime={date.toISOString()} title={date.toLocaleString()}>
+    <time className="activity-clock tabular" dateTime={date.toISOString()} title={[date.toLocaleString(), source].filter(Boolean).join(" · ")}>
       {clock.format(date)}
     </time>
+  );
+}
+
+export function ActivityStamp({ ms, seq, round }: { ms?: number | null; seq: number; round?: number | null }) {
+  const sequence = `#${String(seq).padStart(3, "0")}`;
+  const source = round == null ? sequence : `${sequence} · Round ${round}`;
+  return (
+    <span className="log-time" title={source}>
+      {ms == null ? sequence : <ActivityTime ms={ms} source={source} />}
+      {round != null && <span className="log-source">{round < 100 ? `Round ${round}` : `R${round}`}</span>}
+    </span>
   );
 }
 
@@ -99,15 +110,8 @@ export function RowHeader({
   const compactCommand = glyph === Terminal && !!preview;
   const content = (
     <>
-      <span className="log-time" title={sequence}>
-        {timestampMs == null ? sequence : <ActivityTime ms={timestampMs} />}
-      </span>
+      <ActivityStamp ms={timestampMs} seq={seq} round={roundNumber} />
       <ActivityIcon kind={errorKind ? "error" : kind} label={error ?? label} glyph={glyph} />
-      {roundNumber != null && (
-        <span className="log-round" title={`Source Round ${roundNumber}`}>
-          Round {roundNumber}
-        </span>
-      )}
       {kind === "toolCall" && preview && !compactCommand && <span className="log-tool" title={label}>{label}</span>}
       <span className="log-summary" title={preview ?? label}>
         {preview || label}
@@ -131,7 +135,7 @@ export function RowHeader({
       {content}
     </button>
   ) : (
-    <div className="log-line">{content}</div>
+    <div className="log-line" tabIndex={roundNumber == null ? undefined : 0}>{content}</div>
   );
 }
 

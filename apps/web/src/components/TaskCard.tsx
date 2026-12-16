@@ -1,3 +1,5 @@
+import { WorkerMark } from "./workers/WorkerMark";
+import { ModelGlyph } from "./workers/ModelGlyph";
 import { Tooltip } from "../shared/ui/Tooltip";
 import { Activity, ArrowUpRight, Check, Copy, CornerDownRight, FileText, Layers, Lock, Timer, X, ZoomIn, ZoomOut } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
@@ -55,6 +57,7 @@ export function taskCardAriaParts(
   if (presentation.executorKind) {
     parts.push(`${presentation.executorPreferred ? "Preferred Harness" : "Harness"} ${harnessName(presentation.executorKind)}`);
   }
+  if (presentation.runModel) parts.push(`Model ${presentation.runModel}`);
   if (presentation.roundNumber !== null) parts.push(`Round ${presentation.roundNumber}`);
   const plan = presentation.currentPlan;
   if (plan) {
@@ -89,15 +92,40 @@ function ProgressMeter({ completed, known, label }: { completed: number; known: 
   );
 }
 
-export function CardHarness({ model }: { model: TaskPresentation }) {
-  if (!model.executorKind) return null;
-  const name = harnessName(model.executorKind);
-  const label = `${model.executorPreferred ? "Preferred harness" : "Harness"} · ${name}`;
-  return (
-    <span className="triage-executor" role="img" aria-label={label} title={label}>
-      {model.executorPreferred && <span className="triage-preference">Pref</span>}
-      <HarnessGlyph kind={model.executorKind} />
+/** A card keeps the runtime pair together, separate from the assigned Worker. */
+export function CardRuntime({ model }: { model: TaskPresentation }) {
+  const { executorKind, executorPreferred, runModel } = model;
+  if (!executorKind) return <ModelGlyph model={runModel} />;
+  const name = harnessName(executorKind);
+  const label = `${executorPreferred ? "Preferred harness" : "Harness"} · ${name}`;
+  const paired = !executorPreferred && !!runModel?.trim();
+  const harness = (
+    <span className="triage-executor" role="img" aria-label={label} title={paired ? undefined : label}>
+      {executorPreferred && <span className="triage-preference">Pref</span>}
+      <HarnessGlyph kind={executorKind} />
       <span className="triage-harness-name" aria-hidden><span>{name}</span></span>
+    </span>
+  );
+  if (!paired) return <>{harness}<ModelGlyph model={runModel} /></>;
+  return (
+    <Tooltip label={
+      <span className="runtime-key">
+        <span>Harness</span><strong>{name}</strong>
+        <span>Model</span><strong>{runModel}</strong>
+      </span>
+    }>
+      <span className="card-runtime">
+        {harness}
+        <ModelGlyph model={runModel} />
+      </span>
+    </Tooltip>
+  );
+}
+
+function RoundCount({ count }: { count: number }) {
+  return (
+    <span className="triage-rounds" title="Observed rounds">
+      <Layers aria-hidden />{count}<span className="visually-hidden"> rounds</span>
     </span>
   );
 }
@@ -108,7 +136,7 @@ export function CardPlan({ model: m, slotShown, expanded }: {
 }) {
   const { currentPlan, progress, roundNumber, signal } = m;
   const { knownSteps, completedSteps } = currentPlan ?? progress;
-  const total = !currentPlan && (m.observedRounds > 1 || roundNumber !== null);
+  const total = !currentPlan && m.observedRounds > 1;
   const label = currentPlan ? `Round ${roundNumber} steps` : "Reported steps across rounds";
   const idle = m.status === "idle";
   const terminal = m.status === "finished" || m.status === "cancelled";
@@ -127,9 +155,9 @@ export function CardPlan({ model: m, slotShown, expanded }: {
       )}
       {(expanded || slotShown) && !stale && currentPlan?.note && <span className="triage-note">{currentPlan.note}</span>}
       <span className="triage-line tabular">
-        {roundNumber !== null && currentPlan && (m.observedRounds > 1 || !knownSteps) && <span>This round</span>}
-        {(idle || terminal) && roundNumber === null && m.observedRounds > 0 && (
-          <span>{m.observedRounds} {m.observedRounds === 1 ? "round" : "rounds"}</span>
+        {roundNumber !== null && currentPlan && m.observedRounds > 1 && !knownSteps && <span>This round</span>}
+        {(idle || terminal) && roundNumber === null && m.observedRounds > 1 && (
+          <RoundCount count={m.observedRounds} />
         )}
         {knownSteps > 0 ? (
           <>
@@ -252,7 +280,7 @@ function CardMetrics({ model: m, expanded }: { model: TaskPresentation; expanded
   const active = m.activeTime !== "—";
   const timeLabel = m.status === "finished" && m.activeTime === m.duration
     ? "Active time and recorded duration" : "Active time across rounds";
-  const showRounds = m.status === "finished" && m.observedRounds > 0;
+  const showRounds = m.status === "finished" && m.observedRounds > 1;
   const cumulative = m.currentPlan && m.observedRounds > 1 && m.progress.knownSteps > m.currentPlan.knownSteps;
   if (!active && !m.activityCount && !showRounds && !cumulative && !(expanded && m.usage)) return null;
   return (
@@ -262,7 +290,7 @@ function CardMetrics({ model: m, expanded }: { model: TaskPresentation; expanded
           <Layers aria-hidden />{m.progress.completedSteps}/{m.progress.knownSteps} total
         </span>
       )}
-      {showRounds && <span title="Observed rounds"><Layers aria-hidden />{m.observedRounds}<span className="visually-hidden"> rounds</span></span>}
+      {showRounds && <RoundCount count={m.observedRounds} />}
       {active && <span title={timeLabel}><Timer aria-hidden /><span className="visually-hidden">{timeLabel} </span>{m.activeTime}</span>}
       {m.activityCount > 0 && <span title="Activity"><Activity aria-hidden />{formatCount(m.activityCount)}<span className="visually-hidden"> events</span></span>}
       {expanded && <CardUsage usage={m.usage} />}
@@ -303,7 +331,8 @@ export const TaskCard = memo(function TaskCard({
         <TaskCardStatus state={m} />
         <span>{m.statusLabel}</span>
         <span className="triage-agent">
-          <CardHarness model={m} />
+          <CardRuntime model={m} />
+          {!slot && worker.kind === "assigned" && worker.workerId && <WorkerMark id={worker.workerId} label={worker.label} />}
           <span className="triage-owner truncate" title={worker.title} data-kind={worker.kind}>
             {slot ?? (m.routingPending ? "…" : worker.kind === "preferred" && !m.executorPreferred ? `Pref ${worker.label}` : worker.label)}
             {worker.kind === "assigned" && worker.online === false && " · offline"}

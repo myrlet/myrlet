@@ -1,12 +1,12 @@
 import { GitPullRequest, Paperclip } from "lucide-react";
 import type { TaskPresentation } from "../model/taskPresentation";
-import type { ClassifiedLink } from "../model/triage";
+import { linkSource, type ClassifiedLink } from "../model/triage";
 import { Popover } from "../shared/ui/Popover";
 import { OutputLink } from "./taskDetail/OutputLink";
 
 const numberLabel = (link: ClassifiedLink) => link.shortLabel.replace(/^PR /, "");
 
-/** The same PR can be registered and also linked from several parts of a report. */
+/** Multiple registrations can reference the same PR. */
 export function CardPullRequests({ links, limit }: { links: readonly ClassifiedLink[]; limit: number }) {
   const seen = new Set<string>();
   const prs = links.filter(link => {
@@ -31,7 +31,8 @@ export function CardPullRequests({ links, limit }: { links: readonly ClassifiedL
       onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
       {prs.slice(0, visible).map((link, i) => (
         <a key={link.id} href={link.url} target="_blank" rel="noopener noreferrer"
-          aria-label={`Open PR ${link.fullLabel}`} title={`${link.fullLabel} · ${link.url}`}>
+          aria-label={`Open PR ${link.fullLabel}`} aria-description={linkSource(link)}
+          title={[link.fullLabel, linkSource(link), link.url].filter(Boolean).join(" · ")}>
           {i === 0 && <GitPullRequest size={13} aria-hidden />}
           {numberLabel(link)}
         </a>

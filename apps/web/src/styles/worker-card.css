@@ -340,3 +340,57 @@
   padding: 0;
   list-style: none;
 }
+
+/* Worker identity remains separate from the connection dot and Harness. */
+.worker-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 19px;
+  height: 18px;
+  border-radius: 28%;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.worker-mark::before {
+  content: attr(data-initials);
+  font: 650 9px/1 var(--font-sans);
+  letter-spacing: -.04em;
+}
+.fleet-name .worker-mark::before, .context-identity > .worker-mark::before { font-size: 11px; }
+.lane-heading .worker-mark::before { font-size: 10px; }
+.worker-mark[data-ink="0"] { color: light-dark(#495abe, #a4b2ff); }
+.worker-mark[data-ink="1"] { color: light-dark(#16736c, #7bcfc0); }
+.worker-mark[data-ink="2"] { color: light-dark(#8854a4, #cba4eb); }
+.worker-mark[data-ink="3"] { color: light-dark(#905837, #edb688); }
+.worker-mark[data-ink="4"] { color: light-dark(#246b9a, #82c4ed); }
+.worker-mark[data-ink="5"] { color: light-dark(#ac4967, #f0a1ba); }
+.fleet-name .worker-mark, .context-identity > .worker-mark { width: 24px; height: 24px; }
+.lane-heading .worker-mark { width: 19px; height: 19px; }
+.fleet-row .worker-mark + strong { margin-inline-end: auto; }
+
+/* Monochrome masks from @lobehub/icons-static-svg 1.107.0 (public/licenses/lobe-icons.txt). */
+.model-glyph {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--text-secondary);
+}
+.model-glyph[data-family] { background: currentColor; mask: var(--model-mark) center / contain no-repeat; }
+.model-glyph[data-family="deepseek"] { --model-mark: url('../assets/model-icons/deepseek.svg'); color: light-dark(#3868dc, #82a8ff); }
+.model-glyph[data-family="claude"] { --model-mark: url('../assets/model-icons/claude.svg'); color: light-dark(#b35630, #e99365); }
+.model-glyph[data-family="openai"] { --model-mark: url('../assets/model-icons/openai.svg'); }
+.model-glyph[data-family="gemini"] { --model-mark: url('../assets/model-icons/gemini.svg'); color: var(--status-dispatched-fg); }
+.model-glyph[data-family="qwen"] { --model-mark: url('../assets/model-icons/qwen.svg'); color: var(--status-draft-fg); }
+.model-glyph[data-family="kimi"] { --model-mark: url('../assets/model-icons/kimi.svg'); }
+.model-glyph[data-family="minimax"] { --model-mark: url('../assets/model-icons/minimax.svg'); }
+.model-glyph[data-family="zai"] { --model-mark: url('../assets/model-icons/zai.svg'); }
+.model-glyph[data-family="grok"] { --model-mark: url('../assets/model-icons/grok.svg'); }
+@media (forced-colors: active) {
+  .model-glyph[data-family] { forced-color-adjust: none; background: CanvasText; }
+}
+.backend-model { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
+.context-engine .model-glyph, .backend-model .model-glyph,
+.claim-model .model-glyph { display: block; width: 14px; height: 14px; flex: none; }
+.claim-model { min-width: 0; max-width: 100%; }

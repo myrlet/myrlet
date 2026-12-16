@@ -8,12 +8,13 @@
  * canvas provides: it emphasizes the Task's directly connected rows in place.
  */
 
+import { WorkerMark } from "../workers/WorkerMark";
 import { GitFork, X } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { slotLabel } from "../../format";
 import type { SnapshotTaskSummary } from "../../api/types";
-import { CardHarness, CardPlan, taskCardAriaParts } from "../TaskCard";
+import { CardRuntime, CardPlan, taskCardAriaParts } from "../TaskCard";
 import {
   buildTaskRelationIndex,
   relatedTaskIds,
@@ -87,7 +88,8 @@ function CompactRow({
           </span>
         )}
         <span className="atlas-compact-meta tabular">
-          <CardHarness model={presentation} />
+          <CardRuntime model={presentation} />
+          {worker.kind === "assigned" && worker.workerId && <WorkerMark id={worker.workerId} label={worker.label} />}
           {!routingPending && <span className="truncate">
             {worker.kind === "preferred" && !presentation.executorPreferred ? `Pref ${worker.label}` : worker.label}
           </span>}
