@@ -145,9 +145,7 @@ pub async fn web_logout(
                 // A failed server-side delete must not look like a successful logout: the
                 // cookie would be cleared in the browser while a copied session row stayed
                 // valid.
-                let (_, event) = store
-                    .delete_web_admin_session(session, timestamp)
-                    .await?;
+                let (_, event) = store.delete_web_admin_session(session, timestamp).await?;
                 Ok(event)
             })
             .await?
