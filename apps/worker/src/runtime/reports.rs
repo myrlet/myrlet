@@ -38,6 +38,17 @@ impl RuntimeCore {
             return;
         };
         while let Some(ended) = receiver.recv().await {
+            // Shutdown reaps owned process groups; for a manual Task that was already idle
+            // with a settled Round that termination is not an authorized Finish. Keep its
+            // retained claim idle so the next Worker start can recover it as idle.
+            if self.shutting_down.load(Ordering::SeqCst)
+                && self
+                    .store
+                    .get(&ended.task_id)
+                    .is_some_and(|record| record.awaiting_manual_input())
+            {
+                continue;
+            }
             let entry = self.registry.entry(&ended.task_id);
             let admission = entry.admission.lock().await;
             if let Err(error) =
@@ -114,6 +125,11 @@ impl RuntimeCore {
                     continue;
                 }
                 let entry = self.registry.entry(&task_id);
+                // A recovered manual-idle Task keeps its claim until an authorized Close or
+                // Cancel asks to conclude it.
+                if entry.is_recovered_manual_idle() && !entry.finish_recovered_idle_requested() {
+                    continue;
+                }
                 let _guard = entry.reconcile.lock().await;
                 let Some(execution_ref) = self.store.pending_group_probe(&task_id) else {
                     continue;
@@ -146,6 +162,11 @@ impl RuntimeCore {
         let Some(record) = self.store.get(task_id) else {
             return;
         };
+        // Shutdown's process-group cleanup is not an authorized Finish for a manual Task
+        // that was already idle with a settled Round.
+        if self.shutting_down.load(Ordering::SeqCst) && record.awaiting_manual_input() {
+            return;
+        }
         let process_result = self.process_result_text(&record);
         let observed_end_offset = std::fs::metadata(record.events_path())
             .ok()

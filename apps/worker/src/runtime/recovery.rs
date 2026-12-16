@@ -5,12 +5,14 @@
 //! and group-leader start time against the live system:
 //!
 //! - group gone → handling ended: report Finish (or a `confirmed` cancel, when a cancel was
-//!   already requested);
+//!   already requested), except for a manual Task whose Round already settled and was idle at
+//!   the Hub: that Task stays idle with its retained claim until an authorized Close or Cancel;
 //! - leader alive with a matching start time → re-adopt it: a cancel signals the proven group,
 //!   and the Worker polls until it disappears before reporting Finish. An interactive
 //!   Harness (`claude`, `codex`, `pi`) lost its native control pipe with the old process, so
 //!   it is ended at once through the configured adapter's `cancel` (proven-identity termination;
-//!   no Hub cancellation answer is recorded) and then converges Finish the same way;
+//!   no Hub cancellation answer is recorded) and then converges Finish the same way, unless it
+//!   is the idle manual Task above, which stays idle while its old execution is safely ended;
 //! - anything else → `uncertain`, and the group is never signalled. A registered record with
 //!   no durable `executionRef` (and no start failure or pending Finish) is in this group: its
 //!   process identity cannot be proven, so its Slot stays occupied and nothing is reported.
@@ -40,6 +42,13 @@ impl RuntimeCore {
                 continue;
             }
             let entry = self.registry.entry(&record.task_id);
+            // A manual Task whose Round already settled was idle at the Hub. Its execution
+            // ending during the restart is not an authorized Finish: keep the claim and stay
+            // idle until an authorized Close or Cancel concludes handling.
+            let manual_idle = record.awaiting_manual_input();
+            if manual_idle {
+                entry.mark_recovered_manual_idle();
+            }
             // An observed exit or an accepted events prefix can outlive the execution reference.
             let mut checkpoint =
                 execution::load_activity_checkpoint(&record.task_dir.join("activity.json"));
@@ -76,6 +85,9 @@ impl RuntimeCore {
                 // Anything else may be a crash between `submit` and the identity write, so the
                 // process cannot be proven either way: nothing is signalled, no cancellation
                 // answer or Finish is invented, and the Slot stays occupied.
+                if manual_idle {
+                    continue;
+                }
                 if record.submit_error.is_none() && !record.finish_pending() {
                     tracing::warn!(
                         task = %record.task_id,
@@ -85,15 +97,22 @@ impl RuntimeCore {
                 continue;
             };
             match probe(execution_ref.as_str()) {
+                Probe::Gone if manual_idle => {
+                    // The Hub already holds this manual Task as idle with a settled Round.
+                    // The gone old process needs no Finish: stay idle with the claim retained.
+                }
                 Probe::Gone => self.observed_gone(&record).await,
                 Probe::Alive => self.readopt(record, execution_ref),
                 Probe::Unprovable => {
-                    // Identity cannot be proven, so nothing is signalled; the Slot stays held
-                    // until a later probe observes the group gone (an operator may end it).
-                    tracing::warn!(
-                        task = %record.task_id,
-                        "recorded execution identity is unprovable; leaving it uncertain"
-                    );
+                    if !manual_idle {
+                        // Identity cannot be proven, so nothing is signalled; the Slot stays
+                        // held until a later probe observes the group gone (an operator may
+                        // end it).
+                        tracing::warn!(
+                            task = %record.task_id,
+                            "recorded execution identity is unprovable; leaving it uncertain"
+                        );
+                    }
                 }
             }
         }

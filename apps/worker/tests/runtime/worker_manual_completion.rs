@@ -1029,3 +1029,143 @@ done\n",
     );
     running.stop().await;
 }
+
+/// A Claude Executor config with a short shutdown bound, so a test that keeps an idle
+/// manual Task can stop the Worker without waiting out the default drain window.
+fn short_shutdown_claude_yaml(hub_url: &str) -> String {
+    format!(
+        "hub: {hub_url}\nshutdownTimeoutMs: 500\nslots: 1\nexecutors:\n  - kind: claude\n    path: /bin/false\n"
+    )
+}
+
+/// Seed the durable record of a manual Task whose only Round already settled and whose old
+/// execution is gone, exactly as a previous Worker process can leave it.
+fn seed_settled_manual_idle(home: &protocol::MyrletHome) {
+    let task_id = protocol::TaskId::new(TASK);
+    let tasks_dir = home.worker_tasks_dir();
+    protocol::ensure_private_dir(&tasks_dir).expect("tasks dir");
+    let task_dir = tasks_dir.join(TASK);
+    protocol::ensure_private_dir(&task_dir).expect("task dir");
+    let mut record = execution::LocalTaskRecord::new(
+        task_id.clone(),
+        protocol::SlotId::new("slot-1"),
+        ExecutorKind::Claude,
+        task_dir,
+    );
+    record.execution_ref = Some(protocol::ExecutionRef::new(
+        "pg:00000000-0000-0000-0000-000000000000:4000000:1",
+    ));
+    record.task_definition = Some(
+        serde_json::from_value(json!({
+            "title": "manual",
+            "prompt": "p",
+            "execution": { "completionPolicy": "manual" },
+        }))
+        .unwrap(),
+    );
+    record.rounds.push(execution::LocalRound {
+        number: 1,
+        started_at_ms: 1,
+        ended_at_ms: Some(2),
+        start_offset: Some(0),
+        end_offset: Some(1),
+        request_id: None,
+        result_text: None,
+        usage: None,
+        result_pending: false,
+        usage_pending: false,
+    });
+    execution::TaskStore::open(tasks_dir)
+        .expect("store")
+        .register_if_absent(record)
+        .expect("seed record");
+}
+
+/// A restarted Worker keeps a manual Task that was already idle with a settled Round idle:
+/// the gone old process is not an authorized Finish and the retained claim keeps its Slot.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_keeps_a_settled_manual_task_idle_instead_of_finishing() {
+    let mut hub = support::start().await;
+    let (directory, home) = support::temp_home();
+    seed_settled_manual_idle(&home);
+    let running = support::boot_in(directory, home, &short_shutdown_claude_yaml(&hub.url), None);
+    hub.expect_authorized().await;
+    let hello = hub.next_frame().await;
+    assert_eq!(hello["kind"], "worker.hello");
+    assert!(
+        hello["payload"]["retainedTaskIds"]
+            .as_array()
+            .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(TASK))),
+        "the idle claim is retained across the restart"
+    );
+    hub.send_frame(support::welcome_frame());
+
+    let finish = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if let Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                task_id,
+                ..
+            } = hub.next_report().await
+            {
+                if task_id == TASK {
+                    return;
+                }
+            }
+        }
+    })
+    .await;
+    assert!(
+        finish.is_err(),
+        "a restarted Worker must not finish an idle manual Task"
+    );
+    let record = support::stored_record(&running.home, TASK).expect("stored record");
+    assert!(
+        record.finish.is_none(),
+        "no Finish is persisted for an idle manual Task"
+    );
+    assert_eq!(
+        support::occupied_slots(&running.home),
+        vec![protocol::SlotId::new("slot-1")],
+        "the retained claim keeps its Slot"
+    );
+    running.stop().await;
+}
+
+/// An authorized Close still finishes the recovered idle manual Task whose old execution is
+/// already gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_authorized_close_finishes_a_recovered_manual_task() {
+    let mut hub = support::start().await;
+    let (directory, home) = support::temp_home();
+    seed_settled_manual_idle(&home);
+    let running = support::boot_in(directory, home, &short_shutdown_claude_yaml(&hub.url), None);
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+
+    let (frame, _) = control_frame("req_close_recovered", "close", None);
+    hub.send_frame(frame);
+    let reply = control_reply(&mut hub, "req_close_recovered", Duration::from_secs(10)).await;
+    assert_eq!(reply["outcome"], "accepted", "{reply}");
+    let finish = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                task_id,
+                ..
+            } = hub.next_report().await
+            {
+                if task_id == TASK {
+                    return;
+                }
+            }
+        }
+    })
+    .await;
+    assert!(
+        finish.is_ok(),
+        "an authorized Close concludes the recovered idle Task"
+    );
+    running.stop().await;
+}

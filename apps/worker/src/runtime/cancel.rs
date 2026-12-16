@@ -82,6 +82,17 @@ impl RuntimeCore {
         {
             tracing::warn!(task = %record.task_id, %error, "cancel answer was not saved");
         }
+        if entry.is_recovered_manual_idle() {
+            let gone = record.execution_ref.as_ref().is_none_or(|reference| {
+                super::recovery::probe(reference.as_str()) == execution::Probe::Gone
+            });
+            if gone {
+                self.conclude_handling(&record.task_id, protocol::RoundEndReason::Cancelled)
+                    .await;
+            } else {
+                entry.mark_finish_recovered_idle_requested();
+            }
+        }
         self.send_cancelled(sink, &record.task_id, state, reason)
             .await
     }

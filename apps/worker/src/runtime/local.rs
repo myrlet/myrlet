@@ -141,8 +141,7 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
                     hub_confirmed: Some(true),
                     local_sha256: sha.clone(),
                     hub_sha256: sha,
-                    outcome: "recorded that handling ended; the Hub holds the current result"
-                        .into(),
+                    outcome: "the Hub holds the current result".into(),
                     ..LocalReply::accepted(&command, "")
                 },
                 Err(ResultSyncError::Hub(ReportError::StaleWrite(_))) => LocalReply::rejected(
@@ -151,7 +150,7 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
                 ),
                 Err(error) => LocalReply {
                     hub_confirmed: Some(false),
-                    outcome: format!("handling recorded; the Hub did not confirm yet: {error}"),
+                    outcome: format!("the Hub did not confirm yet: {error}"),
                     ..LocalReply::accepted(&command, "")
                 },
             }

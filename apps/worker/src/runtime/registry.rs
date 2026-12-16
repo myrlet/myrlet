@@ -43,6 +43,12 @@ pub(super) struct TaskEntry {
     pub(super) control: tokio::sync::Mutex<()>,
     /// The native control channel is gone (the execution was re-adopted after a restart).
     control_lost: AtomicBool,
+    /// Restart recovery found a manual Task already idle with a settled Round. Its old
+    /// execution ending is not an authorized Finish, so it stays idle until Close or Cancel.
+    recovered_manual_idle: AtomicBool,
+    /// An authorized Close or Cancel has asked to conclude a recovered manual-idle Task;
+    /// the Slot probe finishes it once the original process group is proven gone.
+    finish_recovered_idle: AtomicBool,
     /// A live driver still owns this execution's native observations and has not yet
     /// checkpointed its final lifecycle transition.
     driver_running: AtomicBool,
@@ -61,6 +67,8 @@ impl TaskEntry {
             admission: Arc::default(),
             control: tokio::sync::Mutex::new(()),
             control_lost: AtomicBool::new(false),
+            recovered_manual_idle: AtomicBool::new(false),
+            finish_recovered_idle: AtomicBool::new(false),
             driver_running: AtomicBool::new(false),
             driver_done: tokio::sync::Notify::new(),
         }
@@ -107,6 +115,24 @@ impl TaskEntry {
 
     pub(super) fn control_lost(&self) -> bool {
         self.control_lost.load(Ordering::SeqCst)
+    }
+
+    /// Record that recovery kept this Task idle awaiting manual input rather than finishing it.
+    pub(super) fn mark_recovered_manual_idle(&self) {
+        self.recovered_manual_idle.store(true, Ordering::SeqCst);
+    }
+
+    pub(super) fn is_recovered_manual_idle(&self) -> bool {
+        self.recovered_manual_idle.load(Ordering::SeqCst)
+    }
+
+    /// An authorized Close or Cancel requested conclusion of a recovered manual-idle Task.
+    pub(super) fn mark_finish_recovered_idle_requested(&self) {
+        self.finish_recovered_idle.store(true, Ordering::SeqCst);
+    }
+
+    pub(super) fn finish_recovered_idle_requested(&self) -> bool {
+        self.finish_recovered_idle.load(Ordering::SeqCst)
     }
 
     /// Attach the live Activity tracker for a Task this process is handling.

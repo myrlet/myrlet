@@ -208,6 +208,16 @@ impl LifecycleQueue {
         self.pending.front()
     }
 
+    /// Whether a queued report already ends the execution or closes its open Round, rather
+    /// than being an observation that leaves a manual execution available for more input.
+    pub fn ends_handling(&self) -> bool {
+        self.pending.iter().any(|report| match &report.event {
+            LifecycleEvent::Closing | LifecycleEvent::Finish => true,
+            LifecycleEvent::Settle { reason, .. } => *reason != protocol::RoundEndReason::Idle,
+            LifecycleEvent::Begin { .. } | LifecycleEvent::Rejected { .. } => false,
+        })
+    }
+
     /// An out-of-order receipt cannot consume a different report.
     pub fn acknowledge(&mut self, seq: u64) -> Option<LifecycleEvent> {
         if self.head()?.seq != seq {
@@ -505,6 +515,24 @@ impl LocalTaskRecord {
             self.lifecycle.pending.back().map(|pending| &pending.event),
             Some(LifecycleEvent::Finish)
         )
+    }
+
+    /// Whether this is a manual-completion Task whose observed Round has settled and whose
+    /// handling has not been concluded: the Hub Task is `idle` and waits for further input.
+    ///
+    /// A Worker restart (or shutdown) must not turn that idle state into a Finish. The claim
+    /// stays attached locally until an authorized Close or Cancel concludes handling.
+    pub fn awaiting_manual_input(&self) -> bool {
+        self.task_definition.as_ref().is_some_and(|task| {
+            task.execution.completion_policy == protocol::CompletionPolicy::Manual
+        }) && !self.rounds.is_empty()
+            && self.open_round().is_none()
+            && !self.finish_pending()
+            && !self.finish_acked()
+            && !self.lifecycle_is_finishing()
+            && !self.lifecycle.ends_handling()
+            && self.cancel.is_none()
+            && self.submit_error.is_none()
     }
 
     /// Whether nothing is still owed to the Hub: the Finish is acknowledged, the lifecycle
