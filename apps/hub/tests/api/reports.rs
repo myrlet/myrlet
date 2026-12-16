@@ -197,7 +197,6 @@ async fn a_duplicate_cancellation_report_is_acknowledged_without_a_second_event(
     assert_eq!(read_frame(&mut socket).await["kind"], "task.cancel");
 
     let answer = json!({
-        "v": protocol::WORKER_PROTOCOL_VERSION,
         "kind": "task.cancelled",
         "messageId": "msg_cancelled",
         "workerId": worker_id,
@@ -256,7 +255,6 @@ async fn cancellation_fences_the_worker_and_survives_a_late_finish() {
     assert_eq!(command["payload"]["taskId"], task_id);
     // The Worker answers keyed by `taskId`; the Hub acknowledges idempotently.
     let answer = json!({
-        "v": protocol::WORKER_PROTOCOL_VERSION,
         "kind": "task.cancelled",
         "messageId": "msg_cancelled",
         "workerId": worker_id,

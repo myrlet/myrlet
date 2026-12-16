@@ -2,14 +2,11 @@
 
 use serde_json::{json, Value};
 
-use protocol::WORKER_PROTOCOL_VERSION;
-
 use crate::support::{CONNECTION_ID, WORKER_ID};
 
 /// One Hub control frame with the canonical envelope (no epoch, no connection id).
 pub fn hub_frame(kind: &str, payload: Value) -> Value {
     json!({
-        "v": WORKER_PROTOCOL_VERSION,
         "kind": kind,
         "messageId": format!("msg_{}", uuid::Uuid::new_v4().simple()),
         "workerId": WORKER_ID,

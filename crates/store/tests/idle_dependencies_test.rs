@@ -485,6 +485,57 @@ async fn a_late_idle_settlement_after_cancellation_does_not_satisfy_dependents()
     }
 }
 
+#[tokio::test]
+async fn a_late_idle_settlement_drains_a_cancelled_non_manual_task() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (worker, _credential) = enrolled(&store).await;
+    let prereq = submit(&store, "auto-prereq", definition("Automatic prereq")).await;
+    claim_as(&store, worker.clone(), &prereq).await;
+    store
+        .report_lifecycle(worker.clone(), prereq.clone(), begin_first(T0 + 1), T0 + 1)
+        .await
+        .unwrap();
+    store
+        .cancel_task(
+            "cancel-auto".into(),
+            prereq.clone(),
+            cancel_request(),
+            store::access::Coordinator::Admin,
+            T0 + 2,
+        )
+        .await
+        .unwrap();
+
+    // A non-manual Task previously rejected this late idle settlement and stranded the
+    // open Round behind an unacceptable report. It now drains as a cancelled Round.
+    store
+        .report_lifecycle(
+            worker.clone(),
+            prereq.clone(),
+            settle_idle(2, 1, T0 + 3),
+            T0 + 3,
+        )
+        .await
+        .unwrap();
+    let round = store.task_round(prereq.clone(), 1).await.unwrap();
+    assert_eq!(round.summary.reason, Some(RoundEndReason::Cancelled));
+    store
+        .report_lifecycle(
+            worker,
+            prereq.clone(),
+            report(3, LifecycleEvent::Finish, T0 + 4),
+            T0 + 4,
+        )
+        .await
+        .unwrap();
+    let done = store.get_task(prereq).await.unwrap();
+    assert_eq!(
+        done.state,
+        protocol::TaskState::Execution(TaskStatus::Cancelled)
+    );
+    assert_eq!(done.claim_released_at_ms, Some(T0 + 4));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn concurrent_idle_settlements_promote_a_dependent_exactly_once() {
     let store = Arc::new(HubStore::open_in_memory().unwrap());

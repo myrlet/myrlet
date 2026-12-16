@@ -35,7 +35,14 @@ fn assert_round_trip<T>(name: &str) -> T
 where
     T: Serialize + DeserializeOwned,
 {
-    let value = fixture(name);
+    assert_round_trip_value(name, fixture(name))
+}
+
+/// The shared round-trip assertion for one already-loaded fixture value.
+fn assert_round_trip_value<T>(name: &str, value: serde_json::Value) -> T
+where
+    T: Serialize + DeserializeOwned,
+{
     let decoded: T = serde_json::from_value(value.clone())
         .unwrap_or_else(|error| panic!("{name} must deserialize as the Rust DTO: {error}"));
     let encoded = serde_json::to_value(&decoded)
@@ -92,7 +99,15 @@ fn snapshot_fixtures_match_the_rust_wire_shape() {
         summary.archived_at_ms, None,
         "the fixture summary is not archived"
     );
-    let snapshot: GlobalSnapshot = assert_round_trip("snapshot.json");
+    // The Web-owned shared fixture still carries the retired Snapshot schemaVersion
+    // until that owner removes it; apps/web is intentionally untouched here. Ignore
+    // only that known obsolete key so the Rust wire shape is still verified.
+    let mut snapshot_fixture = fixture("snapshot.json");
+    snapshot_fixture
+        .as_object_mut()
+        .expect("snapshot fixture object")
+        .remove("schemaVersion");
+    let snapshot: GlobalSnapshot = assert_round_trip_value("snapshot.json", snapshot_fixture);
     assert_eq!(snapshot.tasks.len(), 4);
     assert_eq!(snapshot.tasks.len() as u64, snapshot.total_tasks);
     let group = snapshot

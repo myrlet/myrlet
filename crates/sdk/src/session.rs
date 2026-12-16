@@ -18,7 +18,6 @@ use protocol::WorkerId;
 use protocol::WorkerWireEnvelope;
 use protocol::WorkerWireKind;
 use protocol::LEASE_TTL_MS;
-use protocol::WORKER_PROTOCOL_VERSION;
 use serde::Serialize;
 use tokio::time::Interval;
 
@@ -122,7 +121,7 @@ fn validate_welcome(
     Ok(())
 }
 
-/// Build one `myrlet.worker/2` envelope with a fresh message id and Worker-clock stamp.
+/// Build one Worker envelope with a fresh message id and Worker-clock stamp.
 pub fn envelope<T>(
     worker_id: &WorkerId,
     kind: WorkerWireKind,
@@ -130,7 +129,6 @@ pub fn envelope<T>(
     payload: T,
 ) -> WorkerWireEnvelope<T> {
     WorkerWireEnvelope {
-        v: WORKER_PROTOCOL_VERSION.to_owned(),
         kind,
         message_id: format!("msg_{}", uuid::Uuid::new_v4().simple()),
         worker_id: worker_id.clone(),
@@ -233,11 +231,10 @@ mod tests {
     }
 
     #[test]
-    fn an_envelope_carries_the_protocol_version_and_a_fresh_id() {
+    fn an_envelope_carries_a_fresh_id() {
         let worker = WorkerId::new("0000000000000000");
         let first = envelope(&worker, WorkerWireKind::WorkerHeartbeat, None, ());
         let second = envelope(&worker, WorkerWireKind::WorkerHeartbeat, None, ());
-        assert_eq!(first.v, protocol::WORKER_PROTOCOL_VERSION);
         assert_eq!(first.worker_id, worker);
         assert_ne!(first.message_id, second.message_id, "ids never repeat");
     }

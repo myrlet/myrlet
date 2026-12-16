@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
-use protocol::{WorkerId, WorkerWireEnvelope, WorkerWireKind, WORKER_PROTOCOL_VERSION};
+use protocol::{WorkerId, WorkerWireEnvelope, WorkerWireKind};
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use serde_json::{json, Value};
@@ -142,7 +142,6 @@ async fn verify_ipv6_wss() {
 
 fn hello_envelope(worker_id: WorkerId) -> WorkerWireEnvelope<Value> {
     WorkerWireEnvelope {
-        v: WORKER_PROTOCOL_VERSION.to_owned(),
         kind: WorkerWireKind::WorkerHello,
         message_id: "msg_worker_hello".to_owned(),
         worker_id,
@@ -283,7 +282,6 @@ where
         return;
     }
     let reply = WorkerWireEnvelope {
-        v: WORKER_PROTOCOL_VERSION.to_owned(),
         kind: WorkerWireKind::HubWelcome,
         message_id: "msg_hub_welcome".to_owned(),
         worker_id: request.worker_id.clone(),

@@ -7,14 +7,17 @@ use rusqlite::Connection;
 
 use protocol::DEFAULT_HUB_PROMPT;
 
-/// Apply the durability pragmas and create the current schema on an empty database.
+/// Apply the connection pragmas and create the current schema on an empty database.
 ///
 /// There is no format or schema version marker and no migration path. The DDL runs in one
 /// SQLite transaction: a database that cannot accept the schema fails without leaving a
 /// partially created catalog or seed row behind. A fresh installation seeds the editable
-/// Hub Prompt in that same transaction; an existing non-empty database is left untouched
-/// and never seeds or replaces it. An incompatible pre-release data root must be exported
-/// and recreated by the operator rather than silently altered.
+/// Hub Prompt in that same transaction and sets the persistent WAL journal mode.
+///
+/// An existing non-empty database is opened as-is: no schema is created, migrated, or
+/// validated, so an incompatible pre-release or foreign database fails at first use and
+/// must be exported and recreated by the operator. Persistent journal mode is not changed
+/// on such a database, so a foreign file is not rewritten.
 pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqlite::Error> {
     let empty: bool = conn.query_row(
         "SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)",
@@ -22,7 +25,6 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
         |row| row.get(0),
     )?;
     for pragma in [
-        "PRAGMA journal_mode = WAL",
         "PRAGMA synchronous = FULL",
         "PRAGMA foreign_keys = ON",
         "PRAGMA busy_timeout = 5000",
@@ -32,6 +34,7 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
     if !empty {
         return Ok(());
     }
+    apply(conn, "PRAGMA journal_mode = WAL")?;
     let tx = conn.unchecked_transaction()?;
     tx.execute_batch(SCHEMA)?;
     if seed_hub_prompt {
@@ -390,7 +393,7 @@ mod tests {
     }
 
     #[test]
-    fn an_existing_database_is_left_untouched_without_a_format_marker() {
+    fn an_existing_database_is_opened_as_is_without_a_format_marker() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("hub.sqlite");
         let conn = Connection::open(&path).unwrap();
@@ -398,6 +401,7 @@ mod tests {
             "CREATE TABLE evidence(value TEXT); INSERT INTO evidence VALUES ('keep')",
         )
         .unwrap();
+        let before = std::fs::read(&path).unwrap();
         initialize(&conn, true).unwrap();
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -408,6 +412,11 @@ mod tests {
             .unwrap();
         assert_eq!(kept, "keep");
         assert!(!table_names(&conn).contains(&"tasks".to_string()));
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before,
+            "opening a foreign database neither rewrites it nor changes its journal mode"
+        );
     }
 
     #[test]

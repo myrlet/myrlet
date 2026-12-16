@@ -145,7 +145,7 @@ pub(crate) fn round_detail() -> Value {
 
 pub(crate) fn snapshot_value() -> Value {
     json!({
-        "schemaVersion":"myrlet.snapshot/v1","generatedAtMs":100,
+        "generatedAtMs":100,
         "tasksTruncated":false,"totalTasks":1,"workers":[],
         "tasks":[]
     })

@@ -1,5 +1,5 @@
 //! Authenticated outbound WSS transport to Hub: verified TLS, bearer upgrade request,
-//! and bounded `myrlet.worker/2` frame encode/decode helpers.
+//! and bounded Worker frame encode/decode helpers.
 
 use std::io;
 use std::pin::Pin;
@@ -8,7 +8,7 @@ use std::task::{Context, Poll};
 
 use futures::stream::{SplitSink, SplitStream};
 use futures::{SinkExt, StreamExt};
-use protocol::{WorkerWireEnvelope, MAX_WS_FRAME_BYTES, WORKER_PROTOCOL_VERSION};
+use protocol::{WorkerWireEnvelope, MAX_WS_FRAME_BYTES};
 use rustls_pki_types::ServerName;
 use serde::Serialize;
 use serde_json::Value;
@@ -140,11 +140,8 @@ pub async fn connect(
     Ok(socket)
 }
 
-/// Serialize one envelope, enforcing the protocol version and the frame cap.
+/// Serialize one envelope, enforcing the frame cap.
 fn encode<T: Serialize>(envelope: &WorkerWireEnvelope<T>) -> Result<Message, WssError> {
-    if envelope.v != WORKER_PROTOCOL_VERSION {
-        return Err(WssError::Protocol(envelope.v.clone()));
-    }
     let text = serde_json::to_string(envelope).map_err(WssError::Encode)?;
     if text.len() > MAX_WS_FRAME_BYTES {
         return Err(WssError::FrameTooLarge(text.len()));
@@ -168,9 +165,6 @@ fn decode(message: Message) -> Result<Option<WorkerWireEnvelope<Value>>, WssErro
     }
     let envelope: WorkerWireEnvelope<Value> =
         serde_json::from_str(&text).map_err(WssError::Decode)?;
-    if envelope.v != WORKER_PROTOCOL_VERSION {
-        return Err(WssError::Protocol(envelope.v));
-    }
     Ok(Some(envelope))
 }
 
@@ -228,9 +222,7 @@ pub enum WssError {
     FrameTooLarge(usize),
     #[error("frame is not a UTF-8 JSON document: {0}")]
     Frame(String),
-    #[error("frame does not use myrlet.worker/2 (got {0:?})")]
-    Protocol(String),
-    #[error("frame is not a valid myrlet.worker/2 envelope")]
+    #[error("frame is not a valid Worker envelope")]
     Decode(#[source] serde_json::Error),
     #[error("frame could not be encoded")]
     Encode(#[source] serde_json::Error),
@@ -244,7 +236,6 @@ mod tests {
 
     fn envelope_text() -> String {
         serde_json::to_string(&json!({
-            "v": WORKER_PROTOCOL_VERSION,
             "kind": "hub.welcome",
             "messageId": "msg_test",
             "workerId": "0000000000000000",
@@ -260,7 +251,7 @@ mod tests {
     }
 
     #[test]
-    fn text_messages_carry_the_v1_envelope() {
+    fn text_messages_carry_the_current_envelope() {
         let decoded = decode(Message::Text(envelope_text()))
             .expect("a text frame is valid")
             .expect("a text frame is an envelope");
@@ -268,7 +259,7 @@ mod tests {
     }
 
     #[test]
-    fn binary_messages_are_not_a_v1_frame_form() {
+    fn binary_messages_are_not_a_frame_form() {
         // A binary body is not a contract frame, even when its bytes happen to be valid JSON.
         assert!(decode(Message::Binary(envelope_text().into_bytes()))
             .expect("binary is ignored, not rejected")

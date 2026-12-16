@@ -520,7 +520,7 @@ async fn an_append_after_round_guard_is_forwarded_to_the_worker() {
     send_json(
         &mut socket,
         json!({
-            "v": WORKER_PROTOCOL_VERSION, "kind": "task.control_result",
+            "kind": "task.control_result",
             "messageId": "msg_reply", "workerId": worker_id, "sentAtMs": 1,
             "replyTo": message_id, "payload": reply,
         }),

@@ -237,7 +237,7 @@ async fn concurrent_superseded_session_cannot_heartbeat_or_report_cancellation()
     assert_eq!(stored.cancel_reason.as_deref(), Some("stopped"));
 }
 
-/// A frame that is not JSON, or names another Worker or protocol version, closes `1008`
+/// A frame that is not JSON, or names another Worker, closes `1008`
 /// instead of being treated as an ordinary ignored frame.
 #[test]
 fn malformed_and_foreign_frames_are_protocol_errors() {
@@ -249,9 +249,8 @@ fn malformed_and_foreign_frames_are_protocol_errors() {
         ))
     );
 
-    let frame = |version: &str, worker: &str| {
+    let frame = |worker: &str| {
         json!({
-            "v": version,
             "kind": "worker.heartbeat",
             "messageId": "msg_000000000000",
             "workerId": worker,
@@ -260,16 +259,9 @@ fn malformed_and_foreign_frames_are_protocol_errors() {
         })
         .to_string()
     };
-    let expected = "worker frame version or workerId does not match this session";
+    let expected = "worker frame workerId does not match this session";
     assert_eq!(
-        parse_envelope(
-            &frame(WORKER_PROTOCOL_VERSION, "0000000000010000"),
-            &worker_id
-        ),
-        Err(FrameOutcome::ProtocolError(expected))
-    );
-    assert_eq!(
-        parse_envelope(&frame("myrlet.worker/0", WORKER), &worker_id),
+        parse_envelope(&frame("0000000000010000"), &worker_id),
         Err(FrameOutcome::ProtocolError(expected))
     );
 }

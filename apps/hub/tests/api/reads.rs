@@ -78,7 +78,10 @@ async fn snapshot_and_task_list_stay_bounded_and_camel_case() {
     }
 
     let snapshot = hub.get_admin("/v1/snapshot").await;
-    assert_eq!(snapshot.1["schemaVersion"], SNAPSHOT_SCHEMA_VERSION);
+    assert!(
+        snapshot.1.get("schemaVersion").is_none(),
+        "the Snapshot carries no schema version"
+    );
     assert_eq!(
         snapshot.1["tasks"].as_array().unwrap().len(),
         500,

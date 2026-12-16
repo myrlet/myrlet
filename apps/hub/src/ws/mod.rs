@@ -11,7 +11,7 @@ use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use protocol::{
     HubWelcomePayload, WorkerHelloPayload, WorkerId, WorkerWireEnvelope, WorkerWireKind,
-    MAX_WS_FRAME_BYTES, WORKER_PROTOCOL_VERSION,
+    MAX_WS_FRAME_BYTES,
 };
 use serde::Serialize;
 use tokio::sync::mpsc;
@@ -99,7 +99,6 @@ pub fn encode_hub_frame<T: Serialize>(
     payload: T,
 ) -> Option<String> {
     let envelope = WorkerWireEnvelope {
-        v: WORKER_PROTOCOL_VERSION.to_string(),
         kind,
         message_id: message_id.to_owned(),
         worker_id: worker_id.clone(),
@@ -319,9 +318,6 @@ fn parse_hello(text: &str, expected: &WorkerId) -> Result<WorkerHelloPayload, &'
     if &frame.worker_id != expected {
         return Err("worker.hello names a different worker");
     }
-    if frame.v != WORKER_PROTOCOL_VERSION {
-        return Err("worker.hello protocol version mismatch");
-    }
     // The payload cap is measured on the encoded inventory, not on the frame:
     // `validate_bounded` enforces both the 256 KiB inventory bound and the structural
     // bounds (Slots, capabilities, Executor kinds, and model names).
@@ -361,9 +357,8 @@ mod tests {
 
     const WORKER: &str = "0000000000000000";
 
-    fn hello(kind: &str, version: &str, worker_id: &str, inventory: serde_json::Value) -> String {
+    fn hello(kind: &str, worker_id: &str, inventory: serde_json::Value) -> String {
         serde_json::json!({
-            "v": version,
             "kind": kind,
             "messageId": "msg_000000000000",
             "workerId": worker_id,
@@ -388,11 +383,7 @@ mod tests {
     #[test]
     fn a_valid_hello_is_accepted() {
         let expected = WorkerId::new(WORKER);
-        assert!(parse_hello(
-            &hello("worker.hello", WORKER_PROTOCOL_VERSION, WORKER, inventory()),
-            &expected
-        )
-        .is_ok());
+        assert!(parse_hello(&hello("worker.hello", WORKER, inventory()), &expected).is_ok());
     }
 
     /// A `task.cancel` carrying the maximum accepted reason still fits one WSS frame, so
@@ -420,31 +411,16 @@ mod tests {
         let cases = [
             ("not-json".to_string(), "worker.hello was not valid JSON"),
             (
-                hello(
-                    "worker.heartbeat",
-                    WORKER_PROTOCOL_VERSION,
-                    WORKER,
-                    inventory(),
-                ),
+                hello("worker.heartbeat", WORKER, inventory()),
                 "expected a worker.hello frame",
             ),
             (
-                hello(
-                    "worker.hello",
-                    WORKER_PROTOCOL_VERSION,
-                    "0000000000010000",
-                    inventory(),
-                ),
+                hello("worker.hello", "0000000000010000", inventory()),
                 "worker.hello names a different worker",
             ),
             (
-                hello("worker.hello", "myrlet.worker/0", WORKER, inventory()),
-                "worker.hello protocol version mismatch",
-            ),
-            (
                 hello(
                     "worker.hello",
-                    WORKER_PROTOCOL_VERSION,
                     WORKER,
                     serde_json::json!({
                         "slots": 1,
@@ -457,7 +433,6 @@ mod tests {
             (
                 hello(
                     "worker.hello",
-                    WORKER_PROTOCOL_VERSION,
                     WORKER,
                     serde_json::json!({
                         "slots": 1,
@@ -475,7 +450,6 @@ mod tests {
             (
                 hello(
                     "worker.hello",
-                    WORKER_PROTOCOL_VERSION,
                     WORKER,
                     serde_json::json!({
                         "slots": 1,

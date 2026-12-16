@@ -49,7 +49,6 @@ async fn next_control(socket: &mut Socket) -> Value {
 /// One Worker `task.control_result` frame.
 fn control_result(worker_id: &str, reply_to: Option<&str>, payload: Value) -> Value {
     let mut frame = json!({
-        "v": WORKER_PROTOCOL_VERSION,
         "kind": "task.control_result",
         "messageId": format!("msg_reply_{}", rand_suffix()),
         "workerId": worker_id,
@@ -64,7 +63,6 @@ fn control_result(worker_id: &str, reply_to: Option<&str>, payload: Value) -> Va
 
 fn heartbeat(worker_id: &str) -> Value {
     json!({
-        "v": WORKER_PROTOCOL_VERSION,
         "kind": "worker.heartbeat",
         "messageId": format!("msg_hb_{}", rand_suffix()),
         "workerId": worker_id,
@@ -523,7 +521,7 @@ async fn a_heartbeat_live_task_ids_drives_control_available_only() {
     send_json(
         &mut socket,
         json!({
-            "v": WORKER_PROTOCOL_VERSION, "kind": "worker.heartbeat",
+            "kind": "worker.heartbeat",
             "messageId": "msg_hb", "workerId": worker_id, "sentAtMs": 1,
             "payload": { "liveTaskIds": [manual_task] },
         }),
@@ -557,7 +555,7 @@ async fn a_heartbeat_live_task_ids_drives_control_available_only() {
     send_json(
         &mut socket,
         json!({
-            "v": WORKER_PROTOCOL_VERSION, "kind": "worker.heartbeat",
+            "kind": "worker.heartbeat",
             "messageId": "msg_hb2", "workerId": worker_id, "sentAtMs": 1,
             "payload": { "liveTaskIds": [foreign, manual_task] },
         }),
@@ -629,7 +627,7 @@ async fn a_superseded_connection_cannot_publish_live_presence() {
     send_json(
         &mut old_socket,
         json!({
-            "v": WORKER_PROTOCOL_VERSION, "kind": "worker.heartbeat",
+            "kind": "worker.heartbeat",
             "messageId": "msg_first", "workerId": worker_id, "sentAtMs": 1,
             "payload": { "liveTaskIds": [task_id] },
         }),
@@ -645,7 +643,7 @@ async fn a_superseded_connection_cannot_publish_live_presence() {
     send_json(
         &mut new_socket,
         json!({
-            "v": WORKER_PROTOCOL_VERSION, "kind": "worker.heartbeat",
+            "kind": "worker.heartbeat",
             "messageId": "msg_second", "workerId": worker_id, "sentAtMs": 1,
             "payload": { "liveTaskIds": [] },
         }),
@@ -660,7 +658,7 @@ async fn a_superseded_connection_cannot_publish_live_presence() {
     send_json(
         &mut old_socket,
         json!({
-            "v": WORKER_PROTOCOL_VERSION, "kind": "worker.heartbeat",
+            "kind": "worker.heartbeat",
             "messageId": "msg_third", "workerId": worker_id, "sentAtMs": 1,
             "payload": { "liveTaskIds": [task_id] },
         }),
