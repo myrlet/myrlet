@@ -6,15 +6,20 @@
 
 use crate::support;
 
+use std::sync::Arc;
 use std::time::Duration;
 
-use execution::WorkerConfig;
-use execution::{LocalTaskRecord, TaskStore};
-use protocol::ExecutorKind;
-use protocol::{ensure_private_dir, MyrletHome};
-use protocol::{SlotId, TaskId};
+use async_trait::async_trait;
+use execution::{
+    AdapterError, ExecutorAdapter, HandlingEnded, LocalTaskRecord, SubmitRequest, TaskStore,
+    WorkerConfig,
+};
+use protocol::{
+    ensure_private_dir, write_private_file_atomic, CancelState, ExecutionRef, ExecutorKind,
+    MyrletHome, SlotId, TaskId,
+};
 use support::{eventually, temp_home, write_config, Report};
-use tokio::sync::watch;
+use tokio::sync::{mpsc::Sender, watch};
 use worker::runtime::WorkerRuntime;
 
 async fn wait_for_task(home: &MyrletHome, task_id: &str) {
@@ -57,6 +62,34 @@ async fn wait_for_frame(
         }
     }
     None
+}
+
+/// A native Harness adapter whose slow open writes evidence before failing, so an Activity
+/// tracker seeded before submission would upload an Activity timeline that never started.
+struct SlowFailedHarness {
+    event: String,
+    delay: Duration,
+}
+
+#[async_trait]
+impl ExecutorAdapter for SlowFailedHarness {
+    async fn submit(
+        &self,
+        req: SubmitRequest,
+        _on_exit: Sender<HandlingEnded>,
+    ) -> Result<ExecutionRef, AdapterError> {
+        write_private_file_atomic(&req.task_dir.join("events.jsonl"), self.event.as_bytes())
+            .expect("write native event");
+        tokio::time::sleep(self.delay).await;
+        Err(AdapterError::Start {
+            executor: "claude".to_owned(),
+            diagnostic: "native session did not open".to_owned(),
+        })
+    }
+
+    async fn cancel(&self, _execution_ref: &ExecutionRef) -> CancelState {
+        CancelState::Unsupported
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -483,6 +516,73 @@ async fn an_unprovable_then_gone_group_frees_its_slot_and_finishes() {
     );
 
     support::stop_worker(worker, shutdown).await;
+}
+
+/// A slow native open can emit Harness stdout before it reports failure. No Activity may be
+/// uploaded until submission succeeds.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_failed_submission_never_uploads_activity() {
+    const TASK: &str = "H7K3M9Q2R5T8W6NX";
+    let mut hub = support::start_with_claude_executor().await;
+    let adapter = Arc::new(SlowFailedHarness {
+        event: format!(
+            "{}\n",
+            serde_json::json!({
+                "type": "assistant",
+                "message": { "content": [ { "type": "text", "text": "opening" } ] },
+                "parent_tool_use_id": null
+            })
+        ),
+        delay: Duration::from_millis(1500),
+    });
+    let running = support::boot_with_adapter(
+        &hub,
+        &support::claude_yaml(&hub.url, 1, "/bin/sh"),
+        ExecutorKind::Claude,
+        adapter,
+    );
+
+    hub.complete_handshake().await;
+    hub.send_frame(support::wakeup_frame(TASK));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+
+    let mut saw_activity = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    let finished = loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break false;
+        }
+        match tokio::time::timeout(remaining, hub.next_report()).await {
+            Ok(Report::Activity { .. }) => saw_activity = true,
+            Ok(Report::Lifecycle {
+                task_id,
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            }) if task_id == TASK => break true,
+            Ok(_) => {}
+            Err(_) => break false,
+        }
+    };
+    assert!(
+        finished,
+        "a slow failed submission converges through Finish"
+    );
+    saw_activity |= hub.saw_activity();
+    assert!(
+        !saw_activity,
+        "Activity must not be uploaded before submission succeeds"
+    );
+    assert!(
+        eventually(
+            || support::occupied_slots(&running.home).is_empty(),
+            Duration::from_secs(5)
+        )
+        .await,
+        "the failed Slot is released"
+    );
+
+    running.stop().await;
 }
 
 /// A post-registration `submit()` failure does not strand the Task: the Worker records the
