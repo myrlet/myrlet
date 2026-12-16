@@ -32,7 +32,9 @@ myrlet --json create message --task-id '<task-id>' --message 'Review blocked on 
 
 Keep the returned message ID. Append adds the exact text, including any leading space or newline you supply. For a lost reply retry the same request with the same key. Fetch current state with `show` because a replay returns the original response.
 
-Record an observed product defect in your own notes before saying it is recorded, and open an issue only when the maintainer asks. An operator with Admin credentials can use the shared Inbox after a restart.
+Record an observed product defect in your own notes before saying it is recorded, and open an issue only when the maintainer asks.
+
+As an Admin, open **Inbox** in the Web toolbar. Select a message to read it, open its linked task, or choose **Mark as read** or **Mark as unread** for everyone. The shared Inbox survives Hub restarts. You can also use the CLI.
 
 ```bash
 myrlet --json list messages --limit 20
