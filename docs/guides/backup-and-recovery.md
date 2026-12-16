@@ -58,7 +58,7 @@ Stop Workers first, then the Hub. Retain a consistent private backup of the comp
 
 ## Schema changes
 
-SQLite `user_version` is `0x4D595203` (MYR, format 3). It covers the Round model: `task_claims`, `task_rounds`, `task_activity`, and `task_dependencies` are distinct tables, and Task-level Progress, Usage, and Summary are no longer stored. An incompatible schema cutover requires a fresh `hub.sqlite`; the old database is neither rewritten nor deleted. A Hub or Worker that meets an older format refuses safely — it fails closed with a format-version error and writes nothing — rather than reinterpreting or corrupting rows. Start the new Hub from a new database and keep the old file until you have verified the upgrade. The policy is owned by [Schema cutover](../architecture/storage.md#schema-cutover).
+SQLite `user_version` is `0x4D595206` (MYR, format 6). It covers the Round model plus structured dependency conditions and per-Space Worker grants: `task_claims`, `task_rounds`, `task_activity`, `task_dependencies` (with `condition`), and `space_worker_grants` are distinct tables, and Task-level Progress, Usage, and Summary are not stored. An incompatible schema cutover requires a fresh `hub.sqlite`; the old database is neither rewritten nor deleted. A Hub or Worker that meets an older format refuses safely — it fails closed with a format-version error and writes nothing — rather than reinterpreting or corrupting rows. Start the new Hub from a new database and keep the old file until you have verified the upgrade. The policy is owned by [Schema cutover](../architecture/storage.md#schema-cutover).
 
 ### Breaking change: Task/Round model
 

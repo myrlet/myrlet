@@ -104,7 +104,7 @@ Use these scenarios to review observable behavior across process boundaries when
 
 ### A blocked review Task
 
-A build has been cancelled and its dependent review Task is still `held`. The Owner can inspect the blocking build ID, see its `cancelled` status, and discover which other Tasks depend on it. Replacing that dependency with build C makes the review eligible when C reaches `finished`. If C already finished but no suitable Slot is available, the review appears `queued`. The Owner can inspect the hard requirements and edit them explicitly. See [Task submission and readiness](../architecture/task-model.md#submission-and-readiness).
+A build has been cancelled and its dependent review Task is still `held`. The Owner can inspect the blocking build ID, see its `cancelled` status, and discover which other Tasks depend on it. Replacing that dependency with build C makes the review eligible when C reaches `finished`. If C already finished but no suitable Slot is available, the review appears `queued`. An `idle`-condition dependency instead becomes eligible when its prerequisite settles a durable Round with reason `idle`, without waiting for Finish. The Owner can inspect the hard requirements and edit them explicitly. See [Task submission and readiness](../architecture/task-model.md#submission-and-readiness).
 
 ### Two Harnesses finishing on one machine
 

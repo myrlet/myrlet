@@ -28,7 +28,7 @@ Every error body may also carry these optional, omitted-when-absent fields:
 
 A `400 InvalidInput` names the offending `param` or `field` where the Hub can identify it (malformed path identifiers, out-of-range query bounds, duplicate or unknown query parameters); a `400 BadRequest` covers a structurally invalid JSON body and reports the serde message (bounded) so the client can see which field or type was wrong. A malformed identifier in the path is `400 InvalidInput`; a syntactically valid identifier that is simply outside the caller's visibility boundary still follows its route's concealment rule (`404 NotFound`). Query bounds such as `limit` and `maxDepth` are rejected when out of range and never silently clamped.
 
-`401 Unauthorized` means the credential is missing, unknown, revoked, or otherwise invalid; it never names a tier. For bearer-authenticated CLI and Worker requests, it distinguishes a missing `Authorization` header, a header that is not `Bearer <token>`, and an unknown token in its `message`. Browser requests authenticate with the Web Admin cookie and receive `401` when that cookie is missing, invalid, or revoked. `403 Forbidden` means the credential authenticated but its authority is insufficient. A tier denial carries `requiredTier` / `currentTier`; an owner-tier Worker without authority on the Task receives `403 NotTaskOwner` with no tier fields. `404 NotFound` may conceal a Task outside a Worker's visibility boundary. A `405 MethodNotAllowed` carries an `Allow` header listing the methods the matched route accepts.
+`401 Unauthorized` means the credential is missing, unknown, revoked, or otherwise invalid; it never names a tier. For bearer-authenticated CLI and Worker requests, it distinguishes a missing `Authorization` header, a header that is not `Bearer <token>`, and an unknown token in its `message`. Browser requests authenticate with the Web Admin cookie and receive `401` when that cookie is missing, invalid, or revoked. `403 Forbidden` means the credential authenticated but its authority is insufficient. A tier denial carries `requiredTier` / `currentTier`; an owner-tier Worker without authority on the Task receives `403 NotTaskOwner` with no tier fields. Claim admission without the Task Space's `execute` grant returns `403 Forbidden`; live control without Task write authority or a Space `collaborate` grant returns `403 NotTaskOwner`. `404 NotFound` may conceal a Task or Space outside a Worker's visibility boundary. A `405 MethodNotAllowed` carries an `Allow` header listing the methods the matched route accepts.
 
 Space catalog failures use `409 SpaceExists`, `409 SpaceProtected`, and `409 SpaceInUse`, or `400 InvalidInput` for invalid fields. A Task referencing an unknown `spaceId` is `400 InvalidInput`. A first claim whose Context snapshot exceeds the fixed budget leaves the Task `queued` and returns `409 ContextSnapshotTooLarge`, naming the measured size and limit in its message. Deliverable and Artifact validation, size, and integrity errors are defined in [Deliverable Artifact and Link reporting](#deliverable-artifact-and-link-reporting).
 
@@ -38,37 +38,36 @@ Capability management returns `409 CapabilityExists` when the name is already li
 
 The Hub authenticates either the Admin principal or a Worker principal. A Worker principal has a server-controlled `permissionTier` of `worker` or `owner`; both tiers use the same Worker credential and `workerId`.
 
-- **Worker-tier credential:** Worker-bound claim/report operations; full read of Tasks claimed by that Worker; one-hop limited summaries of directly related Tasks.
-- **Owner-tier Worker credential:** all Worker operations plus global Task reads, Task coordination writes under the Task ownership rules, and read-only Worker operational and reported Task runtime observability.
+- **Worker-tier credential:** Worker-bound claim/report operations; full read of Tasks claimed by that Worker and Tasks in Spaces where it holds `read`, `execute`, or `collaborate`; one-hop limited summaries only for direct relatives in readable Spaces; claim admission only with Space `execute`; live Append/Close only with Space `collaborate` on the Task's Space.
+- **Owner-tier Worker credential:** all Worker operations plus global Task reads, Task coordination writes under the Task ownership rules, and read-only Worker operational and reported Task runtime observability. Owner global reads are not restricted by Space grants.
 - **Admin credential:** a per-device CLI bearer credential or the single Web Admin cookie; either authorizes global reads, all Task coordination writes, and Worker/system administration. Admin cannot impersonate a Worker for WSS, claims, Lifecycle, Progress, Result, Activity, or cancellation acknowledgements. Hub Local Root is not an HTTP credential and is not accepted by any route.
 
-Worker read authorization is established by the Task's claim (`claimedWorkerId`), not by `preferredWorkerId`. A related-Task read is limited to the direct parent, direct children, direct dependencies, and direct dependents of the claimed Task, and returns only the limited summary defined in [Authorization — Task read visibility](authorization.md#task-read-visibility). It does not recursively expand visibility.
+Worker read authorization is established by the Task's claim (`claimedWorkerId`) or by the Worker's current grant on the Task's [Space](spaces.md#worker-space-grants), never by `preferredWorkerId` or by a parent, child, related-Task, dependency, or Task-ID relation. A claim keeps its own Task readable and reportable even after a Space grant is revoked. Related entries attached to a full read are limited to the direct parent, children, dependencies, and dependents whose own Space the Worker may read; edges never widen the Space boundary, and visibility does not expand recursively.
 
-Task writes require **authority on the Task**: a Worker may manage a Task only if it is the effective owner of that Task or of an ancestor (see [Authorization — Task ownership](authorization.md#task-ownership)). The Worker executing a Task gains no authority from its claim.
+Task writes require **authority on the Task**: a Worker may manage a Task only if it is the effective owner of that Task or of an ancestor (see [Authorization — Task ownership](authorization.md#task-ownership)). Live Append/Close control additionally accepts a Worker with `collaborate` on the Task's Space. The Worker executing a Task gains no Task-management authority from its claim.
 
-Global reads and streams are Owner/Admin-only. Worker-tier credentials cannot enumerate all Tasks, events, or Workers. Worker reads of `GET /v1/tasks/{id}`, `/tree`, and `/eligibility` are authorized against the Worker's claimed Task and the direct related-Task boundary. A valid credential that lacks the required tier receives `403 Forbidden`; a Worker without Task authority receives `403 NotTaskOwner`. A Task outside the Worker's visibility boundary may return `404 NotFound` to avoid disclosing its existence. For Worker submission or bundle import under a missing parent, the authority check returns `403 NotTaskOwner` before revealing existence. Invalid or missing credentials return `401 Unauthorized`.
+Global fleet reads and streams remain Owner/Admin-only. A Worker credential can list and read Tasks only in readable Spaces, and can list only Spaces it may read. A valid credential that lacks the required tier receives `403 Forbidden`; a Worker without Task authority receives `403 NotTaskOwner`; a Space `execute` denial returns `403 Forbidden`; a Task or Space outside the Worker's visibility boundary returns `404 NotFound`. For Worker submission or bundle import under a missing parent, the authority check returns `403 NotTaskOwner` before revealing existence. Invalid or missing credentials return `401 Unauthorized`.
 
 Admin CLI bearer credentials and the Web Admin cookie authenticate the same distinct Admin principal. The Admin CLI verifier is checked before the Worker verifier, so an Admin token collision can never authenticate as a Worker. Admin CLI bearers are never accepted on Worker-only paths (WSS, claims, Lifecycle, Progress, Result, Activity, Deliverable writes). The Web Admin cookie is accepted only for same-origin browser requests. Hub Local Root is available only through the local operating-system control path and is never accepted over HTTP. The full tier and credential lifecycle rules live in [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers) and [Authorization — Admin credential lifecycle](authorization.md#admin-credential-lifecycle).
 
 ### Task read responses
 
-`GET /v1/tasks/{id}` returns `TaskReadResponse`, an untagged union with two mutually exclusive variants:
+`GET /v1/tasks/{id}` returns `TaskReadResponse`, an untagged union with the `Full` variant and the compatible limited-summary `Related` shape:
 
 ```json
-// Full: Owner, Admin, and the claiming Worker
+// Full: Owner, Admin, the claiming Worker, or a Worker with read access to the Task's Space
 { "task": { ... }, "related": [ ... ], "relatedTruncated": false }
 
-// Related: a Worker reading a directly related Task
+// Related: compatible limited-summary shape
 { "summary": { ... } }
 ```
 
 - The full variant carries the complete `task` record and the bounded `related` list; it has **no** `summary` key.
-- The related variant carries **only** `summary`, with no `task`, `related`, or `relatedTruncated`.
-- The presence of `task` versus `summary` is the discriminant; a client must not read `summary` on a full read or `task` on a related read.
-- `related` carries one-hop relatives as limited summaries (identifiers, `parentTaskId`, `depth`, `title`, `kind`, `status`, `dependencies`, `blockedBy`) — never the prompt, input, expected output, external references, metadata, claim, Round data or outputs, Deliverable, run record, or Activity.
+- The current Task read routes return `Full` for a claimed Task or a Task in a Space the Worker may read, and `404 NotFound` otherwise. The `Related` variant remains in the wire type for a limited summary projection; edges never bypass the Space grant and a directly related Task is not returned as `Related` when it is concealed.
+- `related` carries one-hop relatives in readable Spaces as limited summaries (identifiers, `parentTaskId`, `depth`, `title`, `kind`, `status`, `dependencies`, `blockedBy`) — never the prompt, input, expected output, external references, metadata, claim, Round data or outputs, Deliverable, run record, or Activity.
 - `related` is bounded to `200` entries ordered by `(createdAtMs, id)`, read through the parent and reverse-dependency indexes. When a Task has more direct relatives than that page, `relatedTruncated` is `true`; the response is never silently short.
-- Owner/Admin global Task reads return `related: []` and `relatedTruncated: false`; global readers already enumerate every Task, so the Hub does not run a second relation query. The bounded relation page is populated only for the claiming Worker.
-- Visibility anchors on the Task's claim and never expands recursively from a related Task.
+- Owner/Admin global Task reads return `related: []` and `relatedTruncated: false`; global readers already enumerate every Task, so the Hub does not run a second relation query. The bounded relation page is populated only for a Worker-scoped read and is filtered to Spaces the Worker may read.
+- Visibility anchors on the claimed Task or readable Space and never expands recursively from a related Task.
 
 Full Task records and Snapshot Task summaries carry one `rounds` projection, `RoundStats`. Related-only reads omit it. It holds only derived aggregate facts and is never an independent source of truth:
 
@@ -93,7 +92,7 @@ Full Task records and Snapshot Task summaries carry one `rounds` projection, `Ro
 
 `GET /v1/tasks/{id}/tree` uses the same `related` / `relatedTruncated` page for a Worker anchor. Owner/Admin reads leave `related` empty because their global reads already expose every Task.
 
-Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the Hub. Client-side filtering is not an authorization boundary.
+Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the Hub. Client-side filtering is not an authorization boundary. Space grants are enforced on Task discovery, full Task and Round reads, Activity, Result, Deliverable and archive reads, claim admission, and live control.
 
 ### Round reads
 
@@ -122,17 +121,17 @@ Rounds are durable Task-local children read only through bounded routes; there i
 - `RoundSummary` carries `taskId`, `number`, `startedAtMs`, nullable `endedAtMs`, nullable `reason`, nullable `requestId`, `completedSteps`, `knownSteps`, `hasResult`, and nullable `usage`. `reason` is one of `idle`, `closed`, `terminated`, `cancelled`, `timeout`; `requestId` is the correlated append that opened the Round when one was recorded.
 - `RoundDetail` flattens the same summary and adds `progress` (the ordered Round-local step array, `null` when unreported) and `result` (the Round Result text, `null` when no complete output exists). `RoundDetail` never carries the Task-wide Result.
 - `RoundPage` returns `rounds` ascending and `nextAfter` (the last returned number, `null` on the last page). The page stops at the fixed [rounds page bound](storage.md#fixed-constants).
-- A request for `rounds/{number}` for a Task outside the caller's visibility follows the Task read rule; a valid Task with a number that never existed is `404 NotFound`. Related-Task summaries never grant access to Round data or outputs.
+- A request for `rounds/{number}` for a Task outside the caller's visibility follows the Task read rule; a valid Task with a number that never existed is `404 NotFound`. The claiming Worker and any Worker with `read` on the Task's Space may read Rounds; related-Task edges never grant Round access.
 
 ### Task list filters and pagination
 
-`GET /v1/tasks` accepts optional filters and keyset pagination and keeps its bounded newest-first default:
+`GET /v1/tasks` accepts optional filters and keyset pagination and keeps its bounded newest-first default. Owner/Admin see every Task; a Worker credential sees only Tasks in Spaces it may read, and its `totalTasks` and truncation reflect that boundary:
 
 - Filters: `status` (one of the nine execution statuses `draft | held | queued | starting | running | idle | closing | finished | cancelled`; a status-filtered page never contains a coordination Task), `parentTaskId`, `spaceId`, `claimedWorkerId`, `ownerWorkerId`, and `archived`. Filters combine with `AND`; an absent filter is not applied. `spaceId` is an exact match against the Task's referenced [Space](spaces.md). `archived` is `include` (default; no archive predicate), `exclude` (`archived_at_ms IS NULL`), or `only` (`archived_at_ms IS NOT NULL`). A `status=draft` filter selects drafts explicitly; an unfiltered list and the Snapshot also include them. Only the Active/queued backlog, wakeup, and claim candidates exclude drafts, and no queued count includes them.
 - Pagination: `limit` (`1..=2000`, default `500`) and `cursor`. A `limit` outside the range is `400 InvalidInput` naming `limit`; it is never clamped. The cursor is the opaque `nextCursor` a previous response returned. The page is ordered by `(createdAtMs DESC, id DESC)`; the cursor encodes the last returned `(createdAtMs, id)`, so a page continues strictly after it without offset drift as new Tasks arrive.
 - Snapshot, list and tree reads stop at the [Task page byte bound](storage.md#fixed-constants) or the requested item limit, whichever comes first. The first item is always returned when available. For a clipped tree, page through direct children by `parentTaskId` and fetch individual details.
-- Every page reports `totalTasks` (the total matching the filters, not the page), `truncated` (whether more matches remain), `nextCursor` (`null` on the last page). A Task summary shape is unchanged from the Snapshot summary.
-- An unknown or repeated Task list query parameter, unknown `status` or `archived` value, or malformed `cursor` is a `400`; filtering never bypasses authorization (the route stays Owner/Admin).
+- Every page reports `totalTasks` (the total matching the filters within the caller's boundary, not the page), `truncated` (whether more matches remain), `nextCursor` (`null` on the last page). A Task summary shape is unchanged from the Snapshot summary.
+- An unknown or repeated Task list query parameter, unknown `status` or `archived` value, or malformed `cursor` is a `400`; filtering never bypasses the Space read boundary.
 
 ### Eligibility diagnostics
 
@@ -187,24 +186,27 @@ Local Root has no HTTP route. `myrlet --local ...` connects to `$MYRLET_HOME/hub
 
 | Method & Path | Authorization and purpose |
 | --- | --- |
-| `GET /v1/snapshot` | Owner/Admin. Primary global read view: cluster/Worker inventory, bounded Task summaries with derived Round statistics, and current claims. |
-| `GET /v1/tasks` | Owner/Admin. Bounded global Task summaries; filters, ordering, and keyset pagination are owned by [Task list filters and pagination](#task-list-filters-and-pagination). |
-| `GET /v1/tasks/{id}` | Owner/Admin may read any Task in full. Worker may read its claimed Task in full, or a directly related Task as a limited summary. |
-| `GET /v1/tasks/{id}/tree` | Owner/Admin may read the bounded tree. Worker access is anchored to its claimed Task and returns only the anchor Task plus the fixed one-hop related-Task page. Optional `?direction=ancestors\|descendants` (default `descendants`), `?maxDepth=<1..5>` (default `5`), and `?limit=<1..500>` (default `200`) bound the global walk; an unknown or repeated parameter, an unknown direction, or an out-of-range `maxDepth` / `limit` is `400 InvalidInput` (never clamped), and `truncated` reports whether the bound clipped the tree. A Worker-scoped read rejects `direction`, `maxDepth`, and `limit` with `400 InvalidInput` because its response is always the fixed anchor page. |
-| `GET /v1/tasks/{id}/eligibility` | Owner/Admin may inspect any Task. Worker may inspect only its claimed Task or a directly related Task. Diagnostics are owned by [Eligibility diagnostics](#eligibility-diagnostics). |
-| `GET /v1/tasks/{id}/rounds?after=<number>&limit=<n>` | Owner/Admin for any Task; the claiming Worker for its own Task. Rounds ordered by ascending `number`, starting after `after`. `limit` defaults to 20 and accepts `1..=100`; an unknown or repeated parameter or an out-of-range `limit` is `400 InvalidInput`. Returns `RoundPage { rounds: [RoundSummary], nextAfter: <number>|null }`. |
-| `GET /v1/tasks/{id}/rounds/{number}` | Owner/Admin for any Task; the claiming Worker for its own Task. Returns `RoundDetail`, the flattened `RoundSummary` plus `progress` and `result`. A number that never existed is `404 NotFound`. |
-| `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>` | Owner/Admin for any Task; the claiming Worker for its own Task. Paginated Activity timeline ordered by `seq`. Pages stop at 2 MiB of items or the requested limit. Continue with `nextSeq`. `after` and `limit` are the only accepted query parameters; an unknown or repeated parameter or an out-of-range `limit` (`1..=1000`, default `200`) is `400 InvalidInput`. Round grouping uses the optional item provenance on the existing Task timeline. |
-| `GET /v1/tasks/{id}/archive` | Owner/Admin for any Task; the claiming Worker for its own Task. The exact uncompressed Harness stdout bytes; `404` when absent or unconfirmed. Never included in summaries or related reads. |
-| `GET /v1/tasks/{taskId}/deliverable/artifacts/{artifactId}` | Owner/Admin for any Task; the claiming Worker for its own Task. Downloads one confirmed Artifact as an attachment. |
+| `GET /v1/snapshot` | Owner/Admin. Primary global read view: cluster/Worker inventory, bounded Task summaries with derived Round statistics, and current claims. Not a Worker-scoped route. |
+| `GET /v1/tasks` | Owner/Admin for any Task; a Worker for Tasks in Spaces it may read. Bounded Task summaries; filters, ordering, and keyset pagination are owned by [Task list filters and pagination](#task-list-filters-and-pagination). |
+| `GET /v1/tasks/{id}` | Owner/Admin may read any Task in full. A Worker may read its claimed Task or any Task in a Space where it holds `read` in full; otherwise `404 NotFound`. |
+| `GET /v1/tasks/{id}/tree` | Owner/Admin may read the bounded tree. Worker access is anchored to its claimed Task or a readable Space Task and returns only the anchor Task plus the fixed one-hop related-Task page filtered to readable Spaces. Optional `?direction=ancestors\|descendants` (default `descendants`), `?maxDepth=<1..5>` (default `5`), and `?limit=<1..500>` (default `200`) bound the global walk; an unknown or repeated parameter, an unknown direction, or an out-of-range `maxDepth` / `limit` is `400 InvalidInput` (never clamped), and `truncated` reports whether the bound clipped the tree. A Worker-scoped read rejects `direction`, `maxDepth`, and `limit` with `400 InvalidInput` because its response is always the fixed anchor page. |
+| `GET /v1/tasks/{id}/eligibility` | Owner/Admin may inspect any Task. A Worker may inspect its claimed Task or a Task in a readable Space. Diagnostics are owned by [Eligibility diagnostics](#eligibility-diagnostics). |
+| `GET /v1/tasks/{id}/rounds?after=<number>&limit=<n>` | Owner/Admin for any Task; the claiming Worker or a Worker with `read` on the Task's Space. Rounds ordered by ascending `number`, starting after `after`. `limit` defaults to 20 and accepts `1..=100`; an unknown or repeated parameter or an out-of-range `limit` is `400 InvalidInput`. Returns `RoundPage { rounds: [RoundSummary], nextAfter: <number>|null }`. |
+| `GET /v1/tasks/{id}/rounds/{number}` | Owner/Admin for any Task; the claiming Worker or a Worker with `read` on the Task's Space. Returns `RoundDetail`, the flattened `RoundSummary` plus `progress` and `result`. A number that never existed is `404 NotFound`. |
+| `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>` | Owner/Admin for any Task; the claiming Worker or a Worker with `read` on the Task's Space. Paginated Activity timeline ordered by `seq`. Pages stop at 2 MiB of items or the requested limit. Continue with `nextSeq`. `after` and `limit` are the only accepted query parameters; an unknown or repeated parameter or an out-of-range `limit` (`1..=1000`, default `200`) is `400 InvalidInput`. Round grouping uses the optional item provenance on the existing Task timeline. |
+| `GET /v1/tasks/{id}/archive` | Owner/Admin for any Task; the claiming Worker or a Worker with `read` on the Task's Space. The exact uncompressed Harness stdout bytes; `404` when absent or unconfirmed. Never included in summaries or related reads. |
+| `GET /v1/tasks/{taskId}/deliverable/artifacts/{artifactId}` | Owner/Admin for any Task; the claiming Worker or a Worker with `read` on the Task's Space. Downloads one confirmed Artifact as an attachment. |
 | `GET /v1/events` | Owner/Admin. [Live invalidation](#live-invalidation) only. |
 | `GET /v1/workers` | Owner/Admin. The shared operational list view. Each entry is `SnapshotWorker`: connectivity and approval status, scheduling-relevant inventory (`slots`, `capabilities`, ordered `executors` with their advisory `models`), the derived `unknownCapabilities` list, the latest resource-metric sample with freshness, `permissionTier`, and the Worker `name` and `roles`. The list omits the three detail-only fields — `claimableTaskIds`, `createdAtMs`, and `rotatedAtMs` — which appear only on `GET /v1/workers/{id}`. For an Owner, `claimableTaskIds` is an empty list and both timestamps are absent; Admin additionally receives the credential lifecycle times. |
 | `GET /v1/workers/{id}` | Owner/Admin. Returns `WorkerDetailView`: `worker` is the same `SnapshotWorker` entry as the list, including the latest resource-metric sample and freshness, and `claimableTaskIds` is always present — an empty `[]` for an Owner. Admin additionally receives the credential lifecycle times: `createdAtMs` is always present in the Admin view, while `rotatedAtMs` is omitted (not `null`) until a rotation timestamp exists, and `claimableTaskIds` carries the bounded list of that Worker's claimable Task IDs (empty when it may not claim), using the same configured eligibility predicate as wakeup, claim admission and `onlineEligibleWorkerCount` (plus queued/dependency readiness), including completion-policy Executor compatibility. See [Wakeup and claim](worker-protocol.md#wakeup-and-claim). |
 | `GET /v1/workers/{id}/metrics/history` | Owner/Admin. Bounded, paginated raw resource-metric history over a requested observation-time range, ordered by `sampleSeq`. Served entirely from Hub storage; the Hub never contacts the Worker. |
 | `GET /v1/settings/security-trust` | Admin only. Read the Hub-wide trust policy `requireWorkerApproval`. Its semantics are owned by [Authorization — Worker trust and approval](authorization.md#worker-trust-and-approval). |
 | `GET /v1/capabilities` | Any authenticated tier. Returns `[{ name, description }]`. See [Authorization — Capability list](authorization.md#capability-list). |
-| `GET /v1/spaces` | Owner/Admin. The whole Space catalog, id-ordered. See [Spaces](spaces.md). |
-| `GET /v1/spaces/{id}` | Owner/Admin. One Space. |
+| `GET /v1/spaces` | Owner/Admin receive the whole Space catalog, id-ordered. A Worker receives only Spaces where it holds `read` or higher. See [Spaces](spaces.md). |
+| `GET /v1/spaces/{id}` | Owner/Admin read any Space; a Worker with `read` reads one Space, otherwise `404 NotFound`. |
+| `GET /v1/spaces/{id}/grants` | Owner/Admin. Explicit per-Worker grants for one Space, Worker-ID ordered. |
+| `PUT /v1/spaces/{id}/grants/{workerId}` | Admin only. Create or change one explicit grant `{ level: "read" | "execute" | "collaborate" }`. `general` is immutable by default; same level is idempotent; emits `space.changed`. |
+| `DELETE /v1/spaces/{id}/grants/{workerId}` | Admin only. Revoke one explicit grant; absent grant is `404`; emits `space.changed`. |
 | `GET /v1/prompts` | Owner/Admin. Configured scoped Prompts as `{ id, name, byteLength, isDefault, createdAtMs, updatedAtMs }`, id-ordered. `isDefault` is derived from the shipped Hub template and the effective Hub text. See [Scoped Prompts and Context](context.md#management). |
 | `GET /v1/prompts/{id}` | Owner/Admin. One Prompt including its `text` and derived `isDefault`; a `space:` or `worker:` scope whose Space or Worker does not exist, and an unconfigured Prompt, are `404 NotFound`. |
 | `GET /v1/stats` | Owner/Admin. Lightweight read-only Hub operations overview: online/offline Worker counts, Task counts per status, and queued-wait counts. See [Hub operations statistics](#hub-operations-statistics). |
@@ -234,7 +236,7 @@ A manual trigger returns:
 { "taskId": "ABCDEFGHJKMNPQRS", "status": "queued", "nextDraftId": "ABCDEFGHJKMNPQRT" }
 ```
 
-`status` is `queued` when every declared dependency was already `finished`, otherwise `held`. `nextDraftId` is the one successor draft for a repeat draft and `null` otherwise.
+`status` is `queued` when every declared dependency condition is already satisfied, otherwise `held`. `nextDraftId` is the one successor draft for a repeat draft and `null` otherwise.
 
 ### Admin Control Plane (`Authorization: Bearer <admin-token>`)
 
@@ -250,7 +252,7 @@ A manual trigger returns:
 | `DELETE /v1/capabilities/{name}` | Remove a capability; returns `409` while any non-terminal Task's `requiredCapabilities` contains it. Admin-only. See [Authorization — Capability list](authorization.md#capability-list). |
 | `POST /v1/spaces` | Create a Space `{ id, name }`; duplicate id returns `409 SpaceExists`. Admin-only. See [Spaces](spaces.md). |
 | `PATCH /v1/spaces/{id}` | Update a present `name`. Admin-only. |
-| `DELETE /v1/spaces/{id}` | Delete an unreferenced Space and its Space Prompt. `general` returns `409 SpaceProtected`; any referenced Space returns `409 SpaceInUse`. Admin-only. |
+| `DELETE /v1/spaces/{id}` | Delete an unreferenced Space and its Space Prompt and explicit grants. `general` returns `409 SpaceProtected`; any referenced Space returns `409 SpaceInUse`. Admin-only. |
 | `PUT /v1/prompts/{id}` | Create or replace the scope's one Prompt with `{ text }`. Admin-only. See [Scoped Prompts and Context](context.md#management). |
 | `DELETE /v1/prompts/{id}` | Delete the scope's Prompt; an unconfigured Prompt is `404`. Admin-only. |
 
@@ -276,7 +278,7 @@ The Admin principal is not accepted on Worker Control & Reporting routes.
 
 ## Live Task control
 
-`POST /v1/tasks/{id}/control` (Task write authority, as for cancel; no `Idempotency-Key` — `requestId` is the end-to-end idempotency key). The tagged `TaskControlRequest` carries one live operation:
+`POST /v1/tasks/{id}/control` (Task write authority as for cancel, or a `collaborate` grant on the Task's Space; no `Idempotency-Key` — `requestId` is the end-to-end idempotency key). `read` and `execute` grants alone cannot control another live Task. The tagged `TaskControlRequest` carries one live operation:
 
 ```json
 { "requestId": "req_7f3c", "operation": "append", "message": "Also update the changelog.", "delivery": "followUp", "afterRound": 2 }
@@ -306,10 +308,10 @@ The optional `roundNumber` is the actual running Round or the expected next Roun
 ```
 
 - The Worker credential identifies the claimant, and the request must carry the current connection token (`Myrlet-Connection-Id`); a missing or superseded token returns `409 StaleWrite`. See [Worker protocol — Current Connection](worker-protocol.md#current-connection).
-- The Hub also requires Worker approval. In the same transaction it rechecks: Task `queued` with every dependency `finished`, no existing claim for the Task, `slotId` within `slot-1`…`slot-N` (from the latest reported inventory), every `requiredCapabilities` entry present in the Worker's reported capabilities, and any requested `executorKind` configured on the Worker (from the latest reported inventory) and compatible with the completion policy.
+- The Hub also requires Worker approval and the Task Space's `execute` grant. In the same transaction it rechecks: Task `queued` with every dependency condition satisfied, no existing claim for the Task, `slotId` within `slot-1`…`slot-N` (from the latest reported inventory), every `requiredCapabilities` entry present in the Worker's reported capabilities, and any requested `executorKind` configured on the Worker (from the latest reported inventory) and compatible with the completion policy. A pending Worker is refused as `409 InvalidTransition`; an approved Worker without `execute` is refused as `403 Forbidden` even when capabilities match.
 - If `executorKind` is omitted the Hub resolves the Task's `preferredExecutorKind` when configured and compatible, else the Worker's first compatible configured kind; a preference never blocks a claim. A Process claim for manual completion or absence of a compatible kind is `409 InvalidTransition`, without committing the claim.
 - The claim commits the `task_claims` row, moves the Task to `starting`, and reserves the Slot. The single-writer transaction lets one racing claim win. A losing claimant receives `409 InvalidTransition` / `409 AlreadyClaimed`.
-- Replaying the claim for a Task still `starting` and claimed by the same Worker and Slot returns the same claim response. Terminal Tasks return `409 AlreadyClaimed`. A different Worker or Slot cannot recover that claim.
+- Replaying the claim for a Task still `starting` and claimed by the same Worker and Slot returns the same claim response, even after a Space-grant revocation. Terminal Tasks return `409 AlreadyClaimed`. A different Worker or Slot cannot recover that claim.
 - Returns `ClaimTaskResponse { taskId, slotId, executorKind, task, context }`. `task` contains the complete definition with explicit sibling IDs. The reply omits the read projection. The **first committed claim** reads the Hub Prompt, the Task's Space Prompt, and the claiming Worker's Prompt and captures them in the claim row in the claim transaction as one snapshot (`spaceId`, `workerId`, and the three optional texts). The fixed 192 KiB serialized `TaskDefinition` + snapshot budget is checked before the claim commits; a larger Context leaves the Task `queued` and returns `409 ContextSnapshotTooLarge`. A replayed claim returns the stored snapshot byte for byte even if a Prompt has since changed. It is delivered only here, to the claiming Worker; the captured snapshot never appears on Task reads, Task lists, the Snapshot, Worker inventory, or SSE payloads. See [Scoped Prompts and Context](context.md#claim-snapshot).
 
 ## Worker Lifecycle, Progress, Result, Activity, Deliverable, and Archive Reporting (HTTP)
@@ -351,7 +353,7 @@ Lifecycle, Progress, Result, Activity, Deliverable writes, and the raw archive a
   - `closing` — the execution entered its graceful drain and accepts no new input.
   - `settle { roundNumber, reason }` — one Round ended. `reason` is `idle`, `closed`, `terminated`, `cancelled`, or `timeout`. Settlement does not carry output, Usage, or Progress. Round Result and Usage are a separate Round-owned report. Progress stays on its own route.
   - `finish` — handling and any unreleased claim may be released. `finish` is accepted only after an explicit settlement for an open Round; a live execution with an open Round cannot finish.
-- The Hub validates authenticated claim ownership, current connection, sequence order, and legal transitions. `seq` must be exactly the next expected value for the claim: a duplicate of the already-ACKed report with the same digest is idempotent, while a stale, gapped, or conflicting `seq`/digest is rejected (`409 StaleObservation` for an older or conflicting sequence, `409 InvalidTransition` for gaps) and enters no state.
+- The Hub validates authenticated claim ownership, current connection, sequence order, and legal transitions. Claim ownership is independent of current Space grants: revoking a grant never blocks reporting or strands an existing claim. A `settle` with reason `idle` and a `finish` recompute dependent readiness, promote eligible `held` dependents to `queued`, and request Worker wakeup in the same transaction. `seq` must be exactly the next expected value for the claim: a duplicate of the already-ACKed report with the same digest is idempotent, while a stale, gapped, or conflicting `seq`/digest is rejected (`409 StaleObservation` for an older or conflicting sequence, `409 InvalidTransition` for gaps) and enters no state.
 - Returns `LifecycleReceipt { taskId, seq, duplicate }`. An exact retry of the most recently committed report returns `duplicate: true` without a second write.
 - No telemetry is mandatory: a `begin`, `settle`, or `finish` is valid without Progress, Usage, or a Round output, and the Hub stores the missing value as absent rather than waiting or inventing one.
 - Cancellation interaction: a confirmed task-local cancellation is terminal immediately, while cancelling live work retains its unreleased claim until `finish` confirms the process is gone. Already-ordered prior reports still drain and never override `cancelled`. `finish` sets `claimReleasedAtMs` only when the Worker proves the process group is gone or a definite no-launch is established. Cancellation answers remain a separate operation and are never encoded as a lifecycle event.
@@ -509,11 +511,11 @@ Any change to the Task Result, Artifact metadata, or Link metadata emits `task.d
 
 ## Global Snapshot
 
-`GET /v1/snapshot` builds a consistent read from Hub SQLite and in-memory Worker connection state without calling Workers synchronously. It returns:
+`GET /v1/snapshot` remains Owner/Admin-only and builds a consistent read from Hub SQLite and in-memory Worker connection state without calling Workers synchronously. It returns:
 
 - `schemaVersion` (`"myrlet.snapshot/v1"`), `generatedAtMs`, and `tasksTruncated` (boolean + total count when Task summaries exceed the Snapshot page bound of 500 per [Storage and configuration](storage.md#fixed-constants));
 - connected/disconnected Workers with approval status, permission tier, Hub-stored `name` and `roles`, scheduling inventory (`slots`, `capabilities`, ordered `executors` with their advisory `models`, and the derived `unknownCapabilities` list), observation timestamps, and a `metrics` projection carrying only the latest accepted resource sample plus `freshness`. The Snapshot never embeds raw metric history and never calls a Worker. The Snapshot is a bounded, potentially stale **observation** read model, not a concurrency authority;
-- Task summaries (`kind` and `status`, hierarchy, `spaceId`, `dependencies`, `blockedBy`, claim summary, the derived `rounds` `RoundStats`, `claimReleasedAtMs`, `workerOnline`, `controlAvailable`, `activityCount`, and the lifecycle stamp `archivedAtMs`). The full Task record additionally carries `lastRejectedRequestId`. Summaries never carry Activity item bodies, Round Progress or Result text, Deliverable contents or metadata, or any claim-captured context.
+- Task summaries (`kind` and `status`, hierarchy, `spaceId`, structured `dependencies` `{ taskId, condition }`, `blockedBy` with condition, claim summary, the derived `rounds` `RoundStats`, `claimReleasedAtMs`, `workerOnline`, `controlAvailable`, `activityCount`, and the lifecycle stamp `archivedAtMs`). The full Task record additionally carries `lastRejectedRequestId`. Summaries never carry Activity item bodies, Round Progress or Result text, Deliverable contents or metadata, or any claim-captured context.
 
 The archival maintenance sweep writes only the `archivedAtMs` lifecycle stamp; it is not a Task status transition and emits no invalidation event. A long-lived client learns a newly archived stamp on its next Snapshot refresh.
 
@@ -535,7 +537,7 @@ Snapshot is purely observational and never reserves capacity.
 
 - `workers.online` counts live connections; `workers.offline` is enrolled minus online; `workers.pendingApproval` counts approved-pending Workers regardless of connectivity.
 - `tasks` counts execution Tasks per stored status, including `draft`; `totals.tasks` is their sum. Coordination Tasks are not counted.
-- `queued` summarises only the `queued` backlog; drafts are never counted there. It reports `count`, `oldestQueuedForMs` (time since the oldest `queued` Task was created, `null` when none; time spent `held` before queuing is included because no queue-entry timestamp is stored), and `dependencyReady` (queued Tasks whose declared dependencies are all `finished`). `dependencyReady` is only the dependency condition: it deliberately ignores Worker connectivity, approval, Slots, and capability fit, so it is never a claimability verdict. The backlog is computed from stored state; it is an observation, not a scheduling promise.
+- `queued` summarises only the `queued` backlog; drafts are never counted there. It reports `count`, `oldestQueuedForMs` (time since the oldest `queued` Task was created, `null` when none; time spent `held` before queuing is included because no queue-entry timestamp is stored), and `dependencyReady` (queued Tasks whose declared dependency conditions are all satisfied: `finished` or a durable idle Round). `dependencyReady` is only the dependency condition: it deliberately ignores Worker connectivity, approval, Slots, and capability fit, so it is never a claimability verdict. The backlog is computed from stored state; it is an observation, not a scheduling promise.
 
 ## Operator Inbox
 

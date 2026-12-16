@@ -58,7 +58,7 @@ install -m 0600 /var/lib/myrlet-worker/worker/credentials.json /path/to/worker-c
 
 ## Schema 变更
 
-SQLite `user_version` 为 `0x4D595203`（MYR，format 3）。它覆盖 Round 模型：`task_claims`、`task_rounds`、`task_activity` 和 `task_dependencies` 是彼此独立的表，Task 级 Progress、Usage 和 Summary 不再存储。不兼容的 schema 切换需要全新的 `hub.sqlite`；旧数据库既不会被重写，也不会被删除。遇到更早格式的 Hub 或 Worker 会安全拒绝——以格式版本错误失败并写入任何内容之前停止——而不是重新解释或破坏行。请从新数据库启动新 Hub，并在验证升级前保留旧文件。策略由 [Schema 切换](../../architecture/storage.md#schema-cutover)定义。
+SQLite `user_version` 为 `0x4D595206`（MYR，format 6）。它覆盖 Round 模型以及结构化依赖条件和按 Space 的 Worker 授权：`task_claims`、`task_rounds`、`task_activity`、带 `condition` 的 `task_dependencies` 和 `space_worker_grants` 是彼此独立的表，Task 级 Progress、Usage 和 Summary 不再存储。不兼容的 schema 切换需要全新的 `hub.sqlite`；旧数据库既不会被重写，也不会被删除。遇到更早格式的 Hub 或 Worker 会安全拒绝——以格式版本错误失败并写入任何内容之前停止——而不是重新解释或破坏行。请从新数据库启动新 Hub，并在验证升级前保留旧文件。策略由 [Schema 切换](../../architecture/storage.md#schema-cutover)定义。
 
 ### 破坏性变更：Task/Round 模型
 

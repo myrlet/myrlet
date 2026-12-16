@@ -62,11 +62,11 @@ myrlet --json submit \
 myrlet --json show '<task-id>'
 ```
 
-For a task tree, pass `--parent-task-id` and sibling `--depends-on` references, or import a bundle of up to 100 Tasks with local `clientRef` references. Readiness, `held`/`queued`, and `blockedBy` are owned by [Task model — Submission and readiness](../architecture/task-model.md#submission-and-readiness).
+For a task tree, pass `--parent-task-id` and sibling `--depends-on` (Finish) or `--depends-on-idle` (durable idle Round or Finish) references, or import a bundle of up to 100 Tasks with local `clientRef` references. Readiness, `held`/`queued`, and `blockedBy` are owned by [Task model — Submission and readiness](../architecture/task-model.md#submission-and-readiness).
 
 ### 3. Diagnose blocked work
 
-A `held` Task names its blocking dependency IDs and statuses in `blockedBy`. To unblock it, wait for the prerequisite to reach `finished`, or edit the Task's `dependencies` to point at other siblings. Cancelling a prerequisite does **not** cascade; dependents stay `held` until edited or cancelled. `myrlet eligibility <task-id>` reports claimability and diagnostics without changing state.
+A `held` Task names its blocking dependency IDs, statuses, and conditions in `blockedBy`. To unblock it, finish the prerequisite, let a manual prerequisite settle a durable `idle` Round for an `idle` condition, or edit the Task's `dependencies` to point at other same-Space siblings. Cancelling a prerequisite does **not** cascade; dependents stay `held` until edited or cancelled unless a durable `idle` Round already satisfied the condition. `myrlet eligibility <task-id>` reports claimability and diagnostics without changing state.
 
 ### 4. Watch
 

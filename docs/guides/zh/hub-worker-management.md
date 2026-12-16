@@ -2,7 +2,7 @@
 
 读完本指南，你将能够配对和批准 Worker、设置权限层级、轮换或吊销凭据、管理 capability 名称、Space 和作用域 Prompt，并验证 `worker.yaml` 的调度变更。完整命令语法见 [CLI 参考](../../../skills/myrlet/references/cli.md)。每项操作的授权由[授权](../../architecture/authorization.md)定义；Space 模型由 [Space](../../architecture/spaces.md) 定义，Prompt 模型由[作用域 Prompt 与 Context](../../architecture/context.md)定义。
 
-大多数写操作需要 Admin 凭据。除非另有说明，Worker 状态、Space 和 Prompt 的读取对 Owner 和 Admin 开放。
+大多数写操作需要 Admin 凭据。除非另有说明，Worker 状态、Space 和 Prompt 的读取对 Owner 和 Admin 开放；已批准的 Worker 也能发现它可读取的 Space。
 
 ## 以 Admin 身份认证
 
@@ -108,7 +108,18 @@ myrlet --json update space:release-1 --name 'Release 1 (Q4)'
 myrlet --json delete space:release-1
 ```
 
-`general` 始终存在且不可删除。被任何任务（包括终态任务）引用的 Space 不可删除。任务用 `--space` 选择一个 Space；未知 id 会被拒绝。参见 [Space](../../architecture/spaces.md)。
+`general` 始终存在且不可删除。被任何任务（包括终态任务）引用的 Space 不可删除。任务用 `--space` 选择一个 Space；未知 id 会被拒绝。删除 Space 会同时删除其显式授权和 Space Prompt。
+
+`general` 向每个已批准的 Worker 授予 `collaborate`。其他 Space 默认受限，直到 Admin 授予 Worker `read`（发现并读取任务）、`execute`（还可领取并运行排队任务）或 `collaborate`（还可对同一 Space 中另一个实时任务执行 Append/Close）。授权不是 Worker 亲和性。
+
+```bash
+myrlet --json update space:release-1 --grant-worker <worker-id> --access execute
+myrlet --json update space:release-1 --grant-worker <worker-id> --access collaborate
+myrlet --json show space:release-1 --grants
+myrlet --json update space:release-1 --revoke-worker <worker-id>
+```
+
+撤销授权不会搁置 Worker 已经领取的任务。参见 [Space — Worker Space 授权](../../architecture/spaces.md#worker-space-grants)。
 
 ## 管理作用域 Prompt
 

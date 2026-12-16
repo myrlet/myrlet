@@ -4,13 +4,15 @@ Myrlet secures its own control plane (HTTP, SSE, WSS, and Myrlet-owned files). I
 
 This document owns authentication and permission tiers, Task ownership and read visibility, pairing and Worker trust, and the transport, filesystem, and untrusted-input boundaries that enforce them. Operational deployment procedures live in [Security operations](../guides/security.md); they do not restate these rules.
 
+A [Space](spaces.md) is a Hub authorization boundary for Worker discovery, Task reads, claim admission, and live cross-Task collaboration. It is not a filesystem, VM, Harness Session, or Worker-affinity boundary.
+
 ## Principals and Permission Tiers
 
 Myrlet has two principal kinds and three permission tiers. The `worker` and `owner` tiers use the **same Worker principal and credential**; `admin` is a separate system principal.
 
 | Permission tier | Principal / credential | Authority |
 | --- | --- | --- |
-| `worker` | Worker principal authenticated by its Hub-issued bearer credential | Execute Tasks it claims, read its claimed Task and direct related-Task summaries, and report its own ordered lifecycle, Progress, Result, and Activity. |
+| `worker` | Worker principal authenticated by its Hub-issued bearer credential | Execute Tasks it claims, read its claimed Task and Tasks in Spaces where it holds a Space grant, report its own ordered lifecycle, Progress, Result, and Activity, and cooperate through Space grants. |
 | `owner` | The same Worker principal and credential, with an Admin-assigned tier | All Worker permissions, global Task reads, Task coordination subject to Task ownership, and read-only observation of Worker operational and reported runtime state. |
 | `admin` | Admin principal authenticated by a per-device Admin CLI credential or the Hub's single shared Web login credential (random token or chosen passphrase, exchanged at login for a browser session) | Global Task coordination plus Worker, credential, permission-tier, Hub, and system administration. |
 
@@ -22,8 +24,9 @@ Rules:
 - Hub stores only **verifiers**, never plaintext Worker tokens, Admin CLI credentials, the shared Web login credential, browser session credentials, pairing codes, or Device Authorization device codes, and compares them in constant time. High-entropy secrets — Worker tokens, Admin CLI credentials, a randomly generated Web Admin Token, pairing codes, device codes, and browser session credentials — use a SHA-256 verifier. An operator-chosen Web login passphrase is stored only as a salted, costed PBKDF2-HMAC-SHA256 verifier. The one non-secret exception is the short Device Authorization **user code**, a display identifier the approving operator matches; it is stored in plaintext so it can be listed and is never a credential.
 - Authentication runs **before** request bodies are buffered or parsed (`401` on missing, invalid, or revoked credentials).
 - Credentials in URL query parameters are forbidden.
-- Any approved Worker credential, at either the `worker` or `owner` tier, may use Worker-bound WSS and claim an eligible `queued` Task. Lifecycle, Progress, Result, and Activity are limited to Tasks that Worker claimed.
+- Any approved Worker credential, at either the `worker` or `owner` tier, may use Worker-bound WSS and claim an eligible `queued` Task in a Space where it holds `execute` (or `collaborate`). Lifecycle, Progress, Result, and Activity are limited to Tasks that Worker claimed, independent of later Space-grant revocation.
 - Owner-tier credentials additionally authorize global Task reads and Task coordination writes subject to Task ownership, plus read-only Worker operational and reported Task runtime observability, but never Worker administration.
+- A Worker with `collaborate` on a Task's Space may use live `Append`/`Close` control on that live Task in the same Space; `read` and `execute` alone cannot. Close stays graceful and never finishes the Task.
 - Admin CLI credentials and the shared Web login credential authorize global reads, Task coordination, and system administration. They **cannot spoof** Worker claims, Lifecycle, Progress, Result, Activity, cancellation acknowledgements, or WSS connections; those operations must originate from the claiming Worker credential. The Admin CLI verifier is checked before the Worker verifier, so a token matching an Admin credential authenticates only as Admin and never as a Worker; Admin credentials are also rejected on Worker-only paths.
 - A global SSE stream rechecks the original credential on subscription, before emitting a relevant trust change and once a minute regardless of traffic. A failed check closes the stream.
   - A Worker stream ends when the credential is revoked or rotated, its identity changes, or its tier is no longer `owner`. An Admin CLI stream ends when its credential is revoked; a Web stream ends when the shared Web login credential is rotated or cleared, because the rotation deletes every browser session. Admin streams revalidate against the Hub's current credential state on trust-change signals and the periodic fallback. Frames already written cannot be recalled.
@@ -34,11 +37,7 @@ Rules:
 
 ### Worker — execution
 
-A `worker` principal executes and reports only on Tasks it claimed, reads their direct related-Task
-summaries, and answers cancellation for them. It may not list unrelated Tasks, read global events or
-other Workers, coordinate or create Tasks, alter Task definitions or relationships, or administer
-Workers and Hub configuration. **A claim grants no Task authority**: the claiming Worker executes the
-Task and does not decompose or manage it.
+A `worker` principal executes and reports only on Tasks it claimed, answers cancellation for them, and reads within its Space grants. It may claim only Tasks in Spaces where it holds `execute` or `collaborate`; the shared `general` Space grants `collaborate` to every approved Worker, and every other Space requires an explicit grant (`spaces.md#worker-space-grants`). It reads its claimed Task in full, reads every Task in readable Spaces, receives limited related summaries only for direct relatives in readable Spaces, and may Append/Close another live Task in a Space where it holds `collaborate`. A Worker-tier credential still may not list unrelated global fleet data, create or edit Tasks, alter Task relationships, or administer Workers and Hub configuration. **A claim grants no Task authority**: the claiming Worker executes the Task and does not decompose or manage it. A claim keeps its own Task readable and reportable after a Space grant is revoked so revocation never strands the claim or blocks its lifecycle.
 
 ### Owner — global Task reads, coordination subject to ownership
 
@@ -47,7 +46,9 @@ An `owner` principal adds global Task and Worker operational reads, Task coordin
 protocol reports; richer Agent telemetry is future work under #43. Owner is observational and
 coordinative with respect to Workers: it cannot enroll, approve, revoke, rotate, administer, change
 tiers or inventory, or modify Hub/system configuration. This tier adds no dispatch or Task Assignment
-API; Workers still claim queued Tasks, and `preferredWorkerId` remains a soft preference.
+API; Workers still claim queued Tasks, and `preferredWorkerId` remains a soft preference. Owner/Admin
+global reads remain unrestricted by Space grants; Space grants do not broaden Owner or Task-management
+authority.
 
 ### Admin — system administration
 
@@ -123,7 +124,7 @@ Ownership is a coordination boundary between Workers; per-Agent identity stays o
 
 - The owner of a Task is the Worker recorded in its stored `ownerWorkerId`. All Agents on that Worker share it.
 - A Task submitted with a Worker credential is owned by that Worker; a Task submitted by the Admin has no owner.
-- **Authority inherits down the tree**: A Worker W may manage Task T iff W is the effective owner of T or of any ancestor of T. Managing covers creating a child under T, editing T, cancelling T, manually triggering T's draft, and [live Task control (Append and Close)](worker-protocol.md#live-harness-control). A Bundle imported under an existing parent requires authority on that parent; imported Tasks are owned by the importer. Draft creation, edit, cancellation, and manual trigger use exactly this authority; a Worker-tier credential without owner authority is refused, and another Owner's draft is never editable or triggerable. Close uses existing Owner/Admin Task write authority. A claim alone grants no Close authority; no execution-local self-close command is introduced. An owner-tier Harness using its Worker's ordinary credential retains that principal's existing authority; this is not a new isolation boundary.
+- **Authority inherits down the tree**: A Worker W may manage Task T iff W is the effective owner of T or of any ancestor of T. Managing covers creating a child under T, editing T, cancelling T, manually triggering T's draft, and [live Task control (Append and Close)](worker-protocol.md#live-harness-control). A Worker with `collaborate` on T's Space may also perform live Append/Close on T without owning it; Close stays graceful and does not Finish the Task. A Bundle imported under an existing parent requires authority on that parent; imported Tasks are owned by the importer. Draft creation, edit, cancellation, and manual trigger use exactly this authority; a Worker-tier credential without owner authority is refused, and another Owner's draft is never editable or triggerable. Close uses existing Owner/Admin Task write authority or a `collaborate` Space grant; no execution-local self-close command is introduced. An owner-tier Harness using its Worker's ordinary credential retains that principal's existing authority; this is not a new isolation boundary.
 - Any owner-tier Worker may create a Root Task of either kind. Coordination groups inherit the same subtree authority and cannot be claimed, cancelled or finished by command. **Takeover**: any owner-tier Worker may become owner of a Task via `POST /v1/tasks/{id}/owner`. Takeover is unconditional by design: ownership is a coordination boundary that prevents accidental cross-Worker writes, not an isolation boundary against another owner-tier Worker. Takeover invalidates the current Task. No ownership history is stored.
 - **Stored vs effective owner**: `ownerWorkerId` is the stored owner and may point at a revoked or demoted Worker. Authority comes only from an effective owner: the stored owner while it is unrevoked and owner-tier. A revoked or demoted owner keeps the record but loses its write authority; another owner-tier Worker takes over, or the Admin acts.
 - **Denial**: an owner-tier Worker without authority on the Task receives `403 NotTaskOwner` with no tier fields; `requiredTier` / `currentTier` remain for tier denials only.
@@ -142,18 +143,17 @@ A Worker credential supplies the immutable sender Worker ID. Only that sender ma
 For authorization, a Task is assigned to a Worker when that Worker claims it (`claimedWorkerId`). A Task's `preferredWorkerId` is a routing preference and grants no read access.
 
 A `worker` principal may read:
-- Its claimed Task in full.
-- One-hop related Tasks: the direct parent, direct children, direct declared dependencies, and direct dependents (Tasks that declare the claimed Task as a dependency). Dependencies remain subject to the sibling-only rule in the Task Model.
+- Its claimed Task in full, in any claim state including `finished` and `cancelled`. This survives revocation of a Space grant so the claim's lifecycle is never stranded.
+- Every Task in a Space where it holds `read`, `execute`, or `collaborate`, in full, including Rounds, Activity, Result, Artifacts, the raw archive, and related summaries. `general` grants this to every approved Worker.
+- One-hop related-Task summaries attached to a full read, but only for direct relatives whose own Space the Worker may read. The direct parent, children, dependencies, and dependents do not widen the Space boundary: an edge to a Task in an unreadable Space is omitted.
 
-Related Tasks are returned as a limited coordination summary: identifiers, title, `kind` and status, hierarchy/dependency relationships, and blocker information. Related-task access does not expose the related Task's prompt, input, expected output, external references, arbitrary metadata, claim details, Round data or outputs, Progress, Deliverable, run record, Activity, or raw archive. Visibility does not recursively expand from a related Task to its other relatives or subtree.
+Related Tasks attached to a full read are returned as limited coordination summaries: identifiers, title, `kind` and status, hierarchy/dependency relationships, and blocker information. Related-task access never exposes the related Task's prompt, input, expected output, external references, arbitrary metadata, claim details, Round data or outputs, Progress, Deliverable, run record, Activity, or raw archive. A related summary never expands recursively.
 
-A full read authorized on the Task covers its Rounds and Round Results under the same boundary. Round reads inherit the Task's authorization and never widen it: a related-Task summary never grants access to Round data, and Round Result text follows the Task's full read scope.
+Space read access covers the full read, so Round reads, Activity, Result, Deliverables, and Artifacts use the same boundary. A Task outside the Worker's read boundary — including through a dependency, parent, child, related-Task, or Task-ID edge — is concealed as `404`. A claim in any state keeps its own Task readable by the claiming Worker. The healthy related page is bounded to `200` summaries ordered by `(createdAtMs, id)`; the read reports `relatedTruncated: true` when a full read has more direct relatives than that and never silently shortens the response.
 
-A claim in any state, including `finished` and `cancelled`, keeps its Task readable by the claiming Worker. The one-hop page is bounded to `200` summaries ordered by `(createdAtMs, id)`; the read reports `relatedTruncated: true` when a Task has more direct relatives than that, and never silently shortens the response.
+Deliverable mutation is an execution report, not a Task coordination write: only the Worker whose authenticated `workerId` matches the Task's `claimedWorkerId` may add or remove Artifacts and Links. Task ownership and Space grants do not grant this write authority, and neither an Owner nor Admin can impersonate the claiming Worker. There is no separate Owner/Admin Deliverable mutation endpoint in V1. The claiming Worker may complete pending Deliverable writes after the Task reaches `finished` or `cancelled`; these writes never reopen the Task or change its status.
 
-Deliverable mutation is an execution report, not a Task coordination write: only the Worker whose authenticated `workerId` matches the Task's `claimedWorkerId` may add or remove Artifacts and Links. Task ownership does not grant this write authority, and neither an Owner nor Admin can impersonate the claiming Worker. There is no separate Owner/Admin Deliverable mutation endpoint in V1. The claiming Worker may complete pending Deliverable writes after the Task reaches `finished` or `cancelled`; these writes never reopen the Task or change its status.
-
-Owner and Admin may read all Task records and their full supported coordination/execution data, including Rounds with their Progress and Results, the complete Deliverable (Result, Artifact metadata, and Links), Activity, run facts, and the raw Task archive. Captured output may contain secrets; it follows the Task's read scope and is not redacted (see [Non-Invasive Harness Boundary](#non-invasive-harness-boundary-explicitly-no-sandbox)). Owner and Admin global reads do not imply access to Worker-local files, environment variables, Harness Provider Credentials, or other local secrets.
+Owner and Admin may read all Task records and their full supported coordination/execution data, including Rounds with their Progress and Results, the complete Deliverable (Result, Artifact metadata, and Links), Activity, run facts, and the raw Task archive. This global read is not restricted by Space grants. Captured output may contain secrets; it follows the Task's read scope and is not redacted (see [Non-Invasive Harness Boundary](#non-invasive-harness-boundary-explicitly-no-sandbox)). Owner and Admin global reads do not imply access to Worker-local files, environment variables, Harness Provider Credentials, or other local secrets.
 
 ## Worker and Agent Observability
 
@@ -174,7 +174,7 @@ principals do not receive global Worker or Task runtime observability.
 - `suggestedWorkerId` on an enrollment code is only a default identity, never a binding requirement: redemption may omit `workerId` to use it, or supply any canonical `workerId` to choose another identity. Re-pairing the same Worker ID after revocation is allowed and follows the re-pairing rules below; pairing an already-enrolled, unrevoked Worker is refused.
 - Only Admin may change the server-stored Worker permission tier to `worker` or `owner`; a Worker cannot elevate itself through pairing, inventory, or API payloads.
 - Credential rotation invalidates the previous credential immediately and closes active WSS sessions while preserving the Worker's permission tier. Task coordination writes revalidate the original credential and current tier inside the single-writer transaction, before any mutation or idempotent reply. A queued request using a rotated or revoked credential is rejected; a demoted Worker cannot coordinate.
-- Re-pairing a revoked Worker starts a fresh trust decision, resets its permission tier to `worker`, and clears its stored inventory; an Admin must explicitly promote it again if needed.
+- Re-pairing a revoked Worker starts a fresh trust decision, resets its permission tier to `worker`, clears its stored inventory and explicit Space grants; an Admin must explicitly promote it again and re-grant Space access if needed.
 - Worker stores `{ hubOrigin, credentials: { workerId, credential } }` atomically in `worker/credentials.json` with mode `0600` (POSIX) or equivalent owner-only ACL. Pairing binds the canonical HTTP(S) origin of the contacted Hub. Import uses the local configuration or the CLI Hub URL if unconfigured. CLI and daemon reject missing, corrupt or mismatched bindings before sending. Child processes inherit the native environment with `MYRLET_ADMIN_TOKEN` removed.
 - Revocation removes trust and disconnects the Worker. Token and pairing-code plaintext must never appear in Task data, logs, code, or release artifacts.
 
@@ -198,9 +198,7 @@ A settings write takes effect for subsequent decisions and leaves existing decis
 
 ## Space Catalog
 
-Logical Spaces are Hub-managed Task grouping data; reads require the Owner/Admin global-read tier,
-every write requires Admin, and a `worker`-tier principal never lists the catalog. The model, routes,
-and delete protection are owned by [Spaces](spaces.md).
+Logical Spaces are Hub-managed Task grouping data and a Hub authorization boundary. An Owner/Admin global reader sees the whole catalog and explicit grants; an Admin manages catalog entries and per-Worker grants. A Worker credential discovers only Spaces where it holds a grant (`general` for an approved Worker) and receives `404` for other Spaces. A pending Worker has no implicit `general` access. The model, grant levels, routes, and delete protection are owned by [Spaces](spaces.md).
 
 ## Scoped Prompt
 

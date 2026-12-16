@@ -62,11 +62,11 @@ myrlet --json submit \
 myrlet --json show '<task-id>'
 ```
 
-对于任务树，传入 `--parent-task-id` 和同级 `--depends-on` 引用，或导入最多 100 个任务且带本地 `clientRef` 引用的 bundle。就绪、`held`/`queued` 和 `blockedBy` 由 [任务模型 — 提交与就绪](../../architecture/task-model.md#submission-and-readiness)定义。
+对于任务树，传入 `--parent-task-id` 和同级 `--depends-on`（Finish 满足）或 `--depends-on-idle`（持久 idle Round 或 Finish 满足）引用，或导入最多 100 个任务且带本地 `clientRef` 引用的 bundle。就绪、`held`/`queued` 和 `blockedBy` 由 [任务模型 — 提交与就绪](../../architecture/task-model.md#submission-and-readiness)定义。
 
 ### 3. 诊断被阻塞的工作
 
-`held` 任务会在 `blockedBy` 中列出阻塞依赖 ID 和状态。要解除阻塞，等待前置条件达到 `finished`，或编辑任务的 `dependencies` 指向其他同级任务。取消前置条件**不会**级联；依赖者保持 `held`，直到被编辑或取消。`myrlet eligibility <task-id>` 报告可领取性和诊断信息，且不改变状态。
+`held` 任务会在 `blockedBy` 中列出阻塞依赖 ID、状态和条件。要解除阻塞，完成前置任务、让 manual 前置任务结算持久的 `idle` Round 以满足 `idle` 条件，或编辑任务的 `dependencies` 指向同 Space 的其他同级任务。取消前置条件**不会**级联；依赖者保持 `held`，直到被编辑或取消，除非持久的 `idle` Round 已经满足该条件。`myrlet eligibility <task-id>` 报告可领取性和诊断信息，且不改变状态。
 
 ### 4. 监视
 

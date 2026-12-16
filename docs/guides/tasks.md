@@ -26,7 +26,7 @@ myrlet --json update '<task-id>' \
 myrlet --json trigger '<task-id>' --idempotency-key release-A
 ```
 
-The trigger validates the definition and applies the ordinary readiness rule: `queued` when every dependency is `finished`, otherwise `held`. The Task ID does not change. A Worker claim commits `starting`; actual execution opens Round 1 and moves the Task to `running`. An incomplete draft returns `400 InvalidInput` and remains a draft. A draft is never claimed, woken, or counted in the queued backlog; an eligible idle Worker cannot release it.
+The trigger validates the definition and applies the ordinary readiness rule: `queued` when every dependency condition is satisfied, otherwise `held`. The Task ID does not change. A Worker claim commits `starting`; actual execution opens Round 1 and moves the Task to `running`. An incomplete draft returns `400 InvalidInput` and remains a draft. A draft is never claimed, woken, or counted in the queued backlog; an eligible idle Worker cannot release it.
 
 Add `--repeat` when creating the draft to opt into a copy-on-trigger chain:
 
@@ -74,7 +74,7 @@ myrlet --json submit \
 myrlet --json show '<task-id>'
 ```
 
-The Task becomes `queued` when every declared dependency is already `finished`, or `held` otherwise. A `held` Task reports the blocking IDs and statuses in `blockedBy`. The readiness table is owned by [Submission and readiness](../architecture/task-model.md#submission-and-readiness).
+The Task becomes `queued` when every declared dependency condition is satisfied, or `held` otherwise. A `held` Task reports the blocking IDs, statuses, and conditions in `blockedBy`. A `finished` dependency waits for the prerequisite to finish; an `idle` dependency is satisfied by a durable Round settled with reason `idle` or by Finish. The readiness table is owned by [Submission and readiness](../architecture/task-model.md#submission-and-readiness).
 
 Common submission options:
 
@@ -82,7 +82,8 @@ Common submission options:
 | --- | --- |
 | A child Task | `--parent-task-id <id>` (maximum 5 levels) |
 | Follow-up lineage | `--source-task-id <id>` (immutable link to an earlier Task) |
-| A sibling dependency | `--depends-on <id>` (repeatable) |
+| A sibling dependency, satisfied when finished | `--depends-on <id>` (repeatable) |
+| A sibling dependency, satisfied by a durable idle Round or Finish | `--depends-on-idle <id>` (repeatable) |
 | A logical grouping | `--space <id>` (default `general`) |
 | Required environment | `--capability <name>` (from the Hub capability list) |
 | Structured context | `--input <json>`, `--expected-output <json>`, `--ref <text>` |
@@ -138,7 +139,7 @@ A bundle submits up to 100 Tasks atomically, resolving bundle-local `clientRef` 
 myrlet --json import --file bundle.json --idempotency-key release-42-bundle-1
 ```
 
-The transaction applies the same readiness rules. Tasks whose prerequisites are all `finished` after the transaction become `queued`; the rest stay `held`. It never picks a Worker or claims a Task. Bundle details are owned by [Task Bundle import](../architecture/task-model.md#task-bundle-import).
+The transaction applies the same readiness rules. Tasks whose dependency conditions are all satisfied after the transaction become `queued`; the rest stay `held`. Dependencies use the structured `{ taskId, condition }` shape and stay within one Space. It never picks a Worker or claims a Task. Bundle details are owned by [Task Bundle import](../architecture/task-model.md#task-bundle-import).
 
 ## Inspect Tasks, Rounds, and blockers
 
@@ -176,7 +177,7 @@ myrlet --json activity '<task-id>' --round 2
 | `claimReleasedAtMs` | When the claim was actually released, normally after a confirmed Finish. A terminal status alone does not release the Slot. |
 | `lastRejectedRequestId` | On a full Task read, the last control request the Worker conclusively rejected without opening a Round. |
 
-A `held` Task is not claimable. Fix it by finishing a prerequisite (`finished` releases waiting siblings) or by editing its dependencies. A `cancelled` prerequisite keeps dependents `held`.
+A `held` Task is not claimable. Fix it by finishing a prerequisite (Finish releases waiting siblings), by letting a manual prerequisite settle a durable `idle` Round (which satisfies `idle` edges), or by editing its dependencies. A `cancelled` prerequisite keeps dependents `held` unless a durable `idle` Round already satisfied the condition.
 
 ## Edit an unclaimed Task
 
@@ -193,7 +194,7 @@ myrlet --json update '<task-id>' --preferred-role builder
 myrlet --json update '<task-id>' --clear-preferred-worker
 ```
 
-Omitted fields stay unchanged; the CLI sends only the named fields and the Hub merges them. `kind`, `parentTaskId`, `sourceTaskId`, and `clientRef` are immutable. The Hub revalidates sibling rules and rejects cycles when the dependencies change, recomputes `held` ⇄ `queued`, and reissues wakeups. If a claim wins the race, the edit fails with `409 InvalidTransition` and the claimed Task keeps its execution context. See [Edits to an unclaimed Task](../architecture/task-model.md#edits-to-an-unclaimed-task).
+Omitted fields stay unchanged; the CLI sends only the named fields and the Hub merges them. `kind`, `parentTaskId`, `sourceTaskId`, and `clientRef` are immutable. The Hub revalidates same-Space sibling rules and rejects cycles when the dependencies change, recomputes `held` ⇄ `queued`, and reissues wakeups. If a claim wins the race, the edit fails with `409 InvalidTransition` and the claimed Task keeps its execution context. See [Edits to an unclaimed Task](../architecture/task-model.md#edits-to-an-unclaimed-task).
 
 Once a Task is `starting`, `running`, `idle`, or `closing` it is claimed; its definition is fixed for that claim. Use control operations, not edits.
 
@@ -284,7 +285,7 @@ Read the metadata through `show`; download a confirmed Artifact with `myrlet dow
 
 **Goal:** obtain the exact Harness stdout for auditing or debugging.
 
-The Worker keeps the exact uncompressed Harness stdout as a separate per-Task archive, independent of the parsed Activity and the local log. A client with full Task visibility (Owner, Admin, or the claiming Worker) downloads it from `GET /v1/tasks/{id}/archive`; an absent or unconfirmed archive is `404`. The Hub never expires a confirmed archive, and the parse can differ from the raw bytes when the Harness emits unknown or malformed records. Raw output can contain secrets, so it follows the Task's read scope and never appears in summaries, the Snapshot, or related-Task reads. Bounds and upload mechanics are owned by [Harness integration — Raw Task archive](../architecture/harness-integration.md#raw-task-archive).
+The Worker keeps the exact uncompressed Harness stdout as a separate per-Task archive, independent of the parsed Activity and the local log. A client with full Task visibility (Owner, Admin, the claiming Worker, or a Worker with `read` on the Task's Space) downloads it from `GET /v1/tasks/{id}/archive`; an absent or unconfirmed archive is `404`. The Hub never expires a confirmed archive, and the parse can differ from the raw bytes when the Harness emits unknown or malformed records. Raw output can contain secrets, so it follows the Task's read scope and never appears in summaries, the Snapshot, or related-Task reads. Bounds and upload mechanics are owned by [Harness integration — Raw Task archive](../architecture/harness-integration.md#raw-task-archive).
 
 ## Wait for a Round or an actionable Idle
 

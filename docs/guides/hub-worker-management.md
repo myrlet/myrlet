@@ -2,7 +2,7 @@
 
 By the end of this guide you will be able to pair and approve Workers, set permission tiers, rotate or revoke credentials, manage capability names, Spaces, and scoped Prompts, and validate `worker.yaml` scheduling changes. Exact command syntax is in the [CLI reference](../../skills/myrlet/references/cli.md). Authority for each operation is owned by [Authorization](../architecture/authorization.md); the Space model by [Spaces](../architecture/spaces.md) and the Prompt model by [Scoped Prompts and Context](../architecture/context.md).
 
-Most write operations require an Admin credential. Reads of Worker status, Spaces, and Prompts are available to Owner and Admin unless noted.
+Most write operations require an Admin credential. Reads of Worker status, Spaces, and Prompts are available to Owner and Admin unless noted; an approved Worker also discovers the Spaces it may read.
 
 ## Authenticate as Admin
 
@@ -108,7 +108,18 @@ myrlet --json update space:release-1 --name 'Release 1 (Q4)'
 myrlet --json delete space:release-1
 ```
 
-`general` always exists and cannot be deleted. A Space referenced by any Task, including a terminal Task, cannot be deleted. Tasks select one with `--space`; an unknown id is rejected. See [Spaces](../architecture/spaces.md).
+`general` always exists and cannot be deleted. A Space referenced by any Task, including a terminal Task, cannot be deleted. Tasks select one with `--space`; an unknown id is rejected. Deleting a Space also deletes its explicit grants and Space Prompt.
+
+`general` grants `collaborate` to every approved Worker. Every other Space is restricted until an Admin grants a Worker `read` (discover and read Tasks), `execute` (also claim and run queued Tasks), or `collaborate` (also Append/Close another live Task in the Space). Grants are not Worker affinity.
+
+```bash
+myrlet --json update space:release-1 --grant-worker <worker-id> --access execute
+myrlet --json update space:release-1 --grant-worker <worker-id> --access collaborate
+myrlet --json show space:release-1 --grants
+myrlet --json update space:release-1 --revoke-worker <worker-id>
+```
+
+Revoking a grant never strands a Task the Worker already claimed. See [Spaces — Worker Space grants](../architecture/spaces.md#worker-space-grants).
 
 ## Manage scoped Prompts
 

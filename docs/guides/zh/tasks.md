@@ -26,7 +26,7 @@ myrlet --json update '<task-id>' \
 myrlet --json trigger '<task-id>' --idempotency-key release-A
 ```
 
-触发会验证定义并应用常规就绪规则：当每个依赖都是 `finished` 时为 `queued`，否则为 `held`。任务 ID 不变。Worker 的 claim 会提交 `starting`；实际执行打开第 1 个 Round 并把任务移到 `running`。不完整的草稿返回 `400 InvalidInput` 并保持草稿状态。草稿绝不被领取、唤醒或计入 queued 积压；符合条件的空闲 Worker 也无法释放它。
+触发会验证定义并应用常规就绪规则：当每个依赖条件都满足时为 `queued`，否则为 `held`。任务 ID 不变。Worker 的 claim 会提交 `starting`；实际执行打开第 1 个 Round 并把任务移到 `running`。不完整的草稿返回 `400 InvalidInput` 并保持草稿状态。草稿绝不被领取、唤醒或计入 queued 积压；符合条件的空闲 Worker 也无法释放它。
 
 创建草稿时添加 `--repeat` 可选择加入触发时复制的链条：
 
@@ -74,7 +74,7 @@ myrlet --json submit \
 myrlet --json show '<task-id>'
 ```
 
-当每个已声明的依赖都已 `finished` 时，任务变为 `queued`，否则为 `held`。`held` 任务会在 `blockedBy` 中报告阻塞 ID 和状态。就绪表由[提交与就绪](../../architecture/task-model.md#submission-and-readiness)定义。
+当每个已声明的依赖条件都满足时，任务变为 `queued`，否则为 `held`。`held` 任务会在 `blockedBy` 中报告阻塞 ID、状态和条件。`finished` 依赖等待前置任务完成；`idle` 依赖由原因 `idle` 的持久 Round 结算或 Finish 满足。就绪表由[提交与就绪](../../architecture/task-model.md#submission-and-readiness)定义。
 
 常用提交选项：
 
@@ -82,7 +82,8 @@ myrlet --json show '<task-id>'
 | --- | --- |
 | 子任务 | `--parent-task-id <id>`（最多 5 层） |
 | 后续谱系 | `--source-task-id <id>`（指向更早任务的不可变链接） |
-| 同级依赖 | `--depends-on <id>`（可重复） |
+| 同级依赖，完成后满足 | `--depends-on <id>`（可重复） |
+| 同级依赖，持久 idle Round 或 Finish 后满足 | `--depends-on-idle <id>`（可重复） |
 | 逻辑分组 | `--space <id>`（默认 `general`） |
 | 必需环境 | `--capability <name>`（来自 Hub capability 列表） |
 | 结构化上下文 | `--input <json>`、`--expected-output <json>`、`--ref <text>` |
@@ -138,7 +139,7 @@ Bundle 原子地提交最多 100 个任务，并解析 bundle 内的 `clientRef`
 myrlet --json import --file bundle.json --idempotency-key release-42-bundle-1
 ```
 
-该事务应用相同的就绪规则。事务后所有前置条件均为 `finished` 的任务变为 `queued`；其余保持 `held`。它绝不选择 Worker 或领取任务。Bundle 细节由 [任务 Bundle 导入](../../architecture/task-model.md#task-bundle-import)定义。
+该事务应用相同的就绪规则。事务后所有依赖条件均已满足的任务变为 `queued`；其余保持 `held`。依赖使用结构化的 `{ taskId, condition }` 形式，并保持在同一 Space 内。它绝不选择 Worker 或领取任务。Bundle 细节由 [任务 Bundle 导入](../../architecture/task-model.md#task-bundle-import)定义。
 
 ## 检查 Task、Round 与阻塞项
 
@@ -176,7 +177,7 @@ myrlet --json activity '<task-id>' --round 2
 | `claimReleasedAtMs` | claim 实际释放的时间，通常在确认 Finish 之后。仅凭终态不会释放 Slot。 |
 | `lastRejectedRequestId` | 完整任务详情中，Worker 在没有打开 Round 的情况下明确拒绝的最后一次控制请求 ID。 |
 
-`held` 任务不可领取。通过完成某个前置条件（`finished` 会释放等待中的同级任务）或编辑其依赖来修复它。`cancelled` 的前置条件会让依赖者保持 `held`。
+`held` 任务不可领取。通过完成前置任务（Finish 会释放等待中的同级任务）、让 manual 前置任务结算一个持久的 `idle` Round（满足 `idle` 边）或编辑其依赖来修复它。`cancelled` 的前置条件会让依赖者保持 `held`，除非持久的 `idle` Round 已经满足了该条件。
 
 ## 编辑未领取的 Task
 
@@ -193,7 +194,7 @@ myrlet --json update '<task-id>' --preferred-role builder
 myrlet --json update '<task-id>' --clear-preferred-worker
 ```
 
-省略的字段保持不变；CLI 只发送指定的字段，由 Hub 合并。`kind`、`parentTaskId`、`sourceTaskId` 和 `clientRef` 不可变。依赖变化时，Hub 会重新验证同级规则并拒绝环路，重新计算 `held` ⇄ `queued`，并重新发出唤醒。如果 claim 在竞争中获胜，编辑会以 `409 InvalidTransition` 失败，已领取的任务保留其执行上下文。参见[对未领取任务的编辑](../../architecture/task-model.md#edits-to-an-unclaimed-task)。
+省略的字段保持不变；CLI 只发送指定的字段，由 Hub 合并。`kind`、`parentTaskId`、`sourceTaskId` 和 `clientRef` 不可变。依赖变化时，Hub 会重新验证同 Space 同级规则并拒绝环路，重新计算 `held` ⇄ `queued`，并重新发出唤醒。如果 claim 在竞争中获胜，编辑会以 `409 InvalidTransition` 失败，已领取的任务保留其执行上下文。参见[对未领取任务的编辑](../../architecture/task-model.md#edits-to-an-unclaimed-task)。
 
 任务一旦进入 `starting`、`running`、`idle` 或 `closing` 就已领取，该 claim 期间定义固定不变。此后应使用控制操作，而不是编辑。
 
@@ -284,7 +285,7 @@ Worker 会验证并同步两者。Hub 为每个 Round 保留最新 Progress，�
 
 **目标：** 取得确切的 Harness stdout，用于审计或调试。
 
-Worker 把确切的未压缩 Harness stdout 保存为独立的每任务归档，与解析后的 Activity 和本地日志无关。具有完整任务可见性的客户端（Owner、Admin 或领取的 Worker）可从 `GET /v1/tasks/{id}/archive` 下载它；缺失或未确认的归档为 `404`。Hub 绝不让已确认的归档过期；当 Harness 发出未知或格式错误的记录时，解析结果可能与原始字节不同。原始输出可能包含机密，因此它遵循任务的读取范围，绝不出现于摘要、Snapshot 或相关任务读取中。边界和上传机制由 [Harness 集成 — 原始任务归档](../../architecture/harness-integration.md#raw-task-archive)定义。
+Worker 把确切的未压缩 Harness stdout 保存为独立的每任务归档，与解析后的 Activity 和本地日志无关。具有完整任务可见性的客户端（Owner、Admin、领取的 Worker 或对任务所在 Space 具有 `read` 的 Worker）可从 `GET /v1/tasks/{id}/archive` 下载它；缺失或未确认的归档为 `404`。Hub 绝不让已确认的归档过期；当 Harness 发出未知或格式错误的记录时，解析结果可能与原始字节不同。原始输出可能包含机密，因此它遵循任务的读取范围，绝不出现于摘要、Snapshot 或相关任务读取中。边界和上传机制由 [Harness 集成 — 原始任务归档](../../architecture/harness-integration.md#raw-task-archive)定义。
 
 ## 等待某个 Round 或可操作的 Idle
 
