@@ -41,8 +41,17 @@ export default defineConfig(({ mode }) => {
         handler: (...args: unknown[]) => void,
       ) => void;
     }) => {
-      proxy.on("proxyRes", (proxyResArg: unknown) => {
+      proxy.on("proxyRes", (proxyResArg, _request, response) => {
         const proxyRes = proxyResArg as { headers: Record<string, string | string[] | undefined> };
+        const type = proxyRes.headers["content-type"];
+        if (typeof type === "string" && /^text\/event-stream(?:;|$)/i.test(type)) {
+          // The proxy copies status and headers after this listener returns. Send
+          // them before the first event so a quiet Hub can restore immediately.
+          const outgoing = response as { headersSent: boolean; destroyed: boolean; flushHeaders(): void };
+          queueMicrotask(() => {
+            if (!outgoing.destroyed && !outgoing.headersSent) outgoing.flushHeaders();
+          });
+        }
         const cookies = proxyRes.headers["set-cookie"];
         if (Array.isArray(cookies)) {
           proxyRes.headers["set-cookie"] = cookies.map((cookie) =>

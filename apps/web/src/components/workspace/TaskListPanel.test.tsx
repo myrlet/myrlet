@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { useRef, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { buildTaskTreeRows } from "../../model/taskTree";
-import { makeSnapshot } from "../../test/fixtures";
+import { emptyRoundStats, makeSnapshot } from "../../test/fixtures";
 import { TaskListPanel } from "./TaskListPanel";
 
 const rows = buildTaskTreeRows([makeSnapshot("a"), makeSnapshot("b")], new Set());
@@ -45,7 +45,7 @@ it("expands and collapses a subtree from the row control", () => {
   expect(toggle).toHaveBeenCalledWith(parent.id);
 });
 
-it("lists a finished group under its own heading, apart from finished executions", () => {
+it("distinguishes finished groups and executions on their own rows", () => {
   const groupRows = buildTaskTreeRows(
     [
       makeSnapshot("done", { status: "finished", title: "Done execution" }),
@@ -56,10 +56,29 @@ it("lists a finished group under its own heading, apart from finished executions
   render(<TaskListPanel rows={groupRows} workers={[]} selectedTaskId={null} allExpanded={false}
     hasTreeRows={false} filterActive={false} onSelectTask={vi.fn()} onToggleExpand={vi.fn()}
     onToggleExpandAll={vi.fn()} onClearFilters={vi.fn()} onClose={vi.fn()} />);
-  const headings = Array.from(document.querySelectorAll(".list-panel-status-heading"), (node) => node.textContent);
-  expect(headings).toEqual(["Finished", "Group finished"]);
-  expect(screen.getAllByRole("treeitem").map((row) => row.getAttribute("data-task-id"))).toEqual(["done", "group"]);
-  expect(screen.getByRole("img", { name: "Group finished" })).toBeTruthy();
+  const labels = screen.getAllByRole("treeitem").map(row => row.querySelector(".status-label")?.textContent);
+  expect(labels).toEqual(["Finished", "Group finished"]);
+});
+
+it("keeps a held child under its idle parent and reports measured time independently of steps", () => {
+  const parent = makeSnapshot("parent", {
+    status: "idle", title: "Build release",
+    rounds: emptyRoundStats({ observed: 1, settled: 1, activeMs: 74000, knownSteps: 2, completedSteps: 2 }),
+  });
+  const child = makeSnapshot("check", { parentTaskId: parent.id, status: "held", title: "Verify" });
+  const tree = buildTaskTreeRows([child, parent], new Set([parent.id]));
+  const inspect = vi.fn();
+  render(<TaskListPanel rows={tree} workers={[]} selectedTaskId={null} allExpanded hasTreeRows filterActive={false}
+    onSelectTask={vi.fn()} onOpenDetail={inspect} onToggleExpand={vi.fn()} onToggleExpandAll={vi.fn()}
+    onClearFilters={vi.fn()} onClose={vi.fn()} />);
+  const [first, second] = screen.getAllByRole("treeitem");
+  expect(first.textContent).toContain("Build release");
+  expect(first.textContent).toContain("1m 14s");
+  expect(second.getAttribute("aria-level")).toBe("2");
+  fireEvent.click(second);
+  expect(inspect).toHaveBeenCalledWith("check", ["parent", "check"]);
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "held" } });
+  expect(screen.getByRole("treeitem").getAttribute("aria-level")).toBe("1");
 });
 
 it("names Shift+Enter as Locate and Enter as Details in the footer", () => {
@@ -72,7 +91,7 @@ it("names Shift+Enter as Locate and Enter as Details in the footer", () => {
   expect(footer.textContent).not.toMatch(/↵\s*Open\b/);
 });
 
-it("returns Escape to the List trigger even when a shortcut opened the finder from another control", async () => {
+it("returns Escape to the invoking control when a shortcut opens the finder", async () => {
   function Harness() {
     const [open, setOpen] = useState(false);
     const trigger = useRef<HTMLButtonElement>(null);
@@ -87,5 +106,21 @@ it("returns Escape to the List trigger even when a shortcut opened the finder fr
   fireEvent.keyDown(opener, { key: "k", metaKey: true });
   fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByText("List")));
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+});
+
+it("finds a child by its reported Harness while keeping the worker and steps", () => {
+  const parent = makeSnapshot("parent");
+  const child = makeSnapshot("check", { parentTaskId: parent.id, rootTaskId: parent.id, executorKind: "codex",
+    title: "Verify", status: "running", claimedWorkerId: "local", rounds: emptyRoundStats({ knownSteps: 5, completedSteps: 2 }) });
+  const tree = [parent, child];
+  render(<TaskListPanel rows={buildTaskTreeRows(tree, new Set())} getSearchRows={() => buildTaskTreeRows(tree, new Set([parent.id]))}
+    workers={[]} selectedTaskId={null} allExpanded={false} hasTreeRows filterActive={false} onSelectTask={vi.fn()}
+    onToggleExpand={vi.fn()} onToggleExpandAll={vi.fn()} onClearFilters={vi.fn()} onClose={vi.fn()} />);
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "Codex" } });
+  const item = screen.getByRole("treeitem");
+  expect(item.textContent).toContain("Verify");
+  expect(item.textContent).toContain("2/5");
+  expect(item.querySelector(".list-panel-slot-worker")?.textContent).toContain("local");
+  expect(screen.getByRole("img", { name: "Harness · Codex" })).toBeTruthy();
 });

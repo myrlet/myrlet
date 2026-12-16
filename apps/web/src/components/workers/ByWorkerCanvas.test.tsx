@@ -1,5 +1,5 @@
 import { useWorkspaceStore } from "../../state/useWorkspaceStore";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { makeSnapshot, makeWorker } from "../../test/fixtures";
@@ -75,15 +75,18 @@ describe("ByWorkerCanvas", () => {
     const laneHeader = container.querySelector<HTMLElement>(".worker-lane-header");
     expect(laneHeader).not.toBeNull();
     const lane = within(laneHeader as HTMLElement);
-    expect(lane.getByText("1/2 running")).toBeTruthy();
-    expect(screen.getByText("1 free slot · Claude · Pi ready")).toBeTruthy();
+    expect(lane.getByText("1/2 occupied")).toBeTruthy();
+    expect(screen.getByText("1 free slot")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Claude ready" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Pi ready" })).toBeTruthy();
+    expect(lane.getByText("1 running")).toBeTruthy();
     expect(lane.getByText("w_mac".slice(-5))).toBeTruthy();
     expect(screen.getByText("Inspect")).toBeTruthy();
 
     // Cluster summary sits under the lanes bar.
     const cluster = container.querySelector<HTMLElement>(".worker-cluster");
     expect(cluster).not.toBeNull();
-    expect(within(cluster as HTMLElement).getByText("1/2 slots active")).toBeTruthy();
+    expect(within(cluster as HTMLElement).getByText("1/2 slots occupied")).toBeTruthy();
 
     // Only claimed (running) Tasks become lane cards; held/queued stay in Staging.
     const laneCards = container.querySelectorAll<HTMLElement>(".slot-task-card[data-status=running]");
@@ -108,7 +111,36 @@ describe("ByWorkerCanvas", () => {
     expect(useWorkspaceStore.getState().surface).toEqual({ kind: "workers", workerId: "w_mac" });
   });
 
-  it("keeps an empty staging column and states zero running as one quiet line", () => {
+  it("exposes lane jumps only when columns overflow and distinguishes the visible states", () => {
+    let resize!: () => void;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { resize = callback; }
+      observe() {}
+      disconnect() {}
+    });
+    try {
+      const worker = makeWorker("local", { name: "local", activeTasks: 2 });
+      const tasks = [makeSnapshot("work", { status: "running", claimedWorkerId: "local" }),
+        makeSnapshot("parked", { status: "idle", claimedWorkerId: "local" })];
+      const view = render(<ByWorkerCanvas tasks={tasks} workers={[worker]} selectedTaskId={null} onSelectTask={vi.fn()} />);
+      const port = view.container.querySelector<HTMLElement>(".worker-columns")!;
+      expect(screen.queryByRole("navigation", { name: "Worker lanes" })).toBeNull();
+      Object.defineProperty(port, "scrollWidth", { value: 680 });
+      Object.defineProperty(port, "clientWidth", { value: 320 });
+      Object.defineProperty(port.children[1], "offsetLeft", { value: 340 });
+      port.scrollTo = vi.fn();
+      act(() => resize());
+      const nav = screen.getByRole("navigation", { name: "Worker lanes" });
+      const button = within(nav).getByRole("button", { name: /local · 1 running · 1 idle/ });
+      fireEvent.click(button);
+      expect(port.scrollTo).toHaveBeenCalledWith({ left: 340, top: 0, behavior: "instant" });
+      expect(document.activeElement).toBe(port.children[1]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps an empty staging column and states zero occupancy as one quiet line", () => {
     const worker = makeWorker("w_idle", {
       name: "idle-box",
       online: true,
@@ -122,8 +154,10 @@ describe("ByWorkerCanvas", () => {
 
     const view = container.querySelector<HTMLElement>(".worker-slots-view");
     expect(view?.dataset.stagingEmpty).toBe("true");
-    expect(screen.getByText("0 held · 0 queued")).toBeTruthy();
-    expect(screen.getByText("3 free slots · Pi ready")).toBeTruthy();
+    expect(screen.getByText("No tasks waiting")).toBeTruthy();
+    expect(container.querySelector(".staging-head .lane-count")).toBeNull();
+    expect(screen.getByText("3 free slots")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Pi ready" })).toBeTruthy();
     expect(container.querySelectorAll(".slot-task-card[data-status=running]").length).toBe(0);
 
     const segments = container.querySelectorAll<HTMLElement>(".worker-cluster .worker-slot-segment");
@@ -147,11 +181,11 @@ describe("ByWorkerCanvas", () => {
 
     const laneHeader = within(container.querySelector<HTMLElement>(".worker-lane-header") as HTMLElement);
     const cluster = within(container.querySelector<HTMLElement>(".worker-cluster") as HTMLElement);
-    expect(laneHeader.getByText("5/2 running")).toBeTruthy();
+    expect(laneHeader.getByText("5/2 occupied")).toBeTruthy();
     expect(container.querySelector(".worker-column:nth-child(2) .lane-empty")?.textContent).toContain(
-      "5 active outside this view",
+      "5 claims outside this view",
     );
-    expect(cluster.getByText("2/2 slots active")).toBeTruthy();
+    expect(cluster.getByText("2/2 slots occupied")).toBeTruthy();
   });
 
   it("shows the latest sample with CPU percentage, Memory, Disk, without invented I/O rates", () => {
@@ -166,7 +200,8 @@ describe("ByWorkerCanvas", () => {
     render(<ByWorkerCanvas tasks={[]} workers={[worker]} selectedTaskId={null} onSelectTask={() => undefined} />);
 
     expect(screen.getByText("Container")).toBeTruthy();
-    expect(screen.getByText("CPU 25% · Mem 2 GiB · Disk 25 GiB free")).toBeTruthy();
+    const metrics = screen.getByTitle("CPU 25% · Mem 2 GiB · Disk 25 GiB free");
+    expect(Array.from(metrics.children, child => child.textContent)).toEqual(["25%", "2 GiB", "25 GiB free"]);
     expect(screen.queryByText("Stale")).toBeNull();
   });
 
@@ -221,6 +256,8 @@ describe("ByWorkerCanvas", () => {
     const laneCards = container.querySelectorAll<HTMLElement>(".slot-task-card[data-status=idle]");
     expect(laneCards).toHaveLength(1);
     expect(laneCards[0].dataset.taskId).toBe("t_idle");
+    expect(container.querySelector(".lane-claims")?.textContent).toBe("1 idle");
+    expect(container.querySelector(".worker-lane-header .lane-count")?.textContent).toContain("occupied");
     expect(container.querySelector(".worker-cluster")).not.toBeNull();
   });
 

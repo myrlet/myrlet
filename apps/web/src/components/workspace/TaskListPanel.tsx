@@ -1,25 +1,35 @@
 /** The task finder preserves the filtered display order for workbench stepping. */
 
-import { Fragment, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { ArchiveToggle } from "./ArchiveToggle";
 import type { ComponentProps, RefObject } from "react";
-import { ArrowUpRight, ChevronRight, ChevronsUpDown, Search, X } from "lucide-react";
+import { ArrowUpRight, ChevronRight, ChevronsDownUp, ChevronsUpDown, Search, X } from "lucide-react";
 
 import type { WorkerRecord } from "../../api/types";
 import { selectTaskPresentation } from "../../model/taskPresentation";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
-import { formatRoundStepCounts, TASK_STATES, taskStateMeta } from "../../format";
+import { formatRoundStepCounts, taskStateMeta } from "../../format";
 import { shortId } from "../../model/shortId";
-import { sameTaskState } from "../../model/taskState";
 import type { TreeRow } from "../../model/taskTree";
 import { workerLabel } from "../../model/workerPresence";
 import { Dialog } from "../../shared/ui/Dialog";
 import { TaskStatusBadge } from "../StatusBadge";
 import { Kbd } from "../Kbd";
-import { HarnessGlyph } from "../workers/WorkerInventory";
+import { SearchTrail } from "../TrailAnt";
+import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
+
+export interface FinderPosition {
+  readonly query: string;
+  readonly taskId: string;
+  readonly top: number;
+  readonly inSearch: boolean;
+  readonly panelHeight?: number;
+}
 
 export interface TaskListPanelProps {
+  readonly positionRef?: RefObject<FinderPosition | null>;
   readonly rows: readonly TreeRow[];
+  readonly getSearchRows?: () => readonly TreeRow[];
   readonly canvasTaskIds?: ReadonlySet<string>;
   readonly archiveToggle?: ComponentProps<typeof ArchiveToggle>;
   readonly workers: readonly WorkerRecord[];
@@ -27,6 +37,7 @@ export interface TaskListPanelProps {
   readonly allExpanded: boolean;
   readonly hasTreeRows: boolean;
   readonly filterActive: boolean;
+  readonly filterLabel?: string;
   readonly focusWorkerName?: string | null;
   readonly onClearWorkerFilter?: () => void;
   readonly onSelectTask: (taskId: string) => void;
@@ -39,7 +50,9 @@ export interface TaskListPanelProps {
 }
 
 export function TaskListPanel({
+  positionRef,
   rows,
+  getSearchRows,
   canvasTaskIds,
   archiveToggle,
   workers,
@@ -47,6 +60,7 @@ export function TaskListPanel({
   allExpanded,
   hasTreeRows,
   filterActive,
+  filterLabel,
   focusWorkerName = null,
   onClearWorkerFilter,
   onSelectTask,
@@ -58,8 +72,11 @@ export function TaskListPanel({
   returnFocusRef,
 }: TaskListPanelProps) {
   const treeId = useId();
-  const [query, setQuery] = useState("");
-  const [focusedTaskId, setFocusedTaskId] = useState<string | null>(selectedTaskId);
+  const [saved] = useState(() => positionRef?.current);
+  const [query, setQuery] = useState(saved?.query ?? "");
+  const [focusedTaskId, setFocusedTaskId] = useState<string | null>(saved?.taskId ?? selectedTaskId);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const rowRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const workerById = useMemo(() => {
     const map = new Map<string, WorkerRecord>();
@@ -69,21 +86,42 @@ export function TaskListPanel({
 
   const facts = useTaskCardFacts();
   const trimmed = query.trim().toLowerCase();
+  const searching = trimmed.length > 0;
+  const searchRows = useMemo(
+    () => searching && getSearchRows ? getSearchRows() : rows,
+    [searching, getSearchRows, rows],
+  );
   const visibleRows = useMemo(() => {
-    const matches = !trimmed
-      ? rows
-      : rows.filter((row) => {
-          const worker = row.task.claimedWorkerId ? workerById.get(row.task.claimedWorkerId) : undefined;
-          const haystack = [row.title, row.id, taskStateMeta(row).label, worker ? workerLabel(worker) : ""].join(" ").toLowerCase();
-          return haystack.includes(trimmed);
-        });
-    return TASK_STATES.flatMap((state) => matches.filter((row) => sameTaskState(row, state)));
-  }, [rows, trimmed, workerById]);
+    // Ancestors contextualize the tree, but never become search matches
+    // themselves when the active status or perspective excludes them.
+    if (!trimmed) return searchRows;
+    return searchRows.filter((row) => {
+      if (filterActive && !row.matchesFilter) return false;
+      const worker = row.task.claimedWorkerId ? workerById.get(row.task.claimedWorkerId) : undefined;
+      const executor = row.task.executorKind;
+      return [row.title, row.id, taskStateMeta(row).label, worker ? workerLabel(worker) : "", executor && harnessName(executor)]
+        .join(" ").toLowerCase().includes(trimmed);
+    });
+  }, [filterActive, searchRows, trimmed, workerById]);
+  const matches = filterActive ? visibleRows.filter(row => row.matchesFilter).length : visibleRows.length;
+  const contextRows = visibleRows.length - matches;
 
   const activeTaskId =
-    visibleRows.find((row) => row.id === (focusedTaskId ?? selectedTaskId))?.id ?? visibleRows[0]?.id ?? null;
+    visibleRows.find((row) => row.id === (focusedTaskId ?? selectedTaskId))?.id ??
+    (filterActive ? visibleRows.find(row => row.matchesFilter)?.id : undefined) ?? visibleRows[0]?.id ?? null;
   const canLocate = !!activeTaskId && (!canvasTaskIds || canvasTaskIds.has(activeTaskId));
   const activeDescendantId = activeTaskId ? `${treeId}-row-${activeTaskId}` : undefined;
+
+  const attachBody = useCallback((body: HTMLDivElement | null) => {
+    bodyRef.current = body;
+    if (!saved || !body) return;
+    if (saved.panelHeight && saved.query) {
+      body.closest<HTMLElement>(".workspace-list-panel")?.style.setProperty("--finder-height", `${saved.panelHeight}px`);
+    }
+    body.scrollTop = saved.top;
+    rowRef.current = body.querySelector('[role="treeitem"][aria-selected="true"]');
+    rowRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [saved]);
 
   function highlight(index: number, moveFocus: boolean): void {
     const row = visibleRows[index];
@@ -97,6 +135,11 @@ export function TaskListPanel({
   const activateTask = (taskId: string | null, openDetail: boolean): void => {
     if (!taskId) return;
     if (openDetail && onOpenDetail) {
+      if (positionRef) positionRef.current = {
+        query, taskId, top: bodyRef.current?.scrollTop ?? 0,
+        panelHeight: bodyRef.current?.closest<HTMLElement>(".workspace-list-panel")?.offsetHeight,
+        inSearch: document.activeElement === searchInputRef.current,
+      };
       onOpenDetail(
         taskId,
         visibleRows.map((row) => row.id),
@@ -106,8 +149,22 @@ export function TaskListPanel({
     }
   };
 
+  function clearSearch() {
+    setQuery("");
+    searchInputRef.current?.closest<HTMLElement>(".workspace-list-panel")?.style.removeProperty("--finder-height");
+    searchInputRef.current?.focus({ preventScroll: true });
+  }
+
+  const clearOnEscape = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "Escape" || !query || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    clearSearch();
+  };
+
   const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLElement>): void => {
-    if (event.defaultPrevented || !visibleRows.length || event.nativeEvent.isComposing) return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey || !visibleRows.length) return;
+    if (event.shiftKey && event.key !== "Enter" && event.key !== " ") return;
     const target = event.target;
     const inSearch = target === searchInputRef.current;
     const row = target instanceof Element ? target.closest('[role="treeitem"]') : null;
@@ -117,6 +174,18 @@ export function TaskListPanel({
       const current = visibleRows.findIndex((item) => item.id === activeTaskId);
       const next = current + (event.key === "ArrowDown" ? 1 : -1);
       highlight(Math.max(0, Math.min(next, visibleRows.length - 1)), !inSearch);
+    } else if (row === target && !searching && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      event.preventDefault();
+      const index = visibleRows.findIndex(item => item.id === activeTaskId);
+      const current = visibleRows[index];
+      if (!current) return;
+      const right = event.key === "ArrowRight";
+      if (!filterActive && current.hasChildren && current.expanded !== right) onToggleExpand(current.id);
+      else if (right && visibleRows[index + 1]?.parentTaskId === current.id) highlight(index + 1, true);
+      else if (!right && current.parentTaskId) {
+        const parent = visibleRows.findIndex(item => item.id === current.parentTaskId);
+        if (parent >= 0) highlight(parent, true);
+      }
     } else if (!inSearch && (event.key === "Home" || event.key === "End")) {
       event.preventDefault();
       highlight(event.key === "Home" ? 0 : visibleRows.length - 1, true);
@@ -128,21 +197,24 @@ export function TaskListPanel({
 
   return (
     <Dialog
+      instant
       className="workspace-list-panel"
       label="Task list"
       onClose={onClose}
       returnFocus={returnFocusRef}
-      initialFocus={searchInputRef}
+      initialFocus={saved && !saved.inSearch && activeTaskId ? rowRef : searchInputRef}
       onKeyDown={handleDialogKeyDown}
     >
-      <header className="list-panel-head">
+      <header className="list-panel-head" onKeyDown={clearOnEscape}>
         <div className="list-panel-title-group">
           <h2 className="list-panel-title">Tasks</h2>
-          <span className="list-panel-count tabular">{visibleRows.length}</span>
+          <span className="list-panel-count tabular" title={contextRows
+            ? `${matches} matching · ${contextRows} ${contextRows === 1 ? "parent" : "parents"} shown for context`
+            : undefined}>{matches}</span>
         </div>
         <div className="list-panel-actions">
           {archiveToggle && <ArchiveToggle {...archiveToggle} />}
-          {hasTreeRows ? (
+          {hasTreeRows && !searching && !filterActive ? (
             <button
               type="button"
               className="icon-button"
@@ -150,7 +222,7 @@ export function TaskListPanel({
               aria-label={allExpanded ? "Collapse all subtasks" : "Expand all subtasks"}
               onClick={onToggleExpandAll}
             >
-              <ChevronsUpDown size={14} strokeWidth={1.75} aria-hidden="true" />
+              {allExpanded ? <ChevronsDownUp size={14} aria-hidden /> : <ChevronsUpDown size={14} aria-hidden />}
             </button>
           ) : null}
           <button
@@ -165,18 +237,31 @@ export function TaskListPanel({
         </div>
       </header>
 
+      {filterActive && filterLabel && (
+        <div className="list-panel-scope" onKeyDown={clearOnEscape}>
+          <span className="truncate" title={filterLabel}>{filterLabel}</span>
+          {contextRows > 0 && <span className="list-context-count">+{contextRows} {contextRows === 1 ? "parent" : "parents"}</span>}
+          <button type="button" className="list-panel-scope-clear" onClick={() => {
+            onClearFilters();
+            searchInputRef.current?.focus({ preventScroll: true });
+          }}>Clear filters</button>
+        </div>
+      )}
       {focusWorkerName ? (
-        <div className="list-panel-scope">
+        <div className="list-panel-scope" onKeyDown={clearOnEscape}>
           <span className="truncate">Worker: {focusWorkerName}</span>
           {onClearWorkerFilter ? (
-            <button type="button" className="list-panel-scope-clear" onClick={onClearWorkerFilter}>
+            <button type="button" className="list-panel-scope-clear" onClick={() => {
+              onClearWorkerFilter();
+              searchInputRef.current?.focus({ preventScroll: true });
+            }}>
               Clear
             </button>
           ) : null}
         </div>
       ) : null}
 
-      <div className="list-panel-search-wrap">
+      <div className="list-panel-search-wrap" onKeyDown={clearOnEscape}>
         <label className="list-panel-search">
           <Search size={12} strokeWidth={1.75} aria-hidden="true" />
           <input
@@ -188,34 +273,43 @@ export function TaskListPanel({
             aria-controls={treeId}
             aria-activedescendant={activeDescendantId}
             className="list-panel-search-input"
-            placeholder="Filter tasks…"
+            placeholder="Task, ID, status, worker or harness…"
             aria-label="Filter tasks in list"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={event => {
+              // Keep the field under the pointer as matches appear and disappear.
+              const panel = event.currentTarget.closest<HTMLElement>(".workspace-list-panel");
+              const value = event.target.value;
+              if (!value) panel?.style.removeProperty("--finder-height");
+              else if (!query && panel) panel.style.setProperty("--finder-height", `${panel.offsetHeight}px`);
+              setQuery(value);
+            }}
           />
         </label>
       </div>
 
-      <div className="list-panel-body">
-        <div className="list-panel-col-head" aria-hidden="true">
-          <span>Task</span>
+      <div className="list-panel-body" ref={attachBody} onKeyDown={clearOnEscape}>
+        {visibleRows.length > 0 && <div className="list-panel-col-head" aria-hidden="true">
+          <span>Title</span>
           <span className="list-panel-col-head-meta">
+            <span>Status</span>
             <span className="list-panel-slot-worker">Worker</span>
             <span className="list-panel-slot-steps">Steps</span>
-            <span className="list-panel-slot-duration">Duration</span>
+            <span className="list-panel-slot-duration" title="Measured execution time across rounds">Active</span>
             <span className="list-panel-slot-time">Updated</span>
             <span className="list-panel-slot-action" />
           </span>
-        </div>
+        </div>}
 
         {visibleRows.length === 0 ? (
           <div className="list-panel-empty">
-            <p>{trimmed !== "" ? "No matching Tasks." : "No Tasks in current scope."}</p>
+            {searching && <SearchTrail />}
+            <p role="status">{searching ? "No matching tasks" : "No tasks in this view"}</p>
             {trimmed !== "" ? (
-              <button type="button" className="button button-sm" onClick={() => setQuery("")}>
+              <button type="button" className="button button-sm" onClick={clearSearch}>
                 Clear search
               </button>
-            ) : filterActive ? (
+            ) : filterActive && !filterLabel ? (
               <button type="button" className="button button-sm" onClick={onClearFilters}>
                 Clear filters
               </button>
@@ -223,121 +317,115 @@ export function TaskListPanel({
           </div>
         ) : (
           <ul id={treeId} className="list-panel-rows" role="tree" aria-label="Task list">
-            {visibleRows.map((row, index) => {
+            {visibleRows.map((row) => {
               const selected = row.id === activeTaskId;
-              const isTabStop = row.id === activeTaskId;
               const progress = row.task.rounds.knownSteps > 0 ? formatRoundStepCounts(row.task.rounds) : null;
               const model = selectTaskPresentation(row.task, { ...facts, workerById });
-              const { duration, executorKind } = model;
+              const { activeTime, executorKind } = model;
+              const harness = executorKind && `${model.executorPreferred ? "Preferred harness" : "Harness"} · ${harnessName(executorKind)}`;
               const workerName = model.routingPending
                 ? ""
                 : model.worker.kind === "preferred"
                   ? `Pref ${model.worker.label}`
                   : model.worker.label;
-              const indent = trimmed !== "" ? 0 : Math.min(row.depth, 5) * 14;
+              const indent = searching ? 0 : Math.min(row.depth, 5) * 14;
               const isArchived = row.task.archivedAtMs != null && Number.isFinite(row.task.archivedAtMs);
               const focusRow = (): void => {
                 setFocusedTaskId(row.id);
                 activateTask(row.id, true);
               };
               return (
-                <Fragment key={row.id}>
-                  {(index === 0 || !sameTaskState(visibleRows[index - 1], row)) && (
-                    <li className="list-panel-status-heading" role="presentation">
-                      {taskStateMeta(row).label}
-                    </li>
-                  )}
-                  <li role="none">
-                    <div
-                      ref={row.task.claimedWorkerId || isArchived ? undefined : facts.observeCard}
-                      id={`${treeId}-row-${row.id}`}
-                      role="treeitem"
-                      aria-selected={selected}
-                      aria-level={row.depth + 1}
-                      aria-expanded={trimmed === "" && row.hasChildren ? row.expanded : undefined}
-                      data-task-id={row.id}
-                      data-selected={selected ? "true" : undefined}
-                      data-muted={filterActive && !row.matchesFilter ? "true" : undefined}
-                      data-archived={isArchived ? "true" : undefined}
-                      className="list-panel-row"
-                      tabIndex={isTabStop ? 0 : -1}
-                      onFocus={() => setFocusedTaskId(row.id)}
-                      onClick={focusRow}
-                    >
-                      <span className="list-panel-task-cell" style={{ paddingInlineStart: indent }}>
-                        {trimmed === "" && row.hasChildren ? (
-                          <button
-                            type="button"
-                            className="list-panel-expand"
-                            aria-expanded={row.expanded}
-                            aria-label={row.expanded ? "Collapse subtasks" : "Expand subtasks"}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              onToggleExpand(row.id);
-                            }}
-                          >
-                            <ChevronRight
-                              size={12}
-                              className="list-panel-chevron"
-                              data-expanded={row.expanded ? "true" : undefined}
-                              aria-hidden="true"
-                            />
-                          </button>
-                        ) : (
-                          <span className="list-panel-expand-spacer" aria-hidden="true" />
-                        )}
-
-                        <TaskStatusBadge state={row} variant="icon" />
-
-                        <span className="list-panel-row-title" title={`${row.title} (${shortId(row.id)})`}>
-                          {row.title}
+                <li key={row.id} role="none">
+                  <div
+                    ref={row.task.claimedWorkerId || isArchived ? undefined : facts.observeCard}
+                    id={`${treeId}-row-${row.id}`}
+                    role="treeitem"
+                    aria-selected={selected}
+                    aria-level={searching ? 1 : row.depth + 1}
+                    aria-expanded={!searching && !filterActive && row.hasChildren ? row.expanded : undefined}
+                    data-task-id={row.id}
+                    data-selected={selected ? "true" : undefined}
+                    data-muted={filterActive && !row.matchesFilter ? "true" : undefined}
+                    data-archived={isArchived ? "true" : undefined}
+                    className="list-panel-row"
+                    tabIndex={selected ? 0 : -1}
+                    onFocus={() => setFocusedTaskId(row.id)}
+                    onClick={focusRow}
+                  >
+                    <span className="list-panel-task-cell" style={{ paddingInlineStart: indent }}>
+                      {!searching && !filterActive && row.hasChildren ? (
+                        <button
+                          type="button"
+                          className="list-panel-expand"
+                          aria-expanded={row.expanded}
+                          aria-label={row.expanded ? "Collapse subtasks" : "Expand subtasks"}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onToggleExpand(row.id);
+                          }}
+                        >
+                          <ChevronRight
+                            size={12}
+                            className="list-panel-chevron"
+                            data-expanded={row.expanded ? "true" : undefined}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      ) : (
+                        <span className="list-panel-expand-spacer" data-child={indent > 0 || undefined} aria-hidden="true" />
+                      )}
+                      <span className="list-panel-row-title" title={`${row.title} (${shortId(row.id)})`}>
+                        {row.title}
+                      </span>
+                      {isArchived ? (
+                        <span
+                          className="list-panel-archived-tag"
+                          title={`Archived ${new Date(row.task.archivedAtMs!).toLocaleString()}`}
+                        >
+                          Archived
                         </span>
-                        {isArchived ? (
-                          <span
-                            className="list-panel-archived-tag"
-                            title={`Archived ${new Date(row.task.archivedAtMs!).toLocaleString()}`}
-                          >
-                            Archived
+                      ) : null}
+                    </span>
+                    <span className="list-panel-row-meta tabular">
+                      <TaskStatusBadge state={row} />
+                      <span className="list-panel-slot-worker" title={[workerName, harness].filter(Boolean).join(" · ")}>
+                        {executorKind && harness && (
+                          <span className="worker-harness-pill-icon" data-kind={executorKind} role="img" aria-label={harness}>
+                            <HarnessGlyph kind={executorKind} />
                           </span>
-                        ) : null}
+                        )}
+                        <span className="truncate">{workerName || "—"}</span>
                       </span>
-                      <span className="list-panel-row-meta tabular">
-                        <span className="list-panel-slot-worker" title={workerName || undefined}>
-                          {executorKind && (
-                            <span className="worker-harness-pill-icon" data-kind={executorKind} aria-hidden="true">
-                              <HarnessGlyph kind={executorKind} />
-                            </span>
-                          )}
-                          <span className="truncate">{workerName || "—"}</span>
-                        </span>
-                        <span className="list-panel-slot-steps">{progress ?? "—"}</span>
-                        <span className="list-panel-slot-duration">{duration || "—"}</span>
-                        <span className="list-panel-slot-time">{model.relativeTime}</span>
-                        {onOpenDetail ? (
-                          <button
-                            type="button"
-                            className="list-panel-detail-btn"
-                            title="Open Task detail (Enter)"
-                            aria-label={`Open detail for ${row.title}`}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setFocusedTaskId(row.id);
-                              activateTask(row.id, true);
-                            }}
-                          >
-                            <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />
-                          </button>
-                        ) : null}
+                      <span className="list-panel-slot-steps" title={model.progress.ariaText}>
+                        {progress ?? "—"}
+                        {progress && <span className="visually-hidden"> steps</span>}
                       </span>
-                    </div>
-                  </li>
-                </Fragment>
+                      <span className="list-panel-slot-duration">{activeTime}</span>
+                      <span className="list-panel-slot-time">{model.relativeTime}</span>
+                      {onOpenDetail ? (
+                        <button
+                          type="button"
+                          className="list-panel-detail-btn"
+                          title="Open Task detail (Enter)"
+                          aria-label={`Open detail for ${row.title}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setFocusedTaskId(row.id);
+                            activateTask(row.id, true);
+                          }}
+                        >
+                          <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />
+                        </button>
+                      ) : null}
+                    </span>
+                  </div>
+                </li>
               );
             })}
           </ul>
         )}
       </div>
-      <footer className="list-panel-keyboard">
+      {visibleRows.length > 0 && <footer className="list-panel-keyboard">
         <span className="list-panel-key">
           <Kbd>↑</Kbd>
           <Kbd>↓</Kbd>
@@ -355,9 +443,9 @@ export function TaskListPanel({
         </span>
         <span className="list-panel-key">
           <Kbd>Esc</Kbd>
-          <span>Close</span>
+          <span>{query ? "Clear search" : "Close"}</span>
         </span>
-      </footer>
+      </footer>}
     </Dialog>
   );
 }

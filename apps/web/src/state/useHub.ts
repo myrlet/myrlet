@@ -104,6 +104,7 @@ export function useHub() {
   const restoreRef = useRef<AbortController | null>(null);
   const streamRef = useRef<AbortController | null>(null);
   const refreshTimerRef = useRef<number | null>(null);
+  const invalidateCardsRef = useRef<((taskId: string | null) => void) | null>(null);
   /** Set by `useSnapshotRefresh`; session cleanup cancels its retry timer. */
   const cancelRefreshRetryRef = useRef<() => void>(() => undefined);
   /** Set by `useSecurityTrust`; session cleanup drops the stored policy. */
@@ -287,6 +288,8 @@ export function useHub() {
       if (envelope.kind === "task.archive" && eventTaskId(envelope) === selectedIdRef.current) {
         setArchiveRevision((value) => value + 1);
       }
+      // Registered links and artifacts can change without advancing updatedAtMs.
+      if (envelope.kind === "task.deliverable") invalidateCardsRef.current?.(eventTaskId(envelope));
       noteActivityHint(envelope);
 
       refreshIntentRef.current = mergeIntent(
@@ -307,6 +310,7 @@ export function useHub() {
     setRefreshRevision((value) => value + 1);
     setSpaceRevision((value) => value + 1);
     setCapabilityRevision((value) => value + 1);
+    invalidateCardsRef.current?.(null);
     noteActivityReconnect();
     return refreshAll({ selected: "full", settings: true });
   }, [noteActivityReconnect, refreshAll]);
@@ -609,6 +613,7 @@ export function useHub() {
 
     /** The live session client, read-only for callers that page their own data. */
     clientRef,
+    invalidateCardsRef,
 
     snapshot,
     lastSyncedAtMs,

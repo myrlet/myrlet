@@ -19,18 +19,18 @@ it('combines explicit links and rendered GitHub references without mixing in Tas
   const related=screen.getByRole('list',{name:'Related resources list'});
   expect(within(related).getAllByRole('link')).toHaveLength(1);
 });
-it('automatically reveals active detail and preserves a manual collapse on refresh',()=>{
+it('shows notes inline and updates them without opening another disclosure',()=>{
   const steps:ProgressStep[]=[{index:1,title:'Check',estimateMin:2,status:'pending',detail:'Run regression checks.'}];
   const view=render(<PlanSection steps={steps} status="running"/>);
   const active=[{...steps[0],status:'running' as const}];
   view.rerender(<PlanSection steps={active} status="running"/>);
-  const row=view.container.querySelector<HTMLDetailsElement>('.overview-plan-item')!;
-  expect(row.open).toBe(true);fireEvent.click(row.querySelector('summary')!);
+  expect(screen.getByText('Run regression checks.').closest('details')?.open).toBe(true);
+  expect(view.container.querySelector('.overview-plan-step details')).toBeNull();
   view.rerender(<PlanSection steps={[{...active[0],detail:'An updated note.'}]} status="running"/>);
-  expect(row.open).toBe(false);
+  expect(screen.getByText('An updated note.')).toBeTruthy();
   view.rerender(<PlanSection steps={active} status="finished" live={false}/>);
   expect(view.container.querySelector('[aria-current="step"]')).toBeNull();
-  expect(view.container.querySelector<HTMLDetailsElement>('.overview-plan-disclosure')?.open).toBe(false);
+  expect(view.container.querySelector<HTMLDetailsElement>('.overview-plan-disclosure')?.open).toBe(true);
 });
 
 it('keeps state, estimated width and resolution count independent for every ordered pair', () => {

@@ -101,136 +101,45 @@
   opacity: 0.5;
 }
 
-/* Status and sort menus share one quiet chip look. */
-.filter-status,
-.filter-sort {
-  position: relative;
-  display: inline-flex;
-  flex: none;
+/* One common scale for the visible counts. Selection never changes bar width. */
+.filter-status {
+  display: grid;
+  grid-template-columns: calc(16px + var(--space-2)) max-content minmax(0, 1fr) max-content calc(14px + var(--space-2));
+  column-gap: var(--space-2);
 }
-
-.filter-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 var(--space-2);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface);
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  font-weight: 550;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: var(--transition-control);
-}
-
-.filter-chip[data-active="true"] {
-  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
-  background: var(--bg-selected);
-  color: var(--text-primary);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .filter-chip:hover {
-    border-color: var(--border-strong);
-    color: var(--text-primary);
-  }
-}
-
-.filter-status-menu {
-  position: fixed;
-  z-index: var(--z-workbench);
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  box-sizing: border-box;
-  padding: 5px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  background: var(--bg-raised);
-  box-shadow: var(--shadow-popover);
-  animation: popover-enter 140ms var(--ease-out);
-}
-
 .filter-status-option {
   display: grid;
-  grid-template-columns: 16px 16px minmax(0, 1fr) auto;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: var(--space-2);
-  min-height: 30px;
-  padding: 0 6px;
+  min-height: var(--control-default);
+  padding-inline: var(--space-2);
   border: 0;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-secondary);
-  font-size: var(--text-sm);
-  text-align: left;
+  font-size: var(--type-fact);
+  text-align: start;
   cursor: pointer;
+  transition: var(--transition-colors);
 }
-
-/* Keep the symbol key legible even when a state has no matches. */
-.filter-status-option[data-disabled="true"] {
-  color: var(--text-muted);
-  cursor: default;
+.filter-status-option[aria-pressed="true"] { background: var(--bg-selected); color: var(--text-primary); }
+.filter-status-option:disabled { cursor: default; color: var(--text-muted); }
+.filter-status-option:disabled > :first-child { opacity: .55; }
+.filter-status-option .tabular { text-align: end; }
+.filter-status-check { color: var(--accent); }
+.filter-status-bar { display: block; height: var(--space-1); }
+.filter-status-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  transform-origin: left;
 }
-
-.filter-status-option:disabled {
-  cursor: default;
-}
-
 @media (hover: hover) and (pointer: fine) {
-  .filter-status-option:hover:not(:disabled) {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
+  .filter-status-option:hover:enabled { background: var(--bg-hover); color: var(--text-primary); }
 }
-
-.filter-status-check {
-  display: inline-flex;
-  align-items: center;
-  color: var(--accent);
-}
-
-/* The icon column pairs each state with its visible label, so the menu teaches
-   the same mapping the Canvas and List use. */
-.filter-status-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.filter-status-icon[data-tone="held"] { color: var(--status-held-fg); }
-.filter-status-icon[data-tone="queued"] { color: var(--status-queued-fg); }
-.filter-status-icon[data-tone="starting"] { color: var(--status-starting-fg); }
-.filter-status-icon[data-tone="running"] { color: var(--status-running-fg); }
-.filter-status-icon[data-tone="idle"] { color: var(--status-idle-fg); }
-.filter-status-icon[data-tone="closing"] { color: var(--status-closing-fg); }
-.filter-status-icon[data-tone="finished"] { color: var(--status-finished-fg); }
-.filter-status-icon[data-tone="cancelled"] { color: var(--status-cancelled-fg); }
-
-.filter-status-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.filter-status-clear {
-  margin-top: var(--space-1);
-  padding: 6px;
-  border: 0;
-  border-top: 1px solid var(--border-subtle);
-  background: transparent;
-  color: var(--text-muted);
-  font-size: var(--text-xs);
-  text-align: left;
-  cursor: pointer;
-}
-
-.filter-status-clear:hover {
-  color: var(--text-primary);
+@media (prefers-reduced-motion: no-preference) {
+  .filter-status-bar > span { transition: transform var(--duration-base) var(--ease-out); }
 }
 
 /* Selected statuses as removable pills, and the Worker focus token. */

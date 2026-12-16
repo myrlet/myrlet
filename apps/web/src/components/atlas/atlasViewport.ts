@@ -74,7 +74,7 @@ export interface AtlasViewportSize {
   height: number;
 }
 
-export type AtlasDensity = "compact" | "regular";
+export type AtlasDensity = "compact" | "regular" | "detail" | "expanded";
 
 /** Macro-only lightweight LOD tier for Atlas Task cards (fixed geometry per status). */
 export type AtlasLod = "macro" | "standard";
@@ -307,7 +307,7 @@ export function clampViewToBounds(
 }
 
 export const densityFor = (scale: number): AtlasDensity =>
-  scale < COMPACT_SCALE ? "compact" : "regular";
+  scale < COMPACT_SCALE ? "compact" : scale < 1.08 ? "regular" : scale < 1.32 ? "detail" : "expanded";
 
 /** Drags settle on the shared grid, measured from the card's base position. */
 export function settleOffset(base: AtlasPosition, offset: AtlasPosition): AtlasPosition {

@@ -59,7 +59,7 @@
 .auth-canvas {
   position: relative;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   flex: 1 1 auto;
   min-height: 0;
@@ -77,17 +77,13 @@
   gap: var(--space-5);
   width: 100%;
   max-width: 444px;
+  min-width: 0;
+  margin-block: auto;
   padding: 28px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   background: var(--bg-surface);
   box-shadow: var(--shadow-popover);
-}
-
-.auth-heading {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
 }
 
 .auth-title {
@@ -96,12 +92,6 @@
   letter-spacing: -0.02em;
   line-height: 1.25;
   color: var(--text-primary);
-}
-
-.auth-subtitle {
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-  line-height: 1.5;
 }
 
 .auth-form {
@@ -125,10 +115,6 @@
   display: flex;
   align-items: flex-start;
   gap: 7px;
-  padding: 9px 11px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--bg-canvas);
   color: var(--text-muted);
   font-size: var(--text-xs);
   line-height: 1.45;
@@ -138,6 +124,27 @@
   flex: none;
   margin-top: 2px;
   color: var(--status-online-fg);
+}
+
+.auth-form .alert { overflow-wrap: anywhere; }
+
+.auth-help {
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.auth-help summary {
+  cursor: pointer;
+  line-height: 1.6;
+  font-weight: 550;
+}
+
+.auth-help summary:hover { color: var(--text-primary); }
+
+.auth-help code {
+  display: block;
+  margin-top: var(--space-1);
+  overflow-wrap: anywhere;
 }
 
 .auth-footer {
@@ -150,9 +157,6 @@
   font-size: var(--text-xs);
 }
 
-/* Narrow screens: the tagline goes first, then the redundant "Not connected"
-   pill (the card itself says "Connect to a Hub"), so the appearance switch
-   never overlaps the brand. */
 @media (max-width: 720px) {
   .auth-topbar {
     gap: var(--space-2);
@@ -173,24 +177,17 @@
     display: none;
   }
 
-  .auth-topbar .connection-pill {
-  height: 30px;
-  padding: 0 11px;
-}
-
-.auth-topbar .theme-segment {
-  height: 30px;
-}
-
-.auth-topbar .theme-segment-btn {
-  height: 24px;
-}
-
-.auth-canvas {
+  .auth-canvas {
     padding: var(--space-5) var(--space-3);
   }
 
   .auth-card {
     padding: 22px var(--space-5);
   }
+}
+
+@media (max-height: 480px) {
+  .auth-canvas { padding-block: var(--space-2); }
+  .auth-card { gap: var(--space-3); padding-block: var(--space-4); }
+  .auth-form { gap: var(--space-2); }
 }

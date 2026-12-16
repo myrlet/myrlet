@@ -6,7 +6,7 @@
  * to storage once, at drag end, never during the gesture.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 
 import type { AtlasPosition, AtlasView } from "../workAtlasLayout";
@@ -30,7 +30,7 @@ type DragState =
       taskId: string;
       startX: number;
       startY: number;
-      startOffset: AtlasPosition;
+      initial: AtlasOffsets;
       scaleX: number;
       scaleY: number;
       active: boolean;
@@ -49,8 +49,6 @@ interface UseAtlasPointerArgs {
   readonly offsetsRef: { current: AtlasOffsets };
   readonly setOffsets: (next: AtlasOffsets) => void;
   readonly saveOffsets: (next: AtlasOffsets) => void;
-  /** Called once when a press becomes a real card drag. */
-  readonly onNodeDragStart?: () => void;
   readonly onClearSelection: () => void;
 }
 
@@ -59,7 +57,7 @@ interface AtlasPointerState {
   readonly nodeDragId: string | null;
   readonly handlePointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
   readonly handlePointerMove: (event: ReactPointerEvent<HTMLElement>) => void;
-  readonly finishDrag: (event: ReactPointerEvent<HTMLElement>, clearSelection: boolean) => void;
+  readonly finishDrag: (event: ReactPointerEvent<HTMLElement>, commit: boolean) => void;
 }
 
 export function useAtlasPointer({
@@ -71,7 +69,6 @@ export function useAtlasPointer({
   offsetsRef,
   setOffsets,
   saveOffsets,
-  onNodeDragStart,
   onClearSelection,
 }: UseAtlasPointerArgs): AtlasPointerState {
   const [panning, setPanning] = useState(false);
@@ -79,7 +76,7 @@ export function useAtlasPointer({
   const dragRef = useRef<DragState | null>(null);
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLElement>): void => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || event.isPrimary === false) return;
     const target = event.target as HTMLElement;
     if (
       target.closest(
@@ -97,7 +94,7 @@ export function useAtlasPointer({
         taskId,
         startX: event.clientX,
         startY: event.clientY,
-        startOffset: offsetsRef.current[taskId] ?? { x: 0, y: 0 },
+        initial: offsetsRef.current,
         scaleX: axisScales?.scaleX ?? view.scale,
         scaleY: axisScales?.scaleY ?? view.scale,
         active: false,
@@ -123,11 +120,12 @@ export function useAtlasPointer({
   const applyNodeDrag = (drag: Extract<DragState, { mode: "node" }>): void => {
     const rawX = drag.latestClientX - drag.startX;
     const rawY = drag.latestClientY - drag.startY;
+    const start = drag.initial[drag.taskId] ?? { x: 0, y: 0 };
     setOffsets({
       ...offsetsRef.current,
       [drag.taskId]: {
-        x: drag.startOffset.x + rawX / drag.scaleX,
-        y: drag.startOffset.y + rawY / drag.scaleY,
+        x: start.x + rawX / drag.scaleX,
+        y: start.y + rawY / drag.scaleY,
       },
     });
   };
@@ -154,7 +152,6 @@ export function useAtlasPointer({
     if (!drag.active) {
       if (Math.hypot(rawX, rawY) <= DRAG_THRESHOLD) return;
       drag.active = true;
-      onNodeDragStart?.();
       setNodeDragId(drag.taskId);
       stageRef.current?.setPointerCapture(event.pointerId);
     }
@@ -169,9 +166,42 @@ export function useAtlasPointer({
     }
   };
 
-  const finishDrag = (event: ReactPointerEvent<HTMLElement>, clearSelection: boolean): void => {
+  const cancelDrag = useCallback(() => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    dragRef.current = null;
+    if (drag.mode === "node") {
+      if (drag.frame !== null) cancelAnimationFrame(drag.frame);
+      if (drag.active) setOffsets(drag.initial);
+      setNodeDragId(null);
+    } else {
+      setPanning(false);
+      if (drag.moved) setView(previous => ({ ...previous, panX: drag.startPanX, panY: drag.startPanY }));
+    }
+    // Keep capture through the eventual release after Escape. Releasing it
+    // early would deliver a click to the card under a short cancelled drag.
+    // The browser releases capture automatically on pointerup/pointercancel.
+  }, [setOffsets, setView]);
+
+  useEffect(() => {
+    if (!panning && !nodeDragId) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing || !dragRef.current) return;
+      event.preventDefault();
+      cancelDrag();
+    };
+    window.addEventListener("keydown", escape, true);
+    window.addEventListener("blur", cancelDrag);
+    return () => {
+      window.removeEventListener("keydown", escape, true);
+      window.removeEventListener("blur", cancelDrag);
+    };
+  }, [cancelDrag, nodeDragId, panning]);
+
+  const finishDrag = (event: ReactPointerEvent<HTMLElement>, commit: boolean): void => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    if (!commit) return cancelDrag();
     if (drag.mode === "node" && drag.frame !== null) {
       window.cancelAnimationFrame(drag.frame);
       drag.frame = null;
@@ -180,7 +210,7 @@ export function useAtlasPointer({
     setPanning(false);
     releaseCapture(event.pointerId);
     if (drag.mode === "canvas") {
-      if (clearSelection && !drag.moved) onClearSelection();
+      if (!drag.moved) onClearSelection();
       return;
     }
     setNodeDragId(null);

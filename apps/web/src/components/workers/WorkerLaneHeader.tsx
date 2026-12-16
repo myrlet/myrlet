@@ -1,14 +1,24 @@
 import { Tooltip } from "../../shared/ui/Tooltip";
-import { ArrowUpRight } from "lucide-react";
-import type { WorkerRecord } from "../../api/types";
+import { ArrowUpRight, Cpu, HardDrive, MemoryStick } from "lucide-react";
+import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { formatBytes, metricScopeLabel, ratioPercent } from "../../model/workerMetrics";
 import { isWorkerOnline, isWorkerSchedulable, workerLabel } from "../../model/workerPresence";
+import { SlotBar } from "./SlotBar";
 import { shortWorkerId, workerState } from "./workerFilters";
 
-export function WorkerLaneHeader({ worker, onSelect }: { worker: WorkerRecord; onSelect: () => void }) {
+export function WorkerLaneHeader({ worker, claims, onSelect }: {
+  worker: WorkerRecord;
+  claims: readonly SnapshotTaskSummary[];
+  onSelect: () => void;
+}) {
   const { latest, freshness } = worker.metrics;
   const online = isWorkerOnline(worker);
   const slots = worker.inventory?.slots;
+  const occupancy = isWorkerSchedulable(worker) ? `${worker.activeTasks}/${slots ?? "—"} occupied` : workerState(worker);
+  const statuses = ["running", "idle", "starting", "closing"].flatMap(status => {
+    const count = claims.filter(task => task.status === status).length;
+    return count ? [`${count} ${status}`] : [];
+  }).join(" · ");
   const cpu = latest && ratioPercent(latest.cpu.usageCores, latest.cpu.capacityCores);
   const metrics = [
     cpu != null && `CPU ${cpu}%`,
@@ -23,6 +33,7 @@ export function WorkerLaneHeader({ worker, onSelect }: { worker: WorkerRecord; o
         type="button"
         className="worker-lane-header"
         aria-label={`Inspect Worker ${workerLabel(worker)}`}
+        aria-description={[occupancy, statuses, metrics].filter(Boolean).join(" · ")}
         onClick={onSelect}
       >
         <span className="lane-heading">
@@ -30,22 +41,23 @@ export function WorkerLaneHeader({ worker, onSelect }: { worker: WorkerRecord; o
           <strong className="truncate" title={workerLabel(worker)}>
             {workerLabel(worker)}
           </strong>
-          <span className="lane-count">
-            {isWorkerSchedulable(worker) ? `${worker.activeTasks}/${slots ?? "—"} running` : workerState(worker)}
-          </span>
+          <span className="lane-count">{occupancy}</span>
           <span className="mono" title={`Worker ID · ${worker.workerId}`}>
             {shortWorkerId(worker.workerId)}
           </span>
+          <span className="visually-hidden">Inspect</span><ArrowUpRight size={13} aria-hidden />
+        </span>
+        <span className="lane-allocation">
+          {statuses && <span className="lane-claims truncate" title={`Tasks in this view · ${statuses}`}>{statuses}</span>}
+          {isWorkerSchedulable(worker) && <SlotBar worker={worker} assignments={claims} />}
+          {freshness === "stale" && <span className="lane-stale">Stale</span>}
           {latest && <span className="lane-scope">{metricScopeLabel(latest.scope)}</span>}
         </span>
-        <span className="lane-telemetry">
-          {freshness === "stale" && <span className="lane-stale">Stale</span>}
-          <span className="truncate" title={metrics}>
-            {metrics || "No recent samples"}
-          </span>
-          <span>
-            Inspect <ArrowUpRight size={12} />
-          </span>
+        <span className="lane-telemetry tabular" title={metrics}>
+          {!metrics && "No recent samples"}
+          {cpu != null && <span><Cpu size={13} aria-hidden />{cpu}%</span>}
+          {latest?.memory.usedBytes != null && <span><MemoryStick size={13} aria-hidden />{formatBytes(latest.memory.usedBytes)}</span>}
+          {latest?.disk.availableBytes != null && <span><HardDrive size={13} aria-hidden />{formatBytes(latest.disk.availableBytes)} free</span>}
         </span>
       </button>
     </Tooltip>

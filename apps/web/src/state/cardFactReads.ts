@@ -1,17 +1,23 @@
 import type { HubClient } from "../api/client";
 import type { SnapshotTaskSummary, TaskRecord } from "../api/types";
-import { cardFacts } from "../model/triage";
+import { cardFacts, cardRound, cardRoundNumber, outputLinks, type CardRound } from "../model/triage";
 
 type CardFacts = ReturnType<typeof cardFacts>;
 export type CardFactsMap = ReadonlyMap<string, CardFacts | null>;
+export type CardRoundsMap = ReadonlyMap<string, CardRound>;
+type Demand = { version: number; round: number | null; needsTask: boolean };
 const MAX_READS = 3;
 
 /** One workspace client owns its reads. Reconcile demand by id, independently of Snapshot identity. */
-export function createCardFactReads(client: HubClient, publish: (facts: CardFactsMap) => void) {
+export function createCardFactReads(client: HubClient, publish: (facts: CardFactsMap, rounds: CardRoundsMap) => void) {
   const cache = new Map<string, CardFacts | null>();
+  const rounds = new Map<string, CardRound>();
+  const reports = new Map<string, { sha: string; urls: string[] }>();
+  // A revision fences replies that started before a link was added or removed.
+  const invalidated = new Map<string, symbol>();
   const active = new Map<string, AbortController>();
   const pending = new Set<string>();
-  const wanted = new Map<string, number>();
+  const wanted = new Map<string, Demand>();
   let lastSelected: TaskRecord | null = null;
   let frame: number | undefined;
 
@@ -19,39 +25,79 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
     if (frame !== undefined) return;
     frame = requestAnimationFrame(() => {
       frame = undefined;
-      publish(new Map(cache));
+      publish(new Map(cache), new Map(rounds));
     });
   }
 
+  function invalidate(taskId: string | null) {
+    const ids = taskId === null ? new Set([...cache.keys(), ...active.keys()]) : [taskId];
+    for (const id of ids) {
+      if (cache.has(id) || active.has(id)) invalidated.set(id, Symbol());
+    }
+  }
+
   function store(record: TaskRecord) {
-    cache.set(record.id, cardFacts(record));
+    const { id, deliverable: { result } } = record;
+    invalidated.delete(id);
+    const facts = cardFacts(record);
+    const previous = reports.get(id);
+    if (result && previous?.sha === result.sha256) {
+      facts.links = outputLinks(facts.links, previous.urls);
+    } else {
+      reports.delete(id);
+      if (result && /github\.com\//i.test(result.markdown)) {
+        void import("../model/resultLinks").then(({ resultLinks }) => {
+          if (cache.get(id) !== facts) return;
+          const urls = resultLinks(result.markdown);
+          reports.set(id, { sha: result.sha256, urls });
+          cache.set(id, { ...facts, links: outputLinks(facts.links, urls) });
+          changed();
+        }).catch(() => { /* Registered links remain available without the Markdown chunk. */ });
+      }
+    }
+    cache.set(id, facts);
     changed();
   }
 
-  async function read(id: string, version: number, controller: AbortController) {
-    let record: TaskRecord | null = null;
-    try {
-      const response = await client.getTask(id, controller.signal);
-      if ("task" in response && response.task.id === id) record = response.task;
-    } catch {
-      // Summary fields remain usable. Retry failed supplements on a subsequent refresh.
+  async function read(id: string, { version, round }: Demand, controller: AbortController) {
+    const current = () => active.get(id) === controller && !controller.signal.aborted;
+    if (round !== null) {
+      try {
+        const detail = await client.getTaskRound(id, round, controller.signal);
+        if (current() && wanted.get(id)?.version === version && detail.taskId === id &&
+            detail.number === round && detail.endedAtMs === null) {
+          rounds.set(id, cardRound(detail, version));
+          changed();
+        }
+      } catch {
+        // Missing progress does not prevent reading the Task's independent Deliverable.
+      }
+    }
+    // Publish progress first. The same queue slot and abort signal cover both reads.
+    const demand = wanted.get(id);
+    const revision = invalidated.get(id);
+    if (current() && demand?.needsTask && demand.version === version) {
+      try {
+        const response = await client.getTask(id, controller.signal);
+        const latest = wanted.get(id);
+        if (current() && latest?.needsTask && revision === invalidated.get(id) &&
+            "task" in response && response.task.id === id && response.task.updatedAtMs >= latest.version) {
+          store(response.task);
+        }
+      } catch {
+        if (current() && !cache.has(id)) {
+          cache.set(id, null);
+          changed();
+        }
+      }
     }
     if (active.get(id) !== controller) return;
     active.delete(id);
     const latest = wanted.get(id);
-    if (latest !== undefined) {
-      if (controller.signal.aborted) {
-        // The same card re-entered the viewport before cancellation settled.
-        pending.add(id);
-      } else if (record && record.updatedAtMs >= latest) {
-        store(record);
-      } else if (latest > version) {
-        // Coalesce Snapshot changes during this read into a single trailing read.
-        pending.add(id);
-      } else if (!cache.has(id)) {
-        cache.set(id, null);
-        changed();
-      }
+    const changedDuringRead = invalidated.has(id) && revision !== invalidated.get(id);
+    if (latest && (controller.signal.aborted || latest.version > version || changedDuringRead ||
+        (latest.round !== null && latest.round !== round))) {
+      pending.add(id);
     }
     pump();
   }
@@ -60,11 +106,11 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
     for (const id of pending) {
       if (active.size >= MAX_READS) break;
       pending.delete(id);
-      const version = wanted.get(id);
-      if (version === undefined || active.has(id)) continue;
+      const demand = wanted.get(id);
+      if (demand === undefined || active.has(id)) continue;
       const controller = new AbortController();
       active.set(id, controller);
-      void read(id, version, controller);
+      void read(id, demand, controller);
     }
   }
 
@@ -75,22 +121,34 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
     selected: TaskRecord | null,
     tree: readonly TaskRecord[],
   ) {
-    const versions = new Map(tasks.map((task) => [task.id, task.updatedAtMs]));
+    const byId = new Map<string, SnapshotTaskSummary | TaskRecord>(tasks.map(task => [task.id, task]));
+    if (selected && selected.id === readingId && selected.updatedAtMs >= (byId.get(selected.id)?.updatedAtMs ?? -1)) {
+      byId.set(selected.id, selected);
+    }
+    for (const [id, plan] of rounds) {
+      const task = byId.get(id);
+      if (task?.status !== "running" || task.rounds.current !== plan.number || task.updatedAtMs !== plan.updatedAtMs) {
+        rounds.delete(id);
+        changed();
+      }
+    }
+    for (const id of invalidated.keys()) if (!byId.has(id)) invalidated.delete(id);
     for (const id of cache.keys()) {
-      if (!versions.has(id)) {
+      if (!byId.has(id)) {
         cache.delete(id);
+        reports.delete(id);
         changed();
       }
     }
     // Reuse the authoritative record and bounded tree already requested by the workbench.
     for (const record of tree) {
-      if (record.id === selected?.id || !versions.has(record.id)) continue;
+      if (record.id === selected?.id || !byId.has(record.id) || invalidated.has(record.id)) continue;
       if (record.updatedAtMs > (cache.get(record.id)?.updatedAtMs ?? -1)) store(record);
     }
     if (
       selected &&
       selected !== lastSelected &&
-      versions.has(selected.id) &&
+      byId.has(selected.id) &&
       selected.updatedAtMs >= (cache.get(selected.id)?.updatedAtMs ?? -1)
     ) {
       store(selected);
@@ -98,10 +156,16 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
     lastSelected = selected;
     wanted.clear();
     pending.clear();
-    for (const id of visible) {
-      const version = versions.get(id);
-      if (id === readingId || version === undefined || (cache.get(id)?.updatedAtMs ?? -1) >= version) continue;
-      wanted.set(id, version);
+    // The open task can be outside the viewport (list, history or relation).
+    // Reuse its card read even while its separate task record is being fetched.
+    const demand = readingId ? new Set([readingId, ...visible]) : visible;
+    for (const id of demand) {
+      const task = byId.get(id);
+      if (!task) continue;
+      const round = rounds.has(id) ? null : cardRoundNumber(task);
+      const needsTask = id !== readingId && (invalidated.has(id) || (cache.get(id)?.updatedAtMs ?? -1) < task.updatedAtMs);
+      if (round === null && !needsTask) continue;
+      wanted.set(id, { version: task.updatedAtMs, round, needsTask });
       if (!active.has(id)) pending.add(id);
     }
     for (const [id, controller] of active) {
@@ -119,6 +183,9 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
     active.clear();
     lastSelected = null;
     cache.clear();
+    reports.clear();
+    invalidated.clear();
+    rounds.clear();
   }
-  return { update, dispose };
+  return { update, invalidate, dispose };
 }

@@ -78,6 +78,12 @@ export function useWorkspaceOutline(
   const allExpanded =
     parentIds.size > 0 && Array.from(parentIds).every((taskId) => expanded.has(taskId));
 
+  // Search the same scope and filters without changing the expanded branches.
+  const getSearchRows = useCallback(
+    () => buildTaskTreeRows(tasks, parentIds, filter, sort),
+    [tasks, parentIds, filter, sort],
+  );
+
   const toggleExpand = useCallback((taskId: string) => {
     setExpanded((current) => toggleIn(current, taskId));
   }, []);
@@ -92,6 +98,7 @@ export function useWorkspaceOutline(
 
   return {
     rows,
+    getSearchRows: allExpanded || !parentIds.size ? undefined : getSearchRows,
     allExpanded,
     toggleExpand,
     toggleExpandAll,

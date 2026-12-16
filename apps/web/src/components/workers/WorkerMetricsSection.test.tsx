@@ -42,13 +42,14 @@ describe("WorkerMetricsSection (#232)", () => {
     expect(screen.getByText("Container")).toBeTruthy();
     expect(screen.getByText("1.25c / 2c (63%)")).toBeTruthy();
     expect(screen.getByText("1 GiB / 4 GiB (25%)")).toBeTruthy();
-    expect(screen.getByText("50 GiB free / 100 GiB")).toBeTruthy();
-    expect(screen.getByText("R 0 B/s")).toBeTruthy();
-    expect(screen.getByText("W —")).toBeTruthy();
+    expect(screen.getByText("50 GiB free")).toBeTruthy();
+    expect(screen.getByText("50 GiB / 100 GiB (50%)")).toBeTruthy();
+    expect(screen.getByText("Read 0 B/s")).toBeTruthy();
+    expect(screen.getByText("Write —")).toBeTruthy();
 
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
-    expect(screen.getByRole("img", { name: "CPU usage trend" })).toBeTruthy();
-    expect(screen.getByRole("img", { name: "Memory usage trend" })).toBeTruthy();
+    expect(screen.getByRole("slider", { name: "CPU usage trend" })).toBeTruthy();
+    expect(screen.getByRole("slider", { name: "Memory usage trend" })).toBeTruthy();
   });
 
   it("shows retention-relative empty wording when neverReported", () => {
@@ -126,7 +127,7 @@ describe("WorkerMetricsSection live refresh", () => {
     const fetcher = vi.fn().mockResolvedValue(history("refresh", [older, SAMPLE]));
     const props = { worker, online: true, onFetchMetricsHistory: fetcher };
     const view = render(<WorkerMetricsSection {...props} refreshRevision={0} />);
-    await screen.findByRole("img", { name: "CPU usage trend" });
+    await screen.findByRole("slider", { name: "CPU usage trend" });
     expect(fetcher).toHaveBeenCalledTimes(1);
 
     let finish!: (response: HistoryResponse) => void;
@@ -137,7 +138,7 @@ describe("WorkerMetricsSection live refresh", () => {
     expect(fetcher.mock.calls[1]![1].afterSeq).toBeUndefined();
     // Background refresh keeps the last-known chart instead of flashing placeholders.
     expect(view.container.querySelectorAll(".trend-skeleton")).toHaveLength(0);
-    expect(screen.getByRole("img", { name: "CPU usage trend" })).toBeTruthy();
+    expect(screen.getByRole("slider", { name: "CPU usage trend" })).toBeTruthy();
 
     view.rerender(<WorkerMetricsSection {...props} refreshRevision={2} />);
     view.rerender(<WorkerMetricsSection {...props} refreshRevision={3} />);
@@ -187,11 +188,33 @@ describe("WorkerMetricsSection live refresh", () => {
     const fetcher = vi.fn().mockResolvedValue(history("gap", samples));
     render(<WorkerMetricsSection worker={worker} online onFetchMetricsHistory={fetcher} />);
 
-    const cpu = await screen.findByRole("img", {
+    const cpu = await screen.findByRole("slider", {
       name: "CPU usage trend, with gaps where no samples were reported",
     });
     // One stroke for the first two samples and an isolated point after the gap.
     expect(cpu.querySelectorAll("path")).toHaveLength(1);
     expect(cpu.querySelectorAll("circle")).toHaveLength(1);
   });
+});
+
+it("retains the full time domain and synchronizes keyboard inspection between charts", async () => {
+  const worker = makeWorker("keys", { metrics: { latest: SAMPLE, freshness: "fresh" } });
+  const older = { ...SAMPLE, sampleSeq: 41, sampledAtMs: SAMPLE.sampledAtMs - 10_000 };
+  const fetcher = vi.fn().mockResolvedValue(history("keys", [older, SAMPLE]));
+  const { container } = render(<WorkerMetricsSection worker={worker} online onFetchMetricsHistory={fetcher} />);
+  const cpu = await screen.findByRole("slider", { name: "CPU usage trend" });
+  const memory = screen.getByRole("slider", { name: "Memory usage trend" });
+  fireEvent.keyDown(cpu, { key: "Home" });
+  expect(cpu.getAttribute("aria-valuenow")).toBe("1");
+  expect(memory.getAttribute("aria-valuenow")).toBe("1");
+  const cursors = container.querySelectorAll(".worker-sparkline-cursor");
+  expect(cursors).toHaveLength(3);
+  // Both samples are near the end, so the first must not be drawn an hour ago.
+  expect(Number(cursors[0].getAttribute("x1"))).toBeGreaterThan(220);
+  fireEvent.blur(cpu, { relatedTarget: memory });
+  expect(memory.getAttribute("aria-valuenow")).toBe("1");
+  fireEvent.keyDown(memory, { key: "ArrowRight" });
+  expect(cpu.getAttribute("aria-valuenow")).toBe("2");
+  fireEvent.blur(memory);
+  expect(container.querySelectorAll(".worker-sparkline-cursor")).toHaveLength(0);
 });

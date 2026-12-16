@@ -17,6 +17,7 @@ import {
 import type { SpatialLayout } from "../spatialLayout";
 import type { AtlasEdge, AtlasPosition } from "../workAtlasLayout";
 import { computeAtlasEdges, NODE_WIDTH, nodeHeightFor } from "../workAtlasLayout";
+import { fitWholeAtlas, standaloneColumnsFor } from "./atlasViewport";
 import type { AtlasOffsets } from "./atlasOffsets";
 
 export interface SpatialModel {
@@ -31,12 +32,14 @@ export function useSpatialModel(
   workers: readonly WorkerRecord[],
   offsets: AtlasOffsets,
   collapsedGroups: ReadonlySet<string>,
-  standaloneColumns: number = 1,
+  layoutSize: { width: number; height: number } | null,
 ): SpatialModel {
-  const spatial = useMemo(
-    () => buildSpatialLayout(tasks, collapsedGroups, standaloneColumns),
-    [tasks, collapsedGroups, standaloneColumns],
-  );
+  const spatial = useMemo(() => {
+    if (!layoutSize) return buildSpatialLayout(tasks, collapsedGroups, 1);
+    const columns = standaloneColumnsFor(tasks.length, layoutSize.width);
+    return buildSpatialLayout(tasks, collapsedGroups, columns, (width, height) =>
+      fitWholeAtlas(layoutSize.width, layoutSize.height, { minX: 0, minY: 0, width, height }).scale);
+  }, [tasks, collapsedGroups, layoutSize]);
 
   const workerById = useMemo(() => {
     const map = new Map<string, WorkerRecord>();

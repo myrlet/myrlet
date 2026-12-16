@@ -14,6 +14,7 @@ import type {
 import { WorkerRow } from "./workers/WorkerCard";
 import { WorkerDetailCanvas } from "./workers/WorkerSummary";
 import type { FetchWorkerMetricsHistory } from "./workers/useWorkerMetricsHistory";
+import { compareSlotOrder } from "../model/taskRouting";
 import { holdsClaim } from "../model/taskState";
 import {
   WORKER_FILTERS,
@@ -75,6 +76,8 @@ export function WorkersView(props: WorkersViewProps) {
   const counts = useMemo(() => workerCounts(workers), [workers]);
   const filterCounts = useMemo(() => workerFilterCounts(counts), [counts]);
   const filter = filterCounts[requestedFilter] ? requestedFilter : "all";
+  const choices = WORKER_FILTERS.filter(({ value }) => value === "all" || filterCounts[value] > 0);
+  const singleStatus = choices.length === 2 ? choices[1] : null;
   const [selectedId, setSelectedId] = useState(() => {
     const { surface } = useWorkspaceStore.getState();
     return surface?.kind === "workers" ? surface.workerId : null;
@@ -112,6 +115,7 @@ export function WorkersView(props: WorkersViewProps) {
       entry.push(task);
       claims.set(task.claimedWorkerId, entry);
     }
+    for (const entries of claims.values()) entries.sort(compareSlotOrder);
     return claims;
   }, [tasks]);
 
@@ -126,9 +130,13 @@ export function WorkersView(props: WorkersViewProps) {
       )
         return;
       const key = event.key.toLowerCase();
-      if (!["j", "k", "arrowdown", "arrowup"].includes(key)) return;
+      const inList = event.target instanceof Node && listRef.current?.contains(event.target);
+      if (!["j", "k", "arrowdown", "arrowup"].includes(key) &&
+          !(inList && ["arrowleft", "arrowright", "home", "end"].includes(key))) return;
       const index = visible.findIndex((w) => w.workerId === selected?.workerId);
-      const next = visible[index + (key === "j" || key === "arrowdown" ? 1 : -1)];
+      const forward = key === "j" || key === "arrowdown" || key === "arrowright";
+      const target = key === "home" ? 0 : key === "end" ? visible.length - 1 : index + (forward ? 1 : -1);
+      const next = visible[target];
       if (!next) return;
       event.preventDefault();
       setSelectedId(next.workerId);
@@ -145,6 +153,14 @@ export function WorkersView(props: WorkersViewProps) {
       <aside className="fleet-rail min-h-0 overflow-y-auto bg-canvas" aria-label="Worker inventory">
         <header>
           <h2>Workers</h2>
+          {singleStatus && (
+            <div className="fleet-filters" role="group" aria-label="Filter Workers by status">
+              <button type="button" aria-pressed={filter === singleStatus.value}
+                onClick={() => changeFilter(filter === singleStatus.value ? "all" : singleStatus.value)}>
+                {singleStatus.label} {filterCounts.all}
+              </button>
+            </div>
+          )}
           {canManage && (
             <button type="button" className="button button-sm button-primary" onClick={onOpenPairing}>
               <Plus size={14} />
@@ -152,8 +168,8 @@ export function WorkersView(props: WorkersViewProps) {
             </button>
           )}
         </header>
-        <div className="fleet-filters" role="group" aria-label="Filter Workers by status">
-          {WORKER_FILTERS.filter(({ value }) => value === "all" || filterCounts[value] > 0).map(
+        {choices.length > 2 && <div className="fleet-filters" role="group" aria-label="Filter Workers by status">
+          {choices.map(
             ({ value, label }) => (
               <button
                 key={value}
@@ -165,12 +181,13 @@ export function WorkersView(props: WorkersViewProps) {
               </button>
             ),
           )}
-        </div>
+        </div>}
         <div role="listbox" aria-label="Workers" ref={listRef} className="fleet-list">
           {visible.map((worker, i) => (
             <WorkerRow
               key={worker.workerId}
               worker={worker}
+              assignments={claimsByWorker.get(worker.workerId) ?? NO_TASKS}
               selected={selected?.workerId === worker.workerId}
               tabIndex={
                 selected?.workerId === worker.workerId || ((!selected || !visible.includes(selected)) && !i)

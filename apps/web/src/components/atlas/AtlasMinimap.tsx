@@ -6,7 +6,7 @@
  * toolbar; clicking anywhere in the body pans the stage to that world point.
  */
 
-import type { MouseEvent as ReactMouseEvent } from "react";
+import { useRef, type MouseEvent, type PointerEvent } from "react";
 import { ChevronDown } from "lucide-react";
 
 import {
@@ -41,21 +41,48 @@ export function AtlasMinimap({
   onPanTo,
   onClose,
 }: AtlasMinimapProps) {
+  const drag = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
   if (bounds === null) return null;
   const minimapScale = minimapScaleFor(bounds);
   const viewport = minimapRectFor(bounds, minimapScale, viewWorld);
 
-  const handleClick = (event: ReactMouseEvent<HTMLButtonElement>): void => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    onPanTo(
-      worldPointFromMinimap(
-        bounds,
-        minimapScale,
-        event.clientX - rect.left,
-        event.clientY - rect.top,
-      ),
-    );
+  const pan = (point: AtlasPosition) => {
+    onPanTo({
+      x: Math.max(bounds.minX, Math.min(bounds.minX + bounds.width, point.x)),
+      y: Math.max(bounds.minY, Math.min(bounds.minY + bounds.height, point.y)),
+    });
   };
+  const localPoint = (event: MouseEvent<HTMLButtonElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    return worldPointFromMinimap(bounds, minimapScale, event.clientX - rect.left, event.clientY - rect.top);
+  };
+  const selectPoint = (event: MouseEvent<HTMLButtonElement>) => {
+    const point = localPoint(event);
+    // A one-pixel pointer rounding error on the map spans many world units.
+    // Center an explicitly clicked card, while drags follow the pointer.
+    for (const node of nodes) {
+      const position = positions.get(node.task.id);
+      if (!position) continue;
+      const height = nodeHeightFor(node.task);
+      const x = point.x - position.x;
+      const y = point.y - position.y;
+      if (x >= 0 && x <= NODE_WIDTH && y >= 0 && y <= height) {
+        pan({ x: position.x + NODE_WIDTH / 2, y: position.y + height / 2 });
+        return;
+      }
+    }
+    pan(point);
+  };
+  const move = (event: PointerEvent<HTMLButtonElement>) => {
+    const start = drag.current;
+    if (!start || start.id !== event.pointerId) return;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    if (!start.moved && Math.hypot(dx, dy) < 3) return;
+    start.moved = true;
+    pan(localPoint(event));
+  };
+  const center = () => pan({ x: bounds.minX + bounds.width / 2, y: bounds.minY + bounds.height / 2 });
 
   return (
     <div className="atlas-minimap">
@@ -77,8 +104,32 @@ export function AtlasMinimap({
       <button
         type="button"
         className="atlas-minimap-body"
-        aria-label="Dependency graph map — click to pan the canvas"
-        onClick={handleClick}
+        aria-label="Dependency graph map"
+        aria-description="Click or drag to pan. Use arrow keys to move and Enter to center."
+        onClick={event => {
+          if (!event.detail) center();
+          else if (!drag.current?.moved) selectPoint(event);
+          drag.current = null;
+        }}
+        onPointerDown={event => {
+          if (event.button !== 0 || !event.isPrimary) return;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+        }}
+        onPointerMove={event => { if (event.buttons & 1) move(event); }}
+        onPointerUp={move}
+        onPointerCancel={() => { drag.current = null; }}
+        onKeyDown={event => {
+          if (event.altKey || event.metaKey || event.ctrlKey || event.nativeEvent.isComposing) return;
+          const step = event.shiftKey ? .5 : .15;
+          const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+          if (!delta) return;
+          event.preventDefault();
+          pan({
+            x: viewWorld.x + viewWorld.width * (.5 + delta[0] * step),
+            y: viewWorld.y + viewWorld.height * (.5 + delta[1] * step),
+          });
+        }}
         style={{ position: "relative", width: MINIMAP_WIDTH, height: MINIMAP_HEIGHT, padding: 0 }}
       >
         {nodes.map((node) => {

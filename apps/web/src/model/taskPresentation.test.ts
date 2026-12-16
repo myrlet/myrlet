@@ -89,7 +89,10 @@ describe("Task presentation signal priority", () => {
     });
     const presentation = selectTaskPresentation(record, { workers });
     expect(presentation.signal.tone).toBe("blocked");
-    expect(presentation.signal.text).toBe("Blocked by AAAAAA000001");
+    expect(presentation.signal.text).toBe("Blocked by 1 task");
+    expect(presentation.signal.ariaText).toContain("AAAAAA000001 (Queued)");
+    const graph = buildTaskRelationIndex([makeSnapshot("AAAAAA000001", { title: "Build release" })]);
+    expect(selectTaskPresentation(record, { graph }).signal.text).toBe("Blocked by Build release");
   });
 
   it("does not call a missing capability when no Worker record is loaded", () => {
@@ -102,7 +105,7 @@ describe("Task presentation signal priority", () => {
     expect(presentation.signal.text).toBe("Waiting for a Worker to claim");
   });
 
-  it("orders blocked by short id before a slot wait", () => {
+  it("summarizes multiple blockers with their first two IDs and statuses", () => {
     const held = makeSnapshot("t_held", {
       status: "held",
       blockedBy: [
@@ -112,9 +115,13 @@ describe("Task presentation signal priority", () => {
       ],
     });
     expect(selectTaskPresentation(held).signal.text).toBe(
-      "Blocked by AAAAAA000001, BBBBBB000002 +1",
+      "Blocked by 3 tasks",
     );
 
+    expect(selectTaskPresentation(held).signal.ariaText).toContain("AAAAAA000001 (Running), BBBBBB000002 (Queued)");
+  });
+
+  it("identifies a slot wait", () => {
     const fullWorker = makeWorker("w_full", {
       activeTasks: 1,
       inventory: { slots: 1, capabilities: ["gpu"], executors: [] },

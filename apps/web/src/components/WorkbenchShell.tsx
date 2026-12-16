@@ -1,3 +1,4 @@
+import { isPlainKey } from "../shared/ui/isPlainKey";
 import { type ReactNode, type RefObject } from "react";
 import { X } from "lucide-react";
 import { Dialog } from "../shared/ui/Dialog";
@@ -25,15 +26,7 @@ export function WorkbenchShell({ label, header, actions, children, onClose, onSt
       onKeyDown={(event) => {
         const target = event.target as HTMLElement;
         if (target.closest("dialog[open], [role=dialog]:not(.bench)")) return;
-        if (
-          !onStep ||
-          event.defaultPrevented ||
-          event.metaKey ||
-          event.ctrlKey ||
-          event.altKey ||
-          event.nativeEvent.isComposing
-        )
-          return;
+        if (!onStep || !isPlainKey(event)) return;
         if (target.closest("input,textarea,select,[contenteditable=true],[role=menu]")) return;
         const key = event.key.toLowerCase();
         if (["j", "k", "arrowup", "arrowdown"].includes(key)) {

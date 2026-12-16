@@ -8,7 +8,7 @@
  */
 
 import { useMemo, useState } from "react";
-import { ChevronRight, Copy } from "lucide-react";
+import { ChevronRight, ChevronsDownUp, ChevronsUpDown, Copy } from "lucide-react";
 
 import { toggleIn } from "../toggleIn";
 import type { JsonToken } from "./jsonTokens";
@@ -74,7 +74,7 @@ function nestedContainerPaths(root: JsonNode): Set<string> {
       return;
     }
     for (const child of node.children) {
-      if (child.container !== null) {
+      if (child.children.length > 0) {
         paths.add(child.path);
         visit(child);
       }
@@ -108,7 +108,7 @@ interface JsonRowProps {
 }
 
 function JsonRow({ node, folded, onToggle }: JsonRowProps) {
-  const indent = { paddingLeft: `${node.depth * 14 + 10}px` };
+  const indent = { paddingLeft: `calc(${node.depth} * var(--json-indent) + var(--space-2))` };
 
   if (node.container === null) {
     const serialized = JSON.stringify(node.value) ?? "null";
@@ -154,6 +154,7 @@ function JsonRow({ node, folded, onToggle }: JsonRowProps) {
           type="button"
           className="json-fold"
           aria-expanded={!isFolded}
+          aria-label={`${isFolded ? "Expand" : "Collapse"} ${node.key ?? "root"}`}
           onClick={() => onToggle(node.path)}
           title={isFolded ? "Expand" : "Collapse"}
         >
@@ -202,6 +203,8 @@ export interface JsonViewerProps {
 export function JsonViewer({ value, onCopyText, label }: JsonViewerProps) {
   const root = useMemo(() => buildNode(null, value, 0, "root"), [value]);
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
+  const nested = useMemo(() => nestedContainerPaths(root), [root]);
+  const canExpand = folded.has(root.path) || [...nested].some(path => folded.has(path));
 
   const toggle = (path: string): void => {
     setFolded((current) => toggleIn(current, path));
@@ -217,22 +220,17 @@ export function JsonViewer({ value, onCopyText, label }: JsonViewerProps) {
         <h3 className="detail-section-title">{label}</h3>
         <span className="header-spacer" />
         <div className="json-controls">
-          <button
-            type="button"
-            className="button button-sm button-ghost"
-            onClick={() => setFolded(nestedContainerPaths(root))}
-            title="Collapse every nested branch"
-          >
-            Fold nested
-          </button>
-          <button
-            type="button"
-            className="button button-sm button-ghost"
-            onClick={() => setFolded(new Set())}
-            title="Expand every branch"
-          >
-            Expand all
-          </button>
+          {(nested.size > 0 || canExpand) && (
+            <button
+              type="button"
+              className="button button-sm button-ghost"
+              onClick={() => setFolded(canExpand ? new Set() : nested)}
+              title={canExpand ? "Expand every branch" : "Collapse every nested branch"}
+            >
+              {canExpand ? <ChevronsUpDown size={13} aria-hidden /> : <ChevronsDownUp size={13} aria-hidden />}
+              <span>{canExpand ? "Expand all" : "Fold nested"}</span>
+            </button>
+          )}
           <button
             type="button"
             className="button button-sm button-ghost"

@@ -15,17 +15,29 @@ import remarkGfm from "remark-gfm";
 
 export interface ResultMarkdownProps {
   readonly markdown: string;
+  readonly onSections?: (sections: HTMLElement[]) => void;
   readonly onLinks?: (hrefs: string[]) => void;
 }
 
-export default function ResultMarkdown({ markdown, onLinks }: ResultMarkdownProps) {
+export default function ResultMarkdown({ markdown, onLinks, onSections }: ResultMarkdownProps) {
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     // Collect only rendered links. Code samples, raw HTML and image sources stay out of the strip.
     if (onLinks && root.current) {
       onLinks(Array.from(root.current.querySelectorAll<HTMLAnchorElement>("a[href]"), (link) => link.href));
     }
-  }, [markdown, onLinks]);
+    if (onSections && root.current) {
+      const headings = Array.from(root.current.querySelectorAll<HTMLElement>(":scope > :is(h1,h2,h3)"));
+      for (const level of ["H1", "H2", "H3"]) {
+        const sections = headings.filter(heading => heading.tagName === level && heading.textContent?.trim());
+        if (sections.length >= 2) {
+          onSections(sections);
+          return;
+        }
+      }
+      onSections([]);
+    }
+  }, [markdown, onLinks, onSections]);
   return (
     <div className="result-markdown" ref={root}>
       <Markdown

@@ -1,18 +1,17 @@
-import { MenuItem } from "../../shared/ui/DropdownMenu";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { ArrowDownToLine, ArrowUpToLine, Activity, Search, X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowDownToLine, ArrowUpToLine, Activity, ChevronsDownUp, ChevronsUpDown, ChevronRight, Search, X } from "lucide-react";
 
 import type { ActivityItem, TaskRecord } from "../../api/types";
 import type { ActivityFilter } from "../../model/activityFilters";
+import { SearchTrail } from "../TrailAnt";
+import { SelectionLine } from "../../shared/ui/SelectionLine";
 import { toggleIn } from "../../shared/toggleIn";
 import { useActivityUiCache } from "../../state/ActivityUiCacheContext";
-import { DetailActionMenu } from "../../shared/ui/DetailActionMenu";
 import type { TaskActivityState } from "../../state/useTaskActivity";
 import { useActivityScroll } from "./useActivityScroll";
-import { ActivityTime } from "./activity/rowParts";
+import { ActivityIcon, ActivityTime } from "./activity/rowParts";
 import { ActivityRow, isExpandable } from "./ActivityRow";
 import { ActivitySpark } from "./ActivitySpark";
-import { RunTelemetry } from "./RunTelemetry";
 import {
   ACTIVITY_FILTERS,
   matchesFilter,
@@ -80,37 +79,46 @@ function ActivityTimeline({
   const [query, setQuery] = useState(initialErrors ? "" : (cachedUi?.query ?? ""));
   // The compact toolbar shows a search icon; the full-width field opens on demand.
   const [searchOpen, setSearchOpen] = useState(() => (initialErrors ? "" : (cachedUi?.query ?? "")).trim() !== "");
-  const searchFieldId = useId();
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchField = useRef<HTMLInputElement>(null);
+  const focusSearch = useRef(false);
   const searchTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [continueSearch, setContinueSearch] = useState(false);
   const {
     listRef,
     sentinelRef,
     controlsRef,
-    jumpToLatest,
-    away,
-    jumpToLive,
+    following,
+    beforeBulkToggle,
+    beforeRowToggle,
+    revealEvent,
     pauseFollow,
+    beforeFilter,
     offscreenNewCount,
     goToBottom,
     goToTop,
-  } = useActivityScroll(task.id, activity, focusSeq, uiCache);
+  } = useActivityScroll(task.id, activity, focusSeq, uiCache, filter, query);
+  const [located, setLocated] = useState<number | null>(null);
+  function jumpToLatest() {
+    setLocated(null);
+    goToBottom();
+  }
   const appliedFocusRef = useRef<number | null>(null);
 
-  // Opening the search field moves focus into it without stealing focus on mount.
-  useEffect(() => {
-    if (searchOpen) {
-      searchInputRef.current?.focus();
-    }
+  // A restored query must leave keyboard focus on the workbench tab.
+  useLayoutEffect(() => {
+    if (!focusSearch.current) return;
+    focusSearch.current = false;
+    const target = searchOpen ? searchField.current : searchTriggerRef.current;
+    target?.focus({ preventScroll: true });
   }, [searchOpen]);
 
   const closeSearch = useCallback(() => {
+    if (query) beforeFilter();
     setQuery("");
     setContinueSearch(false);
+    focusSearch.current = true;
     setSearchOpen(false);
-    window.requestAnimationFrame(() => searchTriggerRef.current?.focus());
-  }, []);
+  }, [query, beforeFilter]);
 
   const prefersReducedMotion = (): boolean =>
     typeof window !== "undefined" &&
@@ -123,18 +131,26 @@ function ActivityTimeline({
 
   const toggle = useCallback(
     (seq: number) => {
-      pauseFollow();
+      beforeRowToggle(seq);
       setExpanded((current) => toggleIn(current, seq));
     },
-    [pauseFollow],
+    [beforeRowToggle],
   );
 
-  const reportedErrorCount = activity.items.filter(reportedError).length;
   const trimmedQuery = query.trim();
-  const shownItems = useMemo(
-    () => activity.items.filter((item) => matchesFilter(item, filter) && matchesSearch(item, trimmedQuery)),
-    [activity.items, filter, trimmedQuery],
-  );
+  // Search once across the loaded events. Counts and rows always use the same
+  // matches, even if the selected category contains none of them.
+  const matches = useMemo(() => {
+    const all = trimmedQuery ? activity.items.filter(item => matchesSearch(item, trimmedQuery)) : activity.items;
+    return { all, errors: all.filter(reportedError), messages: all.filter(item => matchesFilter(item, "messages")) };
+  }, [activity.items, trimmedQuery]);
+  const shownItems = matches[filter];
+  function selectFilter(next: ActivityFilter) {
+    if (next === filter) return;
+    beforeFilter();
+    setLocated(null);
+    setFilter(next);
+  }
   // Group only complete, observed native turn spans. A missing boundary, a second
   // start, or conflicting native IDs leaves those rows directly under the Round.
   const nativeChildren = useMemo(() => {
@@ -161,7 +177,9 @@ function ActivityTimeline({
     return children;
   }, [activity.items, groupNative, shownItems]);
 
-  const showContext = (seq: number): void => {
+  const showContext = useCallback((seq: number): void => {
+    pauseFollow();
+    setLocated(seq);
     setFilter("all");
     setQuery("");
     window.requestAnimationFrame(() => {
@@ -169,7 +187,7 @@ function ActivityTimeline({
         listRef.current?.querySelector<HTMLElement>(`[data-seq="${seq}"]`)?.scrollIntoView({ block: "center" });
       });
     });
-  };
+  }, [listRef, pauseFollow]);
 
   useEffect(() => {
     if (
@@ -261,41 +279,68 @@ function ActivityTimeline({
     return out;
   }, [shownItems]);
 
-  function expandAll(open: boolean) {
-    pauseFollow();
-    setExpanded(open ? new Set(shownItems.filter(isExpandable).map((item) => item.seq)) : new Set());
+  const expandable = useMemo(() => shownItems.filter(isExpandable), [shownItems]);
+  const [groupOpen, setGroupOpen] = useState(false);
+  const collapse = expandable.some(item => expanded.has(item.seq)) ||
+    (groupOpen && timelineEntries.some(entry => entry.kind === "reasoningGroup"));
+  const bulkLabel = collapse ? "Collapse all" : "Expand all";
+  function toggleAll() {
+    beforeBulkToggle();
+    setExpanded(current => {
+      const next = new Set(current);
+      for (const { seq } of expandable) {
+        if (collapse) next.delete(seq);
+        else next.add(seq);
+      }
+      return next;
+    });
     listRef.current?.querySelectorAll<HTMLDetailsElement>(".activity-reasoning-disclosure").forEach((group) => {
-      group.open = open;
+      group.open = !collapse;
     });
   }
   function jump(seq: number, dragging = false) {
-    pauseFollow();
+    setLocated(seq);
     const row = listRef.current?.querySelector<HTMLElement>(`[data-seq="${seq}"]`);
     const group = row?.closest<HTMLDetailsElement>("details.activity-reasoning-disclosure");
     if (group) group.open = true;
-    row?.scrollIntoView({ block: "center", behavior: dragging || prefersReducedMotion() ? "auto" : "smooth" });
+    // Returning to the last event may not move the viewport, so no scroll event
+    // would re-enable following. Do not equate a partial page with the live end.
+    if (!activity.hasMore && seq === shownItems.at(-1)?.seq) {
+      goToBottom();
+      return;
+    }
+    pauseFollow();
+    if (row) revealEvent(row, collapse, dragging || prefersReducedMotion());
   }
+  const complete = !activity.hasMore && (roundScoped || activity.items.length === task.activityCount);
+  const showTotal = !roundScoped && complete && filter === "all" && !trimmedQuery;
   return (
-    <section className="detail-section detail-section-inline log-stream">
-      <div ref={controlsRef} className="activity-controls activity-controls-unified">        <div className="log-controls">
+    <section className="detail-section detail-section-inline log-stream" data-pinned={following || undefined}>
+      <div ref={controlsRef} className="activity-controls activity-controls-unified">
+        <div className="log-controls">
           <div className="log-filters" role="group" aria-label="Filter Activity">
+            <SelectionLine value={filter} />
             {ACTIVITY_FILTERS.map((entry) => (
               <button
                 key={entry.id}
                 type="button"
                 aria-pressed={filter === entry.id}
-                onClick={() => {
-                  pauseFollow();
-                  setFilter(entry.id);
-                }}
+                data-filter={entry.id}
+                onClick={() => selectFilter(entry.id)}
               >
                 {entry.label}
-                {entry.id === "errors" && <span className="tabular"> {reportedErrorCount}</span>}
+                {(entry.id !== "all" || trimmedQuery !== "") && (
+                  <span className="tabular" data-zero={!matches[entry.id].length || undefined}> {matches[entry.id].length}</span>
+                )}
+                {entry.id === "all" && searchOpen && !roundScoped && (
+                  <span className="tabular activity-search-total">{trimmedQuery ? "/" : " "}{task.activityCount}</span>
+                )}
               </button>
             ))}
           </div>
           <span
             className="activity-count tabular"
+            data-redundant={(!roundScoped && complete) || undefined}
             title={
               roundScoped
                 ? `Loaded ${activity.items.length} entries from Round ${round}`
@@ -304,38 +349,43 @@ function ActivityTimeline({
           >
             {roundScoped
               ? `${shownItems.length} in Round ${round}`
-              : jumpToLatest && activity.hasMore
+              : showTotal ? `${shownItems.length} ${shownItems.length === 1 ? "event" : "events"}`
+              : following && activity.hasMore
                 ? `Loading ${activity.items.length}/${task.activityCount}`
                 : `${shownItems.length}/${task.activityCount}`}
           </span>
           <div className="activity-toolbar-utilities">
-            <button
-              ref={searchTriggerRef}
-              className="bench-copy"
-              aria-label="Search Activity"
-              title="Search Activity"
-              aria-expanded={searchOpen}
-              onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
-            >
-              <Search size={13} />
-              <span>Search</span>
-            </button>
-            <button className="icon-button" title="Top" aria-label="Top" onClick={goToTop}>
-              <ArrowUpToLine size={14} />
-            </button>
-            <button className="icon-button" title="Bottom" aria-label="Bottom" onClick={goToBottom}>
-              <ArrowDownToLine size={14} />
-            </button>
-            <RunTelemetry task={task} />
-            {!!shownItems.length && (
-              <DetailActionMenu label="More Activity actions">
-                <MenuItem className="activity-overflow-item" onClick={() => expandAll(true)}>
-                  Expand all
-                </MenuItem>
-                <MenuItem className="activity-overflow-item" onClick={() => expandAll(false)}>
-                  Collapse all
-                </MenuItem>
-              </DetailActionMenu>
+            {!searchOpen && (
+              <button
+                ref={searchTriggerRef}
+                className="bench-copy"
+                aria-label="Search Activity"
+                title="Search Activity"
+                onClick={() => {
+                  focusSearch.current = true;
+                  setSearchOpen(true);
+                }}
+              >
+                <Search size={13} />
+                <span>Search</span>
+              </button>
+            )}
+            {shownItems.length > 0 && (
+              <>
+                <button className="icon-button" title="Top" aria-label="Top" onClick={() => { setLocated(null); goToTop(); }}>
+                  <ArrowUpToLine size={14} />
+                </button>
+                <button className="icon-button" title={following && task.status === "running" ? "Following latest" : "Jump to latest"}
+                  data-following={(following && task.status === "running") || undefined} aria-label="Bottom" onClick={jumpToLatest}>
+                  <ArrowDownToLine size={14} />
+                </button>
+              </>
+            )}
+            {expandable.length > 0 && (
+              <button type="button" className="icon-button activity-expand-action"
+                aria-label={bulkLabel} title={bulkLabel} onClick={toggleAll}>
+                {collapse ? <ChevronsDownUp size={15} aria-hidden /> : <ChevronsUpDown size={15} aria-hidden />}
+              </button>
             )}
           </div>
         </div>
@@ -343,22 +393,24 @@ function ActivityTimeline({
           <label className="activity-search activity-search-full">
             <Search size={13} strokeWidth={1.75} aria-hidden="true" />
             <input
-              id={searchFieldId}
-              ref={searchInputRef}
+              ref={searchField}
               type="search"
               className="activity-search-input"
               placeholder="Search Activity…"
               aria-label="Search Activity"
               value={query}
               onChange={(event) => {
-                pauseFollow();
+                beforeFilter();
+                setLocated(null);
                 setQuery(event.target.value);
                 setContinueSearch(false);
               }}
               onKeyDown={(event) => {
-                if (event.key !== "Escape") return;
+                if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+                event.preventDefault();
                 event.stopPropagation();
                 if (query !== "") {
+                  beforeFilter();
                   setQuery("");
                   setContinueSearch(false);
                 } else {
@@ -377,7 +429,7 @@ function ActivityTimeline({
             </button>
           </label>
         ) : null}
-        <ActivitySpark items={shownItems} onJump={jump} />
+        <ActivitySpark items={shownItems} listRef={listRef} onJump={jump} />
       </div>
       {activity.error ? (
         <div className="alert alert-error" role="alert">
@@ -413,25 +465,24 @@ function ActivityTimeline({
         <>
           {shownItems.length === 0 ? (
             <div className="activity-empty" role="status">
-              <Search size={20} aria-hidden="true" />
-              <p>
-                {trimmedQuery !== ""
-                  ? (() => {
-                      const loaded = activity.items.length;
-                      const unloaded = Math.max(0, task.activityCount - loaded);
-                      const unit = loaded === 1 ? "entry" : "entries";
-                      return unloaded > 0
-                        ? `No match in the loaded ${loaded} ${unit}; ${unloaded} more not yet loaded.`
-                        : `No match in ${loaded} ${unit}.`;
-                    })()
-                  : filter === "errors"
-                    ? activity.items.length < task.activityCount
-                      ? `No reported errors in the loaded ${activity.items.length} of ${task.activityCount} entries.`
-                      : "No reported errors."
-                    : activity.items.length < task.activityCount
-                      ? `No Activity of this kind in the loaded ${activity.items.length} of ${task.activityCount} entries.`
-                      : "No Activity of this kind was captured."}
-              </p>
+              {trimmedQuery ? <SearchTrail /> : <Search size={20} aria-hidden="true" />}
+              {trimmedQuery && matches.all.length > 0 ? (
+                <>
+                  <p>{`No matching ${filter}${complete ? "" : " in loaded events"}.`}</p>
+                  <button type="button" className="button button-sm" onClick={() => {
+                    selectFilter("all");
+                    searchField.current?.focus({ preventScroll: true });
+                  }}>
+                    Show {matches.all.length} {matches.all.length === 1 ? "match" : "matches"}
+                  </button>
+                </>
+              ) : (
+                <p>
+                  {trimmedQuery
+                    ? `No match in ${activity.items.length} ${complete ? "" : "loaded "}${activity.items.length === 1 ? "entry" : "entries"}.`
+                    : `No ${filter === "errors" ? "reported errors" : "messages"}${complete ? "" : " in loaded events"}.`}
+                </p>
+              )}
             </div>
           ) : (
             <ul ref={listRef} className="activity-list" aria-label="Harness Activity timeline">
@@ -442,6 +493,7 @@ function ActivityTimeline({
                     item={entry.item}
                     nativeChild={nativeChildren.has(entry.item.seq)}
                     expanded={expanded.has(entry.item.seq)}
+                    located={located === entry.item.seq}
                     onToggle={toggle}
                     onCopyText={onCopyText}
                     onShowContext={filter === "errors" ? showContext : undefined}
@@ -454,7 +506,9 @@ function ActivityTimeline({
                     data-kind="reasoning"
                     data-empty-reasoning="true"
                   >
-                    <details className="activity-reasoning-disclosure">
+                    <details className="activity-reasoning-disclosure" onToggle={() => {
+                      setGroupOpen(!!listRef.current?.querySelector(".activity-reasoning-disclosure[open]"));
+                    }}>
                       <summary className="log-line">
                         <span className="log-time">
                           {entry.items[0].timestampMs != null ? (
@@ -463,8 +517,9 @@ function ActivityTimeline({
                             formatSeq(entry.items[0].seq)
                           )}
                         </span>
-                        <span className="log-kind">think</span>
+                        <ActivityIcon kind="reasoning" label="Reasoning" />
                         <span className="log-summary">{entry.items.length} empty reasoning steps</span>
+                        <ChevronRight size={13} className="log-chevron" aria-hidden />
                       </summary>
                       <ul className="activity-reasoning-children">
                         {entry.items.map((item) => (
@@ -473,6 +528,7 @@ function ActivityTimeline({
                             item={item}
                             nativeChild={nativeChildren.has(item.seq)}
                             expanded={expanded.has(item.seq)}
+                            located={located === item.seq}
                             onToggle={toggle}
                             onCopyText={onCopyText}
                             onShowContext={filter === "errors" ? showContext : undefined}
@@ -515,10 +571,12 @@ function ActivityTimeline({
           </button>
         </div>
       ) : null}
-      {task.status === "running" && task.run?.endedAtMs == null && away && (
-        <button className="jump-live" onClick={jumpToLive}>
-          ↓ Jump to live{offscreenNewCount ? ` · ${offscreenNewCount}` : ""}
-        </button>
+      {task.status === "running" && task.run?.endedAtMs == null && !following && offscreenNewCount > 0 && (
+        <div className="activity-live-anchor">
+          <button type="button" className="jump-live" onClick={jumpToLatest}>
+            <ArrowDownToLine size={13} aria-hidden /> Jump to live · {offscreenNewCount}
+          </button>
+        </div>
       )}
     </section>
   );

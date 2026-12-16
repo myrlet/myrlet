@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 
 import { WorkbenchShell } from "./WorkbenchShell";
 import type { CreateEnrollmentCodeRequest, CreateEnrollmentCodeResponse } from "../api/types";
@@ -26,6 +26,7 @@ type WorkersSurfaceProps = Pick<
 >;
 
 export interface WorkersWorkbenchProps extends WorkersSurfaceProps {
+  readonly children?: ReactNode;
   readonly baseUrl: string;
   readonly issued: CreateEnrollmentCodeResponse | null;
   readonly busy: boolean;
@@ -53,6 +54,7 @@ export function WorkersWorkbench(props: WorkersWorkbenchProps) {
       }
     >
       <WorkersView {...props} onOpenPairing={() => setPairingOpen(true)} />
+      {props.children}
       {canManage && pairingOpen && (
         <PairingCard
           baseUrl={baseUrl}

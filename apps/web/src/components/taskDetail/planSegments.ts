@@ -1,4 +1,4 @@
-import type { ProgressStep } from "../../api/types";
+import type { ProgressStep, TaskStatus } from "../../api/types";
 
 /** The reported timestamps only; no lifecycle or elapsed-time inference. */
 export function reportedStepDurationMs(
@@ -41,4 +41,13 @@ export function stepPace(
     elapsedMin,
     isOverrun: hasStepEstimate(step) && elapsedMin > step.estimateMin,
   };
+}
+
+/** Project a Round's latest report identically in the list and the reader. */
+export function stepReport(reported: readonly ProgressStep[] | null, status: TaskStatus, open: boolean) {
+  const steps = [...(reported ?? [])].sort((a, b) => a.index - b.index);
+  const done = steps.filter(step => step.status === "done").length;
+  const skipped = steps.filter(step => step.status === "skipped").length;
+  const historical = !open || (status !== "running" && status !== "starting" && status !== "closing");
+  return { steps, historical, done, skipped, knownSteps: steps.length, completedSteps: done + skipped };
 }

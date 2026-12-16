@@ -5,8 +5,8 @@ import type { SnapshotTaskSummary, TaskRecord, WorkerRecord } from "../api/types
 
 import type { TaskRelationIndex } from "../model/taskRelations";
 import { selectTaskPresentation } from "../model/taskPresentation";
-import { useCardFactReads } from "./useCardFactReads";
-import type { CardFactsMap } from "./cardFactReads";
+import { useCardFactReads, type CardInvalidationRef } from "./useCardFactReads";
+import type { CardFactsMap, CardRoundsMap } from "./cardFactReads";
 import type { TaskTreeSource } from "../model/taskIndex";
 
 const NO_RECORDS: readonly TaskRecord[] = [];
@@ -18,7 +18,8 @@ const Facts = createContext<{
   workers: readonly WorkerRecord[];
   workerById: ReadonlyMap<string, WorkerRecord>;
   factsById: CardFactsMap;
-}>({ workers: [], workerById: new Map(), factsById: new Map() });
+  roundsById: CardRoundsMap;
+}>({ workers: [], workerById: new Map(), factsById: new Map(), roundsById: new Map() });
 export const useTaskCardFacts = () => useContext(Facts);
 
 export function useTaskPresentation(task: TaskTreeSource, worker?: WorkerRecord) {
@@ -42,6 +43,7 @@ export function TaskCardFactsProvider({
   tree = NO_RECORDS,
   selected,
   client,
+  invalidateCardsRef,
   workers,
   children,
 }: {
@@ -52,9 +54,10 @@ export function TaskCardFactsProvider({
   readonly workers: readonly WorkerRecord[];
   readonly selected: TaskRecord | null;
   readonly client: HubClient | null;
+  readonly invalidateCardsRef?: CardInvalidationRef;
   readonly children: ReactNode;
 }) {
-  const { factsById, observeCard } = useCardFactReads(client, tasks, readingId, selected, tree);
+  const { factsById, roundsById, observeCard } = useCardFactReads(client, tasks, readingId, selected, tree, invalidateCardsRef);
   const workerById = useMemo(() => new Map(workers.map((worker) => [worker.workerId, worker])), [workers]);
   const [nowMs, setNowMs] = useState(Date.now);
   useEffect(() => {
@@ -62,8 +65,8 @@ export function TaskCardFactsProvider({
     return () => window.clearInterval(timer);
   }, []);
   const context = useMemo(
-    () => ({ graph, nowMs, workers, workerById, factsById, observeCard }),
-    [graph, nowMs, workers, workerById, factsById, observeCard],
+    () => ({ graph, nowMs, workers, workerById, factsById, roundsById, observeCard }),
+    [graph, nowMs, workers, workerById, factsById, roundsById, observeCard],
   );
   return <Facts.Provider value={context}>{children}</Facts.Provider>;
 }

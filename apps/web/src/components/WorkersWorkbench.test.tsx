@@ -335,7 +335,7 @@ describe("Workers fleet capacity and ordering", () => {
     openWorkbench();
     const panel = workbench();
 
-    expect(within(panel).getByLabelText("Capacity")).toHaveTextContent("1 / 2 running · 1 free");
+    expect(within(panel).getByLabelText("Capacity")).toHaveTextContent("1 / 2 occupied · 1 free");
     expect(within(panel).getByRole("option", { name: /Alpha/ })).toHaveTextContent("0/4 slots · last reported");
     const filters = within(panel).getByRole("group", { name: "Filter Workers by status" });
     expect(within(filters).getByRole("button", { name: /^Online 1$/ })).toBeInTheDocument();

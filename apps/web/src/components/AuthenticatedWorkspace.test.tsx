@@ -213,8 +213,11 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
   it("keeps the canvas in its normal state when History opens an archived Task", () => {
     render(<Harness calls={[]} tasks={[TARGET, OTHER, { ...ENDED, archivedAtMs: 10 }]} />);
     fireEvent.click(screen.getByRole("button", { name: /History/i }));
+    const archived = screen.getByRole("button", { name: "Include archived (1)" });
+    expect(archived.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(archived);
     expect(screen.queryByText("Ended visible")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Include archived (1)" }));
+    fireEvent.click(archived);
     expect(screen.getByText("Archived")).toBeTruthy();
     fireEvent.click(screen.getByText("Ended visible"));
     expect(screen.getByRole("button", { name: "Back to History" })).toBeTruthy();
@@ -255,8 +258,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     const connected = { ...ENDED, id: "linked", title: "Linked item", dependencies: [TARGET.id] };
     render(<Harness calls={[]} tasks={[TARGET, ENDED, connected]} />);
     openFilters();
-    fireEvent.click(screen.getByRole("button", { name: "Status" }));
-    const option = screen.getByRole("menuitemcheckbox", { name: /Finished/ });
+    const option = within(screen.getByRole("group", { name: "Filter by status" })).getByRole("button", { name: /Finished/ });
     expect(within(option).getByText("1")).toBeTruthy();
     fireEvent.click(option);
     expect(screen.queryByText("No Tasks match the current filters")).toBeNull();
@@ -326,7 +328,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     ).toBe("true");
   });
 
-  it("has no global search or palette entry and ignores the palette hotkey", () => {
+  it("uses the finder hotkey and displays both platform shortcuts without a command palette", () => {
     render(<Harness calls={[]} />);
 
     expect(screen.queryByLabelText("Search tasks")).toBeNull();
@@ -340,8 +342,9 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     fireEvent.keyDown(document, { key: "?" });
     const sheet = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
     expect(within(sheet).queryByText(/command palette/i)).toBeNull();
-    expect(within(sheet).getByText("⌘K / Ctrl+K")).toBeTruthy();
-    expect(within(sheet).getByText("Fit the Canvas to the current view")).toBeTruthy();
+    expect(within(sheet).getByText("⌘K")).toBeTruthy();
+    expect(within(sheet).getByText("Ctrl+K")).toBeTruthy();
+    expect(within(sheet).getByText("Fit canvas")).toBeTruthy();
 
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Keyboard shortcuts" })).toBeNull();
@@ -352,6 +355,21 @@ describe("AuthenticatedWorkspace finder keyboard flow", () => {
   function showList(): void {
     fireEvent.click(within(screen.getByRole("group", { name: "Task list panel" })).getByRole("button", { name: "List" }));
   }
+
+  it("finds a collapsed child and restores the collapsed outline after clearing search", () => {
+    const child = { ...OTHER, title: "Acceptance check", rootTaskId: TARGET.id, parentTaskId: TARGET.id, depth: 1 };
+    render(<Harness calls={[]} tasks={[TARGET, child]} />);
+    showList();
+    const list = within(screen.getByRole("dialog", { name: "Task list" }));
+    fireEvent.click(list.getByRole("button", { name: "Collapse all subtasks" }));
+    expect(list.queryByText(child.title)).toBeNull();
+    const input = list.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "acceptance" } });
+    expect(list.getByRole("treeitem").textContent).toContain(child.title);
+    fireEvent.change(input, { target: { value: "" } });
+    expect(list.queryByText(child.title)).toBeNull();
+    expect(list.getByRole("treeitem").getAttribute("aria-expanded")).toBe("false");
+  });
 
   it("moves focus into a keyboard-opened detail and returns it to the List trigger on close", async () => {
     render(<Harness calls={[]} />);
@@ -441,16 +459,15 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
       }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Status" }));
-    const statusMenu = screen.getByRole("menu", { name: "Filter by status" });
-    const queuedOption = within(statusMenu).getByRole("menuitemcheckbox", {
+    const statusMenu = screen.getByRole("group", { name: "Filter by status" });
+    const queuedOption = within(statusMenu).getByRole("button", {
       name: /Queued/,
     });
     // The filter menu teaches the mapping: shared 16px icon plus visible label.
     expect(queuedOption.querySelector('svg.status-icon[data-status="queued"]')).not.toBeNull();
     expect(within(queuedOption).getByText("Queued")).toBeTruthy();
     fireEvent.click(queuedOption);
-    expect(screen.getByRole("button", { name: "Queued" })).toBeTruthy();
+    expect(within(screen.getByRole("group", { name: "Filter by status" })).getByRole("button", { name: /Queued/, pressed: true })).toBeTruthy();
     // Perspective + one status = two non-default filters on the Filter trigger.
     expect(
       screen.getByRole("button", { name: "Filter, 2 non-default filters" }),
@@ -468,7 +485,7 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close workbench" }));
     showTopology();
     openFilters();
-    expect(screen.getByRole("button", { name: "Queued" })).toBeTruthy();
+    expect(within(screen.getByRole("group", { name: "Filter by status" })).getByRole("button", { name: /Queued/, pressed: true })).toBeTruthy();
     expect(calls.at(-1)).toBeNull();
   });
 
@@ -483,12 +500,11 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
       }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Status" }));
-    const statusMenu = screen.getByRole("menu", { name: "Filter by status" });
+    const statusMenu = screen.getByRole("group", { name: "Filter by status" });
     fireEvent.click(
-      within(statusMenu).getByRole("menuitemcheckbox", { name: /Running/ }),
+      within(statusMenu).getByRole("button", { name: /Running/ }),
     );
-    expect(screen.getByRole("button", { name: "Running" })).toBeTruthy();
+    expect(within(screen.getByRole("group", { name: "Filter by status" })).getByRole("button", { name: /Running/, pressed: true })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
     const panel = document.querySelector(".worker-slots-view") as HTMLElement;
@@ -500,7 +516,7 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close workbench" }));
     showTopology();
     openFilters();
-    expect(screen.getByRole("button", { name: "Running" })).toBeTruthy();
+    expect(within(screen.getByRole("group", { name: "Filter by status" })).getByRole("button", { name: /Running/, pressed: true })).toBeTruthy();
     expect(
       within(screen.getByRole("group", { name: "Focus perspective" }))
         .getByRole("button", { name: /Active/ })

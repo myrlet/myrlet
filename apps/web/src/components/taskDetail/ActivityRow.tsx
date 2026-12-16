@@ -7,11 +7,10 @@
  * item visibly remains `incomplete`.
  */
 
-import { useCallback } from "react";
+import { memo, useCallback } from "react";
 
 import type { ActivityItem } from "../../api/types";
 import {
-  logKind,
   activityLabel,
   activityPreview,
   activityStatusLabel,
@@ -25,6 +24,7 @@ import { RowHeader } from "./activity/rowParts";
 interface ActivityRowProps {
   readonly item: ActivityItem;
   readonly expanded: boolean;
+  readonly located?: boolean;
   readonly onToggle: (seq: number) => void;
   readonly onCopyText: (label: string, text: string) => void;
   readonly onShowContext?: (seq: number) => void;
@@ -63,9 +63,10 @@ export function isExpandable(item: ActivityItem): boolean {
   }
 }
 
-export function ActivityRow({
+export const ActivityRow = memo(function ActivityRow({
   item,
   expanded,
+  located,
   onToggle,
   onCopyText,
   onShowContext,
@@ -87,7 +88,7 @@ export function ActivityRow({
     const durationLabel = formatActivityDuration(item.data.durationMs);
     if (durationLabel !== null) {
       trailing = (
-        <span className="activity-trailing-group mono tabular">
+        <span className="activity-trailing-group mono tabular" data-instant={item.data.durationMs === 0 || undefined}>
           <span className="activity-duration-badge">{durationLabel}</span>
         </span>
       );
@@ -98,6 +99,7 @@ export function ActivityRow({
     <li
       className="raw-logs activity-row"
       data-seq={item.seq}
+      aria-current={located || undefined}
       data-kind={item.kind}
       data-status={status ?? undefined}
       data-error={isError ? "true" : undefined}
@@ -108,14 +110,15 @@ export function ActivityRow({
         seq={item.seq}
         timestampMs={item.timestampMs}
         label={activityLabel(item)}
-        preview={item.kind === "toolCall" && preview ? `${activityLabel(item)} · ${preview}` : preview}
+        preview={preview}
         statusLabel={statusLabel}
         status={status}
         errorKind={errorKind}
         expandable={expandable}
         expanded={expanded}
         bodyId={bodyId}
-        kind={logKind(item)}
+        kind={item.kind}
+        input={item.kind === "toolCall" ? item.data.input : undefined}
         roundNumber={item.roundNumber}
         trailing={trailing}
         onToggle={toggle}
@@ -134,4 +137,4 @@ export function ActivityRow({
       ) : null}
     </li>
   );
-}
+});

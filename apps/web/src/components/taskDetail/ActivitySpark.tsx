@@ -1,21 +1,25 @@
-import { useMemo, useRef, useState, type PointerEvent } from "react";
+import { isPlainKey } from "../../shared/ui/isPlainKey";
+import { useMemo, useRef, useState, type PointerEvent, type RefObject } from "react";
 import type { ActivityItem } from "../../api/types";
 import { activityLabel, activityPreview, logKind, reportedError } from "./activityFacts";
+import { useActivityViewport } from "./useActivityViewport";
 import { ActivityTime } from "./activity/rowParts";
 
 // Use time when the full range is timed. Otherwise preserve source order, including untimed events.
-function density(items: readonly ActivityItem[]) {
-  const timed = items.every((item) => item.timestampMs != null);
-  const ordered = timed ? [...items].sort((a, b) => a.timestampMs! - b.timestampMs!) : items;
+function density(ordered: readonly ActivityItem[], width: number) {
+  const timed = ordered.every((item, i) => item.timestampMs != null && (!i || item.timestampMs >= ordered[i - 1].timestampMs!));
   const start = ordered[0]?.timestampMs ?? 0;
   const span = (ordered.at(-1)?.timestampMs ?? start) - start;
-  const slots = Math.max(1, Math.min(144, items.length));
-  const bins = Array.from({ length: slots }, () => ({ count: 0, error: -1 }));
+  const slots = Math.max(1, Math.min(144, width ? Math.floor(width / 4) : 144, ordered.length));
+  const bins = Array.from({ length: slots }, () => ({ count: 0, error: -1, message: -1 }));
   const positions = ordered.map((item, i) => {
     const x = timed && span > 0 ? (item.timestampMs! - start) / span : i / Math.max(1, ordered.length - 1);
     const bin = bins[Math.round(x * (slots - 1))];
-    bin.count++;
+    // Without timestamps, equal-sized sequence buckets have no time density.
+    // Measure substantive events and leave lifecycle boundaries on the baseline.
+    if (timed || item.kind !== "lifecycle") bin.count++;
     if (reportedError(item)) bin.error = i;
+    if (item.kind === "message") bin.message = i;
     return x;
   });
   return { bins, positions, ordered, timed, peak: Math.max(1, ...bins.map((b) => b.count)) };
@@ -23,17 +27,30 @@ function density(items: readonly ActivityItem[]) {
 
 export function ActivitySpark({
   items,
+  listRef,
   onJump,
 }: {
   items: readonly ActivityItem[];
+  listRef: RefObject<HTMLUListElement | null>;
   onJump: (seq: number, dragging?: boolean) => void;
 }) {
-  const { bins, positions, ordered, timed, peak } = useMemo(() => density(items), [items]);
-  const [hover, setHover] = useState<number | null>(null);
-  const [cursor, setCursor] = useState(0);
+  const indices = useMemo(() => new Map(items.map((item, i) => [item.seq, i])), [items]);
+  const view = useActivityViewport(listRef, indices);
+  const { bins, positions, ordered, timed, peak } = useMemo(() => density(items, view.width), [items, view.width]);
+  // Keyboard inspection follows the slider through scrolling and page loads.
+  // A pointer can preview another event without moving the reading position.
+  const [preview, setPreview] = useState<"keyboard" | number | null>(null);
+  const [cursor, setCursor] = useState<number | null>(null);
   const last = useRef<number | null>(null);
   if (!items.length) return null;
-  const index = Math.min(cursor, items.length - 1);
+  const lastIndex = items.length - 1;
+  const first = Math.min(view.first, lastIndex);
+  const end = Math.min(view.last, lastIndex);
+  const visibleIndex = end === lastIndex && first > 0 ? end : first;
+  const targeted = cursor == null ? undefined : indices.get(cursor);
+  const index = targeted !== undefined && (!view.width || (targeted >= first && targeted <= end))
+    ? targeted : visibleIndex;
+  const hover = preview === "keyboard" ? index : preview == null ? null : indices.get(preview);
   const active = hover == null ? undefined : ordered[hover];
   const activeBin = hover == null ? -1 : Math.round(positions[hover] * (bins.length - 1));
   function point(event: PointerEvent<HTMLDivElement>, drag: boolean) {
@@ -41,7 +58,7 @@ export function ActivitySpark({
     if (!rect.width) return;
     const x = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
     const bin = bins[Math.round(x * (bins.length - 1))];
-    let i = bin.error;
+    let i = bin.error >= 0 ? bin.error : bin.message;
     if (i < 0) {
       let lo = 0,
         hi = positions.length - 1;
@@ -52,19 +69,21 @@ export function ActivitySpark({
       }
       i = lo && x - positions[lo - 1] < positions[lo] - x ? lo - 1 : lo;
     }
-    setHover(i);
+    setPreview(ordered[i].seq);
     if (event.currentTarget.hasPointerCapture(event.pointerId) && i !== last.current) {
       last.current = i;
-      setCursor(i);
+      setCursor(ordered[i].seq);
       onJump(ordered[i].seq, drag);
     }
   }
   return (
     <div
+      ref={view.strip}
       className="activity-spark"
       role="slider"
       tabIndex={0}
       aria-label={timed ? "Activity density by time" : "Activity by sequence"}
+      aria-description={`${timed ? "Events by time" : "Non-lifecycle events by sequence"}. Highlighted marks indicate messages and errors. Use arrow keys to inspect events.`}
       aria-valuemin={1}
       aria-valuemax={ordered.length}
       aria-valuenow={index + 1}
@@ -76,13 +95,20 @@ export function ActivitySpark({
         point(e, false);
       }}
       onPointerMove={(e) => point(e, true)}
-      onPointerLeave={() => setHover(null)}
-      onPointerCancel={() => setHover(null)}
+      onPointerLeave={() => setPreview(null)}
+      onPointerCancel={() => setPreview(null)}
       onFocus={(e) => {
-        if (e.currentTarget.matches(":focus-visible")) setHover(index);
+        if (e.currentTarget.matches(":focus-visible")) setPreview("keyboard");
       }}
-      onBlur={() => setHover(null)}
+      onBlur={() => { setPreview(null); setCursor(null); }}
       onKeyDown={(e) => {
+        if (!isPlainKey(e)) return;
+        if (e.key === "Escape" && active) {
+          e.preventDefault();
+          e.stopPropagation();
+          setPreview(null);
+          return;
+        }
         const next = {
           ArrowLeft: index - 1,
           ArrowDown: index - 1,
@@ -94,9 +120,9 @@ export function ActivitySpark({
         if (next == null) return;
         e.preventDefault();
         const i = Math.max(0, Math.min(ordered.length - 1, next));
-        setCursor(i);
-        setHover(i);
-        onJump(ordered[i].seq);
+        setCursor(ordered[i].seq);
+        setPreview("keyboard");
+        onJump(ordered[i].seq, true);
       }}
     >
       {bins.map((bin, i) => (
@@ -104,12 +130,20 @@ export function ActivitySpark({
           key={i}
           data-active={activeBin === i || undefined}
           data-error={bin.error >= 0 || undefined}
-          style={{ height: bin.count ? 3 + Math.round(12 * Math.sqrt(bin.count / peak)) : 0 }}
+          data-message={bin.message >= 0 || undefined}
+          style={{ height: timed && !bin.count ? 0 : 3 + Math.round(13 * bin.count / peak) }}
         />
       ))}
+      {view.width > 0 && (first > 0 || end < lastIndex) && (
+        <span aria-hidden className="spark-window" style={{
+          left: `min(calc(100% - 4px), ${positions[first] * 100}%)`,
+          right: `${(1 - positions[end]) * 100}%`,
+        }} />
+      )}
       {active && hover != null && (
         <span
           className="spark-preview"
+          data-above={hover <= first + 1 || undefined}
           style={{ left: `${positions[hover] * 100}%`, transform: `translateX(-${positions[hover] * 100}%)` }}
         >
           #{active.seq} ·{" "}

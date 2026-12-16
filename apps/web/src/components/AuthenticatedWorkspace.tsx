@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
 
-import { workerLabel } from "../model/workerPresence";
 import { ALL_TASKS } from "../model/taskSpaces";
 import { TaskCardFactsProvider } from "../state/TaskCardFacts";
 import { ActivityUiCacheProvider } from "../state/ActivityUiCacheContext";
@@ -38,7 +37,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const projection = useWorkspaceStore((s) => s.layoutMode);
   const setProjection = useWorkspaceStore((s) => s.setLayoutMode);
   const surface = useWorkspaceStore((s) => s.surface?.kind);
-  const workersOpen = surface === "workers";
+  const navigation = useWorkspaceNavigation(hub.selectTask);
+  const { reading, clearSelection } = navigation;
+  const fromWorkers = reading?.origin === "Workers";
+  const workersOpen = surface === "workers" || fromWorkers;
   const openOverlay = useWorkspaceStore((s) => s.openOverlay);
   const closeSurface = useWorkspaceStore((s) => s.closeSurface);
   const reset = useWorkspaceStore((s) => s.resetWorkspaceUi);
@@ -46,12 +48,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const workspaceRef = useRef<HTMLDivElement>(null);
   const selectProjection = useCallback(
     (next: WorkspaceProjection) => {
-      if (next === projection) return;
-      switchCanvasLayout(workspaceRef.current, () => {
-        setProjection(next);
-      });
+      const current = useWorkspaceStore.getState().layoutMode;
+      switchCanvasLayout(workspaceRef.current, next === current ? undefined : () => setProjection(next));
     },
-    [projection, setProjection],
+    [setProjection],
   );
   // Both inventory surfaces observe the same latest sample and SSE invalidations.
   const setMetricsVisible = hub.setMetricsVisible;
@@ -80,18 +80,14 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     archivedCount,
     canvasCounts,
     activeCount,
-    focusWorkerId,
     setFocusWorkerId,
     changeSpace,
     clearFilter,
-    focusWorker,
-    focusWorkerTaskCount,
+    focusWorkerName,
   } = model;
 
   /* ------------------------------ Selection ---------------------------- */
 
-  const navigation = useWorkspaceNavigation(hub.selectTask);
-  const { reading, clearSelection } = navigation;
   const focusWorkerTasks = (id: string) => {
     clearStatuses();
     setPerspective("all");
@@ -128,6 +124,20 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
 
   /* ------------------------------ Render ------------------------------- */
 
+  const taskPanel = reading && (
+    <TaskWorkbench
+      hub={hub}
+      nav={navigation}
+      onCopyText={copyText}
+      fallbackRef={listTriggerRef}
+      onInspectWorkers={() => {
+        clearSelection();
+        if (!fromWorkers) selectProjection("workers");
+      }}
+    />
+  );
+  // A slot opens a nested reader so the inventory keeps its filter, selected
+  // worker, metrics window and scroll offsets while the operator reads a Task.
   const workersPanel = workersOpen ? (
     <WorkersWorkbench
       /* Administration belongs to the Admin principal only. An Owner-tier
@@ -150,18 +160,15 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       workerRevision={hub.workerRevision}
       onFetchWorkerDetail={hub.fetchWorkerDetail}
       onFetchWorkerMetricsHistory={hub.fetchWorkerMetricsHistory}
-      onSelectTask={(id, order) => {
-        navigation.open(id, projection === "workers" ? "By Worker" : "Topology", order);
-      }}
+      onSelectTask={(id, order) => navigation.open(id, "Workers", order)}
       onFocusWorker={focusWorkerTasks}
       onCopyText={copyText}
-    />
+    >
+      {fromWorkers && taskPanel}
+    </WorkersWorkbench>
   ) : null;
 
-  /* The token states the Worker's readable name (workerLabel falls back to a
-     short id), never the raw identifier. */
-  const focusWorkerToken =
-    focusWorkerId === null || focusWorker === null ? null : `${workerLabel(focusWorker)} · ${focusWorkerTaskCount}`;
+  const focusWorkerToken = focusWorkerName === null ? null : `${focusWorkerName} · ${model.visibleTasks.length}`;
 
   return (
     <TaskCardFactsProvider
@@ -172,6 +179,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       tree={hub.selectedTree?.tasks}
       selected={hub.selectedTask}
       client={hub.clientRef.current}
+      invalidateCardsRef={hub.invalidateCardsRef}
     >
       <ActivityUiCacheProvider>
         <div className="workspace-root" data-hub-offline={hub.connection !== "connected" ? "true" : undefined}>
@@ -202,7 +210,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             spaces={spaces}
             currentSpace={currentSpace}
             totalTaskCount={allTasksCount}
-            matchingCount={projection === "workers" ? undefined : model.focusFilteredTasks.length}
+            matchingCount={projection === "workers" ? undefined : model.visibleTasks.length}
             tasksTruncated={hub.snapshot?.tasksTruncated}
             onSelectSpace={changeSpace}
             spacesError={hub.spacesError}
@@ -234,18 +242,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             listTriggerRef={listTriggerRef}
             relationTasks={tasks}
           />
-          {reading && (
-            <TaskWorkbench
-              hub={hub}
-              nav={navigation}
-              onCopyText={copyText}
-              fallbackRef={listTriggerRef}
-              onInspectWorkers={() => {
-                clearSelection();
-                selectProjection("workers");
-              }}
-            />
-          )}
+          {!fromWorkers && taskPanel}
           {workersPanel}
           {surface === "prompts" ? (
             <PromptsModal

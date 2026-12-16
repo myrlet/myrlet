@@ -126,6 +126,27 @@ describe("useRoundHistory", () => {
     expect(result.current.hasMore).toBe(false);
   });
 
+  it("updates the open Round past the first page when it settles", async () => {
+    const first = Array.from({ length: 20 }, (_, index) => index + 1);
+    const getTaskRounds = vi.fn()
+      .mockResolvedValueOnce(page(first, 20))
+      .mockResolvedValueOnce({ rounds: [{ ...summary(21), reason: null, endedAtMs: null }], nextAfter: null })
+      .mockResolvedValueOnce(page([21, 22]));
+    const clientRef = { current: clientWith({ getTaskRounds }) };
+    const { result, rerender } = renderHook(
+      ({ revision }) => useRoundHistory({ taskId: "t1", clientRef, revision }),
+      { initialProps: { revision: 0 } },
+    );
+    await waitFor(() => expect(result.current.rounds).toHaveLength(20));
+    await act(() => result.current.loadMore());
+    expect(result.current.rounds.at(-1)?.endedAtMs).toBeNull();
+    rerender({ revision: 1 });
+    await waitFor(() => expect(result.current.rounds).toHaveLength(22));
+    expect(getTaskRounds).toHaveBeenLastCalledWith("t1", 20, 20, expect.anything());
+    expect(result.current.rounds[20].reason).toBe("idle");
+    expect(result.current.hasMore).toBe(false);
+  });
+
   it("never commits a page read on a replaced session client", async () => {
     const first = clientWith({ getTaskRounds: vi.fn(async () => page([1], null)) });
     const clientRef = { current: first };
@@ -165,6 +186,26 @@ describe("useRoundDetail", () => {
     rerender({ number: 2 });
     await waitFor(() => expect(result.current.detail?.number).toBe(2));
     expect(getTaskRound).toHaveBeenNthCalledWith(1, "t1", 1, expect.anything());
+  });
+
+  it("pauses reads off tab and retains only the matching selection", async () => {
+    const getTaskRound = vi.fn(async (_task: string, number: number) => detail(number));
+    const clientRef = { current: { getTaskRound } as unknown as HubClient };
+    const { result, rerender } = renderHook(
+      ({ active, number }) => useRoundDetail({ taskId: "t1", number, clientRef, active }),
+      { initialProps: { active: false, number: 1 } },
+    );
+    expect(getTaskRound).not.toHaveBeenCalled();
+    rerender({ active: true, number: 1 });
+    await waitFor(() => expect(result.current.detail?.number).toBe(1));
+    rerender({ active: false, number: 1 });
+    expect(result.current.detail?.number).toBe(1);
+    rerender({ active: false, number: 2 });
+    expect(result.current.detail).toBeNull();
+    expect(getTaskRound).toHaveBeenCalledTimes(1);
+    rerender({ active: true, number: 2 });
+    await waitFor(() => expect(result.current.detail?.number).toBe(2));
+    expect(getTaskRound).toHaveBeenCalledTimes(2);
   });
 
   it("clears detail when there is no Round selected", async () => {

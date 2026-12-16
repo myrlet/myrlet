@@ -14,6 +14,7 @@ import {
 import {
   computeAtlasEdges,
   NODE_HEIGHT,
+  NODE_HEIGHT_COMPACT,
   NODE_WIDTH,
 } from "./workAtlasLayout";
 import {
@@ -166,6 +167,51 @@ describe("buildSpatialLayout relation groups", () => {
   });
 });
 
+
+describe("wide workflow layout", () => {
+  const root = makeSnapshot("root");
+  const branches = tasks(8).map(task => ({ ...task, parentTaskId: root.id, rootTaskId: root.id }));
+  const gate = makeSnapshot("gate", { dependencies: branches.slice(0, 4).map(task => task.id) });
+  const members = [root, ...branches, gate];
+  const fit = (w: number, h: number) => (width: number, height: number) =>
+    fitWholeAtlas(w, h, { width, height, minX: 0, minY: 0 }).scale;
+  const desktop = fit(1440, 900);
+
+  it("fits a tall sibling rank into two lanes while keeping dependency sources nearest the gate", () => {
+    const wide = buildSpatialLayout(members, new Set(), 4, desktop);
+    const narrow = buildSpatialLayout(members, new Set(), 2, fit(720, 1024));
+    expect(wide.height).toBeLessThan(narrow.height * 0.6);
+    // This stage fits two cards at 1:1, but four columns are much clearer at Fit.
+    expect(buildSpatialLayout(members, new Set(), 2, fit(991, 796)).positions).toEqual(wide.positions);
+    expect(buildSpatialLayout(members, new Set(), 4, fit(1400, 1900)).positions).toEqual(narrow.positions);
+    expect(wide.nodes).toHaveLength(members.length);
+    expect(new Set(wide.nodes.map(node => `${node.x}:${node.y}`)).size).toBe(members.length);
+    const right = wide.positions.get(branches[0].id)!.x;
+    const left = wide.positions.get(branches[7].id)!.x;
+    expect(wide.positions.get(root.id)!.x).toBeLessThan(left);
+    expect(left).toBeLessThan(right);
+    expect(right).toBeLessThan(wide.positions.get(gate.id)!.x);
+    expect(gate.dependencies.every(id => wide.positions.get(id)!.x === right)).toBe(true);
+    expect(buildSpatialLayout(members.slice().reverse(), new Set(), 4, desktop).positions).toEqual(wide.positions);
+    expect(buildSpatialLayout(members, new Set([root.id]), 4, desktop).nodes.map(n => n.task.id)).toEqual([root.id]);
+  });
+
+  it("carries distant links through open row gaps, including after a sibling finishes", () => {
+    const updated = members.map(task => task.id === branches[5].id
+      ? makeSnapshot(task.id, { ...task, kind: "execution", status: "finished" }) : task);
+    const { positions } = buildSpatialLayout(updated, new Set(), 4, desktop);
+    const edges = computeAtlasEdges(updated, positions);
+    expect(edges).toHaveLength(12);
+    const crossing = edges.filter(edge => edge.targetX - edge.sourceX > NODE_WIDTH);
+    expect(crossing).toHaveLength(4);
+    const above = positions.get(branches[5].id)!;
+    const below = positions.get(branches[6].id)!;
+    for (const edge of crossing) {
+      expect(edge.labelY).toBeGreaterThan(above.y + NODE_HEIGHT_COMPACT);
+      expect(edge.labelY).toBeLessThan(below.y);
+    }
+  });
+});
 
 describe("initialAtlasView readable first frame", () => {
   const bounds = { minX: 0, minY: 0, width: 1080, height: 700 };

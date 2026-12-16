@@ -100,13 +100,7 @@ export function AuthGate(props: AuthGateProps) {
 
       <main className="auth-canvas">
         <div className="auth-card">
-          <div className="auth-heading">
-            <h1 className="auth-title">Sign in to the Hub</h1>
-            <p className="auth-subtitle">
-              Enter the Hub&apos;s Web Admin Token or the passphrase chosen on the
-              Hub host. The browser keeps only a separate HttpOnly session cookie.
-            </p>
-          </div>
+          <h1 className="auth-title">Sign in to the Hub</h1>
 
           <form
             className="auth-form"
@@ -128,7 +122,6 @@ export function AuthGate(props: AuthGateProps) {
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
-                  placeholder="Enter the Web Admin Token or passphrase…"
                   required
                   autoFocus
                   aria-describedby="auth-token-note"
@@ -147,23 +140,7 @@ export function AuthGate(props: AuthGateProps) {
                   )}
                 </button>
               </div>
-              <span className="field-hint">
-                Create it on the Hub host with{" "}
-                <code>myrlet create password --local</code> or{" "}
-                <code>myrlet create webtoken --local</code>; rotate it with{" "}
-                <code>myrlet rotate password --local</code> or{" "}
-                <code>myrlet rotate webtoken --local</code>.
-              </span>
             </div>
-
-            <p className="auth-note" id="auth-token-note">
-              <ShieldCheck size={13} aria-hidden="true" />
-              <span>
-                The credential is sent once to this Hub over a native form post. The Hub
-                verifies it and issues a separate HttpOnly browser session cookie; the
-                credential is never exposed to page scripts or stored by the browser.
-              </span>
-            </p>
 
             {visibleError ? (
               <div className="alert alert-error" role="alert">
@@ -176,6 +153,19 @@ export function AuthGate(props: AuthGateProps) {
               Sign in
             </button>
           </form>
+
+          <p className="auth-note" id="auth-token-note">
+            <ShieldCheck size={14} aria-hidden="true" />
+            <span>The Hub issues a separate HttpOnly session cookie after sign-in.</span>
+          </p>
+
+          <details className="auth-help">
+            <summary>Manage credentials on the Hub host</summary>
+            <code>myrlet create password --local</code>
+            <code>myrlet create webtoken --local</code>
+            <code>myrlet rotate password --local</code>
+            <code>myrlet rotate webtoken --local</code>
+          </details>
 
           <div className="auth-footer">
             <span>Hub-served workspace</span>

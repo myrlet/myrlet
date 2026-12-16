@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { emptyRoundStats, makeDeliverable, makeSnapshot, makeTaskRecord, makeWorker } from "../test/fixtures";
 import { buildTaskRelationIndex } from "./taskRelations";
 import { selectTaskPresentation } from "./taskPresentation";
-import { cardFacts, classifyLink, outputsOf, tokenCount } from "./triage";
+import { cardFacts, classifyLink, outputLinks, outputsOf, tokenCount } from "./triage";
 
 it("derives Round step facts and downstream titles from one index", () => {
   const active = makeTaskRecord("active", {
@@ -13,10 +13,10 @@ it("derives Round step facts and downstream titles from one index", () => {
   const held = makeSnapshot("held", {
     status: "held",
     title: "Ship",
-    dependencies: ["active"],
+    dependencies: ["active", "done"],
     blockedBy: [{ taskId: "active", status: "running" }],
   });
-  const graph = buildTaskRelationIndex([active, held]);
+  const graph = buildTaskRelationIndex([active, held, makeSnapshot("done", { status: "finished" })]);
   const model = selectTaskPresentation(active, { graph, nowMs: 240000 });
   expect(model).toMatchObject({
     roundNumber: 1,
@@ -24,7 +24,7 @@ it("derives Round step facts and downstream titles from one index", () => {
     downstreamTasks: [{ title: "Ship" }],
   });
   expect(model.progress).toMatchObject({ kind: "steps", completedSteps: 1, knownSteps: 2 });
-  expect(selectTaskPresentation(held, { graph }).upstreamTasks).toMatchObject([
+  expect(selectTaskPresentation(held, { graph }).blockers).toMatchObject([
     { title: "Build", rounds: { completedSteps: 1, knownSteps: 2 } },
   ]);
   expect(selectTaskPresentation({ ...active, status: "finished" }).roundNumber).toBe(1);
@@ -61,7 +61,27 @@ it("classifies links by actual hostname, strips markup, and keeps missing usage 
     result: { markdown: "# **Done** `now`\n\nDetails", recordedAtMs: 1, sha256: "a" },
   });
   expect(outputsOf(deliverable).resultExcerpt).toBe("Done now");
+  expect(outputsOf(deliverable).resultPreview).toBe("Done now · Details");
   // A Task with no Result has no excerpt; there is no separate Summary fallback.
   expect(cardFacts(makeTaskRecord("test", { deliverable: { ...deliverable, result: null } })).resultExcerpt).toBe("");
   expect(tokenCount(null)).toBeNull();
+});
+
+it("shows linked PRs once, excluding code, images, raw HTML and unreferenced definitions", async () => {
+  const { resultLinks } = await import("./resultLinks");
+  const base = "https://github.com/org/repo/pull/";
+  const markdown = [
+    `[Patch](${base}42#discussion) and ${base}43. See [review][pr].`,
+    `\`${base}55\` ![image](${base}56)`,
+    `~~~\n${base}57\n~~~`,
+    `<a href="${base}58">example</a>`,
+    `[pr]: ${base}44\n[unused]: ${base}59`,
+  ].join("\n\n");
+  const registered = outputsOf(makeDeliverable({ links: [
+    { id: "one", url: `${base}42`, title: "Registered" },
+    { id: "two", url: "https://github.com/org/repo/issues/43", title: null },
+  ] })).links;
+  const links = outputLinks(registered, resultLinks(markdown));
+  expect(links.map(link => link.shortLabel)).toEqual(["PR #42", "Issue #43", "PR #43", "PR #44"]);
+  expect(links[0].title).toBe("Registered");
 });

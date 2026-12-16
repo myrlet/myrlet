@@ -4,8 +4,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { SnapshotTaskSummary } from "../../api/types";
 import { formatDuration } from "../../format";
 
-import { makeSnapshot, makeWorker, emptyRoundStats } from "../../test/fixtures";
+import { makeSnapshot, makeWorker, makeTaskRecord, makeDeliverable, emptyRoundStats } from "../../test/fixtures";
 import type { RoundStats } from "../../api/types";
+import { selectTaskPresentation } from "../../model/taskPresentation";
+import { TaskCard } from "../TaskCard";
+import { densityFor } from "./atlasViewport";
 import { AtlasTaskNode } from "./AtlasTaskNode";
 
 afterEach(cleanup);
@@ -61,6 +64,84 @@ function visibleFacts(container: HTMLElement): readonly string[] {
 }
 
 describe("Atlas Task card information allocation", () => {
+  it("keeps the Worker, Harness and live Round separate from cumulative counts in Fit", () => {
+    const task = makeSnapshot("multi", {
+      status: "running", claimedWorkerId: "w", executorKind: "codex", workerOnline: true,
+      rounds: emptyRoundStats({ current: 3, observed: 3, settled: 2, completedSteps: 11, knownSteps: 13 }),
+    });
+    const plan = { number: 3, updatedAtMs: task.updatedAtMs, completedSteps: 2, knownSteps: 4, focus: "Check build", note: "Run final tests", additional: 0, remaining: [] };
+    const context = { workers: [makeWorker("w", { name: "local" })], roundsById: new Map([[task.id, plan]]) };
+    const card = (snapshot: SnapshotTaskSummary) => (
+      <TaskCard summaryOnly presentation={selectTaskPresentation(snapshot, context)} />
+    );
+    const view = render(card(task));
+    expect(textOf(view.container, ".triage-owner")).toBe("local");
+    expect(textOf(view.container, ".triage-executor")).toBe("Codex");
+    expect(textOf(view.container, ".triage-focus")).toBe("Check build");
+    expect(textOf(view.container, ".triage-line")).toContain("2/4 steps");
+    expect(view.getByRole("progressbar", { name: "Round 3 steps" }).getAttribute("aria-valuemax")).toBe("4");
+    view.rerender(card({ ...task, updatedAtMs: task.updatedAtMs + 1 }));
+    expect(view.container.textContent).not.toContain("Check build");
+    expect(view.container.textContent).toContain("11/13 total");
+    view.rerender(card({ ...task, rounds: emptyRoundStats({ current: 4, observed: 4 }) }));
+    expect(view.container.textContent).toContain("No steps reported");
+    expect(view.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("adds real metrics and a step note as a live card gains room, and removes them on zoom out", () => {
+    const task = makeSnapshot("run", {
+      status: "running", workerOnline: true, activityCount: 1228,
+      rounds: emptyRoundStats({ observed: 3, current: 3, activeMs: 120000, knownSteps: 13, completedSteps: 11 }),
+    });
+    const plan = { number: 3, updatedAtMs: task.updatedAtMs, completedSteps: 2, knownSteps: 4,
+      focus: "Verify", note: "Run the targeted checks", additional: 0,
+      remaining: [{ index: 4, title: "Publish report", status: "pending" as const, estimateMin: 8 }] };
+    const presentation = selectTaskPresentation(task, { roundsById: new Map([[task.id, plan]]) });
+    const card = (zoom: number) => <TaskCard density={densityFor(zoom)} presentation={presentation} />;
+    const view = render(card(1));
+    expect(view.container.querySelector(".triage-metrics")).toBeNull();
+    view.rerender(card(1.15));
+    expect(textOf(view.container, ".triage-metrics")).toContain("1,228 events");
+    expect(textOf(view.container, ".triage-metrics")).toContain("2m");
+    expect(view.queryByText(plan.note)).toBeNull();
+    expect(textOf(view.container, ".triage-metrics")).toContain("11/13 total");
+    view.rerender(card(1.5));
+    expect(view.getByText(plan.note)).toBeTruthy();
+    expect(view.getByTitle("Pending · Publish report").textContent).toContain("Est. 8m");
+    expect(textOf(view.container, ".triage-line")).toContain("2/4 steps");
+    view.rerender(card(.6));
+    expect(view.queryByText("Publish report")).toBeNull();
+    expect(view.queryByText(plan.note)).toBeNull();
+    expect(textOf(view.container, ".triage-focus")).toBe("Verify");
+  });
+
+  it("keeps previous steps distinct when a new Round has not reported its own plan", () => {
+    const task = makeSnapshot("four", {
+      status: "running", workerOnline: true,
+      rounds: emptyRoundStats({ current: 4, observed: 4, settled: 3, knownSteps: 13, completedSteps: 13 }),
+    });
+    const plan = { number: 4, updatedAtMs: task.updatedAtMs, completedSteps: 0, knownSteps: 0,
+      focus: null, note: null, additional: 0, remaining: [] };
+    const model = selectTaskPresentation(task, { roundsById: new Map([[task.id, plan]]) });
+    const view = render(<TaskCard presentation={model} density="expanded" />);
+    expect(textOf(view.container, ".triage-line")).toContain("No steps reported");
+    expect(textOf(view.container, ".triage-metrics")).toContain("13/13 total");
+    expect(view.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("surfaces the registered file and deeper result text at reading zoom", () => {
+    const task = makeTaskRecord("ship", { status: "finished", createdAtMs: 1, finishedAtMs: 120001,
+      rounds: emptyRoundStats({ activeMs: 120000, observed: 1 }), deliverable: makeDeliverable({
+      result: { markdown: "# Report\n\nVerified outputs", recordedAtMs: 7, sha256: "abc" },
+      artifacts: [{ id: "1", name: "report.md", sha256: "abc", mediaType: "text/markdown", sizeBytes: 9 }],
+    }) });
+    const view = render(<TaskCard density="expanded" presentation={selectTaskPresentation(task)} />);
+    expect(textOf(view.container, ".triage-excerpt")).toContain("Verified outputs");
+    expect(view.getByText("report.md")).toBeTruthy();
+    expect(textOf(view.container, ".triage-footer")).not.toContain("2m");
+    expect(view.getByTitle("Active time and recorded duration").textContent).toContain("2m");
+  });
+
   it("renders running cards with a state anchor, explicit status label, and accessible name", () => {
     const task = makeSnapshot("task-status", {
       title: "Status marker",
@@ -110,7 +191,7 @@ describe("Atlas Task card information allocation", () => {
     const facts = visibleFacts(unselected.container);
     expect(facts).toEqual(["Finished", "Stable card", "2m 5s"]);
     expect(unselectedNode?.style.width).toBe("320px");
-    expect(unselectedNode?.style.height).toBe("208px");
+    expect(unselectedNode?.style.height).toBe("176px");
     unselected.unmount();
 
     const selected = renderCard(task, true);
@@ -118,12 +199,22 @@ describe("Atlas Task card information allocation", () => {
     expect(selectedNode?.getAttribute("data-selected")).toBe("true");
     expect(visibleFacts(selected.container)).toEqual(facts);
     expect(selectedNode?.style.width).toBe("320px");
-    expect(selectedNode?.style.height).toBe("208px");
+    expect(selectedNode?.style.height).toBe("176px");
+  });
+
+  it("explains Idle even when all reported steps are complete", () => {
+    const { container } = renderCard(makeSnapshot("waiting", {
+      status: "idle", workerOnline: true, controlAvailable: true, rounds: rounds(6, 6),
+    }));
+    expect(textOf(container, ".triage-body")).toContain("6/6 steps");
+    expect(textOf(container, ".triage-body")).toContain("Slot held");
+    expect(container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("between Rounds");
   });
 
   it("moves from Round step counts to compact elapsed archive when the Snapshot finishes", () => {
     const dispatched = makeSnapshot("task-running", {
       title: "Long running",
+      workerOnline: true,
       status: "running",
       createdAtMs: CREATED_MS,
       updatedAtMs: CREATED_MS + 30_000,
@@ -148,7 +239,7 @@ describe("Atlas Task card information allocation", () => {
     view.rerender(cardElement(finished, true));
 
     const node = view.container.querySelector<HTMLElement>(".atlas-node");
-    expect(node?.style.height).toBe("208px");
+    expect(node?.style.height).toBe("176px");
     expect(visibleFacts(view.container)).toEqual([
       "Finished",
       "Long running",
@@ -199,6 +290,17 @@ describe("Atlas Task card information allocation", () => {
     expect(container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("Slot 2");
 
     expect(textOf(container, ".triage-body")).toBe("Running · Worker offline");
+  });
+
+  it("explains cancellation instead of repeating the original prompt", () => {
+    const task = makeTaskRecord("stopped", {
+      status: "cancelled", cancelReason: "Replaced by a follow-up", task: { prompt: "Original instructions" },
+      rounds: rounds(1, 4),
+    });
+    const view = render(<TaskCard presentation={selectTaskPresentation(task)} />);
+    expect(view.getByText("Replaced by a follow-up")).toBeTruthy();
+    expect(view.queryByText("Original instructions")).toBeNull();
+    expect(view.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("1");
   });
 
   it("never fabricates a cancelled duration and formats a recorded one once", () => {
@@ -258,7 +360,8 @@ describe("Atlas Task card information allocation", () => {
       />,
     );
 
-    expect(container.querySelector(".triage-executor")?.textContent).toBe("Claude");
+    expect(container.querySelector(".triage-executor")?.getAttribute("aria-label")).toBe("Harness · Claude");
+    expect(container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("Harness Claude");
     expect(container.querySelector(".task-card-space")).toBeNull();
     // Archived stays a quiet data flag instead of a visible token.
     expect(container.querySelector(".atlas-node")?.getAttribute("data-archived")).toBe("true");

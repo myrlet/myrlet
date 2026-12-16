@@ -3,7 +3,7 @@ import type { WorkspaceProjection } from "../model/workspaceMode";
 
 export interface ReadingSession {
   readonly id: string;
-  readonly origin: "Topology" | "History" | "By Worker" | "List";
+  readonly origin: "Topology" | "History" | "By Worker" | "List" | "Workers";
   readonly order: readonly string[];
   readonly stack: readonly string[];
 }

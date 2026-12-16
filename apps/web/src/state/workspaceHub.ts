@@ -47,6 +47,7 @@ export type WorkspaceHub = Pick<
   Partial<
     Pick<
       ReturnType<typeof useHub>,
+      | "invalidateCardsRef"
       | "lastSyncedAtMs"
       | "fetchWorkerMetricsHistory"
       | "setMetricsVisible"

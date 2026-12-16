@@ -74,3 +74,14 @@ describe("useWorkspaceModel List projection", () => {
     ]);
   });
 });
+
+it("applies Worker scope to active counts even when the Worker has no assigned tasks", () => {
+  const busy = makeSnapshot("busy", { status: "idle", claimedWorkerId: "worker-a" });
+  const { result } = renderHook(() => useWorkspaceModel({ tasks: [busy], workers: [], catalog: null }));
+  act(() => result.current.setFocusWorkerId("worker-b"));
+  expect(result.current.activeCount).toBe(0);
+  expect(result.current.visibleTasks).toHaveLength(0);
+  expect(result.current.focusWorkerName).toBeTruthy();
+  act(() => result.current.setFocusWorkerId(null));
+  expect(result.current.activeCount).toBe(1);
+});

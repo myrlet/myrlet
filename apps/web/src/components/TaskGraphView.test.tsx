@@ -171,6 +171,27 @@ const CHILD = makeSnapshot("task-child", {
 });
 
 describe("TaskGraphView fly-to", () => {
+  it("centers the chosen card at reading zoom without selecting or dragging it", () => {
+    const controls = { current: null } as MutableRefObject<TaskGraphControls | null>;
+    const onSelectTask = vi.fn();
+    const view = render(<TaskGraphView tasks={TASKS} allTasks={TASKS} workers={[]} filterActive={false}
+      scopeKey="all" controlsRef={controls} activeStatusLabel={null} onSelectTask={onSelectTask}
+      onClearSelection={NOOP} onClearFilter={NOOP} />);
+    stageSize(view.container.querySelector<HTMLElement>(".atlas-stage")!);
+    const node = view.container.querySelector<HTMLElement>('.atlas-node[data-task-id="task-b"]')!;
+    const [x,y] = node.style.transform.match(/-?[0-9.]+(?=px)/g)!.map(Number);
+    act(() => node.querySelector<HTMLButtonElement>(".triage-zoom")!.click());
+    const camera = controls.current!.getCamera();
+    expect(node.dataset.density).toBe("expanded");
+    expect(camera.panX + (x + parseFloat(node.style.width) / 2) * camera.scale).toBeCloseTo(600);
+    expect(camera.panY + (y + parseFloat(node.style.height) / 2) * camera.scale).toBeCloseTo(400);
+    const restore = node.querySelector<HTMLButtonElement>('.triage-zoom')!;
+    expect(restore.getAttribute("aria-label")).toBe("Fit overview");
+    act(() => restore.click());
+    expect(controls.current!.getCamera().scale).toBeLessThanOrEqual(1);
+    expect(onSelectTask).not.toHaveBeenCalled();
+  });
+
   it("expands a collapsed group before centering its child", async () => {
     const controlsRef: MutableRefObject<TaskGraphControls | null> = { current: null };
     const view = renderGraph([PARENT, CHILD], controlsRef, {
@@ -258,6 +279,10 @@ describe("TaskGraphView relation groups", () => {
     });
     expect(view.container.querySelector('.atlas-node[data-task-id="task-dependent"]')).toBeNull();
     expect(view.container.querySelector('.atlas-node[data-task-id="task-source"]')).not.toBeNull();
+    const totals = view.container.querySelector(".atlas-group-totals");
+    expect(totals?.getAttribute("aria-label")).toBe("1 queued · 1 finished");
+    expect(totals?.querySelector('[data-status="finished"]')?.textContent).toBe("1");
+    expect(totals?.querySelector('[data-status="queued"]')?.textContent).toBe("1");
   });
 });
 

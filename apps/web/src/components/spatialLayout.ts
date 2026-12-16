@@ -21,8 +21,8 @@
 import type { SnapshotTaskSummary, TaskStatus } from "../api/types";
 import { compareTasks, countStatuses } from "../model/taskIndex";
 import { taskDisplayTitle } from "../model/taskDisplay";
-import { NODE_WIDTH, nodeHeightFor } from "./workAtlasLayout";
-import { relationColumns, relationComponents } from "../model/topologyGraph";
+import { NODE_HEIGHT, NODE_HEIGHT_COMPACT, NODE_WIDTH, nodeHeightFor } from "./workAtlasLayout";
+import { relationColumns, relationComponents, visitTaskSources } from "../model/topologyGraph";
 import type { AtlasNode, AtlasPosition } from "./workAtlasLayout";
 
 /** Gaps inside a group frame: header band, side padding, and inter-card spacing. */
@@ -99,6 +99,7 @@ interface GroupDraft {
 function draftGroup(
   members: readonly SnapshotTaskSummary[],
   collapsedGroups: ReadonlySet<string>,
+  fitScale?: (width: number, height: number) => number,
 ): GroupDraft {
   const { columns } = relationColumns(members);
   const layoutOrder = columns.flat();
@@ -124,21 +125,44 @@ function draftGroup(
     };
   }
 
+  // On a wide single workflow, a long sibling rank can dominate Fit. Give it
+  // a second lane if it reduces the tallest stack. Never split a chain, move a
+  // dependency ahead of its source or change rank order on a status update.
+  const tallest = Math.max(...columns.map(layer => layer.length));
+  // Compare the tightest single stack with the full-height spread. Basing
+  // the decision on fixed bounds keeps a status change from moving lanes.
+  const widthFor = (lanes: number) => GROUP_PADDING * 2 + lanes * (NODE_WIDTH + TREE_GAP_X) - TREE_GAP_X;
+  const heightFor = (rows: number, height: number) =>
+    GROUP_HEADER_HEIGHT + GROUP_PADDING * 2 + rows * (height + TREE_GAP_Y) - TREE_GAP_Y;
+  const spreadRows = Math.max(...columns.map(layer => layer.length === tallest ? Math.ceil(tallest / 2) : layer.length));
+  const spread = fitScale && tallest >= 6 && columns.filter(layer => layer.length === tallest).length === 1 &&
+    fitScale(widthFor(columns.length + 1), heightFor(spreadRows, NODE_HEIGHT)) >
+      fitScale(widthFor(columns.length), heightFor(tallest, NODE_HEIGHT_COMPACT));
+  const lanes = columns.flatMap(layer => {
+    if (!spread || layer.length !== tallest) return [layer];
+    // Keep tasks with successors on the downstream side. Preserve order
+    // within both sets so a refresh cannot swap unrelated cards.
+    const upstream = new Set<string>();
+    for (const task of members) visitTaskSources(task, id => upstream.add(id));
+    const ordered = [...layer.filter(task => !upstream.has(task.id)), ...layer.filter(task => upstream.has(task.id))];
+    const middle = Math.ceil(layer.length / 2);
+    return [ordered.slice(0, middle), ordered.slice(middle)];
+  });
+  const rows = Math.max(...lanes.map(lane => lane.length));
   const nodes: AtlasNode[] = [];
   let contentHeight = 0;
-  columns.forEach((layer, column) => {
+  lanes.forEach((layer, column) => {
     const x = GROUP_PADDING + column * (NODE_WIDTH + TREE_GAP_X);
-    let y = 0;
+    // The aligned row gaps carry links past the second lane. Centre the
+    // upstream and downstream stacks on their shared branch point.
+    let y = spread ? (rows - layer.length) * (NODE_HEIGHT + TREE_GAP_Y) / 2 : 0;
     for (const task of layer) {
       const height = nodeHeightFor(task);
-      nodes.push({
-        task,
-        x,
-        y: GROUP_HEADER_HEIGHT + GROUP_PADDING / 2 + y,
-      });
-      y += height + TREE_GAP_Y;
+      const top = y + (spread ? (NODE_HEIGHT - height) / 2 : 0);
+      nodes.push({ task, x, y: GROUP_HEADER_HEIGHT + GROUP_PADDING / 2 + top });
+      contentHeight = Math.max(contentHeight, top + height);
+      y += (spread ? NODE_HEIGHT : height) + TREE_GAP_Y;
     }
-    contentHeight = Math.max(contentHeight, Math.max(0, y - TREE_GAP_Y));
   });
 
   /* Frames hug the columns and rows that actually hold cards instead of a
@@ -172,6 +196,7 @@ export function buildSpatialLayout(
   tasks: readonly SnapshotTaskSummary[],
   collapsedGroups: ReadonlySet<string> = new Set<string>(),
   standaloneColumns: number = DEFAULT_STANDALONE_COLUMNS,
+  fitScale?: (width: number, height: number) => number,
 ): SpatialLayout {
   const columns = Math.max(
     1,
@@ -180,12 +205,13 @@ export function buildSpatialLayout(
   const groupDrafts: GroupDraft[] = [];
   const standalone: SnapshotTaskSummary[] = [];
 
-  for (const members of relationComponents(tasks)) {
+  const components = relationComponents(tasks);
+  for (const members of components) {
     if (members.length === 1) {
       standalone.push(members[0]);
       continue;
     }
-    const draft = draftGroup(members, collapsedGroups);
+    const draft = draftGroup(members, collapsedGroups, components.length === 1 ? fitScale : undefined);
     groupDrafts.push(draft);
   }
 

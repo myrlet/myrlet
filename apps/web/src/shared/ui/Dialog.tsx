@@ -7,6 +7,8 @@ interface Props {
   onClose: () => void;
   className?: string;
   workbench?: boolean;
+  /** Keyboard-first surfaces such as the finder should be immediate. */
+  instant?: boolean;
   initialFocus?: RefObject<HTMLElement | null>;
   returnFocus?: RefObject<HTMLElement | null>;
   onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
@@ -19,6 +21,7 @@ export function Dialog({
   onClose,
   className = "dialog-panel",
   workbench,
+  instant,
   initialFocus,
   returnFocus,
   onKeyDown,
@@ -29,6 +32,7 @@ export function Dialog({
       ? document.activeElement
       : null,
   );
+  const animate = useRef(!instant && !opener.current?.matches(":focus-visible"));
   return (
     <Base.Root
       open
@@ -38,19 +42,26 @@ export function Dialog({
     >
       <Base.Portal>
         <Base.Backdrop
-          data-workbench-backdrop={workbench || undefined}
+          data-dialog-shade={animate.current || undefined}
           className={`fixed inset-0 z-workbench backdrop-blur-[2px] ${workbench ? "bg-black/30 dark:bg-black/55" : "bg-black/50"}`}
         />
         <Base.Popup
           ref={panel}
+          data-dialog-enter={animate.current || undefined}
           aria-label={label}
           aria-modal="true"
           initialFocus={initialFocus ?? panel}
-          finalFocus={() =>
-            workbench && opener.current?.isConnected ? opener.current : (returnFocus?.current ?? true)
-          }
+          finalFocus={() => {
+            // A shortcut can originate anywhere on the canvas. A dismissed
+            // menu item or replaced task card needs its stable fallback instead.
+            const source = opener.current;
+            if (source?.isConnected && !source.closest('[role="menu"]') && !source.matches(":disabled")) {
+              return source;
+            }
+            return returnFocus?.current ?? true;
+          }}
           onKeyDown={onKeyDown}
-          className={`fixed inset-0 z-workbench m-auto min-w-0 bg-surface text-ink outline-none ${workbench ? "h-[88vh] w-[min(94vw,1360px)] rounded-[12px] border border-line shadow-xl" : "h-fit max-w-[calc(100vw-24px)]"} ${className}`}
+          className={`fixed inset-0 z-workbench m-auto min-w-0 bg-surface text-ink outline-none ${workbench ? "h-[88vh] w-[min(94vw,1360px)] rounded-[12px] border border-line shadow-xl" : "ui-dialog"} ${className}`}
         >
           {children}
         </Base.Popup>

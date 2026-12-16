@@ -140,6 +140,18 @@ export function structuredInput(input: unknown): string | null {
 function compactInput(input: unknown): string | null {
   if (input == null) return null;
   if (typeof input === "string") return preview(firstLine(input));
+  // Use a readable value when present. Other structured inputs keep their JSON preview.
+  if (typeof input === "object" && !Array.isArray(input)) {
+    const fields = input as Record<string, unknown>;
+    for (const key of ["description", "command", "cmd", "file_path", "path", "pattern", "query", "url"]) {
+      const value = fields[key];
+      if (typeof value !== "string" || !value.trim()) continue;
+      const text = key === "command" || key === "cmd"
+        ? value.replace(/^(?:\/[^\s/]+)*\/(?:ba|z)?sh -l?c (['"])([\s\S]+)\1$/, "$2")
+        : value;
+      return preview(firstLine(text));
+    }
+  }
   try {
     return preview(firstLine(JSON.stringify(input)));
   } catch {

@@ -60,7 +60,7 @@ export function useRoundHistory({
   readonly taskId: string | null;
   readonly clientRef: RefObject<HubClient | null>;
   /** Changes when the Task's derived Round stats change; triggers a fresh read. */
-  readonly revision: number;
+  readonly revision: string | number;
 }): RoundHistoryState {
   const [history, setHistory] = useState<RoundHistory | null>(null);
   const [loading, setLoading] = useState(false);
@@ -92,7 +92,12 @@ export function useRoundHistory({
       if (client === null || requestTaskId === null) return;
       const previous = historyRef.current;
       const usable = previous !== null && previous.client === client && previous.taskId === requestTaskId ? previous : null;
-      const after = mode === "more" ? usable?.nextAfter ?? null : null;
+      // Only the tail can contain the open Round. Refresh it when a fully
+      // loaded history spans more than one page, leaving room for new Rounds.
+      const tail = usable && !usable.hasMore && usable.rounds.length >= PAGE_SIZE
+        ? usable.rounds.at(-2)?.number ?? null
+        : null;
+      const after = mode === "more" ? usable?.nextAfter ?? null : tail;
       if (mode === "more" && (usable === null || usable.nextAfter === null)) return;
 
       const token = ++tokenRef.current;
@@ -111,10 +116,7 @@ export function useRoundHistory({
       try {
         const page: RoundPage = await client.getTaskRounds(requestTaskId, after, PAGE_SIZE, controller.signal);
         if (!isCurrent()) return;
-        // A refresh after a Round begins or settles re-reads only the first page. Keep the
-        // pages already loaded, and keep a continuation cursor that is already past them so
-        // the reader neither loses history nor re-fetches it. Once the previous history was
-        // complete, the fresh page's cursor is the only one that can reveal new Rounds.
+        // Do not rewind an outstanding continuation when refreshing the head.
         const nextAfter =
           mode === "more" ? page.nextAfter : usable?.nextAfter ?? page.nextAfter;
         const next: RoundHistory = {
@@ -179,21 +181,26 @@ export function useRoundDetail({
   number,
   clientRef,
   revision = 0,
+  active = true,
 }: {
   readonly taskId: string | null;
   readonly number: number | null;
   readonly clientRef: RefObject<HubClient | null>;
   /** Changes when the Task or its derived Round stats change; re-reads the open Round. */
-  readonly revision?: number;
+  readonly revision?: string | number;
+  /** Preserve the last read while the workbench shows another tab. */
+  readonly active?: boolean;
 }): {
   readonly detail: RoundDetail | null;
   readonly loading: boolean;
   readonly error: string | null;
+  readonly retry: () => void;
 } {
   const [detail, setDetail] = useState<{client: HubClient; round: RoundDetail} | null>(null);
   const session = clientRef.current;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const tokenRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -201,6 +208,11 @@ export function useRoundDetail({
     const client = clientRef.current;
     if (taskId === null || number === null || client === null) {
       setDetail(null);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+    if (!active) {
       setLoading(false);
       setError(null);
       return;
@@ -218,7 +230,7 @@ export function useRoundDetail({
         if (clientRef.current === client) setDetail({client, round: read});
       })
       .catch((loadError: unknown) => {
-        if (tokenRef.current !== token || isAbortError(loadError)) return;
+        if (tokenRef.current !== token || controller.signal.aborted || isAbortError(loadError)) return;
         setDetail(null);
         setError(loadError instanceof Error ? loadError.message : "The Round could not be loaded.");
       })
@@ -226,8 +238,8 @@ export function useRoundDetail({
         if (tokenRef.current === token) setLoading(false);
       });
     return () => controller.abort();
-  }, [clientRef, session, number, revision, taskId]);
+  }, [active, attempt, clientRef, session, number, revision, taskId]);
 
   const current = detail?.client === session && detail.round.taskId === taskId && detail.round.number === number;
-  return { detail: current ? detail.round : null, loading, error };
+  return { detail: current ? detail.round : null, loading, error, retry: () => setAttempt(value => value + 1) };
 }

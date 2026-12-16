@@ -118,10 +118,9 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       <ActivityTabView task={task} activity={makeActivityState(allKinds)} onCopyText={vi.fn()} />,
     );
 
-    // Loaded count stays passive without an error alarm; Errors filter carries the count (2).
-    expect(container.querySelector(".activity-count")?.textContent).toContain(
-      `${allKinds.length}/${allKinds.length}`,
-    );
+    // Only phones without a tab count display the unfiltered total here.
+    expect(container.querySelector(".activity-count")?.getAttribute("data-redundant")).toBe("true");
+    expect(container.querySelector(".activity-count")?.textContent).toBe(`${allKinds.length} events`);
     expect(
       within(screen.getByRole("group", { name: "Filter Activity" })).getByRole("button", { name: /^Errors/ })
         .textContent,
@@ -164,9 +163,10 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     expect(shownSeqs()).toEqual(["1", "2"]);
     // The count is the actual filtered rows over the full captured total.
     expect(container.querySelector(".activity-count")?.textContent).toBe(`2/${allKinds.length}`);
+    expect(container.querySelector(".activity-count")?.getAttribute("data-redundant")).toBe("true");
 
     // Messages keeps only actual message content.
-    fireEvent.click(filters.getByRole("button", { name: "Messages" }));
+    fireEvent.click(filters.getByRole("button", { name: "Messages 1" }));
     expect(shownSeqs()).toEqual(["0"]);
 
     // The compact toolbar exposes exactly All / Errors / Messages.
@@ -184,7 +184,10 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     );
     const row = container.querySelector<HTMLElement>('li[data-seq="1"]') as HTMLElement;
     // Collapsed: the native name and a one-line input preview, plus the reported duration.
-    expect(row.querySelector(".log-summary")?.textContent).toBe('Bash · {"command":"cargo test"}');
+    expect(row.querySelector(".log-tool")?.textContent).toBe("Bash");
+    expect(row.querySelector(".log-summary")?.textContent).toBe("cargo test");
+    expect(row.querySelector(".log-kind svg")).not.toBeNull();
+    expect(row.querySelector(".activity-toggle")?.getAttribute("aria-label")).toContain("Tool reported error");
     expect(row.querySelector(".activity-duration-badge")?.textContent).toBe("5.3s");
     expect(row.querySelector(".activity-exit-badge")).toBeNull();
 
@@ -234,7 +237,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Close search" }));
     expect(screen.queryByRole("searchbox", { name: "Search Activity" })).toBeNull();
-    expect(screen.getByRole("button", { name: "More Activity actions" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Expand all" })).toBeTruthy();
   });
 
   it("searches typed fields such as tool input, tool output, and background task descriptions", () => {
@@ -262,6 +265,23 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
 
     fireEvent.change(search, { target: { value: "Building" } });
     expect(shownSeqs()).toEqual(["6"]);
+  });
+
+  it("reports matches across categories and restores search focus when showing them", () => {
+    const task = makeTaskRecord("search-category", { activityCount: allKinds.length });
+    render(<ActivityTabView task={task} activity={makeActivityState(allKinds)} onCopyText={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Messages 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
+    const input = screen.getByRole("searchbox");
+    fireEvent.change(input, { target: { value: "cargo" } });
+    expect(screen.getByRole("button", { name: "Messages 0" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Errors 1" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Bottom" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show 1 match" }));
+    expect(document.activeElement).toBe(input);
+    expect(screen.getByRole("slider").getAttribute("aria-valuemax")).toBe("1");
+    fireEvent.click(screen.getByRole("button", { name: "Close search" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Search Activity" }));
   });
 
   it("groups consecutive reasoning events into a collapsible row while keeping individual items accessible", () => {
@@ -326,16 +346,18 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     ).toEqual(["0", "1", "2", "3", "4", "5", "6"]);
   });
 
-  it("keeps jumps in the sticky bar and bulk expansion in the menu", () => {
+  it("keeps jumps and bulk actions in the sticky bar", () => {
     const task = makeTaskRecord("task-icon-actions", { status: "finished", activityCount: allKinds.length });
     const { container } = render(
       <ActivityTabView task={task} activity={makeActivityState(allKinds)} onCopyText={vi.fn()} />,
     );
     expect(screen.getByRole("button", { name: "Top" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Bottom" })).toBeTruthy();
+    const toggle = screen.getByRole("button", { name: "Expand all" });
     for (const action of ["Expand all", "Collapse all"]) {
-      fireEvent.click(screen.getByRole("button", { name: "More Activity actions" }));
-      fireEvent.click(screen.getByRole("menuitem", { name: action }));
+      expect(screen.getAllByRole("button", { name: /^(Expand|Collapse) all$/ })).toHaveLength(1);
+      expect(toggle.getAttribute("aria-label")).toBe(action);
+      fireEvent.click(toggle);
       expect(container.querySelectorAll(".activity-toggle[aria-expanded=true]").length > 0).toBe(
         action === "Expand all",
       );
@@ -620,7 +642,7 @@ it("renders Assistant Markdown, copy icon and a stable event clock on expansion"
   expect(container.querySelector("time")).toBe(clock);
 });
 
-it("keeps Details available during initial loading and after filtering to zero events", () => {
+it("keeps activity search available during loading and after filtering to zero events", () => {
   const task = makeTaskRecord("busy", {
     activityCount: 493,
     status: "finished",
@@ -629,12 +651,12 @@ it("keeps Details available during initial loading and after filtering to zero e
   const view = render(
     <ActivityTabView task={task} activity={{ ...makeActivityState([]), loading: true }} onCopyText={vi.fn()} />,
   );
-  const trigger = screen.getByRole("button", { name: "Details" });
+  const trigger = screen.getByRole("button", { name: "Search Activity" });
   view.rerender(<ActivityTabView task={task} activity={makeActivityState([allKinds[0]])} onCopyText={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: /^Errors/ }));
-  expect(screen.getByRole("button", { name: "Details" })).toBe(trigger);
+  expect(screen.getByRole("button", { name: "Search Activity" })).toBe(trigger);
   fireEvent.click(trigger);
-  expect(screen.getByRole("dialog", { name: "Run details" })).toBeTruthy();
+  expect(screen.getByRole("searchbox", { name: "Search Activity" })).toBeTruthy();
 });
 
 it("lets keyboard users scrub in event order without inventing missing timestamps", () => {
@@ -646,6 +668,9 @@ it("lets keyboard users scrub in event order without inventing missing timestamp
   target.scrollIntoView = vi.fn();
   fireEvent.keyDown(slider, { key: "ArrowRight" });
   expect(target.scrollIntoView).toHaveBeenCalledOnce();
+  expect(target.getAttribute("aria-current")).toBe("true");
+  expect(slider.querySelectorAll("[data-message]")).toHaveLength(1);
+  expect(slider.querySelectorAll("[data-error]")).toHaveLength(2);
   expect(target.querySelector("time")).toBeNull();
   expect(target.querySelector(".log-time")?.textContent).toBe("#001");
 });
@@ -681,4 +706,46 @@ it("shows optional Round provenance on each Activity item without reordering the
   expect(screen.getByText("Round 2")).toBeTruthy();
   const rows = document.querySelectorAll<HTMLElement>(".activity-row");
   expect([...rows].map((row) => row.dataset.seq)).toEqual(["0", "1", "2"]);
+});
+
+it("shows a concise command while keeping its native name and full input accessible", () => {
+  const item: ActivityItem = { seq: 9, kind: "toolCall", data: {
+    name: "commandExecution", input: { command: "/bin/zsh -c 'cargo check'", cwd: "/repo" },
+    status: "completed", output: "ok",
+  } };
+  const view = render(<ActivityTabView task={makeTaskRecord("command")}
+    activity={makeActivityState([item])} onCopyText={vi.fn()} />);
+  const toggle = screen.getByRole("button", { name: /commandExecution.*cargo check/ });
+  expect(toggle.querySelector(".log-summary")?.textContent).toBe("cargo check");
+  expect(toggle.querySelector(".log-tool")).toBeNull();
+  expect(toggle.querySelector(".log-command-name")?.textContent).toBe("commandExecution");
+  fireEvent.click(toggle);
+  expect(view.container.querySelector(".activity-io-value")?.textContent).toContain("/repo");
+  expect(view.container.querySelector(".activity-meta-line")?.textContent).toContain("commandExecution");
+});
+
+it("restores the unfiltered position after looking at errors or clearing a search", () => {
+  const view = render(<div className="detail-body">
+    <ActivityTabView task={makeTaskRecord("reading", { activityCount: allKinds.length })}
+      activity={makeActivityState(allKinds)} onCopyText={vi.fn()} />
+  </div>);
+  const port = view.container.firstElementChild as HTMLElement;
+  port.scrollTop = 813;
+  const errors = screen.getByRole("button", { name: /^Errors/ });
+  fireEvent.click(errors);
+  expect(port.scrollTop).toBe(0);
+  port.scrollTop = 64;
+  fireEvent.click(screen.getByRole("button", { name: "All" }));
+  expect(port.scrollTop).toBe(813);
+  fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "cargo" } });
+  expect(port.scrollTop).toBe(0);
+  fireEvent.change(search, { target: { value: "no such event" } });
+  fireEvent.keyDown(search, { key: "Escape", isComposing: true });
+  expect((search as HTMLInputElement).value).toBe("no such event");
+  fireEvent.keyDown(search, { key: "Escape" });
+  expect(port.scrollTop).toBe(813);
+  fireEvent.click(errors);
+  expect(port.scrollTop).toBe(64);
 });

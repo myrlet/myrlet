@@ -26,7 +26,7 @@ export function TaskSheet({
           <X size={16} />
         </button>
       </header>
-      <div className="min-h-0 overflow-auto overscroll-contain px-6 py-5">{children}</div>
+      <div className="min-h-0 overflow-auto overscroll-contain px-3 py-4 sm:px-6 sm:py-5">{children}</div>
     </Dialog>
   );
 }

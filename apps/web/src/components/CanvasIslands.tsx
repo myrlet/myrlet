@@ -10,7 +10,7 @@
  */
 
 import { DropdownMenu, MenuCheckbox, MenuItem, MenuRadio, MenuRadioGroup } from "../shared/ui/DropdownMenu";
-import type { RefObject } from "react";
+import { useRef, type RefObject } from "react";
 import {
   BookText,
   Cpu,
@@ -83,15 +83,20 @@ export function FilterPopover(props: FilterPopoverProps) {
   } = props;
   /* A non-default filter is either an explicit perspective or one selected
      status. The trigger states how many are applied, never the raw total. */
-  const nonDefaultCount = statuses.size + (perspective === "active" ? 1 : 0);
+  const nonDefaultCount =
+    statuses.size + Number(perspective === "active") + Number(workerToken !== null) + Number(isolated);
   const filterLabel =
     nonDefaultCount === 0
       ? "Filter Tasks"
       : `Filter, ${nonDefaultCount} non-default filter${nonDefaultCount === 1 ? "" : "s"}`;
 
+  const allButton = useRef<HTMLButtonElement>(null);
   const clearAll = (): void => {
+    allButton.current?.focus({ preventScroll: true });
     if (perspective !== "all") onSelectPerspective("all");
     onClearStatuses();
+    if (workerToken !== null) onClearWorker();
+    if (isolated) onClearIsolation();
   };
 
   return (
@@ -118,11 +123,11 @@ export function FilterPopover(props: FilterPopoverProps) {
         }
       >
         <section className="workspace-filter-section">
-          <span className="workspace-filter-label">Perspective</span>
           <div className="perspective-switch" role="group" aria-label="Focus perspective">
             <button
               type="button"
               className="perspective-btn"
+              ref={allButton}
               data-active={perspective === "all" || perspective === "recent"}
               aria-pressed={perspective === "all" || perspective === "recent"}
               onClick={() => onSelectPerspective("all")}
@@ -149,11 +154,16 @@ export function FilterPopover(props: FilterPopoverProps) {
         </section>
 
         <section className="workspace-filter-section">
-          <span className="workspace-filter-label">Status</span>
-          <StatusMenu statuses={statuses} counts={statusCounts} onToggle={onToggleStatus} onClear={onClearStatuses} />
+          <div className="workspace-filter-label">
+            <span>Status</span>
+            {nonDefaultCount > 0 && (
+              <button type="button" className="workspace-filter-clear" onClick={clearAll}>Clear filters</button>
+            )}
+          </div>
+          <StatusMenu statuses={statuses} counts={statusCounts} onToggle={onToggleStatus} />
         </section>
 
-        {workerToken === null && !isolated && nonDefaultCount === 0 ? null : (
+        {workerToken === null && !isolated ? null : (
           <div className="island-tokens workspace-filter-tokens">
             {workerToken === null ? null : (
               <span className="island-token">
@@ -163,7 +173,10 @@ export function FilterPopover(props: FilterPopoverProps) {
                   type="button"
                   className="island-token-clear"
                   aria-label={`Clear ${workerToken}`}
-                  onClick={onClearWorker}
+                  onClick={() => {
+                    allButton.current?.focus({ preventScroll: true });
+                    onClearWorker();
+                  }}
                 >
                   <X size={10} strokeWidth={1.75} aria-hidden="true" />
                 </button>
@@ -176,7 +189,10 @@ export function FilterPopover(props: FilterPopoverProps) {
                   type="button"
                   className="island-token-clear"
                   aria-label="Clear lineage isolation"
-                  onClick={onClearIsolation}
+                  onClick={() => {
+                    allButton.current?.focus({ preventScroll: true });
+                    onClearIsolation();
+                  }}
                 >
                   <X size={10} strokeWidth={1.75} aria-hidden="true" />
                 </button>
@@ -185,11 +201,9 @@ export function FilterPopover(props: FilterPopoverProps) {
           </div>
         )}
 
-        {nonDefaultCount > 0 ? (
-          <button type="button" className="workspace-filter-clear" onClick={clearAll}>
-            Clear filters
-          </button>
-        ) : null}
+        {perspective === "active" && statuses.size > 1 && (
+          <button type="button" className="workspace-filter-clear" onClick={onClearStatuses}>Clear status filter</button>
+        )}
       </Popover>
     </div>
   );

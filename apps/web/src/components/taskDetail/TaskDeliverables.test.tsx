@@ -24,10 +24,30 @@ describe("ResultAndArtifacts Task Result presence", () => {
   it("renders Markdown under the Task Result heading and copies the original source", async () => {
     const copy = renderDeliverables(makeTaskRecord("result-only", { deliverable: withResult("# Result") }));
     expect(await screen.findByRole("heading", { level: 1, name: "Result" })).toBeTruthy();
-    expect(screen.getByText("Task Result")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Task Result" })).toBeTruthy();
     fireEvent.click(screen.getByText("Copy"));
     expect(copy).toHaveBeenCalledWith("Task Result", "# Result");
     expect(screen.queryByText("None yet")).toBeNull();
+  });
+
+  it("navigates rendered sections without treating quotations or code samples as chapters", async () => {
+    const markdown = ["# Report", "## Work", "> ## Quote", "### Detail", "```", "## Example", "```", "## Checks"].join("\n\n");
+    const view = render(<ResultAndArtifacts task={makeTaskRecord("sections", { deliverable: withResult(markdown) })} />);
+    const nav = await screen.findByRole("navigation", { name: "Result sections" });
+    expect(within(nav).getAllByRole("button").map(button => button.textContent)).toEqual(["Work", "Checks"]);
+    const checks = screen.getByRole("heading", { name: "Checks" });
+    checks.scrollIntoView = vi.fn();
+    const button = within(nav).getByRole("button", { name: "Checks" });
+    fireEvent.click(button);
+    expect(checks.scrollIntoView).toHaveBeenCalledWith({ block: "start" });
+    expect(document.activeElement).toBe(checks);
+    expect(button.getAttribute("aria-current")).toBe("location");
+    const top = view.container.querySelector<HTMLElement>(".bench-outputs")!;
+    top.scrollIntoView = vi.fn();
+    fireEvent.click(screen.getByRole("button", { name: "Top of deliverables" }));
+    expect(document.activeElement).toBe(top);
+    view.rerender(<ResultAndArtifacts task={makeTaskRecord("sections", { deliverable: withResult("# Short") })} />);
+    await waitFor(() => expect(screen.queryByRole("navigation")).toBeNull());
   });
 
   it("states the empty case for a Task with no Result and no artifacts", () => {
@@ -41,7 +61,7 @@ describe("ResultAndArtifacts Task Result presence", () => {
       { id: "1", name: "report.md", sha256: "b", mediaType: "text/markdown", sizeBytes: 5 },
     ];
     renderDeliverables(makeTaskRecord("artifacts-only", { deliverable: makeDeliverable({ artifacts }) }));
-    expect(screen.queryByText("Task Result")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Task Result" })).toBeNull();
     expect(screen.getByRole("list", { name: "Artifacts" })).toBeTruthy();
   });
 });
@@ -89,9 +109,13 @@ it("previews the matching Hub result without requesting any artifact bytes", asy
   });
   render(<ResultAndArtifacts task={task} clientRef={{ current: client }} />);
   expect(screen.getByRole("button", { name: "Download different.md" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Preview result.md" }));
-  const dialog = screen.getByRole("dialog", { name: "result.md" });
-  expect(await within(dialog).findByRole("heading", { name: "Published" })).toBeTruthy();
+  const body = screen.getByRole("region", { name: "Task Result" }).querySelector<HTMLElement>(".task-result-body")!;
+  body.scrollIntoView = vi.fn();
+  fireEvent.click(screen.getByRole("button", { name: "View result for result.md" }));
+  expect(body.scrollIntoView).toHaveBeenCalledWith({ block: "start" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement?.contains(await screen.findByRole("heading", { name: "Published" }))).toBe(true);
+  expect(screen.getByRole("button", { name: "Download result.md" })).toBeTruthy();
   expect(getTaskArtifact).not.toHaveBeenCalled();
 });
 

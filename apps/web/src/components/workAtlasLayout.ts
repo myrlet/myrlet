@@ -11,9 +11,9 @@ import { isTaskTerminal, taskStateOf } from "../model/taskState";
 
 export const NODE_WIDTH = 320;
 /** Shared height for active and staging cards. */
-export const NODE_HEIGHT = 208;
+export const NODE_HEIGHT = 192;
 /** Terminal cards have no active-plan row. */
-export const NODE_HEIGHT_COMPACT = 208;
+export const NODE_HEIGHT_COMPACT = 176;
 /** Cancelled and finished cards share a footprint. */
 export const NODE_HEIGHT_CANCELLED = NODE_HEIGHT_COMPACT;
 
@@ -278,6 +278,42 @@ export function computeAtlasEdges(
     };
   }
 
+  // A link that skips a lane needs a clear horizontal corridor between
+  // cards. Use the nearest open row gap, then turn in the two side gutters.
+  function crossLane(source: AtlasPosition, target: AtlasPosition, sourceHeight: number, targetHeight: number): RoutedEdge | null {
+    if (target.x - source.x < 2 * cardWidth) return null;
+    const sourceX = source.x + cardWidth + 5;
+    const targetX = target.x - 5;
+    const sourceY = source.y + sourceHeight / 2;
+    const targetY = target.y + targetHeight / 2;
+    const obstacles: { top: number; bottom: number }[] = [];
+    for (const [id, pos] of positions) {
+      if (pos.x >= targetX || pos.x + cardWidth <= sourceX) continue;
+      const state = stateById.get(id);
+      obstacles.push({ top: pos.y - 10, bottom: pos.y + (state ? heightFor(state) : NODE_HEIGHT) + 10 });
+    }
+    if (!obstacles.length) return null;
+    let above = sourceY;
+    let below = sourceY;
+    obstacles.sort((a, b) => a.top - b.top);
+    for (const { top, bottom } of obstacles) {
+      if (top < below && below < bottom) below = bottom;
+    }
+    for (let i = obstacles.length - 1; i >= 0; i--) {
+      const { top, bottom } = obstacles[i];
+      if (top < above && above < bottom) above = top;
+    }
+    const y = Math.abs(targetY - above) < Math.abs(targetY - below) ? above : below;
+    const x1 = sourceX + 26;
+    const x2 = targetX - 26;
+    const start = Math.sign(y - sourceY) * Math.min(10, Math.abs(y - sourceY) / 2);
+    const end = Math.sign(targetY - y) * Math.min(10, Math.abs(targetY - y) / 2);
+    const path = `M ${sourceX} ${sourceY} H ${x1 - 10} Q ${x1} ${sourceY} ${x1} ${sourceY + start} ` +
+      `V ${y - start} Q ${x1} ${y} ${x1 + 10} ${y} H ${x2 - 10} Q ${x2} ${y} ${x2} ${y + end} ` +
+      `V ${targetY - end} Q ${x2} ${targetY} ${x2 + 10} ${targetY} H ${targetX}`;
+    return { path, sourceX, sourceY, targetX, targetY, labelX: (x1 + x2) / 2, labelY: y };
+  }
+
   let gutterCount = 0;
 
   const add = (kind: AtlasEdgeKind, sourceId: string, targetId: string): void => {
@@ -307,6 +343,7 @@ export function computeAtlasEdges(
       sourceState,
       targetState,
       ...((kind === "dependency" ? rowGutter(source, target, sourceHeight, targetHeight) : null)
+        ?? crossLane(source, target, sourceHeight, targetHeight)
         ?? routeEdge(source, target, sourceHeight, targetHeight, gutterLane, cardWidth)),
     });
   };

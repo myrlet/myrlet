@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { Copy, Download, File, FileCode2, FileImage, FileText } from "lucide-react";
 import type { HubClient } from "../../api/client";
@@ -10,11 +10,11 @@ import { DetailSection } from "./DetailSection";
 import { projectArtifact } from "./artifacts";
 import type { ArtifactKind, TaskArtifact } from "./artifacts";
 
+import { ResultSections } from "./ResultSections";
 import { OutputLink } from "./OutputLink";
 import { hasResult } from "../../model/taskResult";
-import { classifyLink, outputsOf } from "../../model/triage";
+import { outputLinks, outputsOf } from "../../model/triage";
 
-import { TaskSheet } from "./TaskSheet";
 import { MarkdownText } from "./MarkdownText";
 
 const ARTIFACT_KIND_LABELS: Readonly<Record<ArtifactKind, string>> = {
@@ -138,16 +138,15 @@ export function ResultAndArtifacts({
   onCopyText?: (label: string, text: string) => void;
 }) {
   const { result } = task.deliverable;
-  const { imageArtifacts, documentArtifacts, links, totalArtifacts } = outputsOf(task.deliverable);
-  const [preview, setPreview] = useState<ArtifactMetadata | null>(null);
-  const [resultUrls, setResultUrls] = useState<string[]>([]);
-  const linkKeys = new Set(links.map((link) => (link.kind === "external" ? link.url : link.fullLabel)));
-  for (const url of result ? resultUrls : []) {
-    const link = classifyLink({ id: url, url, title: null });
-    if (!link || link.kind === "external" || linkKeys.has(link.fullLabel)) continue;
-    linkKeys.add(link.fullLabel);
-    links.push(link);
-  }
+  const { imageArtifacts, documentArtifacts, links: registered, totalArtifacts } = outputsOf(task.deliverable);
+  const report = useRef<HTMLDivElement>(null);
+  const [sections, setSections] = useState<HTMLElement[]>([]);
+  const sha = result?.sha256;
+  const [reportLinks, setReportLinks] = useState<{ sha: string; urls: string[] }>();
+  const collectLinks = useCallback((urls: string[]) => {
+    if (sha) setReportLinks({ sha, urls });
+  }, [sha]);
+  const links = outputLinks(registered, reportLinks && reportLinks.sha === sha ? reportLinks.urls : []);
   const { download, downloadingId, error, dismissError, isUnavailable } = useArtifactDownload(task.id, clientRef);
 
   const markdown = result && hasResult(task) ? result.markdown : null;
@@ -166,7 +165,7 @@ export function ResultAndArtifacts({
             {links.map((link) => (
               <li key={link.id}>
                 <OutputLink link={link} />
-                {link.sourceRoundNumber != null && <small>Round {link.sourceRoundNumber}</small>}
+                {link.sourceRoundNumber != null && <small className="output-source">Round {link.sourceRoundNumber}</small>}
                 <button
                   className="icon-button"
                   title="Copy URL"
@@ -196,30 +195,33 @@ export function ResultAndArtifacts({
               const Icon = file.mediaType === "application/pdf" ? FileText : ARTIFACT_ICONS[artifact.kind];
               // The Hub Result is renderable Markdown. Artifact bytes stay download-only.
               const matchesReport = !!markdown && artifact.kind === "markdown" && !!file.sha256 && file.sha256 === result?.sha256;
-              const unavailable = !matchesReport && isUnavailable(file);
+              const unavailable = isUnavailable(file);
               return (
                 <li className="max-w-full" key={file.id}>
                   <button
                     type="button"
                     className="bench-file"
-                    disabled={!matchesReport && downloadingId !== null}
+                    disabled={downloadingId !== null}
                     data-unavailable={unavailable || undefined}
-                    aria-label={`${matchesReport ? "Preview" : "Download"} ${file.name}${unavailable ? " (unavailable)" : ""}`}
-                    title={
-                      matchesReport
-                        ? "Preview matching Hub Result"
-                        : unavailable
-                          ? `${file.name} is unavailable on the Hub · select to try again`
-                          : `Download ${file.name} · ${file.mediaType || ARTIFACT_KIND_LABELS[artifact.kind]}`
-                    }
-                    onClick={() => (matchesReport ? setPreview(file) : download(artifact))}
+                    aria-label={`Download ${file.name}${unavailable ? " (unavailable)" : ""}`}
+                    title={unavailable ? `${file.name} is unavailable on the Hub · select to try again` : `Download ${file.name} · ${file.mediaType || ARTIFACT_KIND_LABELS[artifact.kind]}`}
+                    onClick={() => download(artifact)}
                   >
                     <Icon size={14} />
                     <span className="truncate">{file.name}</span>
                     <small>{formatBytes(file.sizeBytes)}</small>
                     {file.sourceRoundNumber != null && <small>Round {file.sourceRoundNumber}</small>}
-                    {unavailable ? <small>Unavailable</small> : !matchesReport && <Download size={12} />}
+                    {unavailable ? <small>Unavailable</small> : <Download size={12} />}
                   </button>
+                  {matchesReport && (
+                    <button type="button" className="task-section-link" aria-label={`View result for ${file.name}`}
+                      onClick={() => {
+                        report.current?.focus({ preventScroll: true });
+                        report.current?.scrollIntoView({ block: "start" });
+                      }}>
+                      View result
+                    </button>
+                  )}
                 </li>
               );
             })}
@@ -229,7 +231,8 @@ export function ResultAndArtifacts({
       {markdown && result && (
         <DetailSection
           className="bench-result"
-          title="Task Result"
+          title="Result"
+          label="Task Result"
           actions={
             <>
               <time title={new Date(result.recordedAtMs).toLocaleString()}>
@@ -239,38 +242,14 @@ export function ResultAndArtifacts({
                 <Copy size={13} />
                 Copy
               </button>
+              {sections.length > 1 && <ResultSections headings={sections} />}
             </>
           }
         >
-          <MarkdownText markdown={markdown} onLinks={setResultUrls} />
+          <div ref={report} tabIndex={-1} className="task-result-body">
+            <MarkdownText markdown={markdown} onLinks={collectLinks} onSections={setSections} />
+          </div>
         </DetailSection>
-      )}
-      {preview && markdown && preview.sha256 === result?.sha256 && (
-        <TaskSheet
-          title={preview.name}
-          close={() => setPreview(null)}
-          actions={
-            <>
-              <button className="bench-copy" onClick={() => onCopyText?.("Task Result", markdown)}>
-                <Copy size={13} />
-                Copy
-              </button>
-              <button
-                className="bench-copy"
-                disabled={downloadingId !== null}
-                title={isUnavailable(preview) ? `${preview.name} is unavailable on the Hub · select to try again` : undefined}
-                onClick={() => download(projectArtifact(preview))}
-              >
-                <Download size={13} />
-                Download
-                {isUnavailable(preview) && <small>Unavailable</small>}
-              </button>
-            </>
-          }
-        >
-          {error && <p role="alert">{error}</p>}
-          <MarkdownText markdown={markdown} />
-        </TaskSheet>
       )}
     </div>
   );

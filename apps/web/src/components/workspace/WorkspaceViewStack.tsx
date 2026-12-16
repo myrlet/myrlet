@@ -1,6 +1,6 @@
 /** The Topology Canvas, By Worker Swimlanes, Standalone History Ledger, List, and report layers. */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 
 import type { useWorkspaceModel } from "../../state/useWorkspaceModel";
@@ -11,12 +11,11 @@ import type { SnapshotTaskSummary } from "../../api/types";
 import { TASK_STATUS_META } from "../../format";
 import { statusSetIncludes } from "../../model/taskFilters";
 import { partitionTopologyTasks } from "../../model/topologyPartition";
-import { workerLabel } from "../../model/workerPresence";
 import { TaskGraphView } from "../TaskGraphView";
 import type { TaskGraphControls } from "../TaskGraphView";
 import { ByWorkerCanvas } from "../workers/ByWorkerCanvas";
 import { StandaloneHistoryLedger } from "./StandaloneHistoryLedger";
-import { TaskListPanel } from "./TaskListPanel";
+import { TaskListPanel, type FinderPosition } from "./TaskListPanel";
 
 export function WorkspaceViewStack({
   model,
@@ -37,10 +36,14 @@ export function WorkspaceViewStack({
   const selectedTaskId = useWorkspaceStore(canvasSelection);
   const projection = useWorkspaceStore((s) => s.layoutMode);
   const boardMode = useWorkspaceStore((s) => s.surface?.kind !== "list");
+  const finderPosition = useRef<FinderPosition | null>(null);
+  useEffect(() => {
+    if (boardMode && nav.reading?.origin !== "List") finderPosition.current = null;
+  }, [boardMode, nav.reading?.origin]);
   const locateTask = useWorkspaceStore((s) => s.locateTask);
   const onCloseListPanel = useWorkspaceStore((s) => s.closeSurface);
   const {
-    focusWorker,
+    focusWorkerName,
     setFocusWorkerId,
     topology,
     scopedTasks,
@@ -108,7 +111,7 @@ export function WorkspaceViewStack({
                     tasks={matchingCards}
                     allTasks={topology.canvasTasks}
                     relationIndex={model.graph}
-                    filterActive={statuses.size > 0 || perspective === "active"}
+                    filterActive={filterActive || focusWorkerName !== null}
                     workers={workers}
                     activeStatusLabel={activeStatusLabel}
                     scopeKey={`${currentSpace ?? "none"}::${perspective}::${
@@ -119,7 +122,11 @@ export function WorkspaceViewStack({
                     }}
                     onClearSelection={nav.clearSelection}
                     onClearFilter={model.clearFilter}
-                    onShowAll={perspective !== "all" ? () => model.setPerspective("all") : undefined}
+                    onShowAll={perspective !== "all" || focusWorkerName !== null ? () => {
+                      setFocusWorkerId(null);
+                      model.setPerspective("all");
+                      model.clearFilter();
+                    } : undefined}
                     flyToTaskId={flyToTaskId}
                     onFlightHandled={finishFlight}
                     controlsRef={atlasRef}
@@ -151,7 +158,9 @@ export function WorkspaceViewStack({
           </div>
           {!boardMode ? (
             <TaskListPanel
+              positionRef={finderPosition}
               rows={rows}
+              getSearchRows={model.getSearchRows}
               canvasTaskIds={canvasTaskIds}
               archiveToggle={{
                 count: model.listArchivedCount,
@@ -163,15 +172,19 @@ export function WorkspaceViewStack({
               allExpanded={allExpanded}
               hasTreeRows={hasTreeRows}
               filterActive={filterActive}
-              focusWorkerName={focusWorker ? workerLabel(focusWorker) : null}
-              onClearWorkerFilter={focusWorker ? () => setFocusWorkerId(null) : undefined}
+              filterLabel={[perspective === "active" && "Active & Blocked", activeStatusLabel].filter(Boolean).join(" · ")}
+              focusWorkerName={focusWorkerName}
+              onClearWorkerFilter={focusWorkerName !== null ? () => setFocusWorkerId(null) : undefined}
               onSelectTask={focusTaskOnCanvas}
               onOpenDetail={(id, order) => {
                 nav.open(id, "List", order);
               }}
               onToggleExpand={toggleExpand}
               onToggleExpandAll={toggleExpandAll}
-              onClearFilters={model.clearFilter}
+              onClearFilters={() => {
+                model.setPerspective("all");
+                model.clearFilter();
+              }}
               onClose={onCloseListPanel}
               returnFocusRef={listTriggerRef}
             />

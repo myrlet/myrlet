@@ -5,6 +5,7 @@ export interface ToastItem {
   readonly message: string;
   readonly tone?: "neutral" | "error";
   readonly leaving?: boolean;
+  readonly count?: number;
 }
 
 const TOAST_TIMEOUT_MS = 3_800;
@@ -27,7 +28,6 @@ interface ToastTimerEntry {
 
 export function useToasts() {
   const [toasts, setToasts] = useState<readonly ToastItem[]>([]);
-  const toastIdRef = useRef(0);
   const timersRef = useRef<Map<string, ToastTimerEntry>>(new Map());
 
   const clearEntry = useCallback((id: string) => {
@@ -86,7 +86,7 @@ export function useToasts() {
 
   const pauseToast = useCallback((id: string) => {
     const entry = timersRef.current.get(id);
-    if (!entry || entry.timer === null) return;
+    if (!entry || entry.timer === null || entry.remainingMs === 0) return;
     window.clearTimeout(entry.timer);
     const elapsed = Date.now() - entry.startedAtMs;
     entry.timer = null;
@@ -104,10 +104,17 @@ export function useToasts() {
 
   const notify = useCallback(
     (message: string, tone: "neutral" | "error" = "neutral") => {
-      toastIdRef.current += 1;
-      const id = `toast-${toastIdRef.current}`;
-      setToasts((current) => [...current, { id, message, tone }]);
-      schedule(id, tone === "error" ? ERROR_TOAST_TIMEOUT_MS : TOAST_TIMEOUT_MS);
+      // One timer per visible message. Repeating it also renews a paused lifetime.
+      const id = `${tone}:${message}`;
+      const lifetime = tone === "error" ? ERROR_TOAST_TIMEOUT_MS : TOAST_TIMEOUT_MS;
+      const entry = timersRef.current.get(id);
+      if (entry?.timer === null) entry.remainingMs = lifetime;
+      else schedule(id, lifetime);
+      setToasts((current) => {
+        const previous = current.find((toast) => toast.id === id);
+        const count = previous && !previous.leaving ? (previous.count ?? 1) + 1 : 1;
+        return [{ id, message, tone, count }, ...current.filter((toast) => toast.id !== id)];
+      });
     },
     [schedule],
   );
