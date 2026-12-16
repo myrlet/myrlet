@@ -132,6 +132,7 @@
   margin: 0;
   list-style: none;
 }
+.activity-list > [data-source-change] { box-shadow: inset 0 1px var(--border-subtle); }
 /* Keep long logs searchable and keyboard accessible while skipping offscreen
    layout. A collapsed row must forget its previously expanded height. */
 .activity-list > .activity-row:not([data-kind="message"], [data-error], .activity-reasoning-group) {
@@ -165,7 +166,6 @@
 }
 .log-time,
 .log-kind,
-.log-round,
 .log-status,
 .activity-trailing-group {
   font-size: 11px;

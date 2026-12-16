@@ -598,8 +598,8 @@
   font-size: var(--card-meta);
   white-space: nowrap;
 }
-.triage-metrics > span { display: inline-flex; align-items: center; gap: 0.35em; }
-.triage-metrics svg, .triage-downstream-title svg { width: 1.1em; height: 1.1em; color: var(--text-muted); }
+.triage-metrics > span, .triage-rounds { display: inline-flex; align-items: center; gap: 0.35em; }
+.triage-metrics svg, .triage-rounds svg, .triage-downstream-title svg { width: 1.1em; height: 1.1em; color: var(--text-muted); }
 .triage-downstream-title svg { display: inline-block; vertical-align: middle; }
 .triage-downstream-title { font-size: var(--card-meta); }
 .triage-run-model { flex: 0 1 auto; max-width: 32%; }

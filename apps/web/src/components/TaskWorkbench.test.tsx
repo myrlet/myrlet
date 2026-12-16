@@ -232,7 +232,7 @@ describe("Floating workbench", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(screen.getByRole("tab", { name: "Round history" }));
     expect(within(screen.getByLabelText("Task context")).getByText(/A cancelled prerequisite/)).toBeTruthy();
-    expect(screen.getByText(/No Rounds yet/)).toBeTruthy();
+    expect(screen.getByText(/No rounds yet/)).toBeTruthy();
   });
   it("shows only real capability gaps and opens the worker view", () => {
     open(

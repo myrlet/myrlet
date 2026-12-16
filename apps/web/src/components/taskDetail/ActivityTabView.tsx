@@ -9,7 +9,7 @@ import { toggleIn } from "../../shared/toggleIn";
 import { useActivityUiCache } from "../../state/ActivityUiCacheContext";
 import type { TaskActivityState } from "../../state/useTaskActivity";
 import { useActivityScroll } from "./useActivityScroll";
-import { ActivityIcon, ActivityTime } from "./activity/rowParts";
+import { ActivityIcon, ActivityStamp } from "./activity/rowParts";
 import { ActivityRow, isExpandable } from "./ActivityRow";
 import { ActivitySpark } from "./ActivitySpark";
 import {
@@ -20,8 +20,6 @@ import {
   reasoningText,
   reportedError,
 } from "./activityFacts";
-
-const formatSeq = (seq: number): string => `#${String(seq).padStart(3, "0")}`;
 
 /** A reasoning block with neither provider summary nor emitted text. */
 function isEmptyReasoning(item: ActivityItem): boolean {
@@ -258,23 +256,25 @@ function ActivityTimeline({
      summary nor emitted text. Nonempty reasoning keeps its own row, and an
      intervening action, message, or nonempty block ends the group. */
   const timelineEntries = useMemo(() => {
-    const out: Array<
+    type Entry =
       | { readonly kind: "single"; readonly item: ActivityItem }
-      | { readonly kind: "reasoningGroup"; readonly items: ActivityItem[] }
-    > = [];
-    for (const item of shownItems) {
-      if (isEmptyReasoning(item)) {
+      | { readonly kind: "reasoningGroup"; readonly items: ActivityItem[] };
+    const out: Array<Entry & { readonly sourceChanged: boolean }> = [];
+    for (const [index, item] of shownItems.entries()) {
+      const previous = shownItems[index - 1];
+      const sourceChanged = index > 0 && (previous.roundNumber ?? null) !== (item.roundNumber ?? null);
+      if (!sourceChanged && isEmptyReasoning(item)) {
         const last = out[out.length - 1];
         if (last?.kind === "reasoningGroup") {
           last.items.push(item);
           continue;
         }
         if (last?.kind === "single" && isEmptyReasoning(last.item)) {
-          out[out.length - 1] = { kind: "reasoningGroup", items: [last.item, item] };
+          out[out.length - 1] = { kind: "reasoningGroup", items: [last.item, item], sourceChanged: last.sourceChanged };
           continue;
         }
       }
-      out.push({ kind: "single", item });
+      out.push({ kind: "single", item, sourceChanged });
     }
     return out;
   }, [shownItems]);
@@ -348,7 +348,7 @@ function ActivityTimeline({
             }
           >
             {roundScoped
-              ? `${shownItems.length} in Round ${round}`
+              ? <>{shownItems.length} {shownItems.length === 1 ? "event" : "events"}<span className="visually-hidden"> in Round {round}</span></>
               : showTotal ? `${shownItems.length} ${shownItems.length === 1 ? "event" : "events"}`
               : following && activity.hasMore
                 ? `Loading ${activity.items.length}/${task.activityCount}`
@@ -456,7 +456,7 @@ function ActivityTimeline({
                 : hasTimeline
                   ? "Activity is not loaded yet."
                   : roundScoped
-                    ? `No Activity was captured for Round ${round}.`
+                    ? <>No activity captured.<span className="visually-hidden"> Round {round}</span></>
                     : "No Activity captured yet."}
             </p>
           </div>
@@ -491,6 +491,7 @@ function ActivityTimeline({
                   <ActivityRow
                     key={entry.item.seq}
                     item={entry.item}
+                    sourceChanged={entry.sourceChanged}
                     nativeChild={nativeChildren.has(entry.item.seq)}
                     expanded={expanded.has(entry.item.seq)}
                     located={located === entry.item.seq}
@@ -505,18 +506,14 @@ function ActivityTimeline({
                     className="activity-row activity-reasoning-group"
                     data-kind="reasoning"
                     data-empty-reasoning="true"
+                    data-source-round={entry.items[0].roundNumber}
+                    data-source-change={entry.sourceChanged || undefined}
                   >
                     <details className="activity-reasoning-disclosure" onToggle={() => {
                       setGroupOpen(!!listRef.current?.querySelector(".activity-reasoning-disclosure[open]"));
                     }}>
                       <summary className="log-line">
-                        <span className="log-time">
-                          {entry.items[0].timestampMs != null ? (
-                            <ActivityTime ms={entry.items[0].timestampMs} />
-                          ) : (
-                            formatSeq(entry.items[0].seq)
-                          )}
-                        </span>
+                        <ActivityStamp ms={entry.items[0].timestampMs} seq={entry.items[0].seq} round={entry.items[0].roundNumber} />
                         <ActivityIcon kind="reasoning" label="Reasoning" />
                         <span className="log-summary">{entry.items.length} empty reasoning steps</span>
                         <ChevronRight size={13} className="log-chevron" aria-hidden />

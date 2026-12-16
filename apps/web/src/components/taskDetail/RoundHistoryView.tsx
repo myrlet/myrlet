@@ -125,8 +125,8 @@ function RoundDetailView({
         {!result?.trim() ? (
           <p className="round-result-empty" role="status">
             {detail.endedAtMs === null
-              ? "This round is still open. No result yet."
-              : "No complete result was captured for this Round."}
+              ? "No result yet."
+              : "No complete result captured."}
           </p>
         ) : (
           <MarkdownText markdown={result} />
@@ -148,7 +148,7 @@ export function RoundHistoryView({ task, read, available, selectedNumber, onLate
   onCopyText: (label: string, text: string) => void;
 }) {
   if (!selectedNumber) {
-    return <p className="reading-empty" role="status">No Rounds yet. A Round opens when execution actually begins.</p>;
+    return <p className="reading-empty" role="status">No rounds yet.</p>;
   }
   return (
     <section className="round-history-detail" tabIndex={-1} aria-label="Selected Round" key={`${task.id}:${selectedNumber}`}>

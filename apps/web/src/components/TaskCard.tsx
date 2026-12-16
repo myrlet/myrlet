@@ -122,13 +122,21 @@ export function CardRuntime({ model }: { model: TaskPresentation }) {
   );
 }
 
+function RoundCount({ count }: { count: number }) {
+  return (
+    <span className="triage-rounds" title="Observed rounds">
+      <Layers aria-hidden />{count}<span className="visually-hidden"> rounds</span>
+    </span>
+  );
+}
+
 /** The open Round and the cross-Round Snapshot counts are different scopes. */
 export function CardPlan({ model: m, slotShown, expanded }: {
   model: TaskPresentation; slotShown?: boolean; expanded?: boolean;
 }) {
   const { currentPlan, progress, roundNumber, signal } = m;
   const { knownSteps, completedSteps } = currentPlan ?? progress;
-  const total = !currentPlan && (m.observedRounds > 1 || roundNumber !== null);
+  const total = !currentPlan && m.observedRounds > 1;
   const label = currentPlan ? `Round ${roundNumber} steps` : "Reported steps across rounds";
   const idle = m.status === "idle";
   const terminal = m.status === "finished" || m.status === "cancelled";
@@ -147,9 +155,9 @@ export function CardPlan({ model: m, slotShown, expanded }: {
       )}
       {(expanded || slotShown) && !stale && currentPlan?.note && <span className="triage-note">{currentPlan.note}</span>}
       <span className="triage-line tabular">
-        {roundNumber !== null && currentPlan && (m.observedRounds > 1 || !knownSteps) && <span>This round</span>}
-        {(idle || terminal) && roundNumber === null && m.observedRounds > 0 && (
-          <span>{m.observedRounds} {m.observedRounds === 1 ? "round" : "rounds"}</span>
+        {roundNumber !== null && currentPlan && m.observedRounds > 1 && !knownSteps && <span>This round</span>}
+        {(idle || terminal) && roundNumber === null && m.observedRounds > 1 && (
+          <RoundCount count={m.observedRounds} />
         )}
         {knownSteps > 0 ? (
           <>
@@ -272,7 +280,7 @@ function CardMetrics({ model: m, expanded }: { model: TaskPresentation; expanded
   const active = m.activeTime !== "—";
   const timeLabel = m.status === "finished" && m.activeTime === m.duration
     ? "Active time and recorded duration" : "Active time across rounds";
-  const showRounds = m.status === "finished" && m.observedRounds > 0;
+  const showRounds = m.status === "finished" && m.observedRounds > 1;
   const cumulative = m.currentPlan && m.observedRounds > 1 && m.progress.knownSteps > m.currentPlan.knownSteps;
   if (!active && !m.activityCount && !showRounds && !cumulative && !(expanded && m.usage)) return null;
   return (
@@ -282,7 +290,7 @@ function CardMetrics({ model: m, expanded }: { model: TaskPresentation; expanded
           <Layers aria-hidden />{m.progress.completedSteps}/{m.progress.knownSteps} total
         </span>
       )}
-      {showRounds && <span title="Observed rounds"><Layers aria-hidden />{m.observedRounds}<span className="visually-hidden"> rounds</span></span>}
+      {showRounds && <RoundCount count={m.observedRounds} />}
       {active && <span title={timeLabel}><Timer aria-hidden /><span className="visually-hidden">{timeLabel} </span>{m.activeTime}</span>}
       {m.activityCount > 0 && <span title="Activity"><Activity aria-hidden />{formatCount(m.activityCount)}<span className="visually-hidden"> events</span></span>}
       {expanded && <CardUsage usage={m.usage} />}

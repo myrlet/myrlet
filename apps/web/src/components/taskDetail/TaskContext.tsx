@@ -113,7 +113,7 @@ export function TaskContext({
           </div>
         )}
         {plan && (
-          <button type="button" className="context-plan" onClick={onOpenPlan}
+          <button type="button" className="context-plan" data-source-round={plan.number} onClick={onOpenPlan}
             aria-label={`Open Round ${plan.number} plan${plan.focus ? ` · ${plan.focus}` : ""}`}>
             <span className="context-plan-head tabular">
               <span>Current plan</span>

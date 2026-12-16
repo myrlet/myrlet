@@ -702,10 +702,13 @@ it("shows optional Round provenance on each Activity item without reordering the
       onCopyText={vi.fn()}
     />,
   );
-  expect(screen.getByText("Round 1")).toBeTruthy();
-  expect(screen.getByText("Round 2")).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Round 1.*first round/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Round 2.*second round/ })).toBeTruthy();
+  expect(document.querySelector(".log-round")).toBeNull();
   const rows = document.querySelectorAll<HTMLElement>(".activity-row");
   expect([...rows].map((row) => row.dataset.seq)).toEqual(["0", "1", "2"]);
+  expect([...rows].map(row => row.dataset.sourceRound)).toEqual(["1", undefined, "2"]);
+  expect([...rows].map(row => row.dataset.sourceChange)).toEqual([undefined, "true", "true"]);
 });
 
 it("shows a concise command while keeping its native name and full input accessible", () => {
@@ -748,4 +751,15 @@ it("restores the unfiltered position after looking at errors or clearing a searc
   expect(port.scrollTop).toBe(813);
   fireEvent.click(errors);
   expect(port.scrollTop).toBe(64);
+});
+
+it("keeps empty reasoning groups within one reported source", () => {
+  const items = [1, 1, 2, 2, null, 2].map((roundNumber, seq): ActivityItem => ({
+    seq, roundNumber, kind: "reasoning", data: { status: "completed" },
+  }));
+  const view = render(<ActivityTabView task={makeTaskRecord("sources")}
+    activity={makeActivityState(items)} onCopyText={vi.fn()} />);
+  const entries = [...view.container.querySelectorAll<HTMLElement>(".activity-list > li")];
+  expect(entries.map(row => row.dataset.sourceRound)).toEqual(["1", "2", undefined, "2"]);
+  expect(entries.map(row => row.querySelectorAll("li").length)).toEqual([2, 2, 0, 0]);
 });
