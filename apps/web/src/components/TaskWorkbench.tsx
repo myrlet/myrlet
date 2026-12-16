@@ -57,11 +57,11 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
     mode: Mode;
     round?: number;
     report?: ReturnType<typeof reportPosition>;
+    roundPosition?: { number: number; position: ReturnType<typeof reportPosition> };
     expanded?: boolean;
   } | null>(null);
   const tabs = useRef<HTMLDivElement>(null);
   const split = useRef<HTMLDivElement>(null);
-  const report = useRef<HTMLElement>(null);
   // Mirror the relation stack, never storing a detached DOM subtree or
   // sharing the incoming Task's default view with its predecessor.
   const trail = useRef<RelationPosition[]>([]);
@@ -85,7 +85,6 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
   // Preserve the rendered report after its first visit. The narrow layout
   // shares a scrollport with task context, desktop has an independent reader.
   const saved = choice?.report;
-  useReportPosition(report, split, mode === "Deliverables" ? id : undefined, saved);
   const showBlockers = task?.status === "held" && task.activityCount === 0 &&
     task.blockedBy.some(dep => dep.status !== "finished");
   const blockersInReader = mode === "Activity" && showBlockers;
@@ -102,6 +101,10 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
   });
   const readerSelector = mode === "Round history" ? ".round-history-detail"
     : `.bench-reader[aria-label="${coordination ? "Coordination group" : blockersInReader ? "Blockers" : mode}"]`;
+  const readingReport = mode === "Deliverables" || mode === "Round history";
+  const savedRound = choice?.roundPosition?.number === selectedRound ? choice.roundPosition.position : undefined;
+  useReportPosition(split, readingReport ? readerSelector : undefined, mode === "Round history" ? savedRound : saved,
+    mode === "Round history" ? `${id}/${selectedRound}` : id);
   function visitRelation(next: string) {
     if (!reading || reading.id === next) return;
     const pane = split.current;
@@ -139,14 +142,18 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
   }, [mode, task?.id, roundRead.detail, roundRead.error, showBlockers, readerSelector]);
   const changeMode = (next: Mode, round = choice?.round) => {
     restoring.current = null;
-    const position = mode === "Deliverables" && next !== mode && report.current && split.current
-      ? reportPosition(report.current, split.current) : saved;
+    const pane = split.current;
+    const reader = readingReport && next !== mode ? pane?.querySelector<HTMLElement>(readerSelector) : null;
+    const position = reader && pane ? reportPosition(reader, pane) : undefined;
+    const report = mode === "Deliverables" && position ? position : saved;
+    const roundPosition = mode === "Round history" && position ? { number: selectedRound, position }
+      : round != null && round !== selectedRound ? undefined : choice?.roundPosition;
     // On phones the rail and the reader share a scrollport. Leave the Activity
     // reader's own follow/restore behavior in control when returning to it.
     if (split.current && (next !== "Activity" || showBlockers) && (next !== mode || (round != null && round !== selectedRound))) {
       split.current.scrollTop = 0;
     }
-    if (id) setChoice({ id, mode: next, round, report: position });
+    if (id) setChoice({ id, mode: next, round, report, roundPosition });
   };
   const currentRound = task?.rounds.current;
   function openView(next: Mode, round?: number) {
@@ -315,7 +322,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
               </Activity>
               {(mode === "Deliverables" || saved) && (
                 <Activity mode={mode === "Deliverables" ? "visible" : "hidden"}>
-                  <section ref={report} className="bench-reader detail-body" role="tabpanel" aria-label="Deliverables">
+                  <section className="bench-reader detail-body" role="tabpanel" aria-label="Deliverables">
                     <div className="bench-column mx-auto flex min-h-full w-full flex-col px-4 py-6 md:px-8">
                       {cancelledWithoutOutput ? (
                         <section className="cancelled-output" aria-label="Cancellation details">

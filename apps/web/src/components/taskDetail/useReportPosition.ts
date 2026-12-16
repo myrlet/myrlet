@@ -34,14 +34,17 @@ export function reportPosition(reader: HTMLElement, split: HTMLElement) {
   const port = reportPort(reader, split);
   const saved = { top: port.scrollTop, width: reader.offsetWidth, shared: port === split };
   if (!port.scrollTop) return saved;
+  const bounds = port.getBoundingClientRect();
   const header = reader.querySelector(".bench-result > .detail-section-head")?.getBoundingClientRect();
-  if (!header || header.top > port.getBoundingClientRect().top + 1) return saved;
-  const markdown = reader.querySelector(".bench-result .result-markdown");
-  const block = markdown && readingBlock(markdown, header.bottom);
+  if (header && header.top > bounds.top + 1) return saved;
+  const edge = header?.bottom ?? bounds.top;
+  const markdown = reader.querySelector(".bench-result .result-markdown, .round-result .result-markdown");
+  if (!markdown || markdown.getBoundingClientRect().top > edge + 32) return saved;
+  const block = readingBlock(markdown, edge);
   if (!block) return saved;
   const top = block.getBoundingClientRect().top;
-  if (top > port.getBoundingClientRect().bottom) return saved;
-  return { ...saved, block, offset: top - header.bottom };
+  if (top > bounds.bottom) return saved;
+  return { ...saved, block, offset: top - edge };
 }
 
 type Position = ReturnType<typeof reportPosition>;
@@ -60,12 +63,13 @@ function restore(reader: HTMLElement, split: HTMLElement, saved: Position) {
 
 /** The visible report and a report restored from another tab share the same anchor. */
 export function useReportPosition(
-  report: RefObject<HTMLElement | null>, split: RefObject<HTMLElement | null>, taskId: string | undefined, saved?: Position,
+  split: RefObject<HTMLElement | null>, selector: string | undefined, saved: Position | undefined, key: string | undefined,
 ) {
   useLayoutEffect(() => {
-    const reader = report.current;
     const pane = split.current;
-    if (!taskId || !reader || !pane) return;
+    if (!pane || !selector) return;
+    const reader = pane.querySelector<HTMLElement>(selector);
+    if (!reader) return;
     if (saved) restore(reader, pane, saved);
     let position = reportPosition(reader, pane);
     let height = pane.clientHeight;
@@ -95,5 +99,5 @@ export function useReportPosition(
       pane.removeEventListener("scroll", scroll);
       reader.removeEventListener("scroll", scroll);
     };
-  }, [taskId, saved, report, split]);
+  }, [key, saved, selector, split]);
 }

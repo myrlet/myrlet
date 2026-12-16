@@ -714,8 +714,8 @@
     .bench:not(:has(:focus-visible)) :is(.round-detail, .task-instructions, .bench-outputs) {
       opacity: .7;
     }
-    /* The report restores the visible text against its sticky header on entry. */
-    .bench:not(:has(:focus-visible)) :is(.round-detail, .task-instructions) {
+    /* Reports restore the visible text on entry, so keep their position stable. */
+    .bench:not(:has(:focus-visible)) .task-instructions {
       transform: translateY(2px);
     }
   }
