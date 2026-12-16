@@ -1,4 +1,4 @@
-//! Native Worker↔Hub communication library: verified TLS, the `myrlet.worker/2`
+//! Native Worker↔Hub communication library: verified TLS, the
 //! WSS transport, Hub HTTP claim/reporting, the registration handshake, the session lease
 //! heartbeat clock, the reconnect backoff policy, and origin-bound credential pairing.
 //!

@@ -10,7 +10,7 @@ pub use std::time::Duration;
 use futures::{SinkExt, StreamExt};
 use hub::{build_router, HubConfig, HubState};
 use protocol::MyrletHome;
-pub use protocol::{TaskId, WorkerId, SNAPSHOT_SCHEMA_VERSION, WORKER_PROTOCOL_VERSION};
+pub use protocol::{TaskId, WorkerId};
 pub use serde_json::{json, Value};
 use store::HubStore;
 pub use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -337,7 +337,6 @@ impl Hub {
         request.headers_mut().insert("authorization", bearer);
         let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
         let hello = json!({
-            "v": WORKER_PROTOCOL_VERSION,
             "kind": "worker.hello",
             "messageId": "msg_hello",
             "workerId": worker_id,

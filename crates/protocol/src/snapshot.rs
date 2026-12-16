@@ -112,7 +112,6 @@ pub struct SnapshotTaskSummary {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GlobalSnapshot {
-    pub schema_version: String,
     pub generated_at_ms: i64,
     pub tasks_truncated: bool,
     pub total_tasks: u64,
@@ -157,7 +156,6 @@ mod tests {
     #[test]
     fn snapshot_workers_carry_inventory_attributes_and_unknown_capabilities() {
         let snapshot = GlobalSnapshot {
-            schema_version: crate::SNAPSHOT_SCHEMA_VERSION.to_string(),
             generated_at_ms: 1_764_070_000_500,
             tasks_truncated: false,
             total_tasks: 0,
@@ -165,7 +163,10 @@ mod tests {
             tasks: Vec::new(),
         };
         let value = serde_json::to_value(&snapshot).unwrap();
-        assert_eq!(value["schemaVersion"], crate::SNAPSHOT_SCHEMA_VERSION);
+        assert!(
+            value.get("schemaVersion").is_none(),
+            "the snapshot carries no independent schema version"
+        );
         assert_eq!(value["workers"][0]["approval"], "approved");
         assert_eq!(value["workers"][0]["permissionTier"], "worker");
         assert_eq!(value["workers"][0]["activeTasks"], 1);

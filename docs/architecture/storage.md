@@ -85,7 +85,7 @@ Binary PUTs share the large-transfer permits. Each attempt is bounded to ten min
 
 ### Schema cutover
 
-SQLite `user_version` is `0x4D595206` (MYR, format 6). Initialize only an empty, unversioned database. Set the marker, catalog and seeds in one transaction. Reject other formats before setting WAL or writing any data. There are no migrations. Export with the original tools and provision a fresh database, then re-enroll Workers, recreate Admin credentials, and re-grant explicit Space access. The Round-and-Space-grant schema is a destructive cutover: a pre-cutover database (including format 5, which lacks `task_dependencies.condition` and `space_worker_grants`) is rejected, and the operator must export what is needed or resubmit it after provisioning a fresh install. Never silently erase operator data or abandon live executions.
+Hub SQLite carries no format or schema version marker (`PRAGMA user_version` stays unset) and has no migration path. Initialization creates the catalog and seeds in one transaction only for an empty database, and sets its persistent WAL journal mode. An existing non-empty database is opened as-is without creating, migrating, or validating its schema; an incompatible pre-release or foreign database fails at first use and must be exported and recreated by the operator. Never silently erase operator data or abandon live executions.
 
 ### Retention
 

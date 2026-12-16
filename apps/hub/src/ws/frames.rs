@@ -29,7 +29,7 @@
 use axum::extract::ws::{Message, WebSocket};
 use protocol::{
     HubHeartbeatAckPayload, TaskCancelledAckPayload, TaskCancelledPayload, TaskControlReply,
-    WorkerHeartbeatPayload, WorkerId, WorkerWireEnvelope, WorkerWireKind, WORKER_PROTOCOL_VERSION,
+    WorkerHeartbeatPayload, WorkerId, WorkerWireEnvelope, WorkerWireKind,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -171,13 +171,13 @@ fn parse_envelope(text: &str, worker_id: &WorkerId) -> Result<WorkerWireEnvelope
             ));
         }
     };
-    if frame.v != WORKER_PROTOCOL_VERSION || &frame.worker_id != worker_id {
+    if &frame.worker_id != worker_id {
         tracing::warn!(
             %worker_id,
-            "worker frame version or workerId does not match this session"
+            "worker frame workerId does not match this session"
         );
         return Err(FrameOutcome::ProtocolError(
-            "worker frame version or workerId does not match this session",
+            "worker frame workerId does not match this session",
         ));
     }
     Ok(frame)

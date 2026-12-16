@@ -11,10 +11,7 @@ use axum::routing::{any, get, post};
 use axum::{Json, Router};
 use client::{Client, ClientError};
 use futures::StreamExt;
-use protocol::{
-    PermissionTier, SpaceId, TaskDefinition, TaskId, WorkerId, WorkerUpdateRequest,
-    SNAPSHOT_SCHEMA_VERSION,
-};
+use protocol::{PermissionTier, SpaceId, TaskDefinition, TaskId, WorkerId, WorkerUpdateRequest};
 use serde_json::{json, Value};
 
 async fn spawn(app: Router) -> String {
@@ -24,9 +21,8 @@ async fn spawn(app: Router) -> String {
     format!("http://{address}")
 }
 
-fn snapshot(schema_version: &str) -> Value {
+fn snapshot() -> Value {
     json!({
-        "schemaVersion": schema_version,
         "generatedAtMs": 1_764_070_000_500i64,
         "tasksTruncated": false,
         "totalTasks": 0,
@@ -76,31 +72,14 @@ async fn health_and_snapshot_match_the_contract() {
             "/v1/health",
             get(|| async { Json(json!({ "status": "ok" })) }),
         )
-        .route(
-            "/v1/snapshot",
-            get(|| async { Json(snapshot(SNAPSHOT_SCHEMA_VERSION)) }),
-        );
+        .route("/v1/snapshot", get(|| async { Json(snapshot()) }));
     let client = Client::new(spawn(app).await, "admin-token").unwrap();
 
     let health = client.health().await.unwrap();
     assert_eq!(health.status, "ok");
 
     let snapshot = client.snapshot().await.unwrap();
-    assert_eq!(snapshot.schema_version, SNAPSHOT_SCHEMA_VERSION);
     assert_eq!(snapshot.total_tasks, 0);
-}
-
-#[tokio::test]
-async fn snapshot_with_unknown_schema_version_fails_closed() {
-    let app = Router::new().route(
-        "/v1/snapshot",
-        get(|| async { Json(snapshot("myrlet.snapshot/v2")) }),
-    );
-    let client = Client::new(spawn(app).await, "admin-token").unwrap();
-    assert!(matches!(
-        client.snapshot().await,
-        Err(ClientError::Decode(_))
-    ));
 }
 
 #[derive(Clone, Default)]
@@ -948,10 +927,7 @@ async fn authenticated_reads_refuse_redirects_and_bound_unstructured_errors() {
             "/v1/snapshot",
             get(|| async { axum::response::Redirect::temporary("/target") }),
         )
-        .route(
-            "/target",
-            get(|| async { Json(snapshot(SNAPSHOT_SCHEMA_VERSION)) }),
-        )
+        .route("/target", get(|| async { Json(snapshot()) }))
         .route(
             "/v1/stats",
             get(|| async { (StatusCode::SERVICE_UNAVAILABLE, "x".repeat(64 * 1024)) }),

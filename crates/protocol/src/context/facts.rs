@@ -1,7 +1,7 @@
 //! System-owned runtime facts for one Worker execution, rendered into the Task section of the
 //! Context (`context.md#context`).
 //!
-//! The Worker owns the per-Task layout: one versioned `task.json` checkpoint, one Task-wide
+//! The Worker owns the per-Task layout: one `task.json` checkpoint, one Task-wide
 //! `result.md`, and per-Round files under `rounds/<number>/`. This module owns only the path
 //! names handed to the Harness; it never reads or writes the files.
 
@@ -47,7 +47,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn runtime_facts_name_the_versioned_round_layout() {
+    fn runtime_facts_name_the_round_layout() {
         let open = TaskRuntimeFacts::new("/home/w/tasks/T".into(), Some(2));
         assert_eq!(open.rounds_directory, "/home/w/tasks/T/rounds");
         assert_eq!(open.round_number, Some(2));

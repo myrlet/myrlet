@@ -7,7 +7,7 @@ use protocol::{
     RoundDetail, RoundPage, StatsResponse, TakeOwnershipRequest, TaskArchiveFilter,
     TaskBundleImportRequest, TaskBundleImportResponse, TaskDefinition, TaskEligibility, TaskId,
     TaskListQuery, TaskListResponse, TaskReadResponse, TaskReceipt, TaskTreeDirection,
-    TaskTreeResponse, TriggerTaskRequest, TriggerTaskResponse, SNAPSHOT_SCHEMA_VERSION,
+    TaskTreeResponse, TriggerTaskRequest, TriggerTaskResponse,
 };
 use serde::de::DeserializeOwned;
 use tokio::io::AsyncWriteExt;
@@ -64,16 +64,9 @@ impl Client {
         )
     }
 
-    /// Consistent cluster read (`GET /v1/snapshot`); fails closed on an unknown schema version.
+    /// Consistent cluster read (`GET /v1/snapshot`).
     pub async fn snapshot(&self) -> Result<GlobalSnapshot, ClientError> {
-        let snapshot: GlobalSnapshot = decode_direct(&self.get("/v1/snapshot").await?)?;
-        if snapshot.schema_version != SNAPSHOT_SCHEMA_VERSION {
-            return Err(ClientError::Decode(format!(
-                "unsupported snapshot schema version {}",
-                snapshot.schema_version
-            )));
-        }
-        Ok(snapshot)
+        decode_direct(&self.get("/v1/snapshot").await?)
     }
 
     /// Bounded Task summary page (`GET /v1/tasks`) with optional filters and cursor.

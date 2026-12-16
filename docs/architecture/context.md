@@ -107,7 +107,7 @@ The named Prompt catalog, the Skill catalog, ordered bindings, and paged Context
 with no replacement catalog. Harnesses own their skills: install the shipped
 [Myrlet Agent Skill](../../skills/myrlet/SKILL.md) through each Harness's native mechanism, or fold
 the guidance a Task needs into the relevant scoped Prompt. Operator content is never silently
-rewritten or deleted: the Hub refuses to start on a pre-cutover database
+rewritten or deleted: an incompatible pre-cutover database is opened as-is and fails at first use, then must be exported and recreated by the operator
 ([Storage — Schema cutover](storage.md#schema-cutover)).
 
 ## Non-goals

@@ -58,15 +58,15 @@ install -m 0600 /var/lib/myrlet-worker/worker/credentials.json /path/to/worker-c
 
 ## Schema 变更
 
-SQLite `user_version` 为 `0x4D595206`（MYR，format 6）。它覆盖 Round 模型以及结构化依赖条件和按 Space 的 Worker 授权：`task_claims`、`task_rounds`、`task_activity`、带 `condition` 的 `task_dependencies` 和 `space_worker_grants` 是彼此独立的表，Task 级 Progress、Usage 和 Summary 不再存储。不兼容的 schema 切换需要全新的 `hub.sqlite`；旧数据库既不会被重写，也不会被删除。遇到更早格式的 Hub 或 Worker 会安全拒绝——以格式版本错误失败并写入任何内容之前停止——而不是重新解释或破坏行。请从新数据库启动新 Hub，并在验证升级前保留旧文件。策略由 [Schema 切换](../../architecture/storage.md#schema-cutover)定义。
+SQLite 不再携带格式或 schema 版本标记（`PRAGMA user_version` 保持未设置）。当前 schema 覆盖 Round 模型以及结构化依赖条件和按 Space 的 Worker 授权：`task_claims`、`task_rounds`、`task_activity`、带 `condition` 的 `task_dependencies` 和 `space_worker_grants` 是彼此独立的表，Task 级 Progress、Usage 和 Summary 不再存储。初始化只为空数据库创建 schema；已有数据库按原样打开，不迁移也不校验。不兼容的切换前数据库会在首次使用时失败，必须由操作者导出并重新创建；旧数据库既不会被重写，也不会被删除。请从新数据库启动新 Hub，并在验证升级前保留旧文件。策略由 [Schema 切换](../../architecture/storage.md#schema-cutover)定义。
 
 ### 破坏性变更：Task/Round 模型
 
-本版本用 Round 模型和 `starting`/`running`/`idle`/`closing` 生命周期取代了一次性 `dispatched` 生命周期，按 Round 存储 Progress，并移除了存储的 Task 级 Progress 与 Deliverable Summary。Task 的 `progress`、Snapshot 的 `progressSummary`、运行记录的 `usage` 以及任务读取中的 `executionState` 均已移除；请改为读取 `rounds` 统计、每轮 `usage`、`workerOnline`、`controlAvailable` 和 `claimReleasedAtMs`。没有增量迁移，也没有双写路径。切换前的 `hub.sqlite`（format 2 或更早）和切换前的 Worker `task.json` 会被安全拒绝而不会加载。Hub 和 Worker 必须同时使用 `myrlet.worker/2`，旧连接会被拒绝。
+本版本用 Round 模型和 `starting`/`running`/`idle`/`closing` 生命周期取代了一次性 `dispatched` 生命周期，按 Round 存储 Progress，并移除了存储的 Task 级 Progress 与 Deliverable Summary。Task 的 `progress`、Snapshot 的 `progressSummary`、运行记录的 `usage` 以及任务读取中的 `executionState` 均已移除；请改为读取 `rounds` 统计、每轮 `usage`、`workerOnline`、`controlAvailable` 和 `claimReleasedAtMs`。没有增量迁移，也没有双写路径。切换前的 `hub.sqlite` 和切换前的 Worker `task.json` 不兼容且不会被迁移。Hub 和 Worker 必须一起升级：WSS 帧不携带协议版本，携带已移除版本字段的旧帧会被拒绝。
 
 1. 在旧版本上导出需保留的任务、结果、附件和提示词。记录外部链接和待处理工作。
 2. 按[升级与回滚](#升级与回滚)中的要求排空、停止并备份。验证备份可读，旧数据根保持不动。
-3. 同步升级 Hub、Worker、CLI、SDK 客户端和 Web 资源。在单独的新数据根启动 Hub，首次启动时自动创建格式 3 的数据库。
+3. 同步升级 Hub、Worker、CLI、SDK 客户端和 Web 资源。在单独的新数据根启动 Hub，首次启动时初始化当前 schema。
 4. 为每台 Worker 使用新的私有数据根。保留旧的 `worker/tasks/` 供原版本恢复，切勿混入新记录。
 5. 全新数据库没有凭据：通过 Local Root 重新创建首个 Admin（`myrlet create password --local` 或 `myrlet create webtoken --local`，然后 `myrlet login` 并通过批准），并重新登记和重新批准每个 Worker。
 6. 用 `myrlet create space:<id> --name <name>` 重新创建你需要的每个 Space，并用 `myrlet update prompt:<scope> --file <path>` 重新发布每个作用域 Prompt。
