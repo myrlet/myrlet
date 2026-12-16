@@ -74,17 +74,9 @@ impl RuntimeCore {
         } = launch;
         let entry = self.registry.entry(&task_id);
         let activity_boundaries = entry.activity_boundaries();
-        // Seed an empty Activity tracker and the ordered lifecycle pump **before** submission:
-        // the driver publishes its first Round signal on that channel, and the pump must already
-        // be able to attribute its bytes. Neither step holds a lock the launch needs.
-        if let Some(harness) = HarnessKind::for_kind(kind) {
-            entry.seed_activity(ActivityTracker::new(
-                ActivityTailer::new(harness, ActivityCheckpoint::fresh())
-                    .with_task_id(task_id.clone())
-                    .with_boundaries(activity_boundaries.clone()),
-                events_path,
-            ));
-        }
+        // The lifecycle pump must exist before submission because the driver publishes its
+        // first Round signal there. Activity is seeded only after submission and identity
+        // persistence succeed, so a slow failed start never uploads Activity.
         let lifecycle = self.open_lifecycle(&entry);
         let request = SubmitRequest {
             task_id: task_id.clone(),
@@ -96,7 +88,7 @@ impl RuntimeCore {
             hub_url: Some(self.config.hub.clone()),
             hub_ca_file: self.config.hub_ca_file.clone(),
             lifecycle,
-            activity_boundaries: Some(activity_boundaries),
+            activity_boundaries: Some(activity_boundaries.clone()),
         };
         match adapter.submit(request, self.on_exit.clone()).await {
             Ok(execution_ref) => {
@@ -104,7 +96,7 @@ impl RuntimeCore {
                 // A plain process has no native boundary: its Round begins at this successful
                 // spawn, recorded through the same durable queue as a driver Begin.
                 let begin = HarnessKind::for_kind(kind).is_none();
-                if let Err(error) = blocking::update_record(
+                match blocking::update_record(
                     Arc::clone(&self.store),
                     task_id.clone(),
                     move |record| {
@@ -135,16 +127,28 @@ impl RuntimeCore {
                 )
                 .await
                 {
+                    Ok(_) => {
+                        if let Some(harness) = HarnessKind::for_kind(kind) {
+                            entry.seed_activity(ActivityTracker::new(
+                                ActivityTailer::new(harness, ActivityCheckpoint::fresh())
+                                    .with_task_id(task_id.clone())
+                                    .with_boundaries(activity_boundaries),
+                                events_path,
+                            ));
+                        }
+                    }
                     // The Harness was started, but its identity now exists only in memory. If
                     // this process exits before the end-of-handling event is saved, a restart
                     // cannot prove the group: the record stays without an `execution_ref`, the
                     // Slot stays occupied, and recovery reports it as uncertain rather than
                     // inventing a Finish or a cancellation answer.
-                    tracing::warn!(
-                        task = %task_id,
-                        %error,
-                        "execution reference was not saved; process identity is unproven after a restart"
-                    );
+                    Err(error) => {
+                        tracing::warn!(
+                            task = %task_id,
+                            %error,
+                            "execution reference was not saved; process identity is unproven after a restart"
+                        );
+                    }
                 }
             }
             Err(error) => {
