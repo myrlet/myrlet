@@ -1,3 +1,6 @@
+import { ModelGlyph } from "./ModelGlyph";
+import { WorkerMark } from "./WorkerMark";
+import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { MenuItem } from "../../shared/ui/DropdownMenu";
 import { ArrowUpRight, Copy, Check, Braces, Pencil, Shield, Terminal, ListChecks, Activity } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -94,6 +97,7 @@ export function WorkerDetailCanvas({
   onOpenPairing,
   onCopyText,
 }: WorkerDetailCanvasProps) {
+  const { observeCard, factsById } = useTaskCardFacts();
   const { pending, busy, error, rotatedCredential, request, cancel, rotate, revoke, approve, update } =
     useWorkerActions({
       workerId: worker.workerId,
@@ -152,7 +156,7 @@ export function WorkerDetailCanvas({
       <header className="fleet-identity flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="fleet-name">
-            <Terminal size={20} />
+            <WorkerMark id={worker.workerId} />
             <h2>{workerLabel(worker)}</h2>
             <WorkerStatusBadge online={worker.online} revoked={worker.revoked} approval={worker.approval} />
             <span className="lane-scope">
@@ -368,9 +372,11 @@ export function WorkerDetailCanvas({
           ) : (
             <ul className="worker-slot-list worker-active-task-list">
               {assignments.map((task) => {
+                const facts = factsById.get(task.id);
+                const model = facts && facts.updatedAtMs >= task.updatedAtMs ? facts.runModel : null;
                 const progress = task.rounds.knownSteps > 0 ? formatRoundStepCounts(task.rounds) : null;
                 return (
-                  <li key={task.id} className="worker-slot-row worker-claim" data-slot={task.slotId ?? undefined}>
+                  <li key={task.id} ref={observeCard} data-task-id={task.id} className="worker-slot-row worker-claim" data-slot={task.slotId ?? undefined}>
                     <span className="worker-slot-identity">
                       <span className="worker-slot-label tabular" title={slotLabel(task.slotId) ?? undefined}>
                         {task.slotId ? <><span className="visually-hidden">Slot </span>{task.slotId.replace(/^slot-/, "")}</> : "—"}
@@ -388,6 +394,7 @@ export function WorkerDetailCanvas({
                       </button>
                       <span className="execution-meta tabular">
                         <TaskStatusBadge state={task} />
+                        {model && <span className="claim-fact claim-model"><ModelGlyph model={model} /><span className="truncate">{model}</span></span>}
                         {progress && <span className="claim-fact" title={`${progress} steps across rounds`}>
                           <ListChecks size={13} aria-hidden />{progress}<span className="visually-hidden"> steps across rounds</span>
                         </span>}

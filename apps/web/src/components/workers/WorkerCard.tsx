@@ -1,3 +1,4 @@
+import { WorkerMark } from "./WorkerMark";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { workerLabel, isWorkerOnline } from "../../model/workerPresence";
 import { WorkerStatusBadge } from "../StatusBadge";
@@ -29,6 +30,7 @@ export function WorkerRow({
       onClick={() => onSelect(worker.workerId)}
     >
       <span>
+        <WorkerMark id={worker.workerId} />
         <strong className="truncate" title={name}>
           {name}
         </strong>

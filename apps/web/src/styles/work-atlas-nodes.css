@@ -150,12 +150,12 @@
   white-space: nowrap;
   text-indent: 4px;
 }
-.triage-open:focus-visible + .triage .triage-harness-name {
+.triage-open:focus-visible + .triage .triage-agent:not(:has(.model-glyph)) .triage-harness-name {
   grid-template-columns: 1fr;
   opacity: 1;
 }
 @media (hover: hover) and (pointer: fine) {
-  :is(.atlas-node, .slot-task-card):hover .triage-harness-name {
+  :is(.atlas-node, .slot-task-card):hover .triage-agent:not(:has(.model-glyph)) .triage-harness-name {
     grid-template-columns: 1fr;
     opacity: 1;
   }
@@ -757,4 +757,10 @@
     transform: translateY(-50%);
     height: var(--action-height);
   }
+}
+
+.triage-agent .worker-mark { margin-inline-start: var(--space-1); }
+.atlas-node .triage-agent :is(.model-glyph, .worker-mark) {
+  width: clamp(12px, calc(16px / var(--atlas-zoom, 1)), 20px);
+  height: clamp(12px, calc(16px / var(--atlas-zoom, 1)), 20px);
 }

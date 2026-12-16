@@ -1,3 +1,5 @@
+import { WorkerMark } from "../workers/WorkerMark";
+import { ModelGlyph } from "../workers/ModelGlyph";
 import { useMemo, useState, type ReactNode } from "react";
 import { formatRelativeTime, formatTimestamp, slotLabel } from "../../format";
 import { ChevronDown, ChevronRight, Copy, Monitor, Timer, Clock3 } from "lucide-react";
@@ -43,7 +45,13 @@ export function TaskContext({
   const connected = hub.connection === "connected";
   const executor = task.run?.executorKind ?? m.executorKind;
   const preferredHarness = executor && !task.executorKind && !task.run?.executorKind;
-  const harness = executor ? `${preferredHarness ? "Preferred harness" : "Harness"} · ${harnessName(executor)}` : null;
+  const assigned = m.worker.kind === "assigned" && m.worker.workerId;
+  const harness = executor ? `${preferredHarness ? "Preferred harness" : "Harness"} · ${harnessName(executor)}` : undefined;
+  const harnessIcon = executor && (
+    <span className="context-harness" role="img" title={harness} aria-label={harness}>
+      <HarnessGlyph kind={executor} />
+    </span>
+  );
   const plan = task.status === "running" && connected && task.workerOnline && onOpenPlan ? m.currentPlan : null;
   const live = task.kind === "execution" ? isLiveStatus(task.status) : false;
   const [expanded, setExpanded] = useState(initiallyExpanded);
@@ -74,11 +82,7 @@ export function TaskContext({
         {!connected && <p role="status">Reconnecting · Last known task data</p>}
         {(m.worker.kind !== "none" || executor || compact) && (
           <div className="context-identity">
-            {executor && harness ? (
-              <span className="context-harness" role="img" title={harness} aria-label={harness}>
-                <HarnessGlyph kind={executor} />
-              </span>
-            ) : m.worker.kind !== "none" && <Monitor size={16} aria-hidden />}
+            {assigned ? <WorkerMark id={assigned} /> : harnessIcon ?? (m.worker.kind !== "none" && <Monitor size={16} aria-hidden />)}
             <div className="context-agent">
               {m.worker.kind !== "none" && (
                 <div className="context-worker" title={m.worker.title}>
@@ -90,8 +94,13 @@ export function TaskContext({
               )}
               {(executor || task.run?.model) && (
                 <div className="context-model">
-                  {executor && <span>{preferredHarness && m.worker.kind !== "preferred" && "Pref "}{harnessName(executor)}</span>}
-                  {task.run?.model && <span title={`Model · ${task.run.model}`}>{task.run.model}</span>}
+                  {executor && <span className="context-engine">
+                    {assigned && harnessIcon}
+                    {preferredHarness && m.worker.kind !== "preferred" && "Pref "}{harnessName(executor)}
+                  </span>}
+                  {task.run?.model && <span className="context-engine" title={`Model · ${task.run.model}`}>
+                    <ModelGlyph model={task.run.model} />{task.run.model}
+                  </span>}
                 </div>
               )}
             </div>

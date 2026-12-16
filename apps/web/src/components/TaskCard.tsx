@@ -1,3 +1,5 @@
+import { WorkerMark } from "./workers/WorkerMark";
+import { ModelGlyph } from "./workers/ModelGlyph";
 import { Tooltip } from "../shared/ui/Tooltip";
 import { Activity, ArrowUpRight, Check, Copy, CornerDownRight, FileText, Layers, Lock, Timer, X, ZoomIn, ZoomOut } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
@@ -55,6 +57,7 @@ export function taskCardAriaParts(
   if (presentation.executorKind) {
     parts.push(`${presentation.executorPreferred ? "Preferred Harness" : "Harness"} ${harnessName(presentation.executorKind)}`);
   }
+  if (presentation.runModel) parts.push(`Model ${presentation.runModel}`);
   if (presentation.roundNumber !== null) parts.push(`Round ${presentation.roundNumber}`);
   const plan = presentation.currentPlan;
   if (plan) {
@@ -304,6 +307,8 @@ export const TaskCard = memo(function TaskCard({
         <span>{m.statusLabel}</span>
         <span className="triage-agent">
           <CardHarness model={m} />
+          <ModelGlyph model={m.runModel} />
+          {!slot && worker.kind === "assigned" && worker.workerId && <WorkerMark id={worker.workerId} />}
           <span className="triage-owner truncate" title={worker.title} data-kind={worker.kind}>
             {slot ?? (m.routingPending ? "…" : worker.kind === "preferred" && !m.executorPreferred ? `Pref ${worker.label}` : worker.label)}
             {worker.kind === "assigned" && worker.online === false && " · offline"}

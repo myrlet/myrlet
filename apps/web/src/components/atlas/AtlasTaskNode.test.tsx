@@ -64,6 +64,28 @@ function visibleFacts(container: HTMLElement): readonly string[] {
 }
 
 describe("Atlas Task card information allocation", () => {
+  it("distinguishes a worker from its harness and the model reported by the run", () => {
+    const card = (model: string | null, name: string) => {
+      const task = makeTaskRecord("identity", { status: "running", claimedWorkerId: "machine", executorKind: "codex",
+        run: { executorKind: "codex", model, startedAtMs: 1, endedAtMs: null, sessionId: null } });
+      return <TaskCard presentation={selectTaskPresentation(task, { workers: [makeWorker("machine", { name })] })} />;
+    };
+    const view = render(card("gateway/deepseek-v3", "Build A"));
+    const identity = () => view.container.querySelector(".worker-mark")?.outerHTML;
+    const mark = identity();
+    expect(mark).toBeTruthy();
+    expect(view.container.querySelector('.triage-executor [data-kind="codex"]')).toBeTruthy();
+    expect(view.container.querySelector('.model-glyph[data-family="deepseek"]')).toBeTruthy();
+    view.rerender(card("gpt-5", "Renamed"));
+    expect(identity()).toBe(mark);
+    expect(view.container.querySelector('.model-glyph[data-family="openai"]')).toBeTruthy();
+    view.rerender(card("custom/model", "Renamed"));
+    expect(view.container.querySelector(".model-glyph[data-family]")).toBeNull();
+    expect(view.container.querySelector(".model-glyph")?.getAttribute("title")).toContain("custom/model");
+    view.rerender(card(null, "Renamed"));
+    expect(view.container.querySelector(".model-glyph")).toBeNull();
+  });
+
   it("keeps the Worker, Harness and live Round separate from cumulative counts in Fit", () => {
     const task = makeSnapshot("multi", {
       status: "running", claimedWorkerId: "w", executorKind: "codex", workerOnline: true,

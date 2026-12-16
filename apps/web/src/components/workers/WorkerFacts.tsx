@@ -1,3 +1,4 @@
+import { ModelGlyph } from "./ModelGlyph";
 import type { WorkerApprovalStatus, WorkerDetail, WorkerRecord } from "../../api/types";
 import { EXECUTOR_KIND_LABELS, formatRelativeTime, formatTimestamp, isUnknownCapability } from "../../format";
 import { workerCapabilities, workerExecutors } from "../../model/workerInventory";
@@ -56,10 +57,14 @@ export function WorkerFacts({ worker }: Pick<WorkerFactsProps, "worker">) {
                   ) : null}
                   {!isProcess && (
                     <span
-                      className="worker-section-note mono"
+                      className="worker-section-note mono backend-models"
                       title="Advisory models reported by this Worker for this Harness"
                     >
-                      {models.length === 0 ? "Harness default" : models.join(", ")}
+                      {models.length === 0 ? "Harness default" : models.map((model, i) => (
+                        <span key={i} className="backend-model">
+                          <ModelGlyph model={model} />{model}
+                        </span>
+                      ))}
                     </span>
                   )}
                 </li>

@@ -8,6 +8,8 @@
  * canvas provides: it emphasizes the Task's directly connected rows in place.
  */
 
+import { ModelGlyph } from "../workers/ModelGlyph";
+import { WorkerMark } from "../workers/WorkerMark";
 import { GitFork, X } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
@@ -88,6 +90,8 @@ function CompactRow({
         )}
         <span className="atlas-compact-meta tabular">
           <CardHarness model={presentation} />
+          <ModelGlyph model={presentation.runModel} />
+          {worker.kind === "assigned" && worker.workerId && <WorkerMark id={worker.workerId} />}
           {!routingPending && <span className="truncate">
             {worker.kind === "preferred" && !presentation.executorPreferred ? `Pref ${worker.label}` : worker.label}
           </span>}
