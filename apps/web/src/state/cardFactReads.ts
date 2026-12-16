@@ -1,12 +1,8 @@
 import type { HubClient } from "../api/client";
 import type { SnapshotTaskSummary, TaskRecord } from "../api/types";
-import { hasResult } from "../model/taskResult";
-import { cardFacts, cardRound, cardRoundNumber, outputLinks, type CardRound } from "../model/triage";
+import { cardFacts, cardRound, cardRoundNumber, type CardRound } from "../model/triage";
 
-type CardFacts = ReturnType<typeof cardFacts> & {
-  pendingReference?: number;
-  checkedReference?: number;
-};
+type CardFacts = ReturnType<typeof cardFacts>;
 export type CardFactsMap = ReadonlyMap<string, CardFacts | null>;
 export type CardRoundsMap = ReadonlyMap<string, CardRound>;
 type Demand = { version: number; round: number | null; needsTask: boolean };
@@ -16,7 +12,6 @@ const MAX_READS = 3;
 export function createCardFactReads(client: HubClient, publish: (facts: CardFactsMap, rounds: CardRoundsMap) => void) {
   const cache = new Map<string, CardFacts | null>();
   const rounds = new Map<string, CardRound>();
-  const reports = new Map<string, { sha: string; urls: string[] }>();
   // A revision fences replies that started before a link was added or removed.
   const invalidated = new Map<string, symbol>();
   const active = new Map<string, AbortController>();
@@ -41,36 +36,8 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
   }
 
   function store(record: TaskRecord) {
-    const { id, deliverable: { result } } = record;
-    invalidated.delete(id);
-    const facts: CardFacts = cardFacts(record);
-    const { settled, observed, current } = record.rounds;
-    // A reply can mention a PR without publishing a Task Result. Only consider
-    // the latest settled reply, never scan Activity or walk the Round history.
-    if (record.kind === "execution" && !hasResult(record) && !facts.links.some(link => link.kind === "github_pr") &&
-        current == null && settled > 0 && settled === observed) {
-      const prior = cache.get(id);
-      if (prior?.checkedReference === settled) {
-        facts.checkedReference = settled;
-        facts.links.push(...prior.links.filter(link => link.mentionedInRound === settled));
-      } else facts.pendingReference = settled;
-    }
-    const previous = reports.get(id);
-    if (result && previous?.sha === result.sha256) {
-      facts.links = outputLinks(facts.links, previous.urls);
-    } else {
-      reports.delete(id);
-      if (result && /github\.com\//i.test(result.markdown)) {
-        void import("../model/resultLinks").then(({ resultLinks }) => {
-          if (cache.get(id) !== facts) return;
-          const urls = resultLinks(result.markdown);
-          reports.set(id, { sha: result.sha256, urls });
-          cache.set(id, { ...facts, links: outputLinks(facts.links, urls) });
-          changed();
-        }).catch(() => { /* Registered links remain available without the Markdown chunk. */ });
-      }
-    }
-    cache.set(id, facts);
+    invalidated.delete(record.id);
+    cache.set(record.id, cardFacts(record));
     changed();
   }
 
@@ -106,37 +73,11 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
         }
       }
     }
-    // Queue a supplementary read behind the initial Task and progress reads.
-    const facts = cache.get(id);
-    const reference = facts?.pendingReference;
-    const needsReference = facts && reference != null && facts.updatedAtMs >= version && current() &&
-      !invalidated.has(id) && wanted.get(id)?.version === version;
-    if (needsReference && !demand?.needsTask) {
-      try {
-        const detail = await client.getTaskRound(id, reference, controller.signal);
-        if (detail.taskId === id && detail.number === reference && detail.endedAtMs !== null && current()) {
-          const text = detail.result;
-          const urls = text && /github\.com\//i.test(text) ? (await import("../model/resultLinks")).resultLinks(text) : [];
-          const latest = cache.get(id);
-          if (current() && latest?.pendingReference === reference && !invalidated.has(id) && wanted.get(id)?.version === version) {
-            const mentions = outputLinks([], urls).filter(link => link.kind === "github_pr")
-              .map(link => ({ ...link, mentionedInRound: reference }));
-            cache.set(id, { ...latest, links: [...latest.links, ...mentions], pendingReference: undefined, checkedReference: reference });
-            if (mentions.length) changed();
-          }
-        }
-      } catch {
-        // Keep registered outputs usable. Retry on the next demand update.
-      }
-    }
     if (active.get(id) !== controller) return;
     active.delete(id);
     const latest = wanted.get(id);
     const changedDuringRead = invalidated.has(id) && revision !== invalidated.get(id);
-    if (latest && needsReference && demand?.needsTask) {
-      wanted.set(id, { version, round: null, needsTask: false });
-      pending.add(id);
-    } else if (latest && (controller.signal.aborted || latest.version > version || changedDuringRead ||
+    if (latest && (controller.signal.aborted || latest.version > version || changedDuringRead ||
         (latest.round !== null && latest.round !== round))) {
       pending.add(id);
     }
@@ -177,7 +118,6 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
     for (const id of cache.keys()) {
       if (!byId.has(id)) {
         cache.delete(id);
-        reports.delete(id);
         changed();
       }
     }
@@ -205,7 +145,7 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
       if (!task) continue;
       const round = rounds.has(id) ? null : cardRoundNumber(task);
       const needsTask = id !== readingId && (invalidated.has(id) || (cache.get(id)?.updatedAtMs ?? -1) < task.updatedAtMs);
-      if (round === null && !needsTask && !cache.get(id)?.pendingReference) continue;
+      if (round === null && !needsTask) continue;
       wanted.set(id, { version: task.updatedAtMs, round, needsTask });
       if (!active.has(id)) pending.add(id);
     }
@@ -224,7 +164,6 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
     active.clear();
     lastSelected = null;
     cache.clear();
-    reports.clear();
     invalidated.clear();
     rounds.clear();
   }

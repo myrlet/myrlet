@@ -6,7 +6,7 @@ import { OutputLink } from "./taskDetail/OutputLink";
 
 const numberLabel = (link: ClassifiedLink) => link.shortLabel.replace(/^PR /, "");
 
-/** The same PR can be registered and also linked from several parts of a report. */
+/** Multiple registrations can reference the same PR. */
 export function CardPullRequests({ links, limit }: { links: readonly ClassifiedLink[]; limit: number }) {
   const seen = new Set<string>();
   const prs = links.filter(link => {

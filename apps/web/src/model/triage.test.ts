@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { emptyRoundStats, makeDeliverable, makeSnapshot, makeTaskRecord, makeWorker } from "../test/fixtures";
 import { buildTaskRelationIndex } from "./taskRelations";
 import { selectTaskPresentation } from "./taskPresentation";
-import { cardFacts, classifyLink, outputLinks, outputsOf, tokenCount } from "./triage";
+import { cardFacts, classifyLink, outputsOf, tokenCount } from "./triage";
 
 it("derives Round step facts and downstream titles from one index", () => {
   const active = makeTaskRecord("active", {
@@ -67,21 +67,11 @@ it("classifies links by actual hostname, strips markup, and keeps missing usage 
   expect(tokenCount(null)).toBeNull();
 });
 
-it("shows linked PRs once, excluding code, images, raw HTML and unreferenced definitions", async () => {
-  const { resultLinks } = await import("./resultLinks");
+it("uses registered links alone even when the report links another PR", () => {
   const base = "https://github.com/org/repo/pull/";
-  const markdown = [
-    `[Patch](${base}42#discussion) and ${base}43. See [review][pr].`,
-    `\`${base}55\` ![image](${base}56)`,
-    `~~~\n${base}57\n~~~`,
-    `<a href="${base}58">example</a>`,
-    `[pr]: ${base}44\n[unused]: ${base}59`,
-  ].join("\n\n");
-  const registered = outputsOf(makeDeliverable({ links: [
-    { id: "one", url: `${base}42`, title: "Registered" },
-    { id: "two", url: "https://github.com/org/repo/issues/43", title: null },
-  ] })).links;
-  const links = outputLinks(registered, resultLinks(markdown));
-  expect(links.map(link => link.shortLabel)).toEqual(["PR #42", "Issue #43", "PR #43", "PR #44"]);
-  expect(links[0].title).toBe("Registered");
+  const task = makeTaskRecord("links", { deliverable: makeDeliverable({
+    result: { markdown: `[Review](${base}43)`, recordedAtMs: 1, sha256: "a" },
+    links: [{ id: "one", url: `${base}42`, title: "Registered" }],
+  }) });
+  expect(cardFacts(task).links.map(link => link.shortLabel)).toEqual(["PR #42"]);
 });

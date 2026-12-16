@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { Copy, Download, File, FileCode2, FileImage, FileText } from "lucide-react";
 import type { HubClient } from "../../api/client";
@@ -13,7 +13,7 @@ import type { ArtifactKind, TaskArtifact } from "./artifacts";
 import { ResultSections } from "./ResultSections";
 import { OutputLink } from "./OutputLink";
 import { hasResult } from "../../model/taskResult";
-import { outputLinks, outputsOf } from "../../model/triage";
+import { outputsOf } from "../../model/triage";
 
 import { MarkdownText } from "./MarkdownText";
 
@@ -138,15 +138,9 @@ export function ResultAndArtifacts({
   onCopyText?: (label: string, text: string) => void;
 }) {
   const { result } = task.deliverable;
-  const { imageArtifacts, documentArtifacts, links: registered, totalArtifacts } = outputsOf(task.deliverable);
+  const { imageArtifacts, documentArtifacts, links, totalArtifacts } = outputsOf(task.deliverable);
   const report = useRef<HTMLDivElement>(null);
   const [sections, setSections] = useState<HTMLElement[]>([]);
-  const sha = result?.sha256;
-  const [reportLinks, setReportLinks] = useState<{ sha: string; urls: string[] }>();
-  const collectLinks = useCallback((urls: string[]) => {
-    if (sha) setReportLinks({ sha, urls });
-  }, [sha]);
-  const links = outputLinks(registered, reportLinks && reportLinks.sha === sha ? reportLinks.urls : []);
   const { download, downloadingId, error, dismissError, isUnavailable } = useArtifactDownload(task.id, clientRef);
 
   const markdown = result && hasResult(task) ? result.markdown : null;
@@ -163,9 +157,8 @@ export function ResultAndArtifacts({
         <DetailSection title="Links">
           <ul className="output-links" aria-label="Deliverable links">
             {links.map((link) => (
-              <li key={link.id}>
+              <li key={link.id} data-source-round={link.sourceRoundNumber}>
                 <OutputLink link={link} />
-                {link.sourceRoundNumber != null && <small className="output-source">Round {link.sourceRoundNumber}</small>}
                 <button
                   className="icon-button"
                   title="Copy URL"
@@ -196,21 +189,24 @@ export function ResultAndArtifacts({
               // The Hub Result is renderable Markdown. Artifact bytes stay download-only.
               const matchesReport = !!markdown && artifact.kind === "markdown" && !!file.sha256 && file.sha256 === result?.sha256;
               const unavailable = isUnavailable(file);
+              const source = file.sourceRoundNumber == null ? undefined : `Registered in Round ${file.sourceRoundNumber}`;
+              const hint = unavailable ? `${file.name} is unavailable on the Hub · select to try again`
+                : `Download ${file.name} · ${file.mediaType || ARTIFACT_KIND_LABELS[artifact.kind]}`;
               return (
-                <li className="max-w-full" key={file.id}>
+                <li className="max-w-full" key={file.id} data-source-round={file.sourceRoundNumber}>
                   <button
                     type="button"
                     className="bench-file"
                     disabled={downloadingId !== null}
                     data-unavailable={unavailable || undefined}
                     aria-label={`Download ${file.name}${unavailable ? " (unavailable)" : ""}`}
-                    title={unavailable ? `${file.name} is unavailable on the Hub · select to try again` : `Download ${file.name} · ${file.mediaType || ARTIFACT_KIND_LABELS[artifact.kind]}`}
+                    aria-description={source}
+                    title={[hint, source].filter(Boolean).join(" · ")}
                     onClick={() => download(artifact)}
                   >
                     <Icon size={14} />
                     <span className="truncate">{file.name}</span>
                     <small>{formatBytes(file.sizeBytes)}</small>
-                    {file.sourceRoundNumber != null && <small>Round {file.sourceRoundNumber}</small>}
                     {unavailable ? <small>Unavailable</small> : <Download size={12} />}
                   </button>
                   {matchesReport && (
@@ -247,7 +243,7 @@ export function ResultAndArtifacts({
           }
         >
           <div ref={report} tabIndex={-1} className="task-result-body">
-            <MarkdownText markdown={markdown} onLinks={collectLinks} onSections={setSections} />
+            <MarkdownText markdown={markdown} onSections={setSections} />
           </div>
         </DetailSection>
       )}

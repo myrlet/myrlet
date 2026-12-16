@@ -326,7 +326,6 @@
   color: var(--text-primary);
   background: var(--bg-hover);
 }
-.output-source,
 .bench-file small {
   color: var(--text-muted);
   white-space: nowrap;
@@ -449,7 +448,6 @@
   }
 }
 
-.output-source,
 .bench-file small {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -707,7 +705,6 @@
 .output-files > li { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
 .bench-outputs .output-links { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
 .bench-outputs .output-links li { gap: 0; }
-.output-source { margin-left: var(--space-2); }
 .bench-outputs .output-link { min-width: 0; }
 .bench-outputs .output-link svg { flex: none; }
 .bench-outputs .bench-result:not(:first-child) { border-top: 1px solid var(--border-subtle); padding-top: var(--space-4); }
