@@ -67,6 +67,7 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
       read.again = false;
       const previous = latest.current;
       const prior = !more && expanded.current ? previous?.messages : undefined;
+      const tail = prior?.at(-1)?.id;
       const messages = more && previous ? [...previous.messages] : [];
       let cursor = more ? previous?.nextCursor ?? null : null;
       try {
@@ -78,10 +79,12 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
           if (read.controller.signal.aborted) return;
           messages.push(...next.messages);
           cursor = next.nextCursor;
-          if (!prior?.length || !next.messages.length || !expanded.current) break;
+          // A shorter edit can move the old tail into the middle of a page.
+          // Retain the full page so its continuation never skips a message.
+          if (!prior || !tail || !next.messages.length || !expanded.current ||
+              next.messages.some(message => message.id === tail)) break;
           const last = next.messages.at(-1)!.id;
           const position = prior.findIndex(message => message.id === last);
-          if (position === prior.length - 1) break;
           // Request exactly the rows displaced by insertions. Reading another
           // full page for every new message would eventually load the archive.
           limit = position < 0 ? undefined : Math.min(50, prior.length - position - 1);

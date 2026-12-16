@@ -94,3 +94,20 @@ it("finishes an in-flight continuation before applying a burst of live updates",
   expect(read.mock.calls.map(call => call[0])).toEqual([null, "cursor", null, "after-b"]);
   expect(result.current.messages.map(m => m.id).join("")).toEqual("xyzabcd");
 });
+
+it("stops once a formerly byte-limited page includes the old tail before its last row", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const read = vi.spyOn(client, "listInbox").mockResolvedValueOnce(page("a", "short"))
+    .mockResolvedValueOnce(page("bc", "older")).mockResolvedValueOnce(page("abcd", "end"))
+    .mockResolvedValueOnce(page("ef"));
+  const { result, rerender } = mount(client);
+  await waitFor(() => expect(result.current.messages).toHaveLength(1));
+  await act(() => result.current.load(true));
+  rerender({ session: client, revision: 1 });
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  // Keep the complete returned page so its opaque continuation remains valid.
+  expect(result.current.messages.map(m => m.id)).toEqual(["a", "b", "c", "d"]);
+  expect(read).toHaveBeenCalledTimes(3);
+  await act(() => result.current.load(true));
+  expect(read.mock.calls[3][0]).toBe("end");
+});
