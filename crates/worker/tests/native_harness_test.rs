@@ -314,8 +314,25 @@ async fn pi_withdraws_its_queue_then_aborts_without_ending_the_execution() {
             .any(|record| record["type"] == "prompt")
     })
     .await;
-    let answer = adapter.control(&execution_ref, &interrupt("pause-1")).await;
-    assert_eq!(answer.outcome, ControlOutcome::Accepted, "{answer:?}");
+    // The prompt may reach stdin before the adapter observes `agent_start` and opens
+    // Round 1; an Interrupt during that brief starting window is rejected without writing.
+    let mut paused = None;
+    for attempt in 0..50 {
+        let answer = adapter
+            .control(&execution_ref, &interrupt(&format!("pause-{attempt}")))
+            .await;
+        if answer.outcome == ControlOutcome::Accepted {
+            paused = Some(answer);
+            break;
+        }
+        assert_eq!(
+            (answer.outcome, answer.reason),
+            (ControlOutcome::Rejected, Some(ControlReason::NoActiveTurn)),
+            "interrupt before the Round opens is a clean no-write rejection: {answer:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let answer = paused.expect("interrupt accepted once the Round is open");
     assert_eq!(answer.round_number, Some(1));
     // The live execution remains usable: no close/exit; a later Append starts a new turn.
     let records = stdin_records(&task_dir);
