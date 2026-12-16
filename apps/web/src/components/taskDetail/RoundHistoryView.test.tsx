@@ -304,12 +304,17 @@ it("identifies a source beyond the page without fetching or inventing a Round", 
   const more = await screen.findByRole("button", { name: /Load more/ });
   fireEvent.pointerOver(screen.getByText("Ahead of lifecycle"));
   expect(screen.queryByText(/Source ·/)).toBeNull();
-  fireEvent.focusIn(screen.getByText("Registered artifact"));
+  const artifact = screen.getByText("Registered artifact");
+  act(() => artifact.focus());
   expect(screen.getByText("Source · 2")).toBeTruthy();
   expect(view.container.querySelector("[data-highlighted]")).toBeNull();
   expect(hub.getTaskRounds).toHaveBeenCalledTimes(1);
+  act(() => more.focus());
   fireEvent.click(more);
+  // Return to the artifact while its source page is still in flight.
+  act(() => artifact.focus());
   const row = await screen.findByRole("button", { name: /Round 2,/ });
+  expect(document.activeElement).toBe(artifact);
   expect(row.hasAttribute("data-highlighted")).toBe(true);
   expect(screen.queryByText(/Source ·/)).toBeNull();
   expect(hub.getTaskRound).not.toHaveBeenCalled();
