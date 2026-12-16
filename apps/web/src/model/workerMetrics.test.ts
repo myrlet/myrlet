@@ -94,3 +94,12 @@ describe("workerMetrics formatters", () => {
     expect(metricSampleGaps([at(0)])).toEqual([false]);
   });
 });
+
+it("breaks charts across execution boundaries and clock rollbacks", () => {
+  expect(metricSampleGaps([
+    { sampledAtMs: 1000, scope: "host" },
+    { sampledAtMs: 2000, scope: "container" },
+    { sampledAtMs: 1500, scope: "container" },
+    { sampledAtMs: 2500, scope: "container" },
+  ])).toEqual([false, true, true, false]);
+});

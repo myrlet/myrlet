@@ -122,11 +122,11 @@ export function WorkersView(props: WorkersViewProps) {
 
   useEffect(() => {
     function move(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.isComposing) return;
       if (
         event.target instanceof Element &&
         event.target.closest(
-          "input,textarea,select,[role=dialog]:not(.bench),[role=menu],[contenteditable=true],.worker-edit-form",
+          "input,textarea,select,[role=slider],[role=dialog]:not(.bench),[role=menu],[contenteditable=true],.worker-edit-form",
         )
       )
         return;

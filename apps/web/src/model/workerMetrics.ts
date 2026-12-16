@@ -12,8 +12,15 @@ import type {
   DiskMetrics,
   MetricScope,
   MetricsFreshness,
+  WorkerMetricSample,
   WorkerMetricsSummary,
 } from "../api/types";
+
+/** CPU capacity alone describes the machine, not a measured sample. */
+export function hasMeasurement({ cpu, memory, disk }: WorkerMetricSample) {
+  return [cpu.usageCores, memory.usedBytes, memory.capacityBytes, disk.totalBytes,
+    disk.availableBytes, disk.readBytesPerSecond, disk.writeBytesPerSecond].some(value => value != null);
+}
 
 const BINARY_UNITS = ["B", "KiB", "MiB", "GiB", "TiB"] as const;
 
@@ -115,10 +122,12 @@ export function metricsFreshnessLabel(freshness: MetricsFreshness): string {
 export const METRIC_GAP_MS = 30_000;
 
 /** `true` at index `i` when no sample was reported between samples `i - 1` and `i`. */
-export function metricSampleGaps(samples: readonly { readonly sampledAtMs: number }[]): boolean[] {
-  return samples.map(
-    (sample, index) => index > 0 && sample.sampledAtMs - samples[index - 1]!.sampledAtMs > METRIC_GAP_MS,
-  );
+export function metricSampleGaps(samples: readonly { readonly sampledAtMs: number; readonly scope?: MetricScope }[]): boolean[] {
+  return samples.map((sample, index) => {
+    const previous = samples[index - 1];
+    return !!previous && (sample.scope !== previous.scope || sample.sampledAtMs < previous.sampledAtMs ||
+      sample.sampledAtMs - previous.sampledAtMs > METRIC_GAP_MS);
+  });
 }
 
 export interface CompactWorkerMetrics {
