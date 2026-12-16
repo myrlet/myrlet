@@ -9,7 +9,9 @@
  * - Hover/pointer scrubbing is supplementary; primary values remain visible outside hover.
  */
 
+import { isPlainKey } from "../../shared/ui/isPlainKey";
 import { useMemo } from "react";
+import { formatTimestamp } from "../../format";
 
 export interface SparklineSeries {
   readonly id: string;
@@ -20,6 +22,7 @@ export interface SparklineSeries {
 export interface MetricsSparklineProps {
   readonly label: string;
   readonly timestamps: readonly number[];
+  readonly window: readonly [number, number];
   readonly series: readonly SparklineSeries[];
   /** `true` at index `i` when no sample was reported between samples `i - 1` and `i`. */
   readonly gaps?: readonly boolean[];
@@ -36,6 +39,10 @@ const PAD_X = 2;
 const PAD_Y = 4;
 const NO_GAPS: readonly boolean[] = [];
 
+function plotY(value: number, scale: number) {
+  return PAD_Y + (HEIGHT - PAD_Y * 2) * (1 - Math.min(1, value / scale));
+}
+
 interface Point {
   readonly x: number;
   readonly y: number;
@@ -49,7 +56,6 @@ function buildSegments(
 ): Point[][] {
   const segments: Point[][] = [];
   let current: Point[] = [];
-  const plotHeight = HEIGHT - PAD_Y * 2;
 
   for (let i = 0; i < values.length; i += 1) {
     const v = values[i];
@@ -64,8 +70,7 @@ function buildSegments(
       }
       continue;
     }
-    const ratio = maxVal > 0 ? Math.min(1, v / maxVal) : 0;
-    const y = PAD_Y + plotHeight * (1 - ratio);
+    const y = plotY(v, maxVal);
     current.push({ x: xs[i] ?? PAD_X, y });
   }
   if (current.length > 0) {
@@ -74,14 +79,34 @@ function buildSegments(
   return segments;
 }
 
+// Reduce only the drawn path, preserving ordered extrema within each half-unit
+// column. A gap starts a new segment and the cursor retains every raw value.
 function pointsToPath(points: readonly Point[]): string {
-  if (points.length === 0) return "";
-  return points.map((pt, idx) => `${idx === 0 ? "M" : "L"}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(" ");
+  const drawn: Point[] = [];
+  if (points.length > WIDTH * 4) {
+    drawn.push(points[0]);
+    for (let i = 0; i < points.length;) {
+      const column = Math.floor(points[i].x * 2);
+      let high = i;
+      let low = i;
+      while (i < points.length && Math.floor(points[i].x * 2) === column) {
+        if (points[i].y < points[high].y) high = i;
+        if (points[i].y > points[low].y) low = i;
+        i++;
+      }
+      drawn.push(points[Math.min(low, high)]);
+      if (low !== high) drawn.push(points[Math.max(low, high)]);
+    }
+    drawn.push(points[points.length - 1]);
+  }
+  return (drawn.length ? drawn : points)
+    .map((pt, index) => `${index === 0 ? "M" : "L"}${pt.x.toFixed(2)},${pt.y.toFixed(1)}`).join(" ");
 }
 
 export function MetricsSparkline({
   label,
   timestamps,
+  window: [minT, maxT],
   series,
   gaps = NO_GAPS,
   maxBound = null,
@@ -95,17 +120,15 @@ export function MetricsSparkline({
     if (count === 0) {
       return {
         xs: [] as number[],
-        paths: [] as { id: string; stroke: string; segments: Point[][] }[],
+        paths: [] as { id: string; stroke: string; segments: (Point | string)[] }[],
         hasData: false,
         scale: 0,
       };
     }
-    const minT = timestamps[0]!;
-    const maxT = timestamps[count - 1]!;
     const spanT = Math.max(1, maxT - minT);
     const plotWidth = WIDTH - PAD_X * 2;
     const computedXs = timestamps.map((t) =>
-      count === 1 ? PAD_X + plotWidth / 2 : PAD_X + ((t - minT) / spanT) * plotWidth,
+      PAD_X + Math.max(0, Math.min(1, (t - minT) / spanT)) * plotWidth,
     );
 
     let observedMax = 0;
@@ -128,11 +151,12 @@ export function MetricsSparkline({
     const computedPaths = series.map((s) => ({
       id: s.id,
       stroke: s.stroke,
-      segments: buildSegments(s.values, computedXs, effectiveMax, gaps),
+      segments: buildSegments(s.values, computedXs, effectiveMax, gaps)
+        .map(points => points.length === 1 ? points[0] : pointsToPath(points)),
     }));
 
     return { xs: computedXs, paths: computedPaths, hasData: foundAny, scale: effectiveMax };
-  }, [count, gaps, maxBound, series, timestamps]);
+  }, [count, gaps, maxBound, series, timestamps, minT, maxT]);
 
   const handlePointerMove = (event: React.PointerEvent<SVGSVGElement>): void => {
     if (count === 0) return;
@@ -161,17 +185,57 @@ export function MetricsSparkline({
 
   const activeX = activeIndex !== null && activeIndex >= 0 && activeIndex < xs.length ? xs[activeIndex]! : null;
 
+  const position = activeIndex ?? count - 1;
+  const values = series.map(({ id, values }) => {
+    const value = values[position];
+    const text = value == null ? "not reported" : formatScale?.(value) ?? String(value);
+    return series.length > 1 ? `${id} ${text}` : text;
+  });
   return (
     <div className="spark-scale">
       {formatScale && <span title="Chart upper bound">max {formatScale(scale)}</span>}
+      {activeX !== null && series.map(({ id, values, stroke }) => {
+        const value = values[position];
+        if (value == null || !Number.isFinite(value) || value < 0) return null;
+        return <i key={id} aria-hidden className="metric-point" data-series={id} style={{
+          left: `${100 * activeX / WIDTH}%`, top: `${100 * plotY(value, scale) / HEIGHT}%`, background: stroke,
+        }} />;
+      })}
       <svg
         className="worker-sparkline"
         viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
         preserveAspectRatio="none"
-        role="img"
+        role={count > 1 ? "slider" : "img"}
+        tabIndex={count > 1 ? 0 : undefined}
+        aria-valuemin={count > 1 ? 1 : undefined}
+        aria-valuemax={count > 1 ? count : undefined}
+        aria-valuenow={count > 1 ? position + 1 : undefined}
+        aria-valuetext={count > 1 ? `${formatTimestamp(timestamps[position])} · ${values.join(" · ")}` : undefined}
         aria-label={gaps.includes(true) ? `${label}, with gaps where no samples were reported` : label}
         onPointerMove={handlePointerMove}
-        onPointerLeave={() => onHoverIndex(null)}
+        onPointerDown={handlePointerMove}
+        onPointerLeave={event => {
+          if (!event.currentTarget.matches(":focus-visible")) onHoverIndex(null);
+        }}
+        onFocus={event => {
+          if (event.currentTarget.matches(":focus-visible")) onHoverIndex(position);
+        }}
+        onBlur={event => {
+          if (!(event.relatedTarget instanceof Element && event.relatedTarget.matches(".worker-sparkline"))) {
+            onHoverIndex(null);
+          }
+        }}
+        onKeyDown={event => {
+          if (!isPlainKey(event)) return;
+          const step = Math.max(1, Math.round(count / 10));
+          const next = {
+            ArrowLeft: position - 1, ArrowDown: position - 1, ArrowRight: position + 1, ArrowUp: position + 1,
+            Home: 0, End: count - 1, PageDown: position - step, PageUp: position + step,
+          }[event.key];
+          if (next === undefined) return;
+          event.preventDefault();
+          onHoverIndex(Math.max(0, Math.min(count - 1, next)));
+        }}
       >
         <line
           x1={PAD_X}
@@ -182,18 +246,18 @@ export function MetricsSparkline({
         />
         {paths.map((item) =>
           item.segments.map((segment, segIdx) =>
-            segment.length === 1 ? (
+            typeof segment !== "string" ? (
               <circle
                 key={`${item.id}-${segIdx}`}
-                cx={segment[0]!.x}
-                cy={segment[0]!.y}
+                cx={segment.x}
+                cy={segment.y}
                 r={1.75}
                 fill={item.stroke}
               />
             ) : (
               <path
                 key={`${item.id}-${segIdx}`}
-                d={pointsToPath(segment)}
+                d={segment}
                 fill="none"
                 stroke={item.stroke}
                 strokeWidth={1.5}

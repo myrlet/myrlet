@@ -7,6 +7,7 @@
  * by the concern it belongs to.
  */
 
+import { useLayoutEffect, useState } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 
 import { AtlasCardLayer } from "./AtlasCardLayer";
@@ -41,10 +42,16 @@ interface AtlasModelView {
 
 /** Hover, selection, and the highlighted relationship path. */
 interface AtlasFocusView {
+  readonly overlayOpen: boolean;
   readonly selectedTaskId: string | null;
   readonly hoveredTaskId: string | null;
   readonly subgraph: AtlasSubgraph | null;
+  readonly onZoom: (id: string, x: number, y: number) => void;
+  readonly zoomedId: string | null;
+  readonly onFit: () => void;
   readonly onHover: (taskId: string | null) => void;
+  readonly onKeyboardTask: (taskId: string | null) => void;
+  readonly onReveal: (dx: number, dy: number) => void;
   readonly onSelectTask: (taskId: string) => void;
 }
 
@@ -53,7 +60,7 @@ interface AtlasInteraction {
   readonly draggingTaskId: string | null;
   readonly onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
   readonly onPointerMove: (event: ReactPointerEvent<HTMLElement>) => void;
-  readonly onPointerUp: (event: ReactPointerEvent<HTMLElement>, clearSelection: boolean) => void;
+  readonly onPointerUp: (event: ReactPointerEvent<HTMLElement>, commit: boolean) => void;
 }
 
 interface AtlasCanvasProps {
@@ -87,19 +94,51 @@ export function AtlasCanvas({
   const { view, panning, animating = false, lod = "standard" } = frame;
   const compact = compactContent !== undefined;
   const summaryOnly = view.scale < 0.75;
+  // Restoring focus after a modal should restore emphasis without replaying
+  // the trail. Only a fresh pointer or keyboard inspection starts a new walk.
+  const [traceEnabled, setTraceEnabled] = useState(true);
+  useLayoutEffect(() => {
+    if (focus.overlayOpen) setTraceEnabled(false);
+  }, [focus.overlayOpen]);
   const { layout, positions, edges, workerById, density, cardMetrics, filteredOutIds, relationTaskIds, selectedTaskId } = model;
   return (
     <section
       ref={stageRef}
+      tabIndex={-1}
       className={compact ? "atlas-stage atlas-stage-compact" : "atlas-stage"}
       aria-label={compact ? "Task relationships" : "Dependency graph canvas"}
       data-panning={compact ? undefined : panning}
       data-lod={lod}
       data-low-zoom={summaryOnly || undefined}
+      onFocus={compact ? undefined : event => {
+        const control = event.target;
+        if (!control.matches(":focus-visible") || !event.currentTarget.contains(control)) return;
+        const card = control.closest<HTMLElement>(".atlas-node");
+        const target = card ?? control.closest<HTMLElement>(".atlas-group-toggle");
+        if (!target) return;
+        focus.onKeyboardTask(card?.dataset.taskId ?? null);
+        const stage = event.currentTarget.getBoundingClientRect();
+        const bounds = target.getBoundingClientRect();
+        const rect = bounds.height + 16 > stage.height ? control.getBoundingClientRect() : bounds;
+        const dx = Math.max(0, stage.left + 8 - rect.left) - Math.max(0, rect.right - stage.right + 8);
+        const dy = Math.max(0, stage.top + 8 - rect.top) - Math.max(0, rect.bottom - stage.bottom + 8);
+        if (Math.abs(dx) > 1 || Math.abs(dy) > 1) focus.onReveal(dx, dy);
+      }}
+      onBlur={() => focus.onKeyboardTask(null)}
+      onPointerMoveCapture={event => {
+        if (event.pointerType !== "touch") setTraceEnabled(true);
+        focus.onKeyboardTask(null);
+      }}
+      onKeyDownCapture={event => {
+        if (event.key === "Tab") setTraceEnabled(true);
+      }}
       onPointerDown={compact ? undefined : interaction.onPointerDown}
       onPointerMove={compact ? undefined : interaction.onPointerMove}
       onPointerUp={compact ? undefined : (event) => interaction.onPointerUp(event, true)}
       onPointerCancel={compact ? undefined : (event) => interaction.onPointerUp(event, false)}
+      onLostPointerCapture={compact ? undefined : event => {
+        if (event.target === event.currentTarget) interaction.onPointerUp(event, false);
+      }}
       style={
         compact
           ? undefined
@@ -127,7 +166,9 @@ export function AtlasCanvas({
           }
         >
           {overlays}
-          <AtlasEdgeLayer width={layout.width} height={layout.height} edges={edges} subgraph={focus.subgraph} />
+          <AtlasEdgeLayer width={layout.width} height={layout.height} edges={edges} subgraph={focus.subgraph}
+            traceFrom={!traceEnabled || focus.overlayOpen || summaryOnly || panning || interaction.draggingTaskId
+              ? null : focus.hoveredTaskId ?? selectedTaskId} />
           <AtlasCardLayer
             summaryOnly={summaryOnly}
             nodes={layout.nodes}
@@ -141,6 +182,8 @@ export function AtlasCanvas({
             focusedTaskId={focus.hoveredTaskId ?? selectedTaskId}
             density={density}
             cardMetrics={cardMetrics}
+            zoomedId={focus.zoomedId} onFit={focus.onFit}
+            onZoom={focus.onZoom}
             onHover={focus.onHover}
             onSelectTask={focus.onSelectTask}
           />

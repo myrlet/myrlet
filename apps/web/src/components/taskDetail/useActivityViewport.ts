@@ -1,0 +1,67 @@
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+
+// The list is ordered, so only measure the rows on either side of the viewport.
+// A collapsed reasoning group represents its full sequence range.
+export function boundaryRow(rows: HTMLCollection, y: number, first: boolean): Element | null {
+  let low = 0;
+  let high = rows.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    const rect = rows[mid].getBoundingClientRect();
+    if (first ? rect.bottom <= y : rect.top < y) low = mid + 1;
+    else high = mid;
+  }
+  const row = rows[first ? low : low - 1];
+  if (!row) return null;
+  const group = row.querySelector('details[open] > .activity-reasoning-children');
+  if (group && group.getBoundingClientRect().top < y && group.getBoundingClientRect().bottom > y) {
+    return boundaryRow(group.children, y, first);
+  }
+  return row;
+}
+
+function boundary(rows: HTMLCollection, y: number, first: boolean) {
+  const row = boundaryRow(rows, y, first);
+  if (!row) return null;
+  const item = row.hasAttribute("data-seq") ? row : row.querySelector(first ? "[data-seq]" : "[data-seq]:last-child");
+  return item ? Number(item.getAttribute("data-seq")) : null;
+}
+
+export function useActivityViewport(listRef: RefObject<HTMLUListElement | null>, indices: ReadonlyMap<number, number>) {
+  const strip = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState({ first: 0, last: 0, width: 0 });
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const ruler = strip.current;
+    const bar = ruler?.closest(".activity-controls");
+    const reader = bar?.closest(".detail-body");
+    const split = bar?.closest(".bench-split");
+    if (!list || !ruler || !bar || !reader) return;
+    let frame = 0;
+    function measure() {
+      frame = 0;
+      if (!list || !ruler || !bar || !reader) return;
+      const port = split && getComputedStyle(reader).overflowY === "visible" ? split : reader;
+      const top = bar.getBoundingClientRect().bottom;
+      const bottom = port.getBoundingClientRect().bottom;
+      if (top >= bottom) return;
+      const first = indices.get(boundary(list.children, top, true) ?? -1) ?? 0;
+      const last = indices.get(boundary(list.children, bottom, false) ?? -1) ?? first;
+      const width = ruler.clientWidth;
+      setView(old => old.first === first && old.last === last && old.width === width ? old : { first, last, width });
+    }
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
+    schedule();
+    reader.addEventListener("scroll", schedule, { passive: true });
+    split?.addEventListener("scroll", schedule, { passive: true });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
+    for (const el of [reader, split, bar, list]) if (el) observer?.observe(el);
+    return () => {
+      observer?.disconnect();
+      cancelAnimationFrame(frame);
+      reader.removeEventListener("scroll", schedule);
+      split?.removeEventListener("scroll", schedule);
+    };
+  }, [listRef, indices]);
+  return { strip, ...view };
+}

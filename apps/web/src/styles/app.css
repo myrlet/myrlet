@@ -34,4 +34,5 @@
 @import "./round-history.css" layer(legacy);
 @import "./workbench.css" layer(legacy);
 @import "./fleet.css" layer(legacy);
+@import "./ant-trail.css" layer(legacy);
 @import "./reduced-motion.css" layer(legacy);

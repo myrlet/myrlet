@@ -1,9 +1,10 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { HubClient } from "../api/client";
 import type { SnapshotTaskSummary, TaskRecord } from "../api/types";
-import { createCardFactReads, type CardFactsMap } from "./cardFactReads";
+import { createCardFactReads, type CardFactsMap, type CardRoundsMap } from "./cardFactReads";
 
 const EMPTY: CardFactsMap = new Map();
+const NO_ROUNDS: CardRoundsMap = new Map();
 
 /** A single observer covers the transformed canvas, worker lanes and compact rows. */
 function useVisibleCards() {
@@ -60,22 +61,46 @@ function useVisibleCards() {
   return { ids, observeCard };
 }
 
+export type CardInvalidationRef = RefObject<((taskId: string | null) => void) | null>;
+
 export function useCardFactReads(
   client: HubClient | null,
   tasks: readonly SnapshotTaskSummary[],
   readingId: string | undefined,
   selected: TaskRecord | null,
   tree: readonly TaskRecord[],
+  invalidateCardsRef?: CardInvalidationRef,
 ) {
   const { ids, observeCard } = useVisibleCards();
-  const [loaded, setLoaded] = useState<{ client: HubClient; facts: CardFactsMap }>();
+  const [loaded, setLoaded] = useState<{ client: HubClient; facts: CardFactsMap; rounds: CardRoundsMap }>();
   const reads = useMemo(
-    () => client && createCardFactReads(client, (facts) => setLoaded({ client, facts })),
+    () => client && createCardFactReads(client, (facts, rounds) => setLoaded({ client, facts, rounds })),
     [client],
   );
+  const [revision, setRevision] = useState(0);
   useLayoutEffect(() => () => reads?.dispose(), [reads]);
   useLayoutEffect(() => {
+    if (!invalidateCardsRef || !reads) return;
+    let frame: number | undefined;
+    invalidateCardsRef.current = (id) => {
+      reads.invalidate(id);
+      if (frame !== undefined) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        setRevision(current => current + 1);
+      });
+    };
+    return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      invalidateCardsRef.current = null;
+    };
+  }, [reads, invalidateCardsRef]);
+  useLayoutEffect(() => {
     reads?.update(tasks, ids, readingId, selected, tree);
-  }, [reads, tasks, ids, readingId, selected, tree]);
-  return { observeCard, factsById: loaded?.client === client ? loaded.facts : EMPTY };
+  }, [reads, tasks, ids, readingId, selected, tree, revision]);
+  return {
+    observeCard,
+    factsById: loaded?.client === client ? loaded.facts : EMPTY,
+    roundsById: loaded?.client === client ? loaded.rounds : NO_ROUNDS,
+  };
 }

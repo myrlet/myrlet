@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Cpu, HardDrive, MemoryStick, RefreshCw } from "lucide-react";
 
 import type { WorkerRecord } from "../../api/types";
-import { formatRelativeTime } from "../../format";
+import { formatRelativeTime, formatTimestamp } from "../../format";
 import {
   diskUsedBytes,
   formatBytes,
@@ -114,6 +114,7 @@ export function WorkerMetricsSection({
   const diskPct = activeSample ? ratioPercent(diskUsed, activeSample.disk.totalBytes) : null;
 
   const { cpu, memory, disk } = activeSample ?? {};
+  const sampled = formatTimestamp(activeSample?.sampledAtMs);
   const chart = (
     label: string,
     series: typeof cpuSeries,
@@ -132,6 +133,7 @@ export function WorkerMetricsSection({
       <MetricsSparkline
         label={label}
         timestamps={timestamps}
+        window={history.window}
         series={series}
         gaps={gaps}
         maxBound={maxBound}
@@ -145,12 +147,12 @@ export function WorkerMetricsSection({
     <section className="fleet-telemetry" aria-label="Host telemetry">
       <header>
         <h3>Host telemetry</h3>
-        {latest && <span className="lane-scope">{metricScopeLabel(latest.scope)}</span>}
+        {activeSample && <span className="lane-scope">{metricScopeLabel(activeSample.scope)}</span>}
         {freshness !== "fresh" && <span>{metricsFreshnessLabel(freshness)}</span>}
         {activeSample && (
-          <span title={new Date(activeSample.sampledAtMs).toLocaleString()}>
+          <span className="tabular" title={sampled}>
             {isHovering
-              ? new Date(activeSample.sampledAtMs).toLocaleTimeString()
+              ? sampled.slice(5)
               : `Sampled ${formatRelativeTime(activeSample.sampledAtMs)}`}
           </span>
         )}
@@ -211,15 +213,17 @@ export function WorkerMetricsSection({
           <h4>
             <HardDrive size={14} />
             Disk &amp; I/O
+            {disk?.availableBytes != null && <span className="metric-free tabular">{formatBytes(disk.availableBytes)} free</span>}
           </h4>
           <strong>
-            {disk?.availableBytes == null ? "—" : `${formatBytes(disk.availableBytes)} free`}
+            {formatBytes(diskUsed)}
             {disk?.totalBytes != null && ` / ${formatBytes(disk.totalBytes)}`}
+            {diskPct !== null && ` (${diskPct}%)`}
           </strong>
           <MeterBar percent={diskPct} stale={isStale} />
-          <div className="worker-metric-io mono">
-            <span>R {formatBytesPerSecond(disk?.readBytesPerSecond ?? null)}</span> ·{" "}
-            <span>W {formatBytesPerSecond(disk?.writeBytesPerSecond ?? null)}</span>
+          <div className="worker-metric-io metric-legend mono">
+            <span title="Disk read throughput"><i style={{ background: ioSeries[0].stroke }} />Read {formatBytesPerSecond(disk?.readBytesPerSecond ?? null)}</span>
+            <span title="Disk write throughput"><i style={{ background: ioSeries[1].stroke }} />Write {formatBytesPerSecond(disk?.writeBytesPerSecond ?? null)}</span>
           </div>
           {chart("Disk read and write throughput trend", ioSeries, formatBytesPerSecond)}
         </section>
@@ -245,7 +249,7 @@ export function WorkerMetricsSection({
       )}
       {history.truncated && (
         <p className="worker-metrics-notice">
-          Showing the earliest {history.samples.length} samples. Select a shorter range for more detail.
+          Partial history · {history.samples.length.toLocaleString()} samples loaded. Select a shorter range.
         </p>
       )}
     </section>

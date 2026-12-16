@@ -22,7 +22,9 @@ interface AtlasCardLayerProps {
   readonly focusedTaskId: string | null;
   readonly density: AtlasDensity;
   readonly cardMetrics?: AtlasCardMetrics;
-  /** Hide the Space token while every card belongs to the same Space. */
+  readonly onZoom: (id: string, x: number, y: number) => void;
+  readonly zoomedId: string | null;
+  readonly onFit: () => void;
   readonly onHover: (taskId: string | null) => void;
   readonly onSelectTask: (taskId: string) => void;
 }
@@ -40,6 +42,9 @@ export function AtlasCardLayer({
   focusedTaskId,
   density,
   cardMetrics,
+  onZoom,
+  zoomedId,
+  onFit,
   onHover,
   onSelectTask,
 }: AtlasCardLayerProps) {
@@ -60,6 +65,7 @@ export function AtlasCardLayer({
                the selection-focus dimming. */
             dimmed={
               filteredOutIds === null &&
+              zoomedId !== task.id &&
               focusedTaskId !== null &&
               !relationTaskIds.has(task.id)
             }
@@ -68,7 +74,8 @@ export function AtlasCardLayer({
             }
             filteredOut={filteredOutIds !== null && filteredOutIds.has(task.id)}
             worker={task.claimedWorkerId ? workerByWorkerId.get(task.claimedWorkerId) : undefined}
-            onHover={onHover} onSelect={onSelectTask}
+            onFit={zoomedId === task.id ? onFit : undefined}
+            onZoom={onZoom} onHover={onHover} onSelect={onSelectTask}
           />
         );
       })}

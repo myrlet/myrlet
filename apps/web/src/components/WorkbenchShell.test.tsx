@@ -22,6 +22,7 @@ it("keeps shortcuts local to the workbench and out of editable fields", () => {
   const dialog = screen.getByRole("dialog");
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "j" });
   fireEvent.keyDown(dialog, { key: "k", metaKey: true });
+  fireEvent.keyDown(dialog, { key: "ArrowDown", shiftKey: true });
   expect(step).not.toHaveBeenCalled();
   fireEvent.keyDown(dialog, { key: "ArrowDown" });
   expect(step).toHaveBeenCalledWith(1);
@@ -51,7 +52,7 @@ it("dismisses on backdrop press while Escape closes only the nested dialog", () 
   fireEvent.keyDown(screen.getByRole("dialog", { name: "Edit worker" }), { key: "Escape" });
   expect(screen.queryByText("Settings")).toBeNull();
   expect(close).not.toHaveBeenCalled();
-  const backdrop = document.querySelector("[data-workbench-backdrop]")!;
+  const backdrop = document.querySelector("[data-dialog-shade]")!;
   fireEvent.pointerDown(backdrop, { button: 0, pointerType: "mouse" });
   fireEvent.mouseDown(backdrop, { button: 0 });
   fireEvent.click(backdrop);

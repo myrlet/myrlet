@@ -1,5 +1,5 @@
 /** Fit and the current zoom stay visible. Other canvas tools share the zoom menu. */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   GitFork,
   LayoutGrid,
@@ -57,6 +57,7 @@ export function AtlasToolbar({
   onRestore,
 }: AtlasToolbarProps) {
   const [mapOpen, setMapOpen] = useState(false);
+  const zoomTrigger = useRef<HTMLButtonElement>(null);
   const [fullscreen, setFullscreen] = useState(
     () => typeof document !== "undefined" && document.fullscreenElement !== null,
   );
@@ -87,7 +88,10 @@ export function AtlasToolbar({
           nodeCount={nodes.length}
           viewWorld={viewWorld}
           onPanTo={onPanTo}
-          onClose={() => setMapOpen(false)}
+          onClose={() => {
+            setMapOpen(false);
+            zoomTrigger.current?.focus({ preventScroll: true });
+          }}
         />
       ) : null}
 
@@ -109,7 +113,7 @@ export function AtlasToolbar({
           align="start"
           className="min-w-[176px]"
           trigger={
-            <button type="button" className="atlas-pill-btn tabular" aria-label={`Zoom ${zoomPercent}%`}>
+            <button ref={zoomTrigger} type="button" className="atlas-pill-btn tabular" aria-label={`Zoom ${zoomPercent}%`}>
               {zoomPercent}% <ChevronDown size={12} aria-hidden />
             </button>
           }

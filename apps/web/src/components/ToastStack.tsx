@@ -5,6 +5,8 @@
  * workspace just did and lets the operator dismiss it early.
  */
 
+import { X } from "lucide-react";
+import { createPortal } from "react-dom";
 import type { ToastItem } from "../state/useToasts";
 
 export interface ToastStackProps {
@@ -19,7 +21,8 @@ export function ToastStack({ toasts, onDismiss, onPause, onResume }: ToastStackP
     return null;
   }
 
-  return (
+  // Modal dialogs hide the workspace root from assistive technology.
+  return createPortal(
     <div className="toast-stack" role="region" aria-label="Notifications" aria-live="polite">
       {toasts.map((toast) => (
         <div
@@ -29,21 +32,28 @@ export function ToastStack({ toasts, onDismiss, onPause, onResume }: ToastStackP
           role={toast.tone === "error" ? "alert" : "status"}
           key={toast.id}
           onMouseEnter={() => onPause?.(toast.id)}
-          onMouseLeave={() => onResume?.(toast.id)}
+          onMouseLeave={(event) => {
+            if (!event.currentTarget.matches(":focus-within")) onResume?.(toast.id);
+          }}
           onFocus={() => onPause?.(toast.id)}
-          onBlur={() => onResume?.(toast.id)}
+          onBlur={(event) => {
+            if (!event.currentTarget.matches(":hover")) onResume?.(toast.id);
+          }}
         >
           <span className="toast-message">{toast.message}</span>
+          {toast.count && toast.count > 1 ? <span className="tabular">×{toast.count}</span> : null}
           <button
             type="button"
             className="toast-dismiss"
             aria-label={`Dismiss notification: ${toast.message}`}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => onDismiss(toast.id)}
           >
-            <span aria-hidden="true">✕</span>
+            <X size={14} aria-hidden="true" />
           </button>
         </div>
       ))}
-    </div>
+    </div>,
+    document.body,
   );
 }

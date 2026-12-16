@@ -1,68 +1,39 @@
-import { DropdownMenu, MenuCheckbox, MenuItem } from "../shared/ui/DropdownMenu";
-import { Check, ChevronDown, SlidersHorizontal } from "lucide-react";
+import { Check } from "lucide-react";
 
 import type { TaskStatus } from "../api/types";
-
 import { TASK_STATUSES, TASK_STATUS_META, formatCount } from "../format";
 import { TaskStatusIcon } from "./StatusBadge";
 
+/** Bar lengths compare the same loaded canvas population, even after selection. */
 export function StatusMenu({
   statuses,
   counts,
   onToggle,
-  onClear,
 }: {
   readonly statuses: ReadonlySet<TaskStatus>;
   readonly counts: Readonly<Record<TaskStatus, number>>;
   readonly onToggle: (status: TaskStatus) => void;
-  readonly onClear: () => void;
 }) {
-  const label =
-    statuses.size === 0
-      ? "Status"
-      : statuses.size === 1
-        ? TASK_STATUS_META[[...statuses][0]].label
-        : `${statuses.size} statuses`;
-
+  const largest = Math.max(1, ...TASK_STATUSES.map(status => counts[status]));
   return (
-    <div className="filter-status">
-      <DropdownMenu
-        label="Filter by status"
-        className="filter-status-menu"
-        matchWidth
-        trigger={
-          <button type="button" className="filter-chip" data-active={statuses.size > 0}>
-            <SlidersHorizontal size={12} aria-hidden />
-            <span>{label}</span>
-            <ChevronDown size={11} aria-hidden />
+    <div className="filter-status" role="group" aria-label="Filter by status">
+      {TASK_STATUSES.map(status => {
+        const selected = statuses.has(status);
+        const count = counts[status];
+        const color = `var(--status-${status}-fg)`;
+        return (
+          <button key={status} type="button" className="filter-status-option"
+            aria-pressed={selected} disabled={!count && !selected} onClick={() => onToggle(status)}>
+            <span style={{ color }} aria-hidden><TaskStatusIcon status={status} size={16} /></span>
+            <span>{TASK_STATUS_META[status].label}</span>
+            <span className="filter-status-bar" aria-hidden>
+              <span style={{ background: color, transform: `scaleX(${count / largest})` }} />
+            </span>
+            <span className="tabular">{formatCount(count)}</span>
+            {selected && <Check size={14} className="filter-status-check" aria-hidden />}
           </button>
-        }
-      >
-        {TASK_STATUSES.map((status) => (
-          <MenuCheckbox
-            key={status}
-            className="filter-status-option"
-            checked={statuses.has(status)}
-            disabled={!counts[status] && !statuses.has(status)}
-            onCheckedChange={() => onToggle(status)}
-            closeOnClick={false}
-          >
-            <span className="filter-status-check" aria-hidden>
-              {statuses.has(status) && <Check size={12} />}
-            </span>
-            <span className="filter-status-icon" data-tone={status} aria-hidden>
-              <TaskStatusIcon status={status} />
-            </span>
-            <span className="filter-status-label">{TASK_STATUS_META[status].label}</span>
-            <span className="tabular muted">{formatCount(counts[status])}</span>
-          </MenuCheckbox>
-        ))}
-        {!!statuses.size && (
-          <MenuItem className="filter-status-clear" onClick={onClear}>
-            Clear status filter
-          </MenuItem>
-        )}
-      </DropdownMenu>
+        );
+      })}
     </div>
   );
 }

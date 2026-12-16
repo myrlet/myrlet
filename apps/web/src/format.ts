@@ -273,6 +273,12 @@ export function formatCompactDateTime(ms: number): string {
     : `${date.getFullYear()}-${day}`;
 }
 
+/** Slot display label for a Task's raw Slot id (`slot-2` → `Slot 2`). */
+export function slotLabel(slotId: string | null): string | null {
+  if (slotId === null) return null;
+  return `Slot ${slotId.replace(/^slot-/, "")}`;
+}
+
 /** Grouped integer for counts (`1,248`). */
 export function formatCount(value: number): string {
   if (!Number.isFinite(value)) {

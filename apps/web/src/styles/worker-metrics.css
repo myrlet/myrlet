@@ -25,7 +25,6 @@
   height: 100%;
   border-radius: var(--radius-sm);
   background: var(--accent);
-  transition: width var(--duration-base) var(--ease-out);
 }
 
 .worker-metric-bar-fill[data-tone="warn"] {
@@ -88,7 +87,29 @@
   border-radius: var(--radius-xs);
   background: var(--bg-well);
   cursor: crosshair;
+  touch-action: pan-y;
 }
+
+.worker-sparkline:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.spark-scale .metric-point {
+  position: absolute;
+  grid-area: 2 / 1;
+  z-index: 1;
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid var(--bg-surface);
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+/* Keep both colors visible when read and write meet on the baseline. */
+.metric-point[data-series="read"] { width: 9px; height: 9px; }
+.metric-point[data-series="write"] { width: 5px; height: 5px; border-width: 1px; }
 
 .worker-sparkline-baseline {
   stroke: var(--border-subtle);

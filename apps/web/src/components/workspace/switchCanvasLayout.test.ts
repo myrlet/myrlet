@@ -51,3 +51,22 @@ it("switches immediately for reduced motion", () => {
   expect(update).toHaveBeenCalledOnce();
   expect(transition).not.toHaveBeenCalled();
 });
+
+it("cancels a pending layout update when the visible projection is reselected", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const skipTransition = vi.fn();
+  let apply!: () => void;
+  Object.defineProperty(document, "startViewTransition", {
+    configurable: true,
+    value: (update: () => void) => {
+      apply = update;
+      return { ready: Promise.resolve(), finished: Promise.resolve(), skipTransition };
+    },
+  });
+  const update = vi.fn();
+  switchCanvasLayout(document.body, update);
+  switchCanvasLayout(document.body);
+  apply();
+  expect(skipTransition).toHaveBeenCalledOnce();
+  expect(update).not.toHaveBeenCalled();
+});

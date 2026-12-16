@@ -1,21 +1,3 @@
-.resource-group .task-deliverable-icon {color:var(--text-secondary)}
-.bench-context .overview-plan-step {position:relative;border:0;isolation:isolate}
-.bench-context .overview-plan-row {grid-template-columns:16px minmax(0,1fr) 12px;gap:2px var(--space-2);padding:var(--space-1) var(--space-2);border-radius:var(--radius-sm);align-items:start}
-.bench-context .overview-plan-mark {background:var(--bg-surface);z-index: var(--z-canvas);align-self:start;margin-top:2px;height:16px}
-.bench-context .overview-plan-title {padding-top:1px}
-.bench-context .overview-plan-duration {padding-top:1px}
-.bench-context .overview-plan-chevron {margin-top:2px}
-.bench-context .overview-plan-step:not(:last-child)::after {content:"";position:absolute;inset-block:16px -12px;inset-inline-start:15.5px;width:1px;background:var(--border-default);pointer-events:none}
-.bench-context .overview-plan-duration {grid-column:2;grid-row:2;justify-self:start;text-align:left;font-size:11px;min-width:0}
-.bench-context .overview-plan-duration:empty {display:none}
-.bench-context .overview-plan-title {grid-column:2;grid-row:1}
-.bench-context .overview-plan-mark {grid-row:1}
-.bench-context .overview-plan-chevron {grid-column:3;grid-row:1}
-.bench-context .overview-plan-step[data-current] {background:transparent}
-.bench-context .overview-plan-step[data-current] .overview-plan-title {font-weight:600;color:var(--text-primary)}
-.bench-context .overview-plan-step[data-current] .overview-plan-mark {background:var(--bg-surface)}
-.bench-context .overview-plan-detail {padding-inline:32px var(--space-2);padding-bottom:var(--space-2);margin:0;color:var(--text-secondary)}
-.current-step-jump {margin-block:var(--space-1);max-width:100%}
 .resource-group .task-deliverable-list { grid-template-columns: minmax(0, 1fr); }
 .resource-group .task-deliverable-list li { min-width: 0; }
 
@@ -52,16 +34,6 @@
   color: color-mix(in srgb, var(--text-muted) 72%, transparent);
 }
 
-/* Run details: a quiet close, a two-column fact grid, and a session ID that
-   scrolls on one line rather than breaking mid-word. */
-.run-telemetry-popover-grid .run-telemetry-session { grid-column: 1 / -1; }
-.run-telemetry-popover-grid .run-telemetry-session .run-telemetry-value {
-  white-space: nowrap;
-  overflow-x: auto;
-  overflow-wrap: normal;
-  word-break: normal;
-}
-
 .task-activity-tab-pane {
   display: flex;
   flex-direction: column;
@@ -87,42 +59,6 @@
 }
 .activity-empty p { max-width: 260px; margin: 0; text-align: center; font-size: var(--type-body); }
 
-.inline-task-desc-summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  list-style: none;
-  padding: var(--space-1) 2px;
-  font-size: var(--type-fact);
-}
-
-.inline-task-desc-summary::-webkit-details-marker {
-  display: none;
-}
-
-.inline-task-desc-chevron {
-  flex: none;
-  color: var(--text-muted);
-  transition: transform 140ms var(--ease-out);
-}
-
-.inline-task-desc-title {
-  flex: none;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.inline-task-desc-preview {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-muted);
-  font-size: var(--type-meta);
-}
-
 .detail-section-inline {
   padding-top: 0;
   border-top: 0;
@@ -137,10 +73,6 @@
 .overview-plan-est-muted {
   color: var(--text-muted);
   font-size: var(--text-xs);
-}
-
-.inline-related-resources-body {
-  margin-top: 6px;
 }
 
 .activity-reasoning-children {
@@ -165,20 +97,21 @@
 }
 
 .activity-controls-unified .activity-search-full {
-  order: 10;
-  flex: 1 1 100%;
+  flex: none;
   min-width: 0;
   max-width: none;
   margin-top: 1px;
 }
 
+/* One closing affordance, including when WebKit supplies its own cancel icon. */
+.activity-search-input::-webkit-search-cancel-button { appearance: none; }
 .activity-search-close {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-xs);
@@ -274,4 +207,3 @@
 
 
 .activity-overflow-menu { min-width: 190px; }
-.inline-related-resources[open] .inline-task-desc-chevron { transform: rotate(90deg); }

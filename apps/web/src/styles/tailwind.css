@@ -28,10 +28,29 @@
   z-index: var(--z-popover);
 }
 @layer components {
+  .ui-tooltip {
+    max-width: min(20rem, calc(100vw - 16px), var(--available-width, 100vw));
+    overflow-wrap: anywhere;
+    pointer-events: none;
+  }
   .ui-popup {
     position: relative;
     inset: auto;
     animation: none;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :is(.ui-popup, .ui-tooltip) {
+      transform-origin: var(--transform-origin, center);
+      transition: transform var(--duration-base) var(--ease-settle), opacity var(--duration-fast) var(--ease-out);
+    }
+    :is(.ui-popup, .ui-tooltip):is([data-starting-style], [data-ending-style]) {
+      opacity: 0;
+      transform: scale(.97);
+    }
+    :is(.ui-popup, .ui-tooltip)[data-ending-style] {
+      transition-duration: var(--duration-fast);
+      transition-timing-function: var(--ease-out);
+    }
   }
   .ui-popup [role^="menuitem"] {
     cursor: pointer;
@@ -47,9 +66,6 @@
   .ui-popup .danger-option {
     color: var(--status-cancelled-fg);
   }
-  .run-telemetry-popover {
-    max-height: min(480px, var(--available-height));
-  }
   .workspace-settings-trigger,
   .fleet-nav {
     flex: none;
@@ -64,6 +80,6 @@
     max-height: none;
   }
   .worker-tool .json-tree {
-    max-height: 60dvh;
+    max-height: min(60dvh, calc(90dvh - 112px));
   }
 }

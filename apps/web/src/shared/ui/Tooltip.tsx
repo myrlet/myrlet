@@ -3,13 +3,13 @@ import type { ReactElement } from "react";
 
 export function Tooltip({ label, children }: { label: string; children: ReactElement }) {
   return (
-    <Base.Root>
+    <Base.Root disableHoverablePopup>
       <Base.Trigger render={children} delay={150} />
       <Base.Portal>
-        <Base.Positioner sideOffset={6} className="z-popover">
+        <Base.Positioner sideOffset={6} collisionPadding={8} className="z-popover pointer-events-none">
           <Base.Popup
             role="tooltip"
-            className="rounded-control border border-line bg-raised px-2 py-1 text-xs text-ink shadow-lg"
+            className="ui-tooltip rounded-control border border-line bg-raised px-2 py-1 text-xs text-ink shadow-lg"
           >
             {label}
           </Base.Popup>

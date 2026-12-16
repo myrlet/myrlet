@@ -1,6 +1,7 @@
 /** Workspace navigation chrome: one 48px row with brand, Space scope, projection switcher, filters, fleet, List, and Settings. */
 
-import { GitBranch, Layers, ListTree } from "lucide-react";
+import { isPlainKey } from "../../shared/ui/isPlainKey";
+import { CircleAlert, GitBranch, Layers, ListTree, Server, WifiOff } from "lucide-react";
 import { useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
@@ -13,6 +14,7 @@ import type { WorkspaceProjection } from "../../model/workspaceMode";
 import type { Theme } from "../../state/useAppearance";
 import type { ConnectionStatus } from "../../state/useHub";
 import { FilterPopover, LeftIsland, RightIsland } from "../CanvasIslands";
+import { CapacityBar } from "../workers/SlotBar";
 import { SpacePicker } from "../SpacePicker";
 
 const CONNECTION_LABELS: Readonly<Record<ConnectionStatus, string>> = {
@@ -109,12 +111,10 @@ export function WorkspaceChrome({
   const totalWorkerCount = workers.length;
   const pendingWorkerCount = workers.filter((w) => !w.revoked && w.approval === "pending").length;
   const reported = online.filter((w) => isWorkerSchedulable(w) && w.inventory != null);
-  const occupiedSlotCount = reported.length
-    ? reported.reduce((sum, w) => sum + Math.min(w.activeTasks, w.inventory!.slots), 0)
-    : "—";
-  const totalSlotCount = reported.length ? reported.reduce((sum, w) => sum + w.inventory!.slots, 0) : "—";
+  const occupiedSlotCount = reported.reduce((sum, w) => sum + Math.min(w.activeTasks, w.inventory!.slots), 0);
+  const totalSlotCount = reported.reduce((sum, w) => sum + w.inventory!.slots, 0);
   const workerTotalLabel = `${onlineWorkerCount}/${totalWorkerCount}`;
-  const slotLabel = `${occupiedSlotCount}/${totalSlotCount} slots occupied`;
+  const slotLabel = reported.length ? `${occupiedSlotCount}/${totalSlotCount} slots occupied` : "Slot capacity unavailable";
   const pendingLabel = pendingWorkerCount > 0 ? ` · ${pendingWorkerCount} pending approval` : "";
   const workerTooltip = `${CONNECTION_LABELS[connection]} · ${onlineWorkerCount}/${totalWorkerCount} Workers online · ${slotLabel}${pendingLabel}`;
   const nonHealthy = connection !== "connected";
@@ -123,11 +123,14 @@ export function WorkspaceChrome({
      selection and focus together, Home/End jump to either end. */
   const projectionRefs = useRef(new Map<WorkspaceProjection, HTMLButtonElement>());
   const onProjectionKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
-    if (event.nativeEvent.isComposing) return;
+    if (!isPlainKey(event)) return;
     const keys = ["ArrowRight", "ArrowLeft", "Home", "End"];
     if (!keys.includes(event.key)) return;
     event.preventDefault();
-    const currentIndex = PROJECTIONS.findIndex((entry) => entry.id === projection);
+    // Keyboard focus can already be on the next tab while the previous
+    // view transition is still waiting for its first frame.
+    const focused = PROJECTIONS.findIndex(entry => projectionRefs.current.get(entry.id) === event.target);
+    const currentIndex = focused >= 0 ? focused : PROJECTIONS.findIndex(entry => entry.id === projection);
     const nextIndex =
       event.key === "Home"
         ? 0
@@ -157,11 +160,6 @@ export function WorkspaceChrome({
               tasksTruncated={tasksTruncated}
               onSelectSpace={onSelectSpace}
             />
-            {spacesError ? (
-              <span className="workspace-catalog-error" role="status" title={spacesError}>
-                Space catalog unavailable; showing Task Spaces.
-              </span>
-            ) : null}
           </div>
         </div>
         <div
@@ -215,14 +213,20 @@ export function WorkspaceChrome({
             type="button"
             className="workspace-bar-action fleet-trigger tabular rounded-full border border-line bg-well"
             title={workerTooltip}
-            aria-label={`Workers ${workerTotalLabel} · ${slotLabel}`}
+            aria-label={`Workers ${workerTotalLabel} · ${slotLabel}${nonHealthy ? " · Last reported" : ""}`}
             aria-haspopup="dialog"
             onClick={onToggleWorkers}
           >
-            <span className="connection-dot" data-state={onlineWorkerCount ? "online" : "offline"} />
+            <span className="connection-dot" data-state={nonHealthy ? "unknown" : onlineWorkerCount ? "online" : "offline"} />
+            <Server className="fleet-trigger-icon" size={13} aria-hidden />
             <span>Workers</span> {workerTotalLabel}{" "}
             <span className="fleet-occupancy">
-              · {occupiedSlotCount}/{totalSlotCount}
+              {reported.length ? (
+                <>
+                  <CapacityBar compact occupied={occupiedSlotCount} slots={totalSlotCount} />
+                  {occupiedSlotCount}/{totalSlotCount} slots
+                </>
+              ) : "Slots —"}
             </span>
           </button>
           {!workerSlotsActive && (
@@ -241,17 +245,6 @@ export function WorkspaceChrome({
               onClearIsolation={onClearIsolation}
             />
           )}
-
-          {nonHealthy ? (
-            <span
-              className="workspace-health"
-              data-state={connection}
-              role="status"
-              title={`${CONNECTION_LABELS[connection]} — Worker and Snapshot facts may be last known.`}
-            >
-              {CONNECTION_LABELS[connection]}
-            </span>
-          ) : null}
 
           <div className="mode-switch" role="group" aria-label="Task list panel">
             <button
@@ -287,6 +280,22 @@ export function WorkspaceChrome({
           />
         </div>
       </div>
+      {(nonHealthy || spacesError) && (
+        <div className="workspace-notices" role="status">
+          {nonHealthy && (
+            <span className="workspace-health" data-state={connection}>
+              <WifiOff size={13} aria-hidden />
+              {CONNECTION_LABELS[connection]} Showing last known data
+            </span>
+          )}
+          {spacesError && (
+            <span className="workspace-catalog-error" title={spacesError}>
+              <CircleAlert size={13} aria-hidden />
+              Space catalog unavailable. Showing Task Spaces.
+            </span>
+          )}
+        </div>
+      )}
     </header>
   );
 }

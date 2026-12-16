@@ -53,6 +53,8 @@
   --duration-base: 180ms;
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  /* Short direct interactions settle just past their destination. */
+  --ease-settle: cubic-bezier(0.22, 1.18, 0.4, 1);
   --transition-colors: background-color 120ms var(--ease-out),
     border-color 120ms var(--ease-out), color 120ms var(--ease-out);
   --transition-control: background-color 120ms var(--ease-out),

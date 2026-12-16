@@ -10,8 +10,8 @@ interface AtlasEmptyBoardProps {
   /** A status set or query narrowed the board, even if no status is named. */
   readonly filterActive?: boolean;
   readonly onClearFilter: () => void;
-  /** Present only while the Active perspective excludes the history in All. */
-  readonly onShowAll?: () => void;
+  /** Clear the current Worker and perspective along with any status filters. */
+  readonly showAll: boolean;
   /** Number of isolated terminal Tasks tucked into the bottom History Ledger. */
   readonly standaloneHistoryCount?: number;
   /** Expands the bottom History Ledger directly from the quiet canvas. */
@@ -29,7 +29,7 @@ export function AtlasEmptyBoard({
   activeStatusLabel,
   filterActive = false,
   onClearFilter,
-  onShowAll,
+  showAll,
   standaloneHistoryCount = 0,
   onOpenHistory,
 }: AtlasEmptyBoardProps) {
@@ -38,16 +38,9 @@ export function AtlasEmptyBoard({
       <div className="pane-empty atlas-empty">
         <Waypoints size={20} aria-hidden="true" />
         <span className="pane-empty-title">No Tasks match the current filters</span>
-        {onShowAll === undefined ? null : (
-          <button type="button" className="button button-sm" onClick={onShowAll}>
-            View all Tasks
-          </button>
-        )}
-        {activeStatusLabel === null ? null : (
-          <button type="button" className="button button-sm button-ghost" onClick={onClearFilter}>
-            Clear status filters
-          </button>
-        )}
+        <button type="button" className="button button-sm" onClick={onClearFilter}>
+          {showAll ? "View all Tasks" : "Clear status filters"}
+        </button>
       </div>
     );
   }

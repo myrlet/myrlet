@@ -112,6 +112,7 @@ export function WorkerEditForm({
           value={draftRole}
           onChange={(event) => onDraftRoleChange(event.target.value)}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
             if (event.key === "Enter") {
               event.preventDefault();
               addRole(draftRole);

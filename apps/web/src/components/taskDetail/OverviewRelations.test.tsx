@@ -49,7 +49,7 @@ describe("Relations completeness", () => {
     );
 
     expect(screen.queryByText(/Standalone task/i)).toBeNull();
-    expect(screen.getByText("Downstream (1)")).toBeTruthy();
+    expect(screen.getByText("Downstream")).toBeTruthy();
     expect(screen.getByText("Build after publish")).toBeTruthy();
     expect(screen.queryAllByText("Upstream dependencies")).toHaveLength(0);
   });
@@ -87,6 +87,18 @@ describe("Relations completeness", () => {
         snapshotTasks={[makeSnapshot("FFFFFF0000000006", { kind: "coordination", status: "active", title: "Release" })]}
       />,
     );
-    expect(screen.getByRole("button", { name: "Open parent Task FFFFFF0000000006 (Group active)" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open parent Task Release · FFFFFF0000000006 (Group active)" })).toBeTruthy();
   });
+});
+
+it("keeps finished prerequisites accessible when blockers are already shown", () => {
+  const task = makeTaskRecord("held", { status: "held", task: { dependencies: ["wait", "done"] },
+    blockedBy: [{ taskId: "wait", status: "idle" }] });
+  render(<Relations task={task} tree={null} blockersShown snapshotTasks={[
+    makeSnapshot("wait", { status: "idle", title: "Already listed" }),
+    makeSnapshot("done", { status: "finished", title: "Ready" }),
+  ]} />);
+  expect(screen.getByText("Other upstream")).toBeTruthy();
+  expect(screen.getByText("Ready")).toBeTruthy();
+  expect(screen.queryByText("Already listed")).toBeNull();
 });

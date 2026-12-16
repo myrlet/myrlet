@@ -11,6 +11,7 @@
  */
 
 import { useState } from "react";
+import { TrailAnt } from "../TrailAnt";
 
 import { executionStatusOf, isTaskTerminal } from "../../model/taskState";
 import type { AtlasEdge, AtlasEdgeKind, AtlasSubgraph } from "../workAtlasLayout";
@@ -71,10 +72,23 @@ interface AtlasEdgeLayerProps {
   readonly height: number;
   readonly edges: readonly AtlasEdge[];
   readonly subgraph: AtlasSubgraph | null;
+  readonly traceFrom?: string | null;
 }
 
-export function AtlasEdgeLayer({ width, height, edges, subgraph }: AtlasEdgeLayerProps) {
+export function AtlasEdgeLayer({ width, height, edges, subgraph, traceFrom }: AtlasEdgeLayerProps) {
   const [hoveredEdgeKey, setHoveredEdgeKey] = useState<string | null>(null);
+  // Several routes can share a port. Trace it only once, and keep high-degree
+  // nodes quiet. Only inspection triggers a walk, never a status change.
+  const traced: AtlasEdge[] = [];
+  if (traceFrom && subgraph && !hoveredEdgeKey) {
+    for (const edge of edges) {
+      if (edge.targetId !== traceFrom && edge.sourceId !== traceFrom) continue;
+      if (!subgraph.edgeKeys.has(edge.key)) continue;
+      if (traced.some(other => other.targetX === edge.targetX && other.targetY === edge.targetY)) continue;
+      traced.push(edge);
+      if (traced.length === 3) break;
+    }
+  }
   return (
     <svg
       className="atlas-edges"
@@ -206,6 +220,12 @@ export function AtlasEdgeLayer({ width, height, edges, subgraph }: AtlasEdgeLaye
           </g>
         );
       })}
+      {traced.map(edge => (
+        <g className="atlas-trail" key={`${traceFrom}-${edge.key}`} style={{ offsetPath: `path("${edge.path}")` }}>
+          <ellipse rx="10" ry="6.5" fill="var(--bg-canvas)" />
+          <g transform="translate(-10.5 -7)"><TrailAnt /></g>
+        </g>
+      ))}
     </svg>
   );
 }

@@ -88,6 +88,8 @@
 }
 
 .detail-error-message {
+  max-height: min(4lh, 18dvh);
+  overflow: auto;
   overflow-wrap: anywhere;
 }
 
@@ -98,72 +100,24 @@
   flex: none;
 }
 
+@media (max-width: 520px) {
+  .detail-error {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--space-1) var(--space-2);
+  }
+  .detail-error-actions {
+    grid-column: 2;
+    justify-self: end;
+  }
+}
+
 .detail-error-actions .button {
   color: var(--status-cancelled-fg);
 }
 
 .detail-error-actions .icon-button {
   color: var(--status-cancelled-fg);
-}
-
-.run-telemetry-detail {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
-  min-width: 0;
-}
-
-.run-telemetry-label {
-  flex: none;
-  color: var(--text-muted);
-  font-size: var(--text-2xs);
-  letter-spacing: 0.02em;
-}
-
-.run-telemetry-value {
-  min-width: 0;
-  color: var(--text-primary);
-  font-size: var(--text-xs);
-  overflow-wrap: anywhere;
-}
-
-.run-telemetry-value.mono {
-  font-size: var(--text-xs);
-}
-
-/* The final native turn's ending: a muted observation, never a success badge. */
-.run-telemetry-end-value {
-  color: var(--text-secondary);
-}
-
-.run-telemetry-end[data-tone="completed"] .run-telemetry-end-value {
-  color: var(--status-finished-fg);
-}
-
-.run-telemetry-end[data-tone="failed"] .run-telemetry-end-value,
-.run-telemetry-end[data-tone="interrupted"] .run-telemetry-end-value {
-  color: var(--status-cancelled-fg);
-}
-
-.run-telemetry-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex: none;
-  height: 20px;
-  padding: 0 5px;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: none;
-  color: var(--text-secondary);
-  font-size: var(--text-2xs);
-  font-weight: 500;
-  transition: var(--transition-colors);
-}
-
-.run-telemetry-toggle:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
 }
 
 /* Filter row plus the local search field, on one wrapping line. */

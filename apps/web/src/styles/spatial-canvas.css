@@ -111,12 +111,6 @@
   min-width: 0;
 }
 
-/* Inside an island the filter controls drop their own chip chrome: the island
-   already draws the glass surface, so nested pills read as one control. */
-.island-center .filter-chip {
-  height: 30px;
-}
-
 .island-center .perspective-switch {
   background: color-mix(in srgb, var(--bg-well) 65%, transparent);
 }
@@ -138,7 +132,7 @@
   padding: 0 var(--space-1) 0 var(--space-2);
   border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  background: var(--bg-well);
   color: var(--text-primary);
   font-size: var(--text-xs);
   white-space: nowrap;
@@ -550,38 +544,24 @@
 .atlas-group-frame {
   position: absolute;
   z-index: var(--z-canvas);
-  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--border-default));
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-xl);
-  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  background: color-mix(in srgb, var(--bg-well) 82%, transparent);
   transition: background-color var(--duration-base) var(--ease-out);
   pointer-events: none;
 }
 
 .atlas-group-frame[data-collapsed="true"] {
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  background: var(--bg-well);
 }
 
-/* Dark surfaces need a brighter hairline and a deeper tint to read as a frame. */
-:root[data-theme="dark"] .atlas-group-frame,
-:root:not([data-theme="light"]) .atlas-group-frame {
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--border-strong));
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-}
-
-:root[data-theme="dark"] .atlas-group-head,
-:root:not([data-theme="light"]) .atlas-group-head {
-  background: color-mix(in srgb, var(--bg-surface) 82%, transparent);
-}
 
 .atlas-group-head {
   display: flex;
   align-items: center;
   gap: 6px;
   height: 34px;
-  margin: 5px 6px 0;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--bg-surface) 70%, transparent);
+  margin: 5px var(--space-4) 0 var(--space-2);
   pointer-events: auto;
   cursor: default;
 }
@@ -605,6 +585,23 @@
   transition: var(--transition-colors);
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .atlas-group-toggle svg { transition: transform var(--duration-base) var(--ease-settle); }
+}
+.atlas-group-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+.atlas-group-totals {
+  display: flex;
+  gap: 2px var(--space-2);
+  flex-wrap: wrap;
+  justify-content: end;
+  font-size: var(--type-fact);
+  color: var(--text-secondary);
+}
+.atlas-group-totals > span { display: inline-flex; align-items: center; gap: 2px; }
+.atlas-group-totals [data-status="running"] { color: var(--status-running-fg); }
+.atlas-group-totals [data-status="cancelled"] { color: var(--status-cancelled-fg); }
+.atlas-group-totals [data-status="idle"] { color: var(--status-idle-fg); }
+.atlas-stage[data-low-zoom] .atlas-group-totals { font-size: var(--text-lg); }
 .atlas-group-toggle::after {
   content: "";
   position: absolute;
@@ -628,14 +625,22 @@
 .atlas-group-summary {
   flex: none;
   color: var(--text-muted);
-  font-size: var(--text-2xs);
+  font-size: var(--type-meta);
+}
+.atlas-group-summary {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .atlas-group-bar {
   display: flex;
   gap: 2px;
-  height: 3px;
-  margin: 3px var(--space-3) 0;
+  height: 4px;
+  width: 110px;
+  margin-left: var(--space-2);
   border-radius: 2px;
   overflow: hidden;
 }
@@ -681,6 +686,12 @@
   color: var(--text-muted);
 }
 
+.atlas-group-frame[data-collapsed="true"] .atlas-group-bar {
+  display: none;
+}
+.atlas-group-head :is(.atlas-group-title, .atlas-group-summary, .atlas-group-count) {
+  font-size: clamp(var(--type-fact), calc(11px / var(--atlas-zoom, 1)), 17px);
+}
 .atlas-group-segment {
   flex-grow: 1;
   flex-basis: 0;
@@ -723,6 +734,28 @@
   min-width: 0;
 }
 
+.compact-relation-return {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-canvas);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-default);
+  padding-inline: var(--space-2);
+  margin-bottom: var(--space-1);
+  background: var(--bg-raised);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-size: var(--type-fact);
+  cursor: pointer;
+}
+.compact-relation-return .tabular { margin-inline-start: auto; color: var(--text-secondary); }
+.compact-relation-return > :not(.truncate) { flex: none; }
+.compact-relation-return + .atlas-compact-rows .atlas-compact-row {
+  scroll-margin-block-start: calc(var(--control-default) + var(--space-2));
+}
 .atlas-compact-rows {
   display: flex;
   flex-direction: column;
@@ -760,11 +793,10 @@
   background: transparent;
   border: 0;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-rows: auto auto;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   column-gap: 8px;
-  row-gap: 2px;
+  row-gap: var(--space-1);
   flex: 1 1 auto;
   min-width: 0;
   padding: 8px 10px;
@@ -783,7 +815,7 @@
 }
 
 .atlas-compact-select > .status-badge {
-  grid-row: 1 / span 2;
+  grid-row: 1;
   align-self: start;
 }
 
@@ -791,10 +823,12 @@
   grid-column: 2;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
   color: var(--text-primary);
-  font-size: var(--text-sm);
+  font-size: var(--type-body);
   font-weight: 550;
   line-height: 1.3;
 }
@@ -803,27 +837,43 @@
   grid-column: 2;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
   color: var(--text-secondary);
   font-size: var(--text-xs);
   line-height: 1.25;
 }
 
+.atlas-compact-select .triage-progress {
+  grid-column: 2;
+  font-size: var(--text-xs);
+  gap: 3px;
+  min-width: 0;
+  color: var(--text-secondary);
+}
+.atlas-compact-select .triage-line {
+  gap: 4px;
+}
+.atlas-compact-meta .triage-executor {
+  gap: 3px;
+  color: var(--text-secondary);
+}
 .atlas-compact-meta {
-  max-width: 72px;
-  overflow: hidden;
-  grid-column: 3;
-  grid-row: 1 / span 2;
+  min-width: 0;
+  grid-column: 2;
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
+  align-items: center;
+  gap: var(--space-2);
   color: var(--text-muted);
-  font-size: var(--text-2xs);
+  font-size: var(--type-meta);
   line-height: 1.2;
   white-space: nowrap;
 }
+.atlas-compact-updated { margin-inline-start: auto; }
+.atlas-compact-meta .triage-executor > svg { width: 14px; height: 14px; }
+.atlas-compact-signal:empty { display: none; }
 
 .atlas-compact-relations {
   display: inline-flex;

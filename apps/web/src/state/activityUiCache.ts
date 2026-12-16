@@ -9,8 +9,13 @@
 
 import type { ActivityFilter } from "../model/activityFilters";
 
+/** A row survives reflow, while a pixel offset also covers controls and empty states. */
+export type ActivityPosition = "end" | "top" | number | { seq: number; offset: number; top: number };
+
 export interface ActivityUiState {
-  readonly scrollTop?: number;
+  readonly position?: ActivityPosition;
+  /** Unsearched reading position for each filter, retained across tab switches. */
+  readonly positions?: Partial<Record<ActivityFilter, ActivityPosition>>;
   readonly filter: ActivityFilter;
   readonly query: string;
   readonly expanded: ReadonlySet<number>;

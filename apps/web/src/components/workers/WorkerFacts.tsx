@@ -31,7 +31,7 @@ export function WorkerFacts({ worker }: Pick<WorkerFactsProps, "worker">) {
           {executors.length > 0 ? <span className="worker-section-note tabular">{executors.length}</span> : null}
         </header>
         {executors.length === 0 ? (
-          <p className="worker-section-empty">No execution backends reported.</p>
+          <p className="worker-section-empty">Not reported</p>
         ) : (
           <ul className="worker-backend-list" aria-label="Reported harnesses">
             {executors.map((executor, index) => {
@@ -54,16 +54,12 @@ export function WorkerFacts({ worker }: Pick<WorkerFactsProps, "worker">) {
                       Default
                     </span>
                   ) : null}
-                  {isProcess ? (
-                    <span className="worker-backend-badge" data-tone="muted">
-                      Process
-                    </span>
-                  ) : (
+                  {!isProcess && (
                     <span
                       className="worker-section-note mono"
                       title="Advisory models reported by this Worker for this Harness"
                     >
-                      {models.length === 0 ? "Model: Harness default" : `Models: ${models.join(", ")}`}
+                      {models.length === 0 ? "Harness default" : models.join(", ")}
                     </span>
                   )}
                 </li>

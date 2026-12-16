@@ -1,223 +1,164 @@
-/**
- * Browsable Round history for one Task.
- *
- * The history is a bounded, ascending list from `GET /v1/tasks/{id}/rounds`
- * with a Load more continuation; selecting a Round reads its detail and a
- * round-filtered Activity page. Every fact is the Hub's: a settled Round is not
- * "all steps done", an unreported usage stays absent, and an open Round is
- * labelled Open rather than assumed running. The list keeps its scroll position
- * while detail reads; only the explicit Round selection changes the reader.
- */
-
-import { useId, useState } from "react";
-import type { RefObject } from "react";
-import { ChevronRight, Clock } from "lucide-react";
-
-import type { HubClient } from "../../api/client";
-import type { RoundSummary, TaskRecord } from "../../api/types";
-import {
-  formatCount,
-  formatDuration,
-  formatRelativeTime,
-  formatRoundCounts,
-} from "../../format";
-import { roundOutcomeLabel, formatRoundTotals } from "../../model/taskRounds";
-import { tokenCount } from "../../model/triage";
-import { useRoundDetail, useRoundHistory } from "../../state/useRoundHistory";
+import { useRef } from "react";
+import { ArrowDown, ChevronRight, Copy, Fingerprint, ListChecks } from "lucide-react";
+import type { TaskRecord } from "../../api/types";
+import { formatCompactDateTime, formatDuration, formatTimestamp } from "../../format";
+import { roundOutcomeLabel } from "../../model/taskRounds";
+import { RoundUsage } from "./TokenUsage";
+import { useTaskCardFacts } from "../../state/TaskCardFacts";
+import type { useRoundDetail } from "../../state/useRoundHistory";
 import { DetailSection } from "./DetailSection";
 import { MarkdownText } from "./MarkdownText";
 import { PlanSection } from "./ExecutionPlan";
 
-function RoundRow({
-  round,
-  open,
-  selected,
-  onSelect,
-}: {
-  readonly round: RoundSummary;
-  readonly open: boolean;
-  readonly selected: boolean;
-  readonly onSelect: () => void;
-}) {
-  const usage = tokenCount(round.usage);
-  return (
-    <li>
-      <button
-        type="button"
-        className="round-row"
-        data-selected={selected || undefined}
-        data-open={open || undefined}
-        aria-pressed={selected}
-        aria-label={`Round ${round.number}, ${roundOutcomeLabel(round.reason, round.endedAtMs)}`}
-        onClick={onSelect}
-      >
-        <ChevronRight size={12} className="round-row-chevron" aria-hidden />
-        <span className="round-row-number mono">Round {round.number}</span>
-        <span className="round-row-outcome">{roundOutcomeLabel(round.reason, round.endedAtMs)}</span>
-        <span className="round-row-steps tabular">{formatRoundCounts(round.knownSteps, round.completedSteps)} steps</span>
-        <span className="round-row-time tabular" title={new Date(round.startedAtMs).toLocaleString()}>
-          {open ? "open" : `${formatDuration(round.startedAtMs, round.endedAtMs)}`}
-        </span>
-        <span className="round-row-usage tabular" title={usage === null ? "Usage not reported" : "Reported token total"}>
-          {usage === null ? "— tok" : `${formatCount(usage)} tok`}
-        </span>
-      </button>
-    </li>
-  );
-}
-
 function RoundDetailView({
   task,
-  number,
-  clientRef,
+  read,
+  available,
+  onLatest,
+  onCopyText,
 }: {
   readonly task: TaskRecord;
-  readonly number: number;
-  readonly clientRef: RefObject<HubClient | null>;
+  readonly onLatest?: () => void;
+  readonly onCopyText: (label: string, text: string) => void;
+  readonly read: ReturnType<typeof useRoundDetail>;
+  readonly available: boolean;
 }) {
-  const { detail, loading, error } = useRoundDetail({
-    taskId: task.id,
-    number,
-    clientRef,
-    revision: task.updatedAtMs,
-  });
-  if (loading && detail === null) {
-    return <p className="reading-empty" role="status">Loading Round {number}…</p>;
-  }
+  const steps = useRef<HTMLDivElement>(null);
+  const { nowMs = Date.now() } = useTaskCardFacts();
+  const { detail, error } = read;
   if (error !== null) {
-    return <p className="reading-empty" role="alert">{error}</p>;
+    return (
+      <div className="alert alert-error round-load-error" role="alert">
+        <span>{error}</span>
+        <button type="button" className="button button-sm" disabled={read.loading} onClick={event => {
+          event.currentTarget.closest<HTMLElement>(".round-history-detail")?.focus({ preventScroll: true });
+          read.retry();
+        }}>Retry</button>
+      </div>
+    );
   }
   if (detail === null) {
-    return <p className="reading-empty" role="status">Round {number} was not found.</p>;
+    return (
+      <p className="reading-empty" role="status">
+        {available ? "Loading round…" : "Round unavailable."}
+      </p>
+    );
   }
-  const usage = tokenCount(detail.usage);
+  const open = detail.endedAtMs === null;
+  const started = formatCompactDateTime(detail.startedAtMs);
+  const ended = detail.endedAtMs === null ? null : formatCompactDateTime(detail.endedAtMs);
+  const sameDate = detail.endedAtMs !== null && new Date(detail.startedAtMs).toDateString() === new Date(detail.endedAtMs).toDateString();
+  const range = ended && started === ended
+    ? `${started}${formatTimestamp(detail.startedAtMs).slice(-3)} → ${formatTimestamp(detail.endedAtMs).slice(-8)}`
+    : ended ? `${started} → ${sameDate ? ended.slice(-5) : ended}` : started;
+  const end = detail.endedAtMs ?? (nowMs >= detail.startedAtMs ? nowMs : null);
+  const plan = (
+    <PlanSection
+      steps={detail.progress}
+      status={task.kind === "execution" ? task.status : "finished"}
+      roundNumber={detail.number}
+      live={open}
+    />
+  );
+  const result = detail.result;
+  const resultFirst = !open && !!result?.trim();
+  const request = detail.requestId;
   return (
     <div className="round-detail">
       <DetailSection
         className="round-detail-summary"
-        title={`Round ${detail.number}`}
+        title={range}
+        label={`Round ${detail.number}`}
+        actions={onLatest && (
+          <button type="button" className="task-section-link" aria-label="Go to latest" onClick={onLatest}>
+            Latest <ChevronRight size={14} aria-hidden />
+          </button>
+        )}
         meta={
-          <span>
-            {roundOutcomeLabel(detail.reason, detail.endedAtMs)}
-            {detail.requestId === null ? null : ` · request ${detail.requestId}`}
-          </span>
+          <>
+            <span>{roundOutcomeLabel(detail.reason, detail.endedAtMs)}</span>
+            {request && (
+              <button type="button" className="bench-copy round-request mono" aria-label="Copy request ID"
+                title={`Request · ${request}`} onClick={() => onCopyText("Request ID", request)}>
+                <Fingerprint size={13} aria-hidden />{request.slice(-6)}
+              </button>
+            )}
+          </>
         }
       >
-        <dl className="round-detail-facts">
-          <div>
-            <dt>Started</dt>
-            <dd>{formatRelativeTime(detail.startedAtMs)}</dd>
+        <dl className="round-detail-facts" data-open={open || undefined}>
+          <div className="visually-hidden">
+            <dt>Started</dt><dd>{formatTimestamp(detail.startedAtMs)}</dd>
+            {detail.endedAtMs !== null && <><dt>Ended</dt><dd>{formatTimestamp(detail.endedAtMs)}</dd></>}
           </div>
           <div>
-            <dt>Ended</dt>
-            <dd>{detail.endedAtMs === null ? "Open" : formatRelativeTime(detail.endedAtMs)}</dd>
+            <dt>{open ? "Elapsed" : "Duration"}</dt>
+            <dd className="tabular">{formatDuration(detail.startedAtMs, end)}</dd>
           </div>
           <div>
-            <dt>Steps</dt>
-            <dd className="tabular">{formatRoundCounts(detail.knownSteps, detail.completedSteps)}</dd>
-          </div>
-          <div>
-            <dt>Usage</dt>
-            <dd className="tabular">{usage === null ? "Not reported" : `${formatCount(usage)} tok`}</dd>
+            <dt className="visually-hidden">Usage</dt>
+            <RoundUsage usage={detail.usage} />
           </div>
         </dl>
       </DetailSection>
-      <PlanSection
-        steps={detail.progress}
-        status={task.kind === "execution" ? task.status : "finished"}
-        roundNumber={detail.number}
-        live={detail.endedAtMs === null}
-      />
-      <DetailSection title="Round result">
-        {detail.result === null || detail.result.trim() === "" ? (
-          <p className="reading-empty" role="status">No complete result was captured for this Round.</p>
+      {!resultFirst && plan}
+      <DetailSection title="Result" label="Round result" className="round-result" actions={result && result.trim() && (
+        <>
+          {resultFirst && !!detail.progress?.length && (
+            <button type="button" className="bench-copy round-plan-link" aria-label="View plan"
+              title="View plan" onClick={() => {
+                const target = steps.current;
+                const disclosure = target?.querySelector<HTMLDetailsElement>(".overview-plan-disclosure");
+                if (disclosure) disclosure.open = true;
+                target?.focus({ preventScroll: true });
+                target?.scrollIntoView({ block: "start" });
+              }}>
+              <ListChecks size={14} aria-hidden />Plan
+              <ArrowDown size={12} aria-hidden />
+            </button>
+          )}
+          <button type="button" className="bench-copy" onClick={() => onCopyText(`Round ${detail.number} result`, result)}>
+            <Copy size={13} aria-hidden /> Copy
+          </button>
+        </>
+      )}>
+        {!result?.trim() ? (
+          <p className="round-result-empty" role="status">
+            {detail.endedAtMs === null
+              ? "This round is still open. No result yet."
+              : "No complete result was captured for this Round."}
+          </p>
         ) : (
-          <MarkdownText markdown={detail.result} />
+          <MarkdownText markdown={result} />
         )}
       </DetailSection>
+      {resultFirst && (
+        <div className="round-plan-target" ref={steps} tabIndex={-1}>{plan}</div>
+      )}
     </div>
   );
 }
 
-export function RoundHistoryView({
-  task,
-  clientRef,
-}: {
-  readonly task: TaskRecord;
-  readonly clientRef: RefObject<HubClient | null>;
+export function RoundHistoryView({ task, read, available, selectedNumber, onLatest, onCopyText }: {
+  task: TaskRecord;
+  read: ReturnType<typeof useRoundDetail>;
+  available: boolean;
+  selectedNumber: number;
+  onLatest: () => void;
+  onCopyText: (label: string, text: string) => void;
 }) {
-  const { rounds, loading, loadingMore, error, hasMore, loadMore, retry, awaitingFirstPage } = useRoundHistory({
-    taskId: task.id,
-    clientRef,
-    revision: task.rounds.observed * 1_000_000 + task.rounds.settled,
-  });
-  // The newest Round may be beyond the first page. Its number follows from the
-  // gapless, Task-local sequence, even before that page has loaded.
-  const [choice, setChoice] = useState<{ taskId: string; number: number } | null>(null);
-  const selectedNumber = choice?.taskId === task.id ? choice.number : task.rounds.current ?? (task.rounds.observed || null);
-  const listId = useId();
-  const pending = loading || (rounds.length === 0 && awaitingFirstPage);
-
+  if (!selectedNumber) {
+    return <p className="reading-empty" role="status">No Rounds yet. A Round opens when execution actually begins.</p>;
+  }
   return (
-    <div className="round-history">
-      <section className="round-history-list" aria-label="Round history">
-        <header className="round-history-head">
-          <span className="round-history-title">Rounds</span>
-          <span className="round-history-count tabular" title="Settled / observed Rounds">
-            {formatRoundTotals(task.rounds)}
-          </span>
-          <span className="round-history-active tabular" title="Measured execution across Rounds">
-            <Clock size={12} aria-hidden /> {task.rounds.activeMs > 0 ? formatDuration(0, task.rounds.activeMs) : "—"}
-          </span>
-        </header>
-        {error !== null ? (
-          <div className="alert alert-error" role="alert">
-            <span>{error}</span>
-            <button type="button" className="button button-sm" onClick={() => void retry()}>
-              Retry
-            </button>
-          </div>
-        ) : rounds.length === 0 ? (
-          <p className="reading-empty" role="status">
-            {pending ? "Loading Rounds…" : "No Rounds yet. A Round opens when execution actually begins."}
-          </p>
-        ) : (
-          <ul id={listId} className="round-list" aria-label="Rounds">
-            {rounds.map((round) => (
-              <RoundRow
-                key={round.number}
-                round={round}
-                open={round.endedAtMs === null}
-                selected={round.number === selectedNumber}
-                onSelect={() => setChoice({ taskId: task.id, number: round.number })}
-              />
-            ))}
-          </ul>
-        )}
-        {hasMore ? (
-          <button
-            type="button"
-            className="button button-sm round-more"
-            aria-busy={loadingMore ? "true" : undefined}
-            disabled={loadingMore}
-            onClick={() => void loadMore()}
-          >
-            {loadingMore ? "Loading…" : "Load more Rounds"}
-          </button>
-        ) : null}
-      </section>
-      <section className="round-history-detail" aria-label="Selected Round">
-        {selectedNumber === null ? (
-          <p className="reading-empty" role="status">Select a Round to read its plan and result.</p>
-        ) : (
-          <RoundDetailView
-            key={`${task.id}:${selectedNumber}`}
-            task={task}
-            number={selectedNumber}
-            clientRef={clientRef}
-          />
-        )}
-      </section>
-    </div>
+    <section className="round-history-detail" tabIndex={-1} aria-label="Selected Round" key={`${task.id}:${selectedNumber}`}>
+      <RoundDetailView
+        task={task}
+        read={read}
+        available={available}
+        onLatest={selectedNumber !== task.rounds.observed ? onLatest : undefined}
+        onCopyText={onCopyText}
+      />
+    </section>
   );
 }

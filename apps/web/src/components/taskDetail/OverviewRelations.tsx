@@ -15,7 +15,6 @@
 
 import type { SnapshotTaskSummary, TaskRecord, TaskState, TaskTreeResponse } from "../../api/types";
 import { taskStateMeta } from "../../format";
-import { shortId } from "../../model/shortId";
 import { taskDisplayTitle } from "../../model/taskDisplay";
 import { buildTaskRelationIndex } from "../../model/taskRelations";
 import type { TaskGraphRow, TaskRelationIndex } from "../../model/taskRelations";
@@ -59,45 +58,38 @@ function relationIndex(
 function RelationGroup({
   title,
   rows,
-  currentId,
   onSelectTask,
 }: {
   readonly title: string;
   readonly rows: readonly RelationRow[];
-  readonly currentId: string;
   readonly onSelectTask?: (taskId: string) => void;
 }) {
   if (rows.length === 0) {
     return null;
   }
   return (
-    <div className="detail-relation-group" data-compact={title === "Upstream" || title === "Downstream"}>
+    <div className="detail-relation-group">
       <h4 className="detail-relation-title">
-        {title} ({rows.length})
+        {title}{rows.length > 1 && ` (${rows.length})`}
       </h4>
       <ul className="dep-list">
         {rows.map((row) => (
           <li key={row.id}>
-            <div className="dep-card" data-current={row.id === currentId ? "true" : undefined}>
-              <button
-                type="button"
-                className="dep-card-main"
-                onClick={() => onSelectTask?.(row.id)}
-                disabled={onSelectTask === undefined}
-                aria-label={`Open ${title.toLowerCase()} Task ${row.id}${
-                  row.state === null ? "" : ` (${taskStateMeta(row.state).label})`
-                }`}
-                title={row.id}
-              >
-                <span className="dep-card-title truncate">{taskDisplayTitle(row)}</span>
-                {row.title.trim() && <span className="dep-card-id mono">{shortId(row.id)}</span>}
-              </button>
-              {row.state === null ? (
-                <span className="cell-empty">—</span>
-              ) : (
-                <TaskStatusBadge state={row.state} compact />
-              )}
-            </div>
+            <button
+              type="button"
+              className="dep-card"
+              data-relation-id={row.id}
+              onClick={() => onSelectTask?.(row.id)}
+              disabled={onSelectTask === undefined}
+              aria-label={`Open ${title.toLowerCase()} Task ${taskDisplayTitle(row)} · ${row.id}${
+                row.state === null ? "" : ` (${taskStateMeta(row.state).label})`
+              }`}
+              title={`${taskDisplayTitle(row)} · ${row.id}`}
+            >
+              <span className="dep-card-title">{taskDisplayTitle(row)}</span>
+              {row.state === null ? <span className="cell-empty">—</span> : <TaskStatusBadge state={row.state} />}
+              {row.title.trim() && <span className="dep-card-id mono">#{row.id.slice(-6)}</span>}
+            </button>
           </li>
         ))}
       </ul>
@@ -121,6 +113,7 @@ function uniqueRows(rows: readonly RelationRow[], currentId: string): RelationRo
 export function Relations({
   task,
   tree,
+  blockersShown = false,
   snapshotTasks = [],
   snapshotTruncated = false,
   loading = false,
@@ -130,6 +123,8 @@ export function Relations({
 }: {
   readonly task: TaskRecord;
   readonly tree: TaskTreeResponse | null;
+  /** BlockerDiagnostic already provides these dependencies as task links. */
+  readonly blockersShown?: boolean;
   /** Loaded Snapshot summaries; the tree read alone is root-scoped. */
   readonly snapshotTasks?: readonly SnapshotTaskSummary[];
   /** The loaded Snapshot page omits older Tasks that may carry a relation. */
@@ -158,11 +153,14 @@ export function Relations({
     };
   };
 
+  const displayedBlockers = new Set(blockersShown
+    ? task.blockedBy.filter(dep => dep.status !== "finished").map(dep => dep.taskId) : []);
+  const upstream = [...task.task.dependencies, ...blockedStatusById.keys()].filter(id => !displayedBlockers.has(id));
   const groups: readonly { title: string; rows: readonly RelationRow[] }[] = [
     { title: "Parent", rows: parentId === null ? [] : [resolve(parentId)] },
     {
-      title: "Upstream",
-      rows: uniqueRows([...task.task.dependencies, ...blockedStatusById.keys()].map(resolve), task.id),
+      title: displayedBlockers.size ? "Other upstream" : "Upstream",
+      rows: uniqueRows(upstream.map(resolve), task.id),
     },
     {
       title: "Downstream",
@@ -212,7 +210,6 @@ export function Relations({
           key={group.title}
           title={group.title}
           rows={group.rows}
-          currentId={task.id}
           onSelectTask={onSelectTask}
         />
       ))}

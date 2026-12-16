@@ -1,0 +1,272 @@
+import { useLayoutEffect, useRef, type KeyboardEvent, type RefObject } from "react";
+import { ChevronLeft, ChevronRight, FileText } from "lucide-react";
+import type { HubClient } from "../../api/client";
+import type { RoundDetail, RoundSummary, TaskRecord } from "../../api/types";
+import { ROUND_END_REASON_LABELS, formatCompactDateTime, formatDuration, formatRoundCounts, formatTimestamp } from "../../format";
+import { roundOutcomeLabel, formatRoundTotals } from "../../model/taskRounds";
+import { useRoundHistory } from "../../state/useRoundHistory";
+import { StepMeter } from "./ExecutionPlan";
+import { stepReport } from "./planSegments";
+
+function RoundRow({
+  round,
+  selected,
+  report,
+  showSeconds,
+  commonOutcome,
+  allResults,
+  onSelect,
+}: {
+  readonly round: RoundSummary;
+  readonly selected: boolean;
+  readonly report: ReturnType<typeof stepReport> | null;
+  readonly showSeconds: boolean;
+  readonly commonOutcome: boolean;
+  readonly allResults: boolean;
+  readonly onSelect: () => void;
+}) {
+  const start = formatCompactDateTime(round.startedAtMs);
+  const [date, clock] = start.includes(":") && start.includes(" ") ? start.split(" ") : [null, start];
+  const time = showSeconds ? clock + formatTimestamp(round.startedAtMs).slice(-3) : clock;
+  const outcome = roundOutcomeLabel(round.reason, round.endedAtMs);
+  const duration = round.endedAtMs === null ? null : formatDuration(round.startedAtMs, round.endedAtMs);
+  const { knownSteps, completedSteps } = report ?? round;
+  const count = formatRoundCounts(knownSteps, completedSteps);
+  const steps = knownSteps ? `${count} steps` : "No steps reported";
+  const tooltip = report ? `${report.done} completed · ${report.skipped} skipped` : `${steps} · By step count`;
+  return (
+    <li>
+      <button
+        type="button"
+        className="round-row"
+        data-round={round.number}
+        data-open={round.endedAtMs === null || undefined}
+        aria-pressed={selected}
+        aria-label={`Round ${round.number}, ${outcome}${round.hasResult ? ", result available" : ""}`}
+        aria-description={[formatTimestamp(round.startedAtMs), duration, steps].filter(Boolean).join(" · ")}
+        onClick={onSelect}
+      >
+        <span className="round-row-time tabular" title={formatTimestamp(round.startedAtMs)}>
+          {date && <span className="round-row-date">{date}</span>}
+          <span>{time}</span>
+          {round.hasResult && !allResults && <FileText size={12} aria-label="Result available" />}
+        </span>
+        {!commonOutcome && (
+          <span className="round-row-outcome" title={outcome}>
+            {round.endedAtMs !== null && round.reason ? ROUND_END_REASON_LABELS[round.reason] : outcome}
+          </span>
+        )}
+        <span className="round-row-duration tabular">{duration}</span>
+        <span className="round-row-steps tabular" title={knownSteps ? tooltip : steps}>
+          {knownSteps > 0 ? (
+            <>
+              <span className="round-completion" aria-hidden>
+                {report ? <StepMeter report={report} /> : (
+                  <span className="round-summary-fill" style={{ transform: `scaleX(${completedSteps / knownSteps})` }} />
+                )}
+              </span>
+              <span>{count}<span className="visually-hidden"> steps</span></span>
+            </>
+          ) : "—"}
+        </span>
+      </button>
+    </li>
+  );
+}
+
+export function RoundList({ task, clientRef, active, selectedNumber, selectedDetail, select }: {
+  task: TaskRecord;
+  clientRef: RefObject<HubClient | null>;
+  active: boolean;
+  selectedNumber: number;
+  selectedDetail?: RoundDetail | null;
+  select: (number: number) => void;
+}) {
+  const { id: taskId, rounds: stats } = task;
+  const latest = stats.current ?? stats.observed;
+  const { rounds: summaries, loading, loadingMore, error, hasMore, loadMore, retry, awaitingFirstPage } = useRoundHistory({
+    taskId,
+    clientRef,
+    revision: [stats.observed, stats.settled, stats.knownSteps, stats.completedSteps].join(":"),
+  });
+  // Use one snapshot for the selected outcome, counts and segments. All other
+  // rows have summaries only, so never infer their step order or estimates.
+  const detail = active && selectedDetail?.taskId === taskId && selectedDetail.number === selectedNumber
+    ? selectedDetail : null;
+  const report = detail && stepReport(detail.progress, task.kind === "execution" ? task.status : "finished", detail.endedAtMs === null);
+  const rounds = detail ? summaries.map(round => round.number === selectedNumber ? detail : round) : summaries;
+  // Only hoist facts shared by the entire history. A partial page or a newly
+  // opened round must never inherit the preceding rounds' outcome.
+  const complete = !hasMore && rounds.length > 1 && rounds.length === stats.observed &&
+    stats.settled === stats.observed && rounds.every(round => round.endedAtMs !== null);
+  const commonReason = complete && rounds.every(round => round.reason === rounds[0].reason) ? rounds[0].reason : null;
+  const only = !hasMore && rounds.length === 1 && stats.observed === 1 ? rounds[0] : null;
+  const allResults = only ? only.hasResult : complete && rounds.every(round => round.hasResult);
+  const resultLabel = only ? "Result available" : "All rounds have results";
+  const outcome = only ? roundOutcomeLabel(only.reason, only.endedAtMs) : null;
+  const reason = commonReason && ROUND_END_REASON_LABELS[commonReason];
+  const pending = loading || (rounds.length === 0 && awaitingFirstPage);
+  const list = useRef<HTMLElement>(null);
+  const selectedLoaded = rounds.some(round => round.number === selectedNumber);
+  // Round detail already contains its authoritative summary. Keep it visible
+  // beyond the page boundary without walking every intervening cursor.
+  const outside = hasMore && !selectedLoaded ? detail : null;
+  const remaining = stats.observed - rounds.length - (outside ? 1 : 0);
+  const focusWhenReady = useRef<number | null>(null);
+  const pageRequest = useRef<{ count: number; button: HTMLButtonElement } | null>(null);
+  function moveTo(number: number, focusRow: boolean) {
+    const pane = list.current;
+    if (pane && focusRow) {
+      const row = pane.querySelector<HTMLButtonElement>(`.round-row[data-round="${number}"]`);
+      const fallback = number === 1 ? ".round-nav button:last-child" : ".round-nav button:first-child";
+      focusWhenReady.current = row ? null : number;
+      (row ?? pane.querySelector<HTMLButtonElement>(fallback))?.focus({ preventScroll: true });
+    }
+    select(number);
+  }
+  function navigate(event: KeyboardEvent<HTMLElement>) {
+    if (event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || event.nativeEvent.isComposing) return;
+    const button = event.target as HTMLElement;
+    if (button.matches(".round-more") && ["ArrowUp", "ArrowDown"].includes(event.key)) {
+      event.preventDefault();
+      const neighbor = event.key === "ArrowUp" ? rounds.at(-1) : outside;
+      if (neighbor) moveTo(neighbor.number, true);
+      return;
+    }
+    if (!button.matches(".round-row, .round-nav button")) return;
+    const current = Number(button.dataset.round ?? selectedNumber);
+    const next = {
+      ArrowLeft: current - 1, ArrowUp: current - 1,
+      ArrowRight: current + 1, ArrowDown: current + 1,
+      Home: 1, End: latest,
+    }[event.key];
+    if (next === undefined) return;
+    // The workbench uses these keys to change Tasks outside the Round list.
+    event.preventDefault();
+    if (next >= 1 && next <= latest) moveTo(next, true);
+  }
+  // Keep keyboard paging at the first new row. Reflow can also change the
+  // direction of the list, so reveal the selection on either axis.
+  useLayoutEffect(() => {
+    const pane = list.current;
+    if (!pane) return;
+    const selected = pane.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
+    const request = pageRequest.current;
+    const appended = request && rounds.length > request.count;
+    const stillPaging = request && (document.activeElement === request.button ||
+      (!request.button.isConnected && document.activeElement === document.body));
+    if (appended || error || !stillPaging) pageRequest.current = null;
+    const newlyLoaded = appended && stillPaging
+      ? pane.querySelectorAll<HTMLButtonElement>(".round-list .round-row")[request.count] : null;
+    // Do not pull the list back to the selected item after the operator moved
+    // to another row while the page request was in flight.
+    if (appended && !stillPaging) return;
+    const target = newlyLoaded ?? selected;
+    if (!target) return;
+    if (newlyLoaded || (focusWhenReady.current === selectedNumber && pane.contains(document.activeElement))) {
+      target.focus({ preventScroll: true });
+      focusWhenReady.current = null;
+    }
+    const reveal = () => {
+      if (!target.isConnected) return;
+      const bounds = target.getBoundingClientRect();
+      const strip = target.closest("ul");
+      if (strip && strip.scrollWidth > strip.clientWidth) {
+        const viewport = strip.getBoundingClientRect();
+        if (bounds.left < viewport.left) strip.scrollLeft += bounds.left - viewport.left;
+        else if (bounds.right > viewport.right) strip.scrollLeft += bounds.right - viewport.right;
+      }
+      const head = pane.querySelector("header")?.getBoundingClientRect();
+      const bottom = bounds.bottom - pane.getBoundingClientRect().bottom;
+      if (head && bounds.top < head.bottom) pane.scrollTop += bounds.top - head.bottom;
+      else if (bottom > 0) pane.scrollTop += bottom;
+    };
+    reveal();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [active, selectedNumber, selectedLoaded, !!outside, rounds.length, error]);
+
+  return (
+    <section ref={list} className="round-history-list" aria-label="Round history" onKeyDown={navigate}
+      data-common={commonReason || undefined} data-single={only ? true : undefined}>
+      <header className="round-history-head">
+        <span className="round-history-title">{only ? "Round" : "Rounds"}</span>
+        <span className="round-history-count tabular" title={outcome ?? `${formatRoundTotals(stats)} settled`}>
+          {only ? (only.reason ? ROUND_END_REASON_LABELS[only.reason] : outcome)
+            : reason ? <>
+              <span className="round-outcome-full">{stats.settled} settled · {reason}</span>
+              <span className="round-outcome-short">{stats.settled} · {reason}</span>
+            </> : `${formatRoundTotals(stats)} settled`}
+        </span>
+        {allResults && (
+          <span className="round-all-results" title={resultLabel}>
+            <FileText size={13} aria-label={resultLabel} />
+          </span>
+        )}
+        {latest > 1 && (
+          <div className="round-nav">
+            <button type="button" className="icon-button" aria-label="Previous round" title="Previous round"
+              disabled={selectedNumber <= 1} onClick={() => moveTo(selectedNumber - 1, selectedNumber === 2)}>
+              <ChevronLeft size={16} aria-hidden />
+            </button>
+            <button type="button" className="icon-button" aria-label="Next round" title="Next round"
+              disabled={selectedNumber >= latest} onClick={() => moveTo(selectedNumber + 1, selectedNumber + 1 === latest)}>
+              <ChevronRight size={16} aria-hidden />
+            </button>
+          </div>
+        )}
+      </header>
+      {error !== null ? (
+        <div className="alert alert-error" role="alert">
+          <span>{error}</span>
+          <button type="button" className="button button-sm" onClick={() => void retry()}>
+            Retry
+          </button>
+        </div>
+      ) : null}
+      {rounds.length === 0 ? (
+        !error && (
+          <p className="reading-empty" role="status">
+            {pending ? "Loading Rounds…" : "Round list unavailable."}
+          </p>
+        )
+      ) : (
+        <ul className="round-list" aria-label="Rounds">
+          {rounds.map((round, index) => (
+            <RoundRow
+              key={round.number}
+              round={round}
+              report={round === detail ? report : null}
+              commonOutcome={commonReason !== null || only !== null}
+              allResults={allResults}
+              showSeconds={[rounds[index - 1], rounds[index + 1]].some(other =>
+                other && Math.floor(other.startedAtMs / 60000) === Math.floor(round.startedAtMs / 60000))}
+              selected={active && round.number === selectedNumber}
+              onSelect={() => select(round.number)}
+            />
+          ))}
+          {hasMore && (
+            <li className="round-page">
+              <button type="button" className="button button-sm round-more"
+                aria-busy={loadingMore || undefined} aria-disabled={loadingMore || undefined}
+                onClick={event => {
+                  if (loadingMore) return;
+                  pageRequest.current = { count: rounds.length, button: event.currentTarget };
+                  void loadMore();
+                }}>
+                {loadingMore ? "Loading…" : remaining > 0 ? `Load more (${remaining} left)` : "Load more"}
+              </button>
+            </li>
+          )}
+          {outside && (
+            <RoundRow key={outside.number} round={outside} selected report={report}
+              commonOutcome={false} allResults={false} showSeconds={false}
+              onSelect={() => select(outside.number)} />
+          )}
+        </ul>
+      )}
+    </section>
+  );
+}

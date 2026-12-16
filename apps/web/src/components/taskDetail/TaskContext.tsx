@@ -1,139 +1,157 @@
-import { useMemo, useState } from "react";
-import { MarkdownText } from "./MarkdownText";
-import { formatRelativeTime } from "../../format";
-import { ChevronDown, Copy, FileText } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
+import { formatRelativeTime, formatTimestamp, slotLabel } from "../../format";
+import { ChevronDown, ChevronRight, Copy, Monitor, Timer, Clock3 } from "lucide-react";
 import type { TaskRecord } from "../../api/types";
-import { cancelAnswer } from "../../model/taskPresentation";
-import { isLiveStatus } from "../../model/taskState";
+import { TaskStatusBadge } from "../StatusBadge";
+import { holdsClaim, isLiveStatus } from "../../model/taskState";
 import { useTaskPresentation } from "../../state/TaskCardFacts";
 import type { WorkspaceHub } from "../../state/workspaceHub";
-import { TaskSheet } from "./TaskSheet";
+import { RunTelemetry } from "./RunTelemetry";
 import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
 import { TaskRelatedResources } from "./TaskRelatedResources";
 import { isRelated, taskDeliverables } from "../../model/taskDeliverables";
 import { Relations } from "./OverviewRelations";
-import { BlockerDiagnostic, CapabilityDiagnostic } from "./TaskDiagnostics";
+import { BlockerDiagnostic, CapabilityDiagnostic, CancellationDiagnostic } from "./TaskDiagnostics";
 
 export function TaskContext({
   task,
   hub,
   onCopyText,
   onSelect,
+  onOpenPlan,
+  blockersInReader,
+  cancellationInReader,
+  initiallyExpanded = false,
+  compact,
+  children,
   onInspectWorkers,
 }: {
   task: TaskRecord;
   hub: WorkspaceHub;
   onCopyText: (label: string, text: string) => void;
   onSelect: (id: string) => void;
+  onOpenPlan?: () => void;
+  blockersInReader: boolean;
+  cancellationInReader: boolean;
+  initiallyExpanded?: boolean;
+  compact: boolean;
+  children: ReactNode;
   onInspectWorkers: () => void;
 }) {
   const related = useMemo(() => taskDeliverables(task).filter(isRelated), [task]);
   const m = useTaskPresentation(task);
   const connected = hub.connection === "connected";
-  const executor = m.executorKind && harnessName(m.executorKind);
+  const executor = task.run?.executorKind ?? m.executorKind;
+  const preferredHarness = executor && !task.executorKind && !task.run?.executorKind;
+  const harness = executor ? `${preferredHarness ? "Preferred harness" : "Harness"} · ${harnessName(executor)}` : null;
+  const plan = task.status === "running" && connected && task.workerOnline && onOpenPlan ? m.currentPlan : null;
   const live = task.kind === "execution" ? isLiveStatus(task.status) : false;
-  const [promptOpen, setPromptOpen] = useState(false);
-  const workerName = m.worker.kind === "preferred" ? `Pref ${m.worker.label}` : m.worker.label;
+  const [expanded, setExpanded] = useState(initiallyExpanded);
   const routing = [
-    ["Model", task.run?.model ?? task.task.execution?.preferredModel],
+    ["Preferred model", task.task.execution?.preferredModel],
     ["Timeout", m.timeout],
     ["Capabilities", m.requiredCapabilities.join(", ")],
   ].filter(([, value]) => value);
-  const facts = m.roundNumber === null ? [] : [`Round ${m.roundNumber}`];
+  const slot = holdsClaim(task) ? slotLabel(task.slotId) : null;
   return (
     <aside className="bench-context min-w-0 overflow-y-auto bg-canvas" aria-label="Task context">
       <header>
         <h2>{m.title}</h2>
-        <div className="bench-facts" title={m.relativeTime}>
-          <span className="task-dot" data-status={m.statusTone} data-kind={m.kind} />
-          {m.statusLabel}
-          {facts.map((fact) => <span key={fact}>· {fact}</span>)}
-          {m.worker.kind === "assigned" && <span className="truncate">· {workerName}</span>}
-          {m.duration && <span>· {m.duration}</span>}
+        <div className="bench-facts">
+          <TaskStatusBadge state={m} />
+          <span title={`Updated ${formatTimestamp(m.updatedAtMs)}`}><span className="visually-hidden">Updated </span>{m.relativeTime}</span>
           {m.archived && <span>Archived</span>}
-        </div>
-      </header>
-      {m.stateFacts && (
-        <p className="context-row" role="status" data-state={m.statusTone}>
-          {m.stateFacts.headline} — {m.stateFacts.detail}
-        </p>
-      )}
-      <div className="context-rows">
-        {m.worker.kind !== "none" && (
-          <div className="context-row">
-            <span>Worker</span>
-            <span className="truncate" title={m.worker.title}>
-              {workerName}
-            </span>
-          </div>
-        )}
-        {executor && m.executorKind && (
-          <div className="context-row">
-            <span>Harness</span>
-            <span className="inline-flex items-center gap-1">
-              <HarnessGlyph kind={m.executorKind} />
-              {executor}
-            </span>
-          </div>
-        )}
-        {live && (
-          <div className="context-row">
-            <span>Active time</span>
-            <span className="tabular" title="Measured execution across Rounds; distinct from wall-clock elapsed">
-              {m.activeTime}
-            </span>
-          </div>
-        )}
-        {live && m.elapsed && (
-          <div className="context-row">
-            <span>Elapsed</span>
-            <span className="tabular" title="Wall-clock time since the claim; keeps growing while Idle">
-              {m.elapsed}
-            </span>
-          </div>
-        )}
-        {task.kind === "execution" && task.claimedWorkerId !== null && (
-          <div className="context-row">
-            <span>Claim</span>
-            <span className="tabular" title="A claim is retained while live and only released once the Worker proves it is safe">
-              {task.claimReleasedAtMs === null ? "Retained" : `Released ${formatRelativeTime(task.claimReleasedAtMs)}`}
-            </span>
-          </div>
-        )}
-        <div className="context-row">
-          <span>Task ID</span>
           <button
-            className="bench-copy mono"
+            className="bench-copy context-id mono"
             type="button"
             aria-label="Copy Task ID"
             title={task.id}
             onClick={() => onCopyText("Task ID", task.id)}
           >
-            #{task.id.slice(-6)} <Copy size={12} />
+            #{task.id.slice(-6)} <Copy size={12} aria-hidden />
           </button>
         </div>
-      </div>
-      {!!task.task.prompt.trim() && (
-        <button className="bench-copy" onClick={() => setPromptOpen(true)}>
-          <FileText size={14} />
-          View prompt
-        </button>
+        {!connected && <p role="status">Reconnecting · Last known task data</p>}
+        {(m.worker.kind !== "none" || executor || compact) && (
+          <div className="context-identity">
+            {executor && harness ? (
+              <span className="context-harness" role="img" title={harness} aria-label={harness}>
+                <HarnessGlyph kind={executor} />
+              </span>
+            ) : m.worker.kind !== "none" && <Monitor size={16} aria-hidden />}
+            <div className="context-agent">
+              {m.worker.kind !== "none" && (
+                <div className="context-worker" title={m.worker.title}>
+                  <span className="truncate">
+                    {m.worker.kind === "preferred" && "Preferred "}{m.worker.label}
+                  </span>
+                  {slot && <span>{slot}</span>}
+                </div>
+              )}
+              {(executor || task.run?.model) && (
+                <div className="context-model">
+                  {executor && <span>{preferredHarness && m.worker.kind !== "preferred" && "Pref "}{harnessName(executor)}</span>}
+                  {task.run?.model && <span title={`Model · ${task.run.model}`}>{task.run.model}</span>}
+                </div>
+              )}
+            </div>
+            {compact && (
+              <button type="button" className="bench-copy context-toggle" aria-label="Task details" aria-expanded={expanded}
+                onClick={() => setExpanded(value => !value)}>
+                Details <ChevronDown size={13} aria-hidden />
+              </button>
+            )}
+          </div>
+        )}
+        {plan && (
+          <button type="button" className="context-plan" onClick={onOpenPlan}
+            aria-label={`Open Round ${plan.number} plan${plan.focus ? ` · ${plan.focus}` : ""}`}>
+            <span className="context-plan-head tabular">
+              <span>Current plan</span>
+              <span>{plan.knownSteps ? `${plan.completedSteps}/${plan.knownSteps} steps` : "No steps reported"}</span>
+              <ChevronRight size={14} aria-hidden />
+            </span>
+            {plan.focus && <span className="context-plan-title" title={plan.focus}>
+              {plan.focus}{plan.additional > 0 && ` +${plan.additional}`}
+            </span>}
+          </button>
+        )}
+      </header>
+      {(live || m.duration) && (
+        <dl className="context-times tabular">
+          <div title="Measured execution across rounds">
+            <dt><Timer size={13} aria-hidden /> Active time</dt>
+            <dd>{m.activeTime}</dd>
+          </div>
+          <div title={live ? "Time since the claim, including idle time" : "Recorded duration"}>
+            <dt><Clock3 size={13} aria-hidden /> {live ? "Elapsed" : "Duration"}</dt>
+            <dd>{(live ? m.elapsed : m.duration) ?? "—"}</dd>
+          </div>
+        </dl>
       )}
-      {promptOpen && (
-        <TaskSheet
-          title="Task instructions"
-          close={() => setPromptOpen(false)}
-          actions={
-            <button className="bench-copy" onClick={() => onCopyText("Task instructions", task.task.prompt)}>
-              <Copy size={13} />
-              Copy
-            </button>
-          }
-        >
-          <MarkdownText markdown={task.task.prompt} />
-        </TaskSheet>
+      {children}
+      {m.stateFacts && m.status !== "running" && task.workerOnline && m.worker.online !== false && (
+        <p className="context-state" role="status" data-state={m.statusTone} title={m.stateFacts.detail}>
+          {m.status === "idle" && task.workerOnline && task.controlAvailable && connected
+            ? "Waiting for input" : m.stateFacts.detail}
+        </p>
       )}
-      {!connected && <p role="status">Reconnecting · Last known task data</p>}
+      {task.kind === "execution" && task.claimedWorkerId !== null && (live || task.claimReleasedAtMs === null) && (
+        <div className="context-rows">
+          <div className="context-row" title="The claim is released only when the Worker proves it is safe">
+            <span>Claim</span>
+            <span className="tabular">
+              {task.claimReleasedAtMs === null ? "Retained" : `Released ${formatRelativeTime(task.claimReleasedAtMs)}`}
+            </span>
+          </div>
+          {live && (
+            <div className="context-row">
+              <span>Live control</span>
+              <span>{connected && task.workerOnline && task.controlAvailable ? "Available" : "Unconfirmed"}</span>
+            </div>
+          )}
+        </div>
+      )}
       {m.status === "queued" && (
         <CapabilityDiagnostic
           required={m.requiredCapabilities}
@@ -141,7 +159,7 @@ export function TaskContext({
           onInspect={onInspectWorkers}
         />
       )}
-      {m.status === "held" && (
+      {!blockersInReader && m.status === "held" && (
         <BlockerDiagnostic
           task={task}
           snapshots={hub.tasks}
@@ -150,35 +168,24 @@ export function TaskContext({
           connected={connected}
         />
       )}
-      {m.status === "cancelled" && (
-        <div className="task-diagnostic">
-          {cancelAnswer(task.cancelState)}
-          {task.cancelReason && <p>{task.cancelReason}</p>}
-          {task.claimedWorkerId !== null && task.claimReleasedAtMs === null && (
-            <p>Claim protected: it is not released until the Worker proves the execution is gone.</p>
-          )}
-        </div>
-      )}
-      {live && m.worker.online === false && (
+      {m.status === "cancelled" && !cancellationInReader && <CancellationDiagnostic task={task} />}
+      {live && (task.workerOnline === false || m.worker.online === false) && (
         <p>Worker offline · Last observed {m.statusLabel.toLowerCase()}; this does not prove the execution stopped.</p>
-      )}
-      {task.run?.endOutcome && task.run.endOutcome !== "completed" && (
-        <p>Last Harness turn {task.run.endOutcome}</p>
       )}
       <TaskRelatedResources related={related} />
       <Relations
         task={task}
+        blockersShown={task.status === "held"}
         tree={hub.selectedTree}
         snapshotTasks={hub.selectedTree?.childSummaries ? [...hub.tasks, ...hub.selectedTree.childSummaries] : hub.tasks}
         snapshotTruncated={hub.snapshot?.tasksTruncated}
         onSelectTask={onSelect}
       />
+      <RunTelemetry task={task} onCopyText={onCopyText} />
       {!!routing.length && (
-        <details className="context-routing">
-          <summary>
-            Routing <ChevronDown size={13} />
-          </summary>
-          <dl>
+        <section className="context-section" aria-label="Routing">
+          <h3>Routing</h3>
+          <dl className="context-values">
             {routing.map(([label, value]) => (
               <div key={label}>
                 <dt>{label}</dt>
@@ -186,7 +193,7 @@ export function TaskContext({
               </div>
             ))}
           </dl>
-        </details>
+        </section>
       )}
     </aside>
   );

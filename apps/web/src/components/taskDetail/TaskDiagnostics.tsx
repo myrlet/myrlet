@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, Check, ChevronRight, GitBranch, TriangleAlert, X } from "lucide-react";
 import type { SnapshotTaskSummary, TaskRecord, TaskTreeResponse, WorkerRecord } from "../../api/types";
-import { formatDuration, formatRelativeTime, formatRoundStepCounts } from "../../format";
+import { formatDuration, formatRelativeTime, formatRoundStepCounts, slotLabel } from "../../format";
+import { cancelAnswer } from "../../model/taskPresentation";
 import { shortId } from "../../model/shortId";
 import { matchCapabilities } from "../../model/taskRouting";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
+import { workerLabel } from "../../model/workerPresence";
+import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
 import { TaskStatusBadge } from "../StatusBadge";
 
 export function CapabilityDiagnostic({ required, workers, onInspect }: {
@@ -60,12 +63,18 @@ export function BlockerDiagnostic({ task, tree, snapshots, labels, onSelect, con
   return (
     <section className="task-diagnostic" aria-label={title}>
       <h3><GitBranch size={14} aria-hidden="true" />{title}</h3>
-      <p>Releases automatically when all prerequisites finish.</p>
+      <p>{blockers.some(dep => dep.status === "cancelled")
+        ? "A cancelled prerequisite still blocks this task. All prerequisites must reach Finished."
+        : blockers.some(dep => dep.status === "idle")
+          ? "Idle tasks still hold their slots. All prerequisites must reach Finished."
+          : "All prerequisites must reach Finished before this task can queue."}</p>
       {blockers.map(({ taskId: id, status }) => {
         const record = records.get(id);
         const snapshot = summaries.get(id);
         const latest = record && (!snapshot || record.updatedAtMs > snapshot.updatedAtMs) ? record : snapshot;
-        const name = snapshot?.title || record?.task.title || tree?.related.find(t => t.id === id)?.title || labels?.get(id);
+        const latestName = latest && ("task" in latest ? latest.task.title : latest.title);
+        const name = latestName || snapshot?.title || record?.task.title ||
+          tree?.related.find(t => t.id === id)?.title || labels?.get(id);
         const rounds = latest ? latest.rounds : null;
         const cached = factsById.get(id);
         const started = record?.run?.startedAtMs ?? cached?.startedAtMs;
@@ -75,19 +84,41 @@ export function BlockerDiagnostic({ task, tree, snapshots, labels, onSelect, con
         const running = connected && status === "running" && ended == null && worker?.online !== false;
         const time = hasSteps && running && started != null ? formatDuration(started, now)
           : latest ? formatRelativeTime(latest.updatedAtMs, now) : null;
-        return <button className="blocker-link" type="button" key={id} title={id}
+        const progress = [
+          worker && workerLabel(worker),
+          latest?.slotId && latest.claimReleasedAtMs === null && slotLabel(latest.slotId),
+          hasSteps && `${formatRoundStepCounts(rounds)} steps`,
+          time,
+        ].filter(Boolean).join(" · ");
+        return <button className="blocker-link" type="button" data-relation-id={id} key={id} title={id}
           disabled={!onSelect} onClick={() => onSelect?.(id)}>
           <span className="blocker-main">
             <TaskStatusBadge state={{ kind: "execution", status }} compact />
-            <span className="truncate">{name || shortId(id)}</span>
-            {(hasSteps || time) && <span className="blocker-progress">
-              {[hasSteps && `${formatRoundStepCounts(rounds)} steps`, time].filter(Boolean).join(" · ")}
+            <span className="blocker-name">{name || shortId(id)}</span>
+            {(progress || latest?.executorKind) && <span className="blocker-progress tabular">
+              {latest?.executorKind && <span className="worker-harness-pill-icon" role="img"
+                aria-label={harnessName(latest.executorKind)} title={harnessName(latest.executorKind)}>
+                <HarnessGlyph kind={latest.executorKind} />
+              </span>}
+              {progress}
             </span>}
           </span>
-          {name && <span className="mono blocker-id">{shortId(id)}</span>}
+          {name && <span className="mono blocker-id">#{id.slice(-6)}</span>}
           <ChevronRight size={14} aria-hidden="true" />
         </button>;
       })}
     </section>
+  );
+}
+
+export function CancellationDiagnostic({ task }: { task: TaskRecord }) {
+  return (
+    <div className="task-diagnostic cancellation-diagnostic">
+      <h3>{cancelAnswer(task.cancelState)}</h3>
+      {task.cancelReason && <p>{task.cancelReason}</p>}
+      {task.claimedWorkerId !== null && task.claimReleasedAtMs === null && (
+        <p>Claim protected: it is not released until the Worker proves the execution is gone.</p>
+      )}
+    </div>
   );
 }

@@ -1,7 +1,44 @@
 /** Shared chrome for one Activity timeline row: head, toggle, status/error badges, IO blocks. */
 
 import type { ReactNode } from "react";
-import { Copy } from "lucide-react";
+import {
+  Bell, Brain, ChevronRight, CircleAlert, CircleDashed, Copy, FileOutput, Layers, ListMinus,
+  MessageSquare, Milestone, Terminal, Search, File, Wrench, type LucideIcon,
+} from "lucide-react";
+import type { ActivityKind } from "../../../api/types";
+
+const icons: Record<ActivityKind, LucideIcon> = {
+  lifecycle: Milestone,
+  message: MessageSquare,
+  reasoning: Brain,
+  toolCall: Wrench,
+  backgroundTask: Layers,
+  notification: Bell,
+  error: CircleAlert,
+  unknown: CircleDashed,
+  output: FileOutput,
+  omitted: ListMinus,
+};
+
+// A collapsed preview can use a field's shape without interpreting native tool names.
+function inputIcon(input: unknown) {
+  if (!input || typeof input !== "object") return null;
+  const fields = input as Record<string, unknown>;
+  if (typeof fields.command === "string" || typeof fields.cmd === "string") return Terminal;
+  if (typeof fields.query === "string" || typeof fields.pattern === "string") return Search;
+  if (typeof fields.file_path === "string" || typeof fields.path === "string") return File;
+  return null;
+}
+
+export function ActivityIcon({ kind, label, glyph }: { kind: ActivityKind; label: string; glyph?: LucideIcon | null }) {
+  const Icon = glyph ?? icons[kind];
+  return (
+    <span className="log-kind" title={label}>
+      <Icon size={15} strokeWidth={1.7} aria-hidden />
+      <span className="visually-hidden">{label}</span>
+    </span>
+  );
+}
 
 const clock = new Intl.DateTimeFormat(undefined, {
   hourCycle: "h23",
@@ -32,7 +69,8 @@ interface RowHeaderProps {
   readonly expandable: boolean;
   readonly expanded: boolean;
   readonly bodyId: string;
-  readonly kind: string;
+  readonly kind: ActivityKind;
+  readonly input?: unknown;
   readonly roundNumber?: number | null;
   readonly trailing?: ReactNode;
   readonly onToggle: () => void;
@@ -51,33 +89,33 @@ export function RowHeader({
   bodyId,
   kind,
   roundNumber,
+  input,
   trailing,
   onToggle,
 }: RowHeaderProps) {
   const sequence = `#${String(seq).padStart(3, "0")}`;
+  const error = errorKind === "tool" ? "Tool reported error" : errorKind === "harness" ? "Harness error" : null;
+  const glyph = !error && kind === "toolCall" ? inputIcon(input) : null;
+  const compactCommand = glyph === Terminal && !!preview;
   const content = (
     <>
       <span className="log-time" title={sequence}>
         {timestampMs == null ? sequence : <ActivityTime ms={timestampMs} />}
       </span>
-      <span className="log-kind" title={label}>
-        {kind}
-      </span>
+      <ActivityIcon kind={errorKind ? "error" : kind} label={error ?? label} glyph={glyph} />
       {roundNumber != null && (
         <span className="log-round" title={`Source Round ${roundNumber}`}>
           Round {roundNumber}
         </span>
       )}
+      {kind === "toolCall" && preview && !compactCommand && <span className="log-tool" title={label}>{label}</span>}
       <span className="log-summary" title={preview ?? label}>
         {preview || label}
       </span>
+      {compactCommand && <span className="log-command-name" title={label}>{label}</span>}
       {trailing}
       {(status === "running" || status === "incomplete") && <span className="log-status">{statusLabel}</span>}
-      {errorKind && (
-        <span className="visually-hidden">
-          {errorKind === "harness" ? "Harness error" : "Tool reported error"}
-        </span>
-      )}
+      {expandable && <ChevronRight size={13} className="log-chevron" aria-hidden />}
     </>
   );
   return expandable ? (
@@ -86,7 +124,8 @@ export function RowHeader({
       className="activity-toggle log-line"
       aria-expanded={expanded}
       aria-controls={bodyId}
-      aria-label={`${sequence} ${label} · ${preview ?? ""} — ${expanded ? "collapse" : "expand"}`}
+      aria-label={[sequence, roundNumber != null && `Round ${roundNumber}`, error, label, preview, statusLabel, expanded ? "collapse" : "expand"]
+        .filter(Boolean).join(" · ")}
       onClick={onToggle}
     >
       {content}

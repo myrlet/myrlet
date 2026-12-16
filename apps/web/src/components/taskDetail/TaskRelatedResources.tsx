@@ -1,6 +1,5 @@
 import {
   ArrowUpRight,
-  ChevronRight,
   CircleDot,
   File,
   FileArchive,
@@ -11,6 +10,7 @@ import {
   Link2,
 } from "lucide-react";
 import type { TaskDeliverable } from "../../model/taskDeliverables";
+import { Tooltip } from "../../shared/ui/Tooltip";
 
 const presentation = {
   pullRequest: [GitPullRequest, "Pull Request"],
@@ -54,24 +54,26 @@ function ResourceList({ resources }: { resources: readonly TaskDeliverable[] }) 
           const repo = isRepo ? url.pathname.split("/").slice(1, 3).join("/") : url.hostname;
           const label =
             item.kind === "pullRequest" && url.pathname.includes("/merge_requests/") ? "Merge Request" : kind;
+          const titleNamesKind =
+            (item.kind === "issue" && /^issue #\d+$/i.test(item.title)) ||
+            (item.kind === "pullRequest" && /^(?:PR #|MR !)\d+$/i.test(item.title));
           return (
             <li key={item.href}>
-              <a
-                className="task-deliverable"
-                href={item.href}
-                target="_blank"
-                rel="noopener noreferrer"
-                title={item.href}
-              >
-                <Icon className="task-deliverable-icon" size={15} strokeWidth={1.75} aria-hidden="true" />
-                <span className="task-deliverable-copy">
-                  <strong>{item.title}</strong>
-                  <span>
-                    {label} · {repo}
+              <Tooltip label={`${item.title} · ${item.href}`}>
+                <a
+                  className="task-deliverable"
+                  href={item.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <Icon className="task-deliverable-icon" size={15} strokeWidth={1.75} aria-hidden="true" />
+                  <span className="task-deliverable-copy">
+                    <strong>{item.title}</strong>
+                    <span>{titleNamesKind ? repo : `${label} · ${repo}`}</span>
                   </span>
-                </span>
-                <ArrowUpRight size={14} aria-hidden="true" />
-              </a>
+                  <ArrowUpRight size={14} aria-hidden="true" />
+                </a>
+              </Tooltip>
             </li>
           );
         })}
@@ -84,17 +86,9 @@ export function TaskRelatedResources({ related }: { readonly related: readonly T
   if (related.length === 0) return null;
 
   return (
-    <details className="inline-related-resources" open={related.length <= 2}>
-      <summary className="inline-task-desc-summary">
-        <ChevronRight size={13} className="inline-task-desc-chevron" aria-hidden="true" />
-        <span className="inline-task-desc-title">Related resources</span>
-        <span className="inline-task-desc-preview tabular">
-          {related.length} {related.length === 1 ? "item" : "items"}
-        </span>
-      </summary>
-      <div className="inline-related-resources-body">
-        <ResourceList resources={related} />
-      </div>
-    </details>
+    <section className="context-section" aria-label="Related resources">
+      <h3>Related resources <span className="tabular">{related.length}</span></h3>
+      <ResourceList resources={related} />
+    </section>
   );
 }

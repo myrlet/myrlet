@@ -6,6 +6,8 @@ export function useWorkspaceNavigation(select: (id: string | null) => Promise<vo
   const reading = useWorkspaceStore((s) => (s.surface?.kind === "task" ? s.surface.reading : null));
   const show = useWorkspaceStore((s) => s.openTaskWorkbench);
   const clear = useWorkspaceStore((s) => s.clearSelection);
+  const openWorkers = useWorkspaceStore((s) => s.openWorkersWorkbench);
+  const openOverlay = useWorkspaceStore((s) => s.openOverlay);
   const read = useCallback(
     (next: ReadingSession) => {
       show(next);
@@ -20,9 +22,18 @@ export function useWorkspaceNavigation(select: (id: string | null) => Promise<vo
     [read],
   );
   const clearSelection = useCallback(() => {
-    clear();
+    if (reading?.origin === "Workers") openWorkers();
+    else clear();
     void select(null);
-  }, [clear, select]);
+  }, [clear, openWorkers, reading?.origin, select]);
+
+  // The labelled Back button returns to the finder. Dismiss still exits to
+  // the canvas and restores focus to the List trigger.
+  function returnToOrigin() {
+    if (reading?.origin !== "List") return clearSelection();
+    openOverlay("list");
+    void select(null);
+  }
 
   // Preserve entry order across Snapshot refreshes and relation jumps.
   const index = reading ? reading.order.indexOf(reading.id) : -1;
@@ -38,5 +49,5 @@ export function useWorkspaceNavigation(select: (id: string | null) => Promise<vo
     const id = reading.order[index + delta];
     if (id) read({ ...reading, id });
   }
-  return { reading, index, open, back, step, related, clearSelection };
+  return { reading, index, open, back, step, related, clearSelection, returnToOrigin };
 }

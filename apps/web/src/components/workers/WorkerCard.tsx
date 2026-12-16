@@ -1,16 +1,18 @@
-import type { WorkerRecord } from "../../api/types";
+import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { workerLabel, isWorkerOnline } from "../../model/workerPresence";
 import { WorkerStatusBadge } from "../StatusBadge";
-import { harnessName } from "./WorkerInventory";
+import { HarnessGlyph, harnessName } from "./WorkerInventory";
 import { SlotBar } from "./SlotBar";
 
 export function WorkerRow({
   worker,
+  assignments,
   selected,
   tabIndex,
   onSelect,
 }: {
   worker: WorkerRecord;
+  assignments: readonly SnapshotTaskSummary[];
   selected: boolean;
   tabIndex: number;
   onSelect: (id: string) => void;
@@ -34,10 +36,14 @@ export function WorkerRow({
       </span>
       <span className="fleet-capacity tabular">
         {worker.activeTasks}/{worker.inventory?.slots ?? "—"} slots{!isWorkerOnline(worker) && " · last reported"}
-        <SlotBar worker={worker} />
+        <SlotBar worker={worker} assignments={assignments} />
       </span>
       <span className="fleet-backends">
-        {worker.inventory?.executors.map((e) => harnessName(e.kind)).join(" · ") || "—"}
+        {worker.inventory?.executors.length ? worker.inventory.executors.map(({ kind }) => (
+          <span key={kind} className="worker-harness-pill-icon" title={harnessName(kind)}>
+            <HarnessGlyph kind={kind} /><span className="visually-hidden">{harnessName(kind)}</span>
+          </span>
+        )) : "—"}
         {!!worker.unknownCapabilities.length && <small>{worker.unknownCapabilities.length} unknown</small>}
       </span>
     </button>

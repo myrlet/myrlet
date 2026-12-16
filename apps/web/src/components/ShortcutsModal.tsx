@@ -1,29 +1,32 @@
-/**
- * The `?` keyboard Shortcuts sheet — read-only.
- *
- * Every entry here exists in `useWorkspaceShortcuts`; there are no Task write
- * entry points to list because this UI never creates or mutates Tasks.
- */
-
 import { Kbd } from "./Kbd";
-import { useId, useRef } from "react";
+import { useRef } from "react";
 import type { RefObject } from "react";
 import { X } from "lucide-react";
 
 import { Dialog } from "../shared/ui/Dialog";
 
-const SHORTCUTS: readonly { readonly keys: string; readonly label: string }[] = [
-  { keys: "⌘K / Ctrl+K", label: "Open or close the Task finder" },
-  { keys: "F", label: "Fit the Canvas to the current view" },
-  { keys: "Shift+F", label: "Center the selected Task on the Canvas" },
-  { keys: "0", label: "Reset Canvas zoom to 100%" },
-  { keys: "↑ / ↓", label: "Move selection in the Task finder" },
-  { keys: "Shift+Enter", label: "Locate the selected Task on the Canvas" },
-  { keys: "Enter", label: "Open Task detail directly from the finder" },
-  { keys: "J / K", label: "Next or previous Task in the workbench" },
-  { keys: "Esc", label: "Close the active overlay, or clear the selection" },
-  { keys: "?", label: "Show this shortcut sheet" },
-];
+const SHORTCUTS = [
+  ["Workspace", [
+    ["⌘K / Ctrl+K", "Toggle task finder"],
+    ["Esc", "Close overlay or clear selection"],
+    ["?", "Show shortcuts"],
+  ]],
+  ["Topology", [
+    ["F", "Fit canvas"],
+    ["Shift+F", "Center selected task"],
+    ["0", "Reset zoom to 100%"],
+  ]],
+  ["Finder & History", [
+    ["↑ / ↓", "Select a task"],
+    ["Enter", "Open task"],
+    ["Shift+Enter", "Locate from finder"],
+  ]],
+  ["Workbench", [
+    ["J / K", "Next / previous task"],
+    ["← / →", "Switch tabs or rounds"],
+    ["Home / End", "First / last tab or round"],
+  ]],
+] as const;
 
 export interface ShortcutsModalProps {
   readonly open: boolean;
@@ -32,7 +35,6 @@ export interface ShortcutsModalProps {
 }
 
 export function ShortcutsModal({ open, onClose, returnFocusRef }: ShortcutsModalProps) {
-  const titleId = useId();
   const closeRef = useRef<HTMLButtonElement | null>(null);
   /* One shared modal contract: focus enters the sheet, Tab stays inside it,
      Escape closes only this layer, and focus returns to the opener. */
@@ -42,39 +44,28 @@ export function ShortcutsModal({ open, onClose, returnFocusRef }: ShortcutsModal
   }
 
   return (
-    <Dialog label="Keyboard shortcuts" onClose={onClose} initialFocus={closeRef} returnFocus={returnFocusRef}>
-        <div className="dialog-header">
-          <div className="dialog-heading">
-            <h2 className="dialog-title" id={titleId}>
-              Keyboard shortcuts
-            </h2>
-            <p className="dialog-description">
-              Keyboard shortcuts available in the current view.
-            </p>
-          </div>
-          <button
-            type="button"
-            ref={closeRef}
-            className="icon-button"
-            aria-label="Close keyboard shortcuts"
-            onClick={onClose}
-          >
-            <X size={16} aria-hidden="true" />
-          </button>
-        </div>
-
-        <div className="dialog-body">
-          <dl className="shortcut-list">
-            {SHORTCUTS.map((shortcut) => (
-              <div className="shortcut-row" key={shortcut.keys}>
-                <dt>
-                  <Kbd>{shortcut.keys}</Kbd>
-                </dt>
-                <dd>{shortcut.label}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
+    <Dialog instant label="Keyboard shortcuts" onClose={onClose} initialFocus={closeRef} returnFocus={returnFocusRef}>
+      <div className="dialog-header">
+        <h2 className="dialog-heading dialog-title">Keyboard shortcuts</h2>
+        <button type="button" ref={closeRef} className="icon-button" aria-label="Close keyboard shortcuts" onClick={onClose}>
+          <X size={16} aria-hidden="true" />
+        </button>
+      </div>
+      <div className="dialog-body shortcut-list">
+        {SHORTCUTS.map(([group, entries]) => (
+          <section key={group}>
+            <h3>{group}</h3>
+            <dl>
+              {entries.map(([keys, label]) => (
+                <div className="shortcut-row" key={keys}>
+                  <dt>{label}</dt>
+                  <dd>{keys.split(" / ").map(key => <Kbd key={key}>{key}</Kbd>)}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ))}
+      </div>
     </Dialog>
   );
 }

@@ -13,6 +13,7 @@ interface UseAtlasFocusResult {
 export function useAtlasFocus(
   edges: readonly AtlasEdge[],
   selectedTaskId: string | null,
+  keyboardTask: string | null,
 ): UseAtlasFocusResult {
   const [hoveredTaskId, setHoveredTaskId] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
@@ -21,10 +22,11 @@ export function useAtlasFocus(
     const timer = window.setTimeout(() => setHoveredTaskId(pending), 80);
     return () => window.clearTimeout(timer);
   }, [pending]);
-  const focused = hoveredTaskId ?? selectedTaskId;
+  const inspected = keyboardTask ?? hoveredTaskId;
+  const focused = inspected ?? selectedTaskId;
   const subgraph = useMemo(
     () => (focused === null ? null : computeConnectedSubgraph(focused, edges)),
     [edges, focused],
   );
-  return { hoveredTaskId, setHoveredTaskId(id) { setPending(id); if (!id) setHoveredTaskId(null); }, subgraph };
+  return { hoveredTaskId: inspected, setHoveredTaskId(id) { setPending(id); if (!id) setHoveredTaskId(null); }, subgraph };
 }

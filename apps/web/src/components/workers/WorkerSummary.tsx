@@ -1,5 +1,5 @@
 import { MenuItem } from "../../shared/ui/DropdownMenu";
-import { ArrowUpRight, Copy, Check, Braces, Pencil, Shield, Terminal } from "lucide-react";
+import { ArrowUpRight, Copy, Check, Braces, Pencil, Shield, Terminal, ListChecks, Activity } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import type {
@@ -11,7 +11,7 @@ import type {
   WorkerUpdateRequest,
   WorkerUpdateResponse,
 } from "../../api/types";
-import { formatRelativeTime, formatRoundStepCounts, formatTimestamp } from "../../format";
+import { formatRelativeTime, formatRoundStepCounts, formatTimestamp, slotLabel, taskStateMeta, type TaskStatusMeta } from "../../format";
 import { shortId } from "../../model/shortId";
 import { workerSlots } from "../../model/workerInventory";
 import { workerLabel, isWorkerOnline } from "../../model/workerPresence";
@@ -19,7 +19,7 @@ import { SlotBar } from "./SlotBar";
 import { JsonViewer } from "../../shared/ui/JsonViewer";
 import { DetailActionMenu } from "../../shared/ui/DetailActionMenu";
 import { WorkerDialog } from "./WorkerDialog";
-import { WorkerStatusBadge } from "../StatusBadge";
+import { TaskStatusBadge, WorkerStatusBadge } from "../StatusBadge";
 import { HarnessGlyph, harnessName } from "./WorkerInventory";
 import { WorkerEditForm } from "./WorkerEditForm";
 import { Enrollment, WorkerFacts } from "./WorkerFacts";
@@ -27,6 +27,27 @@ import { WorkerMetricsSection } from "./WorkerMetricsSection";
 import type { FetchWorkerMetricsHistory } from "./useWorkerMetricsHistory";
 import { useWorkerActions } from "./useWorkerActions";
 import { useWorkerDetail } from "./useWorkerDetail";
+
+/** Only break down occupancy when every reported claim is present. */
+function ClaimCounts({ assignments, busy, online }: {
+  assignments: readonly SnapshotTaskSummary[];
+  busy: number;
+  online: boolean;
+}) {
+  if (!online || !busy || assignments.length !== busy) return <span className="lane-count">{busy}</span>;
+  const groups = new Map<TaskStatusMeta, number>();
+  for (const task of assignments) {
+    const meta = taskStateMeta(task);
+    groups.set(meta, (groups.get(meta) ?? 0) + 1);
+  }
+  return (
+    <span className="claim-counts tabular">
+      {Array.from(groups, ([meta, count]) => (
+        <span key={meta.label}><i style={{ background: `var(--status-${meta.tone}-fg)` }} />{count} {meta.label}</span>
+      ))}
+    </span>
+  );
+}
 
 function tierLabel(tier: PermissionTier): string {
   return tier === "owner" ? "Owner" : "Worker";
@@ -202,7 +223,9 @@ export function WorkerDetailCanvas({
           {canEdit ? (
             <button
               type="button"
-              className="button button-sm"
+              className="button button-sm worker-edit-action"
+              aria-label="Edit"
+              title="Edit worker"
               data-active={editing ? "true" : undefined}
               aria-expanded={editing}
               aria-controls="worker-edit-form"
@@ -319,9 +342,9 @@ export function WorkerDetailCanvas({
       <section className="fleet-strip" aria-label="Capacity">
         <strong>Capacity</strong>
         {!worker.inventory
-          ? "Capacity not reported"
+          ? "Not reported"
           : online
-            ? `${busyCount} / ${capacity} running · ${freeCount} free`
+            ? `${busyCount} / ${capacity} occupied · ${freeCount} free`
             : `${capacity} slots last reported`}
         <SlotBar worker={worker} assignments={assignments} onSelectTask={onSelectTask} />
       </section>
@@ -333,47 +356,44 @@ export function WorkerDetailCanvas({
       />
 
       <div className="fleet-lower grid gap-5">
-        <section className="fleet-executions" aria-label="Active executions">
+        <section className="fleet-executions" aria-label="Occupied slots">
           <header className="worker-section-head">
-            <span className="worker-section-title">Active executions</span>
-            <span className="lane-count">{busyCount}</span>
+            <span className="worker-section-title">Occupied slots</span>
+            <ClaimCounts assignments={assignments} busy={busyCount} online={online} />
           </header>
           {assignments.length === 0 && busyCount === 0 ? (
             <p className="lane-empty">
-              No active executions{online && worker.inventory && ` · ${freeCount} slots ready`}
+              No claims
             </p>
           ) : (
             <ul className="worker-slot-list worker-active-task-list">
               {assignments.map((task) => {
                 const progress = task.rounds.knownSteps > 0 ? formatRoundStepCounts(task.rounds) : null;
                 return (
-                  <li key={task.id} className="worker-slot-row" data-slot={task.slotId ?? undefined}>
+                  <li key={task.id} className="worker-slot-row worker-claim" data-slot={task.slotId ?? undefined}>
+                    <span className="worker-slot-identity">
+                      <span className="worker-slot-label tabular" title={slotLabel(task.slotId) ?? undefined}>
+                        {task.slotId ? <><span className="visually-hidden">Slot </span>{task.slotId.replace(/^slot-/, "")}</> : "—"}
+                      </span>
+                      {task.executorKind && (
+                        <span className="slot-harness-glyph" role="img" aria-label={harnessName(task.executorKind)}
+                          title={harnessName(task.executorKind)}>
+                          <HarnessGlyph kind={task.executorKind} />
+                        </span>
+                      )}
+                    </span>
                     <span className="worker-slot-body">
                       <button type="button" className="execution-link" onClick={() => onSelectTask(task.id)}>
                         {task.title}
                       </button>
                       <span className="execution-meta tabular">
-                        {task.executorKind ? (
-                          <span className="slot-harness-glyph" data-kind={task.executorKind} aria-hidden="true">
-                            <HarnessGlyph kind={task.executorKind} />
-                          </span>
-                        ) : null}
-                        {task.executorKind ? <span>{harnessName(task.executorKind)}</span> : null}
-                        {progress !== null ? (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>{progress} steps</span>
-                          </>
-                        ) : null}
-                        {task.activityCount > 0 ? (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>
-                              {task.activityCount} {task.activityCount === 1 ? "event" : "events"}
-                            </span>
-                          </>
-                        ) : null}
-                        <span aria-hidden="true">·</span>
+                        <TaskStatusBadge state={task} />
+                        {progress && <span className="claim-fact" title={`${progress} steps across rounds`}>
+                          <ListChecks size={13} aria-hidden />{progress}<span className="visually-hidden"> steps across rounds</span>
+                        </span>}
+                        {task.activityCount > 0 && <span className="claim-fact" title={`${task.activityCount} events`}>
+                          <Activity size={12} aria-hidden />{task.activityCount}<span className="visually-hidden"> events</span>
+                        </span>}
                         <span title={`Last updated ${formatTimestamp(task.updatedAtMs)}`}>
                           {formatRelativeTime(task.updatedAtMs)}
                         </span>
@@ -387,7 +407,7 @@ export function WorkerDetailCanvas({
           )}
           {online && capacity > 0 && worker.activeTasks > assignments.length ? (
             <p className="worker-section-note">
-              {`${worker.activeTasks - assignments.length} more running Tasks are outside the current Snapshot.`}
+              {`${worker.activeTasks - assignments.length} more claims outside the current Snapshot.`}
             </p>
           ) : null}
 

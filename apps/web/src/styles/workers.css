@@ -146,14 +146,19 @@
 }
 
 
-.worker-pair-dialog { margin: auto; padding: 0; width: min(420px, 90vw); max-height: 85vh; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--bg-surface); color: var(--text-primary); }
+.worker-pair-dialog { margin: auto; padding: 0; width: min(420px, 90vw); max-height: min(90dvh, calc(100dvh - var(--space-6))); overflow: auto; overscroll-behavior: contain; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--bg-surface); color: var(--text-primary); }
 .worker-pair-dialog::backdrop { background: var(--bg-overlay); }
 .worker-pair-dialog .pairing-card { position: relative; border: 0; margin: 0; padding: 22px; border-radius: 0; background: transparent; }
 .worker-pair-dialog .pairing-controls { grid-template-columns: 1fr; gap: 14px; }
-.worker-pair-dialog .pairing-action { justify-content: flex-end; gap: var(--space-2); }
+.worker-pair-dialog .pairing-action { justify-content: flex-end; gap: var(--space-2); flex-wrap: wrap; }
 .worker-pair-dialog .pairing-card .terminal-command { white-space: normal; overflow-wrap: anywhere; }
 .worker-pair-dialog .pairing-card .terminal-bar { display: grid; align-items: start; }
 .worker-pair-dialog .terminal-bar button { justify-self: start; }
 .worker-pair-dialog .pairing-description { margin: var(--space-1) 0 0; }
 .pair-dialog-heading { display: flex; justify-content: space-between; gap: 15px; align-items: center; }
 .worker-pair-dialog .pairing-result { padding: 0; border: none; }
+
+@media (max-height: 420px) {
+  .worker-pair-dialog .pairing-card { padding: var(--space-3); gap: var(--space-2); }
+  .worker-pair-dialog .pairing-controls { gap: var(--space-2); }
+}

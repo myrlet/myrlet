@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ActivityItem, ReasoningData } from "../../api/types";
-import { activityPreview, reasoningText } from "./activityFacts";
+import { activityPreview, matchesSearch, reasoningText, structuredInput } from "./activityFacts";
 
 describe("reasoning previews", () => {
   it("bounds the collapsed preview while the expanded body keeps the full text", () => {
@@ -17,4 +17,13 @@ describe("reasoning previews", () => {
     expect(preview?.endsWith("…")).toBe(true);
     expect(reasoningText(data)).toBe(long);
   });
+});
+
+it("condenses command previews while preserving the original input for search and expansion", () => {
+  const input = { command: "/bin/zsh -c 'cargo test'", cwd: "/repo" };
+  const item: ActivityItem = { seq: 3, kind: "toolCall", data: { name: "run", status: "completed", input } };
+  expect(activityPreview(item)).toBe("cargo test");
+  expect(matchesSearch(item, "/repo")).toBe(true);
+  expect(structuredInput(input)).toContain("/bin/zsh -c");
+  expect(activityPreview({ ...item, data: { ...item.data, input: { count: 2 } } })).toBe('{"count":2}');
 });

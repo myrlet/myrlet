@@ -19,12 +19,12 @@ import { AtlasEmptyBoard } from "./atlas/AtlasChrome";
 import { AtlasGroupFrames } from "./atlas/AtlasGroupFrames";
 import { AtlasToolbar } from "./atlas/AtlasToolbar";
 import {
+  MAX_SCALE,
   NARROW_STAGE_WIDTH,
   ZOOM_FACTOR,
   centerOnWorldPoint,
   densityFor,
   resolveAtlasLod,
-  standaloneColumnsFor,
   visibleWorldRect,
 } from "./atlas/atlasViewport";
 import type { AtlasLod } from "./atlas/atlasViewport";
@@ -122,7 +122,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     offsetsRef,
     setOffsets,
     saveOffsets,
-    captureRestore,
     restoreSnapshot,
     arrange,
     restore,
@@ -133,11 +132,11 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   );
   const isolated = useWorkspaceStore(s => s.isolated);
 
-  /* The standalone grid's columns, measured from the settled stage for one
+  /* Measure the settled stage once for a given
      layout scope and Task count. A window resize within that scope never
      reshuffles a board the operator is reading, but a new scope or a changed
      Task set recomputes the grid it actually needs. */
-  const [standaloneColumns, setStandaloneColumns] = useState<number | null>(null);
+  const [layoutSize, setLayoutSize] = useState<{ width: number; height: number } | null>(null);
   const standaloneMeasureKeyRef = useRef<string | null>(null);
 
   /* A zero-result filter must be zero everywhere. Supplemental relationship
@@ -151,7 +150,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     workers,
     offsets,
     collapsedGroups,
-    standaloneColumns ?? 1,
+    layoutSize,
   );
 
   const dynamicFrames = useMemo(
@@ -189,7 +188,9 @@ export function TaskGraphView(props: TaskGraphViewProps) {
           layoutTasks.filter((task) => !matchingIds.has(task.id)).map((task) => task.id),
         )
       : null;
-  const { hoveredTaskId, setHoveredTaskId, subgraph } = useAtlasFocus(edges, selectedTaskId);
+  const overlayOpen = useWorkspaceStore(state => state.surface !== null);
+  const [keyboardTask, setKeyboardTask] = useState<string | null>(null);
+  const { hoveredTaskId, setHoveredTaskId, subgraph } = useAtlasFocus(edges, selectedTaskId, keyboardTask);
   /* Selection focus is the one-hop upstream/downstream relation from the whole
      loaded Snapshot, not only the laid-out edges: a sibling root or a filtered
      Task still stays related and readable. */
@@ -219,7 +220,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   } = useAtlasViewport({
     stageRef,
     bounds,
-    layoutReady: standaloneColumns !== null,
+    layoutReady: layoutSize !== null,
     anchors: spatial.groups.map((group) => ({ rootId: group.rootId, x: group.x, y: group.y })),
     positions,
     selectedTaskId,
@@ -247,7 +248,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     const key = `${scopeKey}::${layoutTasks.length}`;
     if (standaloneMeasureKeyRef.current === key) return;
     standaloneMeasureKeyRef.current = key;
-    setStandaloneColumns(standaloneColumnsFor(layoutTasks.length, width));
+    setLayoutSize({ width, height: element.clientHeight });
   }, [layoutTasks.length, scopeKey, viewport.width]);
 
   const [lod, setLod] = useState<AtlasLod>(() => resolveAtlasLod(view.scale, "standard"));
@@ -270,9 +271,22 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     offsetsRef,
     setOffsets,
     saveOffsets,
-    onNodeDragStart: captureRestore,
     onClearSelection,
   });
+
+  const [cardZoom, setCardZoom] = useState<{ id: string; target: AtlasView } | null>(null);
+  // Panning, wheel zoom and other camera changes leave the focused frame.
+  const zoomedId = cardZoom && view.scale === cardZoom.target.scale &&
+    view.panX === cardZoom.target.panX && view.panY === cardZoom.target.panY ? cardZoom.id : null;
+  const zoomToCard = useCallback((id: string, x: number, y: number) => {
+    const stage = stageRef.current;
+    if (!stage || !stage.clientHeight) return;
+    // A focused card stays fully inside short stages and clear of the Fit controls.
+    const scale = Math.min(MAX_SCALE, (stage.clientHeight - 48) / NODE_HEIGHT, (stage.clientWidth - 48) / NODE_WIDTH);
+    if (scale <= 0) return;
+    setCardZoom({ id, target: { scale, panX: stage.clientWidth / 2 - x * scale, panY: stage.clientHeight / 2 - y * scale } });
+    flyTo(x, y, scale);
+  }, [flyTo]);
 
   const zoomIn = useCallback(() => zoomTo((scale) => scale * ZOOM_FACTOR), [zoomTo]);
   const zoomOut = useCallback(() => zoomTo((scale) => scale / ZOOM_FACTOR), [zoomTo]);
@@ -414,8 +428,20 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     setCollapsedGroups((current) => toggleIn(current, rootId));
   }, []);
 
+  // A short touch screen can fit the graph only by shrinking controls to a
+  // few pixels. Use the same readable rows as portrait phones in landscape.
+  const [shortTouch, setShortTouch] = useState(false);
+  useLayoutEffect(() => {
+    const media = window.matchMedia?.("(hover: none) and (max-height: 520px)");
+    if (!media) return;
+    const update = () => setShortTouch(media.matches);
+    update();
+    media.addEventListener?.("change", update);
+    return () => media.removeEventListener?.("change", update);
+  }, []);
+  const narrow = shortTouch || (viewport.width > 0 && viewport.width < NARROW_STAGE_WIDTH);
   const onSelectTask = (id: string) => {
-    if (viewport.width > 0 && viewport.width < NARROW_STAGE_WIDTH) {
+    if (narrow) {
       selectTask(id, layoutTasks.filter(t => !filteredOutIds?.has(t.id)).map(t => t.id));
       return;
     }
@@ -430,9 +456,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   const viewWorld = visibleWorldRect(view, viewport);
   const density = densityFor(view.scale);
   const empty = layoutTasks.length === 0;
-  /* A stage narrower than a readable card falls back to the compact list
-     instead of shrinking the whole board into an unreadable sliver. */
-  const narrow = viewport.width > 0 && viewport.width < NARROW_STAGE_WIDTH;
 
   return (
     <div className="atlas-board">
@@ -454,10 +477,16 @@ export function TaskGraphView(props: TaskGraphViewProps) {
           selectedTaskId,
         }}
         focus={{
+          overlayOpen,
           selectedTaskId,
           hoveredTaskId,
           subgraph: activeSubgraph,
           onHover: setHoveredTaskId,
+          onKeyboardTask: setKeyboardTask,
+          onReveal: (dx, dy) => setView(previous => ({ ...previous, panX: previous.panX + dx, panY: previous.panY + dy })),
+          onZoom: zoomToCard,
+          zoomedId,
+          onFit: fit,
           onSelectTask,
         }}
         interaction={{
@@ -471,8 +500,11 @@ export function TaskGraphView(props: TaskGraphViewProps) {
             <AtlasEmptyBoard
               activeStatusLabel={activeStatusLabel}
               filterActive={filterActive}
-              onClearFilter={onClearFilter}
-              onShowAll={onShowAll}
+              onClearFilter={() => {
+                stageRef.current?.focus({ preventScroll: true });
+                (onShowAll ?? onClearFilter)();
+              }}
+              showAll={!!onShowAll}
               standaloneHistoryCount={standaloneHistoryCount}
               onOpenHistory={onOpenHistory}
             />

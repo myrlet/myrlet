@@ -111,13 +111,28 @@ describe("ClusterSlotSummary", () => {
       "free",
     ]);
 
-    expect(screen.getByText("2/4 slots active")).toBeTruthy();
+    expect(screen.getByText("2/4 slots occupied")).toBeTruthy();
     expect(screen.getByText("2 free")).toBeTruthy();
     expect(screen.getByText("Claude")).toBeTruthy();
     expect(screen.getByText("Codex")).toBeTruthy();
-    expect(screen.getByText("Idle")).toBeTruthy();
+    expect(screen.getByTitle("Claude · 1 occupied").querySelector("img")).toBeTruthy();
     // A zero-count kind is omitted rather than shown as 0.
     expect(screen.queryByText("Pi")).toBeNull();
+  });
+
+  it("keeps existing Harness marks mounted when an earlier group grows", () => {
+    const tasks = (["claude", "pi", "claude"] as const).map((kind, i) => makeSnapshot(`task-${i}`, {
+      status: "idle", claimedWorkerId: "w", executorKind: kind,
+    }));
+    const summary = (count: number) => <ClusterSlotSummary tasks={tasks.slice(0, count)}
+      workers={[makeWorker("w", { activeTasks: count, inventory: { slots: 4, capabilities: [], executors: [] } })]} />;
+    const view = render(summary(2));
+    const pi = () => view.container.querySelector('.worker-slot-segment[data-kind="pi"] .trail-ant');
+    const original = pi();
+    expect(original).toBeTruthy();
+    view.rerender(summary(3));
+    expect(pi()).toBe(original);
+    expect(view.container.querySelectorAll('.worker-slot-segment[data-kind="claude"] .trail-ant')).toHaveLength(2);
   });
 
   it("states missing cluster capacity instead of fabricating a bar", () => {

@@ -16,7 +16,7 @@ import {
   formatRelativeTime,
   taskStateMeta,
 } from "../format";
-import { cardFacts, type ClassifiedLink } from "./triage";
+import { cardFacts, type CardRound, type ClassifiedLink } from "./triage";
 import { shortId } from "./shortId";
 import type { TaskTreeSource } from "./taskIndex";
 import { progressPresentation, type TaskProgressPresentation } from "./taskProgress";
@@ -28,7 +28,7 @@ import {
   roundStateFacts,
   type RoundStateFacts,
 } from "./taskRounds";
-import { sourceTitle, upstreamTasksOf, type TaskGraphRow, type TaskRelationIndex } from "./taskRelations";
+import { blockingTasksOf, sourceTitle, type TaskGraphRow, type TaskRelationIndex } from "./taskRelations";
 import {
   allEligibleSlotsFull,
   matchCapabilities,
@@ -87,6 +87,7 @@ function buildSignal(
   required: readonly string[],
   completionPolicy: ExecutionCompletionPolicy | undefined,
   availability: TaskAvailability,
+  blockers: readonly TaskGraphRow[],
 ): TaskSignal {
   if (task.kind === "coordination") {
     // The served state and execution counts only; never recomputed from loaded children.
@@ -100,7 +101,7 @@ function buildSignal(
             : "Waiting on child Tasks";
     return simpleSignal(text, text, "group");
   }
-  const blockedFirst = task.status === "held" && task.blockedBy.length > 0;
+  const blockedFirst = task.status === "held" && blockers.length > 0;
   if (
     !blockedFirst &&
     (task.status === "queued" || task.status === "held") &&
@@ -125,15 +126,15 @@ function buildSignal(
       return simpleSignal("Not released for execution", "Draft, not released for execution", "draft");
 
     case "held": {
-      const blocked = task.blockedBy;
-      if (blocked.length === 0) {
+      if (!blockers.length) {
         return simpleSignal("Waiting on prerequisites", "Waiting on prerequisites", "blocked");
       }
-      const shortIds = blocked.map((entry) => shortId(entry.taskId));
-      const shown = shortIds.slice(0, 2).join(", ");
-      const more = shortIds.length > 2 ? ` +${shortIds.length - 2}` : "";
-      const text = `Blocked by ${shown}${more}`;
-      return simpleSignal(text, text, "blocked");
+      const first = blockers[0];
+      const text = blockers.length === 1
+        ? `Blocked by ${first.title === shortId(first.id) ? "1 task" : first.title}`
+        : `Blocked by ${blockers.length} tasks`;
+      const details = blockers.slice(0, 2).map(row => `${shortId(row.id)} (${taskStateMeta(row).label})`);
+      return simpleSignal(text, `${text} · ${details.join(", ")}`, "blocked");
     }
 
     case "queued": {
@@ -243,6 +244,7 @@ function buildSignal(
 
 export interface TaskPresentationContext {
   readonly graph?: TaskRelationIndex;
+  readonly roundsById?: ReadonlyMap<string, CardRound>;
   readonly factsById?: ReadonlyMap<
     string,
     | (Partial<ReturnType<typeof cardFacts>> & {
@@ -264,9 +266,15 @@ export type TaskPresentation = TaskPresentationFields & TaskState;
 interface TaskPresentationFields {
   readonly links: readonly ClassifiedLink[];
   readonly resultExcerpt: string;
+  readonly resultPreview: string;
+  readonly firstArtifact: string | null;
+  readonly runModel: string | null;
+  readonly activityCount: number;
+  readonly usage: RoundStats["usage"];
   readonly imageCount: number;
   readonly totalArtifacts: number;
   readonly promptExcerpt: string;
+  readonly cancelReason: string | null;
   readonly timeout: string | null;
   readonly duration: string | null;
   /** Wall-clock time since the claim, for live claims only; not active time. */
@@ -276,7 +284,7 @@ interface TaskPresentationFields {
   readonly requiredCapabilities: readonly string[];
   readonly missingCapabilities: readonly string[];
   readonly satisfiedCapabilities: readonly string[];
-  readonly upstreamTasks: readonly TaskGraphRow[];
+  readonly blockers: readonly TaskGraphRow[];
   readonly downstreamTasks: readonly TaskGraphRow[];
   readonly id: string;
   readonly title: string;
@@ -289,6 +297,9 @@ interface TaskPresentationFields {
   readonly routingPending: boolean;
   readonly worker: TaskWorkerPresentation;
   readonly progress: TaskProgressPresentation;
+  readonly currentPlan: CardRound | null;
+  readonly observedRounds: number;
+  readonly executorPreferred: boolean;
   readonly executorKind: ExecutorKind | null;
   readonly relativeTime: string;
   readonly nowMs: number;
@@ -338,23 +349,30 @@ export function selectTaskPresentation(
       : null;
   const worker = workerPresentation(task, workerById, preferredWorkerId);
   const availability = availabilityOf(task);
+  const blockers = blockingTasksOf(task, context.graph);
   const signal =
     task.status === "queued" && !routing && context.factsById !== undefined
       ? simpleSignal(pendingText, pendingText, "checking")
-      : buildSignal(task, workers.length ? match : null, requiredCapabilities, completionPolicy, availability);
+      : buildSignal(task, workers.length ? match : null, requiredCapabilities, completionPolicy, availability, blockers);
   const rounds = task.rounds;
   const progress = progressPresentation(rounds, executionStatusOf(task));
   const nowMs = context.nowMs ?? Date.now();
   const missingCapabilities = match?.missing ?? [];
   const roundNumber = currentRound(rounds);
+  const plan = context.roundsById?.get(task.id);
   const graph = context.graph;
-  const upstreamTasks = upstreamTasksOf(task, graph);
   return {
     resultExcerpt: facts?.resultExcerpt ?? "",
+    resultPreview: facts?.resultPreview ?? "",
+    firstArtifact: facts?.firstArtifact ?? null,
+    runModel: facts?.runModel ?? null,
+    activityCount: task.activityCount,
+    usage: rounds.usage,
     links: facts?.links ?? [],
     totalArtifacts: facts?.totalArtifacts ?? 0,
     imageCount: facts?.imageCount ?? 0,
     promptExcerpt: facts?.promptExcerpt ?? "",
+    cancelReason: facts?.cancelReason ?? null,
     timeout: facts?.timeout ?? null,
     duration:
       facts?.startedAtMs != null && facts.endedAtMs != null
@@ -365,7 +383,7 @@ export function selectTaskPresentation(
     requiredCapabilities,
     missingCapabilities,
     satisfiedCapabilities: requiredCapabilities.filter((name) => !missingCapabilities.includes(name)),
-    upstreamTasks,
+    blockers,
     downstreamTasks: graph?.dependedOnBy.get(task.id) ?? [],
     id: task.id,
     title: sourceTitle(task),
@@ -382,6 +400,10 @@ export function selectTaskPresentation(
     routingPending,
     worker,
     progress,
+    currentPlan: task.status === "running" && plan && plan.number === roundNumber && plan.updatedAtMs === task.updatedAtMs
+      ? plan : null,
+    observedRounds: rounds.observed,
+    executorPreferred: task.executorKind == null && routing?.preferredExecutorKind != null,
     executorKind: task.executorKind ?? routing?.preferredExecutorKind ?? null,
     relativeTime: formatRelativeTime(task.updatedAtMs, nowMs),
     nowMs,

@@ -18,8 +18,8 @@ export function OutputLink({ link, compact = false }: { link: ClassifiedLink; co
       <Icon size={13} />
       <span className="truncate">
         {compact ? link.shortLabel : link.fullLabel}
-        {!compact && pr && " · Open PR"}
-        {!compact && link.kind === "github_issue" && " · Open issue"}
+        {!compact && pr && <span className="visually-hidden"> · Open PR</span>}
+        {!compact && link.kind === "github_issue" && <span className="visually-hidden"> · Open issue</span>}
       </span>
       <ArrowUpRight size={12} />
     </a>

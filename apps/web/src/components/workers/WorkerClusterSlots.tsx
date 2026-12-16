@@ -11,6 +11,8 @@
 import { useMemo } from "react";
 
 import type { ExecutorKind, SnapshotTaskSummary, WorkerRecord } from "../../api/types";
+import { TrailAnt } from "../TrailAnt";
+import { HarnessGlyph } from "./WorkerInventory";
 import { EXECUTOR_KIND_LABELS } from "../../format";
 import { holdsClaim } from "../../model/taskState";
 import { isWorkerSchedulable } from "../../model/workerPresence";
@@ -22,7 +24,7 @@ type ColoredKind = (typeof COLORED_KINDS)[number];
 export type ClusterSlotKind = ColoredKind | "other" | "free";
 
 /** Below this density, render each Slot individually. */
-export const MAX_CLUSTER_SEGMENTS = 96;
+export const MAX_CLUSTER_SEGMENTS = 32;
 
 export interface ClusterKindCount {
   readonly kind: ColoredKind;
@@ -146,7 +148,7 @@ export function ClusterSlotSummary({ workers, tasks }: ClusterSlotSummaryProps) 
   }
 
   const segmentsLabel = [
-    `${summary.activeSlots} of ${summary.totalSlots} Slots active`,
+    `${summary.activeSlots} of ${summary.totalSlots} Slots occupied`,
     `${summary.freeSlots} free`,
     ...summary.kindCounts.map(
       (entry) => `${EXECUTOR_KIND_LABELS[entry.kind]} ${entry.count}`,
@@ -164,10 +166,15 @@ export function ClusterSlotSummary({ workers, tasks }: ClusterSlotSummaryProps) 
       ? `${summary.unreportedWorkers} online ${summary.unreportedWorkers === 1 ? "Worker has" : "Workers have"} not reported inventory.`
       : undefined;
 
+  const showAnts = summary.segments.length > 0 && summary.totalSlots <= 12;
+  // Slots are grouped by Harness. Keep the ordinal within each group stable
+  // so inserting a Claude slot doesn't replay the last Pi ant instead.
+  const segmentKey = (kind: ClusterSlotKind, index: number) =>
+    showAnts ? `${kind}-${index - summary.segments.indexOf(kind)}` : index;
   const bands = summary.segments.length ? summary.segments.map(kind => ({ kind, count: 1 })) : [
     ...summary.kindCounts,
-    { kind: "other", count: summary.otherActive },
-    { kind: "free", count: summary.freeSlots },
+    { kind: "other" as const, count: summary.otherActive },
+    { kind: "free" as const, count: summary.freeSlots },
   ].filter(item => item.count);
 
   return (
@@ -177,21 +184,24 @@ export function ClusterSlotSummary({ workers, tasks }: ClusterSlotSummaryProps) 
       aria-label={`Cluster Slot capacity: ${segmentsLabel}`}
       title={coverageNote}
     >
-      <span className="worker-cluster-bar" aria-hidden="true">
+      <span className="worker-cluster-bar" data-trail={showAnts || undefined}
+        data-proportional={!summary.segments.length || undefined} aria-hidden="true">
         {bands.map(({ kind, count }, index) => (
           <span
-            key={`${kind}-${index}`}
+            key={segmentKey(kind, index)}
             className="worker-slot-segment"
             data-kind={kind}
-            style={{ flexGrow: count }}
+            style={{ flexGrow: count, color: `var(--slot-kind-${kind})` }}
             data-state={kind === "free" ? "free" : "busy"}
-          />
+          >
+            {showAnts && kind !== "free" && <TrailAnt />}
+          </span>
         ))}
       </span>
 
       <span className="worker-cluster-label tabular">
         <span className="worker-cluster-active">
-          {summary.activeSlots}/{summary.totalSlots} slots active
+          {summary.activeSlots}/{summary.totalSlots} {summary.totalSlots === 1 ? "slot" : "slots"} occupied
         </span>
         <span aria-hidden="true">·</span>
         <span>{summary.freeSlots} free</span>
@@ -203,9 +213,10 @@ export function ClusterSlotSummary({ workers, tasks }: ClusterSlotSummaryProps) 
             key={entry.kind}
             className="worker-cluster-legend-item"
             data-kind={entry.kind}
+            title={`${EXECUTOR_KIND_LABELS[entry.kind]} · ${entry.count} occupied`}
           >
-            <span className="worker-cluster-dot" data-kind={entry.kind} aria-hidden="true" />
-            {EXECUTOR_KIND_LABELS[entry.kind]}
+            <span className="worker-harness-pill-icon"><HarnessGlyph kind={entry.kind} /></span>
+            <span className="visually-hidden">{EXECUTOR_KIND_LABELS[entry.kind]}</span>
             <span className="worker-cluster-legend-count tabular">{entry.count}</span>
           </span>
         ))}
@@ -216,11 +227,12 @@ export function ClusterSlotSummary({ workers, tasks }: ClusterSlotSummaryProps) 
             <span className="worker-cluster-legend-count tabular">{summary.otherActive}</span>
           </span>
         ) : null}
-        <span className="worker-cluster-legend-item" data-kind="idle">
-          <span className="worker-cluster-dot" data-kind="free" aria-hidden="true" />
-          Idle <span className="worker-cluster-legend-count tabular">{summary.freeSlots}</span>
-        </span>
       </span>
+      {summary.unreportedWorkers > 0 && (
+        <span className="cluster-missing">
+          {summary.unreportedWorkers} {summary.unreportedWorkers === 1 ? "worker" : "workers"} without capacity data
+        </span>
+      )}
     </div>
   );
 }

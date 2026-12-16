@@ -109,6 +109,8 @@ export function PromptPreview(props: PromptPreviewProps) {
   const [draft, setDraft] = useState(unsavedDraft ?? "");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const editTrigger = useRef<HTMLButtonElement | null>(null);
+  const restoreTrigger = useRef(false);
   const cancelDeleteRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
@@ -132,6 +134,9 @@ export function PromptPreview(props: PromptPreviewProps) {
   useEffect(() => {
     if (editing) {
       editorRef.current?.focus();
+    } else if (restoreTrigger.current) {
+      restoreTrigger.current = false;
+      editTrigger.current?.focus({ preventScroll: true });
     }
   }, [editing]);
 
@@ -152,7 +157,6 @@ export function PromptPreview(props: PromptPreviewProps) {
     );
   }
 
-  const configured = record !== null;
   const Icon = SCOPE_ICONS[selection.kind];
 
   const pendingTitle = "Wait for the pending write to finish";
@@ -166,6 +170,7 @@ export function PromptPreview(props: PromptPreviewProps) {
   };
 
   const cancelEdit = (): void => {
+    restoreTrigger.current = true;
     setEditing(false);
     setDraft(record?.text ?? "");
     onDraftChange?.(null);
@@ -221,45 +226,42 @@ export function PromptPreview(props: PromptPreviewProps) {
             )}
           </div>
         </div>
-        {!editing ? (
+        {!editing && record && !confirmDelete ? (
           <div className="prompts-preview-tools">
-            {record !== null ? (
-              <button
-                type="button"
-                className="prompts-copy-btn"
-                onClick={() => onCopyText(`Prompt ${selection.promptName}`, record.text)}
-                title="Copy prompt text"
-              >
-                <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
-                <span>Copy</span>
-              </button>
-            ) : null}
             <button
               type="button"
               className="prompts-copy-btn"
+              onClick={() => onCopyText(`Prompt ${selection.promptName}`, record.text)}
+              title="Copy prompt text"
+            >
+              <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
+              <span>Copy</span>
+            </button>
+            <button
+              type="button"
+              ref={editTrigger}
+              className="prompts-copy-btn"
               onClick={beginEdit}
               disabled={saving}
-              title={saving ? pendingTitle : configured ? "Edit Prompt" : "Create Prompt"}
+              title={saving ? pendingTitle : "Edit Prompt"}
             >
               <Pencil size={12} strokeWidth={1.75} aria-hidden="true" />
-              <span>{configured ? "Edit" : "Create"}</span>
+              <span>Edit</span>
             </button>
-            {configured ? (
-              <button
-                type="button"
-                className="prompts-copy-btn prompts-delete-btn"
-                onClick={() => {
-                  if (saving) return;
-                  onDismissActionError();
-                  setConfirmDelete(true);
-                }}
-                disabled={saving}
-                title={saving ? pendingTitle : "Delete Prompt"}
-              >
-                <Trash2 size={12} strokeWidth={1.75} aria-hidden="true" />
-                <span>Delete</span>
-              </button>
-            ) : null}
+            <button
+              type="button"
+              className="prompts-copy-btn prompts-delete-btn"
+              onClick={() => {
+                if (saving) return;
+                onDismissActionError();
+                setConfirmDelete(true);
+              }}
+              disabled={saving}
+              title={saving ? pendingTitle : "Delete Prompt"}
+            >
+              <Trash2 size={12} strokeWidth={1.75} aria-hidden="true" />
+              <span>Delete</span>
+            </button>
           </div>
         ) : null}
       </div>
@@ -368,6 +370,7 @@ export function PromptPreview(props: PromptPreviewProps) {
               <button
                 type="button"
                 className="button button-sm"
+                ref={editTrigger}
                 onClick={beginEdit}
                 disabled={saving}
                 title={saving ? pendingTitle : undefined}

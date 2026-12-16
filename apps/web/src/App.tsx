@@ -26,11 +26,7 @@ export default function App() {
     if (hub.restoring) {
       return (
         <main className="session-restoring" role="status" aria-live="polite">
-          <div className="session-restoring-card">
-            <BrandMark size={28} />
-            <p className="session-restoring-title">Restoring session…</p>
-            <p className="session-restoring-sub">Checking Hub connection and existing credentials.</p>
-          </div>
+          <p className="session-restoring-title">Connecting to the Hub…</p>
         </main>
       );
     }

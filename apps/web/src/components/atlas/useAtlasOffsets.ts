@@ -21,8 +21,6 @@ interface UseAtlasOffsetsResult {
   readonly setOffsets: (next: AtlasOffsets) => void;
   readonly restoreSnapshot: AtlasOffsets | null;
   readonly saveOffsets: (next: AtlasOffsets) => void;
-  /** Mark that a drag changed the layout and `Restore` is available. */
-  readonly captureRestore: () => void;
   readonly arrange: () => void;
   readonly restore: () => void;
 }
@@ -50,12 +48,8 @@ export function useAtlasOffsets(storageKey: string): UseAtlasOffsetsResult {
     setRestoreSnapshot(Object.keys(stored).length ? {} : null);
   }, [storageKey]);
 
-  /** A drag makes the deterministic-layout reset available. */
-  const captureRestore = useCallback(() => {
-    setRestoreSnapshot((current) => current ?? {});
-  }, []);
-
   const saveOffsets = useCallback((next: AtlasOffsets) => {
+    setRestoreSnapshot((current) => current ?? {});
     setOffsets(next);
     writeStoredOffsets(storageKeyRef.current, next);
   }, [setOffsets]);
@@ -78,7 +72,6 @@ export function useAtlasOffsets(storageKey: string): UseAtlasOffsetsResult {
     offsetsRef,
     setOffsets,
     saveOffsets,
-    captureRestore,
     restoreSnapshot,
     arrange,
     restore,

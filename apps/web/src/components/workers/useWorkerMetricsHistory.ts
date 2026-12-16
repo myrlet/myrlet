@@ -7,8 +7,8 @@
  * - Reloads the window in the background when `refreshRevision` changes (stream open, reconnect,
  *   manual refresh, visibility recovery), even when `latestSampleSeq` did not change.
  * - Keeps at most one read in flight; triggers during a read run once more afterwards.
- * - Caps client paging at 3 pages (600 samples) and reports `truncated: true` honestly when
- *   more samples remain in the selected range.
+ * - The longest range holds about 8,640 ten-second samples. Bound pagination
+ *   and report a partial window if the Hub still has more.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -33,8 +33,8 @@ export const METRICS_WINDOWS: readonly {
   { key: "24h", label: "24h", durationMs: 24 * 60 * 60_000 },
 ];
 
-const PAGE_LIMIT = 200;
-const MAX_PAGES = 3;
+const PAGE_LIMIT = 1_000;
+const MAX_PAGES = 9;
 
 export type FetchWorkerMetricsHistory = (
   workerId: string,
@@ -46,6 +46,7 @@ export interface WorkerMetricsHistoryState {
   readonly windowKey: MetricsWindowKey;
   readonly setWindowKey: (next: MetricsWindowKey) => void;
   readonly samples: readonly WorkerMetricSampleRecord[];
+  readonly window: readonly [number, number];
   readonly loading: boolean;
   readonly error: string | null;
   readonly truncated: boolean;
@@ -115,6 +116,7 @@ export function useWorkerMetricsHistory(
 ): WorkerMetricsHistoryState {
   const [windowKey, setWindowKey] = useState<MetricsWindowKey>("1h");
   const [samples, setSamples] = useState<WorkerMetricSampleRecord[]>([]);
+  const [window, setWindow] = useState<readonly [number, number]>([0, 0]);
   const [loading, setLoading] = useState(Boolean(fetcher));
   const [resolvedWindow, setResolvedWindow] = useState<string | null>(null);
   const requestKey = `${workerId}/${windowKey}`;
@@ -161,6 +163,7 @@ export function useWorkerMetricsHistory(
             if (response.samples.length > 0) {
               lastSeqRef.current = Math.max(afterSeq!, lastSeqOf(response.samples) ?? afterSeq!);
               setSamples((previous) => mergeSamplesBySeq(previous, response.samples, fromMs));
+              setWindow([fromMs, toMs]);
             }
             if (response.nextAfterSeq !== null) setTruncated(true);
           } else if (kind !== "append") {
@@ -168,6 +171,7 @@ export function useWorkerMetricsHistory(
             if (generation !== generationRef.current) return;
             lastSeqRef.current = lastSeqOf(loaded.samples);
             setSamples(loaded.samples);
+            setWindow([fromMs, toMs]);
             setTruncated(loaded.hasMore);
             setError(null);
           }
@@ -251,6 +255,7 @@ export function useWorkerMetricsHistory(
     windowKey,
     setWindowKey,
     samples: resolvedWindow === requestKey ? samples : [],
+    window,
     loading: Boolean(fetcher) && (loading || resolvedWindow !== requestKey),
     error: resolvedWindow === requestKey ? error : null,
     truncated: resolvedWindow === requestKey && truncated,

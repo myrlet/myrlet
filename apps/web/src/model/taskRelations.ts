@@ -127,18 +127,10 @@ export function relatedTaskIds(index: TaskRelationIndex, selectedTaskId: string 
   return related;
 }
 
-/** Dependencies only ever name executions, so a blocking status is an execution state. */
-export function upstreamTasksOf(task: TaskTreeSource, graph?: TaskRelationIndex): TaskGraphRow[] {
-  const blockers = new Map(task.blockedBy.map((row) => [row.taskId, row.status]));
-  return [...new Set([...blockers.keys(), ...sourceDependencies(task)])]
-    .map((id): TaskGraphRow | null => {
-      const row = graph?.byId.get(id);
-      const blocked = blockers.get(id);
-      const state: TaskState | null =
-        blocked !== undefined ? { kind: "execution", status: blocked } : row ? taskStateOf(row) : null;
-      return state
-        ? { id, title: row?.title ?? shortId(id), ...state, rounds: row?.rounds }
-        : null;
-    })
-    .filter((row) => row !== null);
+/** Only the Hub's blockedBy list establishes which dependencies still block. */
+export function blockingTasksOf(task: TaskTreeSource, graph?: TaskRelationIndex): TaskGraphRow[] {
+  return task.blockedBy.map(({ taskId: id, status }) => {
+    const row = graph?.byId.get(id);
+    return { id, title: row?.title ?? shortId(id), kind: "execution", status, rounds: row?.rounds };
+  });
 }

@@ -167,7 +167,7 @@ describe("WorkersView one-time credential", () => {
     });
     const richWorker = makeWorker("XPK2EBP7Z90XX4RY", {
       name: "Build Host",
-      activeTasks: 1,
+      activeTasks: 2,
       roles: ["gpu", "frontend"],
       unknownCapabilities: ["custom.gpu"],
       inventory: {
@@ -189,6 +189,8 @@ describe("WorkersView one-time credential", () => {
         workers={[richWorker, pendingWorker]}
         tasks={[queuedTask, makeSnapshot("running-3", {
           title: "Render build", status: "running", slotId: "slot-3", claimedWorkerId: richWorker.workerId,
+        }), makeSnapshot("idle-1", {
+          title: "Collect inputs", status: "idle", slotId: "slot-1", claimedWorkerId: richWorker.workerId,
         })]}
         canManage
         onApproveWorker={async () => undefined}
@@ -227,7 +229,9 @@ describe("WorkersView one-time credential", () => {
     expect(segments).toHaveLength(4);
     expect(segments[2].getAttribute("aria-label")).toContain("Render build");
     fireEvent.click(segments[2]);
-    expect(onSelectTask).toHaveBeenCalledWith("running-3", ["running-3"]);
+    expect(onSelectTask).toHaveBeenCalledWith("running-3", ["idle-1", "running-3"]);
+    const occupied = screen.getByRole("region", { name: "Occupied slots" });
+    expect(Array.from(occupied.querySelectorAll(".worker-slot-label"), el => el.textContent)).toEqual(["Slot 1", "Slot 3"]);
 
     // Click Pending chip to filter.
     fireEvent.click(screen.getByRole("button", { name: "Pending 1" }));

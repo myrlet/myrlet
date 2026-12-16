@@ -2,9 +2,9 @@
 
 import { memo } from "react";
 
-import { TaskCard, slotLabel, taskCardAriaParts } from "../TaskCard";
+import { TaskCard, taskCardAriaParts } from "../TaskCard";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
-import { formatCount } from "../../format";
+import { formatCount, slotLabel } from "../../format";
 import { isLiveState } from "../../model/taskState";
 import { useTaskCardFacts, useTaskPresentation } from "../../state/TaskCardFacts";
 
@@ -28,7 +28,8 @@ interface AtlasTaskNodeProps {
   readonly worker: WorkerRecord | undefined;
   /** This card is directly related to the selected Task (arrow title only). */
   readonly relatedToSelection?: boolean;
-  /** False while every Task belongs to one Space, so cards omit the token. */
+  readonly onZoom?: (id: string, x: number, y: number) => void;
+  readonly onFit?: () => void;
   readonly onHover: (taskId: string | null) => void;
   readonly onSelect: (taskId: string) => void;
 }
@@ -61,10 +62,6 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   const cardHeight = cardHeightProp ?? nodeHeightFor(task);
   const presentation = useTaskPresentation(task, worker);
   const { observeCard } = useTaskCardFacts();
-  // At low zoom the summary needs only Snapshot fields, except for unclaimed routing.
-  const needsDetail =
-    task.claimedWorkerId === null ||
-    (!props.summaryOnly && (!isLiveState(task) || task.rounds.knownSteps > 0 || task.executorKind == null));
   const slot = slotLabel(task.slotId);
   const claimedWorkerOffline =
     isLiveState(task) && task.claimedWorkerId !== null && presentation.worker.online === false;
@@ -86,7 +83,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
 
   const commonProps = {
     "data-related": relatedToSelection || undefined,
-    className: "atlas-node flex flex-col overflow-hidden rounded-card bg-card p-3.5 text-ink",
+    className: "atlas-node flex flex-col overflow-hidden rounded-card bg-card text-ink",
     "data-task-id": task.id,
     "data-status": task.status,
     "data-kind": task.kind,
@@ -118,7 +115,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   };
 
   return (
-    <div {...commonProps} ref={needsDetail ? observeCard : undefined} inert={filteredOut || undefined}>
+    <div {...commonProps} ref={execution ? observeCard : undefined} inert={filteredOut || undefined}>
       <button
         type="button"
         className="triage-open"
@@ -126,7 +123,9 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
         aria-label={accessibleParts.join(" — ")}
         aria-pressed={selected}
       />
-      <TaskCard presentation={presentation} density={density === "compact" ? "compact" : "regular"} />
+      <TaskCard presentation={presentation} summaryOnly={props.summaryOnly} density={density}
+        zoomed={!!props.onFit}
+        onZoom={props.onFit ?? (props.onZoom ? () => props.onZoom?.(task.id, x + resolvedWidth / 2, y + cardHeight / 2) : undefined)} />
       {relatedToSelection ? <span className="visually-hidden">Related to the selected Task</span> : null}
       {task.kind === "execution" && task.status === "cancelled" ? (
         <span className="atlas-cancel-label visually-hidden">

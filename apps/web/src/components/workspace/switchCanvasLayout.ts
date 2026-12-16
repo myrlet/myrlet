@@ -25,14 +25,21 @@ function markVisible(root: HTMLElement) {
   return visible;
 }
 
-export function switchCanvasLayout(root: HTMLElement | null, update: () => void) {
+/** An absent update means the operator reselected the still-visible layout
+ * before a pending transition reached its update callback. */
+export function switchCanvasLayout(root: HTMLElement | null, update?: () => void) {
+  if (current) {
+    current.skipTransition();
+    current = undefined;
+    for (const previous of root?.querySelectorAll<HTMLElement>('[style*="view-transition-name"]') ?? []) {
+      previous.style.removeProperty("view-transition-name");
+    }
+  }
+  if (!update) return;
   if (!root || !document.startViewTransition || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
     update();
     return;
   }
-  current?.skipTransition();
-  for (const previous of root.querySelectorAll<HTMLElement>('[style*="view-transition-name"]'))
-    previous.style.removeProperty("view-transition-name");
   const cards = markVisible(root);
   const transition = document.startViewTransition(() => {
     if (current !== transition || !root.isConnected) return;

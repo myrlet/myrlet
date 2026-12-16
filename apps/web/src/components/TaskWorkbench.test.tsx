@@ -1,12 +1,15 @@
 import { useState } from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { HubClient } from "../api/client";
+import { TaskCardFactsProvider } from "../state/TaskCardFacts";
+import { buildTaskRelationIndex } from "../model/taskRelations";
 import type { TaskRecord } from "../api/types";
 import type { WorkspaceHub } from "../state/workspaceHub";
 import { useWorkspaceStore } from "../state/useWorkspaceStore";
 import { useWorkspaceNavigation } from "../state/useWorkspaceNavigation";
 import { taskStateOf } from "../model/taskState";
-import { makeDeliverable, makeSnapshot, makeTaskRecord, makeWorker } from "../test/fixtures";
+import { emptyRoundStats, makeDeliverable, makeSnapshot, makeTaskRecord, makeWorker } from "../test/fixtures";
 import { TaskWorkbench } from "./TaskWorkbench";
 
 const empty = { current: null };
@@ -82,6 +85,81 @@ describe("Floating workbench", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(screen.getByText("Open")));
   });
+  it("opens an Idle claim on Activity and keeps the selected view when it finishes", async () => {
+    const idle = makeTaskRecord("live", {
+      status: "idle", claimedWorkerId: "online", slotId: "slot-2", claimedAtMs: Date.now() - 600000,
+      workerOnline: true, controlAvailable: true,
+      run: { executorKind: "codex", model: "test-model", startedAtMs: 1, endedAtMs: null, sessionId: null },
+      rounds: emptyRoundStats({ observed: 1, settled: 1, activeMs: 70000 }),
+      deliverable: makeDeliverable({
+        result: { markdown: "# Partial report", sha256: "a".repeat(64), recordedAtMs: 1 },
+      }),
+    });
+    const view = render(<Harness tasks={[idle]} />);
+    fireEvent.click(screen.getByText("Open"));
+    expect(screen.getByRole("tabpanel", { name: "Activity" })).toBeTruthy();
+    const context = within(screen.getByLabelText("Task context"));
+    const identity = within(context.getByRole("heading", { level: 2 }).closest("header")!);
+    expect(identity.getByText("Slot 2")).toBeTruthy();
+    expect(identity.getByRole("img", { name: "Harness · Codex" })).toBeTruthy();
+    expect(identity.getByText("test-model")).toBeTruthy();
+    expect(context.getByText("1m 10s")).toBeTruthy();
+    expect(context.getByText(/^10m\b/)).toBeTruthy();
+    expect(context.getByText("Available")).toBeTruthy();
+    expect(context.getByRole("region", { name: "Run details" })).toBeTruthy();
+    expect(context.getByRole("region", { name: "Round history" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Deliverables" }));
+    expect(await screen.findByText("Partial report")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: /Round history/ }));
+    view.rerender(<Harness tasks={[makeTaskRecord("live", { status: "finished" })]} />);
+    expect(screen.getByRole("tabpanel", { name: "Round history" })).toBeTruthy();
+  });
+  it("retains the report and its reading position across visits to Round history", async () => {
+    open(makeTaskRecord("report", {
+      status: "finished",
+      deliverable: makeDeliverable({ result: { markdown: "# Stable report", sha256: "a".repeat(64), recordedAtMs: 1 } }),
+    }), makeTaskRecord("next", { status: "finished" }));
+    const heading = await screen.findByText("Stable report");
+    const reader = screen.getByRole("tabpanel", { name: "Deliverables" });
+    const split = reader.closest<HTMLElement>(".bench-split")!;
+    reader.scrollTop = 830;
+    split.scrollTop = 320;
+    fireEvent.click(screen.getByRole("tab", { name: "Round history" }));
+    expect(screen.queryByRole("tabpanel", { name: "Deliverables" })).toBeNull();
+    expect(split.scrollTop).toBe(0);
+    fireEvent.click(screen.getByRole("tab", { name: "Deliverables" }));
+    expect(screen.getByText("Stable report")).toBe(heading);
+    expect(reader.scrollTop).toBe(830);
+    expect(split.scrollTop).toBe(0);
+    reader.style.overflowY = "visible";
+    split.scrollTop = 320;
+    fireEvent.click(screen.getByRole("tab", { name: "Round history" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Deliverables" }));
+    expect(split.scrollTop).toBe(320);
+    fireEvent.click(screen.getByRole("button", { name: "Next task" }));
+    expect(screen.getByRole("tabpanel", { name: "Deliverables" }).scrollTop).toBe(0);
+    expect(screen.queryByText("Stable report")).toBeNull();
+  });
+  it("returns to the same report block when the layout changes while reading a round", async () => {
+    open(makeTaskRecord("wide", {
+      status: "finished",
+      deliverable: makeDeliverable({ result: { markdown: "# Chapter", sha256: "b".repeat(64), recordedAtMs: 1 } }),
+    }));
+    const heading = await screen.findByRole("heading", { name: "Chapter" });
+    const reader = screen.getByRole("tabpanel", { name: "Deliverables" });
+    const split = reader.closest<HTMLElement>(".bench-split")!;
+    const header = reader.querySelector<HTMLElement>(".detail-section-head")!;
+    reader.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
+    header.getBoundingClientRect = () => new DOMRect(0, 0, 800, 70);
+    heading.getBoundingClientRect = () => new DOMRect(0, 90, 720, 30);
+    reader.scrollTop = 400;
+    fireEvent.click(screen.getByRole("tab", { name: "Round history" }));
+    reader.style.overflowY = "visible";
+    heading.getBoundingClientRect = () => new DOMRect(0, 890 - split.scrollTop, 300, 30);
+    fireEvent.click(screen.getByRole("tab", { name: "Deliverables" }));
+    expect(split.scrollTop).toBe(800);
+    expect(heading.getBoundingClientRect().top - header.getBoundingClientRect().bottom).toBe(20);
+  });
   it("follows a named blocker and returns to the source without a new overlay", () => {
     const dialog = open(
       makeTaskRecord("held", {
@@ -91,16 +169,40 @@ describe("Floating workbench", () => {
       }),
       makeTaskRecord("up", { status: "running", task: { title: "Prepare release" } }),
     );
-    fireEvent.click(within(screen.getByLabelText("Blocked by 1 upstream task")).getByText("Prepare release"));
+    const panel = screen.getByRole("tabpanel", { name: "Blockers" });
+    expect(screen.getByRole("tab", { name: "Blockers", selected: true })).toBeTruthy();
+    expect(screen.getAllByText("Prepare release")).toHaveLength(1);
+    const blockers = within(panel).getByLabelText("Blocked by 1 upstream task");
+    expect(screen.queryByText("No Activity captured yet.")).toBeNull();
+    fireEvent.click(within(blockers).getByText("Prepare release"));
     expect(screen.getByRole("heading", { name: "Prepare release" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Back to previous task" }));
     expect(screen.getByText("Task held")).toBeTruthy();
     expect(screen.getByRole("dialog")).toBe(dialog);
   });
+  it("explains a cancelled blocker and keeps diagnostics available when changing views", () => {
+    open(makeTaskRecord("held", {
+      status: "held",
+      task: { dependencies: ["cancelled"] },
+      blockedBy: [{ taskId: "cancelled", status: "cancelled" }],
+    }));
+    const panel = screen.getByRole("tabpanel", { name: "Blockers" });
+    expect(within(panel).getByText(/A cancelled prerequisite still blocks/)).toBeTruthy();
+    const toggle = screen.getByRole("button", { name: "Task details" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(screen.getByRole("tab", { name: "Round history" }));
+    expect(within(screen.getByLabelText("Task context")).getByText(/A cancelled prerequisite/)).toBeTruthy();
+    expect(screen.getByText(/No Rounds yet/)).toBeTruthy();
+  });
   it("shows only real capability gaps and opens the worker view", () => {
     open(
       makeTaskRecord("waiting", {
-        task: { routing: { requiredCapabilities: ["cpu", "gpu"] }, prompt: "A complete prompt" },
+        task: {
+          routing: { requiredCapabilities: ["cpu", "gpu"] },
+          prompt: "A complete prompt", input: { source: "feature" }, expectedOutput: "Release notes",
+        },
       }),
     );
     const warning = screen.getByRole("region", { name: "Missing capability" });
@@ -109,7 +211,12 @@ describe("Floating workbench", () => {
     expect(inspect).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByLabelText("Copy Task ID"));
     expect(copy).toHaveBeenCalledWith("Task ID", "waiting");
-    fireEvent.click(screen.getByText("View prompt"));
+    expect(screen.getByRole("region", { name: "Routing" }).textContent).toContain("cpu, gpu");
+    fireEvent.click(screen.getByRole("tab", { name: "Instructions" }));
+    expect(screen.getByRole("tabpanel", { name: "Instructions" })).toBeTruthy();
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(screen.getByRole("region", { name: "Expected output" }).textContent).toContain("Release notes");
+    expect(screen.getByRole("region", { name: "Input" }).textContent).toContain("feature");
     fireEvent.click(screen.getByText("Copy"));
     expect(copy).toHaveBeenCalledWith("Task instructions", "A complete prompt");
     expect(screen.queryByText("Execution plan")).toBeNull();
@@ -147,4 +254,32 @@ describe("Floating workbench", () => {
     if (status === "cancelled") expect(screen.getByText("Stopped by owner")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^(retry|dispatch|release|cancel)$/i })).toBeNull();
   });
+});
+
+it("opens the live plan from Activity and removes stale step text when the worker goes offline", async () => {
+  const task = makeTaskRecord("active", {
+    status: "running", workerOnline: true, claimedWorkerId: "worker", executorKind: "codex",
+    rounds: emptyRoundStats({ current: 3, observed: 3, settled: 2, knownSteps: 13, completedSteps: 11 }),
+  });
+  const client = { getTaskRound: vi.fn(async () => ({
+    taskId: task.id, number: 3, endedAtMs: null, knownSteps: 4, completedSteps: 2,
+    progress: [{ index: 3, status: "running", title: "Check release" }],
+  })) } as unknown as HubClient;
+  const show = (selected: TaskRecord) => (
+    <TaskCardFactsProvider tasks={[]} graph={buildTaskRelationIndex([])} selected={selected}
+      readingId={selected.id} workers={[]} client={client}>
+      <Harness tasks={[selected]} />
+    </TaskCardFactsProvider>
+  );
+  const view = render(show(task));
+  fireEvent.click(screen.getByText("Open"));
+  const label = "Open Round 3 plan · Check release";
+  expect((await screen.findByRole("button", { name: label })).textContent).toContain("2/4 steps");
+  view.rerender(show({ ...task, workerOnline: false }));
+  expect(screen.queryByText("Check release")).toBeNull();
+  view.rerender(show(task));
+  fireEvent.click(await screen.findByRole("button", { name: label }));
+  expect(document.activeElement).toBe(screen.getByRole("tab", { name: /Round history/, selected: true }));
+  expect(screen.getByRole("region", { name: "Selected Round" })).toBeTruthy();
+  expect(client.getTaskRound).toHaveBeenCalledTimes(1);
 });

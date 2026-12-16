@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ActivityFilter } from "../../model/activityFilters";
 import type { TaskActivityState } from "../../state/useTaskActivity";
-import type { ActivityUiCache } from "../../state/activityUiCache";
+import type { ActivityPosition, ActivityUiCache } from "../../state/activityUiCache";
+import { boundaryRow } from "./useActivityViewport";
+import { matchesFilter, matchesSearch } from "./activityFacts";
 
 // On narrow screens the context and reader share a single vertical scrollport.
 function scrollport(controls: HTMLElement | null) {
@@ -11,27 +14,156 @@ function scrollport(controls: HTMLElement | null) {
     : reader;
 }
 
-/** Keep page fetching independent from the operator's decision to follow the tail. */
+function atEnd(port: HTMLElement) {
+  return port.clientHeight > 0 && port.scrollHeight - port.scrollTop - port.clientHeight <= 2;
+}
+
+function capturePosition(port: HTMLElement, controls: HTMLElement, list: HTMLElement | null): ActivityPosition {
+  const reader = controls.closest<HTMLElement>(".detail-body");
+  if (!reader) return port.scrollTop;
+  const distance = reader === port ? port.scrollTop : port.getBoundingClientRect().top - reader.getBoundingClientRect().top;
+  if (distance < -1) return port.scrollTop;
+  if (!list || distance <= 1) return "top";
+  const edge = controls.getBoundingClientRect().bottom;
+  const row = boundaryRow(list.children, edge, true);
+  const seq = row?.getAttribute("data-seq") ?? row?.querySelector("[data-seq]")?.getAttribute("data-seq");
+  if (!row || seq == null) return port.scrollTop;
+  return { seq: Number(seq), offset: row.getBoundingClientRect().top - edge, top: port.scrollTop };
+}
+
+function restorePosition(port: HTMLElement, controls: HTMLElement, list: HTMLElement | null, position: ActivityPosition) {
+  const reader = controls.closest<HTMLElement>(".detail-body");
+  if (position === "end") port.scrollTop = port.scrollHeight;
+  else if (position === "top") {
+    port.scrollTop = reader && reader !== port
+      ? port.scrollTop + reader.getBoundingClientRect().top - port.getBoundingClientRect().top : 0;
+  } else if (typeof position === "number") port.scrollTop = position;
+  else {
+    const item = list?.querySelector<HTMLElement>(`[data-seq="${position.seq}"]`);
+    const row = item?.closest("details:not([open]).activity-reasoning-disclosure")?.parentElement ?? item;
+    if (!row) {
+      port.scrollTop = position.top;
+      return;
+    }
+    const rect = row.getBoundingClientRect();
+    const edge = port.getBoundingClientRect().top + controls.getBoundingClientRect().height;
+    port.scrollTop += rect.top - edge - Math.max(position.offset, 1 - rect.height);
+  }
+}
+
+/** The live end is a position, not a one-shot scroll to a cached pixel offset. */
 export function useActivityScroll(
   taskId: string, activity: TaskActivityState, focusSeq: number | null, cache: ActivityUiCache,
+  filter: ActivityFilter, query: string,
 ) {
   const controlsRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
-  const initialScroll = useRef(cache.read(taskId)?.scrollTop);
-  const isAtBottom = useRef(focusSeq === null && initialScroll.current == null);
-  const [jumpToLatest, setJumpToLatest] = useState(isAtBottom.current);
-  const [followLive, setFollowLive] = useState(false);
-  const [away, setAway] = useState(false);
+  const initialScroll = useRef(cache.read(taskId)?.position);
+  const pinned = useRef(focusSeq === null && (initialScroll.current == null || initialScroll.current === "end"));
+  const [following, setFollowing] = useState(pinned.current);
   const [offscreenNewCount, setOffscreenNewCount] = useState(0);
   const seenMax = useRef<number | null>(null);
+  const jumpTarget = useRef<HTMLElement | null>(null);
   const hasItems = activity.items.length > 0;
   const lastSeq = activity.items.at(-1)?.seq;
 
-  const pauseFollow = useCallback(() => {
-    isAtBottom.current = false;
-    setFollowLive(false);
+  const follow = useCallback((next: boolean) => {
+    pinned.current = next;
+    setFollowing(next);
+    if (next) setOffscreenNewCount(0);
   }, []);
+  const pauseFollow = useCallback(() => follow(false), [follow]);
+
+  // Smooth scrolling across unmeasured output would resolve row heights mid-flight.
+  // Anchor to the header rather than the midpoint of a multi-screen tool response.
+  function revealEvent(row: HTMLElement, expanded: boolean, immediate: boolean) {
+    const target = expanded ? row.querySelector<HTMLElement>(":scope > .log-line") ?? row : row;
+    jumpTarget.current = expanded ? target : null;
+    target.scrollIntoView({ block: "center", behavior: immediate || expanded ? "auto" : "smooth" });
+  }
+
+  // A short filtered list can clamp scrollTop before a scroll event arrives.
+  // Save the unsearched view before React replaces the rows.
+  const changing = useRef(false);
+  const beforeFilter = useCallback(() => {
+    const port = scrollport(controlsRef.current);
+    const state = cache.read(taskId);
+    if (port && controlsRef.current && state && !query.trim()) {
+      const saved = pinned.current && atEnd(port) ? "end" : capturePosition(port, controlsRef.current, listRef.current);
+      cache.write(taskId, { ...state, positions: { ...state.positions, [filter]: saved } });
+    }
+    changing.current = true;
+    setOffscreenNewCount(0);
+    pauseFollow();
+  }, [cache, taskId, filter, query, pauseFollow]);
+  useLayoutEffect(() => {
+    if (!changing.current) return;
+    changing.current = false;
+    const controls = controlsRef.current;
+    const port = scrollport(controls);
+    if (!port || !controls) return;
+    const state = cache.read(taskId);
+    const position = query.trim() ? "top" : state?.positions?.[filter] ?? "top";
+    follow(position === "end");
+    restorePosition(port, controls, listRef.current, position);
+    if (state) cache.write(taskId, { ...state, position });
+  }, [cache, taskId, filter, query, follow]);
+
+  // A page can land before the preceding scroll event is delivered. Pin in
+  // the same commit so that event never sees a stale bottom offset.
+  useLayoutEffect(() => {
+    if (!pinned.current || !hasItems) return;
+    const port = scrollport(controlsRef.current);
+    if (port && !atEnd(port)) port.scrollTop = port.scrollHeight;
+  }, [activity.items, activity.hasMore, hasItems]);
+
+  // Bulk disclosure can change thousands of rows above the viewport. Keep the
+  // first visible event against the sticky controls unless following the tail.
+  const anchor = useRef<{ row: Element; top: number } | { target: HTMLElement; end: boolean } | "end" | null>(null);
+  const beforeRowToggle = useCallback((seq: number) => {
+    const port = scrollport(controlsRef.current);
+    const target = listRef.current?.querySelector<HTMLElement>(`[data-seq="${seq}"]`);
+    if (port && target) anchor.current = { target, end: atEnd(port) };
+    pauseFollow();
+  }, [pauseFollow]);
+
+  function beforeBulkToggle() {
+    const controls = controlsRef.current;
+    const port = scrollport(controls);
+    if (!port || !controls || !listRef.current) return;
+    if (atEnd(port)) {
+      anchor.current = "end";
+      follow(true);
+      return;
+    }
+    const edge = controls.getBoundingClientRect().bottom;
+    const row = boundaryRow(listRef.current.children, edge, true);
+    if (row) anchor.current = { row, top: row.getBoundingClientRect().top };
+  }
+  useLayoutEffect(() => {
+    const saved = anchor.current;
+    if (!saved) return;
+    anchor.current = null;
+    const port = scrollport(controlsRef.current);
+    if (!port) return;
+    if (saved === "end") {
+      port.scrollTop = port.scrollHeight;
+    } else if ("target" in saved) {
+      // Reveal the newly opened body, but never scroll past its own header.
+      const rect = saved.target.getBoundingClientRect();
+      const edge = controlsRef.current?.getBoundingClientRect().bottom ?? 0;
+      const overflow = saved.end ? port.scrollHeight - port.clientHeight - port.scrollTop
+        : rect.bottom - port.getBoundingClientRect().bottom;
+      port.scrollTop += Math.max(0, Math.min(overflow, rect.top - edge));
+      follow(atEnd(port));
+    } else if (saved.row.isConnected) {
+      const rect = saved.row.getBoundingClientRect();
+      const edge = controlsRef.current?.getBoundingClientRect().bottom ?? 0;
+      const top = saved.top + rect.height <= edge ? edge : saved.top;
+      port.scrollTop += rect.top - top;
+    }
+  });
 
   useLayoutEffect(() => {
     const controls = controlsRef.current;
@@ -40,89 +172,86 @@ export function useActivityScroll(
     const split = controls.closest<HTMLElement>(".bench-split");
     const port = scrollport(controls);
     if (port && focusSeq === null && initialScroll.current != null) {
-      port.scrollTop = initialScroll.current;
+      restorePosition(port, controls, listRef.current, initialScroll.current);
       initialScroll.current = undefined;
     }
+    if (!port || !reader) return;
+    // Crossing the single-column breakpoint swaps the scroll container. Browsers
+    // can emit a scroll on the new container before the first resize callback.
+    let current = port;
+    // Short filters remove the scrollbar without changing the layout breakpoint.
+    let width = reader.offsetWidth;
+    const remember = (): ActivityPosition => pinned.current ? "end" : capturePosition(current, controls, listRef.current);
+    let position = remember();
     const onScroll = (event: Event) => {
-      const container = event.currentTarget as HTMLElement;
+      const container = scrollport(controls);
+      if (container !== current || container !== event.currentTarget || width !== reader.offsetWidth) return;
+      // Shrinking to an empty search must not opt back into live following.
+      const end = !!listRef.current && atEnd(container);
+      follow(end);
+      position = remember();
       const state = cache.read(taskId);
-      if (state) cache.write(taskId, { ...state, scrollTop: container.scrollTop });
-      isAtBottom.current = container.scrollHeight - container.scrollTop - container.clientHeight <= 80;
-      setAway(!isAtBottom.current);
-      if (isAtBottom.current) setOffscreenNewCount(0);
-      else setFollowLive(false);
+      if (state) cache.write(taskId, { ...state, position });
     };
+    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+      const next = scrollport(controls);
+      if (!next || !next.clientHeight) return;
+      const reflow = next !== current || width !== reader.offsetWidth;
+      current = next;
+      width = reader.offsetWidth;
+      if (pinned.current) {
+        if (!atEnd(current)) current.scrollTop = current.scrollHeight;
+      } else if (jumpTarget.current?.isConnected) {
+        // Offscreen rows can resolve over several layout passes. Only correct
+        // the most recent jump, and relinquish it as soon as the user scrolls.
+        const target = jumpTarget.current;
+        const rect = target.getBoundingClientRect();
+        if (rect.top < controls.getBoundingClientRect().bottom || rect.bottom > current.getBoundingClientRect().bottom) {
+          target.scrollIntoView({ block: "center", behavior: "auto" });
+        }
+      } else if (reflow && position !== "end") {
+        restorePosition(current, controls, listRef.current, position);
+      }
+      position = remember();
+    });
+    const releaseJump = () => { jumpTarget.current = null; };
+    const surface = split ?? reader;
+    const actions = ["wheel", "touchstart", "pointerdown", "keydown"];
+    for (const event of actions) surface.addEventListener(event, releaseJump, { capture: true, passive: true });
+    if (controls.parentElement) resize?.observe(controls.parentElement);
+    if (reader) resize?.observe(reader);
+    if (split) resize?.observe(split);
     reader?.addEventListener("scroll", onScroll, { passive: true });
     split?.addEventListener("scroll", onScroll, { passive: true });
     return () => {
+      resize?.disconnect();
+      for (const event of actions) surface.removeEventListener(event, releaseJump, true);
       reader?.removeEventListener("scroll", onScroll);
       split?.removeEventListener("scroll", onScroll);
     };
-  }, [cache, focusSeq, hasItems, taskId]);
+  }, [cache, focusSeq, follow, hasItems, taskId]);
 
   useEffect(() => {
     if (lastSeq == null) return;
     const previous = seenMax.current;
     if (previous !== null && lastSeq <= previous) return;
     seenMax.current = lastSeq;
-    if (previous === null) return;
-    const incoming = activity.items.filter((item) => item.seq > previous);
-    if (!isAtBottom.current || (!jumpToLatest && !followLive)) {
-      setOffscreenNewCount((count) => count + incoming.length);
-    }
-  }, [activity.items, followLive, jumpToLatest, lastSeq]);
-
-  const scrollToBottom = useCallback(() => {
-    const port = scrollport(controlsRef.current);
-    port?.scrollTo?.({ top: port.scrollHeight, behavior: "auto" });
-    setOffscreenNewCount(0);
-    setAway(false);
-  }, []);
+    if (previous === null || pinned.current) return;
+    const incoming = activity.items.filter((item) =>
+      item.seq > previous && matchesFilter(item, filter) && matchesSearch(item, query.trim()));
+    setOffscreenNewCount((count) => count + incoming.length);
+  }, [activity.items, filter, query, lastSeq]);
 
   const { hasMore, loading, loadingMore, awaitingFirstPage, error, loadMore } = activity;
   useEffect(() => {
-    if ((!jumpToLatest && !followLive) || loading || loadingMore || awaitingFirstPage) return;
-    if (error !== null || !hasItems) {
-      setJumpToLatest(false);
-      return;
-    }
-    if (hasMore) {
+    if (following && hasMore && hasItems && !loading && !loadingMore && !awaitingFirstPage && error === null) {
       void loadMore();
-      return;
     }
-    const frame = requestAnimationFrame(() => {
-      // An intervening scroll wins even when the last page has already committed.
-      if (isAtBottom.current) scrollToBottom();
-      setJumpToLatest(false);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [
-    jumpToLatest,
-    followLive,
-    hasItems,
-    lastSeq,
-    hasMore,
-    loading,
-    loadingMore,
-    awaitingFirstPage,
-    error,
-    loadMore,
-    scrollToBottom,
-  ]);
+  }, [following, hasItems, hasMore, loading, loadingMore, awaitingFirstPage, error, loadMore]);
 
   useEffect(() => {
     const sentinel = sentinelRef.current;
-    if (
-      !sentinel ||
-      jumpToLatest ||
-      followLive ||
-      !hasMore ||
-      loading ||
-      loadingMore ||
-      error !== null ||
-      typeof IntersectionObserver === "undefined"
-    )
-      return;
+    if (!sentinel || following || !hasMore || loading || loadingMore || error !== null || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) void loadMore();
@@ -131,38 +260,22 @@ export function useActivityScroll(
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [jumpToLatest, followLive, hasMore, loading, loadingMore, error, loadMore]);
+  }, [following, hasMore, loading, loadingMore, error, loadMore]);
 
   function goToTop() {
     pauseFollow();
     const port = scrollport(controlsRef.current);
     if (!port) return;
-    const reader = controlsRef.current?.closest<HTMLElement>(".detail-body");
-    const top =
-      reader && reader !== port
-        ? port.scrollTop + reader.getBoundingClientRect().top - port.getBoundingClientRect().top
-        : 0;
-    port.scrollTo({ top, behavior: "auto" });
+    if (controlsRef.current) restorePosition(port, controlsRef.current, listRef.current, "top");
   }
   function goToBottom() {
-    isAtBottom.current = true;
-    scrollToBottom();
-    if (hasMore) setJumpToLatest(true);
-  }
-  function jumpToLive() {
-    goToBottom();
-    setFollowLive(true);
+    jumpTarget.current = null;
+    follow(true);
+    const port = scrollport(controlsRef.current);
+    port?.scrollTo?.({ top: port.scrollHeight, behavior: "auto" });
   }
   return {
-    listRef,
-    controlsRef,
-    sentinelRef,
-    jumpToLatest,
-    away,
-    offscreenNewCount,
-    goToTop,
-    goToBottom,
-    jumpToLive,
-    pauseFollow,
+    listRef, controlsRef, sentinelRef, following, offscreenNewCount,
+    goToTop, goToBottom, revealEvent, pauseFollow, beforeFilter, beforeBulkToggle, beforeRowToggle,
   };
 }

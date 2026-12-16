@@ -1,21 +1,15 @@
-/** Round-local Harness step disclosure. Each row reflects the reported step. */
+/** Round-local steps and their reported notes. */
 
 import type { MouseEvent } from "react";
 import { AlertTriangle, Check, ChevronRight, Circle, LoaderCircle, Minus } from "lucide-react";
 
 import type { ProgressStep, StepStatus, TaskStatus } from "../../api/types";
-import { formatCount, formatDuration, formatRoundCounts } from "../../format";
+import { formatCount, formatDuration, formatRoundCounts, formatTimestamp } from "../../format";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { DetailSection } from "./DetailSection";
-import { hasStepEstimate, reportedStepDurationMs, stepPace } from "./planSegments";
+import { hasStepEstimate, reportedStepDurationMs, stepPace, stepReport } from "./planSegments";
 
-/** A step row is "live" only while the Round is actually running. */
-function isRoundLive(status: TaskStatus): boolean {
-  return status === "running" || status === "starting" || status === "closing";
-}
-
-
-function stepStatusLabel(status: StepStatus): string {
+export function stepStatusLabel(status: StepStatus): string {
   switch (status) {
     case "pending":
       return "Pending";
@@ -30,7 +24,7 @@ function stepStatusLabel(status: StepStatus): string {
   }
 }
 
-function StepMark({
+export function StepMark({
   status,
   historical,
 }: {
@@ -68,39 +62,32 @@ function stepDuration(
   return reportedStepDurationMs(step) === null ? null : formatDuration(step.startedAtMs, step.endedAtMs);
 }
 
-function formatClock(ms: number): string {
-  return new Date(ms).toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-}
-
 function StepCells({ step, historical }: { readonly step: ProgressStep; readonly historical: boolean }) {
+  const { nowMs } = useTaskCardFacts();
   const hasEstimate = hasStepEstimate(step);
+  const pace = stepPace(step, nowMs ?? Date.now());
+  const elapsed = !historical && step.status === "running" && hasEstimate ? pace.elapsedMin : null;
   const actual = stepDuration(step);
   const startedClock =
     step.startedAtMs != null && Number.isFinite(step.startedAtMs)
-      ? new Date(step.startedAtMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      ? formatTimestamp(step.startedAtMs).slice(-8, -3)
       : null;
 
-  const primaryTime =
-    actual !== null
-      ? actual
-      : step.status === "running" && startedClock !== null
-        ? `${historical ? "Started" : "since"} ${startedClock}`
-        : null;
+  const since = step.status === "running" && startedClock !== null
+    ? `${historical ? "Started" : "since"} ${startedClock}` : null;
+  const primaryTime = elapsed === null ? actual ?? since : elapsed === 0 ? "<1m" : `${elapsed}m`;
   const estText = hasEstimate ? `Est. ${formatCount(step.estimateMin)}m` : null;
 
   const timeTitleParts: string[] = [];
   if (step.startedAtMs != null && Number.isFinite(step.startedAtMs)) {
-    const start = formatClock(step.startedAtMs);
+    const start = formatTimestamp(step.startedAtMs).slice(-8);
     const end =
       step.endedAtMs != null && Number.isFinite(step.endedAtMs)
-        ? formatClock(step.endedAtMs)
+        ? formatTimestamp(step.endedAtMs).slice(-8)
         : null;
     timeTitleParts.push(end ? `${start} → ${end}` : `Started ${start}`);
   }
+  if (elapsed !== null) timeTitleParts.push(`Elapsed ${primaryTime}`);
   if (actual !== null) timeTitleParts.push(`Actual ${actual}`);
   if (estText !== null) timeTitleParts.push(estText);
 
@@ -115,9 +102,11 @@ function StepCells({ step, historical }: { readonly step: ProgressStep; readonly
       <span
         className="overview-plan-duration tabular"
         data-actual={primaryTime !== null ? "true" : undefined}
+        data-overrun={(elapsed !== null && pace.isOverrun) || undefined}
         aria-hidden={(primaryTime === null && estText === null) || undefined}
         title={timeTitleParts.length > 0 ? timeTitleParts.join(" · ") : undefined}
       >
+        {elapsed !== null && <span className="visually-hidden">Started {startedClock} · Elapsed </span>}
         {primaryTime !== null ? <span>{primaryTime}</span> : null}
         {primaryTime !== null && estText !== null ? (
           <span className="overview-plan-est-sep" aria-hidden="true"> / </span>
@@ -127,6 +116,11 @@ function StepCells({ step, historical }: { readonly step: ProgressStep; readonly
             {estText}
           </span>
         ) : null}
+        {elapsed !== null && <span className="pace-track" aria-hidden>
+          <span style={{ width: `${Math.min(100, elapsed / step.estimateMin * 100)}%` }} data-overrun={pace.isOverrun}>
+            {pace.isOverrun && <span style={{ width: `${100 * step.estimateMin / elapsed}%` }} />}
+          </span>
+        </span>}
       </span>
     </>
   );
@@ -140,30 +134,12 @@ function StepRow({
   readonly historical: boolean;
 }) {
   const note = step.detail?.trim() ?? "";
-  const duration = stepDuration(step);
   const status = step.status;
   const active = !historical && (status === "running" || status === "blocked");
-  const { nowMs } = useTaskCardFacts();
-  const pace = stepPace(step, nowMs ?? Date.now());
-  const cells = <StepCells step={step} historical={historical} />;
   return <li className="overview-plan-step" tabIndex={-1} data-step-index={step.index} data-status={status} data-current={active || undefined}
     aria-label={`Step ${step.index}, ${step.title}, ${historical ? "last reported as " : ""}${stepStatusLabel(status)}`}>
-    {note ? <details className="overview-plan-item" open={active}>
-      <summary className="overview-plan-row">
-        {cells}<ChevronRight className="overview-plan-chevron" size={12} aria-hidden="true" />
-        <span className="visually-hidden">Step details</span>
-      </summary>
-      <div className="overview-plan-detail">
-        <p>{note}</p>
-        {duration !== null && <span className="tabular">Actual {duration}</span>}
-      </div>
-    </details> : <div className="overview-plan-row">{cells}</div>}
-    {active && status === "running" && pace.elapsedMin != null && hasStepEstimate(step) && <div className="bench-pace">
-      <span className="pace-track"><span style={{ width: `${Math.min(100, pace.elapsedMin / step.estimateMin * 100)}%` }} data-overrun={pace.isOverrun}>
-        {pace.isOverrun && <span style={{ width: `${100 * step.estimateMin / pace.elapsedMin}%` }}/>}
-      </span></span>
-      <span className="pace-label mono" data-overrun={pace.isOverrun}>{pace.elapsedMin}m / est. {step.estimateMin}m</span>
-    </div>}
+    <div className="overview-plan-row"><StepCells step={step} historical={historical} /></div>
+    {note && <p className="overview-plan-detail">{note}</p>}
   </li>;
 }
 
@@ -195,6 +171,24 @@ function PlanStepList({
   </>;
 }
 
+export function StepMeter({ report }: { report: ReturnType<typeof stepReport> }) {
+  const { steps, done, skipped, completedSteps, historical } = report;
+  const weighted = steps.every(hasStepEstimate);
+  const widthLabel = weighted ? "Segment width follows estimated minutes per step" : "Step estimates incomplete; sized by step count";
+  return (
+    <span className="plan-meter estimated-plan-meter" role="progressbar" aria-label="Reported Round step progress"
+      data-historical={historical || undefined} aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={completedSteps}
+      aria-valuetext={`Done ${done}, skipped ${skipped}, ${steps.length} steps total. ${widthLabel}`}>
+      {steps.map(step => {
+        const label = hasStepEstimate(step) ? `Est. ${formatCount(step.estimateMin)}m` : "No estimate recorded";
+        return <span key={step.index} data-status={step.status}
+          style={{flexGrow: weighted ? step.estimateMin : 1}}
+          title={`Step ${step.index} · ${step.title} · ${historical ? "Last reported as " : ""}${stepStatusLabel(step.status)} · ${label}`} />;
+      })}
+    </span>
+  );
+}
+
 export function PlanSection({
   steps: reportedSteps,
   status,
@@ -215,7 +209,7 @@ export function PlanSection({
   if (!reportedSteps?.length) {
     return (
       <DetailSection
-        title={roundLabel}
+        title="Steps" label={roundLabel}
         className="overview-plan-section overview-plan-section-empty"
         meta={
           <span className="task-inline-muted">
@@ -225,43 +219,31 @@ export function PlanSection({
       />
     );
   }
-  const steps = [...reportedSteps].sort((a, b) => a.index - b.index);
-  const done = steps.filter((step) => step.status === "done").length;
-  const skipped = steps.filter((step) => step.status === "skipped").length;
-  const historical = !live || !isRoundLive(status);
-  const weighted = steps.every(hasStepEstimate);
-  const widthLabel = weighted ? "Segment width follows estimated minutes per step" : "Step estimates incomplete; sized by step count";
+  const report = stepReport(reportedSteps, status, live);
+  const { steps, historical, done, skipped, completedSteps } = report;
 
-
+  const running = live && status === "running";
+  const targets = running
+    ? steps.filter(step => step.status === "running" || step.status === "blocked") : [];
+  const runningCount = targets.filter(step => step.status === "running").length;
+  const statusText = [runningCount && `${runningCount} running`, (targets.length - runningCount) && `${targets.length - runningCount} blocked`].filter(Boolean).join(" · ");
+  const long = steps.length > 8;
   const heading = (
     <>
       <span className="context-row">
         <span>Steps</span>
+        {!long && statusText && <span className="plan-status">{statusText}</span>}
         <span className="inline-flex items-center gap-1 tabular" title={`${done} completed · ${skipped} skipped`}>
-          {formatRoundCounts(steps.length, done + skipped)}
+          {formatRoundCounts(steps.length, completedSteps)}
           <ChevronRight className="plan-chevron" size={12} aria-hidden />
         </span>
         <span className="visually-hidden" aria-label="Reported step counts">
           {done}/{steps.length} completed{skipped ? ` · ${skipped} skipped` : ""}
         </span>
       </span>
-      <span className="plan-meter estimated-plan-meter visually-hidden" role="progressbar" aria-label="Reported Round step progress"
-        aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={done + skipped}
-        aria-valuetext={`Done ${done}, skipped ${skipped}, ${steps.length} steps total. ${widthLabel}`}>
-        {steps.map(step => {
-          const label = hasStepEstimate(step) ? `Est. ${formatCount(step.estimateMin)}m` : "No estimate recorded";
-          return <span key={step.index} data-status={step.status}
-            style={{flexGrow: weighted ? step.estimateMin : 1}}
-            title={`Step ${step.index} · ${step.title} · ${stepStatusLabel(step.status)} · ${label}`} />;
-        })}
-      </span>
+      <StepMeter report={report} />
     </>
   );
-  const targets = live && status === "running"
-    ? steps.filter(step => step.status === "running" || step.status === "blocked") : [];
-  const runningCount = targets.filter(step => step.status === "running").length;
-  const statusText = [runningCount && `${runningCount} running`, (targets.length - runningCount) && `${targets.length - runningCount} blocked`].filter(Boolean).join(" · ");
-  const long = steps.length > 8;
   function jumpToStep(event: MouseEvent<HTMLButtonElement>, index: number) {
     const button = event.currentTarget;
     const row = button.closest(".overview-plan-section")?.querySelector<HTMLElement>(`[data-step-index="${index}"]`);
@@ -273,15 +255,13 @@ export function PlanSection({
     row.focus({preventScroll: true});
     row.scrollIntoView({block: "nearest"});
   }
-  const list = <PlanStepList steps={steps} historical={historical} foldPrefix={long && status === "running"} />;
+  const list = <PlanStepList steps={steps} historical={historical} foldPrefix={long && running} />;
   return (
     <DetailSection
-      title={roundLabel}
-      className="overview-plan-section"
+      title="Execution plan"
+      label={roundLabel}
+      className="overview-plan-section plan-with-steps"
       dataHistorical={historical}
-      meta={
-        statusText && !long ? <span>{statusText}</span> : undefined
-      }
       actions={long && targets.length > 0 ? (
         targets.length === 1 ? (
           <button type="button" className="task-section-link current-step-jump" onClick={event => jumpToStep(event, targets[0].index)}>
@@ -298,7 +278,7 @@ export function PlanSection({
       ) : undefined}
     >
       {waiting && <p className="overview-plan-empty">{waiting}</p>}
-      <details key={status} className="overview-plan-disclosure" open={status === "running"}>
+      <details className="overview-plan-disclosure" open>
         <summary className="overview-plan-toggle" title="Expand or collapse step details">
           {heading}<span className="visually-hidden">Step details</span>
         </summary>

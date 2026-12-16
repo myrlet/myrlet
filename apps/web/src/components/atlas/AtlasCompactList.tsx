@@ -8,16 +8,18 @@
  * canvas provides: it emphasizes the Task's directly connected rows in place.
  */
 
-import { GitFork } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { GitFork, X } from "lucide-react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { slotLabel } from "../../format";
 import type { SnapshotTaskSummary } from "../../api/types";
-import { taskCardAriaParts } from "../TaskCard";
+import { CardHarness, CardPlan, taskCardAriaParts } from "../TaskCard";
 import {
   buildTaskRelationIndex,
   relatedTaskIds,
 } from "../../model/taskRelations";
 import { selectTaskPresentation } from "../../model/taskPresentation";
+import { CardPullRequests } from "../CardOutputs";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { TaskStatusBadge } from "../StatusBadge";
 
@@ -48,15 +50,16 @@ function CompactRow({
   readonly relationFocus: boolean;
   readonly relatedCount: number;
   readonly onSelectTask: (taskId: string) => void;
-  readonly onToggleRelations: (taskId: string) => void;
+  readonly onToggleRelations: (taskId: string, trigger: HTMLButtonElement) => void;
 }) {
   const context = useTaskCardFacts();
   const presentation = selectTaskPresentation(task, context);
-  const { title, worker, relativeTime, routingPending } = presentation;
+  const { title, worker, relativeTime, routingPending, stateFacts } = presentation;
+  const slot = stateFacts ? slotLabel(worker.slotId) : null;
 
   return (
     <li
-      ref={task.claimedWorkerId ? undefined : context.observeCard}
+      ref={task.kind === "execution" ? context.observeCard : undefined}
       className="atlas-compact-row"
       data-task-id={task.id}
       data-status={task.status}
@@ -71,19 +74,25 @@ function CompactRow({
         className="atlas-compact-select"
         disabled={filteredOut}
         aria-pressed={selected}
-        aria-label={taskCardAriaParts(presentation).join(" — ")}
+        aria-label={taskCardAriaParts(presentation, { slotLabel: slot }).join(" — ")}
         onClick={() => onSelectTask(task.id)}
       >
         <TaskStatusBadge state={task} variant="icon" />
         <span className="atlas-compact-title" title={title}>
           {title}
         </span>
-        <span className="atlas-compact-signal" title={presentation.signal.ariaText}>
-          {presentation.signal.text}
-        </span>
+        {stateFacts ? <CardPlan model={presentation} slotShown={!!slot} /> : (
+          <span className="atlas-compact-signal" title={presentation.signal.ariaText}>
+            {presentation.signal.text}
+          </span>
+        )}
         <span className="atlas-compact-meta tabular">
-          {!routingPending && <span className="truncate">{worker.kind === "preferred" ? `Pref ${worker.label}` : worker.label}</span>}
-          <span>{relativeTime}</span>
+          <CardHarness model={presentation} />
+          {!routingPending && <span className="truncate">
+            {worker.kind === "preferred" && !presentation.executorPreferred ? `Pref ${worker.label}` : worker.label}
+          </span>}
+          {slot && <span>{slot}</span>}
+          <span className="atlas-compact-updated">{relativeTime}</span>
         </span>
       </button>
       {relatedCount > 0 && <button
@@ -93,11 +102,13 @@ function CompactRow({
         data-active={relationFocus ? "true" : undefined}
         aria-pressed={relationFocus}
         aria-label={`Show related Tasks for ${title}`}
-        title="Show related Tasks"
-        onClick={() => onToggleRelations(task.id)}
+        title={`${relatedCount} related ${relatedCount === 1 ? "task" : "tasks"}`}
+        onClick={event => onToggleRelations(task.id, event.currentTarget)}
       >
         <GitFork size={13} strokeWidth={1.75} aria-hidden="true" />
+        {relatedCount > 1 && <span className="tabular">{relatedCount}</span>}
       </button>}
+      {!filteredOut && task.kind === "execution" && <CardPullRequests links={presentation.links} limit={4} />}
     </li>
   );
 }
@@ -111,6 +122,8 @@ export const AtlasCompactList = memo(function AtlasCompactList({
 }: AtlasCompactListProps) {
   const [relationsFor, setRelationsFor] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const closeRef = useRef<HTMLButtonElement | null>(null);
+  const source = useRef<{ trigger: HTMLButtonElement; top: number } | null>(null);
   const index = useMemo(() => buildTaskRelationIndex(tasks), [tasks]);
   const focusedRelations = useMemo(
     () => relatedTaskIds(index, relationsFor),
@@ -120,20 +133,60 @@ export const AtlasCompactList = memo(function AtlasCompactList({
   /* Selecting a Task moves the emphasis to its own one-hop relations, so the
      compact list keeps the canvas's selection semantics. */
   useEffect(() => {
+    if (!selectedTaskId) return;
+    // The newly opened card now owns the return focus, even when the
+    // original relationship toggle was several screens away.
+    source.current = null;
     setRelationsFor(null);
   }, [selectedTaskId]);
 
-  /* Reveal the first connected row after the entry, without moving selection. */
+  const origin = relationsFor ? index.byId.get(relationsFor) : null;
+  const count = [...focusedRelations].filter(id => id !== relationsFor && index.byId.has(id)).length;
   useEffect(() => {
-    if (relationsFor === null) return;
-    const row = rootRef.current?.querySelector<HTMLElement>(
+    if (!origin || !count) setRelationsFor(null);
+  }, [origin, count]);
+
+  function toggleRelations(id: string, trigger: HTMLButtonElement) {
+    if (id === relationsFor) return setRelationsFor(null);
+    const port = rootRef.current?.closest(".atlas-stage-compact");
+    source.current = { trigger, top: port?.scrollTop ?? 0 };
+    setRelationsFor(id);
+  }
+
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    if (relationsFor === null) {
+      const prior = source.current;
+      source.current = null;
+      const port = root.closest(".atlas-stage-compact");
+      if (prior && port) port.scrollTop = prior.top;
+      if (prior?.trigger.isConnected) prior.trigger.focus({ preventScroll: true });
+      return;
+    }
+    closeRef.current?.focus({ preventScroll: true });
+    const row = root.querySelector<HTMLElement>(
       '.atlas-compact-row[data-related="true"][data-relation-focus="false"]',
     );
     row?.scrollIntoView?.({ block: "nearest" });
   }, [relationsFor]);
 
   return (
-    <div ref={rootRef} className="atlas-compact-list">
+    <div ref={rootRef} className="atlas-compact-list" onKeyDown={event => {
+      if (!relationsFor || event.key !== "Escape") return;
+      event.stopPropagation();
+      event.preventDefault();
+      setRelationsFor(null);
+    }}>
+      {origin && count > 0 && (
+        <button ref={closeRef} className="compact-relation-return" type="button" onClick={() => setRelationsFor(null)}
+          aria-label={`Close related tasks and return to ${origin.title}`}>
+          <GitFork size={14} aria-hidden />
+          <span className="truncate">{origin.title}</span>
+          <span className="tabular">{count} related</span>
+          <X size={14} aria-hidden />
+        </button>
+      )}
       <ul className="atlas-compact-rows" role="list" aria-label="Tasks">
         {tasks.map((task) => (
           <CompactRow
@@ -145,9 +198,7 @@ export const AtlasCompactList = memo(function AtlasCompactList({
             related={relationsFor ? focusedRelations.has(task.id) : relationTaskIds.has(task.id)}
             relationFocus={relationsFor === task.id}
             onSelectTask={onSelectTask}
-            onToggleRelations={(taskId) =>
-              setRelationsFor((current) => (current === taskId ? null : taskId))
-            }
+            onToggleRelations={toggleRelations}
           />
         ))}
       </ul>
