@@ -249,11 +249,11 @@ pub async fn authenticate(state: &HubState, headers: &HeaderMap) -> Result<Calle
     }
 }
 
-/// Resolve an Admin caller from either the CLI bearer or the same-origin Web cookie.
+/// Require the Admin principal (CLI bearer or Web cookie) for system administration.
 ///
 /// The Web cookie is accepted only for same-origin browser requests; its `SameSite=Strict`
 /// attribute plus the state-changing `Origin` check enforce that on the transport.
-pub async fn authenticate_admin(state: &HubState, headers: &HeaderMap) -> Result<Caller, ApiError> {
+pub async fn require_admin(state: &HubState, headers: &HeaderMap) -> Result<Caller, ApiError> {
     if let Some(token) = extract_bearer(headers) {
         if let Some(credential) = cli_admin(state, token).await? {
             return Ok(Caller::Admin(credential));
@@ -284,17 +284,12 @@ async fn worker_or_forbidden(state: &HubState, token: &str) -> Result<Caller, Ap
     }
 }
 
-/// Require the Admin principal (CLI bearer or Web cookie) for system administration.
-pub async fn require_admin(state: &HubState, headers: &HeaderMap) -> Result<Caller, ApiError> {
-    authenticate_admin(state, headers).await
-}
-
 /// Require the Admin principal authenticated by a CLI bearer only.
 ///
 /// The Web cookie is refused so the shared Web Admin Token is never returned to frontend
 /// JavaScript by the rotation route.
 pub async fn require_admin_cli(state: &HubState, headers: &HeaderMap) -> Result<Caller, ApiError> {
-    let caller = authenticate_admin(state, headers).await?;
+    let caller = require_admin(state, headers).await?;
     match caller.admin_credential() {
         Some(AdminCredential::Cli { .. }) => Ok(caller),
         _ => Err(ApiError::forbidden(
