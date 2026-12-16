@@ -17,6 +17,13 @@ export interface WorkerMetricsSectionProps {
   readonly online: boolean;
 }
 
+function metricValue(used: number | null, capacity: number | null, percent: number | null,
+  format: (value: number | null) => string) {
+  if (capacity === null) return format(used);
+  if (used === null) return `${format(capacity)} capacity`;
+  return `${format(used)} / ${format(capacity)}${percent === null ? "" : ` (${percent}%)`}`;
+}
+
 function MeterBar({ percent, stale }: { readonly percent: number | null; readonly stale: boolean }) {
   if (percent === null) return null;
   const tone = !stale && percent >= 85 ? "warn" : "normal";
@@ -69,11 +76,7 @@ export function WorkerMetricsSection({ worker, online }: WorkerMetricsSectionPro
             <Cpu size={14} />
             CPU
           </h4>
-          <strong>
-            {formatCores(cpu?.usageCores ?? null)}
-            {cpu?.capacityCores != null && ` / ${formatCores(cpu.capacityCores)}`}
-            {cpuPct !== null && ` (${cpuPct}%)`}
-          </strong>
+          <strong>{metricValue(cpu?.usageCores ?? null, cpu?.capacityCores ?? null, cpuPct, formatCores)}</strong>
           <MeterBar percent={cpuPct} stale={isStale} />
         </section>
         <section className="flex min-w-0 flex-col">
@@ -81,11 +84,7 @@ export function WorkerMetricsSection({ worker, online }: WorkerMetricsSectionPro
             <MemoryStick size={14} />
             Memory
           </h4>
-          <strong>
-            {formatBytes(memory?.usedBytes ?? null)}
-            {memory?.capacityBytes != null && ` / ${formatBytes(memory.capacityBytes)}`}
-            {memPct !== null && ` (${memPct}%)`}
-          </strong>
+          <strong>{metricValue(memory?.usedBytes ?? null, memory?.capacityBytes ?? null, memPct, formatBytes)}</strong>
           <MeterBar percent={memPct} stale={isStale} />
           {memory?.usedBytes != null && memory.capacityBytes == null && (
             <span className="worker-metric-io">
@@ -101,11 +100,7 @@ export function WorkerMetricsSection({ worker, online }: WorkerMetricsSectionPro
               <span className="metric-free tabular">{formatBytes(disk.availableBytes)} free</span>
             )}
           </h4>
-          <strong>
-            {formatBytes(diskUsed)}
-            {disk?.totalBytes != null && ` / ${formatBytes(disk.totalBytes)}`}
-            {diskPct !== null && ` (${diskPct}%)`}
-          </strong>
+          <strong>{metricValue(diskUsed, disk?.totalBytes ?? null, diskPct, formatBytes)}</strong>
           <MeterBar percent={diskPct} stale={isStale} />
           <div className="worker-metric-io metric-legend mono">
             <span title="Disk read throughput">

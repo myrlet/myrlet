@@ -121,14 +121,3 @@
   stroke-width: 1;
   stroke-dasharray: 2 2;
 }
-
-.worker-sparkline-empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 36px;
-  border: 1px dashed var(--border-subtle);
-  border-radius: var(--radius-xs);
-  color: var(--text-muted);
-  font-size: var(--type-meta);
-}
