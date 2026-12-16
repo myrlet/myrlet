@@ -140,12 +140,12 @@ pub async fn web_logout(
         Some(session) => {
             let session = session.to_owned();
             let timestamp = now_ms();
+            let store = state.store.clone();
             crate::http::run_bounded(state.clone(), async move {
                 // A failed server-side delete must not look like a successful logout: the
                 // cookie would be cleared in the browser while a copied session row stayed
                 // valid.
-                let (_, event) = state
-                    .store
+                let (_, event) = store
                     .delete_web_admin_session(session, timestamp)
                     .await?;
                 Ok(event)
