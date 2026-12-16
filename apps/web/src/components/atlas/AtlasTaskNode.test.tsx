@@ -75,7 +75,8 @@ describe("Atlas Task card information allocation", () => {
     const mark = identity();
     expect(mark).toBeTruthy();
     expect(view.container.querySelector('.triage-executor [data-kind="codex"]')).toBeTruthy();
-    expect(view.container.querySelector('.model-glyph[data-family="deepseek"]')).toBeTruthy();
+    expect(view.container.querySelector('.card-runtime .triage-executor + .runtime-arrow + [data-family="deepseek"]')).toBeTruthy();
+    expect(view.container.querySelector('.card-runtime .worker-mark')).toBeNull();
     view.rerender(card("gpt-5", "Renamed"));
     expect(identity()).toBe(mark);
     expect(view.container.querySelector('.model-glyph[data-family="openai"]')).toBeTruthy();
@@ -84,6 +85,7 @@ describe("Atlas Task card information allocation", () => {
     expect(view.container.querySelector(".model-glyph")?.getAttribute("title")).toContain("custom/model");
     view.rerender(card(null, "Renamed"));
     expect(view.container.querySelector(".model-glyph")).toBeNull();
+    expect(view.container.querySelector(".runtime-arrow")).toBeNull();
   });
 
   it("keeps the Worker, Harness and live Round separate from cumulative counts in Fit", () => {

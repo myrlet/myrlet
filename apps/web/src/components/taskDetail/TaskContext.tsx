@@ -46,6 +46,7 @@ export function TaskContext({
   const executor = task.run?.executorKind ?? m.executorKind;
   const preferredHarness = executor && !task.executorKind && !task.run?.executorKind;
   const assigned = m.worker.kind === "assigned" && m.worker.workerId;
+  const runModel = task.run?.model?.trim();
   const harness = executor ? `${preferredHarness ? "Preferred harness" : "Harness"} · ${harnessName(executor)}` : undefined;
   const harnessIcon = executor && (
     <span className="context-harness" role="img" title={harness} aria-label={harness}>
@@ -82,7 +83,7 @@ export function TaskContext({
         {!connected && <p role="status">Reconnecting · Last known task data</p>}
         {(m.worker.kind !== "none" || executor || compact) && (
           <div className="context-identity">
-            {assigned ? <WorkerMark id={assigned} /> : harnessIcon ?? (m.worker.kind !== "none" && <Monitor size={16} aria-hidden />)}
+            {assigned ? <WorkerMark id={assigned} /> : m.worker.kind !== "none" && <Monitor size={16} aria-hidden />}
             <div className="context-agent">
               {m.worker.kind !== "none" && (
                 <div className="context-worker" title={m.worker.title}>
@@ -92,14 +93,15 @@ export function TaskContext({
                   {slot && <span>{slot}</span>}
                 </div>
               )}
-              {(executor || task.run?.model) && (
+              {(executor || runModel) && (
                 <div className="context-model">
                   {executor && <span className="context-engine">
-                    {assigned && harnessIcon}
-                    {preferredHarness && m.worker.kind !== "preferred" && "Pref "}{harnessName(executor)}
+                    <span className="engine-role">{preferredHarness ? "Preferred harness" : "Harness"}</span>
+                    {harnessIcon}{harnessName(executor)}
                   </span>}
-                  {task.run?.model && <span className="context-engine" title={`Model · ${task.run.model}`}>
-                    <ModelGlyph model={task.run.model} />{task.run.model}
+                  {runModel && <span className="context-engine">
+                    <span className="engine-role">Model</span>
+                    <ModelGlyph model={runModel} />{runModel}
                   </span>}
                 </div>
               )}

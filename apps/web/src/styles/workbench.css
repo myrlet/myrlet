@@ -511,27 +511,35 @@
   color: var(--text-secondary);
   line-height: 1.5;
 }
-.context-identity, .context-worker, .context-model, .context-times dt {
+.context-identity, .context-worker, .context-times dt {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
 }
-.context-identity { margin-top: var(--space-3); color: var(--text-secondary); }
+.context-identity { margin-top: var(--space-3); align-items: flex-start; color: var(--text-secondary); }
+.context-identity > svg { margin-top: 4px; }
 .context-identity > svg, .context-harness { flex: none; }
-.context-harness { width: 22px; height: 22px; }
-.context-engine .context-harness { width: 14px; height: 14px; }
+.context-harness { width: 14px; height: 14px; }
 .context-harness > :first-child { width: 100%; height: 100%; }
-.context-agent { min-width: 0; }
-.context-worker { color: var(--text-primary); font-size: var(--type-body); font-weight: 550; }
+.context-agent { min-width: 0; flex: 1; }
+.context-worker { min-height: 24px; color: var(--text-primary); font-size: var(--type-body); font-weight: 550; }
 .context-worker > :last-child:not(:only-child) {
   flex: none;
   color: var(--text-muted);
   font-size: var(--type-meta);
   font-weight: 400;
 }
-.context-model { font-size: var(--type-fact); flex-wrap: wrap; row-gap: 0; overflow-wrap: anywhere; }
-.context-model > span + span { font-size: var(--type-meta); color: var(--text-muted); }
+.context-model {
+  display: grid;
+  grid-template-columns: max-content 14px minmax(0, 1fr);
+  gap: 3px var(--space-1);
+  margin-top: var(--space-1);
+  font-size: var(--type-fact);
+  overflow-wrap: anywhere;
+}
+.context-model .context-engine { display: contents; }
+.engine-role { color: var(--text-muted); font-size: var(--type-meta); margin-inline-end: var(--space-1); }
 .context-id { margin-left: auto; padding-inline: 0; color: var(--text-muted); font-size: var(--type-meta); }
 .context-times {
   display: grid;
@@ -574,7 +582,6 @@
 @media (max-width: 420px) {
   .context-toggle { font-size: var(--type-meta); gap: var(--space-1); padding-inline: 0; }
   .context-identity { margin-top: var(--space-1); }
-  .context-model { column-gap: var(--space-1); }
 }
 .task-sheet .json-tree {
   max-height: none;

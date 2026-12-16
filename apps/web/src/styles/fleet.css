@@ -565,14 +565,14 @@
   padding: 12px 8px;
 }
 .worker-active-task-list .worker-claim {
-  grid-template-columns: 5ch minmax(0, 1fr) auto;
+  grid-template-columns: 3ch minmax(0, 1fr) auto;
 }
 .worker-slot-identity, .claim-fact, .claim-counts, .claim-counts > span {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
 }
-.worker-slot-identity { justify-content: space-between; }
+.worker-slot-identity { justify-content: center; }
 .claim-counts {
   gap: var(--space-2);
   font-size: var(--type-meta);

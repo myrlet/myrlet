@@ -2,7 +2,7 @@ import { ModelGlyph } from "./ModelGlyph";
 import { WorkerMark } from "./WorkerMark";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { MenuItem } from "../../shared/ui/DropdownMenu";
-import { ArrowUpRight, Copy, Check, Braces, Pencil, Shield, Terminal, ListChecks, Activity } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Copy, Check, Braces, Pencil, Shield, Terminal, ListChecks, Activity } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import type {
@@ -381,12 +381,6 @@ export function WorkerDetailCanvas({
                       <span className="worker-slot-label tabular" title={slotLabel(task.slotId) ?? undefined}>
                         {task.slotId ? <><span className="visually-hidden">Slot </span>{task.slotId.replace(/^slot-/, "")}</> : "—"}
                       </span>
-                      {task.executorKind && (
-                        <span className="slot-harness-glyph" role="img" aria-label={harnessName(task.executorKind)}
-                          title={harnessName(task.executorKind)}>
-                          <HarnessGlyph kind={task.executorKind} />
-                        </span>
-                      )}
                     </span>
                     <span className="worker-slot-body">
                       <button type="button" className="execution-link" onClick={() => onSelectTask(task.id)}>
@@ -394,7 +388,18 @@ export function WorkerDetailCanvas({
                       </button>
                       <span className="execution-meta tabular">
                         <TaskStatusBadge state={task} />
-                        {model && <span className="claim-fact claim-model"><ModelGlyph model={model} /><span className="truncate">{model}</span></span>}
+                        {(task.executorKind || model) && (
+                          <span className="claim-fact claim-model">
+                            {task.executorKind && (
+                              <span className="slot-harness-glyph" role="img" aria-label={`Harness · ${harnessName(task.executorKind)}`}
+                                title={`Harness · ${harnessName(task.executorKind)}`}>
+                                <HarnessGlyph kind={task.executorKind} />
+                              </span>
+                            )}
+                            {task.executorKind && model && <ArrowRight size={12} aria-hidden />}
+                            {model && <><ModelGlyph model={model} /><span className="truncate">{model}</span></>}
+                          </span>
+                        )}
                         {progress && <span className="claim-fact" title={`${progress} steps across rounds`}>
                           <ListChecks size={13} aria-hidden />{progress}<span className="visually-hidden"> steps across rounds</span>
                         </span>}

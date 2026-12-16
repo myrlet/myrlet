@@ -384,7 +384,7 @@
 @media (forced-colors: active) {
   .model-glyph[data-family] { forced-color-adjust: none; background: CanvasText; }
 }
-.context-engine, .backend-model { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
+.backend-model { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
 .context-engine .model-glyph, .backend-model .model-glyph,
 .claim-model .model-glyph { display: block; width: 14px; height: 14px; flex: none; }
 .claim-model { min-width: 0; max-width: 100%; }
