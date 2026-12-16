@@ -54,6 +54,7 @@ pub mod enrollment;
 pub mod error;
 pub mod events;
 pub mod fleet;
+pub mod grants;
 pub mod idempotency;
 pub mod inbox;
 pub mod inbox_api;

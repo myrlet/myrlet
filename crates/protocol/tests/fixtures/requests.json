@@ -7,7 +7,7 @@
   "submitExecution": {
     "parentTaskId": "ABCDEFGHJKMNPQ00",
     "dependencies": [
-      "ABCDEFGHJKMNPQ02"
+      { "taskId": "ABCDEFGHJKMNPQ02", "condition": "finished" }
     ],
     "title": "Publish release notes",
     "prompt": "Write and publish the release notes.",
@@ -35,8 +35,8 @@
     },
     {
       "dependencies": [
-        "ABCDEFGHJKMNPQ01",
-        "ABCDEFGHJKMNPQ02"
+        { "taskId": "ABCDEFGHJKMNPQ01", "condition": "finished" },
+        { "taskId": "ABCDEFGHJKMNPQ02", "condition": "finished" }
       ]
     },
     {
@@ -66,8 +66,8 @@
         "clientRef": "verify",
         "parentTaskId": "release",
         "dependencies": [
-          "build"
-        ],
+      { "taskId": "build", "condition": "finished" }
+    ],
         "title": "Verify release artifacts",
         "prompt": "Verify the packaged release.",
         "execution": {

@@ -195,7 +195,10 @@ async fn submit_show_and_update() {
     let update = hub.all().pop().unwrap();
     assert_eq!(update.method, "PATCH");
     assert_eq!(update.path, "/v1/tasks/R1DX502S605EFK24");
-    assert_eq!(update.body["dependencies"], json!(["VDEF9MW1430B91M0"]));
+    assert_eq!(
+        update.body["dependencies"],
+        json!([{"taskId":"VDEF9MW1430B91M0","condition":"finished"}])
+    );
 
     // `--expected-version` is gone.
     let (code, _, err) = ok_err(
@@ -484,4 +487,102 @@ async fn spaces_manage_the_catalog_and_tasks_filter_by_space() {
     let recorded = hub.all().pop().unwrap();
     assert_eq!(recorded.method, "DELETE");
     assert_eq!(recorded.path, "/v1/spaces/ops");
+}
+
+#[tokio::test]
+async fn space_grants_and_idle_dependencies_use_the_cli() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+
+    let (raw, _) = ok(
+        &[
+            "--json",
+            "update",
+            "space:ops",
+            "--grant-worker",
+            "0000000000000000",
+            "--access",
+            "read",
+        ],
+        &url,
+    )
+    .await;
+    let value: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(value["level"], "read");
+    let recorded = hub.all().pop().unwrap();
+    assert_eq!(recorded.method, "PUT");
+    assert_eq!(recorded.path, "/v1/spaces/ops/grants/0000000000000000");
+    assert_eq!(recorded.body, json!({ "level": "read" }));
+
+    let (raw, _) = ok(&["--json", "show", "space:ops", "--grants"], &url).await;
+    let value: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(value["spaceId"], "ops");
+    assert_eq!(value["grants"][0]["level"], "read");
+    let recorded = hub.all().pop().unwrap();
+    assert_eq!(recorded.method, "GET");
+    assert_eq!(recorded.path, "/v1/spaces/ops/grants");
+
+    let (raw, _) = ok(
+        &[
+            "--json",
+            "update",
+            "space:ops",
+            "--revoke-worker",
+            "0000000000000000",
+        ],
+        &url,
+    )
+    .await;
+    let value: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(value["removed"], true);
+    let recorded = hub.all().pop().unwrap();
+    assert_eq!(recorded.method, "DELETE");
+    assert_eq!(recorded.path, "/v1/spaces/ops/grants/0000000000000000");
+
+    let _ = ok(
+        &[
+            "submit",
+            "--title",
+            "With dependencies",
+            "--prompt",
+            "p",
+            "--depends-on",
+            "R1DX502S605EFK24",
+            "--depends-on-idle",
+            "VDEF9MW1430B91M0",
+            "--idempotency-key",
+            "dep-submit",
+        ],
+        &url,
+    )
+    .await;
+    let recorded = hub.all().pop().unwrap();
+    assert_eq!(recorded.method, "POST");
+    assert_eq!(recorded.path, "/v1/tasks");
+    assert_eq!(
+        recorded.body["dependencies"],
+        json!([
+            { "taskId": "R1DX502S605EFK24", "condition": "finished" },
+            { "taskId": "VDEF9MW1430B91M0", "condition": "idle" }
+        ])
+    );
+
+    let _ = ok(
+        &[
+            "update",
+            "R1DX502S605EFK24",
+            "--depends-on-idle",
+            "VDEF9MW1430B91M0",
+            "--idempotency-key",
+            "dep-update",
+        ],
+        &url,
+    )
+    .await;
+    let recorded = hub.all().pop().unwrap();
+    assert_eq!(recorded.method, "PATCH");
+    assert_eq!(
+        recorded.body["dependencies"],
+        json!([{ "taskId": "VDEF9MW1430B91M0", "condition": "idle" }])
+    );
 }

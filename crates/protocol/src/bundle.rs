@@ -74,13 +74,19 @@ impl TaskBundleImportRequest {
             }
             parent_of.push(parent);
             for dependency in &task.dependencies {
-                let Some(&dependency_index) = refs.get(dependency.as_str()) else {
+                let Some(&dependency_index) = refs.get(dependency.task_id.as_str()) else {
                     continue;
                 };
                 if self.tasks[dependency_index].parent_task_id != task.parent_task_id {
                     return Err(BundleValidationError::NonSiblingDependency(
                         index,
-                        dependency.clone(),
+                        dependency.task_id.clone(),
+                    ));
+                }
+                if self.tasks[dependency_index].space_id != task.space_id {
+                    return Err(BundleValidationError::CrossSpaceDependency(
+                        index,
+                        dependency.task_id.clone(),
                     ));
                 }
                 dependency_edges[dependency_index].push(index);
@@ -149,6 +155,8 @@ pub enum BundleValidationError {
     DepthExceeded(usize),
     #[error("task at index {0} depends on non-sibling task {1}")]
     NonSiblingDependency(usize, TaskId),
+    #[error("task at index {0} depends on task {1} in another Space")]
+    CrossSpaceDependency(usize, TaskId),
     #[error("task at index {0} participates in a dependency cycle")]
     DependencyCycle(usize),
 }
@@ -175,7 +183,7 @@ mod tests {
     #[test]
     fn accepts_valid_and_rejects_bad_references_and_excess_depth() {
         let mut child = task("child", Some("root"));
-        child.dependencies = vec![TaskId::from("sibling")];
+        child.dependencies = vec![crate::Dependency::finished(TaskId::from("sibling"))];
         let valid = vec![task("root", None), child, task("sibling", Some("root"))];
         assert_eq!(TaskBundleImportRequest { tasks: valid }.validate(), Ok(()));
         let duplicate = check(vec![("a", None), ("a", None)]);
@@ -219,17 +227,27 @@ mod tests {
     #[test]
     fn rejects_non_sibling_and_cyclic_dependencies() {
         let mut other = task("other", None);
-        other.dependencies = vec![TaskId::from("child")];
+        other.dependencies = vec![crate::Dependency::finished(TaskId::from("child"))];
         let bundle = vec![task("root", None), task("child", Some("root")), other];
         let error = TaskBundleImportRequest { tasks: bundle }.validate();
         let expected = E::NonSiblingDependency(2, TaskId::from("child"));
         assert_eq!(error, Err(expected));
         let mut first = task("first", Some("root"));
         let mut second = task("second", Some("root"));
-        first.dependencies = vec![TaskId::from("second")];
-        second.dependencies = vec![TaskId::from("first")];
+        first.dependencies = vec![crate::Dependency::finished(TaskId::from("second"))];
+        second.dependencies = vec![crate::Dependency::finished(TaskId::from("first"))];
         let bundle = vec![task("root", None), first, second];
         let error = TaskBundleImportRequest { tasks: bundle }.validate();
         assert_eq!(error, Err(E::DependencyCycle(1)));
+
+        // Dependencies must stay in the same Space even when both are siblings.
+        let mut cross = task("cross", None);
+        cross.space_id = crate::SpaceId::new("other");
+        cross.dependencies = vec![crate::Dependency::finished(TaskId::from("root"))];
+        let bundle = vec![task("root", None), cross];
+        assert_eq!(
+            TaskBundleImportRequest { tasks: bundle }.validate(),
+            Err(E::CrossSpaceDependency(1, TaskId::from("root")))
+        );
     }
 }

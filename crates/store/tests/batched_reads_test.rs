@@ -121,7 +121,7 @@ async fn build_graph(store: &HubStore) -> Graph {
         .unwrap();
     let grandchild = submit_at(store, "grand", child("grand", &claimed), T0 + 6).await;
     let mut blocked = child("blocked", &root);
-    blocked.dependencies = vec![claimed.clone()];
+    blocked.dependencies = vec![protocol::Dependency::finished(claimed.clone())];
     let blocked = submit_at(store, "blocked", blocked, T0 + 7).await;
     Graph {
         root,
@@ -159,7 +159,10 @@ async fn snapshot_list_and_tree_derived_fields_are_batched_and_complete() {
         .iter()
         .find(|task| task.id == graph.blocked)
         .expect("blocked Task is on the Snapshot");
-    assert_eq!(blocked.dependencies, vec![graph.claimed.clone()]);
+    assert_eq!(
+        blocked.dependencies,
+        vec![protocol::Dependency::finished(graph.claimed.clone())]
+    );
     assert_eq!(blocked.blocked_by.len(), 1);
     assert_eq!(blocked.blocked_by[0].task_id, graph.claimed);
     let root = snapshot

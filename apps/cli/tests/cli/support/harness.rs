@@ -384,6 +384,30 @@ pub(crate) fn router(hub: Hub) -> Router {
             }),
         )
         .route(
+            "/v1/spaces/:id/grants",
+            get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
+                Json(json!({ "spaceId": id, "grants": [{
+                    "spaceId": id, "workerId": "0000000000000000", "level": "read",
+                    "createdAtMs": 1, "updatedAtMs": 2
+                }] }))
+            }),
+        )
+        .route(
+            "/v1/spaces/:id/grants/:worker_id",
+            put(|axum::extract::Path((id, worker_id)): axum::extract::Path<(String, String)>,
+                 Json(body): Json<Value>| async move {
+                Json(json!({
+                    "spaceId": id, "workerId": worker_id,
+                    "level": body["level"], "createdAtMs": 1, "updatedAtMs": 2
+                }))
+            })
+            .delete(
+                |axum::extract::Path((id, worker_id)): axum::extract::Path<(String, String)>| async move {
+                    Json(json!({ "spaceId": id, "workerId": worker_id, "removed": true }))
+                },
+            ),
+        )
+        .route(
             "/v1/tasks/:id/control",
             axum::routing::post(
                 |axum::extract::Path(id): axum::extract::Path<String>,

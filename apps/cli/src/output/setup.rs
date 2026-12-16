@@ -4,8 +4,9 @@
 use std::io::{self, Write};
 
 use protocol::{
-    CapabilityListResponse, CreateCapabilityResponse, DeleteSpaceResponse,
-    RemoveCapabilityResponse, SecurityTrustSettings, Space, SpaceListResponse, StatsResponse,
+    CapabilityListResponse, CreateCapabilityResponse, DeleteSpaceGrantResponse,
+    DeleteSpaceResponse, RemoveCapabilityResponse, SecurityTrustSettings, Space, SpaceGrant,
+    SpaceGrantListResponse, SpaceListResponse, StatsResponse,
 };
 
 /// Print the Hub-wide Worker approval policy.
@@ -104,6 +105,47 @@ pub fn space_removed<W: Write>(out: &mut W, response: &DeleteSpaceResponse) -> i
         out,
         "Removed space {} (removed: {})",
         response.id, response.removed
+    )
+}
+
+/// Print explicit grants for one Space.
+pub fn space_grant_list<W: Write>(out: &mut W, list: &SpaceGrantListResponse) -> io::Result<()> {
+    writeln!(out, "Space: {}", list.space_id)?;
+    if list.grants.is_empty() {
+        writeln!(out, "Grants: none")?;
+        return Ok(());
+    }
+    writeln!(out, "Grants:")?;
+    for grant in &list.grants {
+        writeln!(
+            out,
+            "  {}  {}  updatedAtMs={}",
+            grant.worker_id,
+            grant.level.as_str(),
+            grant.updated_at_ms
+        )?;
+    }
+    Ok(())
+}
+
+/// Print one stored grant.
+pub fn space_grant<W: Write>(out: &mut W, grant: &SpaceGrant) -> io::Result<()> {
+    writeln!(out, "Space: {}", grant.space_id)?;
+    writeln!(out, "Worker: {}", grant.worker_id)?;
+    writeln!(out, "Level: {}", grant.level.as_str())?;
+    writeln!(out, "CreatedAtMs: {}", grant.created_at_ms)?;
+    writeln!(out, "UpdatedAtMs: {}", grant.updated_at_ms)
+}
+
+/// Print one revoked grant.
+pub fn space_grant_removed<W: Write>(
+    out: &mut W,
+    response: &DeleteSpaceGrantResponse,
+) -> io::Result<()> {
+    writeln!(
+        out,
+        "Revoked grant for worker {} on space {} (removed: {})",
+        response.worker_id, response.space_id, response.removed
     )
 }
 

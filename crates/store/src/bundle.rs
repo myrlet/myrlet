@@ -8,7 +8,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use rusqlite::Connection;
 
 use protocol::{
-    TaskBundleImportRequest, TaskBundleImportResponse, TaskId, TaskStatus, MAX_TREE_DEPTH,
+    Dependency, TaskBundleImportRequest, TaskBundleImportResponse, TaskId, TaskStatus,
+    MAX_TREE_DEPTH,
 };
 
 use crate::access::Coordinator;
@@ -70,7 +71,14 @@ pub fn import_bundle(
     for task in &request.tasks {
         let mut def = task.clone();
         def.parent_task_id = task.parent_task_id.as_ref().map(resolve);
-        def.dependencies = task.dependencies.iter().map(resolve).collect();
+        def.dependencies = task
+            .dependencies
+            .iter()
+            .map(|dependency| Dependency {
+                task_id: resolve(&dependency.task_id),
+                condition: dependency.condition,
+            })
+            .collect();
         resolved.push(def);
     }
     let internal: HashMap<&TaskId, usize> = ids
@@ -141,21 +149,31 @@ pub fn import_bundle(
         placement.push((depth, root));
     }
 
-    // External dependencies must exist and stay siblings of the resolved Task.
+    // External dependencies must exist and stay siblings in the same Space.
     for def in &resolved {
         for dependency in &def.dependencies {
-            if let Some(&index) = internal.get(dependency) {
+            if let Some(&index) = internal.get(&dependency.task_id) {
                 if resolved[index].kind == protocol::TaskKind::Coordination {
                     return Err(StoreError::invalid(
                         "dependencies must be execution siblings",
                     ));
                 }
+                if resolved[index].space_id != def.space_id {
+                    return Err(StoreError::invalid(
+                        "dependencies must be in the same Space",
+                    ));
+                }
                 continue;
             }
-            let dep = load_task(&tx, dependency)?;
+            let dep = load_task(&tx, &dependency.task_id)?;
             if dep.status.is_none() || dep.parent_task_id != def.parent_task_id {
                 return Err(StoreError::invalid(
                     "dependencies must be execution siblings",
+                ));
+            }
+            if dep.space_id != def.space_id {
+                return Err(StoreError::invalid(
+                    "dependencies must be in the same Space",
                 ));
             }
         }

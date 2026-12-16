@@ -98,11 +98,11 @@ impl Command {
 /// `list <kind>`: a plural kind with its kind-specific filters.
 #[derive(clap::Subcommand)]
 pub enum ListCommand {
-    /// Global Task summaries, newest-first
+    /// Task summaries, newest-first (Workers see only readable Spaces)
     ///
     /// Filters combine with AND; --cursor continues from a prior page's nextCursor.
     ///
-    /// Credential: Owner or Admin.
+    /// Credential: Worker, Owner, or Admin.
     Tasks {
         #[arg(long, value_name = "N")]
         limit: Option<usize>,
@@ -135,9 +135,9 @@ pub enum ListCommand {
     ///
     /// Credential: Owner or Admin.
     Workers,
-    /// The Space catalog
+    /// The Space catalog (Workers see only Spaces they may read)
     ///
-    /// Credential: Owner or Admin.
+    /// Credential: Worker, Owner, or Admin.
     Spaces,
     /// Configured scoped Prompts
     ///
@@ -174,6 +174,10 @@ pub enum ShowCommand {
         id: String,
     },
     Space {
+        id: String,
+    },
+    /// Inspect a Space's explicit Worker grants.
+    SpaceGrants {
         id: String,
     },
     Prompt {
@@ -230,7 +234,7 @@ pub enum UpdateCommand {
     Task {
         id: String,
         idempotency_key: Option<String>,
-        dependencies: Option<Vec<String>>,
+        dependencies: Option<Vec<protocol::Dependency>>,
         space_id: Option<protocol::SpaceId>,
         title: Option<String>,
         prompt: Option<String>,
@@ -250,6 +254,17 @@ pub enum UpdateCommand {
     Space {
         id: String,
         name: String,
+    },
+    /// Grant or change one Worker's explicit access to a Space.
+    SpaceGrant {
+        id: String,
+        worker_id: String,
+        level: protocol::SpaceAccessLevel,
+    },
+    /// Revoke one Worker's explicit access to a Space.
+    SpaceRevoke {
+        id: String,
+        worker_id: String,
     },
     Prompt {
         id: String,

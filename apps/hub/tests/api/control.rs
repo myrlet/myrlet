@@ -80,7 +80,7 @@ fn rand_suffix() -> u128 {
         .as_nanos()
 }
 
-/// An enrolled Worker holding one claimed `claude` Task.
+/// An enrolled Worker holding one claimed `claude` Task in `general`.
 async fn claimed(hub: &Hub) -> (String, String, Socket, String) {
     let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
     let task_id = hub
@@ -89,13 +89,69 @@ async fn claimed(hub: &Hub) -> (String, String, Socket, String) {
     (worker_id, credential, socket, task_id)
 }
 
+async fn restricted_space(hub: &Hub, id: &str) {
+    let body = json!({ "id": id, "name": "Restricted" }).to_string();
+    let (status, response) = hub.post_admin("/v1/spaces", None, Some(&body)).await;
+    assert_eq!(status, 201, "{response}");
+}
+
+async fn grant_access(hub: &Hub, space: &str, worker_id: &str, level: &str) {
+    let body = json!({ "level": level }).to_string();
+    let (status, response) = hub
+        .request(
+            "PUT",
+            &format!("/v1/spaces/{space}/grants/{worker_id}"),
+            Some(ADMIN),
+            None,
+            Some(&body),
+        )
+        .await;
+    assert_eq!(status, 200, "{response}");
+}
+
+/// An approved Worker with only `execute` in a restricted Space holding a claimed Task.
+async fn claimed_in_restricted_space(
+    hub: &Hub,
+    space: &str,
+    policy: &str,
+) -> (String, String, Socket, String) {
+    let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    restricted_space(hub, space).await;
+    grant_access(hub, space, &worker_id, "execute").await;
+    let definition = json!({
+        "title": "Verify",
+        "prompt": "run the suite",
+        "spaceId": space,
+        "execution": { "completionPolicy": policy },
+    })
+    .to_string();
+    let created = hub
+        .post_admin("/v1/tasks", Some(policy), Some(&definition))
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    let task_id = created.1["task"]["id"].as_str().unwrap().to_string();
+    let wakeup = read_frame(&mut socket).await;
+    assert_eq!(wakeup["kind"], "hub.wakeup");
+    let claimed = hub
+        .post_worker(
+            "/v1/worker/claim",
+            &credential,
+            &connection,
+            &claim_body(&task_id),
+        )
+        .await;
+    assert_eq!(claimed.0, 200, "{}", claimed.1);
+    (worker_id, credential, socket, task_id)
+}
+
 #[tokio::test]
 async fn control_needs_task_write_authority_and_a_valid_body() {
     let hub = start().await;
-    let (_worker_id, credential, _socket, task_id) = claimed(&hub).await;
+    let (_worker_id, credential, _socket, task_id) =
+        claimed_in_restricted_space(&hub, "ops", "auto").await;
     let path = format!("/v1/tasks/{task_id}/control");
 
-    // The claiming `worker`-tier credential has no coordination authority.
+    // A claiming Worker with only execute access cannot coordinate live control.
     let (status, body) = hub
         .request("POST", &path, Some(&credential), None, Some(APPEND))
         .await;
@@ -382,10 +438,12 @@ async fn claimed_policy(hub: &Hub, policy: &str) -> (String, String, Socket, Str
 #[tokio::test]
 async fn close_relays_one_correlated_request_with_write_authority() {
     let hub = start().await;
-    let (worker_id, credential, mut socket, task_id) = claimed(&hub).await;
+    let (worker_id, credential, mut socket, task_id) =
+        claimed_in_restricted_space(&hub, "close-ops", "auto").await;
     let path = format!("/v1/tasks/{task_id}/control");
 
-    // The claiming worker-tier credential and an unrelated Owner are refused.
+    // An execute-only claiming Worker and an unrelated Owner are refused in a restricted
+    // Space; neither holds collaborate access there.
     let (status, _) = hub
         .request("POST", &path, Some(&credential), None, Some(CLOSE))
         .await;
@@ -619,4 +677,130 @@ async fn a_superseded_connection_cannot_publish_live_presence() {
     assert!(!hub
         .state()
         .has_live_control(&worker, &new_connection, &target));
+}
+
+/// A Worker with `collaborate` on the Task's Space may Append and Close another live Task;
+/// `read` and `execute` grants alone cannot. A Task in another restricted Space stays out
+/// of reach even though the Worker collaborates on `general`.
+#[tokio::test]
+async fn collaborate_grant_allows_append_and_close_but_lower_grants_do_not() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    restricted_space(&hub, "collab").await;
+    grant_access(&hub, "collab", &worker_id, "read").await;
+    let definition = json!({
+        "title": "Collaborative",
+        "prompt": "p",
+        "spaceId": "collab",
+    })
+    .to_string();
+    let created = hub
+        .post_admin("/v1/tasks", Some("collab-task"), Some(&definition))
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    let task_id = created.1["task"]["id"].as_str().unwrap().to_string();
+
+    // Read access does not admit a claim.
+    let claim = hub
+        .post_worker(
+            "/v1/worker/claim",
+            &credential,
+            &connection,
+            &claim_body(&task_id),
+        )
+        .await;
+    assert_eq!(claim.0, 403, "{}", claim.1);
+    assert_eq!(claim.1["error"], "Forbidden");
+
+    // Execute admits the claim but not live control.
+    grant_access(&hub, "collab", &worker_id, "execute").await;
+    let wakeup = read_frame(&mut socket).await;
+    assert_eq!(wakeup["kind"], "hub.wakeup");
+    assert_eq!(wakeup["payload"]["taskId"], task_id);
+    let claim = hub
+        .post_worker(
+            "/v1/worker/claim",
+            &credential,
+            &connection,
+            &claim_body(&task_id),
+        )
+        .await;
+    assert_eq!(claim.0, 200, "{}", claim.1);
+    let path = format!("/v1/tasks/{task_id}/control");
+    let append = r#"{"requestId":"req_collab_append","operation":"append","message":"Continue."}"#;
+    let denied = hub
+        .request("POST", &path, Some(&credential), None, Some(append))
+        .await;
+    assert_eq!(denied.0, 403, "{}", denied.1);
+    assert_eq!(denied.1["error"], "NotTaskOwner");
+
+    // Collaborate admits Append and graceful Close through the existing relay.
+    grant_access(&hub, "collab", &worker_id, "collaborate").await;
+    let request = spawn_request(&hub, "POST", &task_id, &credential, Some(append));
+    let frame = next_control(&mut socket).await;
+    assert_eq!(frame["payload"]["operation"], "append");
+    assert_eq!(frame["payload"]["requestId"], "req_collab_append");
+    let message_id = frame["messageId"].as_str().unwrap().to_owned();
+    let reply = json!({
+        "taskId": task_id, "requestId": "req_collab_append", "operation": "append",
+        "outcome": "accepted", "delivery": "followUp", "startsRound": false,
+    });
+    send_json(
+        &mut socket,
+        control_result(&worker_id, Some(&message_id), reply),
+    )
+    .await;
+    let (status, body, _) = request.await.unwrap();
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["outcome"], "accepted");
+
+    let close = r#"{"requestId":"req_collab_close","operation":"close"}"#;
+    let request = spawn_request(&hub, "POST", &task_id, &credential, Some(close));
+    let frame = next_control(&mut socket).await;
+    assert_eq!(frame["payload"]["operation"], "close");
+    let message_id = frame["messageId"].as_str().unwrap().to_owned();
+    let reply = json!({
+        "taskId": task_id, "requestId": "req_collab_close", "operation": "close",
+        "outcome": "accepted", "startsRound": false,
+    });
+    send_json(
+        &mut socket,
+        control_result(&worker_id, Some(&message_id), reply),
+    )
+    .await;
+    let (status, body, _) = request.await.unwrap();
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["outcome"], "accepted");
+
+    // A Task in another restricted Space is not reachable through general collaboration.
+    restricted_space(&hub, "elsewhere").await;
+    let other_task = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("elsewhere-task"),
+            Some(
+                &json!({
+                    "title": "Elsewhere",
+                    "prompt": "p",
+                    "spaceId": "elsewhere",
+                })
+                .to_string(),
+            ),
+        )
+        .await
+        .1["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let denied = hub
+        .request(
+            "POST",
+            &format!("/v1/tasks/{other_task}/control"),
+            Some(&credential),
+            None,
+            Some(close),
+        )
+        .await;
+    assert_eq!(denied.0, 403, "{}", denied.1);
+    assert_eq!(denied.1["error"], "NotTaskOwner");
 }

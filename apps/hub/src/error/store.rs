@@ -95,6 +95,11 @@ impl From<StoreError> for ApiError {
                 "NotTaskOwner",
                 "the worker is not the owner of this task or one of its ancestors",
             ),
+            StoreError::SpaceAccessDenied => (
+                StatusCode::FORBIDDEN,
+                "Forbidden",
+                "the worker is not granted execute access to this task's Space",
+            ),
             StoreError::ContextSnapshotTooLarge { size, limit } => {
                 return Self::new(
                     StatusCode::CONFLICT,

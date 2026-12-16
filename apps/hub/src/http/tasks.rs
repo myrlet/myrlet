@@ -13,7 +13,7 @@ use protocol::{
 };
 use serde::Serialize;
 
-use crate::auth::{authenticate, require_global_reader};
+use crate::auth::authenticate;
 use crate::config::{MAX_BODY_BYTES, MAX_BUNDLE_BYTES};
 use crate::error::ApiError;
 use crate::http::ids;
@@ -135,19 +135,28 @@ pub async fn import_bundle(
     .await
 }
 
-/// `GET /v1/tasks`: bounded, filtered, keyset-paginated global Task summaries.
+/// `GET /v1/tasks`: bounded, filtered, keyset-paginated Task summaries.
 ///
-/// Owner/Admin only. Filters and `cursor` combine with `AND`; the page stays newest-first
-/// by `(createdAtMs, id)` and `nextCursor` continues strictly after the last returned Task.
+/// Owner/Admin see every Task; a Worker credential sees only Tasks in Spaces it may read.
+/// Filters and `cursor` combine with `AND`; the page stays newest-first by `(createdAtMs, id)`
+/// and `nextCursor` continues strictly after the last returned Task.
 pub async fn list_tasks(
     State(state): State<HubState>,
     headers: HeaderMap,
     Query(query): Query<Vec<(String, String)>>,
 ) -> Result<Response, ApiError> {
-    require_global_reader(&state, &headers).await?;
+    let caller = authenticate(&state, &headers).await?;
     crate::http::read_page(&state, async {
         let request = query::task_list(query)?;
-        let mut page = state.store.list_tasks(request).await?;
+        let mut page = if caller.is_global() {
+            state.store.list_tasks(request).await?
+        } else {
+            let worker_id = caller.worker_scope()?;
+            state
+                .store
+                .list_tasks_for_worker(worker_id, request)
+                .await?
+        };
         for task in &mut page.tasks {
             decorate_summary(&state, task);
         }

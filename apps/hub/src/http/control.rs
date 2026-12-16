@@ -20,18 +20,19 @@ use store::commands::ControlTarget;
 
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
-use crate::http::{coordination_credential, ids, read_bounded_json, run_bounded};
+use crate::http::{control_credential, ids, read_bounded_json, run_bounded};
 use crate::state::{now_ms, HubState};
 use crate::ws::{encode_hub_frame, new_message_id};
 
-/// `POST /v1/tasks/{id}/control`: Append Message or Close (Task write authority).
+/// `POST /v1/tasks/{id}/control`: Append Message or Close (Task write authority or Space
+/// `collaborate`).
 pub async fn task_control(
     State(state): State<HubState>,
     headers: HeaderMap,
     Path(task_id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let credential = coordination_credential(&state, &headers).await?;
+    let credential = control_credential(&state, &headers).await?;
     let task_id = ids::task_id(task_id)?;
     run_bounded(state.clone(), async move {
         let request: TaskControlRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;

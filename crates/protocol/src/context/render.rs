@@ -46,12 +46,12 @@ pub(super) fn markdown(context: &TaskContext) -> String {
         let _ = writeln!(out, "- Source Task: `{source}`");
     }
     if !definition.dependencies.is_empty() {
-        let ids: Vec<String> = definition
+        let deps: Vec<String> = definition
             .dependencies
             .iter()
-            .map(|id| format!("`{id}`"))
+            .map(|dep| format!("`{}` ({})", dep.task_id, dep.condition.as_str()))
             .collect();
-        let _ = writeln!(out, "- Dependencies: {}", ids.join(", "));
+        let _ = writeln!(out, "- Dependencies: {}", deps.join(", "));
     }
     if !definition.tags.is_empty() {
         let _ = writeln!(out, "- Tags: {}", definition.tags.join(", "));

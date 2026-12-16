@@ -190,7 +190,7 @@ pub struct TaskExecutionUpdate {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PendingTaskUpdate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dependencies: Option<Vec<TaskId>>,
+    pub dependencies: Option<Vec<crate::Dependency>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_id: Option<SpaceId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -473,9 +473,10 @@ pub struct QueuedStats {
     pub count: u64,
     /// Age of the oldest `queued` Task; `null` when none is queued.
     pub oldest_queued_for_ms: Option<u64>,
-    /// Queued Tasks whose declared dependencies are all `finished` — a dependency-condition
-    /// count, not a claimability verdict. It deliberately ignores Worker connectivity,
-    /// approval, Slots, and capability fit; that scheduling logic stays in the scheduler.
+    /// Queued Tasks whose declared dependency conditions are all satisfied — a
+    /// dependency-condition count, not a claimability verdict. It deliberately ignores
+    /// Worker connectivity, approval, Slots, and capability fit; that scheduling logic
+    /// stays in the scheduler.
     pub dependency_ready: u64,
 }
 
@@ -551,15 +552,23 @@ mod tests {
 
     #[test]
     fn update_request_accepts_pending_fields_and_rejects_unknown_ones() {
-        let request: PendingTaskUpdate =
-            serde_json::from_str(r#"{"dependencies":["ABCDEFGHJKMNPQRT"]}"#).unwrap();
+        let request: PendingTaskUpdate = serde_json::from_str(
+            r#"{"dependencies":[{"taskId":"ABCDEFGHJKMNPQRT","condition":"idle"}]}"#,
+        )
+        .unwrap();
         assert_eq!(
             request.dependencies,
-            Some(vec![TaskId::new("ABCDEFGHJKMNPQRT")])
+            Some(vec![crate::Dependency::idle(TaskId::new(
+                "ABCDEFGHJKMNPQRT"
+            ))])
         );
         assert!(request.routing.is_none());
         assert!(serde_json::from_str::<PendingTaskUpdate>(
-            r#"{"unknownField":3,"dependencies":["ABCDEFGHJKMNPQRT"]}"#
+            r#"{"unknownField":3,"dependencies":[{"taskId":"ABCDEFGHJKMNPQRT"}]}"#
+        )
+        .is_err());
+        assert!(serde_json::from_str::<PendingTaskUpdate>(
+            r#"{"dependencies":["ABCDEFGHJKMNPQRT"]}"#
         )
         .is_err());
         assert!(serde_json::from_str::<PendingTaskUpdate>(r#"{"clientRef":"no"}"#).is_err());

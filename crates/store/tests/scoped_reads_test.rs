@@ -1,7 +1,7 @@
 //! Worker-scoped Task reads: the one-hop authorization boundary, deterministic bounded
 //! related summaries, and the indexes that keep the lookup cheap.
 
-use protocol::{PermissionTier, TaskId, TaskReadResponse, WorkerId};
+use protocol::{CreateSpaceRequest, PermissionTier, SpaceId, TaskId, TaskReadResponse, WorkerId};
 use store::HubStore;
 
 #[path = "common/mod.rs"]
@@ -51,7 +51,7 @@ async fn graph(store: &HubStore, worker_id: WorkerId) -> Graph {
     let child_task = submit(store, "child", child("Child", &assigned)).await;
     let dependency = submit(store, "dependency", child("Dependency", &root)).await;
     let mut dependent_definition = child("Dependent", &root);
-    dependent_definition.dependencies = vec![assigned.clone()];
+    dependent_definition.dependencies = vec![protocol::Dependency::finished(assigned.clone())];
     let dependent = submit(store, "dependent", dependent_definition).await;
     let stranger = submit(store, "stranger", child("Stranger", &root)).await;
     claim_as(store, worker_id, &assigned).await;
@@ -115,27 +115,50 @@ async fn one_hop_visibility_covers_all_four_directions() {
     // The claimed Task never lists itself.
     assert!(!related.contains(&graph.assigned.as_str()));
 
-    // Each direction is readable as a limited summary, and only as a summary.
-    for id in [&graph.root, &graph.child, &graph.dependent] {
+    // Approved Workers hold general read, so every general Task is a full read.
+    for id in [
+        &graph.root,
+        &graph.child,
+        &graph.dependent,
+        &graph.dependency,
+        &graph.stranger,
+    ] {
         let read = store
             .worker_task_read(worker_id.clone(), id.clone())
             .await
             .unwrap()
             .unwrap_or_else(|| panic!("{id} should be visible"));
-        let TaskReadResponse::Related { summary } = read else {
-            panic!("{id} must not be a full record");
+        let TaskReadResponse::Full { task, .. } = read else {
+            panic!("{id} must be a full record");
         };
-        assert_eq!(summary.id, *id);
+        assert_eq!(task.id, *id);
     }
 
-    // The dependency Task is a sibling and stays invisible.
-    assert!(store
-        .worker_task_read(worker_id.clone(), graph.dependency.clone())
+    // A direct child in a restricted Space is filtered from the related list and concealed.
+    store
+        .create_space(
+            CreateSpaceRequest {
+                id: SpaceId::new("private"),
+                name: "Private".into(),
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+    let mut private_definition = child("Private child", &graph.assigned);
+    private_definition.space_id = SpaceId::new("private");
+    let private_child = submit(&store, "private-child", private_definition).await;
+    let read = store
+        .worker_task_read(worker_id.clone(), graph.assigned.clone())
         .await
         .unwrap()
-        .is_none());
+        .unwrap();
+    let TaskReadResponse::Full { related, .. } = read else {
+        panic!("the claimed Task reads in full");
+    };
+    assert!(!related.iter().any(|task| task.id == private_child));
     assert!(store
-        .worker_task_read(worker_id, graph.stranger)
+        .worker_task_read(worker_id, private_child)
         .await
         .unwrap()
         .is_none());
@@ -148,7 +171,7 @@ async fn a_declared_dependency_is_visible_in_both_directions() {
     let root = submit(&store, "root", definition("Root")).await;
     let dependency = submit(&store, "dependency", child("Dependency", &root)).await;
     let mut assigned_definition = child("Assigned", &root);
-    assigned_definition.dependencies = vec![dependency.clone()];
+    assigned_definition.dependencies = vec![protocol::Dependency::finished(dependency.clone())];
     let assigned = submit(&store, "assigned", assigned_definition).await;
     // Claim the prerequisite: the dependent Task becomes visible only up to a summary.
     claim_as(&store, worker_id.clone(), &dependency).await;
@@ -164,16 +187,16 @@ async fn a_declared_dependency_is_visible_in_both_directions() {
     let related: Vec<&str> = related.iter().map(|t| t.id.as_str()).collect();
     assert!(related.contains(&assigned.as_str()), "{related:?}");
 
-    // The blocked dependent is a direct relative, but only as a limited summary.
+    // The dependent is in the readable general Space, so it reads in full.
     let dependent = store
         .worker_task_read(worker_id.clone(), assigned.clone())
         .await
         .unwrap()
         .expect("a direct dependent is visible");
-    let TaskReadResponse::Related { summary } = dependent else {
-        panic!("a direct dependent reads only as a summary");
+    let TaskReadResponse::Full { task, .. } = dependent else {
+        panic!("a readable dependent reads in full");
     };
-    assert_eq!(summary.id, assigned);
+    assert_eq!(task.id, assigned);
 
     // A finished claim still authorizes reads. The dependency was claimed but never began a
     // Round, so Finish proves a definite no-launch.
@@ -327,21 +350,33 @@ async fn a_large_claim_history_keeps_the_authorization_boundary_intact() {
     claim_as(&store, worker_id.clone(), &target).await;
     let neighbor = submit(&store, "neighbor", child("Neighbor", &target)).await;
 
-    // Correctness across a large history: the direct child is visible as a summary, an
-    // unrelated Task is not visible at all.
+    // General Tasks remain fully readable across the large history; a Task in a
+    // restricted Space stays concealed.
     let reachable = store
         .worker_task_read(worker_id.clone(), neighbor.clone())
         .await
         .unwrap()
         .expect("a direct child is visible");
-    let TaskReadResponse::Related { summary } = reachable else {
-        panic!("a direct child reads only as a summary");
+    let TaskReadResponse::Full { task, .. } = reachable else {
+        panic!("a general Task reads in full");
     };
-    assert_eq!(summary.id, neighbor);
+    assert_eq!(task.id, neighbor);
 
-    let unrelated = submit(&store, "unrelated", definition("Unrelated")).await;
+    store
+        .create_space(
+            CreateSpaceRequest {
+                id: SpaceId::new("private"),
+                name: "Private".into(),
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+    let mut hidden_definition = definition("Hidden");
+    hidden_definition.space_id = SpaceId::new("private");
+    let hidden = submit(&store, "hidden", hidden_definition).await;
     assert!(store
-        .worker_task_read(worker_id, unrelated)
+        .worker_task_read(worker_id, hidden)
         .await
         .unwrap()
         .is_none());
@@ -372,17 +407,29 @@ async fn global_reads_are_unchanged_by_the_worker_boundary() {
 async fn an_owner_submitted_task_is_owned_by_it_and_authorizes_its_worker() {
     let store = HubStore::open_in_memory().unwrap();
     let (worker_id, credential) = owner(&store).await;
+    store
+        .create_space(
+            CreateSpaceRequest {
+                id: SpaceId::new("private"),
+                name: "Private".into(),
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+    let mut restricted = definition("Owned");
+    restricted.space_id = SpaceId::new("private");
     let (record, _, _) = store
         .create_task(
             "owned".into(),
-            definition("Owned"),
+            restricted,
             store::access::Coordinator::worker(worker_id.clone(), &credential),
             T0,
         )
         .await
         .unwrap();
     assert_eq!(record.owner_worker_id, Some(worker_id.clone()));
-    // An owned but unclaimed Task is not readable by the worker-claim boundary.
+    // Without a Space grant, ownership does not make the Task readable to the Worker scope.
     assert!(store
         .worker_task_read(worker_id, record.id)
         .await

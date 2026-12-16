@@ -155,7 +155,7 @@ export function Relations({
 
   const displayedBlockers = new Set(blockersShown
     ? task.blockedBy.filter(dep => dep.status !== "finished").map(dep => dep.taskId) : []);
-  const upstream = [...task.task.dependencies, ...blockedStatusById.keys()].filter(id => !displayedBlockers.has(id));
+  const upstream = [...task.task.dependencies.map((dependency) => dependency.taskId), ...blockedStatusById.keys()].filter(id => !displayedBlockers.has(id));
   const groups: readonly { title: string; rows: readonly RelationRow[] }[] = [
     { title: "Parent", rows: parentId === null ? [] : [resolve(parentId)] },
     {

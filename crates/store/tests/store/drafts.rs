@@ -221,7 +221,7 @@ async fn trigger_uses_the_existing_dependency_readiness_rule() {
 
     let mut waiting = complete_draft("waiting");
     waiting.parent_task_id = Some(parent.id.clone());
-    waiting.dependencies = vec![blocker.id.clone()];
+    waiting.dependencies = vec![protocol::Dependency::finished(blocker.id.clone())];
     let waiting = create_draft(&store, "waiting", waiting).await;
     let response = trigger(&store, "release-waiting", &waiting.id)
         .await
@@ -236,7 +236,7 @@ async fn trigger_uses_the_existing_dependency_readiness_rule() {
     execute(&store, &blocker.id).await;
     let mut ready = complete_draft("ready");
     ready.parent_task_id = Some(parent.id.clone());
-    ready.dependencies = vec![blocker.id.clone()];
+    ready.dependencies = vec![protocol::Dependency::finished(blocker.id.clone())];
     let ready = create_draft(&store, "ready", ready).await;
     let response = trigger(&store, "release-ready", &ready.id).await.unwrap();
     assert_eq!(response.status, TaskStatus::Queued);
@@ -455,7 +455,7 @@ async fn a_draft_blocked_by_a_finished_dependency_stays_draft_until_triggered() 
 
     let mut waiting = complete_draft("waiting");
     waiting.parent_task_id = Some(parent.id.clone());
-    waiting.dependencies = vec![blocker.id.clone()];
+    waiting.dependencies = vec![protocol::Dependency::finished(blocker.id.clone())];
     let waiting = create_draft(&store, "draft", waiting).await;
     assert_eq!(
         waiting.state,

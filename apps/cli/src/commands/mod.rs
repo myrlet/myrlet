@@ -171,6 +171,9 @@ async fn run_hub<W: Write>(
         Command::Download(command) => download::execute(client, command, json, stdout).await,
         Command::Show(ShowCommand::Worker { id }) => workers::show(client, id, json, stdout).await,
         Command::Show(ShowCommand::Space { id }) => spaces::show(client, id, json, stdout).await,
+        Command::Show(ShowCommand::SpaceGrants { id }) => {
+            spaces::show_grants(client, id, json, stdout).await
+        }
         Command::Show(ShowCommand::Prompt { id }) => prompts::show(client, id, json, stdout).await,
         Command::Show(ShowCommand::Policy) => setup::policy_show(client, json, stdout).await,
         Command::Create(CreateCommand::Space { id, name }) => {
@@ -190,6 +193,14 @@ async fn run_hub<W: Write>(
         }
         Command::Update(update @ UpdateCommand::Space { .. }) => {
             spaces::update(client, update, json, stdout).await
+        }
+        Command::Update(UpdateCommand::SpaceGrant {
+            id,
+            worker_id,
+            level,
+        }) => spaces::grant(client, id, worker_id, level, json, stdout).await,
+        Command::Update(UpdateCommand::SpaceRevoke { id, worker_id }) => {
+            spaces::revoke(client, id, worker_id, json, stdout).await
         }
         Command::Update(update @ UpdateCommand::Prompt { .. }) => {
             prompts::update(client, update, json, stdout).await

@@ -396,7 +396,7 @@ describe("Atlas Task card information allocation", () => {
     const heldBlocked = makeSnapshot("task-micro-held", {
       title: "Held waiting on dep",
       status: "held",
-      blockedBy: [{ taskId: "dep-alpha-001", status: "running" }],
+      blockedBy: [{ taskId: "dep-alpha-001", status: "running", condition: "finished" as const }],
     });
     const view3 = renderCard(heldBlocked);
     expect(view3.container.querySelector(".triage-body")?.textContent).toContain("Blocked by");

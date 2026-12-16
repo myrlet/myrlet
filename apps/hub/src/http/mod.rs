@@ -62,6 +62,18 @@ pub(crate) async fn coordination_credential(
     caller_proof(caller, headers)
 }
 
+/// Authenticate a live control caller: Admin or any active Worker credential.
+///
+/// A `worker`-tier credential is admitted here and checked at the Store boundary against
+/// Task ownership and the Space `collaborate` grant. The credential is rechecked there.
+pub(crate) async fn control_credential(
+    state: &HubState,
+    headers: &HeaderMap,
+) -> Result<store::access::Coordinator, ApiError> {
+    let caller = crate::auth::authenticate(state, headers).await?;
+    caller_proof(caller, headers)
+}
+
 fn caller_proof(
     caller: crate::auth::Caller,
     headers: &HeaderMap,

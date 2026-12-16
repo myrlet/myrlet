@@ -392,17 +392,34 @@ async fn a_non_harness_worker_reports_rounds_without_native_turns() {
     assert_eq!(rejected.0, 400, "{}", rejected.1);
 }
 
-/// The Round list is claim-authorized: only the claiming Worker reads its own Task's Rounds;
-/// a related-only Task never receives them, and an unrelated Task is concealed.
+/// Rounds follow the Space read boundary: the claiming Worker reads its own Task's Rounds,
+/// while a related Task in a restricted Space stays concealed.
 #[tokio::test]
-async fn rounds_are_claim_authorized_and_related_only_tasks_never_see_them() {
+async fn rounds_are_claim_authorized_and_restricted_space_tasks_never_see_them() {
     let hub = start().await;
-    let root = queued_task(&hub, "auth-root", "Root").await;
+    let (status, _) = hub
+        .post_admin("/v1/spaces", None, Some(r#"{"id":"audit","name":"Audit"}"#))
+        .await;
+    assert_eq!(status, 201);
+    let root = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("auth-root"),
+            Some(&json!({ "title": "Root", "prompt": "p", "spaceId": "audit" }).to_string()),
+        )
+        .await
+        .1["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let sibling = hub
         .post_admin(
             "/v1/tasks",
             Some("auth-sibling"),
-            Some(&json!({ "title": "Sibling", "prompt": "p", "parentTaskId": root }).to_string()),
+            Some(
+                &json!({ "title": "Sibling", "prompt": "p", "parentTaskId": root, "spaceId": "audit" })
+                    .to_string(),
+            ),
         )
         .await
         .1["task"]["id"]
@@ -448,8 +465,8 @@ async fn rounds_are_claim_authorized_and_related_only_tasks_never_see_them() {
     assert_eq!(own.0, 200, "{}", own.1);
     assert_eq!(own.1["rounds"], json!([]));
 
-    // A directly related Task is a limited summary with no Rounds: the Worker may not read
-    // its Round list or a single Round.
+    // A related Task in a restricted Space is outside the Worker's boundary: its Round
+    // list and individual Rounds are concealed.
     for path in [
         format!("/v1/tasks/{sibling}/rounds"),
         format!("/v1/tasks/{root}/rounds"),
@@ -687,4 +704,97 @@ async fn next_control(socket: &mut Socket) -> Value {
             return frame;
         }
     }
+}
+
+/// A genuine Round settled with reason `idle` promotes an `idle`-condition dependent and
+/// requests normal Worker wakeup; a held dependent is not promoted by a status-only idle.
+#[tokio::test]
+async fn idle_round_settlement_promotes_and_wakes_an_idle_dependent() {
+    let hub = start().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let prereq_definition = json!({
+        "title": "Prereq",
+        "prompt": "p",
+        "execution": { "completionPolicy": "manual" },
+    })
+    .to_string();
+    let prereq = hub
+        .post_admin("/v1/tasks", Some("idle-prereq"), Some(&prereq_definition))
+        .await;
+    assert_eq!(prereq.0, 201, "{}", prereq.1);
+    let prereq_id = prereq.1["task"]["id"].as_str().unwrap().to_string();
+    let dependent_definition = json!({
+        "title": "Dependent",
+        "prompt": "p",
+        "dependencies": [{ "taskId": prereq_id, "condition": "idle" }],
+    })
+    .to_string();
+    let dependent = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("idle-dependent"),
+            Some(&dependent_definition),
+        )
+        .await;
+    assert_eq!(dependent.0, 201, "{}", dependent.1);
+    assert_eq!(dependent.1["task"]["status"], "held");
+    let dependent_id = dependent.1["task"]["id"].as_str().unwrap().to_string();
+
+    let wakeup = read_frame(&mut socket).await;
+    assert_eq!(wakeup["kind"], "hub.wakeup");
+    assert_eq!(wakeup["payload"]["taskId"], prereq_id);
+    let claim = hub
+        .post_worker(
+            "/v1/worker/claim",
+            &credential,
+            &connection,
+            &claim_body(&prereq_id),
+        )
+        .await;
+    assert_eq!(claim.0, 200, "{}", claim.1);
+    let held = hub.get_admin(&format!("/v1/tasks/{dependent_id}")).await;
+    assert_eq!(held.1["task"]["status"], "held");
+    assert_eq!(
+        held.1["task"]["blockedBy"],
+        json!([{ "taskId": prereq_id, "status": "starting", "condition": "idle" }])
+    );
+
+    // Begin and settle Round 1 with reason idle.
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &prereq_id,
+        report(1, json!({ "kind": "begin", "roundNumber": 1 })),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &prereq_id,
+        report(
+            2,
+            json!({ "kind": "settle", "roundNumber": 1, "reason": "idle" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+
+    let promoted = hub.get_admin(&format!("/v1/tasks/{dependent_id}")).await;
+    assert_eq!(promoted.1["task"]["status"], "queued");
+    assert_eq!(promoted.1["task"]["blockedBy"], json!([]));
+    let mut woke = false;
+    for _ in 0..4 {
+        let frame = read_frame(&mut socket).await;
+        if frame["kind"] == "hub.wakeup" && frame["payload"]["taskId"] == dependent_id {
+            woke = true;
+            break;
+        }
+    }
+    assert!(
+        woke,
+        "settling idle requests a wakeup for the promoted dependent"
+    );
 }

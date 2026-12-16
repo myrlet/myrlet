@@ -53,7 +53,7 @@ describe("ByWorkerCanvas", () => {
     const held = makeSnapshot("t_held", {
       title: "Publish artifacts",
       status: "held",
-      blockedBy: [{ taskId: "t_disp", status: "running" }],
+      blockedBy: [{ taskId: "t_disp", status: "running", condition: "finished" as const }],
     });
     const queued = makeSnapshot("t_queue", { title: "Wait for a slot", status: "queued" });
 

@@ -358,7 +358,7 @@ export function computeAtlasEdges(
     if (task.sourceTaskId !== null) {
       add("source", task.sourceTaskId, task.id);
     }
-    for (const dependencyId of new Set(task.dependencies)) {
+    for (const dependencyId of new Set(task.dependencies.map((dependency) => dependency.taskId))) {
       add("dependency", dependencyId, task.id);
     }
   }

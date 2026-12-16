@@ -278,6 +278,62 @@ pub struct TaskExecution {
     pub parameters: serde_json::Map<String, serde_json::Value>,
 }
 
+/// When a declared sibling dependency is satisfied (`task-model.md#submission-and-readiness`).
+///
+/// `finished` waits for the prerequisite Task to finish; `idle` waits for a durable Round
+/// settled with reason `idle` or for the prerequisite to finish.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum DependencyCondition {
+    #[default]
+    Finished,
+    Idle,
+}
+
+wire_tokens! {
+    DependencyCondition {
+        Finished => "finished",
+        Idle => "idle",
+    }
+}
+
+/// One declared sibling dependency and the condition that satisfies it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Dependency {
+    pub task_id: TaskId,
+    /// Omitted means `finished`, preserving the original dependency contract.
+    #[serde(default)]
+    pub condition: DependencyCondition,
+}
+
+impl Dependency {
+    pub fn finished(task_id: TaskId) -> Self {
+        Self {
+            task_id,
+            condition: DependencyCondition::Finished,
+        }
+    }
+
+    pub fn idle(task_id: TaskId) -> Self {
+        Self {
+            task_id,
+            condition: DependencyCondition::Idle,
+        }
+    }
+}
+
+impl std::fmt::Display for Dependency {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.condition {
+            DependencyCondition::Finished => write!(formatter, "{}", self.task_id),
+            DependencyCondition::Idle => write!(formatter, "{} (idle)", self.task_id),
+        }
+    }
+}
+
 /// Immutable client-supplied fields; Hub owns identity, status, and timestamps.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -288,7 +344,7 @@ pub struct TaskDefinition {
     pub parent_task_id: Option<TaskId>,
     pub source_task_id: Option<TaskId>,
     #[serde(default)]
-    pub dependencies: Vec<TaskId>,
+    pub dependencies: Vec<Dependency>,
     #[serde(default = "default_space_id")]
     pub space_id: SpaceId,
     #[serde(default)]
@@ -428,7 +484,11 @@ impl TaskDefinition {
             return Err(TaskValidationError::TooManyDependencies);
         }
         let mut seen = HashSet::with_capacity(self.dependencies.len());
-        if self.dependencies.iter().any(|dep| !seen.insert(dep)) {
+        if self
+            .dependencies
+            .iter()
+            .any(|dep| !seen.insert(&dep.task_id))
+        {
             return Err(TaskValidationError::DuplicateDependency);
         }
         if self.external_references.len() > MAX_EXTERNAL_REFERENCES {
@@ -535,12 +595,14 @@ pub struct SubtreeCounts {
     pub cancelled: u64,
 }
 
-/// One declared dependency that keeps a Task `held`, with its current status.
+/// One declared dependency that is not yet satisfied, with its condition and current state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BlockingDependency {
     pub task_id: TaskId,
     pub status: TaskStatus,
+    #[serde(default)]
+    pub condition: DependencyCondition,
 }
 
 /// Authoritative Hub-owned Task record returned by Task reads.
@@ -630,7 +692,7 @@ pub struct RelatedTaskSummary {
     pub parent_task_id: Option<TaskId>,
     pub depth: u8,
     #[serde(default)]
-    pub dependencies: Vec<TaskId>,
+    pub dependencies: Vec<Dependency>,
     #[serde(default)]
     pub blocked_by: Vec<BlockingDependency>,
     pub title: String,
@@ -936,9 +998,25 @@ mod tests {
         task.space_id = SpaceId::new("not valid");
         assert_eq!(task.validate(), Err(TaskValidationError::InvalidSpace));
         let mut task = definition();
-        task.dependencies = vec![TaskId::new("task_a"), TaskId::new("task_a")];
+        task.dependencies = vec![
+            Dependency::finished(TaskId::new("task_a")),
+            Dependency::idle(TaskId::new("task_a")),
+        ];
         let duplicate = task.validate();
         assert_eq!(duplicate, Err(TaskValidationError::DuplicateDependency));
+        let mut task = definition();
+        task.dependencies = vec![Dependency {
+            task_id: TaskId::new("task_a"),
+            condition: DependencyCondition::Finished,
+        }];
+        assert!(task.validate().is_ok());
+        let omitted: Dependency = serde_json::from_str(r#"{"taskId":"ABCDEFGHJKMNPQRS"}"#).unwrap();
+        assert_eq!(omitted.condition, DependencyCondition::Finished);
+        let structured =
+            serde_json::to_value(Dependency::idle(TaskId::new("ABCDEFGHJKMNPQRS"))).unwrap();
+        assert_eq!(structured["taskId"], "ABCDEFGHJKMNPQRS");
+        assert_eq!(structured["condition"], "idle");
+        assert!(serde_json::from_str::<Dependency>(r#""ABCDEFGHJKMNPQRS""#).is_err());
     }
 
     #[test]

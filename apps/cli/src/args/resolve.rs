@@ -17,7 +17,11 @@ impl Verb {
             |command: AuthCommand| -> Result<Command, CliError> { Ok(Command::Auth(command)) };
         match self {
             Self::List(list) => Ok(Command::List(list)),
-            Self::Show { target, round } => resource::show(target, round).map(Command::Show),
+            Self::Show {
+                target,
+                round,
+                grants,
+            } => resource::show(target, round, grants).map(Command::Show),
             Self::Download {
                 task_id,
                 artifact_id,

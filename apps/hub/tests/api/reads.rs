@@ -279,18 +279,30 @@ fn url_escape(raw: &str) -> String {
 }
 
 #[tokio::test]
-async fn a_worker_reads_only_the_task_it_claimed_and_one_hop_relatives() {
+async fn a_worker_reads_authorized_spaces_and_edges_never_bypass_them() {
     let hub = start().await;
     let (worker_id, credential) = hub.pair().await;
+    let (status, _) = hub
+        .post_admin(
+            "/v1/spaces",
+            None,
+            Some(r#"{"id":"private","name":"Private"}"#),
+        )
+        .await;
+    assert_eq!(status, 201);
 
-    // One root groups three siblings: the claimed Task, its dependency, and a stranger.
-    // An unrelated root stays completely outside the tree.
+    // General graph: root groups the claimed Task, its dependency, and a stranger.
     let root = queued_task(&hub, "root", "Root").await;
-    let sibling = |title: &str, dependencies: &[&str]| {
+    let sibling = |title: &str, dependencies: &[&str], space: &str| {
+        let dependencies: Vec<Value> = dependencies
+            .iter()
+            .map(|task_id| json!({ "taskId": task_id, "condition": "finished" }))
+            .collect();
         json!({
             "title": title,
             "prompt": "p",
             "parentTaskId": root,
+            "spaceId": space,
             "dependencies": dependencies,
         })
         .to_string()
@@ -300,13 +312,13 @@ async fn a_worker_reads_only_the_task_it_claimed_and_one_hop_relatives() {
             .post_admin(
                 "/v1/tasks",
                 Some("dependency"),
-                Some(&sibling("Dependency", &[])),
+                Some(&sibling("Dependency", &[], "general")),
             )
             .await;
         created.1["task"]["id"].as_str().unwrap().to_owned()
     };
     let assigned = {
-        let body = sibling("Assigned", &[&dependency]);
+        let body = sibling("Assigned", &[&dependency], "general");
         let created = hub
             .post_admin("/v1/tasks", Some("assigned"), Some(&body))
             .await;
@@ -317,15 +329,43 @@ async fn a_worker_reads_only_the_task_it_claimed_and_one_hop_relatives() {
             .post_admin(
                 "/v1/tasks",
                 Some("stranger"),
-                Some(&sibling("Stranger", &[])),
+                Some(&sibling("Stranger", &[], "general")),
             )
             .await;
         created.1["task"]["id"].as_str().unwrap().to_owned()
     };
     let unrelated = queued_task(&hub, "unrelated", "Unrelated").await;
+    // A child of the claimed Task in a restricted Space is a direct edge relative, but the
+    // edge grants no read access to that Space.
+    let private_child = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("private-child"),
+            Some(
+                &json!({
+                    "title": "Private child",
+                    "prompt": "secret",
+                    "parentTaskId": dependency,
+                    "spaceId": "private",
+                })
+                .to_string(),
+            ),
+        )
+        .await
+        .1["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
 
-    // Before any claim the Worker holds nothing, so every Task is invisible.
-    for candidate in [&assigned, &dependency, &stranger, &root, &unrelated] {
+    // A pending Worker has no implicit general grant, so every Task stays concealed.
+    for candidate in [
+        &assigned,
+        &dependency,
+        &stranger,
+        &root,
+        &unrelated,
+        &private_child,
+    ] {
         let hidden = hub
             .request(
                 "GET",
@@ -339,10 +379,10 @@ async fn a_worker_reads_only_the_task_it_claimed_and_one_hop_relatives() {
         assert_eq!(hidden.1["error"], "NotFound");
     }
 
-    // A committed claim establishes assignment of exactly one Task.
+    // Approval grants collaborate on general, so execute and reading follow.
     let (mut socket, connection) = hub.connect(&worker_id, &credential).await;
     hub.approve(&worker_id).await;
-    let _ = read_frame(&mut socket).await; // the wakeup hint for a queued Task
+    let _ = read_frame(&mut socket).await; // wakeup hint for a queued Task
     let claim = hub
         .post_worker(
             "/v1/worker/claim",
@@ -353,7 +393,7 @@ async fn a_worker_reads_only_the_task_it_claimed_and_one_hop_relatives() {
         .await;
     assert_eq!(claim.0, 200, "{}", claim.1);
 
-    // The claimed Task reads in full and lists its one-hop relatives.
+    // The claimed Task reads in full; its related list keeps only readable general Tasks.
     let owned = hub
         .request(
             "GET",
@@ -375,11 +415,12 @@ async fn a_worker_reads_only_the_task_it_claimed_and_one_hop_relatives() {
     assert_eq!(related_ids.len(), 2, "{related_ids:?}");
     assert!(related_ids.iter().any(|id| id == &root));
     assert!(related_ids.iter().any(|id| id == &assigned));
+    assert!(!related_ids.iter().any(|id| id == &private_child));
     assert!(!related_ids.iter().any(|id| id == &stranger));
     assert!(!related_ids.iter().any(|id| id == &unrelated));
     assert_eq!(owned.1["relatedTruncated"], false);
 
-    // A related summary never carries the prompt, claim, Result, or Activity.
+    // A related summary stays a limited projection: no prompt, claim, Result, or Activity.
     let related_task = owned.1["related"]
         .as_array()
         .unwrap()
@@ -390,40 +431,57 @@ async fn a_worker_reads_only_the_task_it_claimed_and_one_hop_relatives() {
     assert!(related_task["claimedWorkerId"].is_null());
     assert!(related_task["deliverable"].is_null());
     assert!(related_task["prompt"].is_null());
-    assert!(related_task.get("rounds").is_none() || related_task["rounds"].is_null());
-    assert!(related_task["progressSummary"].is_null());
 
-    // A directly related Task is a limited summary, never a full record.
-    let related = hub
+    // Space read yields the full record, including Rounds and the Result body.
+    for readable in [&assigned, &root, &unrelated, &stranger] {
+        let full = hub
+            .request(
+                "GET",
+                &format!("/v1/tasks/{readable}"),
+                Some(&credential),
+                None,
+                None,
+            )
+            .await;
+        assert_eq!(full.0, 200, "{readable}: {}", full.1);
+        assert_eq!(full.1["task"]["id"], *readable);
+        assert!(full.1["summary"].is_null());
+    }
+
+    // The restricted Task is concealed even though a parent/child edge connects it.
+    let hidden = hub
         .request(
             "GET",
-            &format!("/v1/tasks/{assigned}"),
+            &format!("/v1/tasks/{private_child}"),
             Some(&credential),
             None,
             None,
         )
         .await;
-    assert_eq!(related.0, 200, "{}", related.1);
-    assert!(related.1["task"].is_null());
-    assert_eq!(related.1["summary"]["id"], assigned);
-    assert!(
-        related.1["summary"].get("rounds").is_none() || related.1["summary"]["rounds"].is_null()
-    );
-    assert!(related.1["summary"]["progressSummary"].is_null());
+    assert_eq!(hidden.0, 404, "{}", hidden.1);
+    assert_eq!(hidden.1["error"], "NotFound");
 
-    // Unrelated Tasks stay concealed with a not-found response.
-    for path in [
-        format!("/v1/tasks/{unrelated}"),
-        format!("/v1/tasks/{stranger}"),
-    ] {
-        let (status, body) = hub
-            .request("GET", &path, Some(&credential), None, None)
-            .await;
-        assert_eq!(status, 404, "{path}: {body}");
-        assert_eq!(body["error"], "NotFound", "{path}: {body}");
-    }
-    // Global listings are a tier denial, not a concealment: name the required/current tier.
-    for path in ["/v1/tasks", "/v1/workers", "/v1/snapshot"] {
+    // Worker Task discovery returns only readable Spaces; fleet reads stay Owner/Admin.
+    let listed = hub
+        .request("GET", "/v1/tasks", Some(&credential), None, None)
+        .await;
+    assert_eq!(listed.0, 200, "{}", listed.1);
+    let listed_ids: Vec<&str> = listed.1["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| task["id"].as_str().unwrap())
+        .collect();
+    assert!(listed_ids.contains(&dependency.as_str()));
+    assert!(!listed_ids.contains(&private_child.as_str()));
+    assert_eq!(listed.1["totalTasks"], 5);
+    let spaces = hub
+        .request("GET", "/v1/spaces", Some(&credential), None, None)
+        .await;
+    assert_eq!(spaces.0, 200, "{}", spaces.1);
+    assert_eq!(spaces.1["spaces"].as_array().unwrap().len(), 1);
+    assert_eq!(spaces.1["spaces"][0]["id"], "general");
+    for path in ["/v1/workers", "/v1/snapshot", "/v1/stats"] {
         let (status, body) = hub
             .request("GET", path, Some(&credential), None, None)
             .await;
@@ -432,21 +490,36 @@ async fn a_worker_reads_only_the_task_it_claimed_and_one_hop_relatives() {
         assert_eq!(body["requiredTier"], "owner", "{path}: {body}");
         assert_eq!(body["currentTier"], "worker", "{path}: {body}");
     }
-    // The direct parent is a one-hop relative, but only as a summary.
-    let parent = hub
+
+    // Explicit read grants open the restricted Space and its Task.
+    let grant = hub
+        .request(
+            "PUT",
+            &format!("/v1/spaces/private/grants/{worker_id}"),
+            Some(ADMIN),
+            None,
+            Some(r#"{"level":"read"}"#),
+        )
+        .await;
+    assert_eq!(grant.0, 200, "{}", grant.1);
+    assert_eq!(grant.1["level"], "read");
+    let opened = hub
         .request(
             "GET",
-            &format!("/v1/tasks/{root}"),
+            &format!("/v1/tasks/{private_child}"),
             Some(&credential),
             None,
             None,
         )
         .await;
-    assert_eq!(parent.0, 200, "{}", parent.1);
-    assert!(parent.1["task"].is_null());
-    assert_eq!(parent.1["summary"]["id"], root);
+    assert_eq!(opened.0, 200, "{}", opened.1);
+    assert_eq!(opened.1["task"]["id"], private_child);
+    let spaces = hub
+        .request("GET", "/v1/spaces", Some(&credential), None, None)
+        .await;
+    assert_eq!(spaces.1["spaces"].as_array().unwrap().len(), 2);
 
-    // The claimed Task's tree anchors to one hop instead of expanding the subtree.
+    // The readable Task's tree anchors to it with fixed bounds and filtered summaries.
     let tree = hub
         .request(
             "GET",
@@ -462,8 +535,6 @@ async fn a_worker_reads_only_the_task_it_claimed_and_one_hop_relatives() {
         assert!(related["prompt"].is_null());
         assert!(related["claimedWorkerId"].is_null());
     }
-    // Worker-scoped tree reads have a fixed shape; traversal bounds are rejected rather
-    // than accepted and silently ignored.
     for query in ["direction=ancestors", "maxDepth=1", "limit=10"] {
         let rejected = hub
             .request(
@@ -478,15 +549,26 @@ async fn a_worker_reads_only_the_task_it_claimed_and_one_hop_relatives() {
         assert_eq!(rejected.1["error"], "InvalidInput", "{query}");
         assert_eq!(rejected.1["param"], query.split('=').next().unwrap());
     }
-    // An anchor outside the Worker's claim is concealed.
-    let foreign_tree = hub
+
+    // Revoking the read grant conceals the restricted Task again.
+    let revoked = hub
+        .request(
+            "DELETE",
+            &format!("/v1/spaces/private/grants/{worker_id}"),
+            Some(ADMIN),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(revoked.0, 200, "{}", revoked.1);
+    let hidden_again = hub
         .request(
             "GET",
-            &format!("/v1/tasks/{unrelated}/tree"),
+            &format!("/v1/tasks/{private_child}"),
             Some(&credential),
             None,
             None,
         )
         .await;
-    assert_eq!(foreign_tree.0, 404, "{}", foreign_tree.1);
+    assert_eq!(hidden_again.0, 404, "{}", hidden_again.1);
 }

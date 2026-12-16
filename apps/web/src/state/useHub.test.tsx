@@ -797,7 +797,7 @@ describe("useHub SSE invalidation scope", () => {
     });
 
     const updated = makeTaskRecord("task-1");
-    updated.task.dependencies = ["dep-2"];
+    updated.task.dependencies = [{ taskId: "dep-2", condition: "finished" }];
     control.tree.mockResolvedValueOnce({
       rootTaskId: "task-1",
       tasks: [updated],
@@ -815,7 +815,7 @@ describe("useHub SSE invalidation scope", () => {
     // the selected Tree projects. A detail-only refresh would leave it stale.
     expect(control.task).toHaveBeenCalledTimes(1);
     expect(control.tree).toHaveBeenCalledTimes(1);
-    expect(result.current.selectedTree?.tasks[0]?.task.dependencies).toContain("dep-2");
+    expect(result.current.selectedTree?.tasks[0]?.task.dependencies.some((dependency) => dependency.taskId === "dep-2")).toBe(true);
   });
 });
 

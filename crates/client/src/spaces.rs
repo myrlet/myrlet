@@ -1,7 +1,8 @@
 //! Space catalog operations directly over the native client.
 
 use protocol::{
-    CreateSpaceRequest, DeleteSpaceResponse, Space, SpaceId, SpaceListResponse, UpdateSpaceRequest,
+    CreateSpaceRequest, DeleteSpaceGrantResponse, DeleteSpaceResponse, PutSpaceGrantRequest, Space,
+    SpaceGrant, SpaceGrantListResponse, SpaceId, SpaceListResponse, UpdateSpaceRequest, WorkerId,
 };
 
 use crate::error::ClientError;
@@ -56,6 +57,59 @@ impl Client {
             return Err(invalid_id());
         }
         let path = format!("/v1/spaces/{id}");
+        decode_direct(
+            &self
+                .exchange(reqwest::Method::DELETE, &path, true, None, None)
+                .await?,
+        )
+    }
+
+    /// Explicit Worker grants for one Space (`GET /v1/spaces/{id}/grants`).
+    pub async fn list_space_grants(
+        &self,
+        id: &SpaceId,
+    ) -> Result<SpaceGrantListResponse, ClientError> {
+        if !id.is_canonical() {
+            return Err(invalid_id());
+        }
+        decode_direct(&self.get(&format!("/v1/spaces/{id}/grants")).await?)
+    }
+
+    /// Create or change one explicit Worker grant
+    /// (`PUT /v1/spaces/{id}/grants/{workerId}`).
+    pub async fn put_space_grant(
+        &self,
+        id: &SpaceId,
+        worker_id: &WorkerId,
+        request: &PutSpaceGrantRequest,
+    ) -> Result<SpaceGrant, ClientError> {
+        if !id.is_canonical() || !worker_id.is_canonical() {
+            return Err(invalid_id());
+        }
+        let path = format!("/v1/spaces/{id}/grants/{worker_id}");
+        decode_direct(
+            &self
+                .exchange(
+                    reqwest::Method::PUT,
+                    &path,
+                    true,
+                    None,
+                    Some(encode_json(request)),
+                )
+                .await?,
+        )
+    }
+
+    /// Revoke one explicit Worker grant (`DELETE /v1/spaces/{id}/grants/{workerId}`).
+    pub async fn delete_space_grant(
+        &self,
+        id: &SpaceId,
+        worker_id: &WorkerId,
+    ) -> Result<DeleteSpaceGrantResponse, ClientError> {
+        if !id.is_canonical() || !worker_id.is_canonical() {
+            return Err(invalid_id());
+        }
+        let path = format!("/v1/spaces/{id}/grants/{worker_id}");
         decode_direct(
             &self
                 .exchange(reqwest::Method::DELETE, &path, true, None, None)

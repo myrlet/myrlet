@@ -362,7 +362,12 @@ pub fn worker_detail_view(
     let admin = matches!(caller, crate::access::WorkerView::Admin);
     let row = load_worker(conn, worker_id)?;
     let claimable_task_ids = if admin && row.may_claim() {
-        crate::reads::claimable_for_worker(conn, row.inventory()?.as_ref(), claimable_limit)?
+        crate::reads::claimable_for_worker(
+            conn,
+            &row.worker_id,
+            row.inventory()?.as_ref(),
+            claimable_limit,
+        )?
     } else {
         Vec::new()
     };

@@ -71,6 +71,18 @@ async fn admin_cruds_scoped_prompts_and_a_claim_captures_the_three() {
         "Release context."
     );
 
+    // An approved Worker needs an explicit execute grant on a non-general Space.
+    let grant = hub
+        .request(
+            "PUT",
+            &format!("/v1/spaces/release-1/grants/{worker_id}"),
+            Some(ADMIN),
+            None,
+            Some(r#"{"level":"execute"}"#),
+        )
+        .await;
+    assert_eq!(grant.0, 200, "{}", grant.1);
+
     // Creating a Task with that Space and claiming it captures all three Prompts.
     let task = hub
         .post_admin(
@@ -82,7 +94,6 @@ async fn admin_cruds_scoped_prompts_and_a_claim_captures_the_three() {
     assert_eq!(task.0, 201, "{}", task.1);
     let task_id = task.1["task"]["id"].as_str().unwrap().to_string();
     assert_eq!(read_frame(&mut socket).await["kind"], "hub.wakeup");
-
     let claim = json!({ "taskId": task_id, "slotId": "slot-1" }).to_string();
     let claimed = hub
         .post_worker("/v1/worker/claim", &credential, &connection, &claim)

@@ -65,7 +65,7 @@ pub struct SnapshotTaskSummary {
     pub depth: u8,
     pub source_task_id: Option<TaskId>,
     #[serde(default)]
-    pub dependencies: Vec<TaskId>,
+    pub dependencies: Vec<crate::Dependency>,
     /// Dependencies that are not `finished`, so the reason a Task is still `held` is visible.
     #[serde(default)]
     pub blocked_by: Vec<BlockingDependency>,

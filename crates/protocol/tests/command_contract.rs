@@ -93,7 +93,9 @@ fn request_examples_decode_and_validate() {
     let invalid = Err(TaskValidationError::InvalidCoordination);
     assert_eq!(group.validate_draft(), invalid);
     let mut dependent = group.clone();
-    dependent.dependencies = vec![TaskId::new("ABCDEFGHJKMNPQ01")];
+    dependent.dependencies = vec![protocol::Dependency::finished(TaskId::new(
+        "ABCDEFGHJKMNPQ01",
+    ))];
     assert_eq!(dependent.validate(), invalid);
 
     // `kind` defaults to `execution`.

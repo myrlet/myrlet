@@ -3,7 +3,10 @@
 use std::io::Write;
 
 use client::Client;
-use protocol::{CreateSpaceRequest, SpaceId, UpdateSpaceRequest};
+use protocol::{
+    CreateSpaceRequest, PutSpaceGrantRequest, SpaceAccessLevel, SpaceId, UpdateSpaceRequest,
+    WorkerId,
+};
 
 use super::{render, runtime};
 use crate::args::UpdateCommand;
@@ -81,5 +84,58 @@ pub(super) async fn delete<W: Write>(
         .map_err(runtime)?;
     render(stdout, &response, json, |out| {
         output::space_removed(out, &response)
+    })
+}
+
+/// `show space:<id> --grants`: explicit grants for one Space.
+pub(super) async fn show_grants<W: Write>(
+    client: &Client,
+    id: String,
+    json: bool,
+    stdout: &mut W,
+) -> Result<(), CliError> {
+    let list = client
+        .list_space_grants(&SpaceId::new(id))
+        .await
+        .map_err(runtime)?;
+    render(stdout, &list, json, |out| {
+        output::space_grant_list(out, &list)
+    })
+}
+
+/// `update space:<id> --grant-worker <worker-id> --access <level>`.
+pub(super) async fn grant<W: Write>(
+    client: &Client,
+    id: String,
+    worker_id: String,
+    level: SpaceAccessLevel,
+    json: bool,
+    stdout: &mut W,
+) -> Result<(), CliError> {
+    let grant = client
+        .put_space_grant(
+            &SpaceId::new(id),
+            &WorkerId::new(worker_id),
+            &PutSpaceGrantRequest { level },
+        )
+        .await
+        .map_err(runtime)?;
+    render(stdout, &grant, json, |out| output::space_grant(out, &grant))
+}
+
+/// `update space:<id> --revoke-worker <worker-id>`.
+pub(super) async fn revoke<W: Write>(
+    client: &Client,
+    id: String,
+    worker_id: String,
+    json: bool,
+    stdout: &mut W,
+) -> Result<(), CliError> {
+    let response = client
+        .delete_space_grant(&SpaceId::new(id), &WorkerId::new(worker_id))
+        .await
+        .map_err(runtime)?;
+    render(stdout, &response, json, |out| {
+        output::space_grant_removed(out, &response)
     })
 }

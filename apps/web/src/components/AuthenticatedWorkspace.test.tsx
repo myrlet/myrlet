@@ -255,7 +255,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
   });
 
   it("counts only topology-eligible finished tasks and preserves edges when filtering", () => {
-    const connected = { ...ENDED, id: "linked", title: "Linked item", dependencies: [TARGET.id] };
+    const connected = { ...ENDED, id: "linked", title: "Linked item", dependencies: [{ taskId: TARGET.id, condition: "finished" as const }] };
     render(<Harness calls={[]} tasks={[TARGET, ENDED, connected]} />);
     openFilters();
     const option = within(screen.getByRole("group", { name: "Filter by status" })).getByRole("button", { name: /Finished/ });

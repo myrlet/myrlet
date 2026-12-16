@@ -135,8 +135,27 @@ pub fn update_task(
     }
     validate_capabilities(&tx, &def)?;
     crate::space::require_space(&tx, &def)?;
+    if def.space_id != row.space_id {
+        let has_edges: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM task_dependencies \
+             WHERE task_id = ?1 OR depends_on_task_id = ?1)",
+            params![task_id.as_str()],
+            |row| row.get(0),
+        )?;
+        if has_edges {
+            return Err(StoreError::invalid(
+                "cannot change Space while the Task has dependency edges",
+            ));
+        }
+    }
     if edges_changed {
-        connect_dependencies(&tx, task_id, &def.parent_task_id, &def.dependencies)?;
+        connect_dependencies(
+            &tx,
+            task_id,
+            &def.parent_task_id,
+            &def.space_id,
+            &def.dependencies,
+        )?;
     }
     tx.execute(
         "UPDATE tasks SET definition_json = json_remove(?1,'$.dependencies'), space_id = ?2, title = ?3, updated_at_ms = ?4 \
@@ -241,19 +260,25 @@ fn connect_dependencies(
     tx: &Transaction<'_>,
     task_id: &TaskId,
     parent_task_id: &Option<TaskId>,
-    dependencies: &[TaskId],
+    space_id: &protocol::SpaceId,
+    dependencies: &[protocol::Dependency],
 ) -> Result<(), StoreError> {
     for dependency in dependencies {
-        if dependency == task_id {
+        if dependency.task_id == *task_id {
             return Err(StoreError::invalid("a task cannot depend on itself"));
         }
-        let dep = load_task(tx, dependency)?;
+        let dep = load_task(tx, &dependency.task_id)?;
         if dep.status.is_none() || &dep.parent_task_id != parent_task_id {
             return Err(StoreError::invalid(
                 "dependencies must be execution siblings",
             ));
         }
-        if depends_on(tx, dependency, task_id)? {
+        if &dep.space_id != space_id {
+            return Err(StoreError::invalid(
+                "dependencies must be in the same Space",
+            ));
+        }
+        if depends_on(tx, &dependency.task_id, task_id)? {
             return Err(StoreError::invalid("dependencies must not form a cycle"));
         }
     }
@@ -263,8 +288,13 @@ fn connect_dependencies(
     )?;
     for dependency in dependencies {
         tx.execute(
-            "INSERT INTO task_dependencies (task_id, depends_on_task_id) VALUES (?1, ?2)",
-            params![task_id.as_str(), dependency.as_str()],
+            "INSERT INTO task_dependencies (task_id, depends_on_task_id, condition) \
+             VALUES (?1, ?2, ?3)",
+            params![
+                task_id.as_str(),
+                dependency.task_id.as_str(),
+                dependency.condition.as_str()
+            ],
         )?;
     }
     Ok(())

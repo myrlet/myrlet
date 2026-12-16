@@ -23,7 +23,7 @@ async fn submit_authorizes_ready_work_and_holds_blocked_work() {
         "title": "Blocked",
         "prompt": "p",
         "parentTaskId": root_id,
-        "dependencies": [first_id],
+        "dependencies": [{"taskId": first_id}],
     })
     .to_string();
     let blocked = hub
@@ -196,7 +196,7 @@ async fn a_finished_prerequisite_releases_only_ready_dependents() {
         "title": "Second",
         "prompt": "p",
         "parentTaskId": root_id,
-        "dependencies": [first_id],
+        "dependencies": [{"taskId": first_id}],
     })
     .to_string();
     let second = hub.post_admin("/v1/tasks", Some("s"), Some(&second)).await;

@@ -92,6 +92,11 @@ store_facade! {
         reads::get_task_tree(conn, &task_id, direction, max_depth, limit)
     }
     list_tasks(query: TaskListQuery) -> TaskListResponse { reads::list_tasks(conn, &query) }
+    list_tasks_for_worker(worker_id: WorkerId, query: TaskListQuery)
+        -> TaskListResponse
+    {
+        reads::list_tasks_for_worker(conn, &query, Some(&worker_id))
+    }
     list_snapshot(online_map: HashSet<WorkerId>, max_tasks: usize, now_ms: i64)
         -> GlobalSnapshot
     {
@@ -412,7 +417,7 @@ impl HubStore {
                 if !worker.is_schedulable() {
                     return Ok(Vec::new());
                 }
-                reads::claimable_for_worker(conn, worker.inventory.as_ref(), limit)
+                reads::claimable_for_worker(conn, &worker_id, worker.inventory.as_ref(), limit)
             })
             .await
     }

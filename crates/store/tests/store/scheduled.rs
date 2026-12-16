@@ -559,7 +559,9 @@ async fn automatic_and_manual_release_race_for_one_held_repeat() {
     let owner = direct_owner(&store).await;
     let dependency = submit(&store, "dep", definition("unfinished")).await;
     let mut draft = scheduled_draft("held", T0, true, None);
-    draft.dependencies.push(dependency.id.clone());
+    draft
+        .dependencies
+        .push(protocol::Dependency::finished(dependency.id.clone()));
     let (receipt, _, _) = store
         .create_draft("arm".into(), draft, owner, T0)
         .await
@@ -605,7 +607,10 @@ async fn automatic_and_manual_release_race_for_one_held_repeat() {
         .find(|task| task.state.as_str() == "draft")
         .unwrap();
     assert_eq!(next.trigger_at_ms, None);
-    assert_eq!(next.dependencies, vec![dependency.id]);
+    assert_eq!(
+        next.dependencies,
+        vec![protocol::Dependency::finished(dependency.id)]
+    );
     assert_eq!(store.get_task(id).await.unwrap().state.as_str(), "held");
 }
 
