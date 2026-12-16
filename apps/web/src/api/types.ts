@@ -833,7 +833,8 @@ export type HubEventKind =
   | "settings.security_trust"
   | "admin.credential_revoked"
   | "admin.web_token_changed"
-  | "inbox.changed";
+  | "inbox.changed"
+  | "task.inputs";
 
 /** One live invalidation. Refetch the current resource after a hint. */
 export interface HubEventEnvelope {

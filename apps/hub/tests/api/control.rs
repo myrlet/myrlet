@@ -7,8 +7,7 @@
 
 use crate::common::*;
 
-const APPEND: &str =
-    r#"{"requestId":"req_append","operation":"append","message":"Also the changelog."}"#;
+const APPEND: &str = r#"{"requestId":"req_append","operation":"append","message":"Also the changelog.","delivery":"steer"}"#;
 
 /// Send one control request on a background task so the test can play the Worker.
 fn spawn_request(
@@ -265,7 +264,7 @@ async fn a_correlated_reply_round_trips_and_nothing_is_persisted() {
     let message_id = frame["messageId"].as_str().unwrap().to_owned();
     let reply = json!({
         "taskId": task_id, "requestId": "req_append", "operation": "append",
-        "outcome": "accepted", "delivery": "followUp", "reason": null, "startsRound": false,
+        "outcome": "accepted", "delivery": "steer", "reason": null, "startsRound": false,
     });
     send_json(
         &mut socket,
@@ -275,9 +274,10 @@ async fn a_correlated_reply_round_trips_and_nothing_is_persisted() {
     let (status, body, _) = request.await.unwrap();
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["outcome"], "accepted");
-    assert_eq!(body["delivery"], "followUp");
+    assert_eq!(body["delivery"], "steer");
     assert!(body["reason"].is_null());
-    assert!(body.get("state").is_none(), "append carries no live state");
+    assert!(body.get("state").is_none(), "steer carries no live state");
+    assert!(body.get("inputId").is_none(), "steer is never persisted");
 
     assert!(matches!(
         changes.try_recv(),
@@ -285,6 +285,9 @@ async fn a_correlated_reply_round_trips_and_nothing_is_persisted() {
     ));
     let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
     assert_eq!(shown.1["task"]["status"], "starting");
+    let inputs = hub.get_admin(&format!("/v1/tasks/{task_id}/inputs")).await;
+    assert_eq!(inputs.0, 200, "{}", inputs.1);
+    assert_eq!(inputs.1["inputs"], json!([]), "steer is not a Task input");
     assert_eq!(
         hub.state().control.pending_for(&WorkerId::new(&worker_id)),
         0
@@ -302,7 +305,8 @@ async fn a_second_request_for_a_busy_task_is_refused() {
     let (_, same) = hub.post_admin(&path, None, Some(APPEND)).await;
     assert_eq!(same["outcome"], "uncertain");
     assert_eq!(same["reason"], "requestInFlight");
-    let other = r#"{"requestId":"req_other","operation":"append","message":"other"}"#;
+    let other =
+        r#"{"requestId":"req_other","operation":"append","message":"other","delivery":"steer"}"#;
     let (_, busy) = hub.post_admin(&path, None, Some(other)).await;
     assert_eq!(busy["outcome"], "rejected");
     assert_eq!(busy["reason"], "controlBusy");
@@ -725,7 +729,7 @@ async fn collaborate_grant_allows_append_and_close_but_lower_grants_do_not() {
         .await;
     assert_eq!(claim.0, 200, "{}", claim.1);
     let path = format!("/v1/tasks/{task_id}/control");
-    let append = r#"{"requestId":"req_collab_append","operation":"append","message":"Continue."}"#;
+    let append = r#"{"requestId":"req_collab_append","operation":"append","message":"Continue.","delivery":"steer"}"#;
     let denied = hub
         .request("POST", &path, Some(&credential), None, Some(append))
         .await;
@@ -741,7 +745,7 @@ async fn collaborate_grant_allows_append_and_close_but_lower_grants_do_not() {
     let message_id = frame["messageId"].as_str().unwrap().to_owned();
     let reply = json!({
         "taskId": task_id, "requestId": "req_collab_append", "operation": "append",
-        "outcome": "accepted", "delivery": "followUp", "startsRound": false,
+        "outcome": "accepted", "delivery": "steer", "startsRound": false,
     });
     send_json(
         &mut socket,

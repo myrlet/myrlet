@@ -40,6 +40,7 @@ document catalog.
 | One Deliverable per Task, its parts, independent updates, Harness-facing command surface | [Deliverables](deliverables.md) |
 | Shared operator Inbox and message access | [Hub API](hub-api.md#operator-inbox) and [Authorization](authorization.md#inbox-authority) |
 | Task lifecycle, legal transitions, Rounds, Idle | [Task model — Lifecycle](task-model.md#lifecycle) and [Task model — Rounds](task-model.md#rounds) |
+| Durable Task inputs: followUp persistence, batching, delivery states, afterRound gate, exceptional resolution | [Task model — Task Inputs](task-model.md#task-inputs) |
 | Task Bundle import, copy/retry, coordination-only parents | [Task model](task-model.md) |
 | Space model, per-Space Worker grants (`read`/`execute`/`collaborate`), Task `spaceId`, catalog CRUD, delete protection | [Spaces](spaces.md) |
 | Scoped Hub/Space/Worker Prompts, Prompt storage and management, claim snapshot and budget, the `myrlet context` reply and its bounds | [Scoped Prompts and Context](context.md) |

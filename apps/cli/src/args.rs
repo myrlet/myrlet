@@ -291,6 +291,35 @@ enum Verb {
               value_parser = clap::value_parser!(u64).range(1..=86_400))]
         timeout: Option<u64>,
     },
+    /// List durable Task input delivery states
+    ///
+    /// Credential: Worker, Owner, or Admin.
+    Inputs {
+        #[arg(value_parser = task_target)]
+        task_id: String,
+        /// Filter by delivery state
+        #[arg(long, value_parser = tokens(
+            &["pending", "delivered", "settled", "failed", "uncertain"],
+            protocol::TaskInputStatus::parse,
+        ))]
+        status: Option<protocol::TaskInputStatus>,
+    },
+    /// Explicitly resolve one uncertain Task input batch
+    ///
+    /// Applies to that batch only; retry acknowledges possible duplicate execution.
+    ///
+    /// Credential: Owner or Admin.
+    #[command(name = "resolve")]
+    ResolveInput {
+        #[arg(value_parser = task_target)]
+        task_id: String,
+        batch_id: String,
+        #[arg(value_parser = tokens(
+            &["confirm-consumed", "discard", "retry"],
+            parse_input_resolution,
+        ))]
+        resolution: protocol::TaskInputResolution,
+    },
     /// Gracefully close a live execution, draining accepted work first
     ///
     /// Accepted means the drain request was latched, not Finish. Exits 1 unless accepted;
@@ -564,6 +593,16 @@ pub fn parse_args(args: &[String]) -> Result<ParsedCli, ParseFailure> {
                 json,
             })
         }
+    }
+}
+
+/// Parse the CLI's kebab-case explicit resolution names.
+fn parse_input_resolution(raw: &str) -> Option<protocol::TaskInputResolution> {
+    match raw {
+        "confirm-consumed" => Some(protocol::TaskInputResolution::ConfirmConsumed),
+        "discard" => Some(protocol::TaskInputResolution::Discard),
+        "retry" => Some(protocol::TaskInputResolution::Retry),
+        _ => None,
     }
 }
 

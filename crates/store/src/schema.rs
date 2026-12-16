@@ -347,6 +347,37 @@ CREATE TABLE IF NOT EXISTS enrollment_codes (
     created_at_ms       INTEGER NOT NULL
 );
 
+
+-- Durable Task-directed followUp inputs. This is the single source of truth for Task
+-- inputs; the Admin Inbox notification table is separate. A row is pending until a drain
+-- transaction assigns a shared batch_id and the Worker Control path accepts the batch.
+CREATE TABLE IF NOT EXISTS task_inputs (
+    id                   TEXT PRIMARY KEY NOT NULL,
+    task_id              TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    request_id           TEXT NOT NULL,
+    message              TEXT NOT NULL,
+    after_round          INTEGER,
+    source_task_id       TEXT REFERENCES tasks(id),
+    source_round_number  INTEGER,
+    created_by_worker_id TEXT REFERENCES workers(worker_id),
+    status               TEXT NOT NULL CHECK (status IN ('pending','delivered','settled','failed','uncertain')),
+    batch_id             TEXT,
+    batch_round_number   INTEGER,
+    target_round_number  INTEGER,
+    outcome_reason       TEXT,
+    resolution           TEXT,
+    created_at_ms        INTEGER NOT NULL,
+    updated_at_ms        INTEGER NOT NULL,
+    delivered_at_ms      INTEGER,
+    settled_at_ms        INTEGER,
+    UNIQUE (task_id, request_id),
+    CHECK (after_round IS NULL OR after_round > 0)
+);
+CREATE INDEX IF NOT EXISTS idx_task_inputs_pending
+    ON task_inputs(task_id, status, created_at_ms, id);
+CREATE INDEX IF NOT EXISTS idx_task_inputs_batch
+    ON task_inputs(task_id, batch_id) WHERE batch_id IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS idempotency_keys (
     op            TEXT NOT NULL,
     caller        TEXT NOT NULL,

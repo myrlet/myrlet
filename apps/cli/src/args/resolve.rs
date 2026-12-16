@@ -135,6 +135,16 @@ impl Verb {
                 )),
                 _ => Err(usage("append requires a bare Task ID or message:<id>")),
             },
+            Self::Inputs { task_id, status } => Ok(Command::Inputs { task_id, status }),
+            Self::ResolveInput {
+                task_id,
+                batch_id,
+                resolution,
+            } => Ok(Command::ResolveInput {
+                task_id,
+                batch_id,
+                resolution,
+            }),
             Self::Close {
                 task_id,
                 request_id,

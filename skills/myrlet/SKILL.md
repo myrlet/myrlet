@@ -133,17 +133,14 @@ myrlet --json append '<task-id>' --message 'Skip e2e benchmarks; run unit tests 
 myrlet --json append '<task-id>' --message 'Stop editing tests and revert them.' --steer
 myrlet --json append '<task-id>' --message 'Fix the findings' --after-round 2
 myrlet --json append '<task-id>' --message 'Fix the findings' --after-round 2 --wait --timeout 600
+myrlet --json inputs '<task-id>'   # inspect durable input delivery states
+myrlet --json resolve '<task-id>' '<batch-id>' confirm-consumed   # explicit uncertain-batch resolution
 myrlet --json cancel '<task-id>'
 myrlet --json submit --file group.json   # {"kind":"coordination","title":"Verify"}
 myrlet --json retry '<task-id>'    # new Task linked by sourceTaskId
 ```
 
-- **Round-scoped follow-up**: `append --after-round <n>` is a compare-and-act guard enforced at
-  the serialized Worker boundary. It applies only when `<n>` matches the open Round while running or the last settled Round while idle;
-  a mismatch is `rejected (roundMismatch)`. It is not a guarantee that the input starts a new
-  Round. When the reply is accepted for an anticipated new Round it carries `roundNumber` and
-  `startsRound`; correlate the actual start through that Round's `requestId` (e.g.
-  `myrlet show '<task-id>' --round <n>`), never from a previous Idle.
+- **Durable follow-up input**: `append` defaults to `followUp`, which the Hub persists in `task_inputs` before delivery and batches with other eligible pending inputs for the Task. Eligible states are `held`, `queued`, `starting`, `running`, and `idle`; `draft`, `closing`, `finished`, and `cancelled` reject new inputs. `--steer` remains an ephemeral synchronous active-turn signal and returns an immediate error when no turn is active or the control path is busy; it is never persisted or converted. For durable `followUp`, `--after-round <n>` gates eligibility until the Task's current Round is at least `<n>`; the batch carries the current Round as the Worker compare-and-act guard. Reply fields `inputId`, `inputStatus`, `batchId`, and `targetRoundNumber` report durable correlation; `accepted` with `pending` is durable acceptance, not delivery or completion. Correlate an idle start through the settled target Round's `requestId` (the batch ID, e.g. `myrlet show '<task-id>' --round <n>`), never from a previous Idle.
 - **Wait for the Round**: `append --wait` sends the message once and then correlates that exact
   accepted input: the anticipated Round must carry the same `requestId` and durably settle; a
   different request that started it, a durable `lastRejectedRequestId` match, or a terminal Task

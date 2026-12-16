@@ -112,6 +112,7 @@ const HUB_EVENT_KIND_COVERAGE: Record<HubEventKind, true> = {
   "admin.credential_revoked": true,
   "admin.web_token_changed": true,
   "inbox.changed": true,
+  "task.inputs": true,
 };
 
 function keysOf(value: object): string[] {

@@ -218,6 +218,14 @@ async fn run_hub<W: Write>(
             setup::capability_delete(client, name, json, stdout).await
         }
         Command::Tasks(command) => tasks::coordinate(client, command, json, stdout).await,
+        Command::Inputs { task_id, status } => {
+            tasks::inputs(client, &task_id, status, json, stdout).await
+        }
+        Command::ResolveInput {
+            task_id,
+            batch_id,
+            resolution,
+        } => tasks::resolve_input(client, &task_id, &batch_id, resolution, json, stdout).await,
         Command::Stats => setup::stats(client, json, stdout).await,
         Command::Watch {
             limit,

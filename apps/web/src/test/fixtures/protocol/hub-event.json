@@ -165,5 +165,10 @@
     "kind": "inbox.changed",
     "createdAtMs": 1797110011000,
     "payload": {}
+  },
+  {
+    "kind": "task.inputs",
+    "createdAtMs": 1797110012000,
+    "payload": { "taskId": "ABCDEFGHJKMNPQRS", "inputId": null, "batchId": null, "status": "pending" }
   }
 ]

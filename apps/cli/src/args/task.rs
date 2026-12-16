@@ -342,6 +342,7 @@ pub(super) fn control(
         message,
         delivery,
         after_round,
+        source_task_id: None,
     };
     request
         .validate()

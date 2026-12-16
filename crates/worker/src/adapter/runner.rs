@@ -111,6 +111,9 @@ impl ProcessRunner {
         if let Some(dir) = spec.current_dir {
             command.current_dir(dir);
         }
+        // The Harness's own Task identity for Task-originated inputs; the Hub still validates
+        // that the authenticated Worker actively claims this source Task.
+        command.env("MYRLET_TASK_ID", task_id.as_str());
         if let Some(hub_url) = spec.hub_url {
             command.env("MYRLET_HUB_URL", hub_url);
             command.env_remove("MYRLET_HUB_CA_FILE");

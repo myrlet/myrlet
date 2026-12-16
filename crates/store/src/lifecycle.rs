@@ -176,6 +176,19 @@ fn apply(
                 request_id.as_deref(),
                 observed,
             )?;
+            if let Some(request_id) = request_id.as_deref() {
+                tx.execute(
+                    "UPDATE task_inputs SET target_round_number = ?1, status = 'delivered', \
+                     delivered_at_ms = COALESCE(delivered_at_ms, ?2), updated_at_ms = ?2 \
+                     WHERE task_id = ?3 AND batch_id = ?4 AND status IN ('pending','delivered')",
+                    params![
+                        i64::from(*round_number),
+                        now_ms,
+                        task.id.as_str(),
+                        request_id
+                    ],
+                )?;
+            }
             if !cancelled(task)
                 && matches!(
                     task.status,
@@ -198,6 +211,11 @@ fn apply(
                  last_rejected_request_id = ?1 WHERE task_id = ?2",
                 params![request_id, task.id.as_str()],
             )?;
+            if let Some(request_id) = request_id.as_deref() {
+                crate::task_inputs::fail_delivered_by_request(
+                    tx, &task.id, request_id, "rejected", now_ms,
+                )?;
+            }
             if startup && !cancelled(task) {
                 let next = if manual()? {
                     TaskStatus::Idle
@@ -278,6 +296,12 @@ fn apply(
                 }
             }
             release_claim(tx, &task.id, now_ms)?;
+            let terminal_reason = if task.status == Some(TaskStatus::Cancelled) {
+                "taskCancelled"
+            } else {
+                "taskFinished"
+            };
+            crate::task_inputs::fail_pending_for_terminal(tx, &task.id, terminal_reason, now_ms)?;
             if task.status == Some(TaskStatus::Finished) {
                 events.push(invalidation(
                     EVENT_TASK_FINISHED,

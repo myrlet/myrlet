@@ -100,7 +100,7 @@ myrlet --json show '<task-id>'
 
 **目标：** 在 Owner 与 Worker 反复迭代时，保留同一个 Task 和同一个 claim。
 
-manual 任务结算后进入 `idle`，claim 与实时原生执行仍然保留。后续授权的 `append` 会在同一原生 Session 中开启新的 Round；不必为每一轮 review 新建任务。只有当你确实想要一个具有全新原生执行、独立调度的独立任务时，才使用 `sourceTaskId`。
+manual 任务结算后进入 `idle`，claim 与实时原生执行仍然保留。后续授权的 `append` 是持久的 follow-up 输入：Hub 会先保存再投递（并可将同一 Task 的多个合格输入合批），Worker 随后在同一原生 Session 中开启新的 Round；不必为每一轮 review 新建任务。`append --steer` 是一次性的当前活动 turn 信号，若无活动 turn 或控制路径繁忙会立即报错。可用 `myrlet inputs <task-id>` 检查投递状态；`uncertain` 批次需要 Owner 显式执行 `myrlet resolve <task-id> <batch-id> <resolution>`。只有当你确实想要一个具有全新原生执行、独立调度的独立任务时，才使用 `sourceTaskId`。
 
 - 发送新输入前先读取已结算的 Round：`myrlet --json show '<task-id>' --round '<number>'` 和 `myrlet --json activity '<task-id>' --round '<number>'`。
 - 把持久交接事实——文件路径、分支与提交坐标、发现——写入 Task Result（`result.md`），而不只是留在原生对话里。

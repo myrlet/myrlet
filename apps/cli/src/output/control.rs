@@ -116,3 +116,50 @@ pub fn append_wait<W: Write>(
     }
     Ok(())
 }
+
+/// Print one Task input list row per input.
+pub fn task_input_list<W: Write>(
+    out: &mut W,
+    response: &protocol::TaskInputListResponse,
+) -> io::Result<()> {
+    for input in &response.inputs {
+        writeln!(out, "Input: {}", input.id)?;
+        writeln!(out, "Task: {}", input.task_id)?;
+        writeln!(out, "RequestId: {}", input.request_id)?;
+        writeln!(out, "Status: {}", input.status.as_str())?;
+        if let Some(batch) = &input.batch_id {
+            writeln!(out, "Batch: {batch}")?;
+        }
+        if let Some(round) = input.target_round_number {
+            writeln!(out, "TargetRound: {round}")?;
+        }
+        if let Some(source) = &input.source_task_id {
+            writeln!(out, "SourceTask: {source}")?;
+        }
+        if let Some(round) = input.source_round_number {
+            writeln!(out, "SourceRound: {round}")?;
+        }
+        if let Some(reason) = &input.reason {
+            writeln!(out, "Reason: {}", super::sanitize_terminal(reason))?;
+        }
+        if let Some(resolution) = input.resolution {
+            writeln!(out, "Resolution: {}", resolution.as_str())?;
+        }
+        writeln!(out, "Message: {}", super::sanitize_terminal(&input.message))?;
+    }
+    Ok(())
+}
+
+/// Print one explicit exceptional-batch resolution result.
+pub fn task_input_resolution<W: Write>(
+    out: &mut W,
+    response: &protocol::ResolveTaskInputBatchResponse,
+) -> io::Result<()> {
+    writeln!(out, "Task: {}", response.task_id)?;
+    writeln!(out, "Batch: {}", response.batch_id)?;
+    writeln!(out, "Resolution: {}", response.resolution.as_str())?;
+    for input in &response.inputs {
+        writeln!(out, "Input: {} ({})", input.id, input.status.as_str())?;
+    }
+    Ok(())
+}

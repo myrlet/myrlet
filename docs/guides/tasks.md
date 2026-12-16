@@ -100,7 +100,7 @@ Use a fresh idempotency key for a new request. Repeating the exact request with 
 
 **Goal:** keep one Task and one claim while an Owner and a Worker iterate.
 
-When a manual Task settles, it becomes `idle` with its claim and live native execution intact. A further authorized `append` starts a new Round in the same native Session; no new Task is created for each review pass. Use `sourceTaskId` only when you deliberately want a separate Task with fresh native execution and independent scheduling.
+When a manual Task settles, it becomes `idle` with its claim and live native execution intact. A further authorized `append` is a durable follow-up input: the Hub stores it before delivery (batched with other eligible inputs for the Task) and the Worker starts a new Round in the same native Session; no new Task is created for each review pass. `append --steer` is an ephemeral active-turn signal that fails immediately if no turn is active or the control path is busy. Inspect delivery with `myrlet inputs <task-id>`; an `uncertain` batch requires an explicit Owner `myrlet resolve <task-id> <batch-id> <resolution>`. Use `sourceTaskId` only when you deliberately want a separate Task with fresh native execution and independent scheduling.
 
 - Read the settled Round before sending more input: `myrlet --json show '<task-id>' --round '<number>'` and `myrlet --json activity '<task-id>' --round '<number>'`.
 - Put durable handoff facts — file paths, branch and commit coordinates, findings — in the Task Result (`result.md`), not only in the native conversation.

@@ -21,7 +21,8 @@ pub use self::auth::{
     revoked_credential, rotated_web_token, status,
 };
 pub use self::control::{
-    append_wait, control_outcome, task_control, AppendOutcome, AppendWaitReceipt,
+    append_wait, control_outcome, task_control, task_input_list, task_input_resolution,
+    AppendOutcome, AppendWaitReceipt,
 };
 pub use self::download::{download_receipt, DownloadReceipt};
 pub use self::prompts::{prompt_list, prompt_removed, prompt_saved};

@@ -3,7 +3,7 @@
 //! Two manual Tasks run as two distinct live scripted native executions on one two-Slot
 //! Worker. An authorized Owner drives three Rounds on each: inspect every durable Round
 //! Result and Progress snapshot, the per-Round usage, the Task Result append/replace, a
-//! stale `--after-round` guard, request-ID correlated Idle waits, and a graceful Close.
+//! an `--after-round`-gated durable input, request-ID correlated Idle waits, and a graceful Close.
 //! Each Task keeps one claim from `starting` through `idle` until Finish proves release.
 //!
 //! The fixture is a Claude Stream JSON Harness: it settles one native turn per user message
@@ -315,11 +315,16 @@ async fn owner_drives_three_round_review_fix_on_two_manual_live_tasks() {
         let revised = append(&dev, prior, format!("Fix these findings: {findings}"));
         findings = append(&reviewer, prior, format!("Review this revision: {revised}"));
     }
-    let (code, stale) =
-        owner.try_run(&["append", &dev, "--message", "stale", "--after-round", "1"]);
-    assert_ne!(code, 0);
-    assert_eq!(stale["outcome"], "rejected");
-    assert_eq!(stale["reason"], "roundMismatch");
+    // A durable followUp gated on a future Round stays pending and does not start a Round.
+    let (code, gated) =
+        owner.try_run(&["append", &dev, "--message", "later", "--after-round", "4"]);
+    assert_eq!(code, 0, "{gated}");
+    assert_eq!(gated["outcome"], "accepted");
+    assert_eq!(gated["inputStatus"], "pending");
+    let listed = owner.run(&["inputs", &dev, "--status", "pending"]);
+    let pending = listed["inputs"].as_array().unwrap();
+    assert_eq!(pending.len(), 1, "{listed}");
+    assert_eq!(pending[0]["afterRound"], 4);
     for id in [&dev, &reviewer] {
         assert_eq!(owner.run(&["close", id])["outcome"], "accepted");
     }

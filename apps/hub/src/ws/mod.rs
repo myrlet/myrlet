@@ -192,6 +192,7 @@ async fn run(state: HubState, worker_id: WorkerId, token: String, mut socket: We
         {
             Ok(ReplayOutcome::Complete) => {
                 request_wakeup(&state);
+                crate::task_inputs::wake_for_worker(&state, worker_id.clone());
                 let mut liveness = frames::Liveness::new(admitted_at_ms);
                 let (code, reason) = lease_loop(
                     &state,

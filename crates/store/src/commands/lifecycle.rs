@@ -59,6 +59,7 @@ pub fn cancel_task(
         "UPDATE tasks SET cancel_reason = ?1 WHERE id = ?2",
         params![request.reason, task_id.as_str()],
     )?;
+    crate::task_inputs::fail_pending_for_terminal(&tx, task_id, "taskCancelled", now_ms)?;
     let event = invalidation(
         EVENT_TASK_CANCELLED,
         serde_json::json!({

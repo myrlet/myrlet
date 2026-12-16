@@ -74,6 +74,8 @@ pub mod settings;
 pub mod space;
 pub mod space_api;
 pub mod stats;
+pub mod task_inputs;
+pub mod task_inputs_api;
 pub mod task_row;
 pub mod tasks;
 #[cfg(feature = "test-support")]

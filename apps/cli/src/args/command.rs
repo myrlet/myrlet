@@ -27,6 +27,15 @@ pub enum Command {
     Update(UpdateCommand),
     Delete(DeleteCommand),
     Tasks(TasksCommand),
+    Inputs {
+        task_id: String,
+        status: Option<protocol::TaskInputStatus>,
+    },
+    ResolveInput {
+        task_id: String,
+        batch_id: String,
+        resolution: protocol::TaskInputResolution,
+    },
     Stats,
     Watch {
         limit: Option<usize>,
@@ -61,7 +70,7 @@ impl Command {
                 matches!(request, protocol::UpdateMessageRequest::Read(_))
             }
             Self::Update(_) | Self::Delete(_) => true,
-            Self::Tasks(_) => false,
+            Self::Tasks(_) | Self::Inputs { .. } | Self::ResolveInput { .. } => false,
             Self::Auth(command) => command.requires_admin(),
             Self::CheckConfig | Self::Pair { .. } | Self::ImportWorker { .. } => false,
             Self::Local(_) | Self::Help(_) => false,

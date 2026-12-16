@@ -330,6 +330,7 @@ pub fn close_round(
     if changed == 0 {
         return Err(StoreError::InvalidTransition);
     }
+    crate::task_inputs::settle_round_inputs(conn, task_id, number, ended_at_ms)?;
     Ok(())
 }
 

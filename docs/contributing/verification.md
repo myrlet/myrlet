@@ -112,7 +112,7 @@ The prompt for execution A supplies `done` with A’s Task ID. A calls it and re
 
 ### One Task across several Rounds
 
-A manual Task settles its first Round and becomes `idle` while the claim and Slot stay attached. A further authorized `append` with `--after-round 1` starts Round 2 in the same native Session; the revised Progress lives under `rounds/2/` and the settled Round 1 Result is unchanged. A repeated `append` carrying a stale `--after-round` returns `RoundMismatch` and applies nothing, and a rejected idle input returns the Task to `idle` with no new Round. Close then moves the Task to `closing`, settles the open Round with reason `Closed`, and releases the claim only after a confirmed Finish.
+A manual Task settles its first Round and becomes `idle` while the claim and Slot stay attached. A further authorized durable `append` is persisted in `task_inputs` and, with `--after-round 1`, becomes eligible when the current Round is at least 1; it starts Round 2 in the same native Session and the revised Progress lives under `rounds/2/`. The settled Round 1 Result is unchanged. An input with `--after-round 3` stays `pending` while the Task is idle after Round 1 and is drained only once Round 3 exists; a stale `--after-round` on ephemeral `--steer` instead returns `RoundMismatch` and applies nothing. A rejected idle input reports `rejected` and returns the Task to `idle` with no new Round; an ambiguous batch is marked `uncertain` and requires explicit Owner resolution via `myrlet resolve <task-id> <batch-id> <resolution>`. Close drains previously accepted pending inputs before latching `closing`, settles the open Round with reason `Closed`, and releases the claim only after a confirmed Finish.
 
 ### Offline `myrlet context` reads
 

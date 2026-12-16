@@ -119,6 +119,7 @@ pub async fn report_lifecycle(
     body: Body,
 ) -> Result<Response, ApiError> {
     let wake = state.clone();
+    let task_id_for_wake = task_id.clone();
     let response = worker_write(
         state,
         headers,
@@ -132,6 +133,9 @@ pub async fn report_lifecycle(
     )
     .await?;
     request_wakeup(&wake);
+    if let Ok(task_id) = ids::task_id(task_id_for_wake) {
+        crate::task_inputs::wake(&wake, task_id);
+    }
     Ok(response)
 }
 

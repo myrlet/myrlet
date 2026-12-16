@@ -337,11 +337,22 @@ pub(super) async fn coordinate<W: Write>(
         }
         TasksCommand::Append {
             id,
-            request,
+            mut request,
             wait,
             timeout_seconds,
         } => {
             let task_id = TaskId::new(id);
+            // A Harness launched by a Worker carries its own Task ID; use it as Task-originated
+            // provenance. The Hub derives and validates source identity against the Worker's
+            // active claim; a Worker cannot spoof another Task.
+            if request.source_task_id.is_none() {
+                if let Ok(raw) = std::env::var("MYRLET_TASK_ID") {
+                    let source = TaskId::new(raw);
+                    if source.is_canonical() {
+                        request.source_task_id = Some(source);
+                    }
+                }
+            }
             let reply = match client.control_task(&task_id, &request).await {
                 Ok(reply) => reply,
                 // With --wait an ambiguous control failure is a machine-readable
@@ -400,11 +411,15 @@ async fn append_wait<W: Write>(
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
+    // A durable followUp is batched under a Hub-generated batchId, which becomes the
+    // target Round's request identity; the original input requestId remains the receipt's.
+    let correlation_id = reply.batch_id.as_deref().unwrap_or(&reply.request_id);
+    let round_number = reply.round_number.or(reply.target_round_number);
     let result = super::watch::wait_for_append(
         client,
         task_id,
-        &reply.request_id,
-        reply.round_number,
+        correlation_id,
+        round_number,
         reply.starts_round,
         timeout_seconds,
     )
@@ -488,4 +503,41 @@ fn control_exit(
         ));
     }
     Err(CliError::Runtime(message))
+}
+
+/// List durable Task inputs for a readable Task.
+pub(super) async fn inputs<W: Write>(
+    client: &Client,
+    task_id: &str,
+    status: Option<protocol::TaskInputStatus>,
+    json: bool,
+    stdout: &mut W,
+) -> Result<(), CliError> {
+    let id = TaskId::new(task_id.to_owned());
+    let response = client
+        .list_task_inputs(&id, status)
+        .await
+        .map_err(super::runtime)?;
+    render(stdout, &response, json, |out| {
+        crate::output::task_input_list(out, &response)
+    })
+}
+
+/// Explicitly resolve one uncertain Task input batch (Owner or Admin authority).
+pub(super) async fn resolve_input<W: Write>(
+    client: &Client,
+    task_id: &str,
+    batch_id: &str,
+    resolution: protocol::TaskInputResolution,
+    json: bool,
+    stdout: &mut W,
+) -> Result<(), CliError> {
+    let id = TaskId::new(task_id.to_owned());
+    let response = client
+        .resolve_task_input_batch(&id, batch_id, resolution)
+        .await
+        .map_err(super::runtime)?;
+    render(stdout, &response, json, |out| {
+        crate::output::task_input_resolution(out, &response)
+    })
 }

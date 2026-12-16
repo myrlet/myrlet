@@ -8,6 +8,7 @@ mod http;
 mod local_admin;
 mod maintenance;
 mod state;
+mod task_inputs;
 mod wakeup;
 mod ws;
 
@@ -48,6 +49,8 @@ pub async fn serve(config: HubConfig) -> Result<(), HubError> {
         .reconcile_artifacts(config.home.hub_artifacts_dir(), state::now_ms())
         .await?;
     let state = HubState::new(config.clone(), Arc::new(store));
+    // Reconcile durable Task inputs and wake eligible Task runtimes once at startup.
+    task_inputs::spawn_recovery(&state);
     // Local Root is available only after the instance lock is held, and lives beside the
     // Hub rather than on any TCP listener.
     let _admin_socket = local_admin::spawn_admin_socket(state.clone())?;

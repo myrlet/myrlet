@@ -512,10 +512,16 @@ async fn an_append_after_round_guard_is_forwarded_to_the_worker() {
     let frame = next_control(&mut socket).await;
     assert_eq!(frame["payload"]["operation"], "append");
     assert_eq!(frame["payload"]["afterRound"], 1);
+    let batch_id = frame["payload"]["requestId"].as_str().unwrap().to_owned();
+    assert_eq!(
+        batch_id, "req_after",
+        "single input keeps its requestId as the batch id"
+    );
+    assert_eq!(frame["payload"]["delivery"], "followUp");
     let message_id = frame["messageId"].as_str().unwrap().to_owned();
     let reply = json!({
-        "taskId": task_id, "requestId": "req_after", "operation": "append",
-        "outcome": "accepted", "roundNumber": 2, "startsRound": true,
+        "taskId": task_id, "requestId": batch_id, "operation": "append",
+        "outcome": "accepted", "delivery": "followUp", "roundNumber": 1, "startsRound": false,
     });
     send_json(
         &mut socket,
@@ -529,8 +535,9 @@ async fn an_append_after_round_guard_is_forwarded_to_the_worker() {
     let (status, body, _) = request.await.unwrap();
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["outcome"], "accepted");
-    assert_eq!(body["roundNumber"], 2);
-    assert_eq!(body["startsRound"], true);
+    assert_eq!(body["inputStatus"], "delivered");
+    assert_eq!(body["batchId"], batch_id);
+    assert_eq!(body["targetRoundNumber"], 1);
 
     // A close carrying `afterRound` is malformed.
     let (status, body) = hub

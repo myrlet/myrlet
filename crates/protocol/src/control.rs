@@ -10,6 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::id::TaskId;
+use crate::task_input::TaskInputStatus;
 
 /// Maximum length of a Client-chosen control `requestId`.
 pub const MAX_CONTROL_REQUEST_ID_LEN: usize = 64;
@@ -134,6 +135,10 @@ pub struct TaskControlRequest {
     /// serialized state still matches this Round. Present only for `append`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_round: Option<u32>,
+    /// Task-originated input provenance: the source Task whose execution context submitted
+    /// this append. Validated by the Hub against the authenticated Worker's claim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_task_id: Option<TaskId>,
 }
 
 /// Why a control request is malformed before it is relayed.
@@ -149,6 +154,8 @@ pub enum ControlRequestError {
     UnexpectedMessage,
     #[error("afterRound is a positive Round number")]
     InvalidAfterRound,
+    #[error("sourceTaskId is not a canonical task identifier")]
+    SourceTaskId,
 }
 
 /// Whether `id` is a valid Client-chosen control request ID.
@@ -173,7 +180,11 @@ impl TaskControlRequest {
         match self.operation {
             ControlOperation::Close => {
                 // A close names only the Task and its request ID.
-                if self.message.is_some() || self.delivery.is_some() || self.after_round.is_some() {
+                if self.message.is_some()
+                    || self.delivery.is_some()
+                    || self.after_round.is_some()
+                    || self.source_task_id.is_some()
+                {
                     return Err(ControlRequestError::UnexpectedMessage);
                 }
                 Ok(())
@@ -181,6 +192,13 @@ impl TaskControlRequest {
             ControlOperation::Append => {
                 if self.after_round == Some(0) {
                     return Err(ControlRequestError::InvalidAfterRound);
+                }
+                if self
+                    .source_task_id
+                    .as_ref()
+                    .is_some_and(|task_id| !task_id.is_canonical())
+                {
+                    return Err(ControlRequestError::SourceTaskId);
                 }
                 let message = self
                     .message
@@ -280,6 +298,18 @@ pub struct TaskControlReply {
     /// `true` when the answer anticipates a new Round whose start must be correlated by the
     /// exact `requestId`; `false` when the Round was already open.
     pub starts_round: bool,
+    /// Durable Task input identity for a persisted `followUp` reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_id: Option<String>,
+    /// Persisted Task input status for a durable `followUp` reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_status: Option<TaskInputStatus>,
+    /// Drained batch identity (also the Worker Control requestId) carrying the input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch_id: Option<String>,
+    /// Target Round correlated to the delivered batch, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_round_number: Option<u32>,
 }
 
 impl TaskControlReply {
@@ -294,6 +324,10 @@ impl TaskControlReply {
             reason: answer.reason,
             round_number: answer.round_number,
             starts_round: answer.starts_round,
+            input_id: None,
+            input_status: None,
+            batch_id: None,
+            target_round_number: None,
         }
     }
 }
@@ -309,6 +343,7 @@ mod tests {
             message: Some("continue".into()),
             delivery: None,
             after_round: None,
+            source_task_id: None,
         }
     }
 
@@ -319,6 +354,7 @@ mod tests {
             message: None,
             delivery: None,
             after_round: None,
+            source_task_id: None,
         }
     }
 
@@ -417,6 +453,18 @@ mod tests {
         assert_eq!(
             zero_round.validate(),
             Err(ControlRequestError::InvalidAfterRound)
+        );
+        let mut bad_source = request();
+        bad_source.source_task_id = Some(TaskId::new("bad"));
+        assert_eq!(
+            bad_source.validate(),
+            Err(ControlRequestError::SourceTaskId)
+        );
+        let mut closing_source = close();
+        closing_source.source_task_id = Some(TaskId::new("ABCDEFGHJKMNPQRS"));
+        assert_eq!(
+            closing_source.validate(),
+            Err(ControlRequestError::UnexpectedMessage)
         );
     }
 

@@ -14,6 +14,7 @@ mod ops;
 mod spaces;
 mod sse;
 mod stream;
+mod task_inputs;
 mod transport;
 mod wire;
 mod workers;

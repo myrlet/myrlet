@@ -128,6 +128,121 @@ A Round is a durable child record of a Task, not a separately scheduled resource
 
 Automatic and manual completion share this model. Task Result remains the single actively maintained Markdown deliverable, appendable or replaceable across Rounds (see [Deliverables](deliverables.md)); Round Result is distinct from it.
 
+### Task Inputs
+
+A Task-directed `followUp` is a **durable Task input**. Accepted inputs live in the Hub's
+`task_inputs` table, which is the single source of truth for their content, provenance,
+delivery state and correlation. The Admin notification Inbox (`inbox_messages`) is unchanged
+and separate: it is never a Task input store, and Task inputs are never copied into it.
+`steer` is not a Task input and is never persisted.
+
+**Identity and authorization.** A Task is the business sender and recipient of Task-to-Task
+collaboration; Admin may also submit an input where authorized. A Worker is never a business
+sender or recipient — its authenticated identity is retained only as the
+`createdByWorkerId` audit/execution context. A Task-originated input persists `sourceTaskId`
+and, when available, `sourceRoundNumber` derived from the source Task's open Round. The Hub
+validates that a Worker-supplied `sourceTaskId` is a Task the authenticated Worker actively
+claims with a live execution status; a Worker cannot spoof another Task. Authorization for
+submission, read and explicit resolution is owned by [Authorization — Task input
+authorization](authorization.md#task-input-authorization).
+
+**Acceptance and identity.** `POST /v1/tasks/{id}/control` with `operation: append` and
+`delivery: followUp` (the default Append behavior) persists the input transactionally in
+`task_inputs` before any delivery is attempted; that commit is the durable acceptance
+boundary. `POST /v1/tasks/{id}/inputs` is the direct submission surface for the same durable
+input and returns the persisted input record. Each input has a Hub-generated stable `id`
+(`inp_` followed by 32 lowercase hex characters), the caller-chosen `requestId` (unique per
+target Task; replay with the same payload returns the stored row, a different payload under
+the same identity is `requestIdReused`), the target Task, content, optional `afterRound`,
+provenance and timestamps. Replaying an accepted request returns its original input record
+even after its delivery state changed.
+
+**Delivery states.** The normal lifecycle is minimal: `pending` (durably stored, not yet
+confirmed accepted by the Worker Runtime), `delivered` (Worker Runtime durably accepted the
+batch and the row is correlated to its `targetRoundNumber`) and `settled` (the correlated
+target Round ended). The exceptional outcomes are `failed` (delivery was definitively
+rejected or cannot proceed, with the reason retained) and `uncertain` (the system cannot
+determine whether the Harness side effect occurred; evidence is retained and the batch is
+never replayed automatically). Batch assignment (`batchId`) on a `pending` row is delivery
+correlation metadata, not a third state or a competing state machine; no separate batch
+table exists.
+
+**Batching and delivery.** Persistence wakes the Hub's in-memory Task input delivery path;
+an unchanged Hub start also reconciles persisted `pending` rows and assigned batches. When
+the target Task has an eligible active execution or is being started from Idle, one SQLite
+writer transaction selects all eligible `pending` inputs for that Task and assigns them a
+shared `batchId`: the stable `requestId` of the first selected input in that batch. Every row
+in the batch shares that identity, it stays fixed across retries and crash recovery, and it
+is used as the Worker Control `requestId` (and therefore as `Round.requestId` when the batch
+opens a Round from Idle, preserving single-input correlation). An already-assigned
+pending batch keeps its exact membership and identity across retries and Hub crash
+recovery, so recovery never creates a duplicate batch identity. The transaction is the
+claim boundary: concurrent drain attempts cannot claim the same pending rows into different
+batches. A temporary Worker-offline or control-busy condition leaves rows `pending` and
+retries on the next relevant runtime/lifecycle wakeup; no periodic polling subsystem exists.
+
+The batch is delivered as one Worker Control Follow-up payload using `batchId` as the
+control `requestId`, so the Worker Runtime's existing request-ID dedupe covers repeated
+deliveries of the same batch. The combined message preserves each input's identity and
+source Task/source Round provenance, and every distinct persisted input remains individually
+identifiable in its `task_inputs` row. A batch may contain multiple inputs and is associated
+with one target Round; one input does not require one new Round. Inputs accepted into a
+running Round may be consumed within that Round; inputs delivered to an Idle Task use the
+existing Idle Append path to start the next Round in the same retained claim, Slot and
+native execution, without requeueing or claiming again. The target Round correlation uses the
+Worker reply's `roundNumber` (the open Round or the anticipated next Round) and the durable
+`Round.requestId` naming the batch that actually opened an Idle-started Round.
+
+When the Worker Runtime accepts the batch, the rows are marked `delivered` and their
+`targetRoundNumber` is persisted. When that target Round ends, every delivered row correlated
+to it is marked `settled` in the same Round-settlement transaction. Round lifecycle evidence
+remains authoritative: acceptance is not execution evidence and never creates a Round,
+changes Task status, releases a claim, alters Dependency semantics or settles an input. A
+Worker conclusion that an idle input never started its Round (`rejected` lifecycle) marks
+the batch `failed`; no invented Round or settlement follows.
+
+**Task state × `followUp` behavior.** Rejections are explicit; acceptance never changes Task
+status:
+
+| Target Task state | Decision | Behavior |
+| --- | --- | --- |
+| `draft` | Reject | Not authorized for execution; explicitly Trigger it first. |
+| `held` | Accept | Persist `pending`; do not bypass dependencies. Wait for normal readiness promotion to `queued`. |
+| `queued` | Accept | Persist `pending`; wait for the normal Worker claim and execution startup. |
+| `starting` | Accept | Persist `pending`; wait until the execution can safely accept Follow-up input. |
+| `running` | Accept | Persist and batch-drain through the existing Harness Follow-up path when safe; inputs may remain in the current Round, or a definitive unsupported outcome becomes `failed`. |
+| `idle` | Accept | Persist and deliver through the existing Append path to start the next Round; retain the existing Worker claim, Slot and execution without requeueing. |
+| `closing` | Reject new inputs | Previously accepted inputs still drain through the existing graceful Close contract. |
+| `finished` / `cancelled` | Reject | Never implicitly reopen a terminal Task. |
+
+Additional rules:
+
+- A `held` input remains `pending` even if a prerequisite is cancelled; inputs never change
+  Dependency satisfaction or readiness. The Owner changes dependencies or cancels the target
+  Task instead.
+- `queued` and `starting` inputs are durable and are never delivered by bypassing the normal
+  claim/start lifecycle.
+- A temporary Worker-offline or control-busy condition is not a definitive delivery failure;
+  the input stays `pending` and retries on the next relevant runtime/lifecycle wakeup.
+- A definitive capability mismatch or unsupported Follow-up (for example a Process Executor,
+  or the Harness refusing the active-turn Follow-up) is an explicit `failed` outcome, not a
+  silently stuck pending input.
+- New inputs to `closing`, `finished` and `cancelled` are rejected; previously accepted
+  inputs on a closing Task drain under the existing graceful Close rules.
+- Terminal Tasks fail any still-pending accepted input with an explicit terminal reason; an
+  `uncertain` row is never silently converted or replayed.
+
+**Exceptional batch policy.** A `failed` or `uncertain` batch never blocks later independent
+`pending` inputs for the same Task: selection only considers `pending` rows and strict FIFO
+ordering is not guaranteed. `failed` records a stable reason and moves on. `uncertain` keeps
+the original batch/input identity and available evidence and is never automatically replayed;
+it requires explicit Owner resolution scoped to that batch only — confirm consumed (settle
+it), discard (fail it as discarded), or explicitly retry while acknowledging possible
+duplicate execution (replay its preserved batch identity). Resolution never pauses or
+reorders unrelated pending inputs and never changes the Task lifecycle. The minimal CLI
+inspection/resolution surface is a thin wrapper over the Hub's Task input routes; no broad
+Inbox-management command suite exists.
+
 ### Archival
 
 Archived is a lifecycle attribute, not a tenth status; the nine `status` values never change.

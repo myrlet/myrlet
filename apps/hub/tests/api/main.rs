@@ -23,5 +23,6 @@ mod reports;
 mod rounds;
 mod sessions;
 mod spaces;
+mod task_inputs;
 mod trust;
 mod ui;

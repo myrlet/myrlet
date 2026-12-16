@@ -7,7 +7,7 @@ use axum::Router;
 
 use super::{
     auth, capabilities, context, control, downloads, events, inbox, reports, settings, spaces,
-    stats, tasks, ui, workers,
+    stats, task_inputs, tasks, ui, workers,
 };
 use crate::{error::ApiError, state::HubState};
 
@@ -82,6 +82,8 @@ pub fn build_router(state: HubState) -> Router {
         "/v1/tasks/:id/cancel" => post(tasks::cancel_task),
         "/v1/tasks/:id/owner" => post(tasks::take_ownership),
         "/v1/tasks/:id/control" => post(control::task_control),
+        "/v1/tasks/:id/inputs" => get(task_inputs::list_inputs).post(task_inputs::submit_input),
+        "/v1/tasks/:id/inputs/batches/:batch_id/resolve" => post(task_inputs::resolve_batch),
         "/v1/tasks/:id/eligibility" => get(tasks::task_eligibility),
         "/v1/tasks/:id/activity" => get(tasks::task_activity),
         "/v1/tasks/:id/rounds" => get(tasks::task_rounds),

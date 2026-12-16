@@ -13,10 +13,12 @@ use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use protocol::{
-    ControlAnswer, ControlOutcome, ControlReason, ControlRequestError, ExecutorKind,
-    TaskControlPayload, TaskControlReply, TaskControlRequest, WorkerId, WorkerWireKind,
+    AppendDelivery, ControlAnswer, ControlOperation, ControlOutcome, ControlReason,
+    ControlRequestError, ExecutorKind, TaskControlPayload, TaskControlReply, TaskControlRequest,
+    TaskId, TaskInputStatus, WorkerId, WorkerWireKind,
 };
 use store::commands::ControlTarget;
+use store::task_inputs::SubmitInputOutcome;
 
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
@@ -37,14 +39,115 @@ pub async fn task_control(
     run_bounded(state.clone(), async move {
         let request: TaskControlRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
         request.validate().map_err(invalid_request)?;
+        let operation = request.operation;
+        let delivery = request.delivery.unwrap_or(AppendDelivery::FollowUp);
+        // Append defaults to durable followUp: persist before any delivery attempt. Only
+        // explicit steer uses the ephemeral synchronous live-control relay.
+        if operation == ControlOperation::Append && delivery == AppendDelivery::FollowUp {
+            return submit_follow_up(&state, task_id, request, credential).await;
+        }
         let target = state
             .store
             .control_target(task_id.clone(), credential)
             .await?;
-        let payload = request.into_payload(task_id);
-        Ok(Json(answer(&state, &target, payload).await).into_response())
+        // Previously accepted inputs must drain before a graceful Close latches; try once
+        // synchronously before forwarding the Close frame.
+        if operation == ControlOperation::Close {
+            crate::task_inputs::drain_task(&state, task_id.clone()).await;
+        }
+        let payload = request.into_payload(task_id.clone());
+        let answer = answer(&state, &target, payload).await;
+        let closed =
+            operation == ControlOperation::Close && answer.outcome == ControlOutcome::Accepted;
+        if !closed {
+            // A completed live request may release control-busy for pending durable inputs.
+            crate::task_inputs::wake(&state, task_id);
+        }
+        Ok(Json(answer).into_response())
     })
     .await
+}
+
+/// Persist one durable followUp input and attempt an immediate delivery drain.
+///
+/// Acceptance is the SQLite commit; the reply reports both the durable input identity/status
+/// and, when the immediate drain produced one, the correlated delivery outcome. Temporary
+/// Worker-offline / control-busy conditions remain accepted with inputStatus pending.
+async fn submit_follow_up(
+    state: &HubState,
+    task_id: TaskId,
+    request: TaskControlRequest,
+    credential: store::access::Coordinator,
+) -> Result<Response, ApiError> {
+    let request_id = request.request_id.clone();
+    let message = request.message.clone().unwrap_or_default();
+    let submit_request = protocol::SubmitTaskInputRequest {
+        request_id: request_id.clone(),
+        message,
+        after_round: request.after_round,
+        source_task_id: request.source_task_id.clone(),
+    };
+    let outcome = state
+        .store
+        .submit_task_input(task_id.clone(), submit_request, credential, now_ms())
+        .await?;
+    let (input, events) = match outcome {
+        SubmitInputOutcome::Accepted { input, events, .. } => (*input, events),
+        SubmitInputOutcome::Rejected(reason) => {
+            let reply = TaskControlReply {
+                task_id,
+                request_id,
+                operation: ControlOperation::Append,
+                outcome: ControlOutcome::Rejected,
+                delivery: Some(AppendDelivery::FollowUp),
+                reason: Some(reason),
+                round_number: None,
+                starts_round: false,
+                input_id: None,
+                input_status: None,
+                batch_id: None,
+                target_round_number: None,
+            };
+            return Ok(Json(reply).into_response());
+        }
+    };
+    state.publish_events(events);
+    crate::task_inputs::drain_task(state, task_id.clone()).await;
+    let input = state
+        .store
+        .read_task_input(task_id.clone(), input.id.clone())
+        .await?
+        .unwrap_or(input);
+    let reason = input.reason.as_deref().and_then(|raw| {
+        serde_json::from_value::<ControlReason>(serde_json::Value::String(raw.to_owned())).ok()
+    });
+    let outcome = match input.status {
+        TaskInputStatus::Pending | TaskInputStatus::Delivered | TaskInputStatus::Settled => {
+            ControlOutcome::Accepted
+        }
+        TaskInputStatus::Failed => match reason {
+            Some(ControlReason::NotInteractive | ControlReason::NotSupported) => {
+                ControlOutcome::Unsupported
+            }
+            _ => ControlOutcome::Rejected,
+        },
+        TaskInputStatus::Uncertain => ControlOutcome::Uncertain,
+    };
+    let reply = TaskControlReply {
+        task_id,
+        request_id,
+        operation: ControlOperation::Append,
+        outcome,
+        delivery: Some(AppendDelivery::FollowUp),
+        reason,
+        round_number: input.target_round_number,
+        starts_round: false,
+        input_id: Some(input.id),
+        input_status: Some(input.status),
+        batch_id: input.batch_id,
+        target_round_number: input.target_round_number,
+    };
+    Ok(Json(reply).into_response())
 }
 
 /// A malformed control request is `400 InvalidInput`, naming the offending field.
@@ -52,6 +155,7 @@ fn invalid_request(error: ControlRequestError) -> ApiError {
     let field = match error {
         ControlRequestError::RequestId => "requestId",
         ControlRequestError::InvalidAfterRound => "afterRound",
+        ControlRequestError::SourceTaskId => "sourceTaskId",
         ControlRequestError::BlankMessage
         | ControlRequestError::MessageTooLarge
         | ControlRequestError::UnexpectedMessage => "message",

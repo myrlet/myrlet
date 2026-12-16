@@ -28,6 +28,7 @@ mod routes;
 pub mod settings;
 pub mod spaces;
 pub mod stats;
+pub mod task_inputs;
 pub mod tasks;
 pub mod ui;
 mod uploads;
@@ -74,7 +75,7 @@ pub(crate) async fn control_credential(
     caller_proof(caller, headers)
 }
 
-fn caller_proof(
+pub(crate) fn caller_proof(
     caller: crate::auth::Caller,
     headers: &HeaderMap,
 ) -> Result<store::access::Coordinator, ApiError> {
