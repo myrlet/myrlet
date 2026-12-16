@@ -788,8 +788,6 @@ export interface UpdateSecurityTrustRequest {
 
 /** Consistent cluster-wide read model returned by `GET /v1/snapshot`. */
 export interface GlobalSnapshot {
-  /** Always `"myrlet.snapshot/v1"`. */
-  schemaVersion: string;
   generatedAtMs: number;
   tasksTruncated: boolean;
   totalTasks: number;

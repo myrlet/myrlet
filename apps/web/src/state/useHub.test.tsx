@@ -94,7 +94,6 @@ const RECONNECT_BASE_MS = 1_000;
 
 function snapshot(generatedAtMs: number): GlobalSnapshot {
   return {
-    schemaVersion: "myrlet.snapshot/v1",
     generatedAtMs,
     tasksTruncated: false,
     totalTasks: 0,
