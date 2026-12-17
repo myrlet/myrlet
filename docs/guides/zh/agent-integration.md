@@ -19,7 +19,7 @@ export MYRLET_HOME='/var/lib/myrlet-agent'   # 提供 owner 层级的 Worker 凭
 # 并在操作者机器上通过标准输入交给 `myrlet login` 保存。
 ```
 
-Worker 或 Owner Agent 使用位于 `$MYRLET_HOME/worker/credentials.json` 的 Worker 凭据，并继承 Hub 分配的 `worker` 或 `owner` 层级；没有单独的 Agent 凭据。必须提交和协调任务的 Agent 需要 `owner` 层级或 Admin token。行动前确认环境选择的凭据和 Hub：`myrlet whoami` 会报告已保存的 Admin 凭据而不发送它，而 Worker 或 Owner 层级的 Agent 使用自己的 Worker 凭据。绝不要把 token 放进命令参数、已提交文件、任务 Prompt 或日志中。
+Worker 或 Owner Agent 使用位于 `$MYRLET_HOME/worker/credentials.json` 的 Worker 凭据，并继承 Hub 分配的 `worker` 或 `owner` 层级；没有单独的 Agent 凭据。必须提交和协调任务的 Agent 需要 `owner` 层级或 Admin token。行动前确认环境选择的凭据和 Hub：`myrlet whoami` 会报告所选凭据而不发送它。普通查找会报告已保存的 Admin 凭据，而 Worker 启动的 Harness 会设置 `MYRLET_CREDENTIAL_MODE=worker`，只报告其绑定的 Worker 凭据；该凭据缺失或不匹配时直接失败，不会回退到 Admin。绝不要把 token 放进命令参数、已提交文件、任务 Prompt 或日志中。
 
 ## 向操作员报告
 

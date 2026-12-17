@@ -160,9 +160,11 @@ The Admin CLI credential is stored at `$MYRLET_HOME/credentials.json` with owner
 
 Credential discovery, Hub-origin binding, and the fail-closed rules are
 owned by [Authorization — Admin CLI credentials](authorization.md#admin-cli-credentials) and the
-[CLI reference](../../skills/myrlet/references/cli.md). The CLI reads the root-level file first and
-falls back to `worker/credentials.json` only when it is absent, unsafe, or unreadable; a readable but
-rejected Admin credential fails closed. This layout does not isolate same-UID processes; see
+[CLI reference](../../skills/myrlet/references/cli.md). Without `MYRLET_CREDENTIAL_MODE`, the CLI
+reads the root-level file first and falls back to `worker/credentials.json` only when it is absent,
+unsafe, or unreadable; a readable but rejected Admin credential fails closed. With
+`MYRLET_CREDENTIAL_MODE=worker` (set by the Worker for launched Harnesses), only the bound Worker
+credential is used and there is no Admin fallback. This layout and mode do not isolate same-UID processes; see
 [Authorization — Non-Invasive Harness Boundary](authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox).
 The Hub stores only the corresponding verifier in `admin_credentials`.
 
@@ -175,7 +177,8 @@ Hub and Worker configuration lives only in YAML; environment variables never ove
 | Variable | Used by | Meaning |
 | --- | --- | --- |
 | `MYRLET_HOME` | Hub, Worker, CLI | Absolute data root on a local filesystem, outside any Git checkout. |
-| `MYRLET_ADMIN_TOKEN` | CLI only | Optional non-interactive override containing an ordinary revocable Admin CLI credential. The Hub ignores it; it never grants Local Root authority. Do not set it on a Worker service; the Worker removes it from every Harness environment. |
+| `MYRLET_ADMIN_TOKEN` | CLI only | Optional non-interactive override containing an ordinary revocable Admin CLI credential. The Hub ignores it; it never grants Local Root authority. Do not set it on a Worker service; the Worker removes it from every Harness environment, and `MYRLET_CREDENTIAL_MODE=worker` ignores it. |
+| `MYRLET_CREDENTIAL_MODE` | CLI only | Set to `worker` by the Worker for every launched Harness. The CLI uses only `worker/credentials.json` bound to the configured Hub; missing, invalid, or unmatched credentials fail closed with no Admin fallback. Absent or empty preserves ordinary lookup. This selects an identity and is not same-UID credential isolation. |
 | `MYRLET_HUB_URL` | CLI | Hub base URL; the CLI has no YAML (default `http://127.0.0.1:4140`). Set from the Worker's configured `hub` for launched Harnesses. |
 | `MYRLET_HUB_CA_FILE` | CLI | Optional additional PEM trust roots; set from the Worker's configured `hubCaFile` for launched Harnesses, unset when none is configured. TLS verification remains enabled. |
 | `MYRLET_WORKER_EXECUTION_BOUNDARY` | Worker | `shared` explicitly accepts a `MYRLET_HOME` that also holds Hub state; unset or empty fails closed on a detected footprint and any other value is a configuration error. This acknowledgement is not configuration and overrides no `worker.yaml` key; the rule is owned by [Authorization — Non-Invasive Harness Boundary](authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox). |

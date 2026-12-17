@@ -19,7 +19,7 @@ export MYRLET_HOME='/var/lib/myrlet-agent'   # supplies an owner-tier Worker cre
 # and pipe it to `myrlet login` on the operator machine.
 ```
 
-A Worker or Owner Agent uses its Worker's credential at `$MYRLET_HOME/worker/credentials.json` and inherits the Hub-assigned `worker` or `owner` tier; there is no separate Agent credential. An Agent that must submit and coordinate Tasks needs the `owner` tier or the Admin token. Confirm the credential and Hub your environment selects before acting: `myrlet whoami` reports a stored Admin credential without sending it, while a Worker- or Owner-tier Agent uses its Worker credential. Never place tokens in command arguments, committed files, Task prompts, or logs.
+A Worker or Owner Agent uses its Worker's credential at `$MYRLET_HOME/worker/credentials.json` and inherits the Hub-assigned `worker` or `owner` tier; there is no separate Agent credential. An Agent that must submit and coordinate Tasks needs the `owner` tier or the Admin token. Confirm the credential and Hub your environment selects before acting: `myrlet whoami` reports the selected credential without sending it. Ordinary lookup reports a stored Admin credential, while a Worker-launched Harness sets `MYRLET_CREDENTIAL_MODE=worker` and reports only its bound Worker credential, failing rather than falling back to Admin when that credential is missing or mismatched. Never place tokens in command arguments, committed files, Task prompts, or logs.
 
 ## Report to the operator
 

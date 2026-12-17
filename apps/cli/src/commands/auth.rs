@@ -7,11 +7,11 @@ use std::io::Write;
 
 use client::HubAdmin;
 use protocol::{
-    clear_admin_credentials, load_admin_credentials, save_admin_credentials, send_local_admin,
-    AdminCredentials, LocalAdminCommand, MyrletHome,
+    clear_admin_credentials, load_admin_credentials, load_worker_credentials,
+    save_admin_credentials, send_local_admin, AdminCredentials, LocalAdminCommand, MyrletHome,
 };
 
-use super::credential::{configured_origin, resolve_home};
+use super::credential::{configured_origin, resolve_home, CredentialMode};
 use super::{render, render_result, runtime, Env};
 use crate::args::AuthCommand;
 use crate::output;
@@ -103,6 +103,27 @@ fn read_stdin_token() -> Result<String, CliError> {
 
 /// `whoami`: report the credential that would be selected, without sending it.
 fn whoami<W: Write>(env: &Env<'_>, json: bool, stdout: &mut W) -> Result<(), CliError> {
+    if CredentialMode::parse(env.credential_mode)? == CredentialMode::Worker {
+        let origin = configured_origin(env.hub_url)?;
+        let home = env.home.ok_or_else(|| {
+            CliError::Usage(
+                "MYRLET_CREDENTIAL_MODE=worker needs MYRLET_HOME (for worker/credentials.json)"
+                    .to_string(),
+            )
+        })?;
+        let home = resolve_home(home)?;
+        let worker =
+            load_worker_credentials(&home.worker_credentials(), &origin).map_err(|error| {
+                CliError::Runtime(format!("MYRLET_CREDENTIAL_MODE=worker: {error}"))
+            })?;
+        return render_status(
+            stdout,
+            &origin,
+            "worker/credentials.json",
+            Some(worker.worker_id.as_str()),
+            json,
+        );
+    }
     if env.admin_token.is_some() {
         return render_status(
             stdout,

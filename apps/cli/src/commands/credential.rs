@@ -1,9 +1,10 @@
 //! CLI credential selection and Hub origin binding (`authorization.md#admin-cli-credentials`).
 //!
-//! Lookup order is explicit `MYRLET_ADMIN_TOKEN`, then a readable root-level
-//! `credentials.json`, then `worker/credentials.json` only when the root-level file is
-//! absent or unreadable. A readable but rejected or origin-mismatched Admin credential
-//! fails closed; it never silently downgrades to Worker authority.
+//! Without `MYRLET_CREDENTIAL_MODE`, lookup order is explicit `MYRLET_ADMIN_TOKEN`, then a
+//! readable root-level `credentials.json`, then `worker/credentials.json` only when the
+//! root-level file is absent or unreadable. With `MYRLET_CREDENTIAL_MODE=worker` (set by
+//! the Worker for launched Harnesses), only the Worker credential bound to the configured
+//! Hub is eligible; Admin overrides and root-level credentials are never read.
 
 use std::path::Path;
 
@@ -27,11 +28,33 @@ pub enum SelectedCredential {
     Worker { token: String },
 }
 
+/// The identity-selection mode owned by the launching Worker environment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialMode {
+    /// Preserve ordinary operator and standalone Worker credential lookup.
+    Operator,
+    /// Use only the launching Worker credential for the configured Hub.
+    Worker,
+}
+
+impl CredentialMode {
+    pub fn parse(raw: Option<&str>) -> Result<Self, CliError> {
+        match raw {
+            None | Some("") => Ok(Self::Operator),
+            Some("worker") => Ok(Self::Worker),
+            Some(other) => Err(CliError::Usage(format!(
+                "MYRLET_CREDENTIAL_MODE must be `worker` when set, not {other:?}"
+            ))),
+        }
+    }
+}
+
 /// A resolved environment slice relevant to credential selection.
 pub struct CredentialSource<'a> {
     pub hub_url: &'a str,
     pub admin_token: Option<&'a str>,
     pub home: Option<&'a str>,
+    pub credential_mode: Option<&'a str>,
 }
 
 pub(super) fn configured_origin(url: &str) -> Result<String, CliError> {
@@ -49,6 +72,9 @@ pub async fn select(
     requires_admin: bool,
 ) -> Result<SelectedCredential, CliError> {
     let configured_origin = configured_origin(source.hub_url)?;
+    if CredentialMode::parse(source.credential_mode)? == CredentialMode::Worker {
+        return select_worker(source, &configured_origin, requires_admin);
+    }
     if let Some(token) = source.admin_token {
         return Ok(bind_admin(&configured_origin, token.to_string(), None));
     }
@@ -86,6 +112,33 @@ pub async fn select(
         // A readable Admin credential that is malformed or incomplete fails closed.
         Err(error) => Err(CliError::Runtime(describe_admin_error(&error))),
     }
+}
+
+/// Resolve the launching Worker's own credential, never consulting Admin sources.
+fn select_worker(
+    source: &CredentialSource<'_>,
+    configured_origin: &str,
+    requires_admin: bool,
+) -> Result<SelectedCredential, CliError> {
+    if requires_admin {
+        return Err(CliError::Usage(
+            "this command requires an Admin credential; MYRLET_CREDENTIAL_MODE=worker allows \
+             only the launching Worker credential and never falls back to Admin"
+                .to_string(),
+        ));
+    }
+    let Some(home) = source.home else {
+        return Err(CliError::Usage(
+            "MYRLET_CREDENTIAL_MODE=worker needs MYRLET_HOME (for worker/credentials.json)"
+                .to_string(),
+        ));
+    };
+    let home = resolve_home(home)?;
+    let worker = load_worker_credentials(&home.worker_credentials(), configured_origin)
+        .map_err(|error| CliError::Runtime(format!("MYRLET_CREDENTIAL_MODE=worker: {error}")))?;
+    Ok(SelectedCredential::Worker {
+        token: worker.credential,
+    })
 }
 
 /// Reject a stored Admin credential whose origin differs from the configured Hub.
