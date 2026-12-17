@@ -14,7 +14,7 @@ use super::fleet::{
     verify_pending_baseline, TaskScan, TaskStep,
 };
 use super::inbox_wait::{InboxStep, InboxWatch};
-use super::{finish_wait, pause, TARGET_POLL_INTERVAL};
+use super::{finish_wait, pause, Backoff, TARGET_POLL_INTERVAL};
 use crate::output::{WatchDecision, WatchInboxMessage};
 use crate::CliError;
 
