@@ -1,7 +1,5 @@
 //! Bounded paginated visible-fleet scanning and the Hub-time wait watermark.
 
-use std::time::Duration;
-
 use tokio::time::Instant;
 
 use client::Client;

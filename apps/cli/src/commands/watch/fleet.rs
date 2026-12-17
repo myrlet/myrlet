@@ -10,7 +10,7 @@ use tokio::time::Instant;
 use client::Client;
 use protocol::{SnapshotTaskSummary, TaskId, TaskReadResponse, TaskState};
 
-use super::fleet_scan::{hub_watermark, TaskPage, TaskScan, TaskStep};
+use super::fleet_scan::{hub_watermark, TaskScan, TaskStep};
 use super::{
     finish_wait, is_not_found, pause, runtime, Backoff, Target, TARGET_POLL_INTERVAL,
     TARGET_READ_CONCURRENCY,
