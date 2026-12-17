@@ -294,6 +294,58 @@ async fn an_abandoned_written_active_request_does_not_promote_a_waiter() {
 }
 
 #[tokio::test]
+async fn abandoning_a_written_active_request_fails_a_queued_interrupts_barrier() {
+    for drop_active in [true, false] {
+        let timeout = if drop_active { 5_000 } else { 30 };
+        let relay = relay(timeout);
+        let worker = WorkerId::new(WORKER);
+        let (tx, mut rx) = mpsc::channel(8);
+        let active = request("task_1", "req_active");
+        let paused = interrupt("task_1", "req_pause");
+        let barrier_append = request("task_1", "req_after_pause");
+        let active_waiter = submit(&relay, &worker, "conn_a", &tx, &active, "msg_active").unwrap();
+        next_written(&mut rx);
+        let pause_waiter = submit(&relay, &worker, "conn_a", &tx, &paused, "msg_pause").unwrap();
+        let append_waiter = submit(
+            &relay,
+            &worker,
+            "conn_a",
+            &tx,
+            &barrier_append,
+            "msg_append",
+        )
+        .unwrap();
+        if drop_active {
+            drop(active_waiter);
+        } else {
+            assert_eq!(
+                active_waiter.wait().await.reason,
+                Some(ControlReason::ReplyTimeout)
+            );
+        }
+        let pause = pause_waiter.wait().await;
+        assert_eq!(
+            (pause.outcome, pause.reason),
+            (ControlOutcome::Rejected, Some(ControlReason::ControlBusy))
+        );
+        let blocked = append_waiter.wait().await;
+        assert_eq!(
+            (blocked.outcome, blocked.reason),
+            (
+                ControlOutcome::Rejected,
+                Some(ControlReason::InterruptFailed)
+            ),
+            "an Append behind the unconfirmed queued Interrupt must fail its barrier"
+        );
+        assert!(
+            rx.try_recv().is_err(),
+            "neither the queued Interrupt nor its barrier Append may get a frame"
+        );
+        assert_eq!(relay.pending_for(&worker), 0);
+    }
+}
+
+#[tokio::test]
 async fn a_cancelled_waiter_is_removed_and_never_delivered_later() {
     let relay = relay(5_000);
     let worker = WorkerId::new(WORKER);

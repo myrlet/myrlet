@@ -488,8 +488,18 @@ impl ControlRelay {
             }
             if written {
                 // The Worker may still hold the written frame, so the next queued request
-                // must not be promoted into a second outstanding frame for this Task. Every
-                // waiter is unwritten and is rejected as definitely not delivered.
+                // must not be promoted into a second outstanding frame for this Task. First
+                // fail the barriers of any queued Interrupts: an Append behind one of them
+                // must not become a retryable ControlBusy and later bypass the unconfirmed
+                // Interrupt. Every remaining waiter is unwritten and definitely not delivered.
+                let interrupt_seqs: Vec<u64> = gate
+                    .waiting
+                    .iter()
+                    .filter_map(|waiting| waiting.interrupt_seq)
+                    .collect();
+                for seq in interrupt_seqs {
+                    gate.fail_barrier(seq);
+                }
                 while let Some(waiting) = gate.waiting.pop_front() {
                     let _ = waiting.answer.send(ControlAnswer::bare(
                         ControlOutcome::Rejected,
