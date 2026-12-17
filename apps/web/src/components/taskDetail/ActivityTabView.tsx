@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownToLine, ArrowUpToLine, Activity, ChevronsDownUp, ChevronsUpDown, ChevronRight, Search, X } from "lucide-react";
 
-import type { ActivityItem, TaskRecord } from "../../api/types";
+import type { ActivityItem, RoundSummary, TaskRecord } from "../../api/types";
 import { isTaskTerminal } from "../../model/taskState";
 import type { ActivityFilter } from "../../model/activityFilters";
 import { SearchTrail } from "../TrailAnt";
@@ -10,7 +10,8 @@ import { toggleIn } from "../../shared/toggleIn";
 import { useActivityUiCache } from "../../state/ActivityUiCacheContext";
 import type { TaskActivityState } from "../../state/useTaskActivity";
 import { useActivityScroll } from "./useActivityScroll";
-import { ActivityIcon, ActivitySource, ActivityStamp } from "./activity/rowParts";
+import { ActivityRounds, type TimelineEntry } from "./activity/ActivityRounds";
+import { ActivityIcon, ActivityStamp } from "./activity/rowParts";
 import { ActivityRow, isExpandable } from "./ActivityRow";
 import { ActivitySpark } from "./ActivitySpark";
 import {
@@ -39,6 +40,7 @@ function plainTurn(item: ActivityItem, phase: "start" | "end") {
 export interface ActivityTabViewProps {
   readonly task: TaskRecord;
   readonly activity: TaskActivityState;
+  readonly rounds?: readonly RoundSummary[];
   /** Existing clipboard feedback: label and the complete text to copy. */
   readonly onCopyText: (label: string, text: string) => void;
   readonly onOpenWide?: (seq: number | null) => void;
@@ -61,6 +63,7 @@ export function ActivityTabView(props: ActivityTabViewProps) {
 function ActivityTimeline({
   task,
   activity,
+  rounds = [],
   onCopyText,
   onOpenWide,
   focusSeq = null,
@@ -86,6 +89,7 @@ function ActivityTimeline({
   );
   const uiCache = useActivityUiCache();
   const cachedUi = uiCache.read(task.id);
+  const openBySeq = useRef(cachedUi?.openBySeq ?? new Map<number, boolean>());
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => cachedUi?.expanded ?? new Set());
   const [filter, setFilter] = useState<ActivityFilter>(initialErrors ? "errors" : (cachedUi?.filter ?? "all"));
   const [query, setQuery] = useState(initialErrors ? "" : (cachedUi?.query ?? ""));
@@ -104,6 +108,7 @@ function ActivityTimeline({
     beforeRowToggle,
     revealEvent,
     pauseFollow,
+    toggleSection,
     beforeFilter,
     offscreenNewCount,
     goToBottom,
@@ -112,6 +117,8 @@ function ActivityTimeline({
   const [located, setLocated] = useState<number | null>(null);
   function jumpToLatest() {
     setLocated(null);
+    const last = shownItems.at(-1);
+    if (last) revealRow(last.seq);
     goToBottom();
   }
   const appliedFocusRef = useRef<number | null>(null);
@@ -138,7 +145,7 @@ function ActivityTimeline({
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   useEffect(() => {
-    uiCache.write(task.id, { ...uiCache.read(task.id), filter, query, expanded });
+    uiCache.write(task.id, { ...uiCache.read(task.id), filter, query, expanded, openBySeq: openBySeq.current });
   }, [expanded, filter, query, task.id, uiCache]);
 
   const toggle = useCallback(
@@ -189,6 +196,15 @@ function ActivityTimeline({
     return children;
   }, [activity.items, groupNative, shownItems]);
 
+  const revealRow = useCallback((seq: number) => {
+    const row = listRef.current?.querySelector<HTMLElement>(`[data-seq="${seq}"]`);
+    for (const selector of [".activity-round", ".activity-disclosure"]) {
+      const group = row?.closest<HTMLDetailsElement>(selector);
+      if (group) group.open = true;
+    }
+    return row;
+  }, [listRef]);
+
   const showContext = useCallback((seq: number): void => {
     pauseFollow();
     setLocated(seq);
@@ -196,10 +212,10 @@ function ActivityTimeline({
     setQuery("");
     window.requestAnimationFrame(() => {
       window.requestAnimationFrame(() => {
-        listRef.current?.querySelector<HTMLElement>(`[data-seq="${seq}"]`)?.scrollIntoView({ block: "center" });
+        revealRow(seq)?.scrollIntoView({ block: "center" });
       });
     });
-  }, [listRef, pauseFollow]);
+  }, [pauseFollow, revealRow]);
 
   useEffect(() => {
     if (
@@ -252,8 +268,7 @@ function ActivityTimeline({
     appliedFocusRef.current = focusSeq;
     setExpanded((current) => (current.has(focusSeq) ? current : new Set([...current, focusSeq])));
     const scrollToTarget = (): void => {
-      listRef.current
-        ?.querySelector<HTMLElement>(`[data-seq="${focusSeq}"]`)
+      revealRow(focusSeq)
         ?.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
     };
     const frame = window.requestAnimationFrame(() => {
@@ -264,24 +279,20 @@ function ActivityTimeline({
       window.cancelAnimationFrame(frame);
       window.clearTimeout(timer);
     };
-  }, [activity.items, focusSeq]);
+  }, [activity.items, focusSeq, revealRow]);
 
   /* Collapse only consecutive metadata-only reasoning rows and routine turn boundaries.
      Nonempty reasoning keeps its own row, and an intervening action, message, or
      nonempty block ends the group. */
   const timelineEntries = useMemo(() => {
-    type Entry =
-      | { readonly kind: "single"; readonly item: ActivityItem }
-      | { readonly kind: "reasoningGroup" | "turnBoundary"; readonly items: ActivityItem[] };
-    const out: Array<Entry & { readonly sourceChanged: boolean }> = [];
+    const out: TimelineEntry[] = [];
     for (const [index, item] of shownItems.entries()) {
       const previous = shownItems[index - 1];
       const sourceChanged = index > 0 && (previous.roundNumber ?? null) !== (item.roundNumber ?? null);
       if (!trimmedQuery && !groupNative && !sourceChanged && previous && item.roundNumber != null &&
           item.seq === previous.seq + 1 && plainTurn(previous, "end") && plainTurn(item, "start") &&
           focusSeq !== previous.seq && focusSeq !== item.seq) {
-        const last = out[out.length - 1];
-        out[out.length - 1] = { kind: "turnBoundary", items: [previous, item], sourceChanged: last.sourceChanged };
+        out[out.length - 1] = { kind: "turnBoundary", items: [previous, item] };
         continue;
       }
       if (!sourceChanged && isMetadataOnlyReasoning(item)) {
@@ -291,19 +302,15 @@ function ActivityTimeline({
           continue;
         }
         if (last?.kind === "single" && isMetadataOnlyReasoning(last.item)) {
-          out[out.length - 1] = { kind: "reasoningGroup", items: [last.item, item], sourceChanged: last.sourceChanged };
+          out[out.length - 1] = { kind: "reasoningGroup", items: [last.item, item] };
           continue;
         }
       }
-      out.push({ kind: "single", item, sourceChanged });
+      out.push({ kind: "single", item });
     }
     return out;
   }, [shownItems, trimmedQuery, groupNative, focusSeq]);
 
-  // A source change is evidence of provenance, not a start or end event.
-  // Keep headings inside rows so paging, the scrubber and scroll anchors still use seq.
-  const showSources = !roundScoped && (timelineEntries.some(entry => entry.sourceChanged) ||
-    (task.rounds.observed > 1 && shownItems[0]?.roundNumber != null));
   const expandable = useMemo(() => shownItems.filter(isExpandable), [shownItems]);
   const [groupOpen, setGroupOpen] = useState(false);
   useLayoutEffect(() => {
@@ -323,15 +330,13 @@ function ActivityTimeline({
       }
       return next;
     });
-    listRef.current?.querySelectorAll<HTMLDetailsElement>(".activity-disclosure").forEach((group) => {
+    listRef.current?.querySelectorAll<HTMLDetailsElement>(".activity-disclosure, .activity-round").forEach((group) => {
       group.open = !collapse;
     });
   }
   function jump(seq: number, dragging = false) {
     setLocated(seq);
-    const row = listRef.current?.querySelector<HTMLElement>(`[data-seq="${seq}"]`);
-    const group = row?.closest<HTMLDetailsElement>("details.activity-disclosure");
-    if (group) group.open = true;
+    const row = revealRow(seq);
     // Returning to the last event may not move the viewport, so no scroll event
     // would re-enable following. Do not equate a partial page with the live end.
     if (!activity.hasMore && seq === shownItems.at(-1)?.seq) {
@@ -461,7 +466,7 @@ function ActivityTimeline({
             </button>
           </label>
         ) : null}
-        <ActivitySpark showSources={showSources} items={shownItems} listRef={listRef} onJump={jump} />
+        <ActivitySpark items={shownItems} listRef={listRef} onJump={jump} />
       </div>
       {activity.error ? (
         <div className="alert alert-error" role="alert">
@@ -529,12 +534,12 @@ function ActivityTimeline({
             )
           ) : (
             <ul ref={listRef} className="activity-list" aria-label="Harness Activity timeline">
-              {timelineEntries.map((entry) =>
-                entry.kind === "single" ? (
+              <ActivityRounds entries={timelineEntries} rounds={rounds} latest={roundScoped ? null : task.rounds.observed}
+                filtered={filter !== "all" || !!trimmedQuery} openBySeq={openBySeq.current} toggleSection={toggleSection}>
+                {entry => entry.kind === "single" ? (
                   <ActivityRow
                     key={entry.item.seq}
                     item={entry.item}
-                    sourceChanged={showSources && entry.sourceChanged}
                     nativeChild={nativeChildren.has(entry.item.seq)}
                     expanded={expanded.has(entry.item.seq)}
                     located={located === entry.item.seq}
@@ -549,9 +554,7 @@ function ActivityTimeline({
                     className={`activity-row ${entry.kind === "turnBoundary" ? "activity-turn-group" : "activity-reasoning-group"}`}
                     data-kind={entry.items[0].kind}
                     data-source-round={entry.items[0].roundNumber}
-                    data-source-change={(showSources && entry.sourceChanged) || undefined}
                   >
-                    {showSources && entry.sourceChanged && <ActivitySource round={entry.items[0].roundNumber} />}
                     <details className="activity-disclosure" onToggle={() => {
                       setGroupOpen(!!listRef.current?.querySelector(".activity-disclosure[open]"));
                     }}>
@@ -588,8 +591,8 @@ function ActivityTimeline({
                       </ul>
                     </details>
                   </li>
-                ),
-              )}
+                )}
+              </ActivityRounds>
             </ul>
           )}
           {trimmedQuery !== "" && shownItems.length === 0 && activity.hasMore ? (

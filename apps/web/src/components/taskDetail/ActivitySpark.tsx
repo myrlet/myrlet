@@ -9,7 +9,7 @@ import {
   reportedError,
 } from "./activityFacts";
 import { useActivityViewport } from "./useActivityViewport";
-import { ActivitySource, ActivityTime } from "./activity/rowParts";
+import { ActivityTime } from "./activity/rowParts";
 
 // Use time when the full range is timed. Otherwise preserve source order, including untimed events.
 function density(ordered: readonly ActivityItem[], width: number) {
@@ -38,10 +38,8 @@ export function ActivitySpark({
   items,
   listRef,
   onJump,
-  showSources,
 }: {
   items: readonly ActivityItem[];
-  showSources: boolean;
   listRef: RefObject<HTMLUListElement | null>;
   onJump: (seq: number, dragging?: boolean) => void;
 }) {
@@ -97,7 +95,6 @@ export function ActivitySpark({
     <div
       ref={view.strip}
       className="activity-spark"
-      data-sources={showSources || undefined}
       role="slider"
       tabIndex={0}
       aria-label={timed ? "Activity density by time" : "Activity by sequence"}
@@ -143,7 +140,6 @@ export function ActivitySpark({
         onJump(ordered[i].seq, true);
       }}
     >
-      {showSources && view.width > 0 && <ActivitySource round={ordered[first].roundNumber} />}
       {bins.map((bin, i) => (
         <i
           key={i}

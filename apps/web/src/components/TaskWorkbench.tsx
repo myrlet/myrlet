@@ -13,7 +13,7 @@ import { TaskActions } from "./taskDetail/TaskActions";
 import { DetailErrorNotice } from "./taskDetail/DetailErrorNotice";
 import { InlineExecutionDetails } from "./taskDetail/InlineExecutionDetails";
 import { ResultAndArtifacts } from "./taskDetail/ResultAndArtifacts";
-import { useRoundDetail } from "../state/useRoundHistory";
+import { useRoundDetail, useTaskRoundHistory } from "../state/useRoundHistory";
 import { QueueDiagnostic } from "./taskDetail/QueueDiagnostic";
 import { RoundList } from "./taskDetail/RoundList";
 import { hasTaskInstructions, TaskInstructions } from "./taskDetail/TaskInstructions";
@@ -121,6 +121,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
   const cancelledWithoutOutput = task?.status === "cancelled" && !hasOutput;
   const total = reading?.order.length ?? 0;
   const selectedRound = choice?.round ?? task?.rounds.current ?? task?.rounds.observed ?? 0;
+  const history = useTaskRoundHistory(task, clientRef);
   const roundRead = useRoundDetail({
     taskId: task?.id ?? null,
     number: selectedRound || null,
@@ -329,7 +330,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
             {!coordination && task.rounds.observed > 0 && (
               <RoundList
                 task={task}
-                clientRef={clientRef}
+                history={history}
                 active={mode === "Round history"}
                 selectedNumber={selectedRound}
                 selectedDetail={roundRead.detail}
@@ -410,6 +411,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                       <TaskInstructions task={task} onCopyText={onCopyText} />
                     ) : (
                       <InlineExecutionDetails
+                        rounds={history.rounds}
                         task={task}
                         clientRef={clientRef}
                         activityHint={hub.activityHint}

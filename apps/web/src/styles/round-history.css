@@ -95,6 +95,13 @@
   color: var(--text-primary);
 }
 .round-row-time svg { color: var(--text-muted); flex: none; }
+.round-row-usage {
+  margin-inline-start: auto;
+  font-size: var(--type-meta);
+  font-weight: 400;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
 .round-row-duration { grid-column: 1; }
 .round-all-results { color: var(--text-muted); }
 .round-row-date { white-space: nowrap; color: var(--text-muted); font-size: var(--type-meta); font-weight: 400; }
@@ -116,6 +123,8 @@
     & .round-row[data-open] .round-row-duration { display: none; }
     & .round-row[data-open] .round-row-outcome { grid-area: 1 / 2; }
     & .round-row-steps, & .round-row-outcome { grid-column: 3; }
+    /* A long exception such as Interrupted shouldn't widen every step column. */
+    & .round-row:not([data-open]):has(.round-row-outcome) { grid-template-columns: minmax(0, 1fr) auto auto; }
   }
 }
 
@@ -131,6 +140,7 @@
   .round-history-head { gap: var(--space-1); }
   .round-history-list .round-row { column-gap: var(--space-1); }
   .round-row-time { font-size: var(--type-fact); }
+  .round-row-usage .round-token-unit { display: none; }
   .round-row-steps.tabular { flex-direction: column-reverse; gap: 2px; }
   .round-row-steps .round-completion { width: 30px; }
 }
@@ -285,6 +295,7 @@
     padding-inline: var(--space-1);
     min-width: 58px;
   }
+  .round-row-usage { margin-inline-start: 0; }
   .round-history-list:not([data-single]) .round-row-time { flex-direction: column; gap: 0; font-size: var(--type-fact); white-space: nowrap; }
   .round-history-list[data-common] .round-row:not(:has(.round-row-outcome)) .round-row-duration,
   .round-history-list:not([data-single]) .round-row:not(:has(.round-row-steps)) .round-row-duration { display: inline; }

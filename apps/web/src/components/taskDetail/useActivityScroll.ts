@@ -40,7 +40,8 @@ function restorePosition(port: HTMLElement, controls: HTMLElement, list: HTMLEle
   } else if (typeof position === "number") port.scrollTop = position;
   else {
     const item = list?.querySelector<HTMLElement>(`[data-seq="${position.seq}"]`);
-    const row = item?.closest("details:not([open]).activity-disclosure")?.parentElement ?? item;
+    const row = item?.closest(".activity-round:not([open])")?.parentElement ??
+      item?.closest(".activity-disclosure:not([open])")?.parentElement ?? item;
     if (!row) {
       port.scrollTop = position.top;
       return;
@@ -118,6 +119,18 @@ export function useActivityScroll(
     if (port && !atEnd(port)) port.scrollTop = port.scrollHeight;
   }, [activity.items, activity.hasMore, hasItems]);
 
+  // A sticky summary can be hundreds of rows away from its normal position.
+  // Pin the visible timestamp while closing it, before the next paint.
+  const toggleSection = useCallback((summary: HTMLElement) => {
+    const section = summary.closest("details");
+    if (!section) return;
+    const port = scrollport(controlsRef.current);
+    const top = summary.getBoundingClientRect().top;
+    pauseFollow();
+    section.open = !section.open;
+    if (port) port.scrollTop += summary.getBoundingClientRect().top - top;
+  }, [pauseFollow]);
+
   // Bulk disclosure can change thousands of rows above the viewport. Keep the
   // first visible event against the sticky controls unless following the tail.
   const anchor = useRef<{ row: Element; top: number } | { target: HTMLElement; end: boolean } | "end" | null>(null);
@@ -158,7 +171,8 @@ export function useActivityScroll(
       port.scrollTop += Math.max(0, Math.min(overflow, rect.top - edge));
       follow(atEnd(port));
     } else if (saved.row.isConnected) {
-      const rect = saved.row.getBoundingClientRect();
+      const row = saved.row.closest(".activity-round:not([open])") ?? saved.row;
+      const rect = row.getBoundingClientRect();
       const edge = controlsRef.current?.getBoundingClientRect().bottom ?? 0;
       const top = saved.top + rect.height <= edge ? edge : saved.top;
       port.scrollTop += rect.top - top;
@@ -276,6 +290,6 @@ export function useActivityScroll(
   }
   return {
     listRef, controlsRef, sentinelRef, following, offscreenNewCount,
-    goToTop, goToBottom, revealEvent, pauseFollow, beforeFilter, beforeBulkToggle, beforeRowToggle,
+    goToTop, goToBottom, revealEvent, pauseFollow, toggleSection, beforeFilter, beforeBulkToggle, beforeRowToggle,
   };
 }

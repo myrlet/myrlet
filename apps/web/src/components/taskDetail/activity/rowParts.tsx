@@ -78,12 +78,6 @@ export function ActivityTime({
   );
 }
 
-export function ActivitySource({ round }: { round?: number | null }) {
-  return <span className="activity-source tabular" aria-hidden="true">
-    {round == null ? "Unknown" : `Round ${round}`}
-  </span>;
-}
-
 export function ActivityStamp({
   timestampMs,
   receivedAtMs,

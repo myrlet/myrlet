@@ -3,7 +3,7 @@
  * and result. Activity is a separate Task timeline and is not shown here.
  */
 
-import { Activity, useState } from "react";
+import { Activity, useState, type ComponentProps } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -11,13 +11,18 @@ import type { HubClient } from "../../api/client";
 import type { RoundDetail, RoundPage, TaskRecord } from "../../api/types";
 import { emptyRoundStats, makeTaskRecord } from "../../test/fixtures";
 import { formatTimestamp } from "../../format";
-import { useRoundDetail } from "../../state/useRoundHistory";
-import { RoundList } from "./RoundList";
+import { useRoundDetail, useTaskRoundHistory } from "../../state/useRoundHistory";
+import { RoundList as HistoryList } from "./RoundList";
 import { RoundHistoryView } from "./RoundHistoryView";
 
 afterEach(cleanup);
 
 const onCopyText = vi.fn();
+function RoundList({ clientRef, ...props }: Omit<ComponentProps<typeof HistoryList>, "history"> & { clientRef: { current: HubClient } }) {
+  const history = useTaskRoundHistory(props.task, clientRef);
+  return <HistoryList {...props} history={history} />;
+}
+
 function History({ task, clientRef }: { task: TaskRecord; clientRef: { current: HubClient } }) {
   const [selected, select] = useState(task.rounds.observed);
   const read = useRoundDetail({ taskId: task.id, number: selected || null, clientRef, revision: task.updatedAtMs });
@@ -215,6 +220,21 @@ it("keeps a live ninth Round distinct from eight idle outcomes and reveals excep
   await screen.findByText("Interrupted");
   expect(view.container.querySelectorAll(".round-row-outcome")).toHaveLength(2);
   expect(screen.getByText("8/9 settled").title).toContain("7 Idle");
+});
+
+it("shows reported token usage per Round independently of Task and cache totals", async () => {
+  const hub = client();
+  const amounts = [654_578, 0, null];
+  const rounds = amounts.map((inputTokens, index) => ({ ...summary(index + 1, (index + 1) * 1000 + 100, "idle"),
+    usage: { inputTokens, outputTokens: null, reasoningTokens: null, cacheReadTokens: 500_000, cacheWriteTokens: null } }));
+  vi.mocked(hub.getTaskRounds).mockResolvedValue({ rounds, nextAfter: null });
+  render(<RoundList task={makeTaskRecord("t_rounds", { rounds: emptyRoundStats({ observed: 3, settled: 3 }) })}
+    clientRef={{ current: hub }} active={false} selectedNumber={3} select={vi.fn()} />);
+  const first = await screen.findByRole("button", { name: /Round 1,/ });
+  expect(first.querySelector(".round-row-usage")?.textContent).toBe("654.6K tok");
+  expect(first.getAttribute("aria-description")).toContain("654,578 reported tokens");
+  expect(screen.getByRole("button", { name: /Round 2,/ }).querySelector(".round-row-usage")?.textContent).toBe("0 tok");
+  expect(screen.getByRole("button", { name: /Round 3,/ }).querySelector(".round-row-usage")).toBeNull();
 });
 
 it("uses the same ordered, weighted step report in both panes even if the summary lags", async () => {

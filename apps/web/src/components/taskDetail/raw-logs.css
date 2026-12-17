@@ -129,38 +129,48 @@
   bottom: calc(100% + var(--space-1));
 }
 .log-stream .activity-list {
+  isolation: isolate;
   padding: 0;
   margin: 0;
   list-style: none;
 }
-/* Align the source of the first visible event with the time gutter. */
-.activity-spark[data-sources] {
-  margin-inline-start: 72px;
-  width: calc(100% - 72px);
-}
-.activity-source {
-  color: var(--text-secondary);
-  font: 550 var(--type-meta)/1 var(--font-sans);
-  white-space: nowrap;
-}
-.activity-spark .activity-source {
-  position: absolute;
-  inset-inline-start: -64px;
-  pointer-events: none;
-}
-.activity-row[data-source-change] { --source-height: 26px; }
-.activity-row > .activity-source {
+/* A section stays in the same scrollport as its events. The next time
+   stamp pushes the current one off the edge below the Activity controls. */
+.activity-round-events { list-style: none; margin: 0; padding: 0; }
+.activity-round > summary, .activity-unattributed > span {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  height: var(--source-height);
-  padding-inline-start: 8px;
-  &::after {
-    content: "";
-    flex: 1;
-    border-top: 1px solid var(--border-subtle);
-  }
+  gap: var(--space-2);
+  min-height: 38px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font: 500 var(--type-fact)/1.4 var(--font-sans);
+  white-space: nowrap;
+  background: var(--bg-surface);
 }
+.activity-round > summary {
+  position: sticky;
+  top: var(--activity-top, 0);
+  scroll-margin-top: var(--activity-top, 0);
+  z-index: var(--z-canvas);
+  cursor: pointer;
+  list-style: none;
+  transition: background-color var(--duration-fast) var(--ease-out);
+  &::-webkit-details-marker { display: none; }
+  &:is(:hover, :focus-visible) { background: var(--bg-hover); }
+  & > svg { flex: none; transition: transform var(--duration-fast) var(--ease-out); }
+}
+.activity-round[open] > summary > svg { transform: rotate(90deg); }
+.activity-round-time { color: var(--text-primary); font-weight: 600; }
+.activity-round-preview { color: var(--text-secondary); font-weight: 400; flex: 1; }
+.activity-round[open] .activity-round-preview { visibility: hidden; }
+@media (pointer: coarse) { .activity-round > summary { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) {
+  .activity-round > summary, .activity-round > summary > svg { transition: none; }
+}
+.activity-round-errors { display: inline-flex; align-items: center; gap: 3px; color: var(--status-cancelled-fg); }
+.activity-round-events .log-line { scroll-margin-top: calc(var(--activity-top, 0px) + 40px); }
 .turn-boundary {
   display: flex;
   align-items: center;
@@ -178,10 +188,10 @@
 @media (pointer: coarse) { .turn-boundary { height: 24px; } }
 /* Keep long logs searchable and keyboard accessible while skipping offscreen
    layout. A collapsed row must forget its previously expanded height. */
-.activity-list > .activity-row:not([data-kind="message"], [data-error], .activity-reasoning-group, .activity-turn-group) {
+:is(.activity-list, .activity-round-events) > .activity-row:not([data-kind="message"], [data-error], .activity-reasoning-group, .activity-turn-group) {
   content-visibility: auto;
   contain-intrinsic-block-size: auto 260px;
-  &:not([data-expanded]) { block-size: calc(36px + var(--source-height, 0px)); }
+  &:not([data-expanded]) { block-size: 36px; }
 }
 .log-line {
   width: 100%;

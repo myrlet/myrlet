@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronLeft, ChevronRight, FileText } from "lucide-react";
-import type { HubClient } from "../../api/client";
 import type { RoundDetail, RoundSummary, TaskRecord } from "../../api/types";
-import { ROUND_END_REASON_LABELS, formatCompactDateTime, formatDuration, formatRoundCounts, formatTimestamp } from "../../format";
+import { formatCount, ROUND_END_REASON_LABELS, formatCompactDateTime, formatDuration, formatRoundCounts, formatTimestamp } from "../../format";
 import { roundOutcomeLabel, formatRoundTotals } from "../../model/taskRounds";
-import { useRoundHistory } from "../../state/useRoundHistory";
+import type { RoundHistoryState } from "../../state/useRoundHistory";
+import { tokenCount } from "../../model/triage";
+import { formatTokens } from "./TokenUsage";
 import { StepMeter } from "./ExecutionPlan";
 import { stepReport } from "./planSegments";
 
@@ -37,6 +38,8 @@ function RoundRow({
   const outcome = roundOutcomeLabel(round.reason, round.endedAtMs);
   const duration = round.endedAtMs === null ? null : formatDuration(round.startedAtMs, round.endedAtMs);
   const { knownSteps, completedSteps } = report ?? round;
+  const tokens = tokenCount(round.usage);
+  const usage = tokens == null ? null : `${formatCount(tokens)} reported tokens`;
   const count = formatRoundCounts(knownSteps, completedSteps);
   const steps = knownSteps ? `${count} steps` : "No steps reported";
   const tooltip = report ? `${report.done} completed · ${report.skipped} skipped` : `${steps} · By step count`;
@@ -51,7 +54,7 @@ function RoundRow({
         data-open={round.endedAtMs === null || undefined}
         aria-pressed={selected}
         aria-label={`Round ${round.number}, ${outcome}${round.hasResult ? ", result available" : ""}`}
-        aria-description={[formatTimestamp(round.startedAtMs), duration, steps].filter(Boolean).join(" · ")}
+        aria-description={[formatTimestamp(round.startedAtMs), duration, steps, usage].filter(Boolean).join(" · ")}
         onClick={onSelect}
       >
         <span className="round-row-time tabular" title={formatTimestamp(round.startedAtMs)}>
@@ -59,6 +62,11 @@ function RoundRow({
           <span>{time}</span>
           {inlineOutcome && <span className="round-row-outcome">{inlineOutcome}</span>}
           {round.hasResult && !allResults && <FileText size={12} aria-label="Result available" />}
+          {tokens != null && (
+            <span className="round-row-usage" title={usage ?? undefined}>
+              {formatTokens(tokens)}<span className="round-token-unit"> tok</span>
+            </span>
+          )}
         </span>
         {!commonOutcome && (
           <span className="round-row-outcome" title={outcome}>
@@ -81,9 +89,9 @@ function RoundRow({
   );
 }
 
-export function RoundList({ task, clientRef, active, selectedNumber, selectedDetail, select }: {
+export function RoundList({ task, history, active, selectedNumber, selectedDetail, select }: {
   task: TaskRecord;
-  clientRef: RefObject<HubClient | null>;
+  history: RoundHistoryState;
   active: boolean;
   selectedNumber: number;
   selectedDetail?: RoundDetail | null;
@@ -91,11 +99,7 @@ export function RoundList({ task, clientRef, active, selectedNumber, selectedDet
 }) {
   const { id: taskId, rounds: stats } = task;
   const latest = stats.current ?? stats.observed;
-  const { rounds: summaries, loading, loadingMore, error, hasMore, loadMore, retry, awaitingFirstPage } = useRoundHistory({
-    taskId,
-    clientRef,
-    revision: [stats.observed, stats.settled, stats.knownSteps, stats.completedSteps].join(":"),
-  });
+  const { rounds: summaries, loading, loadingMore, error, hasMore, loadMore, retry, awaitingFirstPage } = history;
   // Use one snapshot for the selected outcome, counts and segments. All other
   // rows have summaries only, so never infer their step order or estimates.
   const detail = active && selectedDetail?.taskId === taskId && selectedDetail.number === selectedNumber

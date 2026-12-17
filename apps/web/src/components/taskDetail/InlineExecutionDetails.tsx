@@ -1,7 +1,7 @@
 import type { RefObject } from "react";
 
 import type { HubClient } from "../../api/client";
-import type { TaskRecord } from "../../api/types";
+import type { RoundSummary, TaskRecord } from "../../api/types";
 import type { ActivityHint } from "../../state/useTaskActivity";
 import { useActivityAutoRead } from "../../state/useActivityAutoRead";
 import { useTaskActivity } from "../../state/useTaskActivity";
@@ -10,6 +10,7 @@ import { ActivityTabView } from "./ActivityTabView";
 
 export interface InlineExecutionDetailsProps {
   readonly task: TaskRecord;
+  readonly rounds: readonly RoundSummary[];
   readonly clientRef: RefObject<HubClient | null>;
   readonly fallback?: { label: string; text: string; open: () => void };
   readonly activityHint?: ActivityHint | null;
@@ -18,6 +19,7 @@ export interface InlineExecutionDetailsProps {
 
 export function InlineExecutionDetails({
   task,
+  rounds,
   clientRef,
   activityHint = null,
   fallback,
@@ -48,6 +50,7 @@ export function InlineExecutionDetails({
       ) : <ActivityTabView
         task={task}
         activity={activity}
+        rounds={rounds}
         onCopyText={onCopyText}
       />}
     </section>

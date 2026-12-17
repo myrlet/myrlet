@@ -13,7 +13,7 @@ export function boundaryRow(rows: HTMLCollection, y: number, first: boolean): El
   }
   const row = rows[first ? low : low - 1];
   if (!row) return null;
-  const group = row.querySelector('details[open] > .activity-children');
+  const group = row.querySelector(':scope > details[open] > :is(.activity-children, .activity-round-events), :scope > .activity-round-events');
   if (group && group.getBoundingClientRect().top < y && group.getBoundingClientRect().bottom > y) {
     return boundaryRow(group.children, y, first);
   }
@@ -23,7 +23,10 @@ export function boundaryRow(rows: HTMLCollection, y: number, first: boolean): El
 function boundary(rows: HTMLCollection, y: number, first: boolean) {
   const row = boundaryRow(rows, y, first);
   if (!row) return null;
-  const item = row.hasAttribute("data-seq") ? row : row.querySelector(first ? "[data-seq]" : "[data-seq]:last-child");
+  if (row.hasAttribute("data-seq")) return Number(row.getAttribute("data-seq"));
+  const edge = row.getAttribute(first ? "data-first-seq" : "data-last-seq");
+  if (edge != null) return Number(edge);
+  const item = row.querySelector(first ? "[data-seq]" : "[data-seq]:last-child");
   return item ? Number(item.getAttribute("data-seq")) : null;
 }
 
@@ -34,7 +37,7 @@ export function useActivityViewport(listRef: RefObject<HTMLUListElement | null>,
   useEffect(() => {
     const list = listRef.current;
     const ruler = strip.current;
-    const bar = ruler?.closest(".activity-controls");
+    const bar = ruler?.closest<HTMLElement>(".activity-controls");
     const reader = bar?.closest(".detail-body");
     const split = bar?.closest(".bench-split");
     if (!list || !ruler || !bar || !reader) return;
@@ -43,6 +46,8 @@ export function useActivityViewport(listRef: RefObject<HTMLUListElement | null>,
       frame = 0;
       if (!list || !ruler || !bar || !reader) return;
       const port = split && getComputedStyle(reader).overflowY === "visible" ? split : reader;
+      const height = `${bar.offsetHeight}px`;
+      if (list.style.getPropertyValue("--activity-top") !== height) list.style.setProperty("--activity-top", height);
       const top = bar.getBoundingClientRect().bottom;
       const bottom = port.getBoundingClientRect().bottom;
       if (top >= bottom) return;
