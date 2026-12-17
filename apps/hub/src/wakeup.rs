@@ -3,9 +3,9 @@
 //! One background loop ([`spawn_wakeup_loop`]) owns every piece of scheduling state: the scan
 //! position, the per-Task hint rotation, and the refused-Context marks. Other paths only
 //! signal it: [`request_wakeup`] requests a coalesced pass, [`context_refused`] reports a
-//! claim refused with `ContextSnapshotTooLarge`, and [`context_changed`] reports a Prompt or
-//! Task edit that may change a Context size. A hint is only an optimization; the claim
-//! transaction remains the final eligibility guard.
+//! claim refused with `ContextSnapshotTooLarge`, [`prompt_changed`] reports a scoped Prompt edit,
+//! and [`context_changed`] reports a Task edit that may change a Context size. A hint is only
+//! an optimization; the claim transaction remains the final eligibility guard.
 //!
 //! The first hint for a Task honors the soft routing preferences in this order:
 //! `preferredWorkerId`, then a Worker whose Hub-stored `roles` include `preferredRole`,
@@ -32,7 +32,9 @@ use tokio::task::JoinHandle;
 
 use crate::state::{now_ms, HubState};
 use crate::ws::build_hub_frame;
-use protocol::{HubWakeupPayload, TaskCursor, TaskDefinition, TaskId, WorkerId, WorkerWireKind};
+use protocol::{
+    HubWakeupPayload, PromptScope, TaskCursor, TaskDefinition, TaskId, WorkerId, WorkerWireKind,
+};
 use store::inventory::SchedulingWorker;
 
 const WAKEUP_SCAN_LIMIT: usize = 100;
@@ -61,10 +63,18 @@ pub(crate) fn context_refused(state: &HubState, task_id: &TaskId, worker_id: &Wo
         .insert((task_id.clone(), worker_id.clone()));
 }
 
-/// A Prompt write or Task edit may have changed a Context: hint refused pairs again.
+/// A Task edit may have changed a Context: hint refused pairs again.
 pub(crate) fn context_changed(state: &HubState) {
     signals(state).context_changed = true;
     request_wakeup(state);
+}
+
+/// A scoped Prompt write may have changed a Context; a named Prompt never enters any claim
+/// snapshot, so editing or deleting one keeps refusal marks and wakeup scheduling unchanged.
+pub(crate) fn prompt_changed(state: &HubState, prompt_id: &str) {
+    if !matches!(PromptScope::parse(prompt_id), Some(PromptScope::Named(_))) {
+        context_changed(state);
+    }
 }
 
 fn signals(state: &HubState) -> std::sync::MutexGuard<'_, WakeupSignals> {
@@ -505,6 +515,51 @@ mod tests {
         assert_eq!(next_in_rotation(&eligible, &b.worker_id), Some(2));
         assert_eq!(next_in_rotation(&eligible, &c.worker_id), Some(0));
         assert_eq!(next_in_rotation(&[], &a.worker_id), None);
+    }
+
+    /// A named Prompt write neither sets the scoped-change signal nor clears refused pairs;
+    /// a scoped Prompt write still does both.
+    #[test]
+    fn named_prompt_writes_preserve_claim_refusals_and_scoped_writes_clear_them() {
+        let (_home, state) = test_state();
+        let workers = [worker("00000000000A0000"), worker("00000000000B0000")];
+        let task = TaskId::new("0000000000000001");
+        context_refused(&state, &task, &workers[0].worker_id);
+        let mut scheduler = Scheduler::default();
+        scheduler.absorb(std::mem::take(&mut *signals(&state)));
+
+        prompt_changed(&state, "review");
+        {
+            let pending = signals(&state);
+            assert!(
+                !pending.context_changed,
+                "named Prompt set a Context change"
+            );
+        }
+        scheduler.absorb(std::mem::take(&mut *signals(&state)));
+        let refs: Vec<&SchedulingWorker> = workers.iter().collect();
+        assert_eq!(
+            scheduler.tasks[&task]
+                .next_worker(&refs, &definition())
+                .map(|worker| worker.worker_id.clone()),
+            Some(workers[1].worker_id.clone()),
+            "named Prompt edit must not re-hint the refused Worker first"
+        );
+
+        prompt_changed(&state, "hub");
+        assert!(
+            signals(&state).context_changed,
+            "scoped Prompt signals change"
+        );
+        scheduler.absorb(std::mem::take(&mut *signals(&state)));
+        assert_eq!(
+            scheduler.tasks[&task]
+                .next_worker(&refs, &definition())
+                .map(|worker| worker.worker_id.clone()),
+            Some(workers[0].worker_id.clone()),
+            "scoped Prompt edit clears the refusal"
+        );
+        assert_eq!(scheduler.tasks[&task].refused.len(), 0);
     }
 
     /// A refused pair is skipped, even as the first choice, until a Context change signal;

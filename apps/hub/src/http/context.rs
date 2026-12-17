@@ -13,7 +13,7 @@ use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
 use crate::http::{read_bounded_json, run_bounded};
 use crate::state::{now_ms, HubState};
-use crate::wakeup::context_changed;
+use crate::wakeup::prompt_changed;
 
 pub async fn list_prompts(
     State(state): State<HubState>,
@@ -42,7 +42,7 @@ pub async fn put_prompt(
     run_bounded(state.clone(), async move {
         let request: PutPromptRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
         let prompt = state.store.put_prompt(id, request, now_ms()).await?;
-        context_changed(&state);
+        prompt_changed(&state, &prompt.id);
         Ok(Json(prompt).into_response())
     })
     .await
@@ -56,7 +56,7 @@ pub async fn delete_prompt(
     require_admin(&state, &headers).await?;
     run_bounded(state.clone(), async move {
         let response = state.store.delete_prompt(id).await?;
-        context_changed(&state);
+        prompt_changed(&state, &response.id);
         Ok(Json(response).into_response())
     })
     .await

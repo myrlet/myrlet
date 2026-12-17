@@ -370,6 +370,23 @@ async fn an_oversized_claim_stops_wakeups_until_the_context_fits_again() {
     assert_eq!(rejected.0, 409, "{}", rejected.1);
     assert_eq!(rejected.1["error"], "ContextSnapshotTooLarge");
 
+    // Editing or deleting an unrelated named Prompt leaves the oversized Context and its
+    // refusal marks unchanged, so it must not re-hint the queued Task.
+    assert_eq!(
+        put(
+            &hub,
+            "/v1/prompts/review",
+            r#"{"text":"Named review prompt."}"#
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(
+        delete(&hub, "/v1/prompts/review", common::ADMIN).await.0,
+        200
+    );
+
     // The background scan runs every second and re-hints an unclaimed Task every second;
     // the unchanged oversized Context must not be hinted to this Worker again.
     assert!(

@@ -1017,6 +1017,19 @@ async fn only_admin_marks_and_content_never_edits() {
     assert_eq!(worker_mark.0, 403, "{}", worker_mark.1);
     assert_eq!(worker_mark.1["error"], "Forbidden");
 
+    // A missing message ID returns the same Admin-only refusal, not an existence-revealing 404.
+    let missing_mark = hub
+        .request(
+            "PATCH",
+            "/v1/inbox/msg_00000000000000000000000000000000",
+            Some(&credential),
+            Some("m-missing"),
+            Some(r#"{"read":true}"#),
+        )
+        .await;
+    assert_eq!(missing_mark.0, 403, "{}", missing_mark.1);
+    assert_eq!(missing_mark.1["error"], "Forbidden");
+
     let admin_write = hub
         .post_admin(
             "/v1/inbox",

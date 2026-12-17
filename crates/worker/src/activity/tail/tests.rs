@@ -1469,6 +1469,90 @@ fn pi_duplicate_tool_events_keep_one_terminal_row_and_sequence() {
 }
 
 #[test]
+fn pi_restart_keeps_terminal_correlation_tombstone_for_duplicate_start() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = test_tailer(HarnessKind::Pi, ActivityCheckpoint::fresh());
+    append(
+        &events,
+        &json!({"type":"tool_execution_start","toolCallId":"t1","toolName":"bash","args":{"command":"echo first"}}),
+    );
+    append_tool_completion(&events, HarnessKind::Pi, false, "first result");
+    let first = tailer.poll(&events);
+    assert_eq!(first.items.len(), 1);
+    let seq = first.items[0].seq;
+    assert_eq!(status(&first.items[0]), Some(ActivityStatus::Completed));
+    let checkpoint = tailer.checkpoint();
+    assert_eq!(
+        checkpoint.terminal,
+        vec![TerminalCorrelation {
+            key: "pi-tool:t1".into(),
+            seq,
+        }]
+    );
+
+    // Restart and observe a duplicate start plus late progress for the terminal tool.
+    let mut resumed = test_tailer(HarnessKind::Pi, checkpoint.clone());
+    append(
+        &events,
+        &json!({"type":"tool_execution_start","toolCallId":"t1","toolName":"bash","args":{"command":"duplicate"}}),
+    );
+    append(
+        &events,
+        &json!({"type":"tool_execution_update","toolCallId":"t1",
+            "partialResult":{"content":[{"type":"text","text":"late"}]}}),
+    );
+    let duplicate = resumed.poll(&events);
+    assert!(
+        duplicate.items.is_empty(),
+        "duplicate start/progress after restart must be ignored: {:?}",
+        duplicate.items
+    );
+    assert_eq!(duplicate.next_seq, checkpoint.next_seq);
+    assert!(resumed.finish(&events).items.is_empty());
+}
+
+#[test]
+fn pi_restart_keeps_terminal_correlation_tombstone_for_snapshot_result() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = test_tailer(HarnessKind::Pi, ActivityCheckpoint::fresh());
+    append(
+        &events,
+        &json!({"type":"tool_execution_start","toolCallId":"t1","toolName":"bash","args":{"command":"echo first"}}),
+    );
+    append_tool_completion(&events, HarnessKind::Pi, false, "first result");
+    let first = tailer.poll(&events);
+    assert_eq!(first.items.len(), 1);
+    let seq = first.items[0].seq;
+    let checkpoint = tailer.checkpoint();
+
+    let mut resumed = test_tailer(HarnessKind::Pi, checkpoint);
+    append(
+        &events,
+        &json!({"type":"agent_end","messages":[{
+            "role":"user",
+            "content":[{"type":"toolResult","toolCallId":"t1",
+                "content":[{"type":"text","text":"snapshot duplicate"}],"isError":true}]
+        }]}),
+    );
+    let snapshot = resumed.poll(&events);
+    assert!(
+        snapshot
+            .items
+            .iter()
+            .all(|item| !matches!(item.data, ActivityData::ToolCall(_))),
+        "snapshot must not create a second terminal tool row: {:?}",
+        snapshot.items
+    );
+    let after = resumed.checkpoint();
+    assert_eq!(after.terminal.len(), 1);
+    assert_eq!(after.terminal[0].key, "pi-tool:t1");
+    assert_eq!(after.terminal[0].seq, seq);
+    assert!(resumed.finish(&events).items.is_empty());
+}
+
+#[test]
 fn pi_bounded_progress_is_preserved_in_the_checkpoint_and_restored_incomplete_item() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");

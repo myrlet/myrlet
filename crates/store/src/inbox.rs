@@ -306,13 +306,15 @@ pub(crate) fn update_message(
         .validate()
         .map_err(|e| StoreError::invalid(e.to_string()))?;
     let digest = digest_request(&(id, request))?;
+    // The shared read marker is Admin-only. Authorize before loading the row so a non-Admin
+    // cannot distinguish an existing message ID from a missing one by its status code.
+    if matches!(request, UpdateMessageRequest::Read(_)) && !matches!(caller, Coordinator::Admin) {
+        return Err(StoreError::Forbidden);
+    }
     let tx = conn.transaction()?;
     let mut message = load_message(&tx, id)?;
     match request {
         UpdateMessageRequest::Read(_) => {
-            if !matches!(caller, Coordinator::Admin) {
-                return Err(StoreError::Forbidden);
-            }
             let scope = IdempotencyScope::new("inbox.update", caller.owner(), key);
             if let Some(hit) = check_idempotency(&tx, scope.clone(), &digest)? {
                 return Ok((serde_json::from_str(&hit.response_json)?, None, true));
