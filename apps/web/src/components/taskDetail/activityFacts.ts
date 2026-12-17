@@ -82,6 +82,15 @@ export function preview(text: string | null | undefined): string | null {
   return text.length > PREVIEW_CHARS ? `${text.slice(0, PREVIEW_CHARS)}…` : text;
 }
 
+/**
+ * A legacy empty or whitespace-only message row is a historical placeholder, not displayable
+ * Activity. The stored item and its original `seq` stay untouched; the timeline just never
+ * renders it as a blank Message row.
+ */
+export function isMessagePlaceholder(item: ActivityItem): boolean {
+  return item.kind === "message" && item.data.text.trim() === "";
+}
+
 export function formatDuration(durationMs: number | null | undefined): string | null {
   if (durationMs == null) return null;
   if (durationMs < 1000) return `${durationMs}ms`;

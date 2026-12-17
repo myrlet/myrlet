@@ -1067,3 +1067,80 @@ fn malformed_utf8_does_not_shift_the_next_records_raw_boundary() {
         "the next record uses its raw byte offset, not the expanded lossy length"
     );
 }
+
+#[test]
+fn pi_empty_final_snapshot_closes_streamed_text_without_blank_or_incomplete_rows() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = test_tailer(HarnessKind::Pi, ActivityCheckpoint::fresh());
+    append(&events, &json!({"type":"session","id":"s"}));
+    append(
+        &events,
+        &json!({"type":"message_start","message":{"role":"assistant"}}),
+    );
+    append(
+        &events,
+        &json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"draft"}}),
+    );
+    append(
+        &events,
+        &json!({"type":"message_end","message":{
+            "role":"assistant",
+            "content":[{"type":"text","text":"   "}],
+            "stopReason":"stop"
+        }}),
+    );
+    let batch = tailer.poll(&events);
+    let messages: Vec<_> = batch
+        .items
+        .iter()
+        .filter(|item| matches!(item.data, ActivityData::Message(_)))
+        .collect();
+    assert_eq!(messages.len(), 1);
+    assert_message(messages[0], "draft");
+    assert_eq!(status(messages[0]), Some(ActivityStatus::Completed));
+    let seq = messages[0].seq;
+
+    let end = tailer.finish(&events);
+    let final_message = end.items.iter().find(|item| item.seq == seq);
+    assert!(
+        final_message.is_none_or(|item| status(item) != Some(ActivityStatus::Incomplete)),
+        "an empty final snapshot must not leave the streamed text incomplete"
+    );
+    assert!(!end
+        .items
+        .iter()
+        .any(|item| matches!(item.data, ActivityData::Message(_))));
+}
+
+#[test]
+fn pi_whitespace_only_assistant_deltas_never_create_a_message_row() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = test_tailer(HarnessKind::Pi, ActivityCheckpoint::fresh());
+    append(
+        &events,
+        &json!({"type":"message_start","message":{"role":"assistant"}}),
+    );
+    append(
+        &events,
+        &json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" \n\t"}}),
+    );
+    append(
+        &events,
+        &json!({"type":"message_update","assistantMessageEvent":{"type":"text_end","contentIndex":0,"content":" \n\t"}}),
+    );
+    append(
+        &events,
+        &json!({"type":"tool_execution_start","toolCallId":"b1","toolName":"bash","args":{"command":"pwd"}}),
+    );
+    let batch = tailer.poll(&events);
+    assert!(!batch
+        .items
+        .iter()
+        .any(|item| matches!(item.data, ActivityData::Message(_))));
+    assert!(batch
+        .items
+        .iter()
+        .any(|item| matches!(item.data, ActivityData::ToolCall(_))));
+}

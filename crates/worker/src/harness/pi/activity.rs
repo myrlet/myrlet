@@ -111,6 +111,8 @@ struct MessageState {
 enum BlockState {
     Text {
         text: String,
+        /// Native `text_end` or the final message snapshot has closed this block.
+        completed: bool,
     },
     Thinking {
         display: Option<String>,

@@ -313,3 +313,229 @@ fn pi_protocol_records_supply_facts_but_never_become_activity() {
         .iter()
         .all(|event| matches!(event.data, p::ActivityData::Lifecycle(_))));
 }
+
+#[test]
+fn pi_empty_and_whitespace_assistant_blocks_around_tools_emit_no_message_rows() {
+    let stream = [
+        json!({"type":"session","id":"s-empty"}),
+        json!({"type":"message_start","message":{"role":"assistant"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_start","contentIndex":0}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_end","contentIndex":0,"content":""}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"toolcall_end","contentIndex":1,"toolCall":{"type":"toolCall","id":"t-empty","name":"bash","arguments":{"command":"echo hi"}}}}),
+        json!({"type":"message_end","message":{
+            "role":"assistant",
+            "content":[
+                {"type":"text","text":""},
+                {"type":"toolCall","id":"t-empty","name":"bash","arguments":{"command":"echo hi"}}
+            ],
+            "stopReason":"toolUse"
+        }}),
+        json!({"type":"tool_execution_start","toolCallId":"t-empty","toolName":"bash","args":{"command":"echo hi"}}),
+        json!({"type":"tool_execution_end","toolCallId":"t-empty","toolName":"bash","args":{"command":"echo hi"},
+               "result":{"content":[{"type":"text","text":"hi\n"}]},"isError":false,"durationMs":4}),
+        json!({"type":"message_start","message":{"role":"assistant"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"  \n\t"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_end","contentIndex":0,"content":"  \n\t"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"toolcall_end","contentIndex":1,"toolCall":{"type":"toolCall","id":"t-ws","name":"read","arguments":{"path":"notes.txt"}}}}),
+        json!({"type":"message_end","message":{
+            "role":"assistant",
+            "content":[
+                {"type":"text","text":"  \n\t"},
+                {"type":"toolCall","id":"t-ws","name":"read","arguments":{"path":"notes.txt"}}
+            ],
+            "stopReason":"toolUse"
+        }}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Pi, &stream);
+
+    assert!(
+        events
+            .iter()
+            .all(|event| !matches!(event.data, p::ActivityData::Message(_))),
+        "empty or whitespace-only assistant blocks must not become Message rows: {events:?}"
+    );
+    for id in ["t-empty", "t-ws"] {
+        assert!(
+            events.iter().any(|event| {
+                event.source_id.as_deref() == Some(id)
+                    && matches!(event.data, p::ActivityData::ToolCall(_))
+            }),
+            "the real tool call {id} is preserved"
+        );
+    }
+}
+
+#[test]
+fn pi_nonblank_delta_is_retained_and_completed_on_empty_text_end() {
+    let stream = [
+        json!({"type":"message_start","message":{"role":"assistant"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"partial "}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"text"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_end","contentIndex":0,"content":""}}),
+        json!({"type":"message_end","message":{
+            "role":"assistant",
+            "content":[{"type":"text","text":"   "}],
+            "stopReason":"stop"
+        }}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Pi, &stream);
+    let messages: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.data {
+            p::ActivityData::Message(data) => Some((event.key.as_deref(), data)),
+            _ => None,
+        })
+        .collect();
+
+    assert!(
+        !messages.is_empty(),
+        "the observed nonblank delta is preserved"
+    );
+    assert!(messages.iter().all(|(_, data)| data.text.trim() != ""));
+    assert_eq!(
+        messages.last().unwrap().1.status,
+        p::ActivityStatus::Completed,
+        "an empty text_end and final snapshot must not leave the message running"
+    );
+    assert_eq!(messages.last().unwrap().1.text, "partial text");
+    assert!(
+        messages.iter().all(|(key, _)| *key == messages[0].0),
+        "every observation of the block keeps one identity"
+    );
+}
+
+#[test]
+fn pi_empty_final_snapshot_without_text_end_completes_streamed_text() {
+    for content in [json!([{"type":"text","text":""}]), json!([])] {
+        let stream = [
+            json!({"type":"message_start","message":{"role":"assistant"}}),
+            json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"draft response"}}),
+            json!({"type":"message_end","message":{
+                "role":"assistant",
+                "content":content,
+                "stopReason":"stop"
+            }}),
+        ]
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+        let (events, _) = parse(execution::HarnessKind::Pi, &stream);
+        let messages: Vec<_> = events
+            .iter()
+            .filter_map(|event| match &event.data {
+                p::ActivityData::Message(data) => Some(data),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            messages.last().expect("message retained").text,
+            "draft response"
+        );
+        assert_eq!(
+            messages.last().unwrap().status,
+            p::ActivityStatus::Completed,
+            "the final snapshot closes the draft instead of leaving it incomplete"
+        );
+    }
+}
+
+#[test]
+fn pi_final_snapshot_supersedes_conflicting_streamed_text() {
+    let stream = [
+        json!({"type":"message_start","message":{"role":"assistant"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"draft"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_end","contentIndex":0,"content":"block final"}}),
+        json!({"type":"message_end","message":{
+            "role":"assistant",
+            "content":[{"type":"text","text":"authoritative snapshot"}],
+            "stopReason":"stop"
+        }}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Pi, &stream);
+    let messages: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.data {
+            p::ActivityData::Message(data) => Some((event.key.as_deref(), data)),
+            _ => None,
+        })
+        .collect();
+    let (last_key, last) = messages.last().expect("final message projected");
+    assert_eq!(last.text, "authoritative snapshot");
+    assert_eq!(last.status, p::ActivityStatus::Completed);
+    assert!(messages.iter().all(|(key, _)| key == last_key));
+}
+
+#[test]
+fn pi_mixed_text_reasoning_and_tool_blocks_keep_display_safe_rows() {
+    let stream = [
+        json!({"type":"message_start","message":{"role":"assistant"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"thinking_start","contentIndex":0}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","contentIndex":0,"delta":"secret raw reasoning"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"thinking_end","contentIndex":0,"content":"secret raw reasoning"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":1,"delta":"Visible answer"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"toolcall_end","contentIndex":2,"toolCall":{"type":"toolCall","id":"mixed-tool","name":"bash","arguments":{"command":"pwd"}}}}),
+        json!({"type":"message_end","message":{
+            "role":"assistant",
+            "content":[
+                {"type":"thinking","thinking":"secret raw reasoning"},
+                {"type":"text","text":"Visible answer"},
+                {"type":"toolCall","id":"mixed-tool","name":"bash","arguments":{"command":"pwd"}}
+            ],
+            "stopReason":"toolUse"
+        }}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Pi, &stream);
+
+    let messages: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.data {
+            p::ActivityData::Message(data) => Some(data.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(messages.last(), Some(&"Visible answer"));
+    assert!(events.iter().any(|event| matches!(
+        &event.data,
+        p::ActivityData::ToolCall(data) if data.name == "bash"
+    )));
+    assert!(events
+        .iter()
+        .any(|event| matches!(event.data, p::ActivityData::Reasoning(_))));
+    for event in &events {
+        let serialized = serde_json::to_string(&event.data).unwrap();
+        assert!(!serialized.contains("secret raw reasoning"), "{serialized}");
+    }
+}
+
+#[test]
+fn pi_whitespace_only_interrupted_stream_projects_no_blank_running_row() {
+    let stream = [
+        json!({"type":"message_start","message":{"role":"assistant"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" \n\t"}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Pi, &stream);
+    assert!(events
+        .iter()
+        .all(|event| !matches!(event.data, p::ActivityData::Message(_))));
+}
