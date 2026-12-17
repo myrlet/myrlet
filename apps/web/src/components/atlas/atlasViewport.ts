@@ -171,12 +171,7 @@ function frameBoundsAtScale(
   return { scale, panX, panY };
 }
 
-/** Whole-atlas frame used by `Fit` and `F`: dynamically fits all visible content. */
-export function fitWholeAtlas(
-  width: number,
-  height: number,
-  bounds: AtlasFramingBounds,
-): AtlasView {
+export function atlasFitArea(width: number, height: number) {
   const compactStage = width <= 720;
   const padLeft = compactStage ? 12 : FIT_PAD_LEFT;
   const padRight = FIT_PAD_X;
@@ -184,6 +179,12 @@ export function fitWholeAtlas(
   const padBottom = compactStage ? 84 : FIT_PAD_BOTTOM;
   const availW = Math.max(1, width - padLeft - padRight);
   const availH = Math.max(1, height - padTop - padBottom);
+  return { width: availW, height: availH, padLeft, padRight, padTop, padBottom };
+}
+
+/** Whole-atlas frame used by `Fit` and `F`: dynamically fits all visible content. */
+export function fitWholeAtlas(width: number, height: number, bounds: AtlasFramingBounds): AtlasView {
+  const { width: availW, height: availH, padLeft, padRight, padTop, padBottom } = atlasFitArea(width, height);
   /* Fit is the explicit "show everything" action. It may dip below the manual
      zoom floor when the only way to contain every bound is a very small scale. */
   const scale = solveFitScale(availW, availH, bounds, MIN_FIT_SCALE, FIT_MAX_SCALE);

@@ -181,6 +181,7 @@ export function placementPriority(task: SnapshotTaskSummary): number {
     case "running": case "starting": case "closing": case "active": return 0;
     case "queued": case "held": case "pending": return 1;
     case "idle": return 2;
+    case "finished": case "cancelled": return 4;
     default: return 3;
   }
 }

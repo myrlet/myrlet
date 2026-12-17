@@ -17,8 +17,8 @@ interface UseAtlasOffsetsResult {
   readonly resetPositions: (ids: readonly string[]) => void;
 }
 
-export function useAtlasOffsets(storageKey: string): UseAtlasOffsetsResult {
-  const [offsets, setOffsetsState] = useState<AtlasOffsets>(() => readStoredOffsets(storageKey));
+export function useAtlasOffsets(storageKey: string | null): UseAtlasOffsetsResult {
+  const [offsets, setOffsetsState] = useState<AtlasOffsets>(() => storageKey ? readStoredOffsets(storageKey) : {});
   const offsetsRef = useRef<AtlasOffsets>(offsets);
   const storageKeyRef = useRef(storageKey);
 
@@ -31,14 +31,14 @@ export function useAtlasOffsets(storageKey: string): UseAtlasOffsetsResult {
   useEffect(() => {
     if (storageKeyRef.current === storageKey) return;
     storageKeyRef.current = storageKey;
-    const stored = readStoredOffsets(storageKey);
+    const stored = storageKey ? readStoredOffsets(storageKey) : {};
     offsetsRef.current = stored;
     setOffsetsState(stored);
   }, [storageKey]);
 
   const saveOffsets = useCallback((next: AtlasOffsets) => {
     setOffsets(next);
-    writeStoredOffsets(storageKeyRef.current, next);
+    if (storageKeyRef.current) writeStoredOffsets(storageKeyRef.current, next);
   }, [setOffsets]);
 
   const resetPositions = useCallback((ids: readonly string[]) => {

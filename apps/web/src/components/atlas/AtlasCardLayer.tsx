@@ -2,12 +2,14 @@
 
 import type { WorkerRecord } from "../../api/types";
 import { AtlasTaskNode } from "./AtlasTaskNode";
-import { projectedCardHeight } from "./atlasProjection";
+import { cardWidthFor, projectedCardHeight } from "./atlasProjection";
 import type { AtlasCardMetrics } from "./atlasProjection";
+import type { TileSize } from "./tiledLayout";
 import type { AtlasDensity } from "./atlasViewport";
 import type { AtlasNode, AtlasPosition } from "../workAtlasLayout";
 
 interface AtlasCardLayerProps {
+  readonly tileSize?: TileSize;
   readonly summaryOnly: boolean;
   readonly nodes: readonly AtlasNode[];
   readonly positions: ReadonlyMap<string, AtlasPosition>;
@@ -31,6 +33,7 @@ interface AtlasCardLayerProps {
 
 export function AtlasCardLayer({
   nodes,
+  tileSize,
   summaryOnly,
   positions,
   selectedTaskId,
@@ -55,15 +58,17 @@ export function AtlasCardLayer({
         const position = positions.get(task.id) ?? node;
         return (
           <AtlasTaskNode
+            tileSize={tileSize}
             summaryOnly={summaryOnly}
             key={task.id} task={task} x={position.x} y={position.y}
-            cardWidth={cardMetrics?.width}
+            cardWidth={cardMetrics && cardWidthFor(cardMetrics, task.id)}
             cardHeight={cardMetrics ? projectedCardHeight(task, cardMetrics) : undefined}
             selected={task.id === selectedTaskId} hovered={task.id === hoveredTaskId}
             dragging={task.id === draggingTaskId} density={density}
             /* A filtered-out card is muted by the filter, not doubled up with
                the selection-focus dimming. */
             dimmed={
+              (!cardMetrics || relationTaskIds.size > 1 || selectedTaskId !== null) &&
               filteredOutIds === null &&
               zoomedId !== task.id &&
               focusedTaskId !== null &&

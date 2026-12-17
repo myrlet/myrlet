@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 
 import type { SpatialGroup } from "../spatialLayout";
-import { NODE_HEIGHT, NODE_WIDTH } from "../workAtlasLayout";
+import { cardWidthFor, type AtlasCardMetrics } from "./atlasProjection";
 import { computeConnectedSubgraph } from "../workAtlasLayout";
 import type { AtlasEdge, AtlasPosition, AtlasView } from "../workAtlasLayout";
 import { ATLAS_EDGE_CLEARANCE } from "./atlasViewport";
@@ -16,6 +16,7 @@ export function useRelationFocus({
   stageRef,
   groups,
   edges,
+  metrics,
   positions,
   setView,
   expandGroup,
@@ -23,6 +24,7 @@ export function useRelationFocus({
   readonly stageRef: MutableRefObject<HTMLElement | null>;
   readonly groups: readonly SpatialGroup[];
   readonly edges: readonly AtlasEdge[];
+  readonly metrics: AtlasCardMetrics;
   readonly positions: ReadonlyMap<string, AtlasPosition>;
   readonly setView: Dispatch<SetStateAction<AtlasView>>;
   readonly expandGroup: (group: SpatialGroup) => void;
@@ -45,20 +47,19 @@ export function useRelationFocus({
       const stageHeight = element.clientHeight;
       if (stageWidth <= 0 || stageHeight <= 0) return;
       const subgraph = computeConnectedSubgraph(taskId, edges);
-      const points = [...subgraph.nodeIds]
-        .map((id) => positions.get(id))
-        .filter((position): position is { x: number; y: number } => position !== undefined);
-      if (points.length === 0) return;
       let minX = Infinity;
       let minY = Infinity;
       let maxX = -Infinity;
       let maxY = -Infinity;
-      for (const point of points) {
+      for (const id of subgraph.nodeIds) {
+        const point = positions.get(id);
+        if (!point) continue;
         minX = Math.min(minX, point.x);
         minY = Math.min(minY, point.y);
-        maxX = Math.max(maxX, point.x + NODE_WIDTH);
-        maxY = Math.max(maxY, point.y + NODE_HEIGHT);
+        maxX = Math.max(maxX, point.x + cardWidthFor(metrics, id));
+        maxY = Math.max(maxY, point.y + metrics.standardHeight);
       }
+      if (!Number.isFinite(minX)) return;
       const width = Math.max(1, maxX - minX);
       const height = Math.max(1, maxY - minY);
       /* The split Workbench is a flex sibling: the stage width already excludes
@@ -80,7 +81,7 @@ export function useRelationFocus({
         panY: 40 + (availableHeight - clearance - height * scale) / 2 - minY * scale,
       });
     },
-    [edges, groups, positions, expandGroup, setView, stageRef],
+    [edges, groups, metrics, positions, expandGroup, setView, stageRef],
   );
 
   /* Expand first, frame once the collapsed group's cards exist again. */

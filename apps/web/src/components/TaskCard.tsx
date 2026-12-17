@@ -3,6 +3,7 @@ import { ModelGlyph } from "./workers/ModelGlyph";
 import { Tooltip } from "../shared/ui/Tooltip";
 import { Activity, ArrowUpRight, CalendarClock, Check, Copy, CornerDownRight, FileText, Layers, Lock, Timer, X, ZoomIn, ZoomOut } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
+import type { TileSize } from "./atlas/tiledLayout";
 import type { AtlasDensity } from "./atlas/atlasViewport";
 import { StepMark, stepStatusLabel } from "./taskDetail/ExecutionPlan";
 import { hasStepEstimate } from "./taskDetail/planSegments";
@@ -16,6 +17,7 @@ import type { TaskPresentation } from "../model/taskPresentation";
 
 export interface TaskCardProps {
   readonly presentation: TaskPresentation;
+  readonly tileSize?: TileSize;
   readonly summaryOnly?: boolean;
   readonly onZoom?: () => void;
   readonly zoomed?: boolean;
@@ -135,8 +137,8 @@ function RoundCount({ count }: { count: number }) {
 }
 
 /** The open Round and the cross-Round Snapshot counts are different scopes. */
-export function CardPlan({ model: m, slotShown, expanded }: {
-  model: TaskPresentation; slotShown?: boolean; expanded?: boolean;
+export function CardPlan({ model: m, slotShown, expanded, roomy }: {
+  model: TaskPresentation; slotShown?: boolean; expanded?: boolean; roomy?: boolean;
 }) {
   const { currentPlan, progress, roundNumber, signal } = m;
   const { knownSteps, completedSteps } = currentPlan ?? progress;
@@ -147,7 +149,7 @@ export function CardPlan({ model: m, slotShown, expanded }: {
   const held = slotShown ? (knownSteps ? null : "Between rounds") : `${slotLabel(m.worker.slotId) ?? "Slot"} held`;
   const note = stale ? signal.text : idle ? held : currentPlan?.focus;
   const missing = currentPlan && m.observedRounds > 1 ? "No steps reported this round" : "No steps reported";
-  const room = (currentPlan?.note ? 1 : 3) - (m.downstreamTasks.length ? 1 : 0);
+  const room = (currentPlan?.note && !roomy ? 1 : 3) - (m.downstreamTasks.length ? 1 : 0);
   const remaining = expanded && !stale ? currentPlan?.remaining.slice(0, room) : undefined;
   return (
     <span className="triage-plan triage-progress" title={signal.ariaText}>
@@ -169,7 +171,7 @@ export function CardPlan({ model: m, slotShown, expanded }: {
           <span className="truncate">{m.status === "running" ? missing : m.stateFacts?.detail}</span>
         )}
       </span>
-      {remaining && remaining.length > 1 && remaining.some(hasStepEstimate) && (
+      {!roomy && remaining && remaining.length > 1 && remaining.some(hasStepEstimate) && (
         <span className="triage-estimates" aria-hidden>Est.</span>
       )}
       {remaining?.map(step => (
@@ -179,7 +181,8 @@ export function CardPlan({ model: m, slotShown, expanded }: {
           <span className="visually-hidden">{stepStatusLabel(step.status)} </span>
           <span className="truncate">{step.title}</span>
           {hasStepEstimate(step) && <span className="tabular">
-            <span className={remaining.length > 1 ? "visually-hidden" : undefined}>Est. </span>{formatCount(step.estimateMin)}m
+            <span className={roomy || remaining.length > 1 ? "visually-hidden" : undefined}>Est. </span>
+            {roomy && <span aria-hidden>≈</span>}{formatCount(step.estimateMin)}m
           </span>}
         </span>
       ))}
@@ -315,6 +318,7 @@ export const TaskCard = memo(function TaskCard({
   slot,
   density,
   summaryOnly,
+  tileSize,
   onZoom,
   zoomed,
 }: TaskCardProps) {
@@ -323,6 +327,11 @@ export const TaskCard = memo(function TaskCard({
   const expanded = density === "expanded";
   const detailed = expanded || density === "detail";
   const status = m.kind === "execution" ? m.status : null;
+  const roomy = tileSize === "large";
+  const quietRun = status === "running" && !m.currentPlan?.focus && !m.currentPlan?.remaining.length;
+  const showContext = !!tileSize && (status === "idle" || quietRun);
+  const showResult = showContext || (status === "idle" && (expanded || (detailed && slot)));
+  const showOutputs = roomy && showContext && (m.totalArtifacts > 0 || m.links.length > 0);
   const showHistory = (status === "cancelled" || (summaryOnly && status === "finished")) && m.progress.knownSteps > 0;
   const planShown = showHistory || !!m.stateFacts;
   const showMetrics = m.kind === "execution" && density !== "compact" &&
@@ -362,7 +371,7 @@ export const TaskCard = memo(function TaskCard({
           <div className="triage-excerpt">{m.cancelReason || m.promptExcerpt}</div>
         )}
         {planShown
-          ? <CardPlan model={m} slotShown={!!slot} expanded={expanded} />
+          ? <CardPlan model={m} slotShown={!!slot} expanded={expanded} roomy={roomy} />
           : <TriageBody model={m} density={density} />}
         {expanded && m.stateFacts && !!downstreamTasks.length && (
           <span className="triage-downstream-title truncate" title={downstreamTasks[0].title}>
@@ -370,15 +379,19 @@ export const TaskCard = memo(function TaskCard({
             {downstreamTasks.length > 1 && ` +${downstreamTasks.length - 1}`}
           </span>
         )}
-        {(expanded || (detailed && slot)) && status === "idle" && m.resultPreview && (
+        {showResult && m.resultPreview && (
           <span className="triage-note"><FileText aria-label="Task Result" />{m.resultPreview}</span>
         )}
+        {showContext && !m.resultPreview && m.promptExcerpt && m.promptExcerpt !== m.title && (
+          <span className="triage-note"><span className="triage-prompt-label">Prompt · </span>{m.promptExcerpt}</span>
+        )}
+        {showOutputs && <CardOutputs model={m} expanded={false} />}
       </div>
       {showMetrics && <CardMetrics model={m} detailed={detailed} planShown={planShown} />}
       <div className="triage-footer flex items-center gap-1 text-muted">
         <CardCopy id={m.id} />
-        {m.kind === "execution" && (status !== "finished" || summaryOnly) && (
-          <CardPullRequests links={m.links} limit={summaryOnly ? 1 : expanded ? 4 : 2} />
+        {!showOutputs && m.kind === "execution" && (status !== "finished" || summaryOnly) && (
+          <CardPullRequests links={m.links} limit={summaryOnly ? 1 : expanded && !tileSize ? 4 : 2} />
         )}
         {expanded && m.runModel && <span className="triage-run-model truncate" title={m.runModel}>{m.runModel}</span>}
         {!expanded && !!downstreamTasks.length && m.stateFacts && (

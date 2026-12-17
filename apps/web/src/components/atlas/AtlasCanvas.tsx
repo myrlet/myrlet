@@ -101,6 +101,8 @@ export function AtlasCanvas({
     if (focus.overlayOpen) setTraceEnabled(false);
   }, [focus.overlayOpen]);
   const { layout, positions, edges, workerById, density, cardMetrics, filteredOutIds, relationTaskIds, selectedTaskId } = model;
+  const tileHeight = cardMetrics && cardMetrics.standardHeight * view.scale;
+  const tileSize = tileHeight && density === "expanded" ? (tileHeight >= 300 ? "large" : "medium") : undefined;
   return (
     <section
       ref={stageRef}
@@ -109,6 +111,7 @@ export function AtlasCanvas({
       aria-label={compact ? "Task relationships" : "Dependency graph canvas"}
       data-panning={compact ? undefined : panning}
       data-lod={lod}
+      data-tiled={!!cardMetrics || undefined}
       data-low-zoom={summaryOnly || undefined}
       onFocus={compact ? undefined : event => {
         const control = event.target;
@@ -162,6 +165,7 @@ export function AtlasCanvas({
               transformOrigin: "0 0",
               transform: `translate(${view.panX}px, ${view.panY}px) scale(${view.scale})`,
               "--atlas-zoom": view.scale,
+              "--tile-height": tileHeight,
             } as CSSProperties
           }
         >
@@ -182,6 +186,7 @@ export function AtlasCanvas({
             focusedTaskId={focus.hoveredTaskId ?? selectedTaskId}
             density={density}
             cardMetrics={cardMetrics}
+            tileSize={tileSize}
             zoomedId={focus.zoomedId} onFit={focus.onFit}
             onZoom={focus.onZoom}
             onHover={focus.onHover}

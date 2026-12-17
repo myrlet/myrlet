@@ -630,17 +630,17 @@
 
 /* At reading zoom, time and actions fit side by side. The canvas transform
    must not also enlarge the buttons into the metrics line above them. */
-.atlas-node[data-density="expanded"] .triage-footer .triage-swap:last-child {
+.atlas-stage:not([data-tiled]) .atlas-node[data-density="expanded"] .triage-footer .triage-swap:last-child {
   display: inline-flex;
   align-items: center;
   gap: var(--card-gap);
 }
-.atlas-node[data-density="expanded"] .triage-footer .triage-swap:last-child > * {
+.atlas-stage:not([data-tiled]) .atlas-node[data-density="expanded"] .triage-footer .triage-swap:last-child > * {
   opacity: 1;
   position: static;
   transform: none;
 }
-.atlas-node[data-density="expanded"] .triage-actions { pointer-events: auto; }
+.atlas-stage:not([data-tiled]) .atlas-node[data-density="expanded"] .triage-actions { pointer-events: auto; }
 .atlas-node[data-density="expanded"] .triage-swap button {
   min-height: calc(28px / var(--atlas-zoom));
   min-width: calc(28px / var(--atlas-zoom));
@@ -649,6 +649,34 @@
 .atlas-node[data-density="expanded"] .triage-swap button svg {
   width: calc(16px / var(--atlas-zoom));
   height: calc(16px / var(--atlas-zoom));
+}
+
+.atlas-stage[data-tiled] .atlas-node[data-density="regular"] .triage-progress { gap: 4px; }
+.atlas-stage[data-tiled] .atlas-node[data-density="regular"] .triage-title { margin-top: 4px; }
+
+/* Tiled cards spend their extra height on the current report and next steps.
+   Keep status, title and metrics aligned even when the plan has no estimates. */
+.atlas-stage .atlas-node[data-roomy][data-density="expanded"] {
+  --tile-gap: clamp(4px, calc((var(--tile-height) - 250) * 1px / 14), 8px);
+  --card-gap: calc(var(--tile-gap) / var(--atlas-zoom));
+  padding-block: calc((8px + var(--tile-gap)) / var(--atlas-zoom));
+}
+.atlas-stage .atlas-node[data-roomy] .triage-plan.triage-progress {
+  gap: calc((var(--tile-gap) - 2px) / var(--atlas-zoom));
+  line-height: 1.35;
+}
+.atlas-node[data-roomy] .triage-progress .triage-note {
+  -webkit-line-clamp: clamp(2, calc((var(--tile-height) - 300) / 24), 4);
+}
+.atlas-node[data-roomy] .triage-title { line-height: 1.3; }
+.atlas-node[data-roomy] .triage-focus { font-weight: 500; }
+.atlas-node[data-roomy] .triage-step-preview { font-size: var(--card-copy); }
+.atlas-node[data-roomy] .triage-prompt-label { color: var(--text-muted); }
+.atlas-node[data-roomy] .triage-progress .triage-line { margin-block: calc(3px / var(--atlas-zoom)); }
+.atlas-stage .atlas-node[data-roomy] .triage-body > :is(.triage-note, .triage-excerpt) {
+  -webkit-line-clamp: 4;
+  font-size: var(--card-copy);
+  line-height: 1.45;
 }
 
 /* Share one PR mark across the numbered links. Reserve the progress row for steps. */

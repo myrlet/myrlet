@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState, type Ref } from "react";
-import { GitFork, LayoutGrid, Map as MapIcon, Maximize2, Minimize2, Minus, Plus, Scan, type LucideIcon } from "lucide-react";
+import { GitFork, Grid2X2, ListRestart, Map as MapIcon, Maximize2, Minimize2, Minus, Plus, Scan, type LucideIcon } from "lucide-react";
 import { Tooltip } from "../../shared/ui/Tooltip";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
 import { MAX_SCALE, MIN_FIT_SCALE, MIN_SCALE } from "./atlasViewport";
 import { AtlasMinimap } from "./AtlasMinimap";
 import type { AtlasLayout } from "../workAtlasLayout";
 import type { AtlasFramingBounds, AtlasPosition } from "../workAtlasLayout";
+import type { AtlasCardMetrics } from "./atlasProjection";
 
 export interface AtlasToolbarProps {
+  readonly tiles?: AtlasCardMetrics;
+  readonly onToggleTiles: () => void;
   readonly nodes: AtlasLayout["nodes"];
   readonly positions: ReadonlyMap<string, AtlasPosition>;
   readonly bounds: AtlasFramingBounds | null;
@@ -47,6 +50,8 @@ function Tool({ label, hint = label, glyph: Glyph, pressed, unavailable, onClick
 
 export function AtlasToolbar({
   nodes,
+  tiles,
+  onToggleTiles,
   positions,
   bounds,
   viewWorld,
@@ -114,19 +119,21 @@ export function AtlasToolbar({
         <Tool label="Zoom in" glyph={Plus} onClick={zoomIn} unavailable={zoomPercent >= MAX_SCALE * 100} />
         <span className="atlas-floating-divider" aria-hidden />
         <Tool label="Fit view" glyph={Scan} hint="Fit view (F)" shortcut="f" onClick={onFit} />
+        <Tool label="Tile tasks" glyph={Grid2X2} pressed={!!tiles}
+          hint={tiles ? "Return to dependency graph" : "Tile tasks to fit"} onClick={onToggleTiles} />
         <Tool ref={mapTrigger} label="Minimap" glyph={MapIcon} pressed={mapOpen} unavailable={!bounds}
           hint={mapOpen ? "Hide minimap" : "Show minimap"} onClick={() => setMapOpen(open => !open)} />
         <Tool label="Related nodes" glyph={GitFork} pressed={isolated} unavailable={!selectedTaskId}
           hint={!selectedTaskId ? "Locate a task in List first (Shift+Enter)" : isolated ? "Show all tasks" : "Focus related tasks"}
           onClick={onIsolateSelected} />
-        <Tool label="Arrange tasks" glyph={LayoutGrid}
+        <Tool label="Arrange tasks" glyph={ListRestart}
           hint={hasManualPositions ? "Arrange tasks and reset manual positions" : "Arrange tasks"} onClick={onArrange} />
         <span className="atlas-floating-divider" aria-hidden />
         <Tool label={fullscreenLabel} glyph={fullscreen ? Minimize2 : Maximize2} onClick={toggleFullscreen}
           unavailable={!document.fullscreenEnabled} />
       </div>
       {mapOpen && bounds !== null && (
-        <AtlasMinimap nodes={nodes} positions={positions} bounds={bounds} nodeCount={nodes.length}
+        <AtlasMinimap tiles={tiles} nodes={nodes} positions={positions} bounds={bounds} nodeCount={nodes.length}
           viewWorld={viewWorld} onPanTo={onPanTo} onClose={closeMap} />
       )}
     </div>

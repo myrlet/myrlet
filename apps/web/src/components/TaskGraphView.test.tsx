@@ -83,7 +83,7 @@ describe("TaskGraphView relation framing", () => {
     const map = view.getByRole("button", { name: "Minimap" });
     expect(view.getByRole("button", { name: "Arrange tasks" }).hasAttribute("aria-disabled")).toBe(false);
     expect(view.getByRole("button", { name: "Related nodes" }).getAttribute("aria-disabled")).toBe("true");
-    expect(toolbar.querySelectorAll("button")).toHaveLength(8);
+    expect(toolbar.querySelectorAll("button")).toHaveLength(9);
     fireEvent.keyDown(map, { key: "Home" });
     expect(document.activeElement).toBe(view.getByRole("button", { name: "Zoom out" }));
     fireEvent.click(map);
@@ -91,6 +91,49 @@ describe("TaskGraphView relation framing", () => {
     fireEvent.keyDown(view.getByRole("button", { name: "Dependency graph map" }), { key: "Escape" });
     expect(map.getAttribute("aria-pressed")).toBe("false");
     expect(document.activeElement).toBe(map);
+  });
+
+  it("tiles in the measured stage, resizes, and restores the collapsed topology and its offsets", () => {
+    const tasks = [PARENT, CHILD, ...Array.from({ length: 6 }, (_, n) => makeSnapshot(`independent-${n}`))];
+    const storageKey = "test.tile.positions";
+    const saved = JSON.stringify({ [PARENT.id]: { x: 24, y: 36 } });
+    localStorage.setItem(storageKey, saved);
+    try {
+      const controls: MutableRefObject<TaskGraphControls | null> = { current: null };
+      const view = render(<TaskGraphView tasks={tasks} allTasks={tasks} filterActive={false} workers={[]}
+        activeStatusLabel={null} scopeKey="all" storageKey={storageKey} onClearFilter={NOOP} onSelectTask={NOOP}
+        onClearSelection={NOOP} controlsRef={controls} />);
+      const stage = view.container.querySelector<HTMLElement>(".atlas-stage")!;
+      stageSize(stage);
+      fireEvent(window, new Event("resize"));
+      fireEvent.click(view.getByRole("button", { name: /^Collapse/ }));
+      const parent = view.container.querySelector<HTMLElement>('[data-task-id="task-root"]')!;
+      const position = parent.style.transform;
+      const toggle = view.getByRole("button", { name: "Tile tasks" });
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute("aria-pressed")).toBe("true");
+      expect(view.container.querySelectorAll(".atlas-node")).toHaveLength(8);
+      expect(view.container.querySelector(".atlas-edge")).toBeNull();
+      expect(parent.style.height).toBe("228px");
+      Object.defineProperty(stage, "clientWidth", { configurable: true, value: 1440 });
+      fireEvent(window, new Event("resize"));
+      expect(parent.style.width).toBe("338px");
+      expect(parent.style.height).toBe("351px");
+      expect(parent.dataset.density).toBe("expanded");
+      act(() => controls.current!.flyToTask(PARENT.id));
+      const camera = controls.current!.getCamera();
+      const [x, y] = parent.style.transform.match(/-?[0-9.]+(?=px)/g)!.map(Number);
+      expect(camera.panX + (x + 169) * camera.scale).toBeCloseTo(720);
+      expect(camera.panY + (y + 175.5) * camera.scale).toBeCloseTo(400);
+      fireEvent.click(view.getByRole("button", { name: "Arrange tasks" }));
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute("aria-pressed")).toBe("false");
+      expect(parent.style.transform).toBe(position);
+      expect(view.container.querySelector('[data-task-id="task-child"]')).toBeNull();
+      expect(localStorage.getItem(storageKey)).toBe(saved);
+    } finally {
+      localStorage.removeItem(storageKey);
+    }
   });
 
   it("keeps the same viewport when a task is selected or dismissed", async () => {

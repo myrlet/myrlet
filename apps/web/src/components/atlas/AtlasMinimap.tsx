@@ -20,8 +20,10 @@ import {
 import { taskStateMeta } from "../../format";
 import { NODE_WIDTH, nodeHeightFor } from "../workAtlasLayout";
 import type { AtlasFramingBounds, AtlasLayout, AtlasPosition } from "../workAtlasLayout";
+import { cardWidthFor, type AtlasCardMetrics } from "./atlasProjection";
 
 interface AtlasMinimapProps {
+  readonly tiles?: AtlasCardMetrics;
   readonly nodes: AtlasLayout["nodes"];
   readonly positions: ReadonlyMap<string, AtlasPosition>;
   readonly bounds: AtlasFramingBounds | null;
@@ -33,6 +35,7 @@ interface AtlasMinimapProps {
 }
 
 export function AtlasMinimap({
+  tiles,
   nodes,
   positions,
   bounds,
@@ -43,6 +46,7 @@ export function AtlasMinimap({
 }: AtlasMinimapProps) {
   const drag = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
   if (bounds === null) return null;
+  const widthFor = (id: string) => tiles ? cardWidthFor(tiles, id) : NODE_WIDTH;
   const minimapScale = minimapScaleFor(bounds);
   const viewport = minimapRectFor(bounds, minimapScale, viewWorld);
 
@@ -63,11 +67,12 @@ export function AtlasMinimap({
     for (const node of nodes) {
       const position = positions.get(node.task.id);
       if (!position) continue;
-      const height = nodeHeightFor(node.task);
+      const width = widthFor(node.task.id);
+      const height = tiles?.standardHeight ?? nodeHeightFor(node.task);
       const x = point.x - position.x;
       const y = point.y - position.y;
-      if (x >= 0 && x <= NODE_WIDTH && y >= 0 && y <= height) {
-        pan({ x: position.x + NODE_WIDTH / 2, y: position.y + height / 2 });
+      if (x >= 0 && x <= width && y >= 0 && y <= height) {
+        pan({ x: position.x + width / 2, y: position.y + height / 2 });
         return;
       }
     }
@@ -146,8 +151,8 @@ export function AtlasMinimap({
                 position: "absolute",
                 left: point.x,
                 top: point.y,
-                width: Math.max(2, NODE_WIDTH * minimapScale),
-                height: Math.max(2, nodeHeightFor(node.task) * minimapScale),
+                width: Math.max(2, widthFor(node.task.id) * minimapScale),
+                height: Math.max(2, (tiles?.standardHeight ?? nodeHeightFor(node.task)) * minimapScale),
               }}
             />
           );

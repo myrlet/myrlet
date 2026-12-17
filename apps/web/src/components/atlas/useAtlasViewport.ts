@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 
-import { NODE_HEIGHT, NODE_WIDTH } from "../workAtlasLayout";
+import { cardWidthFor, type AtlasCardMetrics } from "./atlasProjection";
 import type {
   AtlasFramingBounds,
   AtlasPosition,
@@ -31,10 +31,12 @@ import {
 import type { AtlasViewportSize } from "./atlasViewport";
 
 interface UseAtlasViewportArgs {
+  readonly viewport: AtlasViewportSize;
   readonly layoutReady: boolean;
   readonly stageRef: RefObject<HTMLElement | null>;
   readonly bounds: AtlasFramingBounds | null;
   readonly anchors: readonly AtlasTreeAnchor[];
+  readonly metrics: AtlasCardMetrics;
   readonly positions: ReadonlyMap<string, AtlasPosition>;
   readonly selectedTaskId: string | null;
   /**
@@ -48,7 +50,6 @@ interface UseAtlasViewportArgs {
 interface AtlasViewport {
   readonly view: AtlasView;
   readonly setView: Dispatch<SetStateAction<AtlasView>>;
-  readonly viewport: AtlasViewportSize;
   readonly zoomPercent: number;
   readonly animating: boolean;
   readonly cancelCameraAnimation: () => void;
@@ -70,21 +71,44 @@ function reducedMotion(): boolean {
   );
 }
 
+export function useStageSize(stageRef: RefObject<HTMLElement | null>) {
+  const [viewport, setViewport] = useState<AtlasViewportSize>({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const element = stageRef.current;
+    if (!element) return;
+    const update = (): void => {
+      setViewport({ width: element.clientWidth, height: element.clientHeight });
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", update);
+      return () => window.removeEventListener("resize", update);
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [stageRef]);
+
+  return viewport;
+}
+
 export function useAtlasViewport({
+  viewport,
   layoutReady,
   stageRef,
   bounds,
   anchors,
+  metrics,
   positions,
   selectedTaskId,
   scopeKey,
 }: UseAtlasViewportArgs): AtlasViewport {
   const [view, setViewState] = useState<AtlasView>(INITIAL_ATLAS_VIEW);
-  const [viewport, setViewport] = useState<AtlasViewportSize>({ width: 0, height: 0 });
   const [animating, setAnimating] = useState(false);
   const animTimerRef = useRef<number | null>(null);
   /** Stage size the last automatic frame was computed for. */
   const framedSizeRef = useRef<AtlasViewportSize | null>(null);
+  const framedTileCount = useRef(0);
   /** Set once a gesture owns the camera, so a resize cannot take it back. */
   const gestureCameraRef = useRef(false);
   const scopeKeyRef = useRef(scopeKey);
@@ -170,13 +194,13 @@ export function useAtlasViewport({
     setViewState((previous) =>
       centerOnWorldPoint(
         previous,
-        position.x + NODE_WIDTH / 2,
-        position.y + NODE_HEIGHT / 2,
+        position.x + cardWidthFor(metrics, selectedTaskId) / 2,
+        position.y + metrics.standardHeight / 2,
         width,
         height,
       ),
     );
-  }, [animateCamera, positions, selectedTaskId, stageRef]);
+  }, [animateCamera, metrics, positions, selectedTaskId, stageRef]);
 
   /** Zoom around the usable viewport safe-area center; `resolve` receives current scale. */
   const zoomTo = useCallback(
@@ -246,22 +270,6 @@ export function useAtlasViewport({
     framedSizeRef.current = { width, height };
     setViewState(initialAtlasView(width, height, bounds, anchors, positions));
   }, [anchors, bounds, positions, scopeKey, stageRef, layoutReady]);
-  useLayoutEffect(() => {
-    const element = stageRef.current;
-    if (!element) return;
-    const update = (): void => {
-      setViewport({ width: element.clientWidth, height: element.clientHeight });
-    };
-    update();
-    if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", update);
-      return () => window.removeEventListener("resize", update);
-    }
-    const observer = new ResizeObserver(update);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [stageRef]);
-
   useEffect(() => {
     const element = stageRef.current;
     if (!element) return;
@@ -296,14 +304,18 @@ export function useAtlasViewport({
     const height = stageRef.current?.clientHeight ?? 0;
     if (!width || !height) return;
     const previous = framedSizeRef.current;
-    if (previous?.width === width && previous.height === height) return;
+    // Tiles redistribute the available stage when the number of cards changes.
+    // A manual camera stays owned by the operator until the next Fit.
+    const countChanged = !!metrics.widths && framedTileCount.current !== positions.size;
+    framedTileCount.current = positions.size;
+    if (previous?.width === width && previous.height === height && (!countChanged || gestureCameraRef.current)) return;
     framedSizeRef.current = { width, height };
     if (previous && gestureCameraRef.current) {
       setViewState(view => clampViewToBounds(view, bounds, { width, height }, ATLAS_EDGE_CLEARANCE));
     } else {
       setViewState(initialAtlasView(width, height, bounds, anchors, positions));
     }
-  }, [anchors, bounds, positions, layoutReady, stageRef, viewport, animateCamera]);
+  }, [anchors, bounds, metrics, positions, layoutReady, stageRef, viewport]);
 
   const zoomPercent = Math.round(view.scale * 100);
 
@@ -311,7 +323,6 @@ export function useAtlasViewport({
     () => ({
       view,
       setView,
-      viewport,
       zoomPercent,
       animating,
       cancelCameraAnimation,
@@ -321,6 +332,6 @@ export function useAtlasViewport({
       zoomTo,
       flyTo,
     }),
-    [animating, cancelCameraAnimation, fit, flyTo, focusSelected, resetZoom, setView, view, viewport, zoomPercent, zoomTo],
+    [animating, cancelCameraAnimation, fit, flyTo, focusSelected, resetZoom, setView, view, zoomPercent, zoomTo],
   );
 }

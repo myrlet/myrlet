@@ -12,11 +12,13 @@ import { buildSpatialLayout, placementPriority } from "../spatialLayout";
 import type { SpatialLayout } from "../spatialLayout";
 import type { AtlasEdge, AtlasPosition } from "../workAtlasLayout";
 import { computeAtlasEdges } from "../workAtlasLayout";
+import { tileTasks } from "./tiledLayout";
+import type { AtlasCardMetrics } from "./atlasProjection";
 import { fitWholeAtlas, standaloneColumnsFor } from "./atlasViewport";
 import type { AtlasOffsets } from "./atlasOffsets";
 
 export interface SpatialModel {
-  readonly spatial: SpatialLayout;
+  readonly spatial: SpatialLayout & { metrics?: AtlasCardMetrics };
   readonly positions: ReadonlyMap<string, AtlasPosition>;
   readonly edges: readonly AtlasEdge[];
   readonly workerById: ReadonlyMap<string, WorkerRecord>;
@@ -30,6 +32,7 @@ export function useSpatialModel(
   layoutSize: { width: number; height: number } | null,
   expandedEnded: ReadonlySet<string>,
   arrangement: number,
+  tiled: boolean,
 ): SpatialModel {
   // Remember only placement priorities, never old Task data. Telemetry can
   // replace every record while the same cards stay in their original order.
@@ -41,13 +44,14 @@ export function useSpatialModel(
   useLayoutEffect(() => {
     if (tasks.length) previous.current = { arrangement, priorities };
   }, [arrangement, priorities, tasks.length]);
-  const spatial = useMemo(() => {
+  const spatial = useMemo<SpatialModel["spatial"]>(() => {
+    if (tiled && layoutSize) return tileTasks(tasks, priorities, layoutSize);
     const choices = { expandedEnded, priorities };
     if (!layoutSize) return buildSpatialLayout(tasks, collapsedGroups, 1, undefined, choices);
     const columns = standaloneColumnsFor(tasks.length, layoutSize.width);
     return buildSpatialLayout(tasks, collapsedGroups, columns, (width, height) =>
       fitWholeAtlas(layoutSize.width, layoutSize.height, { minX: 0, minY: 0, width, height }).scale, choices);
-  }, [tasks, collapsedGroups, layoutSize, expandedEnded, priorities]);
+  }, [tasks, collapsedGroups, layoutSize, expandedEnded, priorities, tiled]);
 
   const workerById = useMemo(() => {
     const map = new Map<string, WorkerRecord>();
@@ -66,10 +70,12 @@ export function useSpatialModel(
     return map;
   }, [spatial, offsets]);
 
-  const edges = useMemo(
-    () => computeAtlasEdges(spatial.nodes.map((node) => node.task), positions),
-    [positions, spatial],
-  );
+  const edges = useMemo(() => {
+    const { nodes, metrics } = spatial;
+    return computeAtlasEdges(nodes.map(node => node.task), positions, metrics && {
+      cardWidth: metrics.width, heightFor: () => metrics.standardHeight,
+    });
+  }, [positions, spatial]);
 
   return { spatial, positions, edges, workerById };
 }

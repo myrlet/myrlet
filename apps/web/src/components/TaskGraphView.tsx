@@ -30,18 +30,21 @@ import {
 } from "./atlas/atlasViewport";
 import type { AtlasLod } from "./atlas/atlasViewport";
 import { AtlasCompactList } from "./atlas/AtlasCompactList";
-import { projectSpatialFrames } from "./atlas/atlasProjection";
+import { cardWidthFor, projectSpatialFrames } from "./atlas/atlasProjection";
 import { computeConnectedSubgraph, NODE_HEIGHT, NODE_HEIGHT_COMPACT, NODE_WIDTH, type AtlasView } from "./workAtlasLayout";
 import { useAtlasFocus } from "./atlas/useAtlasFocus";
 import { useAtlasOffsets } from "./atlas/useAtlasOffsets";
 import { useAtlasPointer } from "./atlas/useAtlasPointer";
-import { useAtlasViewport } from "./atlas/useAtlasViewport";
+import { tileBounds, tileDensity } from "./atlas/tiledLayout";
+import { useAtlasViewport, useStageSize } from "./atlas/useAtlasViewport";
 import { useRelationFocus } from "./atlas/useRelationFocus";
 import { useSpatialModel } from "./atlas/useSpatialModel";
 import { canvasSelection, useWorkspaceStore } from "../state/useWorkspaceStore";
 import type { SpatialGroup } from "./spatialLayout";
 import { toggleIn } from "../shared/toggleIn";
 import { buildTaskRelationIndex, relatedTaskIds, type TaskRelationIndex } from "../model/taskRelations";
+
+const DEFAULT_METRICS = { width: NODE_WIDTH, compactHeight: NODE_HEIGHT_COMPACT, standardHeight: NODE_HEIGHT };
 
 export interface TaskGraphControls {
   getCamera: () => AtlasView;
@@ -119,13 +122,17 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   const storageKey = props.storageKey ?? DEFAULT_ATLAS_STORAGE_KEY;
 
   const stageRef = useRef<HTMLElement | null>(null);
+  const viewport = useStageSize(stageRef);
+  const [tiled, setTiled] = useState(false);
+  const graphOffsets = useAtlasOffsets(storageKey);
+  const tileOffsets = useAtlasOffsets(null);
   const {
     offsets,
     offsetsRef,
     setOffsets,
     saveOffsets,
     resetPositions,
-  } = useAtlasOffsets(storageKey);
+  } = tiled ? tileOffsets : graphOffsets;
 
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(
     () => new Set<string>(),
@@ -153,29 +160,27 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     workers,
     offsets,
     collapsedGroups,
-    layoutSize,
+    tiled && viewport.width ? viewport : layoutSize,
     expandedEnded,
     arrangement,
+    tiled,
   );
 
+  const metrics = spatial.metrics ?? DEFAULT_METRICS;
   const dynamicFrames = useMemo(
-    () =>
-      projectSpatialFrames(
-        spatial.groups,
-        spatial.standalone,
-        spatial.standaloneZone,
-        positions,
-        {
-          width: NODE_WIDTH,
-          compactHeight: NODE_HEIGHT_COMPACT,
-          standardHeight: NODE_HEIGHT,
-        },
-      ),
-    [spatial, positions],
+    () => spatial.metrics ? spatial : projectSpatialFrames(
+      spatial.groups,
+      spatial.standalone,
+      spatial.standaloneZone,
+      positions,
+      metrics,
+    ),
+    [spatial, positions, metrics],
   );
 
   // Frame exactly what the operator sees, including titles and edge gutters.
   const bounds = useMemo(() => {
+    if (spatial.metrics) return tileBounds(positions, spatial.metrics);
     const frames = dynamicFrames.standaloneZone
       ? [...dynamicFrames.groups, dynamicFrames.standaloneZone] : dynamicFrames.groups;
     if (!frames.length) return null;
@@ -184,7 +189,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     const maxX = Math.max(...frames.map(frame => frame.x + frame.width));
     const maxY = Math.max(...frames.map(frame => frame.y + frame.height));
     return { minX, minY, width: maxX - minX, height: maxY - minY };
-  }, [dynamicFrames]);
+  }, [dynamicFrames, positions, spatial.metrics]);
 
   const matchingIds = useMemo(() => new Set(tasks.map((task) => task.id)), [tasks]);
   const filteredOutIds =
@@ -214,7 +219,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   const {
     view,
     setView,
-    viewport,
     zoomPercent,
     animating,
     fit,
@@ -223,6 +227,8 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     zoomTo,
     flyTo,
   } = useAtlasViewport({
+    viewport,
+    metrics,
     stageRef,
     bounds,
     layoutReady: layoutSize !== null,
@@ -284,11 +290,11 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     const stage = stageRef.current;
     if (!stage || !stage.clientHeight) return;
     // A focused card stays fully inside short stages and clear of the Fit controls.
-    const scale = Math.min(MAX_SCALE, (stage.clientHeight - 48) / NODE_HEIGHT, (stage.clientWidth - 48) / NODE_WIDTH);
+    const scale = Math.min(MAX_SCALE, (stage.clientHeight - 48) / metrics.standardHeight, (stage.clientWidth - 48) / cardWidthFor(metrics, id));
     if (scale <= 0) return;
     setCardZoom({ id, target: { scale, panX: stage.clientWidth / 2 - x * scale, panY: stage.clientHeight / 2 - y * scale } });
     flyTo(x, y, scale);
-  }, [flyTo]);
+  }, [flyTo, metrics]);
 
   const zoomIn = useCallback(() => zoomTo((scale) => scale * ZOOM_FACTOR), [zoomTo]);
   const zoomOut = useCallback(() => zoomTo((scale) => scale / ZOOM_FACTOR), [zoomTo]);
@@ -296,22 +302,28 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   const restore = useCallback(() => {
     resetPositions(layoutTasks.map(task => task.id));
   }, [layoutTasks, resetPositions]);
+  const toggleTiles = useCallback(() => switchCanvasLayout(stageRef.current?.parentElement ?? null, () => {
+    refit.current = true;
+    setTiled(value => !value);
+  }), []);
   const arrange = useCallback(() => switchCanvasLayout(stageRef.current?.parentElement ?? null, () => {
     const stage = stageRef.current;
-    if (stage?.clientWidth && stage.clientHeight) {
+    if (!tiled && stage?.clientWidth && stage.clientHeight) {
       setLayoutSize({ width: stage.clientWidth, height: stage.clientHeight });
     }
     restore();
-    setCollapsedGroups(new Set());
-    setExpandedEnded(new Set());
+    if (!tiled) {
+      setCollapsedGroups(new Set());
+      setExpandedEnded(new Set());
+    }
     setArrangement(value => value + 1);
     refit.current = true;
-  }), [restore]);
+  }), [restore, tiled]);
   useLayoutEffect(() => {
     if (!refit.current) return;
     refit.current = false;
     fit(false);
-  }, [fit, arrangement, expandedEnded, collapsedGroups]);
+  }, [fit, arrangement, expandedEnded, collapsedGroups, tiled]);
 
   const expandGroup = useCallback((group: SpatialGroup) => {
     if (group.ended) setExpandedEnded(current => new Set(current).add(group.rootId));
@@ -323,6 +335,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   }, []);
 
   const { focusRelations } = useRelationFocus({
+    metrics,
     stageRef,
     groups: spatial.groups,
     edges,
@@ -367,18 +380,17 @@ export function TaskGraphView(props: TaskGraphViewProps) {
         return false;
       }
       pendingFlyToRef.current = null;
-      flyTo(position.x + NODE_WIDTH / 2, position.y + NODE_HEIGHT / 2, Math.max(view.scale, minScale));
+      flyTo(position.x + cardWidthFor(metrics, taskId) / 2, position.y + metrics.standardHeight / 2, Math.max(view.scale, minScale));
       return true;
     },
-    [expandGroup, flyTo, positions, spatial.groups, stageRef, view.scale, viewport.height, viewport.width],
+    [expandGroup, flyTo, metrics, positions, spatial.groups, stageRef, view.scale, viewport.height, viewport.width],
   );
 
   const isolateSelected = useCallback(() => {
     if (selectedTaskId === null) return;
     setIsolated(!isolated);
-    const position = positions.get(selectedTaskId);
-    if (!isolated && position) flyTo(position.x + NODE_WIDTH / 2, position.y + NODE_HEIGHT / 2, Math.max(view.scale, 0.9));
-  }, [flyTo, positions, selectedTaskId, view.scale, isolated, setIsolated]);
+    if (!isolated) flyToTask(selectedTaskId);
+  }, [flyToTask, selectedTaskId, isolated, setIsolated]);
 
   /* A requested flight is one-shot, but only a flight that actually moved the
      camera consumes it: a deferred (collapsed/hidden) target stays pending and
@@ -490,7 +502,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     selectTask(id, order);
   };
   const viewWorld = visibleWorldRect(view, viewport);
-  const density = densityFor(view.scale);
+  const density = spatial.metrics ? tileDensity(view.scale, spatial.metrics) : densityFor(view.scale);
   const empty = layoutTasks.length === 0;
 
   return (
@@ -505,7 +517,8 @@ export function TaskGraphView(props: TaskGraphViewProps) {
             height: dynamicFrames.height,
           },
           positions,
-          edges,
+          edges: tiled ? [] : edges,
+          cardMetrics: spatial.metrics,
           workerById,
           density,
           filteredOutIds,
@@ -569,6 +582,8 @@ export function TaskGraphView(props: TaskGraphViewProps) {
         {empty || narrow ? null : (
           <>
             <AtlasToolbar
+              tiles={spatial.metrics}
+              onToggleTiles={toggleTiles}
               nodes={spatial.nodes}
               positions={positions}
               bounds={bounds}

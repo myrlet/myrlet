@@ -175,6 +175,34 @@ describe("Atlas Task card information allocation", () => {
     expect(textOf(view.container, ".triage-focus")).toBe("Verify");
   });
 
+  it("uses tile height for unresolved steps without repeating the current step", () => {
+    const task = makeSnapshot("run", { status: "running", workerOnline: true,
+      rounds: emptyRoundStats({ observed: 1, current: 1, knownSteps: 4 }) });
+    const plan = { number: 1, updatedAtMs: task.updatedAtMs, completedSteps: 0, knownSteps: 4,
+      focus: "Review", note: "Read the report", additional: 0,
+      remaining: [2, 3, 4].map(index => ({ index, title: `Check ${index}`, status: "pending" as const, estimateMin: 8 })) };
+    const model = selectTaskPresentation(task, { roundsById: new Map([[task.id, plan]]) });
+    const view = render(<TaskCard presentation={model} density="expanded" tileSize="large" />);
+    expect(view.getAllByText("Review")).toHaveLength(1);
+    expect(view.container.querySelectorAll(".triage-step-preview")).toHaveLength(3);
+    view.rerender(<TaskCard presentation={model} density="expanded" tileSize="medium" />);
+    expect(view.container.querySelectorAll(".triage-step-preview")).toHaveLength(1);
+    expect(view.getByText(plan.note)).toBeTruthy();
+  });
+
+  it("shows the registered outputs once and keeps a PR mentioned only in prose out of the links", () => {
+    const task = makeTaskRecord("review", { status: "idle", deliverable: makeDeliverable({
+      result: { markdown: "Verified https://github.com/example/demo/pull/323", recordedAtMs: 9, sha256: "abc" },
+      links: [{ id: "pr", url: "https://github.com/example/demo/pull/42", title: null }],
+      artifacts: [{ id: "file", name: "notes.md", sha256: "abc", mediaType: "text/markdown", sizeBytes: 9 }],
+    }) });
+    const view = render(<TaskCard presentation={selectTaskPresentation(task)} density="expanded" tileSize="large" />);
+    expect(view.getByText(/Verified/)).toBeTruthy();
+    expect(view.getByText("1 file")).toBeTruthy();
+    expect(view.getAllByRole("link")).toHaveLength(1);
+    expect(view.getByRole("link").getAttribute("href")).toBe("https://github.com/example/demo/pull/42");
+  });
+
   it("keeps previous steps distinct when a new Round has not reported its own plan", () => {
     const task = makeSnapshot("four", {
       status: "running", workerOnline: true,

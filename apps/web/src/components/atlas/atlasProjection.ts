@@ -80,8 +80,13 @@ function piecewiseLerp(scale: number, stops: readonly CurveStop[]): number {
 
 export interface AtlasCardMetrics {
   readonly width: number;
+  readonly widths?: ReadonlyMap<string, number>;
   readonly compactHeight: number;
   readonly standardHeight: number;
+}
+
+export function cardWidthFor(metrics: AtlasCardMetrics, id: string) {
+  return metrics.widths?.get(id) ?? metrics.width;
 }
 
 export interface AtlasAxisScales {
