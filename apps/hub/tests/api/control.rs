@@ -149,7 +149,7 @@ async fn control_needs_task_write_authority_and_a_valid_body() {
         claimed_in_restricted_space(&hub, "ops", "auto").await;
     let path = format!("/v1/tasks/{task_id}/control");
 
-    // A Worker-tier credential without collaborate in the Task's Space is refused.
+    // A Worker without read visibility cannot tell this Task from a missing ID.
     let (stranger_id, stranger_credential) = hub.pair().await;
     hub.approve(&stranger_id).await;
     let denied = hub
@@ -161,8 +161,35 @@ async fn control_needs_task_write_authority_and_a_valid_body() {
             Some(APPEND),
         )
         .await;
-    assert_eq!(denied.0, 403, "{}", denied.1);
-    assert_eq!(denied.1["error"], "NotTaskOwner");
+    let missing = hub
+        .request(
+            "POST",
+            "/v1/tasks/ZZZZZZZZZZZZZZZZ/control",
+            Some(&stranger_credential),
+            None,
+            Some(APPEND),
+        )
+        .await;
+    assert_eq!(denied.0, 404, "{}", denied.1);
+    assert_eq!(missing.0, 404, "{}", missing.1);
+    assert_eq!(
+        denied.1, missing.1,
+        "an inaccessible Task is concealed as missing"
+    );
+
+    // Read visibility alone still does not authorize live control.
+    grant_access(&hub, "ops", &stranger_id, "read").await;
+    let read_only = hub
+        .request(
+            "POST",
+            &path,
+            Some(&stranger_credential),
+            None,
+            Some(APPEND),
+        )
+        .await;
+    assert_eq!(read_only.0, 403, "{}", read_only.1);
+    assert_eq!(read_only.1["error"], "NotTaskOwner");
 
     // The live status read is gone: a GET is not a route.
     let (_other_id, other_credential) = hub.pair().await;
@@ -465,14 +492,14 @@ async fn close_relays_one_correlated_request_with_write_authority() {
         claimed_in_restricted_space(&hub, "close-ops", "auto").await;
     let path = format!("/v1/tasks/{task_id}/control");
 
-    // A Worker-tier credential without collaborate in the Task's Space is refused; an
-    // owner-tier Worker holds coordination authority regardless of Task owner assignment.
+    // A Worker-tier credential without visibility cannot distinguish this Task from a
+    // missing one; an owner-tier Worker holds coordination authority regardless of Task owner.
     let (stranger_id, stranger_credential) = hub.pair().await;
     hub.approve(&stranger_id).await;
     let (status, _) = hub
         .request("POST", &path, Some(&stranger_credential), None, Some(CLOSE))
         .await;
-    assert_eq!(status, 403);
+    assert_eq!(status, 404);
 
     let mut changes = hub.state().events_tx.subscribe();
     let request = spawn_request(&hub, "POST", &task_id, ADMIN, Some(CLOSE));
@@ -818,8 +845,8 @@ async fn collaborate_grant_allows_append_and_close_but_lower_grants_do_not() {
             Some(close),
         )
         .await;
-    assert_eq!(denied.0, 403, "{}", denied.1);
-    assert_eq!(denied.1["error"], "NotTaskOwner");
+    assert_eq!(denied.0, 404, "{}", denied.1);
+    assert_eq!(denied.1["error"], "NotFound");
 }
 
 #[tokio::test]

@@ -478,13 +478,27 @@ impl ControlRelay {
             .as_ref()
             .is_some_and(|active| active.message_id == message_id)
         {
+            let mut written = false;
             if let Some(active) = gate.active.take() {
+                written = active.written;
                 if let Some(seq) = active.interrupt_seq {
                     gate.fail_barrier(seq);
                 }
                 drop(active.answer);
             }
-            promote(self, worker_id, task_id, gate);
+            if written {
+                // The Worker may still hold the written frame, so the next queued request
+                // must not be promoted into a second outstanding frame for this Task. Every
+                // waiter is unwritten and is rejected as definitely not delivered.
+                while let Some(waiting) = gate.waiting.pop_front() {
+                    let _ = waiting.answer.send(ControlAnswer::bare(
+                        ControlOutcome::Rejected,
+                        ControlReason::ControlBusy,
+                    ));
+                }
+            } else {
+                promote(self, worker_id, task_id, gate);
+            }
             drop(state);
             cleanup(&mut self.lock(), worker_id);
             return Abandoned::Active;

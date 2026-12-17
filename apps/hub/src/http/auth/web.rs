@@ -4,6 +4,7 @@
 //! Token or an operator-chosen passphrase. A successful login issues a separate opaque
 //! random browser session; only that session value is ever placed in the `HttpOnly` cookie.
 
+use std::future::Future;
 use std::time::Duration;
 
 use axum::body::Body;
@@ -14,7 +15,7 @@ use axum::http::{
 };
 use axum::response::{IntoResponse, Response};
 use futures::StreamExt;
-use protocol::{WEB_ADMIN_COOKIE, WEB_ADMIN_COOKIE_MAX_AGE_SECONDS};
+use protocol::{HubEventEnvelope, WEB_ADMIN_COOKIE, WEB_ADMIN_COOKIE_MAX_AGE_SECONDS};
 
 use crate::auth::web_cookie_token;
 use crate::config::REQUEST_TIMEOUT_MS;
@@ -136,26 +137,27 @@ pub async fn web_logout(
     // mismatched one, so a bare cross-site form cannot silently clear a session either.
     ensure_same_origin(&headers)?;
     let secure = request_is_https(&headers);
-    let invalidation = match web_cookie_token(&headers) {
-        Some(session) => {
-            let session = session.to_owned();
-            let timestamp = now_ms();
-            let store = state.store.clone();
-            crate::http::run_bounded(state.clone(), async move {
-                // A failed server-side delete must not look like a successful logout: the
-                // cookie would be cleared in the browser while a copied session row stayed
-                // valid.
-                let (_, event) = store.delete_web_admin_session(session, timestamp).await?;
+    if let Some(session) = web_cookie_token(&headers) {
+        let session = session.to_owned();
+        let timestamp = now_ms();
+        let delete_state = state.clone();
+        // A failed server-side delete must not look like a successful logout: the cookie
+        // would be cleared in the browser while a copied session row stayed valid. The
+        // deletion runs to completion after a response timeout so a committed delete still
+        // publishes its invalidation event.
+        delete_and_invalidate(
+            &state,
+            Duration::from_millis(REQUEST_TIMEOUT_MS),
+            move || async move {
+                let (_, event) = delete_state
+                    .store
+                    .delete_web_admin_session(session, timestamp)
+                    .await?;
                 Ok(event)
-            })
-            .await?
-        }
-        None => None,
-    };
-    // Reuse the existing Web-session invalidation so streams authenticated by this session
-    // revalidate and close now, rather than waiting for the periodic safety tick. Streams
-    // belonging to other browser sessions revalidate successfully and keep running.
-    state.publish_event(invalidation);
+            },
+        )
+        .await?;
+    }
     let mut response = StatusCode::NO_CONTENT.into_response();
     if let Ok(cookie) = HeaderValue::from_str(&web_cookie("", secure, true)) {
         response
@@ -164,6 +166,46 @@ pub async fn web_logout(
     }
     Ok(response)
 }
+/// Delete one browser session and publish its invalidation event even if the HTTP
+/// response times out after the SQLite delete committed.
+///
+/// The command runs in its own task holding the command permit until it actually finishes,
+/// so a timeout returns 408 without cancelling the post-commit event publication.
+async fn delete_and_invalidate<F, Fut>(
+    state: &HubState,
+    timeout: Duration,
+    delete: F,
+) -> Result<(), ApiError>
+where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: Future<Output = Result<Option<HubEventEnvelope>, store::StoreError>> + Send + 'static,
+{
+    if state.is_shutting_down() {
+        return Err(ApiError::service_unavailable());
+    }
+    let permit = state
+        .command_permits
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| ApiError::service_unavailable())?;
+    let task_state = state.clone();
+    let task = tokio::spawn(async move {
+        let _permit = permit;
+        let event = delete().await.map_err(ApiError::from)?;
+        // Reuse the existing Web-session invalidation so streams authenticated by this
+        // session revalidate and close now, rather than waiting for the periodic safety
+        // tick. Streams belonging to other browser sessions revalidate successfully and keep
+        // running.
+        task_state.publish_event(event);
+        Ok::<(), ApiError>(())
+    });
+    match tokio::time::timeout(timeout, task).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(_)) => Err(ApiError::internal()),
+        Err(_) => Err(ApiError::request_timeout()),
+    }
+}
+
 /// Build the `myrlet_admin` cookie; `clear` sends `Max-Age=0`.
 fn web_cookie(token: &str, secure: bool, clear: bool) -> String {
     let mut cookie = format!("{WEB_ADMIN_COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict");
@@ -253,5 +295,64 @@ pub(crate) fn require_form_content_type(headers: &HeaderMap) -> Result<(), ApiEr
         Err(ApiError::bad_request(
             "the login form must be application/x-www-form-urlencoded",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    use protocol::MyrletHome;
+    use tokio::sync::oneshot;
+
+    use crate::config::HubConfig;
+
+    fn state() -> HubState {
+        let home = tempfile::tempdir().unwrap();
+        let config = HubConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            home: MyrletHome::resolve(Some(home.path())).unwrap(),
+            shutdown_timeout_ms: 1_000,
+            ui_enabled: false,
+        };
+        HubState::new(config, Arc::new(store::HubStore::open_in_memory().unwrap()))
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_timed_out_logout_still_publishes_the_invalidation_after_commit() {
+        let state = state();
+        let mut events = state.events_tx.subscribe();
+        let (release, wait) = oneshot::channel();
+        let request = tokio::spawn({
+            let state = state.clone();
+            async move {
+                delete_and_invalidate(&state, Duration::from_millis(30), move || async move {
+                    let _ = wait.await;
+                    Ok(Some(HubEventEnvelope {
+                        kind: "admin.web_token_changed".to_string(),
+                        created_at_ms: 1,
+                        payload: serde_json::json!({}),
+                    }))
+                })
+                .await
+            }
+        });
+        let error = request.await.unwrap().expect_err("the response times out");
+        assert_eq!(
+            error.status(),
+            axum::http::StatusCode::REQUEST_TIMEOUT,
+            "a slow delete still answers 408"
+        );
+        assert!(
+            events.try_recv().is_err(),
+            "the delete has not committed yet"
+        );
+        release.send(()).unwrap();
+        let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
+            .await
+            .expect("the detached command finishes")
+            .expect("the invalidation event is published");
+        assert_eq!(event.kind, "admin.web_token_changed");
     }
 }

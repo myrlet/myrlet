@@ -415,7 +415,13 @@ pub(crate) fn router(hub: Hub) -> Router {
                         let request_id = body["requestId"].as_str().unwrap_or_default().to_owned();
                         let operation = body["operation"].as_str().unwrap_or_default().to_owned();
                         let message_text = body["message"].as_str().unwrap_or_default();
-                        for keyword in ["BUSY_ONCE", "OFFLINE_ONCE", "HTTP503_ONCE"] {
+                        for keyword in [
+                            "BUSY_ONCE",
+                            "OFFLINE_ONCE",
+                            "HTTP503_ONCE",
+                            "PROXY503_ONCE",
+                            "EMPTY503_ONCE",
+                        ] {
                             if message_text.contains(keyword) {
                                 let mut failures = control_failures.lock().unwrap();
                                 let remaining = failures.entry(keyword.to_string()).or_insert(1);
@@ -431,6 +437,22 @@ pub(crate) fn router(hub: Hub) -> Router {
                                             &id, &request_id, &operation, "unavailable", Some("workerOffline"),
                                         ))
                                         .into_response(),
+                                        "HTTP503_ONCE" => (
+                                            StatusCode::SERVICE_UNAVAILABLE,
+                                            Json(json!({
+                                                "error": "ServiceUnavailable",
+                                                "message": "hub is not accepting new commands"
+                                            })),
+                                        )
+                                            .into_response(),
+                                        "PROXY503_ONCE" => (
+                                            StatusCode::SERVICE_UNAVAILABLE,
+                                            Json(json!({
+                                                "error": "ProxyUnavailable",
+                                                "message": "the proxy could not confirm forwarding"
+                                            })),
+                                        )
+                                            .into_response(),
                                         _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
                                     };
                                 }

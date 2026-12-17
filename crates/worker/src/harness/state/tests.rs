@@ -2009,6 +2009,35 @@ fn a_close_accepted_while_an_interrupted_turn_is_finishing_enters_closing() {
 }
 
 #[test]
+fn a_close_after_an_interrupted_settlement_still_drains_queued_work() {
+    let mut machine = started_policy(HarnessKind::Pi, CompletionPolicy::Manual);
+    machine.native(Native::TurnStarted);
+    // Pi withdraws its native queue before aborting, then the abort is observed.
+    let pause = drive!(machine, machine.control(1, &interrupt("pause")));
+    let (clear_op, command) = commands(&pause)[0].clone();
+    assert_eq!(command, Command::ClearQueue);
+    let _ = drive!(machine, machine.native(ok(clear_op)));
+    // A queued follow-up becomes observable while the interrupted turn is finishing;
+    // an explicit Close is accepted but must not close the pipe over that accepted work.
+    machine.native(Native::QueueChanged(1));
+    let closed = drive!(machine, machine.control(2, &close("shutdown")));
+    assert_eq!(reply(&closed, 2).outcome, ControlOutcome::Accepted);
+    assert!(!closes(&closed), "the turn is still active while draining");
+    let settled = machine.native(Native::Settled { interrupted: true });
+    assert_eq!(settles(&settled), vec![(1, RoundEndReason::Interrupted, 0)]);
+    assert!(
+        !closes(&settled),
+        "an interrupted settlement must not bypass the queued-work drain check"
+    );
+    let drained = machine.native(Native::QueueChanged(0));
+    assert!(
+        closes(&drained),
+        "the latched Close closes once the native queue drains"
+    );
+    assert!(has_close_grace(&drained));
+}
+
+#[test]
 fn a_rejected_append_does_not_auto_close_an_interrupted_auto_task() {
     let mut machine = started(HarnessKind::Pi);
     machine.native(Native::TurnStarted);
