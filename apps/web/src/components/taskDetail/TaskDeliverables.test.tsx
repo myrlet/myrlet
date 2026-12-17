@@ -30,6 +30,26 @@ describe("ResultAndArtifacts Task Result presence", () => {
     expect(screen.queryByText("None yet")).toBeNull();
   });
 
+  it("copies one fenced block without prose, soft wraps or the renderer's trailing newline", async () => {
+    const code = "if ready:\n    print('" + "long".repeat(40) + "')\n\n    send()";
+    const markdown = `Check this first.\n\n\`\`\`python\n${code}\n\`\`\`\n\nNext step.`;
+    const copy = renderDeliverables(makeTaskRecord("code", { deliverable: withResult(markdown) }));
+    fireEvent.click(await screen.findByRole("button", { name: "Copy code" }));
+    expect(copy).toHaveBeenCalledWith("code", code);
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(copy).toHaveBeenLastCalledWith("Task Result", markdown);
+  });
+
+  it("reuses rendered column names for narrow reports without flattening cell content", async () => {
+    const markdown = "| Host | **Build** | Size | State | Notes |\n|---|---|---|---|---|\n| Mac | `arm64` | 20MB | Ready | [Log](https://example.org) |";
+    renderDeliverables(makeTaskRecord("wide", { deliverable: withResult(markdown) }));
+    const table = await screen.findByRole("table");
+    expect(within(table).getAllByRole("columnheader")).toHaveLength(5);
+    expect(within(table).getAllByRole("cell").map(cell => cell.dataset.column))
+      .toEqual(["Host", "Build", "Size", "State", "Notes"]);
+    expect(within(table).getByRole("link", { name: "Log" }).getAttribute("href")).toBe("https://example.org");
+  });
+
   it("navigates rendered sections without treating quotations or code samples as chapters", async () => {
     const markdown = ["# Report", "## Work", "> ## Quote", "### Detail", "```", "## Example", "```", "## Checks"].join("\n\n");
     const view = render(<ResultAndArtifacts task={makeTaskRecord("sections", { deliverable: withResult(markdown) })} />);

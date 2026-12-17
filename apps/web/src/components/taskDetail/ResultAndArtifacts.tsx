@@ -243,7 +243,7 @@ export function ResultAndArtifacts({
           }
         >
           <div ref={report} tabIndex={-1} className="task-result-body">
-            <MarkdownText markdown={markdown} onSections={setSections} />
+            <MarkdownText onCopyText={onCopyText} markdown={markdown} onSections={setSections} />
           </div>
         </DetailSection>
       )}
