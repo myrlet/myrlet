@@ -136,6 +136,8 @@ pub struct Profile {
     pub turn_id_required: bool,
     /// A verified, session-preserving native interruption path exists.
     pub native_interrupt: bool,
+    /// Interrupt success additionally requires a validated native receipt (Claude Code).
+    pub interrupt_receipt_required: bool,
 }
 
 /// How one control answer correlates with a Round.

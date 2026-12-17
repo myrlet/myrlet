@@ -163,6 +163,8 @@ impl Machine {
             return;
         }
         self.pending_interrupt = Some(call);
+        self.interrupt_receipt_confirmed = !self.profile.interrupt_receipt_required;
+        self.interrupt_aborted_observed = false;
         // Pi withdraws its pending native queue before the abort; Codex and Claude Code
         // interrupt directly through their native control channels.
         if self.profile.withdraw_queued_before_interrupt {

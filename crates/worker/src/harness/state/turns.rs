@@ -101,6 +101,7 @@ impl Machine {
             || self.ended
             || self.control_lost
             || self.turn_active
+            || self.pending_interrupt.is_some()
             || self.optimistic_prompt.is_some()
         {
             return false;

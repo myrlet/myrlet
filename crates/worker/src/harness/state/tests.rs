@@ -1087,17 +1087,14 @@ fn claude_unconfirmed_interrupt_receipt_blocks_interrupted_idle_and_next_append(
         machine.pending_steers.contains(&steer_op),
         "a rejected receipt must not drop pending native queued input"
     );
+    assert!(closes(&failed), "receipt failure converges through Close");
+    assert!(!machine.control_available());
 
     let aborted = machine.native(Native::Settled { interrupted: true });
     assert!(
         settles(&aborted).is_empty(),
         "an aborted result after an unconfirmed receipt cannot settle Interrupted Idle"
     );
-    assert!(
-        closes(&aborted),
-        "the execution converges through close instead"
-    );
-    assert!(has_close_grace(&aborted));
     assert!(!machine.control_available());
     assert!(machine.pending_steers.contains(&steer_op));
 
@@ -1105,6 +1102,83 @@ fn claude_unconfirmed_interrupt_receipt_blocks_interrupted_idle_and_next_append(
     assert_eq!(reply(&next, 3).outcome, ControlOutcome::Rejected);
     assert_eq!(reply(&next, 3).reason, Some(ControlReason::Closing));
     assert!(commands(&next).is_empty());
+}
+
+#[test]
+fn claude_failed_receipt_with_zero_pending_steers_still_blocks_idle_and_closes() {
+    let mut machine = started(HarnessKind::Claude);
+    let _ = machine.native(Native::Capabilities {
+        steer: true,
+        interrupt: true,
+    });
+    machine.native(Native::TurnStarted);
+    let pause = drive!(machine, machine.control(1, &interrupt("pause")));
+    let (interrupt_op, _) = commands(&pause)[0].clone();
+    let failed = machine.native(Native::Response {
+        op: interrupt_op,
+        result: Err("interrupt receipt is missing".into()),
+    });
+    assert_eq!(reply(&failed, 1).outcome, ControlOutcome::Rejected);
+    assert_eq!(
+        reply(&failed, 1).reason,
+        Some(ControlReason::NativeRejected)
+    );
+    assert!(closes(&failed));
+    assert!(has_close_grace(&failed));
+    assert!(!machine.control_available());
+
+    let aborted = machine.native(Native::Settled { interrupted: true });
+    assert!(
+        settles(&aborted).is_empty(),
+        "a failed receipt with zero tracked steers still cannot release Interrupted Idle"
+    );
+    assert!(!machine.control_available());
+    let next = machine.control(2, &follow("next", "must not run"));
+    assert_eq!(reply(&next, 2).outcome, ControlOutcome::Rejected);
+    assert_eq!(reply(&next, 2).reason, Some(ControlReason::Closing));
+}
+
+#[test]
+fn claude_aborted_result_before_receipt_waits_for_receipt_confirmation() {
+    let mut machine = started_policy(HarnessKind::Claude, CompletionPolicy::Manual);
+    let _ = machine.native(Native::Capabilities {
+        steer: true,
+        interrupt: true,
+    });
+    machine.native(Native::TurnStarted);
+    let actions = drive!(machine, machine.control(1, &follow("f", "queued")));
+    let (steer_op, _) = commands(&actions)[0].clone();
+    let accepted = machine.native(ok(steer_op));
+    assert_eq!(reply(&accepted, 1).outcome, ControlOutcome::Accepted);
+    assert!(machine.pending_steers.contains(&steer_op));
+
+    let pause = drive!(machine, machine.control(2, &interrupt("pause")));
+    let (interrupt_op, _) = commands(&pause)[0].clone();
+    let aborted = machine.native(Native::Settled { interrupted: true });
+    assert!(
+        settles(&aborted).is_empty(),
+        "the aborted event alone does not confirm Claude Pause"
+    );
+    assert!(
+        !aborted
+            .iter()
+            .any(|action| matches!(action, Action::Reply { call: 2, .. })),
+        "the Pause answer waits for both receipt and aborted evidence"
+    );
+    assert!(machine.pending_interrupt.is_some());
+    assert!(machine.pending_steers.contains(&steer_op));
+    assert!(!machine.control_available());
+
+    let receipt = machine.native(ok(interrupt_op));
+    assert_eq!(reply(&receipt, 2).outcome, ControlOutcome::Accepted);
+    assert_eq!(
+        settles(&receipt),
+        vec![(1, RoundEndReason::Interrupted, 0)],
+        "receipt completes the interrupted settlement once both facts are present"
+    );
+    assert!(!machine.pending_steers.contains(&steer_op));
+    assert!(machine.control_available(), "the live Session stays idle");
+    assert!(!closes(&receipt));
 }
 
 #[test]

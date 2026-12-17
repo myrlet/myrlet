@@ -17,6 +17,7 @@ pub(super) fn harness() -> Harness {
             turn_id_required: false,
             // `clear_queue` withdraws the pending native queue, then `abort` stops the turn.
             native_interrupt: true,
+            interrupt_receipt_required: false,
         },
         codec: || super::codec::Codec::Pi(codec::Codec::default()),
     }

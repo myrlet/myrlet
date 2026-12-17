@@ -121,6 +121,10 @@ pub struct Machine {
     /// interruption evidence. The accepted answer is released only after the Round settles
     /// with reason `interrupted` and the durable settlement is confirmed.
     pending_interrupt: Option<Call>,
+    /// A validated native interrupt receipt has been observed for the pending Interrupt.
+    interrupt_receipt_confirmed: bool,
+    /// A native `aborted*` terminal event was observed for the pending Interrupt.
+    interrupt_aborted_observed: bool,
     /// The last settled Round ended `interrupted` and no later Round has opened yet. An
     /// Auto Task in this state stays live idle until an explicit Append, Close, Cancel, or
     /// termination condition; ordinary Auto settlement-to-Close does not apply.
@@ -168,6 +172,8 @@ impl Machine {
             ended: false,
             control_lost: false,
             pending_interrupt: None,
+            interrupt_receipt_confirmed: false,
+            interrupt_aborted_observed: false,
             interrupted_idle: false,
             inflight: HashMap::new(),
             pending_steers: HashSet::new(),
@@ -411,7 +417,12 @@ impl Machine {
     /// interactive execution not already draining. It is never a Task status and never
     /// derived from missing events.
     pub fn control_available(&self) -> bool {
-        self.started && !self.ended && !self.closing && !self.close_requested && !self.control_lost
+        self.started
+            && !self.ended
+            && !self.closing
+            && !self.close_requested
+            && !self.control_lost
+            && self.pending_interrupt.is_none()
     }
 
     fn answer(

@@ -17,6 +17,7 @@ pub(super) fn harness() -> Harness {
             turn_id_required: true,
             // `turn/interrupt` stops the active turn while preserving the thread/Session.
             native_interrupt: true,
+            interrupt_receipt_required: false,
         },
         codec: || super::codec::Codec::Codex(codec::Codec::default()),
     }

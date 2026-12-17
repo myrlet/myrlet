@@ -236,18 +236,32 @@ impl Machine {
             }
             // A native interrupt command's response only confirms the command was received;
             // success is the explicit native interrupted terminal event and durable Round
-            // settlement. A native rejection proves the command did not take effect.
-            Purpose::Interrupt { call } if !timed_out => {
-                if result.is_err() {
+            // settlement. For Claude Code a validated receipt is an independent required
+            // fact and may arrive before or after the aborted terminal event.
+            Purpose::Interrupt { call } if !timed_out => match result {
+                Err(_) => {
                     self.pending_interrupt = None;
+                    self.interrupt_receipt_confirmed = false;
                     self.reply(
                         call,
                         ControlOutcome::Rejected,
                         Some(ControlReason::NativeRejected),
                         running_correlation(self.open_round),
                     );
+                    if self.profile.interrupt_receipt_required {
+                        self.control_lost = true;
+                        self.start_closing();
+                    }
                 }
-            }
+                Ok(_) => {
+                    if self.profile.interrupt_receipt_required {
+                        self.interrupt_receipt_confirmed = true;
+                        if self.interrupt_aborted_observed && self.pending_interrupt.is_some() {
+                            self.settle_interrupted();
+                        }
+                    }
+                }
+            },
             Purpose::Interrupt { .. } => {}
             Purpose::Steer { call } => match result {
                 Ok(reply) if reply.handled => {
@@ -353,52 +367,42 @@ impl Machine {
         self.turn_ready = false;
         // Settlement is authoritative for the turn it ends, including an optimistic one.
         self.optimistic_prompt = None;
+        // Keep an Interrupt operation alive while its required native receipt is still
+        // outstanding so an aborted result arriving first can be completed when it arrives.
+        let await_receipt = interrupted
+            && self.profile.interrupt_receipt_required
+            && self.pending_interrupt.is_some()
+            && !self.interrupt_receipt_confirmed;
         // Only the turn-starting prompt and source interrupt are cleared here. An idle
         // Append's prompt stays until its own answer arrives, so settlement can never look
         // like an acknowledged append.
-        self.inflight.retain(|_, flight| {
-            !matches!(
-                flight.purpose,
-                Purpose::Prompt | Purpose::Interrupt { .. } | Purpose::WithdrawQueue { .. }
-            )
+        self.inflight.retain(|_, flight| match &flight.purpose {
+            Purpose::Prompt | Purpose::WithdrawQueue { .. } => false,
+            Purpose::Interrupt { .. } => await_receipt,
+            _ => true,
         });
         if interrupted {
+            if self.profile.interrupt_receipt_required {
+                self.interrupt_aborted_observed = true;
+                if !self.interrupt_receipt_confirmed {
+                    if self.pending_interrupt.is_none() {
+                        // Receipt failed or timed out before the aborted result; never
+                        // release Idle, make control unavailable and converge through Close.
+                        self.control_lost = true;
+                        self.start_closing();
+                    }
+                    return;
+                }
+            }
             if !self.pending_steers.is_empty() && self.pending_interrupt.is_none() {
-                // The native turn aborted, but its interrupt receipt was rejected,
-                // malformed, or did not prove all accepted queued input was withdrawn.
-                // Never release Idle while that native queue may still deliver an old
-                // message into the next Append; make control unavailable and converge via
-                // the ordinary close path instead of settling Interrupted Idle.
+                // The native turn aborted, but its interrupt was not confirmed for the
+                // pending native queue. Never release Idle while that queue may still
+                // deliver an old message into the next Append.
                 self.control_lost = true;
                 self.start_closing();
                 return;
             }
-            // A confirmed Interrupt proves queued input was withdrawn/cancelled; none may
-            // block the interrupted settlement.
-            self.pending_steers.clear();
-            // An explicit native interruption ends the active Round and leaves the live
-            // execution idle, regardless of completion policy: it never enters the Auto
-            // Graceful Close path or releases the Slot/Session.
-            let closed = self.open_round;
-            self.interrupted_idle = true;
-            self.settle_round(RoundEndReason::Interrupted);
-            if let Some(call) = self.pending_interrupt.take() {
-                if let Some(pending) = self.calls.get_mut(&call) {
-                    pending.correlation = running_correlation(closed);
-                }
-                self.reply(
-                    call,
-                    ControlOutcome::Accepted,
-                    None,
-                    running_correlation(closed),
-                );
-            }
-            // An explicit Close accepted while the interrupted turn was still finishing
-            // must now enter the close path instead of leaving the execution stranded.
-            if self.close_requested || self.closing {
-                self.start_closing();
-                self.advance();
-            }
+            self.settle_interrupted();
             return;
         }
         // The turn finished normally before any interrupt was observed: record its actual
@@ -411,6 +415,8 @@ impl Machine {
                 running_correlation(self.open_round),
             );
         }
+        self.interrupt_receipt_confirmed = false;
+        self.interrupt_aborted_observed = false;
         // An ordinary settlement clears the interruption context; normal completion policy
         // applies to the next subsequent Round.
         if self.profile.steer_fallback_next_turn {
@@ -428,6 +434,35 @@ impl Machine {
             }
         }
         self.advance();
+    }
+
+    fn settle_interrupted(&mut self) {
+        // Both required confirmations (native receipt when required, and aborted terminal
+        // event) are present. Clear withdrawn steers, settle the Round, and release the
+        // pending Interrupt answer only after settlement is emitted.
+        self.pending_steers.clear();
+        let closed = self.open_round;
+        self.interrupted_idle = true;
+        self.interrupt_receipt_confirmed = false;
+        self.interrupt_aborted_observed = false;
+        self.settle_round(RoundEndReason::Interrupted);
+        if let Some(call) = self.pending_interrupt.take() {
+            if let Some(pending) = self.calls.get_mut(&call) {
+                pending.correlation = running_correlation(closed);
+            }
+            self.reply(
+                call,
+                ControlOutcome::Accepted,
+                None,
+                running_correlation(closed),
+            );
+        }
+        // An explicit Close accepted while the interrupted turn was still finishing
+        // must now enter the close path instead of leaving the execution stranded.
+        if self.close_requested || self.closing {
+            self.start_closing();
+            self.advance();
+        }
     }
 
     pub(super) fn on_timer(&mut self, timer: Timer) {
@@ -465,11 +500,23 @@ impl Machine {
             return;
         }
         flight.timed_out = true;
-        match flight.purpose.clone() {
-            Purpose::Interrupt { call } | Purpose::Steer { call } => {
-                if matches!(flight.purpose, Purpose::Interrupt { .. }) {
-                    self.pending_interrupt = None;
+        let purpose = flight.purpose.clone();
+        match purpose {
+            Purpose::Interrupt { call } => {
+                self.pending_interrupt = None;
+                self.interrupt_receipt_confirmed = false;
+                self.reply(
+                    call,
+                    ControlOutcome::Uncertain,
+                    Some(ControlReason::NativeDeliveryUnknown),
+                    running_correlation(self.open_round),
+                );
+                if self.profile.interrupt_receipt_required {
+                    self.control_lost = true;
+                    self.start_closing();
                 }
+            }
+            Purpose::Steer { call } => {
                 self.reply(
                     call,
                     ControlOutcome::Uncertain,
