@@ -1,9 +1,4 @@
-"""Regression tests for the CI change classifier.
-
-The shared Web protocol fixtures are asserted by the Rust
-`crates/protocol/tests/web_contract.rs`, so a Web-only PR that edits a fixture
-must still request the Rust checks. Ordinary frontend changes stay Web-only.
-"""
+"""Regression tests for the CI change classifier."""
 
 import importlib.util
 import unittest
@@ -20,68 +15,100 @@ class ClassifyChangesTests(unittest.TestCase):
     def classify(self, paths, event="pull_request"):
         return classify_changes.classify(paths, event)
 
-    def test_web_only_source_change_stays_web_only(self):
+    def test_web_source_change_builds_web_binaries_and_images(self):
         self.assertEqual(
             self.classify(["apps/web/src/components/TaskListPanel.tsx"]),
-            (True, False, True, False),
+            (True, False, True, False, True),
         )
 
-    def test_shared_protocol_fixture_change_runs_rust(self):
+    def test_shared_protocol_fixture_change_runs_rust_and_web_checks(self):
         self.assertEqual(
             self.classify(["apps/web/src/test/fixtures/protocol/task-record.json"]),
-            (True, True, True, False),
+            (True, True, True, False, True),
         )
 
-    def test_cli_reference_change_runs_documentation_contract_tests(self):
+    def test_web_test_change_does_not_require_rust_tests(self):
+        self.assertEqual(
+            self.classify(["apps/web/src/test/protocolContract.test.ts"]),
+            (True, False, True, False, True),
+        )
+
+    def test_rust_change_builds_embedded_web_bundle_but_skips_vitest(self):
+        self.assertEqual(
+            self.classify(["crates/protocol/src/activity.rs"]),
+            (False, True, True, False, True),
+        )
+
+    def test_cli_reference_change_runs_only_documentation_contract_tests(self):
         self.assertEqual(
             self.classify(["skills/myrlet/references/cli.md"]),
-            (False, False, False, True),
+            (False, False, False, True, False),
         )
 
-    def test_storage_limit_change_runs_documentation_contract_tests(self):
+    def test_storage_limit_change_runs_only_documentation_contract_tests(self):
         self.assertEqual(
             self.classify(["docs/architecture/storage.md"]),
-            (False, False, False, True),
+            (False, False, False, True, False),
         )
 
     def test_other_skill_change_stays_documentation_only(self):
         self.assertEqual(
             self.classify(["skills/myrlet/SKILL.md"]),
-            (False, False, False, False),
+            (False, False, False, False, False),
         )
 
-    def test_web_protocol_contract_test_change_stays_web_only(self):
+    def test_docs_only_change_skips_builds_on_push_and_pull_request(self):
+        paths = ["docs/guides/tasks.md"]
+        self.assertEqual(self.classify(paths), (False, False, False, False, False))
         self.assertEqual(
-            self.classify(["apps/web/src/test/protocolContract.test.ts"]),
-            (True, False, True, False),
+            self.classify(paths, event="push"),
+            (False, False, False, False, False),
         )
 
-    def test_rust_change_runs_web_and_rust(self):
+    def test_dockerfile_change_uses_source_build_without_release_artifacts(self):
         self.assertEqual(
-            self.classify(["crates/protocol/src/activity.rs"]),
-            (True, True, True, False),
+            self.classify(["Dockerfile"]),
+            (False, False, True, False, False),
         )
 
-    def test_docs_only_change_runs_nothing_on_pull_request(self):
+    def test_runtime_entrypoint_change_uses_source_build_without_release_artifacts(self):
         self.assertEqual(
-            self.classify(["docs/guides/tasks.md"]),
-            (False, False, False, False),
+            self.classify(["docker/myrlet-start.sh"]),
+            (False, False, True, False, False),
         )
 
-    def test_push_event_always_runs_docker(self):
-        self.assertEqual(
-            self.classify(["docs/guides/tasks.md"], event="push"),
-            (False, False, True, False),
-        )
-
-    def test_ci_workflow_change_skips_docker_build(self):
+    def test_ci_workflow_change_runs_full_pipeline(self):
         self.assertEqual(
             self.classify([".github/workflows/ci.yml"]),
-            (True, True, False, False),
+            (True, True, True, True, True),
+        )
+
+    def test_pages_workflow_change_stays_docs_only(self):
+        self.assertEqual(
+            self.classify([".github/workflows/pages.yml"]),
+            (False, False, False, False, False),
+        )
+
+    def test_unknown_path_fails_closed(self):
+        self.assertEqual(
+            self.classify([".github/dependabot.yml"]),
+            (True, True, True, True, True),
+        )
+
+    def test_tag_builds_images_and_linux_binaries_but_not_edge_release(self):
+        self.assertEqual(
+            classify_changes.classify_event("push", {}, ref_type="tag"),
+            (False, False, True, False, True),
+        )
+
+    def test_manual_dispatch_runs_full_pipeline(self):
+        self.assertEqual(
+            classify_changes.classify_event("workflow_dispatch", {}),
+            (True, True, True, True, True),
         )
 
     def test_empty_diff_fails_closed_to_full_checks(self):
-        self.assertEqual(self.classify([]), (True, True, True, True))
+        self.assertEqual(self.classify([]), (True, True, True, True, True))
 
 
 if __name__ == "__main__":

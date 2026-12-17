@@ -1,11 +1,10 @@
 name: CI
 
 on:
-  # Keep the workflow active on every PR so the required `Rust` check context
-  # is always reported. The job itself routes checks by the changed paths.
   pull_request:
   push:
     branches: [main]
+    tags: ["v*"]
     paths-ignore:
       - "docs/**"
       - "site/**"
@@ -13,113 +12,771 @@ on:
       - "assets/**"
       - "*.md"
       - ".github/workflows/pages.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# Main and PR builds are latest-only. Version-tag builds remain independent.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAMESPACE: myrlet
+  BINARIES: hub worker myrlet
 
 jobs:
-  check:
-    name: Rust
+  changes:
+    name: Detect changes
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    outputs:
+      web: ${{ steps.detect.outputs.web }}
+      rust: ${{ steps.detect.outputs.rust }}
+      docker: ${{ steps.detect.outputs.docker }}
+      doc_contract: ${{ steps.detect.outputs.doc_contract }}
+      binary: ${{ steps.detect.outputs.binary }}
     steps:
       - uses: actions/checkout@v4
         with:
-          # The detector compares the PR base/head or push before/after SHAs.
           fetch-depth: 0
 
       - name: Test change classifier
         run: python3 .github/scripts/test_classify_changes.py
 
       - name: Detect changed areas
-        id: changes
-        run: python3 .github/scripts/classify-changes.py >> "$GITHUB_OUTPUT"
+        id: detect
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF_TYPE" == "tag" ]]; then
+            {
+              echo "web=false"
+              echo "rust=false"
+              echo "docker=true"
+              echo "doc_contract=false"
+              echo "binary=true"
+            } >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            {
+              echo "web=true"
+              echo "rust=true"
+              echo "docker=true"
+              echo "doc_contract=true"
+              echo "binary=true"
+            } >> "$GITHUB_OUTPUT"
+          else
+            python3 .github/scripts/classify-changes.py >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Install Rust toolchain
-        if: steps.changes.outputs.rust == 'true' || steps.changes.outputs.doc_contract == 'true'
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+  # The Hub embeds this bundle at compile time. Build it once, then share it
+  # with Rust validation and every native binary build.
+  build-web:
+    name: Build Web UI
+    needs: changes
+    if: needs.changes.outputs.binary == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
 
-      # Fail fast on formatting before installing Node dependencies or compiling.
-      - name: Format check
-        if: steps.changes.outputs.rust == 'true'
-        run: cargo fmt --all -- --check
-
-      - name: Set up Node
-        if: steps.changes.outputs.web == 'true'
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
 
       - name: Install Web UI dependencies
-        if: steps.changes.outputs.web == 'true'
         working-directory: apps/web
         run: npm ci
 
-      # The build runs tsc -b on the same project (including tests) before Vite.
       - name: Typecheck and build Web UI
-        if: steps.changes.outputs.web == 'true'
         working-directory: apps/web
         run: npm run build
 
       - name: Test Web UI
-        if: steps.changes.outputs.web == 'true'
+        if: needs.changes.outputs.web == 'true'
         working-directory: apps/web
         run: npm test
 
+      - name: Upload Web UI bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: apps/web/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  # Keep this job present on every PR: Rust is a stable required check.
+  rust:
+    name: Rust
+    needs: [changes, build-web]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Require successful change detection
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+        run: test "$CHANGES_RESULT" = success
+
+      - uses: actions/checkout@v4
+
+      - name: Require the embedded Web bundle
+        if: needs.changes.outputs.rust == 'true'
+        env:
+          WEB_BUILD_RESULT: ${{ needs.build-web.result }}
+        run: test "$WEB_BUILD_RESULT" = success
+
+      - name: Download Web UI bundle
+        if: needs.changes.outputs.rust == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: apps/web/dist
+
+      - name: Install Rust toolchain
+        if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.doc_contract == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Format check
+        if: needs.changes.outputs.rust == 'true'
+        run: cargo fmt --all -- --check
+
       - name: Cache Cargo
-        if: steps.changes.outputs.rust == 'true' || steps.changes.outputs.doc_contract == 'true'
+        if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.doc_contract == 'true'
         uses: Swatinem/rust-cache@v2
 
-      # The CLI reference and the storage bounds table are inputs to Rust contract
-      # tests. A document-only change still runs those focused suites; a full Rust
-      # change covers them again below.
       - name: Documentation contract tests
-        if: steps.changes.outputs.doc_contract == 'true' && steps.changes.outputs.rust != 'true'
+        if: needs.changes.outputs.doc_contract == 'true' && needs.changes.outputs.rust != 'true'
         run: |
           cargo test -p myrlet --test cli
           cargo test -p protocol storage_names_the_protocol_progress_and_result_bounds
 
-      # `cargo clippy --all-targets` performs full type and borrow checking, so
-      # a separate `cargo check` pass is unnecessary in CI.
       - name: Clippy
-        if: steps.changes.outputs.rust == 'true'
+        if: needs.changes.outputs.rust == 'true'
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      # Build every binary first: cross-process E2E tests spawn the sibling
-      # `hub`, `worker`, and `myrlet` executables, so they must already exist.
+      # Cross-process tests spawn the sibling hub, worker, and myrlet binaries.
       - name: Build workspace binaries
-        if: steps.changes.outputs.rust == 'true'
+        if: needs.changes.outputs.rust == 'true'
         run: cargo build --workspace --bins
 
-      # Includes the cross-process E2E suite. Real-Harness tests are #[ignore]
-      # and remain an explicit opt-in because they require provider credentials and spend tokens.
+      - name: Install cargo-nextest
+        if: needs.changes.outputs.rust == 'true'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+          fallback: none
+
+      # Nextest schedules tests from different integration-test binaries together.
+      # Real-Harness tests remain #[ignore] and are not run by this command.
       - name: Unit, integration, and cross-process E2E tests
-        if: steps.changes.outputs.rust == 'true'
-        run: cargo test --workspace --all-targets
+        if: needs.changes.outputs.rust == 'true'
+        run: cargo nextest run --workspace --all-targets --locked
+
+      # Nextest does not execute rustdoc tests; retain Cargo's documentation-test pass.
+      - name: Documentation tests
+        if: needs.changes.outputs.rust == 'true'
+        run: cargo test --doc --workspace --locked
 
   docs:
     name: Docs
+    if: github.event_name != 'push' || github.ref_type != 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Node
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      # This runs on every pull request, including code-only changes, so a
-      # deleted or moved file cannot silently break a documentation link.
       - name: Build documentation and validate links
         run: |
           node site/build-docs.mjs
           node --test site/tests/*.test.mjs
+
+  # Build each platform's three binaries once. Linux artifacts are consumed by
+  # Docker; all three platform artifacts are consumed by the rolling Edge release.
+  # Linux binaries use the same Debian Bookworm environment as the Docker source
+  # builder. This keeps the glibc ABI compatible when the artifacts are copied into
+  # the slim Bookworm runtime images.
+  build-linux-binaries:
+    name: Build Linux binaries (${{ matrix.platform }})
+    needs: [changes, build-web]
+    if: needs.changes.outputs.binary == 'true' && needs.build-web.result == 'success'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(
+          github.event_name == 'pull_request' &&
+          '[{"platform":"linux-amd64","target":"x86_64-unknown-linux-gnu","runner":"ubuntu-latest"}]' ||
+          '[{"platform":"linux-amd64","target":"x86_64-unknown-linux-gnu","runner":"ubuntu-latest"},{"platform":"linux-arm64","target":"aarch64-unknown-linux-gnu","runner":"ubuntu-24.04-arm"}]'
+        ) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Web UI bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: apps/web/dist
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build binaries in Debian Bookworm
+        env:
+          TARGET: ${{ matrix.target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.cargo/registry" "$HOME/.cargo/git"
+          docker run --rm \
+            -e CARGO_TARGET_DIR=/workspace/target \
+            -e TARGET="$TARGET" \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -v "$HOME/.cargo/registry:/usr/local/cargo/registry" \
+            -v "$HOME/.cargo/git:/usr/local/cargo/git" \
+            -w /workspace \
+            rust:1-bookworm \
+            bash -lc 'cargo build --release --locked --target "$TARGET" -p hub -p worker -p myrlet'
+          sudo chown -R "$(id -u):$(id -g)" target "$HOME/.cargo/registry" "$HOME/.cargo/git"
+
+      - name: Stage binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for bin in $BINARIES; do
+            install -m 0755 "target/${{ matrix.target }}/release/$bin" "dist/$bin"
+          done
+
+      - name: Upload platform binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: binaries-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # macOS is built natively because GitHub-hosted macOS runners do not support
+  # Linux-style job containers.
+  build-macos-binary:
+    name: Build macOS ARM64 binary
+    needs: [changes, build-web]
+    if: needs.changes.outputs.binary == 'true' && github.ref == 'refs/heads/main' && needs.build-web.result == 'success'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Web UI bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: apps/web/dist
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: aarch64-apple-darwin
+
+      - name: Build binaries
+        run: cargo build --release --locked --target aarch64-apple-darwin -p hub -p worker -p myrlet
+
+      - name: Stage binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for bin in $BINARIES; do
+            install -m 0755 "target/aarch64-apple-darwin/release/$bin" "dist/$bin"
+          done
+
+      - name: Upload platform binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: binaries-macos-arm64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # One Buildx builder per architecture builds all three targets sequentially.
+  # The same local builder cache is reused between targets. When binary inputs
+  # changed, the Dockerfile consumes the already-built platform artifacts;
+  # Dockerfile/runtime-only changes retain the normal source-build path.
+  docker-build:
+    name: Docker (${{ matrix.platform }})
+    needs: [changes, build-linux-binaries]
+    if: >-
+      always() &&
+      needs.changes.result == 'success' &&
+      needs.changes.outputs.docker == 'true' &&
+      (
+        (needs.changes.outputs.binary == 'true' && needs.build-linux-binaries.result == 'success') ||
+        (needs.changes.outputs.binary != 'true' && needs.build-linux-binaries.result == 'skipped')
+      )
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(
+          github.event_name == 'pull_request' &&
+          '[{"platform":"linux/amd64","runner":"ubuntu-latest","tag_suffix":"amd64","artifact":"linux-amd64"}]' ||
+          '[{"platform":"linux/amd64","runner":"ubuntu-latest","tag_suffix":"amd64","artifact":"linux-amd64"},{"platform":"linux/arm64","runner":"ubuntu-24.04-arm","tag_suffix":"arm64","artifact":"linux-arm64"}]'
+        ) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download prebuilt binaries
+        if: needs.changes.outputs.binary == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: binaries-${{ matrix.artifact }}
+          path: .ci-binaries
+
+      - name: Select binary source
+        id: binary-source
+        env:
+          BINARY_BUILD_RESULT: ${{ needs.build-linux-binaries.result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$BINARY_BUILD_RESULT" == "success" ]]; then
+            for bin in hub worker myrlet; do
+              test -s ".ci-binaries/$bin"
+            done
+            echo "stage=prebuilt-binaries" >> "$GITHUB_OUTPUT"
+          else
+            echo "stage=source-builder" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Isolate Docker config
+        run: |
+          config_dir="$RUNNER_TEMP/docker"
+          mkdir -p "$config_dir"
+          echo "DOCKER_CONFIG=$config_dir" >> "$GITHUB_ENV"
+
+      - name: Set up Buildx
+        id: buildx
+        uses: docker/setup-buildx-action@v3
+        with:
+          use: false
+
+      - name: Derive OCI labels
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: |
+            ghcr.io/myrlet/hub
+            ghcr.io/myrlet/worker
+            ghcr.io/myrlet/myrlet
+          tags: |
+            type=sha,prefix=sha-
+            type=semver,pattern={{version}}
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request' && github.repository == 'myrlet/myrlet'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Hub: build/load for PR smoke tests, or push this architecture by digest.
+      - name: Build Hub image (no push)
+        if: github.event_name == 'pull_request' || github.repository != 'myrlet/myrlet'
+        uses: docker/build-push-action@v6
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          context: .
+          target: hub
+          platforms: ${{ matrix.platform }}
+          build-args: BINARY_STAGE=${{ steps.binary-source.outputs.stage }}
+          tags: myrlet/hub:pr-${{ github.run_id }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=hub-${{ matrix.tag_suffix }}
+          cache-to: type=gha,mode=max,scope=hub-${{ matrix.tag_suffix }}
+          push: false
+          load: true
+          provenance: true
+
+      - name: Smoke-test Hub image
+        if: github.event_name == 'pull_request'
+        env:
+          IMAGE: myrlet/hub:pr-${{ github.run_id }}
+        run: bash .github/scripts/docker-smoke-test.sh hub
+
+      - name: Build and push Hub image by digest
+        id: push-hub
+        if: github.event_name != 'pull_request' && github.repository == 'myrlet/myrlet'
+        uses: docker/build-push-action@v6
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          context: .
+          target: hub
+          platforms: ${{ matrix.platform }}
+          build-args: BINARY_STAGE=${{ steps.binary-source.outputs.stage }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=ghcr.io/myrlet/hub,push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=hub-${{ matrix.tag_suffix }}
+          cache-to: type=gha,mode=max,scope=hub-${{ matrix.tag_suffix }}
+          provenance: true
+
+      # Worker
+      - name: Build Worker image (no push)
+        if: github.event_name == 'pull_request' || github.repository != 'myrlet/myrlet'
+        uses: docker/build-push-action@v6
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          context: .
+          target: worker
+          platforms: ${{ matrix.platform }}
+          build-args: BINARY_STAGE=${{ steps.binary-source.outputs.stage }}
+          tags: myrlet/worker:pr-${{ github.run_id }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=worker-${{ matrix.tag_suffix }}
+          cache-to: type=gha,mode=max,scope=worker-${{ matrix.tag_suffix }}
+          push: false
+          load: true
+          provenance: true
+
+      - name: Smoke-test Worker image
+        if: github.event_name == 'pull_request'
+        env:
+          IMAGE: myrlet/worker:pr-${{ github.run_id }}
+        run: bash .github/scripts/docker-smoke-test.sh worker
+
+      - name: Build and push Worker image by digest
+        id: push-worker
+        if: github.event_name != 'pull_request' && github.repository == 'myrlet/myrlet'
+        uses: docker/build-push-action@v6
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          context: .
+          target: worker
+          platforms: ${{ matrix.platform }}
+          build-args: BINARY_STAGE=${{ steps.binary-source.outputs.stage }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=ghcr.io/myrlet/worker,push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=worker-${{ matrix.tag_suffix }}
+          cache-to: type=gha,mode=max,scope=worker-${{ matrix.tag_suffix }}
+          provenance: true
+
+      # All-in-One
+      - name: Build Myrlet image (no push)
+        if: github.event_name == 'pull_request' || github.repository != 'myrlet/myrlet'
+        uses: docker/build-push-action@v6
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          context: .
+          target: myrlet
+          platforms: ${{ matrix.platform }}
+          build-args: BINARY_STAGE=${{ steps.binary-source.outputs.stage }}
+          tags: myrlet/myrlet:pr-${{ github.run_id }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=myrlet-${{ matrix.tag_suffix }}
+          cache-to: type=gha,mode=max,scope=myrlet-${{ matrix.tag_suffix }}
+          push: false
+          load: true
+          provenance: true
+
+      - name: Smoke-test Myrlet image
+        if: github.event_name == 'pull_request'
+        env:
+          IMAGE: myrlet/myrlet:pr-${{ github.run_id }}
+        run: bash .github/scripts/docker-smoke-test.sh myrlet
+
+      - name: Build and push Myrlet image by digest
+        id: push-myrlet
+        if: github.event_name != 'pull_request' && github.repository == 'myrlet/myrlet'
+        uses: docker/build-push-action@v6
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          context: .
+          target: myrlet
+          platforms: ${{ matrix.platform }}
+          build-args: BINARY_STAGE=${{ steps.binary-source.outputs.stage }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=ghcr.io/myrlet/myrlet,push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=myrlet-${{ matrix.tag_suffix }}
+          cache-to: type=gha,mode=max,scope=myrlet-${{ matrix.tag_suffix }}
+          provenance: true
+
+      - name: Export image digests
+        if: github.event_name != 'pull_request' && github.repository == 'myrlet/myrlet'
+        env:
+          HUB_DIGEST: ${{ steps.push-hub.outputs.digest }}
+          WORKER_DIGEST: ${{ steps.push-worker.outputs.digest }}
+          MYRLET_DIGEST: ${{ steps.push-myrlet.outputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for digest in "$HUB_DIGEST" "$WORKER_DIGEST" "$MYRLET_DIGEST"; do
+            [[ "$digest" == sha256:* ]]
+          done
+          mkdir -p /tmp/digests/hub /tmp/digests/worker /tmp/digests/myrlet
+          touch "/tmp/digests/hub/${HUB_DIGEST#sha256:}"
+          touch "/tmp/digests/worker/${WORKER_DIGEST#sha256:}"
+          touch "/tmp/digests/myrlet/${MYRLET_DIGEST#sha256:}"
+
+      - name: Upload image digests
+        if: github.event_name != 'pull_request' && github.repository == 'myrlet/myrlet'
+        uses: actions/upload-artifact@v4
+        with:
+          name: digests-${{ matrix.tag_suffix }}
+          path: /tmp/digests
+          if-no-files-found: error
+          retention-days: 1
+
+  # Apply public tags only after both native architecture digests are available.
+  merge:
+    name: merge ${{ matrix.target }}
+    needs: [changes, docker-build]
+    if: >-
+      always() &&
+      github.event_name != 'pull_request' &&
+      github.repository == 'myrlet/myrlet' &&
+      needs.changes.result == 'success' &&
+      needs.changes.outputs.docker == 'true' &&
+      needs.docker-build.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [hub, worker, myrlet]
+    steps:
+      - name: Download architecture digests
+        uses: actions/download-artifact@v4
+        with:
+          pattern: digests-*
+          path: /tmp/digests
+          merge-multiple: true
+
+      - name: Isolate Docker config
+        run: |
+          config_dir="$RUNNER_TEMP/docker"
+          mkdir -p "$config_dir"
+          echo "DOCKER_CONFIG=$config_dir" >> "$GITHUB_ENV"
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Derive image tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/myrlet/${{ matrix.target }}
+          tags: |
+            type=raw,value=edge,enable={{is_default_branch}}
+            type=sha,prefix=sha-
+            type=semver,pattern={{version}}
+
+      - name: Create manifest list and push
+        working-directory: /tmp/digests/${{ matrix.target }}
+        env:
+          METADATA_JSON: ${{ steps.meta.outputs.json }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          digest_files=(*)
+          [[ "${#digest_files[@]}" -eq 2 ]]
+          tag_args=()
+          while IFS= read -r tag; do
+            tag_args+=(-t "$tag")
+          done < <(jq -r '.tags[]' <<< "$METADATA_JSON")
+          refs=()
+          for digest in "${digest_files[@]}"; do
+            refs+=("ghcr.io/myrlet/${{ matrix.target }}sha256:$digest")
+          done
+          docker buildx imagetools create "${tag_args[@]}" "${refs[@]}"
+
+      - name: Inspect image
+        run: docker buildx imagetools inspect ghcr.io/myrlet/${{ matrix.target }}:${{ steps.meta.outputs.version }}
+
+  # The same binaries consumed by Docker are staged as the rolling Edge assets.
+  publish-edge:
+    name: Publish rolling edge release
+    needs: [changes, build-linux-binaries, build-macos-binary]
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      github.repository == 'myrlet/myrlet' &&
+      needs.changes.outputs.binary == 'true' &&
+      needs.build-linux-binaries.result == 'success' &&
+      needs.build-macos-binary.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download platform binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: binaries-*
+          path: artifacts
+
+      - name: Stage and verify release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          platforms=(linux-amd64 linux-arm64 macos-arm64)
+          expected=()
+          for platform in "${platforms[@]}"; do
+            for bin in $BINARIES; do
+              asset="$bin-$platform"
+              install -m 0755 "artifacts/binaries-$platform/$bin" "dist/$asset"
+              expected+=("$asset")
+            done
+          done
+          for asset in "${expected[@]}"; do
+            test -s "dist/$asset" || {
+              echo "::error::Missing release asset: $asset"
+              exit 1
+            }
+          done
+          actual="$(find dist -maxdepth 1 -type f | wc -l | tr -d ' ')"
+          test "$actual" -eq "${#expected[@]}"
+
+      - name: Generate SHA256 manifest
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          sha256sum hub-* worker-* myrlet-* > SHA256SUMS.txt
+
+      - name: Publish edge release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: edge
+          target_commitish: ${{ github.sha }}
+          name: Edge
+          body: |
+            Rolling native binaries built from the latest successful main run.
+
+            These assets are unversioned and may be replaced by a later build.
+          prerelease: true
+          make_latest: false
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/hub-*
+            dist/worker-*
+            dist/myrlet-*
+            dist/SHA256SUMS.txt
+
+      - name: Remove stale edge assets
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const release = await github.rest.repos.getReleaseByTag({
+              owner,
+              repo,
+              tag: "edge",
+            });
+            const expected = new Set([
+              "hub-linux-amd64", "worker-linux-amd64", "myrlet-linux-amd64",
+              "hub-linux-arm64", "worker-linux-arm64", "myrlet-linux-arm64",
+              "hub-macos-arm64", "worker-macos-arm64", "myrlet-macos-arm64",
+              "SHA256SUMS.txt",
+            ]);
+            for (const asset of release.data.assets) {
+              if (!expected.has(asset.name)) {
+                await github.rest.repos.deleteReleaseAsset({
+                  owner,
+                  repo,
+                  asset_id: asset.id,
+                });
+              }
+            }
+
+      - name: Move edge tag to this commit
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const ref = "tags/edge";
+            try {
+              await github.rest.git.getRef({ owner, repo, ref });
+              await github.rest.git.updateRef({
+                owner,
+                repo,
+                ref,
+                sha: context.sha,
+                force: true,
+              });
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              await github.rest.git.createRef({
+                owner,
+                repo,
+                ref: "refs/tags/edge",
+                sha: context.sha,
+              });
+            }
+
+  # Stable PR check: validate change detection and the expected build outcomes.
+  docker-gate:
+    name: Docker gate
+    if: github.event_name == 'pull_request' && always()
+    needs: [changes, build-web, build-linux-binaries, docker-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify change detection and build results
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          BINARY_REQUIRED: ${{ needs.changes.outputs.binary }}
+          WEB_BUILD_RESULT: ${{ needs.build-web.result }}
+          BINARY_BUILD_RESULT: ${{ needs.build-linux-binaries.result }}
+          DOCKER_REQUIRED: ${{ needs.changes.outputs.docker }}
+          DOCKER_BUILD_RESULT: ${{ needs.docker-build.result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CHANGES_RESULT" == success ]]
+
+          if [[ "$BINARY_REQUIRED" == true ]]; then
+            [[ "$WEB_BUILD_RESULT" == success ]]
+            [[ "$BINARY_BUILD_RESULT" == success ]]
+          else
+            [[ "$WEB_BUILD_RESULT" == skipped ]]
+            [[ "$BINARY_BUILD_RESULT" == skipped ]]
+          fi
+
+          if [[ "$DOCKER_REQUIRED" == true ]]; then
+            [[ "$DOCKER_BUILD_RESULT" == success ]]
+          else
+            [[ "$DOCKER_BUILD_RESULT" == skipped ]]
+          fi

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 #
-# Myrlet V1 (0.1.0) runtime images. Four stages produce three published targets
+# Myrlet V1 (0.1.0) runtime images. Source and prebuilt binary stages feed three published targets
 # that map 1:1 to `ghcr.io/myrlet/{hub,worker,myrlet}`. PR CI builds each target
 # and runs a host-side runtime smoke test before the change can be merged:
 #
@@ -20,6 +20,10 @@
 # `ca-certificates`, and a private `MYRLET_HOME`: no Python, no toolchain, no dev
 # tools, and no demo fixtures.
 
+# CI can select the prebuilt-binaries stage to reuse platform artifacts.
+# Local builds default to source-builder and continue compiling from source.
+ARG BINARY_STAGE=source-builder
+
 # --- Stage 1: web-builder ---------------------------------------------------
 # The Hub embeds `apps/web/dist`, so the SPA is built first with Node and the
 # resulting static bundle is then dropped into the Rust build tree.
@@ -35,15 +39,15 @@ RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
 COPY apps/web/ ./
 RUN npm run build
 
-# --- Stage 2: builder -------------------------------------------------------
+# --- Stage 2: source-builder ------------------------------------------------
 # `rust:1-bookworm` tracks stable Rust (modern workspace crates require it) and
 # matches the `bookworm` glibc ABI of the slim runtime base.
-FROM rust:1-bookworm AS builder
+FROM rust:1-bookworm AS source-builder
 
 WORKDIR /src
 
 # The context is trimmed by `.dockerignore` to manifests plus `crates/`, `apps/`,
-# and `docker/`.
+# and `docker/`. The CI-only `.ci-binaries/` directory is not copied into this stage.
 COPY . .
 
 # The embedded Web UI bundle, built by `web-builder` from the very same sources.
@@ -61,6 +65,17 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
         target/release/worker \
         target/release/myrlet \
         /usr/local/bin/
+
+# --- Prebuilt binaries (CI) -------------------------------------------------
+# Actions artifacts do not preserve Unix file modes, so COPY restores executable bits.
+FROM scratch AS prebuilt-binaries
+
+COPY --chmod=0755 .ci-binaries/hub /usr/local/bin/hub
+COPY --chmod=0755 .ci-binaries/worker /usr/local/bin/worker
+COPY --chmod=0755 .ci-binaries/myrlet /usr/local/bin/myrlet
+
+# Select either the normal source build or the platform binaries shared by CI.
+FROM ${BINARY_STAGE} AS binary-source
 
 # --- Shared runtime base ----------------------------------------------------
 FROM debian:bookworm-slim AS runtime-base
@@ -88,9 +103,9 @@ USER myrlet
 # container (docs/guides/deployment.md#1a-bootstrap-the-first-admin).
 FROM runtime-base AS hub
 
-COPY --from=builder /usr/local/bin/hub /usr/local/bin/hub
+COPY --from=binary-source /usr/local/bin/hub /usr/local/bin/hub
 # Operator and Owner Agent CLI, pointed at this Hub with `MYRLET_HUB_URL`.
-COPY --from=builder /usr/local/bin/myrlet /usr/local/bin/myrlet
+COPY --from=binary-source /usr/local/bin/myrlet /usr/local/bin/myrlet
 
 # The Hub reads `bindAddr` from `$MYRLET_HOME/hub/hub.yaml` only; mount one that
 # listens on 0.0.0.0:4140 to publish the port.
@@ -102,9 +117,9 @@ ENTRYPOINT ["/usr/local/bin/hub"]
 # paired `worker/credentials.json` are mounted or imported by the operator.
 FROM runtime-base AS worker
 
-COPY --from=builder /usr/local/bin/worker /usr/local/bin/worker
+COPY --from=binary-source /usr/local/bin/worker /usr/local/bin/worker
 # Harnesses launched inside this container act on Myrlet Tasks through this CLI.
-COPY --from=builder /usr/local/bin/myrlet /usr/local/bin/myrlet
+COPY --from=binary-source /usr/local/bin/myrlet /usr/local/bin/myrlet
 
 ENTRYPOINT ["/usr/local/bin/worker"]
 
@@ -124,9 +139,9 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends tini util-linux \
  && rm -rf /var/lib/apt/lists/*
 
-COPY --from=builder /usr/local/bin/hub /usr/local/bin/hub
-COPY --from=builder /usr/local/bin/worker /usr/local/bin/worker
-COPY --from=builder /usr/local/bin/myrlet /usr/local/bin/myrlet
+COPY --from=binary-source /usr/local/bin/hub /usr/local/bin/hub
+COPY --from=binary-source /usr/local/bin/worker /usr/local/bin/worker
+COPY --from=binary-source /usr/local/bin/myrlet /usr/local/bin/myrlet
 COPY --chmod=0755 docker/myrlet-start.sh /usr/local/bin/myrlet-start
 
 # Configuration is YAML only: `myrlet-start` writes a default `hub/hub.yaml`

@@ -15,7 +15,8 @@ npm --prefix apps/web run build
 cargo check --workspace --all-targets
 cargo clippy --workspace --all-targets -- -D warnings
 cargo build --workspace --bins
-cargo test --workspace --all-targets
+cargo nextest run --workspace --all-targets
+cargo test --doc --workspace
 python3 .github/scripts/test_classify_changes.py
 ```
 
@@ -23,23 +24,29 @@ CI uses Clippy for type and borrow checking. Report only checks that actually ra
 
 ### CI change routing
 
-The `Rust` job remains present on every pull request to preserve the repository's required status-check context. It detects changed paths and runs only the relevant steps:
+The single CI workflow owns PR validation, Docker image builds, and the rolling Edge binary release. The Rust job remains present on every pull request to preserve its required status-check context. The Docs job runs independently on every PR, including code-only changes. The Docker gate remains present on every PR and verifies that change detection and any required image build completed successfully.
 
 | Changed paths | Checks |
 | --- | --- |
-| `apps/web/**` only | Web typecheck, Vitest, and Vite build; Rust workspace commands are skipped. |
-| `apps/web/src/test/fixtures/protocol/**` | Web checks plus the Rust workspace sequence: the shared fixtures are asserted by `crates/protocol/tests/web_contract.rs`. |
-| `skills/myrlet/references/cli.md` or `docs/architecture/storage.md` | Docs job plus the focused Rust documentation-contract tests (`cargo test -p myrlet --test cli` and the storage/Progress/Result bounds test); no Web build or Docker run. |
-| Rust source, Cargo/toolchain configuration, CI workflow, or any unclassified path | Web checks and the full Rust format, Clippy, build, and workspace test sequence. |
-| Documentation, site, other Skills, brand assets, Markdown files, or the Pages workflow only | Rust and Web steps are skipped; the independent `Docs` job still builds and validates the documentation. |
+| apps/web/** | Build and typecheck the Web UI, run Vitest, build the required platform binaries, and build/smoke-test all three Docker targets. |
+| apps/web/src/test/fixtures/protocol/** | Web checks plus the full Rust workspace sequence; the shared fixtures are asserted by crates/protocol/tests/web_contract.rs. |
+| Rust source, Cargo/toolchain configuration | Build the embedded Web bundle once (without rerunning Vitest), run the full Rust format/Clippy/build/test sequence, build platform binaries, and build Docker images from those binaries. |
+| Dockerfile, .dockerignore, or docker/** | Build and smoke-test Docker images. Skip separate release-binary jobs and use the Dockerfile source-build path, compiling once per architecture. |
+| skills/myrlet/references/cli.md or docs/architecture/storage.md | Docs job plus focused Rust documentation-contract tests; no Web bundle, Docker, or release build. |
+| Documentation, site, other Skills, brand assets, Markdown files, or the Pages workflow only | Docs job; Rust, Web, binary, and Docker build jobs are skipped. The Docker gate accepts the skip only when the classifier explicitly selected no image checks. |
+| CI workflow, classifier scripts, or an unclassified path | Full validation and build pipeline. |
 
-The Hub embeds `apps/web/dist` at compile time, so Rust-affecting changes still build the Web UI before Cargo runs.
+The classifier compares PR head to merge base and push revisions directly. Missing revisions, failed or empty diffs, and unknown paths fail closed to full checks. Version-tag events explicitly build Linux AMD64/ARM64 binaries for Docker and publish the two-architecture OCI manifests; they do not publish the rolling Edge release.
 
-Both workflows use the [same path classifier](../../.github/scripts/classify-changes.py). It compares PR head to its merge base and push revisions directly. Unknown paths, missing revisions, and failed or empty diffs select full checks.
+The Hub embeds apps/web/dist at compile time. The Web bundle is therefore built once whenever shipped binaries change, then uploaded as an artifact and reused by Rust validation and every platform binary job. Web tests run only when Web paths change.
 
-On PRs, changes to image inputs (including `apps/**`, `crates/**`, Docker configuration, or the smoke test) build all three images. The `Docker gate` check requires successful change detection and a successful build matrix when images are needed. It accepts a skipped build only when the classifier explicitly selected no image checks. Together with `Rust` and `Docs`, this gives branch protection stable check names for both source and documentation PRs. Every triggered non-PR Docker run builds images.
+For Rust changes, CI runs Clippy, builds the sibling hub, worker, and myrlet executables required by cross-process tests, then runs cargo nextest run --workspace --all-targets and cargo test --doc --workspace. Nextest schedules tests from separate integration-test binaries together; Cargo retains the separate rustdoc test pass because nextest does not execute doctests. Real-Harness tests remain #[ignore] and require explicit opt-in with provider credentials.
 
-For an image-affecting PR, all three targets (`hub`, `worker`, and `myrlet`) are built for `linux/amd64` without publishing, then [Docker runtime smoke tests](../../.github/scripts/docker-smoke-test.sh) verify the CLI, Hub health and shutdown, Worker configuration validation, and All-in-One Hub startup plus local Worker pairing/approval and clean shutdown. Pushes to `main` and version tags retain the native `amd64` + `arm64` image publishing matrix.
+Each required platform's release binaries are compiled once. Linux binaries are built inside the same Debian Bookworm Rust environment used by the Docker source builder, preserving glibc compatibility with the Bookworm runtime images. The Linux artifacts are consumed directly by Docker builds and the same platform artifacts are consumed by the Edge release job; macOS ARM64 is built on a native macOS runner. One native Buildx builder per architecture builds the three image targets sequentially, reusing its local cache. Dockerfile/runtime-only changes retain the ordinary source-build path, so local docker build behavior remains unchanged.
+
+For image-affecting PRs, all three targets (hub, worker, and myrlet) are built for linux/amd64 without publishing, then the Docker runtime smoke tests verify the CLI, Hub health and shutdown, Worker configuration validation, and All-in-One Hub startup plus local Worker pairing/approval and clean shutdown.
+
+Pushes to main cancel superseded in-progress Main builds. When shipped binary inputs change, Main builds native Linux AMD64, Linux ARM64, and macOS ARM64 binaries; the Linux artifacts are reused by the two-architecture OCI build and all three platform artifacts are published as the rolling Edge release. Docker-only changes rebuild and publish OCI images without rebuilding or republishing Edge binaries. Version tags continue to publish native AMD64 + ARM64 OCI manifests without moving the rolling Edge release.
 
 ## Documentation checks
 
