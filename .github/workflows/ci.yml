@@ -17,11 +17,11 @@ on:
 permissions:
   contents: read
 
-# PR runs are latest-only. Main build jobs cancel stale work; publication jobs
-# use non-cancelling concurrency groups so a release is never interrupted mid-write.
+# PR runs share a group and cancel older runs. Main runs use unique run IDs;
+# per-job groups cancel stale builds while publication jobs are never interrupted.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 env:
   REGISTRY: ghcr.io
