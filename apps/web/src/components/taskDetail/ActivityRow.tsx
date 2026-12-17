@@ -14,6 +14,7 @@ import {
   activityLabel,
   activityPreview,
   activityStatusLabel,
+  isBackgroundTaskError,
   isToolError,
   itemStatus,
   reportedError,
@@ -79,7 +80,13 @@ export const ActivityRow = memo(function ActivityRow({
   const statusLabel = activityStatusLabel(item);
   const isError = reportedError(item);
   const errorKind =
-    item.kind === "error" ? "harness" : isToolError(item) ? "tool" : null;
+    item.kind === "error"
+      ? "harness"
+      : isToolError(item)
+        ? "tool"
+        : isBackgroundTaskError(item)
+          ? "background"
+          : null;
   const expandable = isExpandable(item);
   const bodyId = `activity-item-${item.seq}`;
   const preview = activityPreview(item);

@@ -61,6 +61,11 @@ export function ActivitySpark({
     ? targeted : visibleIndex;
   const hover = preview === "keyboard" ? index : preview == null ? null : indices.get(preview);
   const active = hover == null ? undefined : ordered[hover];
+  const current = ordered[index];
+  const currentPreview = activityPreview(current)?.slice(0, 100) ?? null;
+  const currentValueText = `#${current.seq} ${activityLabel(current)}${
+    currentPreview == null ? "" : ` · ${currentPreview}`
+  }`;
   const activeBin = hover == null ? -1 : Math.round(positions[hover] * (bins.length - 1));
   function point(event: PointerEvent<HTMLDivElement>, drag: boolean) {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -96,7 +101,7 @@ export function ActivitySpark({
       aria-valuemin={1}
       aria-valuemax={ordered.length}
       aria-valuenow={index + 1}
-      aria-valuetext={`#${ordered[index].seq} ${activityLabel(ordered[index])}`}
+      aria-valuetext={currentValueText}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);

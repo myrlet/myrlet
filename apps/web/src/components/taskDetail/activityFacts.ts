@@ -48,9 +48,41 @@ export function isToolError(item: ActivityItem): boolean {
   return item.kind === "toolCall" && item.data.isError === true;
 }
 
-/** A Harness-level error or a tool call that reported an error. */
+/** Native background statuses that explicitly report failure, not an unknown ending. */
+const BACKGROUND_FAILURE_STATUSES = new Set([
+  "failed",
+  "failure",
+  "error",
+  "killed",
+  "cancelled",
+  "canceled",
+  "aborted",
+  "stopped",
+  "timeout",
+  "timed_out",
+  "timedout",
+  "interrupted",
+  "dead",
+]);
+
+/** The explicit native failure status of a background task, or `null` when none was reported. */
+export function backgroundFailureStatus(item: ActivityItem): string | null {
+  if (item.kind !== "backgroundTask") return null;
+  const reported = item.data.reportedStatus;
+  if (reported == null) return null;
+  const trimmed = reported.trim();
+  if (trimmed === "") return null;
+  return BACKGROUND_FAILURE_STATUSES.has(trimmed.toLowerCase()) ? trimmed : null;
+}
+
+/** Whether a background task explicitly reported failure. Terminal success and unknown stay distinct. */
+export function isBackgroundTaskError(item: ActivityItem): boolean {
+  return backgroundFailureStatus(item) !== null;
+}
+
+/** A Harness-level error, a tool call that reported an error, or an explicitly failed background job. */
 export function reportedError(item: ActivityItem): boolean {
-  return item.kind === "error" || isToolError(item);
+  return item.kind === "error" || isToolError(item) || isBackgroundTaskError(item);
 }
 
 export function matchesFilter(item: ActivityItem, filter: ActivityFilter): boolean {
@@ -150,6 +182,15 @@ export function reasoningText(data: ReasoningData): string | null {
   return text;
 }
 
+/** A reasoning block with neither provider display summary nor emitted non-redacted text. */
+export function isMetadataOnlyReasoning(item: ActivityItem): boolean {
+  return (
+    item.kind === "reasoning" &&
+    reasoningSummary(item.data) === null &&
+    reasoningText(item.data) === null
+  );
+}
+
 /** Duration and token estimate of a reasoning block, in a stable display order. */
 export function reasoningMeta(data: ReasoningData): string[] {
   const parts = [
@@ -157,6 +198,32 @@ export function reasoningMeta(data: ReasoningData): string[] {
     data.estimatedTokens == null ? null : `~${data.estimatedTokens} tokens`,
   ];
   return parts.filter((part): part is string => part != null);
+}
+
+/** Total metadata of a compact reasoning group only when every member reported that value. */
+export function reasoningGroupMeta(items: readonly ActivityItem[]): string[] {
+  const reasoning = items.filter(
+    (item): item is Extract<ActivityItem, { kind: "reasoning" }> => item.kind === "reasoning",
+  );
+  if (reasoning.length === 0 || reasoning.length !== items.length) return [];
+  const durations = reasoning.map((item) => item.data.durationMs);
+  const tokens = reasoning.map((item) => item.data.estimatedTokens);
+  const completeDurations = durations.every(
+    (value): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0,
+  );
+  const completeTokens = tokens.every(
+    (value): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0,
+  );
+  const parts: string[] = [];
+  if (completeDurations) {
+    const total = durations.reduce((sum, value) => sum + value, 0);
+    parts.push(formatDuration(total) ?? "");
+  }
+  if (completeTokens) {
+    const total = tokens.reduce((sum, value) => sum + value, 0);
+    parts.push(`~${total} tokens`);
+  }
+  return parts.filter((part) => part !== "");
 }
 
 /** Tool input for a generic call, pretty-printed when it is structured JSON. */
@@ -227,6 +294,9 @@ export function activityLabel(item: ActivityItem): string {
   if (item.kind === "toolCall") {
     return item.data.name.trim() || KIND_LABELS.toolCall;
   }
+  if (item.kind === "unknown" && item.sourceType?.trim().toLowerCase() === "system") {
+    return "Unknown system event";
+  }
   return KIND_LABELS[item.kind];
 }
 
@@ -260,16 +330,26 @@ export function activityPreview(item: ActivityItem): string | null {
     }
     case "toolCall":
       return item.data.input == null ? firstLine(item.data.output) : compactInput(item.data.input);
-    case "backgroundTask":
-      return firstLine(item.data.description ?? item.data.summary ?? item.data.reportedStatus);
+    case "backgroundTask": {
+      const failure = backgroundFailureStatus(item);
+      const detail = firstLine(item.data.description ?? item.data.summary);
+      if (failure !== null) {
+        return detail == null ? `Reported ${failure}` : `${detail} · ${failure}`;
+      }
+      return detail ?? firstLine(item.data.reportedStatus);
+    }
     case "notification":
       return firstLine(item.data.text);
     case "error":
       return firstLine(item.data.text);
     case "output":
       return firstLine(item.data.text);
-    case "unknown":
-      return firstLine(item.sourceType ?? null);
+    case "unknown": {
+      const sourceType = firstLine(item.sourceType ?? null);
+      const sourceSubtype = firstLine(item.sourceSubtype ?? null);
+      if (sourceType !== null && sourceSubtype !== null) return `${sourceType} · ${sourceSubtype}`;
+      return sourceSubtype ?? sourceType;
+    }
   }
 }
 
@@ -290,7 +370,7 @@ export function matchesSearch(item: ActivityItem, query: string): boolean {
       fields.push(item.data.text);
       break;
     case "reasoning":
-      fields.push(item.data.displaySummary, item.data.text);
+      fields.push(item.data.displaySummary, item.data.text, ...reasoningMeta(item.data));
       break;
     case "toolCall":
       fields.push(item.data.name, item.data.output, structuredInput(item.data.input));

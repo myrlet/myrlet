@@ -300,7 +300,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     );
     const topLevel = container.querySelectorAll(".activity-list > li");
     expect(topLevel).toHaveLength(2);
-    expect(container.querySelector(".activity-reasoning-group")?.textContent).toContain("2 empty reasoning steps");
+    expect(container.querySelector(".activity-reasoning-group")?.textContent).toContain("2 reasoning steps · no summary supplied");
     expect(
       Array.from(container.querySelectorAll<HTMLElement>("li[data-seq]"), (element) =>
         element.getAttribute("data-seq"),
@@ -390,7 +390,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
 
     // Only the two consecutive empty blocks collapse; the supplied summary
     // keeps its own row and all three observations remain in order.
-    expect(container.querySelector(".activity-reasoning-group")?.textContent).toContain("2 empty reasoning steps");
+    expect(container.querySelector(".activity-reasoning-group")?.textContent).toContain("2 reasoning steps · no summary supplied");
     expect(container.querySelectorAll(".activity-reasoning-group")).toHaveLength(1);
 
     const supplied = container.querySelector<HTMLElement>('li[data-seq="0"]');
@@ -858,6 +858,272 @@ it("keeps a terminal empty timeline quiet and reveals controls on the first late
   view.rerender(timeline([allKinds[0]]));
   expect(screen.getByRole("group", { name: "Filter Activity" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Search Activity" })).toBeTruthy();
+});
+
+describe("ActivityTabView issue 355 presentation", () => {
+  it("filters explicitly failed background jobs into Errors while keeping terminal success and unknown endings distinct", () => {
+    const items: ActivityItem[] = [
+      {
+        seq: 1,
+        kind: "backgroundTask",
+        data: {
+          taskId: "bg-fail",
+          status: "completed",
+          reportedStatus: "failed",
+          description: "Nightly job",
+          durationMs: 2500,
+        },
+      },
+      {
+        seq: 2,
+        kind: "backgroundTask",
+        data: { taskId: "bg-ok", status: "completed", reportedStatus: "completed", description: "Good job" },
+      },
+      {
+        seq: 3,
+        kind: "backgroundTask",
+        data: { taskId: "bg-unknown", status: "incomplete", description: "Unknown job" },
+      },
+      {
+        seq: 4,
+        kind: "backgroundTask",
+        data: { taskId: "bg-bare", status: "completed", reportedStatus: "timed_out" },
+      },
+    ];
+    const task = makeTaskRecord("failed-background", { status: "finished", activityCount: items.length });
+    const { container } = render(
+      <ActivityTabView task={task} activity={makeActivityState(items)} onCopyText={vi.fn()} />,
+    );
+    const row = (seq: number) => container.querySelector<HTMLElement>(`li[data-seq="${seq}"]`);
+    const shownSeqs = (): string[] =>
+      Array.from(container.querySelectorAll("li.activity-row"), (element) => element.getAttribute("data-seq") ?? "");
+
+    expect(row(1)?.dataset.error).toBe("true");
+    expect(row(1)?.textContent).toContain("Background task reported failure");
+    expect(row(1)?.textContent).toContain("Nightly job · failed");
+    expect(row(4)?.dataset.error).toBe("true");
+    expect(row(4)?.textContent).toContain("Reported timed_out");
+    expect(row(2)?.dataset.error).toBeUndefined();
+    expect(row(2)?.textContent).not.toContain("Background task reported failure");
+    expect(row(3)?.dataset.error).toBeUndefined();
+    expect(row(3)?.textContent).toContain("Incomplete");
+
+    fireEvent.click(row(1)?.querySelector(".activity-toggle") as Element);
+    expect(row(1)?.textContent).toContain("task bg-fail");
+    expect(row(1)?.textContent).toContain("failed");
+    expect(row(1)?.textContent).toContain("2.5s");
+
+    const filters = within(screen.getByRole("group", { name: "Filter Activity" }));
+    expect(filters.getByRole("button", { name: /^Errors/ }).textContent).toContain("2");
+    expect(screen.getByRole("slider").querySelectorAll("[data-error]")).toHaveLength(2);
+    fireEvent.click(filters.getByRole("button", { name: /^Errors/ }));
+    expect(shownSeqs()).toEqual(["1", "4"]);
+    expect(container.querySelector(".activity-count")?.textContent).toBe("2/4");
+    expect(screen.getAllByRole("button", { name: "View surrounding records" })).toHaveLength(2);
+
+    fireEvent.click(filters.getByRole("button", { name: "All" }));
+    fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
+    const search = screen.getByRole("searchbox", { name: "Search Activity" });
+    fireEvent.change(search, { target: { value: "timed_out" } });
+    expect(shownSeqs()).toEqual(["4"]);
+    fireEvent.change(search, { target: { value: "Nightly" } });
+    expect(shownSeqs()).toEqual(["1"]);
+    fireEvent.change(search, { target: { value: "good job" } });
+    expect(shownSeqs()).toEqual(["2"]);
+  });
+
+  it("presents unfamiliar system subtypes honestly for search, expansion and keyboard navigation", () => {
+    const compaction = {
+      seq: 1,
+      kind: "unknown",
+      sourceType: "system",
+      sourceSubtype: "compaction_start",
+      data: { count: 2, rawPayload: "SECRET_RAW", signature: "SECRET_SIG" },
+    } as unknown as ActivityItem;
+    const progress: ActivityItem = {
+      seq: 2,
+      kind: "unknown",
+      sourceType: "system",
+      sourceSubtype: "task_progress",
+      data: { count: 1 },
+    };
+    const generic: ActivityItem = {
+      seq: 3,
+      kind: "unknown",
+      sourceType: "new_event",
+      data: { count: 1 },
+    };
+    const task = makeTaskRecord("system-subtypes", { status: "finished", activityCount: 3 });
+    const { container } = render(
+      <ActivityTabView task={task} activity={makeActivityState([compaction, progress, generic])} onCopyText={vi.fn()} />,
+    );
+    const row = (seq: number) => container.querySelector<HTMLElement>(`li[data-seq="${seq}"]`);
+    expect(row(1)?.textContent).toContain("Unknown system event");
+    expect(row(1)?.textContent).toContain("system · compaction_start");
+    expect(row(1)?.textContent).not.toContain("SECRET_");
+    expect(row(3)?.textContent).toContain("Unknown event");
+    expect(row(3)?.textContent).toContain("new_event");
+
+    const toggle = screen.getByRole("button", { name: /Unknown system event.*compaction_start.*expand/ });
+    fireEvent.click(toggle);
+    expect(row(1)?.textContent).toContain("type: system");
+    expect(row(1)?.textContent).toContain("subtype: compaction_start");
+    expect(row(1)?.textContent).toContain("count: 2");
+    expect(row(1)?.textContent).toContain("does not recognize this native event");
+
+    const filters = within(screen.getByRole("group", { name: "Filter Activity" }));
+    expect(filters.getByRole("button", { name: /^Errors/ }).textContent).toContain("0");
+    fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
+    const search = screen.getByRole("searchbox", { name: "Search Activity" });
+    const shownSeqs = (): string[] =>
+      Array.from(container.querySelectorAll("li.activity-row"), (element) => element.getAttribute("data-seq") ?? "");
+    fireEvent.change(search, { target: { value: "compaction_start" } });
+    expect(shownSeqs()).toEqual(["1"]);
+    fireEvent.change(search, { target: { value: "task_progress" } });
+    expect(shownSeqs()).toEqual(["2"]);
+    fireEvent.change(search, { target: { value: "system" } });
+    expect(shownSeqs()).toEqual(["1", "2"]);
+    fireEvent.change(search, { target: { value: "" } });
+
+    const slider = screen.getByRole("slider", { name: "Activity by sequence" });
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    expect(slider.getAttribute("aria-valuetext")).toContain("Unknown system event · system · task_progress");
+    expect(row(2)?.getAttribute("aria-current")).toBe("true");
+  });
+
+  it("compacts metadata-only reasoning without inventing summaries or exposing hidden fields", () => {
+    const hidden = {
+      seq: 1,
+      kind: "reasoning",
+      data: {
+        status: "completed",
+        durationMs: 1200,
+        estimatedTokens: 40,
+        rawThinking: "SECRET_THINKING",
+        encrypted: "SECRET_ENCRYPTED",
+      },
+    } as unknown as ActivityItem;
+    const second: ActivityItem = {
+      seq: 2,
+      kind: "reasoning",
+      data: { status: "completed", durationMs: 800, estimatedTokens: 10 },
+    };
+    const summary: ActivityItem = {
+      seq: 3,
+      kind: "reasoning",
+      data: { status: "completed", displaySummary: "Provider summary" },
+    };
+    const tool: ActivityItem = {
+      seq: 4,
+      kind: "toolCall",
+      data: { status: "completed", name: "Bash", input: { command: "ls" } },
+    };
+    const items = [hidden, second, summary, tool];
+    const task = makeTaskRecord("compact-reasoning", { status: "finished", activityCount: 4 });
+    const { container } = render(
+      <ActivityTabView task={task} activity={makeActivityState(items)} onCopyText={vi.fn()} />,
+    );
+    expect(container.textContent).not.toContain("SECRET_");
+
+    const group = container.querySelector(".activity-reasoning-group");
+    expect(group?.textContent).toContain("2 reasoning steps · no summary supplied · 2.0s · ~50 tokens");
+    expect(container.querySelector<HTMLElement>('li[data-seq="1"]')?.textContent).toContain(
+      "No summary supplied · 1.2s · ~40 tokens",
+    );
+    expect(container.querySelector<HTMLElement>('li[data-seq="2"]')?.textContent).toContain(
+      "No summary supplied · 800ms · ~10 tokens",
+    );
+    const summaryRow = container.querySelector<HTMLElement>('li[data-seq="3"]');
+    expect(summaryRow?.closest(".activity-reasoning-group")).toBeNull();
+    expect(summaryRow?.textContent).toContain("Provider summary");
+    expect(container.querySelector(".activity-count")?.textContent).toBe("4 events");
+
+    const filters = within(screen.getByRole("group", { name: "Filter Activity" }));
+    expect(filters.getByRole("button", { name: /^Errors/ }).textContent).toContain("0");
+    expect(filters.getByRole("button", { name: /^Messages/ }).textContent).toContain("0");
+
+    fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
+    const search = screen.getByRole("searchbox", { name: "Search Activity" });
+    const shownSeqs = (): string[] =>
+      Array.from(container.querySelectorAll("li.activity-row"), (element) => element.getAttribute("data-seq") ?? "");
+    fireEvent.change(search, { target: { value: "1.2s" } });
+    expect(shownSeqs()).toEqual(["1"]);
+    expect(container.querySelector(".activity-count")?.textContent).toBe("1/4");
+    fireEvent.change(search, { target: { value: "SECRET_THINKING" } });
+    expect(shownSeqs()).toEqual([]);
+    fireEvent.change(search, { target: { value: "" } });
+
+    const slider = screen.getByRole("slider", { name: "Activity by sequence" });
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    expect(slider.getAttribute("aria-valuetext")).toContain(
+      "#2 Reasoning · No summary supplied · 800ms · ~10 tokens",
+    );
+  });
+
+  it("updates Errors, counts, search and sequence navigation across late arrivals and partial pages", () => {
+    const message: ActivityItem = {
+      seq: 1,
+      kind: "message",
+      data: { role: "assistant", status: "completed", text: "start" },
+    };
+    const unknown: ActivityItem = {
+      seq: 2,
+      kind: "unknown",
+      sourceType: "system",
+      sourceSubtype: "task_progress",
+      data: { count: 1 },
+    };
+    const failed: ActivityItem = {
+      seq: 4,
+      kind: "backgroundTask",
+      data: { taskId: "bg-late", status: "completed", reportedStatus: "failed", description: "Late failure" },
+    };
+    const task = makeTaskRecord("late-paged", { status: "running", activityCount: 3 });
+    const pane = (items: readonly ActivityItem[], hasMore: boolean) => (
+      <ActivityTabView
+        task={task}
+        activity={{ ...makeActivityState(items), hasMore }}
+        onCopyText={vi.fn()}
+      />
+    );
+    const view = render(pane([message], true));
+    const shownSeqs = (): string[] =>
+      Array.from(view.container.querySelectorAll("li.activity-row"), (element) => element.getAttribute("data-seq") ?? "");
+    const filters = within(screen.getByRole("group", { name: "Filter Activity" }));
+    expect(filters.getByRole("button", { name: /^Errors/ }).textContent).toContain("0");
+
+    // A late system event arrives while more pages remain, then a late failed job.
+    view.rerender(pane([message, unknown], true));
+    expect(shownSeqs()).toEqual(["1", "2"]);
+    expect(view.container.querySelector<HTMLElement>('li[data-seq="2"]')?.textContent).toContain(
+      "system · task_progress",
+    );
+    fireEvent.click(filters.getByRole("button", { name: /^Errors/ }));
+    expect(screen.getByRole("status").textContent).toContain("No reported errors in loaded events.");
+    expect(screen.getByRole("button", { name: "Load more records" })).toBeTruthy();
+
+    view.rerender(pane([message, unknown, failed], false));
+    expect(filters.getByRole("button", { name: /^Errors/ }).textContent).toContain("1");
+    expect(shownSeqs()).toEqual(["4"]);
+    expect(view.container.querySelector(".activity-count")?.textContent).toBe("1/3");
+    expect(screen.queryByRole("button", { name: "Load more records" })).toBeNull();
+
+    fireEvent.click(filters.getByRole("button", { name: "All" }));
+    expect(shownSeqs()).toEqual(["1", "2", "4"]);
+    fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
+    const search = screen.getByRole("searchbox", { name: "Search Activity" });
+    fireEvent.change(search, { target: { value: "task_progress" } });
+    expect(shownSeqs()).toEqual(["2"]);
+    expect(view.container.querySelector(".activity-count")?.textContent).toBe("1/3");
+    fireEvent.change(search, { target: { value: "Late failure" } });
+    expect(shownSeqs()).toEqual(["4"]);
+    fireEvent.change(search, { target: { value: "" } });
+
+    const slider = screen.getByRole("slider", { name: "Activity by sequence" });
+    expect(slider.getAttribute("aria-valuemax")).toBe("3");
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    expect(slider.getAttribute("aria-valuetext")).toContain("Unknown system event · system · task_progress");
+  });
 });
 
 describe("ActivityTabView historical message placeholders", () => {
