@@ -51,7 +51,7 @@ Inbox content is immutable after creation: replacing or appending Markdown is re
 
 Read the global `GET /v1/snapshot` (or `myrlet --json list tasks` and `myrlet --json list workers`) to inspect Tasks, trees, blockers, Workers, capabilities, active claims, Round statistics, connectivity, and claimable Task IDs. The Snapshot is a bounded observation, not a reservation or concurrency authority.
 
-On startup, takeover, or reconnect, confirm the credential and Hub, read `myrlet --json list workers`, `myrlet --json list tasks`, and the open pull requests for your repositories, then decide the next step for every live Task and put a targeted background watch on each running Round. Find a Worker by capability, display name, role, permission tier, online state, and free Slots rather than hard-coding its ID, and re-read the inventory when routing. Identify the standing review Task as the live Task carrying a known tag such as `review` on the Worker that holds the review account's capability. Read your own recorded defects before acting.
+On startup, takeover, or reconnect, confirm the credential and Hub, read `myrlet --json list workers`, `myrlet --json list tasks`, and the open pull requests for your repositories, then decide the next step for every live Task and prepare a targeted bounded wait for each running Round. Find a Worker by capability, display name, role, permission tier, online state, and free Slots rather than hard-coding its ID, and re-read the inventory when routing. Identify the standing review Task as the live Task carrying a known tag such as `review` on the Worker that holds the review account's capability. Read your own recorded defects before acting.
 
 ### 2. Submit
 
@@ -75,6 +75,8 @@ A `held` Task names its blocking dependency IDs, statuses, and conditions in `bl
 
 ### 4. Watch
 
+Keep your own Owner turn open while coordination work remains and the user has not asked you to stop. Send intermediate messages to report progress; do not put a watch in the background and send a final reply, because a background command's output or exit does not guarantee that an ended Agent turn resumes. Process ready work first, then block in the current turn with the bounded targeted waits below. Read authoritative state after each wait, handle ready work, and wait again; a Worker Task's Round settles independently of your turn.
+
 Subscribe with `myrlet --json watch`. It prints a fresh Snapshot each time a connection opens, then live invalidations. Re-read tracked Tasks on each connection and before acting. SSE hints may be lost.
 
 For a known batch, wait with `myrlet --json watch '<task-a>' '<task-b>' --timeout 600`. It prints one decision object when any named Task is `finished` or `cancelled` (a coordination group when derived `finished`), exits `0`, and leaves every unverified ID in `remaining`. Reaching the deadline exits `8` with `outcome: "timeout"`. Exact modes are in the [CLI reference — Watch](../../skills/myrlet/references/cli.md#watch).
@@ -90,6 +92,8 @@ myrlet --json watch '<task-id>' --round 2 --timeout 600
 ```
 
 `--until idle` uses only current-connection freshness data (`liveTaskIds`), never a stored execution state or a prior idle sample. `--round <n>` wakes only after that Round settles. Both reread authoritative state after reconnecting.
+
+Exit `8` is a timeout, not completion. On timeout or after any wake, recheck authoritative state, other tracked Tasks, and the Inbox you are authorized to read for work that arrived while you were busy, then handle ready work and wait again. After reconnect or resume, reread tracked Tasks and handle any unhandled Rounds before waiting. End your turn only when the work is complete, the user stops you, or every remaining item truly waits on an external decision; state the pending items. Once only an idle standing review Task remains, you do not need to keep waiting.
 
 ### 5. Let Workers claim
 
@@ -136,7 +140,7 @@ Use `rounds.current`, `rounds.observed`, `rounds.settled`, `rounds.completedStep
 For a repeatable development workflow, keep one standing review Task and one development Task per change. Discover the review Worker from `myrlet --json list workers` by the capability that holds the review account; do not hard-code a Worker ID in the standing rules. The standing review Task is the live Task carrying a known tag such as `review` on that Worker, with `manual` completion policy and a prompt that reviews the appended pull request at the given head, waits for background work before ending its turn, requests changes for blocking findings, otherwise approves without merging, posts non-blocking findings and comments on the referenced issue, and keeps its Result to the review table. Send a review only when there is a pull request; send spikes and investigations to the maintainer instead. Keep exactly one live review Task.
 
 1. Submit the development Task with `--completion-policy manual`, naming the issue and the standing review Task ID. The development Task opens one pull request on its own branch and appends its own review request to the review Task.
-2. Wait on the development Round with a targeted `myrlet --json watch <dev-id> --round <n>` in the background. The untargeted global `watch` stream never exits on its own, so it cannot wake a background Owner; do not use it as a trigger.
+2. Wait on the development Round in your current turn with a bounded targeted `myrlet --json watch <dev-id> --round <n> --timeout 600`. The untargeted global `watch` stream never exits on its own; do not use it as a background completion trigger.
 3. When the development Round settles, confirm its Task Result has the pull request URL and head SHA and says the review request was appended. If not, append the request yourself.
 4. Wait for the review on that pull request at the exact head, not only for the review Task's Round to settle: a Round can settle before the review is posted. Poll the pull request reviews for one whose `commit_id` equals the head (for example `gh api repos/<owner>/<repo>/pulls/<n>/reviews`).
 5. If changes are requested, append the review URL to the development Task with `--after-round <n>`. It fixes the same pull request and appends a new review request; go back to step 2.
@@ -147,6 +151,8 @@ For a repeatable development workflow, keep one standing review Task and one dev
 
 Run the loop in your existing Harness. Give it a goal, the Task IDs it may manage, a time limit and a clear boundary for decisions that need you. The Hub checks the same permissions as it does for interactive use.
 
+Even as a background Owner, keep the current turn open while coordination work remains and the user has not asked you to stop. Send intermediate messages to report progress; do not put a watch in the background and end the turn with a final reply, because a background command's output or exit does not guarantee that an ended Agent turn resumes. Process ready items first, then block in the current turn with a bounded targeted wait, read authoritative state after it returns, handle the result, and wait again.
+
 Run the Worker as a background service that outlives the Owner session. A Worker restart ends its live executions, including manual Tasks waiting in Idle; avoid restarting a Worker while manual Tasks are live, and recreate or resubmit any lost standing Task such as the review Task afterwards. Check free Slots in `myrlet --json list workers` before submitting.
 
 For example, keep a review and its fix Task open across several Rounds. Replace the placeholders in this prompt before handing it to your Agent.
@@ -156,10 +162,21 @@ Monitor <review-id> and <fix-id> until <deadline>. You may ask for another
 round and close both once <acceptance criteria> are met. Report conflicting
 findings or missing access to me and pause the affected work.
 
+Keep your current turn open while there is work to coordinate and I have not
+asked you to stop. Send intermediate messages to report progress instead of
+ending your turn after starting a background command. Process ready items,
+then block in this turn with bounded myrlet watch calls. A timeout is not
+completion: recheck both Tasks and the Inbox you are authorized to read for
+work that arrived while you were busy, handle it, and wait again. After
+reconnect or resume, reread the Tasks and handle any unhandled Rounds. You may
+end your turn once both Tasks are done, I stop you, or everything remaining
+waits on an external decision; state what is pending. Once only the idle
+standing review Task remains, you do not need to keep waiting.
+
 On startup or reconnect, use myrlet --json list workers and myrlet --json show
-for both IDs. Check the Task Result, the latest settled Round, and activity
-before acting. Record each request ID and observed reply in your own session
-so you can resume safely.
+for both IDs. Check the Task Result, the latest settled Round, activity, and
+any Inbox messages you are authorized to read before acting. Record each
+request ID and observed reply in your own session so you can resume safely.
 
 Wait for the fix Task with myrlet --json watch <fix-id> --round <n> --timeout 600.
 On timeout, read both Tasks again. On settlement, read show <fix-id> --round <n>
