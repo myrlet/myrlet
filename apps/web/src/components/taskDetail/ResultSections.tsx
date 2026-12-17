@@ -1,104 +1,77 @@
-import { isPlainKey } from "../../shared/ui/isPlainKey";
-import { ArrowUp } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { ArrowUp, List } from "lucide-react";
+import { useRef, useState } from "react";
+import { DropdownMenu, MenuItem } from "../../shared/ui/DropdownMenu";
 
-/** Keep keyboard movement local to the horizontal strip, not the report. */
-function revealButton(strip: HTMLElement, button: HTMLElement) {
-  const left = button.offsetLeft - strip.scrollLeft;
-  if (left < 0) strip.scrollLeft = button.offsetLeft;
-  else if (left + button.offsetWidth > strip.clientWidth) strip.scrollLeft += left + button.offsetWidth - strip.clientWidth;
+/** Read the current heading only when opening the outline. The reading pane
+ * scrolls on desktop and shares the split's scrollport on narrow screens. */
+function currentHeading(trigger: HTMLElement, headings: readonly HTMLElement[]) {
+  const reader = trigger.closest<HTMLElement>(".bench-reader");
+  const header = trigger.closest(".detail-section-head");
+  if (!reader || !header) return -1;
+  const port = getComputedStyle(reader).overflowY === "visible" ? reader.closest(".bench-split") : reader;
+  if (port && port.scrollTop > 0 && port.scrollTop + port.clientHeight >= port.scrollHeight - 1) {
+    return headings.length - 1;
+  }
+  const edge = header.getBoundingClientRect().bottom + 32;
+  const next = headings.findIndex(heading => heading.getBoundingClientRect().top > edge);
+  return (next < 0 ? headings.length : next) - 1;
 }
 
-/** Chapters come from rendered Markdown, never code, quoted headings or raw HTML. */
+/** Only rendered Markdown headings participate. The outline never represents Rounds. */
 export function ResultSections({ headings }: { headings: readonly HTMLElement[] }) {
-  const nav = useRef<HTMLElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const target = useRef<HTMLElement | null>(null);
   const [current, setCurrent] = useState(-1);
-  useLayoutEffect(() => {
-    const strip = nav.current;
-    const split = strip?.closest(".bench-split");
-    const reader = strip?.closest(".bench-reader");
-    if (!strip || !split || !reader) return;
-    let frame = 0;
-    const measure = () => {
-      frame = 0;
-      const port = reader.clientHeight < reader.scrollHeight ? reader : split;
-      const start = strip.getBoundingClientRect().bottom + 32;
-      const bottom = port.getBoundingClientRect().bottom;
-      const atEnd = port.scrollTop > 0 && port.scrollTop + port.clientHeight >= port.scrollHeight - 1;
-      let index = -1;
-      for (const [i, heading] of headings.entries()) {
-        const top = heading.getBoundingClientRect().top;
-        if (top > bottom) break;
-        if (top <= start || atEnd) index = i;
-        // A short last section may prevent aligning the focused target at the top.
-        if (top >= start - 32 && heading === document.activeElement) {
-          index = i;
-          break;
-        }
-      }
-      setCurrent(index);
-    };
-    const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
-    measure();
-    reader.addEventListener("scroll", schedule, { passive: true });
-    split.addEventListener("scroll", schedule, { passive: true });
-    window.addEventListener("resize", schedule);
-    return () => {
-      cancelAnimationFrame(frame);
-      reader.removeEventListener("scroll", schedule);
-      split.removeEventListener("scroll", schedule);
-      window.removeEventListener("resize", schedule);
-    };
-  }, [headings]);
-  useLayoutEffect(() => {
-    const strip = nav.current;
-    if (!strip) return;
-    const reveal = () => {
-      const button = strip.querySelector<HTMLElement>("button:focus") ?? strip.querySelector<HTMLElement>('[aria-current="location"]');
-      if (button) revealButton(strip, button);
-      else strip.scrollLeft = 0;
-    };
-    reveal();
-    if (typeof ResizeObserver === "undefined") return;
-    const resize = new ResizeObserver(reveal);
-    resize.observe(strip);
-    return () => resize.disconnect();
-  }, [current, headings]);
+  const activeItem = useRef<HTMLElement>(null);
 
-  function jump(element: HTMLElement, index: number) {
-    element.tabIndex = -1;
-    element.focus({ preventScroll: true });
-    element.scrollIntoView({ block: "start" });
-    setCurrent(index);
+  function jump(element: HTMLElement | null) {
+    if (!element?.isConnected) return;
+    target.current = element;
   }
+
   return (
-    <div className="report-navigation">
-      <button type="button" className="icon-button" aria-label="Top of deliverables" title="Top of deliverables"
-        onClick={() => {
-          const outputs = nav.current?.closest<HTMLElement>(".bench-outputs");
-          if (outputs) jump(outputs, -1);
-        }}>
-        <ArrowUp size={14} aria-hidden />
-      </button>
-      <nav ref={nav} aria-label="Result sections" onKeyDown={event => {
-        if (!isPlainKey(event)) return;
-        const buttons = Array.from(event.currentTarget.querySelectorAll("button"));
-        const index = buttons.findIndex(button => button === event.target);
-        if (index < 0) return;
-        const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: buttons.length - 1 }[event.key];
-        if (next == null) return;
-        event.preventDefault();
-        buttons[next]?.focus({ preventScroll: true });
-      }}>
-        {headings.map((heading, index) => (
-          <button key={index} type="button" title={heading.textContent || undefined}
-            aria-current={current === index ? "location" : undefined}
-            onFocus={event => { if (nav.current) revealButton(nav.current, event.currentTarget); }}
-            onClick={() => jump(heading, index)}>
-            {heading.textContent}
-          </button>
-        ))}
-      </nav>
-    </div>
+    <DropdownMenu label="Result outline" className="report-outline"
+      onOpenChange={open => {
+        if (open && trigger.current) {
+          target.current = null;
+          setCurrent(currentHeading(trigger.current, headings));
+        }
+      }}
+      finalFocus={() => !target.current?.isConnected}
+      onOpenChangeComplete={open => {
+        if (open) {
+          const item = activeItem.current;
+          const menu = item?.parentElement;
+          // Reveal the current section without moving the report or displacing
+          // a keyboard selection that already has focus inside the menu.
+          if (item && menu && !menu.querySelector('[role="menuitem"]:focus')) {
+            menu.scrollTop = item.offsetTop - (menu.clientHeight - item.offsetHeight) / 2;
+          }
+          return;
+        }
+        // Wait for the popup to release focus before moving the reading pane.
+        const element = target.current;
+        if (!element?.isConnected) return;
+        element.tabIndex = -1;
+        element.focus({ preventScroll: true });
+        element.scrollIntoView({ block: "start" });
+      }}
+      trigger={<button ref={trigger} type="button" className="bench-copy report-outline-trigger"
+        aria-label="Result outline" title="Result outline">
+        <List size={16} aria-hidden />
+      </button>}
+    >
+      <MenuItem className="report-outline-item report-top" onClick={() =>
+        jump(trigger.current?.closest<HTMLElement>(".bench-outputs") ?? null)}>
+        <ArrowUp size={14} aria-hidden />Top of deliverables
+      </MenuItem>
+      {headings.map((heading, index) => (
+        <MenuItem className="report-outline-item" key={index} ref={current === index ? activeItem : undefined}
+          aria-current={current === index ? "location" : undefined}
+          onClick={() => jump(heading)}>
+          <span title={heading.textContent ?? undefined}>{heading.textContent}</span>
+        </MenuItem>
+      ))}
+    </DropdownMenu>
   );
 }
