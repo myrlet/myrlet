@@ -429,6 +429,8 @@ describe("TaskGraphView narrow stage", () => {
     expect(view.container.querySelector(".atlas-world")).toBeNull();
     const rows = view.container.querySelectorAll(".atlas-compact-row");
     expect(rows).toHaveLength(linked.length);
+    expect(Array.from(rows, row => row.querySelector(".task-card-status")?.textContent))
+      .toEqual(["Running", "Queued", "Queued"]);
     expect(stage?.textContent).toContain("Linked A");
     expect(stage?.textContent).toContain("Independent C");
   });

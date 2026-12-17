@@ -23,7 +23,7 @@ import { selectTaskPresentation } from "../../model/taskPresentation";
 import { CardUsage } from "../taskDetail/TokenUsage";
 import { CardPullRequests } from "../CardOutputs";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
-import { TaskStatusBadge } from "../StatusBadge";
+import { TaskCardStatus } from "../StatusBadge";
 
 export interface AtlasCompactListProps {
   readonly tasks: readonly SnapshotTaskSummary[];
@@ -79,7 +79,7 @@ function CompactRow({
         aria-label={taskCardAriaParts(presentation, { slotLabel: slot }).join(" — ")}
         onClick={() => onSelectTask(task.id)}
       >
-        <TaskStatusBadge state={task} variant="icon" />
+        <TaskCardStatus state={task} stale={presentation.signal.tone === "stale"} />
         <span className="atlas-compact-title" title={title}>
           {title}
         </span>

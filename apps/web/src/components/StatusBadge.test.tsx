@@ -1,18 +1,11 @@
-/**
- * Shared Task status presentation.
- *
- * The Canvas and List render the icon alone, so the status name and the honest
- * description must survive in `aria-label` and `title`. The Inspector and the
- * status filter menu render the same icon beside the visible status label.
- * `finished` stays neutral and uses a hollow endpoint, never a success check.
- */
+/** Shared status labels, including cards, icon-only controls and coordination groups. */
 
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { TaskStatus } from "../api/types";
 import { COORDINATION_STATE_META, TASK_STATUS_META } from "../format";
-import { TaskStatusBadge } from "./StatusBadge";
+import { TaskCardStatus, TaskStatusBadge } from "./StatusBadge";
 
 afterEach(cleanup);
 
@@ -29,6 +22,24 @@ const LABELS: Readonly<Record<TaskStatus, string>> = {
 };
 
 const STATUSES = Object.keys(LABELS) as TaskStatus[];
+
+describe("TaskCardStatus", () => {
+  it("keeps a visible name with each execution mark as the status changes", () => {
+    const card = (status: TaskStatus) => <TaskCardStatus state={{ kind: "execution", status }} />;
+    const view = render(card("running"));
+    const marker = view.container.querySelector(".task-card-status");
+    for (const status of STATUSES) {
+      view.rerender(card(status));
+      expect(marker?.textContent).toBe(LABELS[status]);
+      expect(marker?.querySelector("svg")?.getAttribute("data-status")).toBe(status);
+    }
+  });
+
+  it("distinguishes a derived active group from an executing task", () => {
+    const view = render(<TaskCardStatus state={{ kind: "coordination", status: "active" }} />);
+    expect(view.getByText("Group active").getAttribute("data-kind")).toBe("coordination");
+  });
+});
 
 describe("TaskStatusBadge labeled variant", () => {
   it("pairs each 15px icon with its visible status label", () => {

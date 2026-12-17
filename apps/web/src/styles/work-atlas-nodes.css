@@ -24,7 +24,7 @@
 }
 :is(.atlas-node, .worker-slots-view .slot-task-card)[data-status="held"] {
   border-style: dashed;
-  border-color: var(--border-strong);
+  border-color: var(--atlas-queued-amber-border);
 }
 .atlas-node[data-dragging="true"] {
   z-index: var(--z-chrome);
@@ -77,46 +77,6 @@
   height: 24px;
   font-weight: 500;
   color: var(--text-primary);
-}
-.triage-head .task-card-status {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 16px;
-  height: 16px;
-  background: transparent;
-  color: var(--text-secondary);
-}
-.triage[data-status="starting"] .task-card-status {
-  color: var(--status-starting-fg);
-}
-.triage[data-status="running"] .task-card-status {
-  color: var(--status-running-fg);
-}
-.triage[data-status="idle"] .task-card-status {
-  color: var(--status-idle-fg);
-}
-.triage[data-status="closing"] .task-card-status {
-  color: var(--status-closing-fg);
-}
-.triage[data-status="queued"] .task-card-status {
-  color: var(--status-queued-fg);
-}
-.triage[data-status="draft"] .task-card-status {
-  color: var(--status-draft-fg);
-}
-.triage[data-status="cancelled"] .task-card-status {
-  color: var(--status-cancelled-fg);
-}
-.triage-head .task-card-status svg {
-  width: 16px;
-  height: 16px;
-}
-.triage-head .task-card-status + span {
-  color: var(--text-secondary);
-}
-.triage[data-status="running"] .triage-head .task-card-status + span {
-  color: var(--status-running-fg);
 }
 .triage-agent {
   display: flex;
@@ -216,7 +176,7 @@
   border-color: var(--status-running-border);
 }
 .triage[data-status="running"] .triage-focus {
-  color: var(--status-running-fg);
+  color: var(--text-primary);
 }
 .triage .triage-focus[data-stale] {
   color: var(--status-queued-fg);
@@ -421,12 +381,15 @@
   display: none;
 }
 .atlas-stage[data-low-zoom] .triage-footer { color: var(--text-secondary); }
-.atlas-stage[data-low-zoom] .triage-title { line-height: 1.14; }
-.atlas-stage[data-low-zoom] .triage-head .task-card-status,
-.atlas-stage[data-low-zoom] .triage-head .task-card-status svg {
-  width: 20px;
-  height: 20px;
+.atlas-stage[data-low-zoom] .atlas-node .triage-title { line-height: 1.14; margin-top: var(--space-1); }
+.atlas-stage[data-low-zoom] .triage-head { min-height: 1.25em; }
+.atlas-stage[data-low-zoom] .atlas-node { padding-top: var(--space-2); }
+.atlas-stage[data-low-zoom] .task-card-status {
+  height: 1.25em;
+  padding-inline: .25em .4em;
+  gap: .2em;
 }
+.atlas-stage[data-low-zoom] .task-card-status .status-icon { width: 1em; height: 1em; }
 .atlas-stage[data-low-zoom] .triage-agent { --runtime-size: 19px; }
 .atlas-stage[data-low-zoom] .triage-progress {
   gap: 4px;
@@ -521,11 +484,6 @@
 }
 .atlas-node[data-density="expanded"] .triage-body > .triage-note {
   -webkit-line-clamp: clamp(2, calc(10 * var(--atlas-zoom) - 12), 4);
-}
-.atlas-node:is([data-density="detail"], [data-density="expanded"]) .triage-head .task-card-status,
-.atlas-node:is([data-density="detail"], [data-density="expanded"]) .triage-head .task-card-status svg {
-  width: calc(17px / var(--atlas-zoom));
-  height: calc(17px / var(--atlas-zoom));
 }
 .atlas-node:is([data-density="detail"], [data-density="expanded"]) .triage-chip svg {
   width: 1.1em;
@@ -654,9 +612,17 @@
 .atlas-stage[data-tiled] .atlas-node[data-density="regular"] .triage-progress { gap: 4px; }
 .atlas-stage[data-tiled] .atlas-node[data-density="regular"] .triage-title { margin-top: 4px; }
 
+/* A plan and a report share the same status baseline in a tiled row. */
+.atlas-stage[data-tiled] .atlas-node[data-density="expanded"] {
+  padding-block: calc(var(--space-3) / var(--atlas-zoom));
+}
+.atlas-stage[data-tiled] .atlas-node[data-density="expanded"] .triage-title {
+  margin-top: calc(var(--space-2) / var(--atlas-zoom));
+}
+
 /* Tiled cards spend their extra height on the current report and next steps.
    Keep status, title and metrics aligned even when the plan has no estimates. */
-.atlas-stage .atlas-node[data-roomy][data-density="expanded"] {
+.atlas-stage[data-tiled] .atlas-node[data-roomy][data-density="expanded"] {
   --tile-gap: clamp(4px, calc((var(--tile-height) - 250) * 1px / 14), 8px);
   --card-gap: calc(var(--tile-gap) / var(--atlas-zoom));
   padding-block: calc((8px + var(--tile-gap)) / var(--atlas-zoom));
@@ -750,7 +716,6 @@
   .atlas-node .triage-zoom svg { width: min(22px, calc(15px / var(--atlas-zoom))); height: auto; }
   .atlas-stage[data-low-zoom] .atlas-node .triage-body { padding-top: 1px; }
   .atlas-stage[data-low-zoom] .atlas-node .triage-footer { padding-top: 2px; }
-  .atlas-stage[data-low-zoom] .atlas-node .triage-title { margin-top: 2px; }
   .atlas-node[data-density="regular"] .triage[data-status="finished"] .triage-body { margin-top: 2px; gap: 2px; }
   .atlas-node[data-density="compact"] .triage-footer { margin-bottom: 6px; }
   .atlas-node[data-density="compact"] .triage-body { margin-top: 1px; }
@@ -765,7 +730,6 @@
     --action-size: min(56px, calc(22px / var(--atlas-zoom)));
     --action-height: min(62px, calc(22px / var(--atlas-zoom)));
   }
-  .atlas-stage[data-low-zoom] .atlas-node .triage-title { margin-top: 2px; }
   .atlas-stage[data-low-zoom] .atlas-node .triage-body { padding-top: 2px; }
   .atlas-stage[data-low-zoom] .atlas-node .triage-footer { padding-top: 2px; }
   .atlas-stage[data-low-zoom] .atlas-node .triage-head { height: 20px; }
@@ -773,6 +737,10 @@
   .atlas-stage[data-low-zoom] .triage-footer .triage-swap:first-child {
     display: inline-flex;
     min-width: var(--action-size);
+  }
+  .atlas-stage[data-low-zoom] .triage-swap > :last-child {
+    top: min(50%, calc(100% + var(--space-2) - var(--action-height) / 2));
+    transform: translateY(-50%);
   }
   .atlas-stage[data-low-zoom] .triage-swap:first-child .mono,
   .atlas-stage[data-low-zoom] .triage-actions .open-label { display: none; }

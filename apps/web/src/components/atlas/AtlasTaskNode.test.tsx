@@ -48,11 +48,7 @@ function textOf(container: HTMLElement, selector: string): string {
 }
 
 function statusName(container: HTMLElement): string {
-  return (
-    container.querySelector(".triage-head > span:nth-child(2)")?.textContent ??
-    container.querySelector(".task-card-status")?.getAttribute("aria-label") ??
-    ""
-  );
+  return textOf(container, ".triage-head .task-card-status");
 }
 
 function visibleFacts(container: HTMLElement): readonly string[] {
@@ -236,12 +232,11 @@ describe("Atlas Task card information allocation", () => {
       status: "running",
     });
     const { container } = renderCard(task);
-    const state = container.querySelector(".triage-head > span:nth-child(2)");
     const anchor = container.querySelector(".task-card-status");
     const node = container.querySelector(".triage-open");
 
     expect(anchor?.getAttribute("data-status")).toBe("running");
-    expect(state?.textContent).toBe("Running");
+    expect(anchor?.textContent).toBe("Running");
     expect(anchor?.getAttribute("aria-label")).toBe("Running");
     expect(node?.getAttribute("aria-label")).toContain("Running");
   });
@@ -294,7 +289,7 @@ describe("Atlas Task card information allocation", () => {
       status: "idle", workerOnline: true, controlAvailable: true, rounds: rounds(6, 6),
     }));
     expect(textOf(container, ".triage-body")).toContain("6/6 steps");
-    expect(textOf(container, ".triage-body")).toContain("Slot held");
+    expect(textOf(container, ".triage-body")).toContain("Slot occupied");
     expect(container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("between Rounds");
   });
 
@@ -377,6 +372,7 @@ describe("Atlas Task card information allocation", () => {
     expect(container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("Slot 2");
 
     expect(textOf(container, ".triage-body")).toBe("Running · Worker offline");
+    expect(container.querySelector(".task-card-status")?.getAttribute("data-stale")).toBe("true");
   });
 
   it("explains cancellation instead of repeating the original prompt", () => {

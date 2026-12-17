@@ -128,6 +128,7 @@
     0 10px 24px -18px rgba(17, 24, 39, 0.35);
 
   /* Atlas */
+  --atlas-held-ink: color-mix(in srgb, var(--atlas-queued-amber) 80%, var(--status-held-fg));
   --atlas-running-blue-soft: color-mix(in srgb, var(--status-dispatched-fg) 9%, transparent);
   --atlas-running-blue-border: color-mix(in srgb, var(--status-dispatched-fg) 40%, transparent);
   --atlas-running-blue-glow: 0 0 0 1px color-mix(in srgb, var(--status-dispatched-fg) 10%, transparent), 0 8px 24px -10px color-mix(in srgb, var(--status-dispatched-fg) 28%, transparent);

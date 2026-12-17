@@ -146,8 +146,8 @@ export function CardPlan({ model: m, slotShown, expanded, roomy }: {
   const label = currentPlan ? `Round ${roundNumber} steps` : "Reported steps across rounds";
   const idle = m.status === "idle";
   const stale = signal.tone === "stale";
-  const held = slotShown ? (knownSteps ? null : "Between rounds") : `${slotLabel(m.worker.slotId) ?? "Slot"} held`;
-  const note = stale ? signal.text : idle ? held : currentPlan?.focus;
+  const occupancy = slotShown ? (knownSteps ? null : "Between rounds") : `${slotLabel(m.worker.slotId) ?? "Slot"} occupied`;
+  const note = stale ? signal.text : idle ? occupancy : currentPlan?.focus;
   const missing = currentPlan && m.observedRounds > 1 ? "No steps reported this round" : "No steps reported";
   const room = (currentPlan?.note && !roomy ? 1 : 3) - (m.downstreamTasks.length ? 1 : 0);
   const remaining = expanded && !stale ? currentPlan?.remaining.slice(0, room) : undefined;
@@ -352,8 +352,7 @@ export const TaskCard = memo(function TaskCard({
       data-kind={m.kind}
     >
       <div className="triage-head">
-        <TaskCardStatus state={m} />
-        <span>{m.statusLabel}</span>
+        <TaskCardStatus state={m} stale={m.signal.tone === "stale"} />
         <span className="triage-agent">
           <CardRuntime model={m} />
           {!slot && worker.kind === "assigned" && worker.workerId && <WorkerMark id={worker.workerId} label={worker.label} osFamily={worker.osFamily} />}
