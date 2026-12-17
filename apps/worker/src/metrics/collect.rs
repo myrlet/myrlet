@@ -200,6 +200,10 @@ fn parse_membership(raw: &str) -> CgroupMembership {
 }
 
 fn detect_scope(root: &Path) -> MetricScope {
+    detect_scope_from(root, platform_virtual_machine(root))
+}
+
+fn detect_scope_from(root: &Path, platform_vm: bool) -> MetricScope {
     let membership = membership(root);
     let cgroup_boundary = membership
         .unified
@@ -213,7 +217,7 @@ fn detect_scope(root: &Path) -> MetricScope {
     if marker_file || cgroup_boundary {
         return MetricScope::Container;
     }
-    if is_virtual_machine(root) {
+    if is_virtual_machine_from(root, platform_vm) {
         return MetricScope::Vm;
     }
     MetricScope::Host
@@ -224,7 +228,10 @@ fn is_cgroup_boundary(path: &str) -> bool {
     !path.is_empty() && path != "/"
 }
 
-fn is_virtual_machine(root: &Path) -> bool {
+fn is_virtual_machine_from(root: &Path, platform_vm: bool) -> bool {
+    if platform_vm {
+        return true;
+    }
     if read_text(root, "proc/cpuinfo").is_some_and(|cpuinfo| cpuinfo.contains(" hypervisor")) {
         return true;
     }
@@ -241,6 +248,17 @@ fn is_virtual_machine(root: &Path) -> bool {
     ]
     .iter()
     .any(|marker| product.contains(marker))
+}
+
+#[cfg(target_os = "macos")]
+fn platform_virtual_machine(root: &Path) -> bool {
+    // The macOS probe describes the real host; fixture roots stay isolated from it.
+    root == Path::new("/") && native::is_virtual_machine()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn platform_virtual_machine(_root: &Path) -> bool {
+    false
 }
 
 fn read_counters(root: &Path, scope: MetricScope, membership: &CgroupMembership) -> Counters {
@@ -666,6 +684,22 @@ mod tests {
     fn a_root_cgroup_is_not_a_container_boundary() {
         let directory = fixture(&[("proc/self/cgroup", "0::/\n")]);
         assert_eq!(detect_scope(directory.path()), MetricScope::Host);
+    }
+
+    #[test]
+    fn a_platform_vm_signal_marks_the_scope_as_vm() {
+        let directory = fixture(&[]);
+        assert_eq!(detect_scope_from(directory.path(), true), MetricScope::Vm);
+        assert_eq!(
+            detect_scope_from(directory.path(), false),
+            MetricScope::Host
+        );
+    }
+
+    #[test]
+    fn a_hypervisor_cpu_flag_marks_the_scope_as_vm() {
+        let directory = fixture(&[("proc/cpuinfo", "flags\t\t: fpu vme de pse hypervisor\n")]);
+        assert_eq!(detect_scope(directory.path()), MetricScope::Vm);
     }
 
     #[test]
