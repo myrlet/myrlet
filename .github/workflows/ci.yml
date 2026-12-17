@@ -17,10 +17,11 @@ on:
 permissions:
   contents: read
 
-# Main and PR builds are latest-only. Version-tag builds remain independent.
+# PR runs are latest-only. Main build jobs cancel stale work; publication jobs
+# use non-cancelling concurrency groups so a release is never interrupted mid-write.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   REGISTRY: ghcr.io
@@ -76,6 +77,9 @@ jobs:
     name: Build Web UI
     needs: changes
     if: needs.changes.outputs.binary == 'true'
+    concurrency:
+      group: ci-web-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -113,6 +117,9 @@ jobs:
     name: Rust
     needs: [changes, build-web]
     if: always()
+    concurrency:
+      group: ci-rust-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -209,6 +216,9 @@ jobs:
     name: Build Linux binaries (${{ matrix.platform }})
     needs: [changes, build-web]
     if: needs.changes.outputs.binary == 'true' && needs.build-web.result == 'success'
+    concurrency:
+      group: ci-linux-${{ github.ref }}-${{ matrix.platform }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
@@ -274,6 +284,9 @@ jobs:
     name: Build macOS ARM64 binary
     needs: [changes, build-web]
     if: needs.changes.outputs.binary == 'true' && github.ref == 'refs/heads/main' && needs.build-web.result == 'success'
+    concurrency:
+      group: ci-macos-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -330,6 +343,9 @@ jobs:
         (needs.changes.outputs.binary == 'true' && needs.build-linux-binaries.result == 'success') ||
         (needs.changes.outputs.binary != 'true' && needs.build-linux-binaries.result == 'skipped')
       )
+    concurrency:
+      group: ci-docker-${{ github.ref }}-${{ matrix.platform }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -558,6 +574,9 @@ jobs:
       needs.changes.result == 'success' &&
       needs.changes.outputs.docker == 'true' &&
       needs.docker-build.result == 'success'
+    concurrency:
+      group: ci-image-merge-${{ github.ref }}-${{ matrix.target }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -635,6 +654,9 @@ jobs:
       needs.changes.outputs.binary == 'true' &&
       needs.build-linux-binaries.result == 'success' &&
       needs.build-macos-binary.result == 'success'
+    concurrency:
+      group: ci-edge-release
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

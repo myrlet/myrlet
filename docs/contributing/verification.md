@@ -46,7 +46,7 @@ Each required platform's release binaries are compiled once. Linux binaries are 
 
 For image-affecting PRs, all three targets (hub, worker, and myrlet) are built for linux/amd64 without publishing, then the Docker runtime smoke tests verify the CLI, Hub health and shutdown, Worker configuration validation, and All-in-One Hub startup plus local Worker pairing/approval and clean shutdown.
 
-Pushes to main cancel superseded in-progress Main builds. When shipped binary inputs change, Main builds native Linux AMD64, Linux ARM64, and macOS ARM64 binaries; the Linux artifacts are reused by the two-architecture OCI build and all three platform artifacts are published as the rolling Edge release. Docker-only changes rebuild and publish OCI images without rebuilding or republishing Edge binaries. Version tags continue to publish native AMD64 + ARM64 OCI manifests without moving the rolling Edge release.
+On Main, superseded Web, Rust, platform-binary, and Docker build jobs are cancelled when a newer commit arrives. Image-manifest merging and Edge publication use non-cancelling serialized concurrency so an in-progress publish is not interrupted. When shipped binary inputs change, Main builds native Linux AMD64, Linux ARM64, and macOS ARM64 binaries; the Linux artifacts are reused by the two-architecture OCI build and all three platform artifacts are published as the rolling Edge release. Docker-only changes rebuild and publish OCI images without rebuilding or republishing Edge binaries. Version tags continue to publish native AMD64 + ARM64 OCI manifests without moving the rolling Edge release.
 
 ## Documentation checks
 
