@@ -48,11 +48,64 @@ impl PendingMetrics {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sample);
     }
 
-    /// Take the latest sample for one heartbeat, if any was sampled since the last one.
-    pub(crate) fn take(&self) -> Option<protocol::WorkerMetricSample> {
-        self.latest
+    /// Take the latest sample for one heartbeat, dropping a sample that fails the
+    /// protocol envelope validation instead of letting one bad reading close the WSS session.
+    pub(crate) fn take_valid(&self) -> Option<protocol::WorkerMetricSample> {
+        let sample = self
+            .latest
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
+            .take()?;
+        match sample.validate() {
+            Ok(()) => Some(sample),
+            Err(error) => {
+                tracing::warn!(%error, "dropping an invalid metric sample before heartbeat");
+                None
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use protocol::{CpuMetrics, DiskMetrics, MemoryMetrics, MetricScope};
+
+    fn sample(interval_ms: u64) -> protocol::WorkerMetricSample {
+        protocol::WorkerMetricSample {
+            sample_seq: 1,
+            sampled_at_ms: 10,
+            interval_ms,
+            scope: MetricScope::Host,
+            cpu: CpuMetrics {
+                usage_cores: Some(0.5),
+                capacity_cores: Some(2.0),
+            },
+            memory: MemoryMetrics {
+                used_bytes: Some(1),
+                capacity_bytes: Some(2),
+            },
+            disk: DiskMetrics::default(),
+        }
+    }
+
+    #[test]
+    fn an_invalid_pending_metric_sample_is_dropped_not_attached_to_the_heartbeat() {
+        let pending = PendingMetrics::default();
+        pending.record(sample(protocol::MAX_METRIC_INTERVAL_MS + 1));
+        assert!(
+            pending.take_valid().is_none(),
+            "a sample outside the envelope is omitted, not sent as a protocol error"
+        );
+        assert!(
+            pending.take_valid().is_none(),
+            "the invalid sample was consumed"
+        );
+
+        pending.record(sample(10));
+        assert_eq!(
+            pending.take_valid().map(|sample| sample.interval_ms),
+            Some(10)
+        );
     }
 }

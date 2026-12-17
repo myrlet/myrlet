@@ -133,10 +133,8 @@ impl Machine {
             );
         }
         // An explicit Close accepted while the interrupted turn was still finishing
-        // must now enter the close path instead of leaving the execution stranded.
-        if self.close_requested || self.closing {
-            self.start_closing();
-            self.advance();
-        }
+        // must not strand the execution, but it still drains in-flight and natively
+        // queued work through the ordinary advance path before closing.
+        self.advance();
     }
 }

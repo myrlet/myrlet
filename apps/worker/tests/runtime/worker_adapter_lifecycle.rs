@@ -92,6 +92,81 @@ impl ExecutorAdapter for SlowFailedHarness {
     }
 }
 
+/// A Harness that submits successfully and emits native output, but then makes its own
+/// Task directory invalid so persisting the execution identity fails.
+struct IdentityWriteFailingHarness {
+    event: String,
+    execution_ref: ExecutionRef,
+    exits: std::sync::Mutex<Option<Sender<HandlingEnded>>>,
+}
+
+impl IdentityWriteFailingHarness {
+    fn new(event: String) -> Arc<Self> {
+        Arc::new(Self {
+            event,
+            execution_ref: ExecutionRef::new("pg_identity_write_failed"),
+            exits: std::sync::Mutex::new(None),
+        })
+    }
+
+    async fn finish(&self, task_id: TaskId) {
+        let sender = self
+            .exits
+            .lock()
+            .unwrap()
+            .take()
+            .expect("submission stored the exit channel");
+        sender
+            .send(HandlingEnded {
+                reason: protocol::RoundEndReason::Closed,
+                task_id,
+                execution_ref: self.execution_ref.clone(),
+            })
+            .await
+            .expect("end of handling sent");
+    }
+}
+
+#[async_trait]
+impl ExecutorAdapter for IdentityWriteFailingHarness {
+    async fn submit(
+        &self,
+        req: SubmitRequest,
+        on_exit: Sender<HandlingEnded>,
+    ) -> Result<ExecutionRef, AdapterError> {
+        use std::os::unix::fs::PermissionsExt;
+
+        write_private_file_atomic(&req.task_dir.join("events.jsonl"), self.event.as_bytes())
+            .expect("write native event");
+        // Identity persistence verifies the Task directory is private; widening it makes
+        // that write fail deterministically while leaving the Activity file readable.
+        std::fs::set_permissions(&req.task_dir, std::fs::Permissions::from_mode(0o755))
+            .expect("widen task dir mode");
+        *self.exits.lock().unwrap() = Some(on_exit);
+        Ok(self.execution_ref.clone())
+    }
+
+    async fn cancel(&self, _execution_ref: &ExecutionRef) -> CancelState {
+        CancelState::Unsupported
+    }
+}
+
+/// Restore the exact private Task directory mode even when the test fails early.
+struct RestorePrivateDir(std::path::PathBuf);
+
+impl RestorePrivateDir {
+    fn restore(&self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+    }
+}
+
+impl Drop for RestorePrivateDir {
+    fn drop(&mut self) {
+        self.restore();
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_finished_task_releases_its_pinned_adapter_and_slot() {
     let mut hub = support::start().await;
@@ -582,6 +657,76 @@ async fn a_slow_failed_submission_never_uploads_activity() {
         "the failed Slot is released"
     );
 
+    running.stop().await;
+}
+
+/// A successful submit keeps its Activity timeline even when persisting the execution
+/// identity fails afterwards.
+#[tokio::test(flavor = "multi_thread")]
+async fn activity_from_a_successful_submit_survives_an_identity_write_failure() {
+    const TASK: &str = "T4DYT6W8J2N5Q7R9";
+    let mut hub = support::start_with_claude_executor().await;
+    let adapter = IdentityWriteFailingHarness::new(format!(
+        "{}\n",
+        serde_json::json!({
+            "type": "assistant",
+            "message": { "content": [ { "type": "text", "text": "submitted work" } ] },
+            "parent_tool_use_id": null
+        })
+    ));
+    let running = support::boot_with_adapter(
+        &hub,
+        &support::claude_yaml(&hub.url, 1, "/bin/sh"),
+        ExecutorKind::Claude,
+        adapter.clone(),
+    );
+    let restore = RestorePrivateDir(running.home.worker_tasks_dir().join(TASK));
+
+    hub.complete_handshake().await;
+    hub.send_frame(support::wakeup_frame(TASK));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+    wait_for_task(&running.home, TASK).await;
+    let activity = wait_for_report(&mut hub, Duration::from_secs(8), |report| {
+        matches!(report, Report::Activity { .. })
+    })
+    .await;
+    assert!(
+        activity.is_some(),
+        "Activity from the running Harness must not be dropped when the identity write fails"
+    );
+
+    // The on-disk identity write failed; the directory is still widened so the record stayed
+    // at its registered state without execution_ref or started_at_ms.
+    let raw = std::fs::read(running.home.worker_tasks_dir().join(TASK).join("task.json"))
+        .expect("task record");
+    let record: LocalTaskRecord = serde_json::from_slice(&raw).expect("record json");
+    assert!(
+        record.execution_ref.is_none() && record.started_at_ms.is_none(),
+        "identity persistence must have failed before the Activity assertion: {record:?}"
+    );
+
+    restore.restore();
+    adapter.finish(TaskId::new(TASK)).await;
+    let finish = wait_for_report(&mut hub, Duration::from_secs(8), |report| {
+        matches!(
+            report,
+            Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                task_id,
+                ..
+            } if task_id == TASK
+        )
+    })
+    .await;
+    assert!(finish.is_some(), "the corrected Task converges Finish");
+    assert!(
+        eventually(
+            || support::occupied_slots(&running.home).is_empty(),
+            Duration::from_secs(5)
+        )
+        .await,
+        "the Slot is released after Finish"
+    );
     running.stop().await;
 }
 

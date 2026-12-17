@@ -246,6 +246,40 @@ async fn append_retries_busy_offline_and_503_with_the_same_request_id_and_body()
 }
 
 #[tokio::test]
+async fn append_never_retries_a_503_without_the_hubs_structured_code() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    for (message, request_id) in [
+        ("hello PROXY503_ONCE", "req_proxy_503"),
+        ("hello EMPTY503_ONCE", "req_empty_503"),
+    ] {
+        let (code, _, err) = ok_err(
+            &[
+                "append",
+                "R1DX502S605EFK24",
+                "--message",
+                message,
+                "--request-id",
+                request_id,
+            ],
+            &url,
+        )
+        .await;
+        assert_eq!(code, ExitCode::from(1u8), "{message}: {err}");
+        assert!(err.contains("503"), "{message}: {err}");
+        let attempts = hub
+            .all()
+            .into_iter()
+            .filter(|request| request.body["requestId"] == request_id)
+            .count();
+        assert_eq!(
+            attempts, 1,
+            "{message}: a 503 that is not the Hub ServiceUnavailable error is not retried"
+        );
+    }
+}
+
+#[tokio::test]
 async fn append_never_retries_uncertain_or_permanent_outcomes() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
