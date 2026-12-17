@@ -17,7 +17,7 @@ use client::Client;
 use protocol::{TaskId, TaskReadResponse, TaskState};
 
 use super::{
-    finish_wait, is_not_found, runtime, Backoff, Target, TARGET_POLL_INTERVAL,
+    finish_wait, is_not_found, pause, runtime, Backoff, Target, TARGET_POLL_INTERVAL,
     TARGET_READ_CONCURRENCY,
 };
 use crate::output::{AppendOutcome, WatchDecision, WatchTerminal};
