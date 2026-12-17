@@ -176,6 +176,14 @@ describe("workflow, independent work and ended chains", () => {
     }));
   const fit = (width: number, height: number) => fitWholeAtlas(1440, 852, { minX: 0, minY: 0, width, height }).scale;
 
+  it("keeps mixed states side by side when a separate row would only tie at the Fit ceiling", () => {
+    const board = [makeSnapshot("waiting", { status: "queued" }), ...tasks(1)];
+    const { nodes } = buildSpatialLayout(board, new Set(), 4, fit);
+    expect(nodes[0].task.status).toBe("running");
+    expect(nodes[1].y).toBe(nodes[0].y);
+    expect(nodes[1].x).toBeGreaterThan(nodes[0].x);
+  });
+
   it("aligns independent work under the live chain and keeps the ended pair in the fourth column", () => {
     const independent = tasks(6).map((task, i) => makeSnapshot(task.id, { createdAtMs: i, status: i % 2 ? "running" : "idle" }));
     const board = [...chain("old", 2, true), ...independent, ...chain("live", 4, false)];

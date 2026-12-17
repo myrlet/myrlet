@@ -292,7 +292,10 @@ export function buildSpatialLayout(
       for (let cols = limit; cols >= 1; cols--) {
         for (const beside of canShare ? [true, false] : [false]) {
           const next = candidate(cols, beside, top);
-          if (next.scale > best.scale || (next.scale === best.scale && next.separate && !best.separate)) best = next;
+          // At the Fit ceiling, a taller single column can tie a full row.
+          // Separate states only when that does not cost another row.
+          const sameFit = next.scale === best.scale && next.gridHeight <= best.gridHeight;
+          if (next.scale > best.scale || (sameFit && next.separate && !best.separate)) best = next;
         }
       }
     }
