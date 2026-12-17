@@ -141,6 +141,7 @@ mod tests {
                 slots: 4,
                 capabilities: vec!["docker".into(), "gone".into()],
                 executors: vec![ExecutorKind::Claude.into()],
+                os_family: None,
             }),
             unknown_capabilities: vec!["gone".into()],
             name: Some("builder".into()),

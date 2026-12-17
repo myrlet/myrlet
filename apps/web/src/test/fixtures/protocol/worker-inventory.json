@@ -10,5 +10,6 @@
       "kind": "codex",
       "models": []
     }
-  ]
+  ],
+  "osFamily": "linux"
 }

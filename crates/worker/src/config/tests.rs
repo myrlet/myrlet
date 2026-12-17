@@ -28,6 +28,7 @@ fn worker_inventory_never_reports_machine_local_settings() {
             "executors": [
                 {"kind": "claude", "models": ["claude-sonnet-5-5"]}
             ],
+            "osFamily": detect_os_family(),
         })
     );
 }
@@ -98,4 +99,19 @@ fn validate_applies_the_inventory_model_bounds() {
             InventoryValidationError::ModelNameTooLong { .. }
         ))
     ));
+}
+
+#[test]
+fn detected_os_family_maps_only_the_canonical_targets() {
+    assert_eq!(
+        detect_os_family(),
+        match std::env::consts::OS {
+            "linux" => Some(OsFamily::Linux),
+            "macos" => Some(OsFamily::Macos),
+            "windows" => Some(OsFamily::Windows),
+            "android" => Some(OsFamily::Android),
+            "ios" => Some(OsFamily::Ios),
+            _ => None,
+        }
+    );
 }

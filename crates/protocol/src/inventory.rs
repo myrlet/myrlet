@@ -1,9 +1,10 @@
 //! Worker-reported scheduling inventory presented in `worker.hello` (`worker-protocol.md`).
 //!
 //! The inventory is flat and latest-only: a Slot count, capability names chosen from the
-//! Hub [capability list](crate::capability), and the Worker's ordered Executors, each
-//! carrying the operator-maintained model strings for that Harness. It carries no
-//! revision, host telemetry, availability state, or advisory capacity.
+//! Hub [capability list](crate::capability), the Worker's ordered Executors, each
+//! carrying the operator-maintained model strings for that Harness, and an optional
+//! bounded OS family for display. It carries no revision, host telemetry, availability
+//! state, or advisory capacity.
 
 use serde::{Deserialize, Serialize};
 
@@ -19,6 +20,30 @@ pub const MAX_EXECUTOR_KINDS: usize = 4;
 pub const MAX_MODELS_PER_EXECUTOR: usize = 32;
 /// Maximum size of one reported model name in bytes.
 pub const MAX_MODEL_NAME_BYTES: usize = 128;
+
+/// The bounded OS family of the environment running the Worker process.
+///
+/// This is self-reported display metadata only. It is never used for scheduling,
+/// capability matching, permissions, or trust decisions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OsFamily {
+    Linux,
+    Macos,
+    Windows,
+    Android,
+    Ios,
+}
+
+wire_tokens! {
+    OsFamily {
+        Linux => "linux",
+        Macos => "macos",
+        Windows => "windows",
+        Android => "android",
+        Ios => "ios",
+    }
+}
 
 /// One configured Harness adapter kind; the plain `process` adapter is not a production Harness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -69,6 +94,9 @@ pub struct WorkerInventory {
     pub capabilities: Vec<String>,
     /// Ordered Executors; the first configured kind is the default. Ordered, unique kinds.
     pub executors: Vec<ExecutorInventory>,
+    /// Optional OS family of the environment running the Worker process; display metadata only.
+    #[serde(default)]
+    pub os_family: Option<OsFamily>,
 }
 
 impl WorkerInventory {
@@ -229,6 +257,7 @@ mod tests {
         WorkerInventory {
             slots: 4,
             capabilities: vec!["docker".into(), "homelab-net".into()],
+            os_family: Some(OsFamily::Linux),
             executors: vec![
                 ExecutorInventory {
                     kind: ExecutorKind::Claude,
@@ -250,6 +279,7 @@ mod tests {
     fn inventory_round_trips_camel_case_and_closed_kinds() {
         let value = serde_json::to_value(inventory()).unwrap();
         assert_eq!(value["slots"], 4);
+        assert_eq!(value["osFamily"], "linux");
         assert_eq!(value["capabilities"][1], "homelab-net");
         assert_eq!(value["executors"][0]["kind"], "claude");
         assert_eq!(value["executors"][0]["models"][0], "claude-sonnet-5-5");
@@ -321,6 +351,7 @@ mod tests {
             slots: 0,
             capabilities: Vec::new(),
             executors: Vec::new(),
+            os_family: None,
         };
         assert!(empty.validate().is_ok());
     }
@@ -409,5 +440,32 @@ mod tests {
         let mut long = inventory();
         long.capabilities = vec!["a".repeat(33)];
         assert!(long.validate().is_err());
+    }
+
+    #[test]
+    fn os_family_is_optional_bounded_and_canonical() {
+        let raw = r#"{"slots":0,"executors":[]}"#;
+        let missing: WorkerInventory = serde_json::from_str(raw).unwrap();
+        assert_eq!(missing.os_family, None);
+        assert_eq!(
+            serde_json::to_value(missing).unwrap()["osFamily"],
+            serde_json::Value::Null
+        );
+
+        for (token, family) in [
+            ("linux", OsFamily::Linux),
+            ("macos", OsFamily::Macos),
+            ("windows", OsFamily::Windows),
+            ("android", OsFamily::Android),
+            ("ios", OsFamily::Ios),
+        ] {
+            assert_eq!(OsFamily::parse(token), Some(family));
+            assert_eq!(family.as_str(), token);
+            let raw = format!(r#"{{"slots":0,"executors":[],"osFamily":"{}"}}"#, token);
+            let decoded: WorkerInventory = serde_json::from_str(&raw).unwrap();
+            assert_eq!(decoded.os_family, Some(family));
+        }
+        let unknown = r#"{"slots":0,"executors":[],"osFamily":"solaris"}"#;
+        assert!(serde_json::from_str::<WorkerInventory>(unknown).is_err());
     }
 }

@@ -1,6 +1,7 @@
 import { WorkerMark } from "./WorkerMark";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { workerLabel, isWorkerOnline } from "../../model/workerPresence";
+import { workerOsFamily } from "../../model/workerInventory";
 import { WorkerStatusBadge } from "../StatusBadge";
 import { HarnessGlyph, harnessName } from "./WorkerInventory";
 import { SlotBar } from "./SlotBar";
@@ -32,7 +33,7 @@ export function WorkerRow({
       onClick={() => onSelect(worker.workerId)}
     >
       <span>
-        <WorkerMark id={worker.workerId} label={name} />
+        <WorkerMark id={worker.workerId} label={name} osFamily={workerOsFamily(worker)} />
         <strong className="truncate" title={name}>
           {name}
         </strong>
