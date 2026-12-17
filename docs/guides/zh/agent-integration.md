@@ -32,16 +32,21 @@ myrlet --json create message --task-id '<任务 ID>' --message '评审因权限�
 
 保存返回的消息 ID。Inbox 消息创建后不可变，不能替换或追加 Markdown。若回执丢失，使用同一个键重试原请求。重放会返回最初的回执，需用 `show` 查看当前状态。
 
-在把观察到的产品缺陷说成“已记录”之前，先写进自己的记录；只有维护者要求时才创建 issue。操作员可用 Admin 凭据查看共享收件箱，Hub 重启后消息仍在。
+在把观察到的产品缺陷说成“已记录”之前，先写进自己的记录；只有维护者要求时才创建 issue。操作员可用 Admin 凭据查看共享收件箱，Hub 重启后消息仍在，并可以阻塞等待新消息而无需轮询。
 
 ```bash
 myrlet --json list messages --limit 20
 myrlet --json show 'message:<消息 ID>'
 myrlet update 'message:<消息 ID>' --read
 myrlet update 'message:<消息 ID>' --unread
+
+# 等待新的可见 Inbox 消息；用 --after 传入上次的 inboxCursor。
+myrlet --json watch --until inbox --timeout 600
+# 一次等待：新的可见任务集合 Round 结算或新的 Inbox 消息。
+myrlet --json watch --until any --timeout 600
 ```
 
-查看消息不会自动标为已读。Inbox 内容不可变；Admin 可设置或清除共享已读标记。已读不代表批准。可在后台 Owner 的提示词中加入“将已核实的结果和需要我决定的事项发到收件箱。继续观察其他任务，受阻的工作等待我明确答复。”
+查看消息不会自动标为已读。Inbox 内容不可变；Admin 可设置或清除共享已读标记。消息创建会在提交后向 Admin 事件流发布 `inbox.changed`；阻塞等待读取权威收件箱页，因此即使 SSE 提示丢失也不会漏掉唤醒。watch 决策在匹配到消息时包含 `messages` 元数据，并在已知 cursor 时包含 `inboxCursor`；用 `show` 读取完整消息，再把该 cursor 传给下一次 `--after`。不传 `--after` 时，等待会在第一次成功读取时把最新消息作为基线。完整操作员收件箱需要 Admin 凭据。已读不代表批准。可在后台 Owner 的提示词中加入“将已核实的结果和需要我决定的事项发到收件箱。继续观察其他任务，受阻的工作等待我明确答复。”
 
 ## 标准循环
 
@@ -49,7 +54,7 @@ myrlet update 'message:<消息 ID>' --unread
 
 读取全局 `GET /v1/snapshot`（或 `myrlet --json list tasks` 和 `myrlet --json list workers`），以检查任务、任务树、阻塞项、Worker、capability、活动 claim、Round 统计、连接性和可领取的任务 ID。Snapshot 是有界观测，不是预留或并发授权。
 
-启动、接管或重连时，先确认凭据和 Hub，读取 `myrlet --json list workers`、`myrlet --json list tasks` 以及你负责仓库的开放 PR，然后为每个活动任务决定下一步，并为每个运行中的 Round 建立定向后台 watch。按 capability、显示名称、角色、权限层级、在线状态和空闲 Slot 查找 Worker，而不是把 Worker ID 写死，并在路由时重新读取清单。把常驻审查任务识别为该审查账号 capability 所在 Worker 上带已知标签（例如 `review`）的活动任务。行动前先读取自己记录的缺陷。
+启动、接管或重连时，先确认凭据和 Hub，读取 `myrlet --json list workers`、`myrlet --json list tasks` 以及你负责仓库的开放 PR，然后为每个活动任务决定下一步，并建立一个阻塞的任务集合/收件箱等待，而不是为每个任务分别建立 watch。按 capability、显示名称、角色、权限层级、在线状态和空闲 Slot 查找 Worker，而不是把 Worker ID 写死，并在路由时重新读取清单。把常驻审查任务识别为该审查账号 capability 所在 Worker 上带已知标签（例如 `review`）的活动任务。行动前先读取自己记录的缺陷。
 
 ### 2. 提交
 
@@ -94,9 +99,15 @@ myrlet --json watch --until settled --timeout 600
 
 # 整个任务集合：任一可见任务的该精确 Round 已持久结算。
 myrlet --json watch --round 2 --timeout 600
+
+# 收件箱等待：cursor 或基线之后出现新的可见 Inbox 消息。
+myrlet --json watch --until inbox --after '<inboxCursor>' --timeout 600
+
+# 一次阻塞等待：新的任务集合 Round 结算或新的 Inbox 消息。
+myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
 ```
 
-`--until idle` 只使用当前连接的新鲜度数据（`liveTaskIds`），绝不使用存储的执行状态或之前的 idle 采样。`--round <n>` 只在该精确 Round 结算后唤醒；`--until settled` 在第一次成功读取时建立可见任务集合已结算 Round 的基线，只在更新的 Round 结算后唤醒。每次等待都会打印一个决策对象后退出，在返回前重新权威读取候选任务，并且不依赖 SSE 送达。集合等待没有固定目标列表，因此其 `remaining` 为 `[]`；查看 `terminal`，再读取完整任务状态和 Round 输出。
+`--until idle` 只使用当前连接的新鲜度数据（`liveTaskIds`），绝不使用存储的执行状态或之前的 idle 采样。`--round <n>` 只在该精确 Round 结算后唤醒；`--until settled` 在第一次成功读取时建立可见任务集合已结算 Round 的基线，只在更新的 Round 结算后唤醒。`--until inbox` 建立或从可见收件箱 cursor 继续，返回 `outcome: "inbox"`，带有 `messages` 元数据和最新 `inboxCursor`；`--until any` 组合任务集合结算基线与收件箱 cursor，返回 `outcome: "any"`，带有 `terminal` Round 条目、`messages` 或两者。省略 `--after` 时，从第一次成功读取时的最新可见消息开始等待。每次等待都会打印一个决策对象后退出，在返回前重新权威读取候选任务，并且不依赖 SSE 送达。集合或收件箱等待没有固定目标列表，因此其 `remaining` 为 `[]`；查看 `terminal` 和 `messages`，再按 ID 读取完整任务状态、Round 输出或消息。
 
 ### 5. 让 Worker 领取
 
@@ -143,7 +154,7 @@ myrlet --json watch --round 2 --timeout 600
 对于可重复的开发流程，保留一个常驻审查任务，并为每个变更保留一个开发任务。通过 `myrlet --json list workers` 找到持有审查账号 capability 的审查 Worker；不要把 Worker ID 写死在常驻规则里。常驻审查任务是该 Worker 上带已知标签（例如 `review`）的活动任务，使用 `manual` 结束策略，其提示词要求它在给定 head 审查追加的 PR，在结束轮次前等待所有后台工作，对阻塞性问题请求修改，否则不合并直接批准，把非阻塞发现和评论发到所引用的 issue，并让 Result 只保留审查表。只在存在 PR 时发送审查请求；把 spike 和调查交回维护者。保持恰好一个活动审查任务。
 
 1. 用 `--completion-policy manual` 提交开发任务，写明 issue 和常驻审查任务 ID。开发任务在自己的分支上打开一个 PR，并把审查请求追加到审查任务。
-2. 用定向的 `myrlet --json watch <dev-id> --round <n>` 在后台等待开发 Round。未指定目标的全局 `watch` 流不会自行退出，因此无法唤醒后台 Owner；不要用它作为触发器。
+2. 使用阻塞式 watch 等待，例如 `myrlet --json watch --until any` 或定向 `myrlet --json watch <dev-id> --round <n>` 在后台等待。未指定目标的全局 `watch` 流不会自行退出，因此无法唤醒后台 Owner；不要用它作为触发器。
 3. 开发 Round 结算后，确认其 Task Result 包含 PR URL 和 head SHA，并说明已追加审查请求。若没有，自行追加请求。
 4. 等待该 PR 在确切 head 上的审查，而不仅是等待审查任务的 Round 结算：Round 可能先结算，审查结果随后才发布。轮询 PR 审查，找到 `commit_id` 等于该 head 的审查（例如 `gh api repos/<owner>/<repo>/pulls/<n>/reviews`）。
 5. 若要求修改，用 `--after-round <n>` 把审查 URL 追加到开发任务。它会修复同一个 PR 并追加新的审查请求；回到步骤 2。
@@ -166,9 +177,11 @@ myrlet --json watch --round 2 --timeout 600
 行动前检查 Task Result、最新已结算的 Round 和活动记录。在自己的会话中记下请求 ID
 和实际回执，便于恢复。
 
-用 myrlet --json watch <修复 ID> --round <n> --timeout 600 等待修复任务。
-超时后重读两个任务。Round 结算后读取 show <修复 ID> --round <n> 和 Task Result。
-若已取消则报告。
+用 myrlet --json watch <修复 ID> --round <n> --timeout 600 等待修复任务，
+或在等待开始后可能出现新任务、Round 或 Inbox 消息时，用
+myrlet --json watch --until any --timeout 600 等待可见任务集合与收件箱。
+用 --after 传入上次的 inboxCursor，从已读消息之后继续。超时后重读两个任务和收件箱。
+因任务集合 Round 或收件箱消息唤醒时，先读取对应 Round 或消息再决定。若已取消则报告。
 
 需要再跑一轮修复时，先读取刚刚评审的 Round，再用 myrlet --json append <修复 ID>
 --message '<已获授权的核查结论>' --after-round <n> --wait --request-id <唯一 ID>

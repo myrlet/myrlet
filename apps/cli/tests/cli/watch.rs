@@ -47,6 +47,17 @@ fn task_list_reads(hub: &Hub) -> usize {
         .count()
 }
 
+fn set_inbox_messages(hub: &Hub, messages: Vec<Value>) {
+    *hub.inbox_messages.lock().unwrap() = messages;
+}
+
+fn inbox_reads(hub: &Hub) -> usize {
+    hub.all()
+        .iter()
+        .filter(|request| request.path.split('?').next() == Some("/v1/inbox"))
+        .count()
+}
+
 /// Targeted stdout carries exactly one compact decision object; nothing else leaks.
 fn parse_decision(out: &str) -> Value {
     let lines: Vec<&str> = out.lines().collect();
@@ -372,6 +383,21 @@ async fn targeted_watch_usage_errors_never_reach_the_hub() {
         vec!["watch", "VDEF9MW1430B91M0", "--until", "running"],
         vec!["watch", "VDEF9MW1430B91M0", "--round", "0"],
         vec!["watch", "--until", "settled", "--round", "1"],
+        vec!["watch", "--until", "inbox", "VDEF9MW1430B91M0"],
+        vec!["watch", "--until", "any", "VDEF9MW1430B91M0"],
+        vec![
+            "watch",
+            "--after",
+            "100:msg_00000000000000000000000000000001",
+        ],
+        vec![
+            "watch",
+            "--until",
+            "settled",
+            "--after",
+            "100:msg_00000000000000000000000000000001",
+        ],
+        vec!["watch", "--until", "inbox", "--after", "not-a-cursor"],
         vec![
             "watch",
             "VDEF9MW1430B91M0",
@@ -744,4 +770,169 @@ async fn targeted_settled_wakes_when_a_new_round_settles() {
     assert_eq!(decision["outcome"], "round");
     assert_eq!(decision["terminal"], json!([{ "id": id, "round": 2 }]));
     assert_eq!(decision["remaining"], json!([]));
+}
+
+#[tokio::test]
+async fn inbox_watch_wakes_only_for_a_message_newer_than_the_cursor() {
+    let hub = Hub::default();
+    let old_id = "msg_00000000000000000000000000000001";
+    let new_id = "msg_00000000000000000000000000000002";
+    set_inbox_messages(&hub, vec![inbox_message(old_id, 100, "old note")]);
+    let url = start(hub.clone()).await;
+    let old_cursor = format!("100:{old_id}");
+
+    // An older message does not satisfy a wait after the newest cursor.
+    let args = [
+        "--json",
+        "watch",
+        "--until",
+        "inbox",
+        "--after",
+        old_cursor.as_str(),
+        "--timeout",
+        "1",
+    ];
+    let (code, out, err) = run(&args, Some(&url), Some("admin-token")).await;
+    assert_eq!(code, ExitCode::from(8u8), "{err}");
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "timeout");
+    assert_eq!(decision["terminal"], json!([]));
+    assert_eq!(decision["remaining"], json!([]));
+    assert_eq!(decision["inboxCursor"], old_cursor.as_str());
+    assert!(decision.get("messages").is_none(), "{out}");
+
+    // A message created after the cursor immediately wakes one decision object.
+    hub.inbox_messages
+        .lock()
+        .unwrap()
+        .insert(0, inbox_message(new_id, 200, "new note"));
+    let args = [
+        "--json",
+        "watch",
+        "--until",
+        "inbox",
+        "--after",
+        old_cursor.as_str(),
+        "--timeout",
+        "4",
+    ];
+    let (out, err) = ok(&args, &url).await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "inbox");
+    assert_eq!(decision["terminal"], json!([]));
+    assert_eq!(decision["remaining"], json!([]));
+    assert_eq!(
+        decision["messages"],
+        json!([{
+            "id": new_id,
+            "senderWorkerId": "0000000000000000",
+            "taskId": null,
+            "createdAtMs": 200
+        }])
+    );
+    assert_eq!(decision["inboxCursor"], format!("200:{new_id}"));
+    assert_eq!(inbox_reads(&hub), 2);
+}
+
+#[tokio::test]
+async fn inbox_watch_without_after_waits_for_a_new_message_after_its_baseline() {
+    let hub = Hub::default();
+    let old_id = "msg_00000000000000000000000000000003";
+    let new_id = "msg_00000000000000000000000000000004";
+    set_inbox_messages(&hub, vec![inbox_message(old_id, 300, "already here")]);
+    let url = start(hub.clone()).await;
+    let args = ["--json", "watch", "--until", "inbox", "--timeout", "4"];
+    let (result, _) = tokio::join!(ok(&args, &url), async {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while inbox_reads(&hub) == 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        hub.inbox_messages
+            .lock()
+            .unwrap()
+            .insert(0, inbox_message(new_id, 400, "new note"));
+    });
+    assert_eq!(result.1, "");
+    let decision = parse_decision(&result.0);
+    assert_eq!(decision["outcome"], "inbox");
+    let messages = decision["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 1, "{decision}");
+    assert_eq!(messages[0]["id"], new_id);
+    assert_eq!(decision["inboxCursor"], format!("400:{new_id}"));
+}
+
+#[tokio::test]
+async fn any_watch_wakes_on_a_new_inbox_message_with_the_fleet_unchanged() {
+    let hub = Hub::default();
+    let old_id = "msg_00000000000000000000000000000005";
+    let new_id = "msg_00000000000000000000000000000006";
+    set_fleet_tasks(&hub, Vec::new());
+    set_inbox_messages(&hub, vec![inbox_message(old_id, 500, "old note")]);
+    let url = start(hub.clone()).await;
+    let old_cursor = format!("500:{old_id}");
+    let args = [
+        "--json",
+        "watch",
+        "--until",
+        "any",
+        "--after",
+        old_cursor.as_str(),
+        "--timeout",
+        "4",
+    ];
+    let (result, _) = tokio::join!(ok(&args, &url), async {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while inbox_reads(&hub) == 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        hub.inbox_messages
+            .lock()
+            .unwrap()
+            .insert(0, inbox_message(new_id, 600, "new note"));
+    });
+    assert_eq!(result.1, "");
+    let decision = parse_decision(&result.0);
+    assert_eq!(decision["outcome"], "any");
+    assert_eq!(decision["terminal"], json!([]));
+    assert_eq!(decision["messages"][0]["id"], new_id);
+    assert_eq!(decision["inboxCursor"], format!("600:{new_id}"));
+    assert_eq!(decision["remaining"], json!([]));
+}
+
+#[tokio::test]
+async fn any_watch_wakes_on_a_new_fleet_round_settlement() {
+    let hub = Hub::default();
+    let id = "VDEF9MW1430B91M0";
+    set_status(&hub, id, "running");
+    set_fleet_tasks(&hub, vec![fleet_task_summary(id, "running", false, 0, 1)]);
+    let url = start(hub.clone()).await;
+    let args = ["--json", "watch", "--until", "any", "--timeout", "4"];
+    let (result, _) = tokio::join!(ok(&args, &url), async {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while task_list_reads(&hub) == 0 || inbox_reads(&hub) == 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        hub.task_settled.lock().unwrap().insert(id.to_string(), 1);
+        set_fleet_tasks(&hub, vec![fleet_task_summary(id, "idle", true, 1, 1)]);
+    });
+    assert_eq!(result.1, "");
+    let decision = parse_decision(&result.0);
+    assert_eq!(decision["outcome"], "any");
+    assert_eq!(decision["terminal"], json!([{ "id": id, "round": 1 }]));
+    assert_eq!(decision["remaining"], json!([]));
+    assert!(decision.get("messages").is_none(), "{decision}");
 }

@@ -312,32 +312,36 @@ enum Verb {
         #[arg(long, value_name = "ID", value_parser = task::request_id)]
         request_id: Option<String>,
     },
-    /// Follow the Hub event stream, or wait for named Tasks or the visible fleet to change
+    /// Follow the Hub event stream, or wait for Tasks, the fleet, or the Inbox to change
     ///
     /// Without targets or a wait condition, follow the Snapshot and event stream until
     /// --limit events. With up to 64 bare Task IDs, wait until any named Task is finished or
     /// cancelled, with --until idle until it is actionable idle, with --until settled until a
     /// new Round settles, or with --round <n> until that Round is durably settled. With no
-    /// Task IDs and one of --until idle, --until settled, or --round <n>, wait on the visible
-    /// fleet instead. --timeout bounds the whole wait and reaching it exits 8.
+    /// Task IDs, --until idle, --until settled, --until inbox, --until any, or --round <n>
+    /// waits on the visible fleet or Inbox; --after supplies the Inbox cursor for inbox/any.
+    /// --timeout bounds the whole wait and reaching it exits 8.
     ///
     /// Credential: Owner or Admin.
     Watch {
         #[arg(value_parser = task_target)]
         task_ids: Vec<String>,
         /// Events to print before exiting (global stream only)
-        #[arg(long, value_name = "N", conflicts_with_all = ["task_ids", "until", "round", "timeout"])]
+        #[arg(long, value_name = "N", conflicts_with_all = ["task_ids", "until", "round", "after", "timeout"])]
         limit: Option<usize>,
-        /// Wait for actionable Idle or a new Round settlement
+        /// Wait for actionable Idle, a Round settlement, an Inbox message, or either wake
         #[arg(long, value_name = "CONDITION",
-              value_parser = tokens(&["idle", "settled"], |raw| {
-                  matches!(raw, "idle" | "settled").then(|| raw.to_string())
+              value_parser = tokens(&["idle", "settled", "inbox", "any"], |raw| {
+                  matches!(raw, "idle" | "settled" | "inbox" | "any").then(|| raw.to_string())
               }))]
         until: Option<String>,
         /// Wait for this Round to be durably settled
         #[arg(long, value_name = "N", conflicts_with = "until",
               value_parser = clap::value_parser!(u32).range(1..))]
         round: Option<u32>,
+        /// Inbox cursor to wait after (opaque createdAtMs:messageId cursor)
+        #[arg(long, value_name = "CURSOR")]
+        after: Option<String>,
         /// Whole-wait bound in seconds (targeted or fleet wait only)
         #[arg(long, value_name = "SECONDS",
               value_parser = clap::value_parser!(u64).range(1..=86_400))]

@@ -148,19 +148,41 @@ impl Verb {
                 limit,
                 until,
                 round,
+                after,
                 timeout,
             } => {
                 task::distinct(&task_ids)?;
+                let inbox_wait = matches!(until.as_deref(), Some("inbox" | "any"));
+                if inbox_wait && !task_ids.is_empty() {
+                    return Err(usage(
+                        "--until inbox and --until any do not accept Task IDs",
+                    ));
+                }
+                if after.is_some() && !inbox_wait {
+                    return Err(usage(
+                        "--after applies only to --until inbox or --until any",
+                    ));
+                }
                 if task_ids.is_empty() && timeout.is_some() && until.is_none() && round.is_none() {
                     return Err(usage(
                         "--timeout requires a Task ID or an --until/--round wait condition",
                     ));
                 }
+                let inbox_after =
+                    match after.as_deref() {
+                        Some(raw) => Some(protocol::InboxCursor::decode(raw).ok_or_else(|| {
+                            usage("--after is not an Inbox cursor this Hub issued")
+                        })?),
+                        None => None,
+                    };
                 Ok(Command::Watch {
                     limit,
                     targets: task_ids,
                     until_idle: until.as_deref() == Some("idle"),
                     until_settled: until.as_deref() == Some("settled"),
+                    until_inbox: until.as_deref() == Some("inbox"),
+                    until_any: until.as_deref() == Some("any"),
+                    inbox_after,
                     round,
                     timeout_seconds: timeout,
                 })

@@ -54,6 +54,8 @@ pub(crate) struct Hub {
     pub(crate) fleet_tasks: Arc<Mutex<Option<Vec<Value>>>>,
     /// Per-Task `rounds.settled` override reported by full Task reads.
     pub(crate) task_settled: Arc<Mutex<HashMap<String, u32>>>,
+    /// Inbox messages returned by `GET /v1/inbox`, newest first.
+    pub(crate) inbox_messages: Arc<Mutex<Vec<Value>>>,
     /// Task IDs this stub answers with `404 NotFound`.
     pub(crate) missing_tasks: Arc<Mutex<HashSet<String>>>,
     /// Task IDs this stub answers with `403 Forbidden`.
@@ -205,6 +207,7 @@ pub(crate) fn router(hub: Hub) -> Router {
     let task_statuses = Arc::clone(&hub.task_statuses);
     let fleet_tasks = Arc::clone(&hub.fleet_tasks);
     let task_settled = Arc::clone(&hub.task_settled);
+    let inbox_messages = Arc::clone(&hub.inbox_messages);
     let missing_tasks = Arc::clone(&hub.missing_tasks);
     let unavailable_tasks = Arc::clone(&hub.unavailable_tasks);
     let forbidden_tasks = Arc::clone(&hub.forbidden_tasks);
@@ -492,6 +495,16 @@ pub(crate) fn router(hub: Hub) -> Router {
                     }
                 },
             ),
+        )
+        .route(
+            "/v1/inbox",
+            get(move || {
+                let inbox_messages = Arc::clone(&inbox_messages);
+                async move {
+                    let messages = inbox_messages.lock().unwrap().clone();
+                    Json(json!({ "messages": messages, "nextCursor": null }))
+                }
+            }),
         )
         .route(
             "/v1/tasks",

@@ -32,16 +32,21 @@ myrlet --json create message --task-id '<task-id>' --message 'Review blocked on 
 
 Keep the returned message ID. Append adds the exact text, including any leading space or newline you supply. For a lost reply retry the same request with the same key. Fetch current state with `show` because a replay returns the original response.
 
-Record an observed product defect in your own notes before saying it is recorded, and open an issue only when the maintainer asks. An operator with Admin credentials can use the shared Inbox after a restart.
+Record an observed product defect in your own notes before saying it is recorded, and open an issue only when the maintainer asks. An operator with Admin credentials can use the shared Inbox after a restart and wait for new messages without polling.
 
 ```bash
 myrlet --json list messages --limit 20
 myrlet --json show 'message:<id>'
 myrlet update 'message:<id>' --read
 myrlet update 'message:<id>' --unread
+
+# Wait for a new visible Inbox message; pass the previous inboxCursor with --after.
+myrlet --json watch --until inbox --timeout 600
+# One wake for either a new fleet Round settlement or a new Inbox message.
+myrlet --json watch --until any --timeout 600
 ```
 
-Inbox content is immutable after creation: replacing or appending Markdown is removed. Admin alone sets or clears the shared read marker with `update message:<id> --read` / `--unread`; a read marker does not authorize an action. A useful instruction for an unattended Owner is “Send verified outcomes and requests for my input to the Inbox. Keep watching unrelated Tasks. Wait for my explicit decision on the blocked work.”
+Inbox content is immutable after creation: replacing or appending Markdown is removed. Admin alone sets or clears the shared read marker with `update message:<id> --read` / `--unread`; a read marker does not authorize an action. Message creation publishes `inbox.changed` on Admin event streams after commit, and the blocking waits read the authoritative Inbox page so a missed SSE hint cannot lose the wake-up. A watch decision carries `messages` metadata when messages matched and `inboxCursor` whenever a cursor is known; read the full message with `show`, then pass that cursor to the next `--after`. Without `--after`, the wait uses the newest message on its first successful read as the baseline. The full operator Inbox requires Admin credentials. A useful instruction for an unattended Owner is “Send verified outcomes and requests for my input to the Inbox. Keep watching unrelated Tasks. Wait for my explicit decision on the blocked work.”
 
 ## Standard loop
 
@@ -49,7 +54,7 @@ Inbox content is immutable after creation: replacing or appending Markdown is re
 
 Read the global `GET /v1/snapshot` (or `myrlet --json list tasks` and `myrlet --json list workers`) to inspect Tasks, trees, blockers, Workers, capabilities, active claims, Round statistics, connectivity, and claimable Task IDs. The Snapshot is a bounded observation, not a reservation or concurrency authority.
 
-On startup, takeover, or reconnect, confirm the credential and Hub, read `myrlet --json list workers`, `myrlet --json list tasks`, and the open pull requests for your repositories, then decide the next step for every live Task and put a targeted background watch on each running Round. Find a Worker by capability, display name, role, permission tier, online state, and free Slots rather than hard-coding its ID, and re-read the inventory when routing. Identify the standing review Task as the live Task carrying a known tag such as `review` on the Worker that holds the review account's capability. Read your own recorded defects before acting.
+On startup, takeover, or reconnect, confirm the credential and Hub, read `myrlet --json list workers`, `myrlet --json list tasks`, and the open pull requests for your repositories, then decide the next step for every live Task and arm one blocking fleet/Inbox wait instead of a watch per Task. Find a Worker by capability, display name, role, permission tier, online state, and free Slots rather than hard-coding its ID, and re-read the inventory when routing. Identify the standing review Task as the live Task carrying a known tag such as `review` on the Worker that holds the review account's capability. Read your own recorded defects before acting.
 
 ### 2. Submit
 
@@ -94,9 +99,15 @@ myrlet --json watch --until settled --timeout 600
 
 # Fleet wait: any visible Task has this exact Round durably settled.
 myrlet --json watch --round 2 --timeout 600
+
+# Inbox wait: a new visible Inbox message after the cursor or baseline.
+myrlet --json watch --until inbox --after '<inboxCursor>' --timeout 600
+
+# One blocking wait for a new fleet Round settlement or a new Inbox message.
+myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
 ```
 
-`--until idle` uses only current-connection freshness data (`liveTaskIds`), never a stored execution state or a prior idle sample. `--round <n>` wakes only after that exact Round settles; `--until settled` establishes the visible fleet's settled-Round baseline on its first successful read and wakes only when a newer Round settles. Every wait prints one decision object and exits, re-reads candidate Tasks authoritatively before returning, and does not depend on SSE delivery. A fleet wait has no fixed target list, so its `remaining` is `[]`; inspect `terminal` and then read the full Task state and Round output.
+`--until idle` uses only current-connection freshness data (`liveTaskIds`), never a stored execution state or a prior idle sample. `--round <n>` wakes only after that exact Round settles; `--until settled` establishes the visible fleet's settled-Round baseline on its first successful read and wakes only when a newer Round settles. `--until inbox` establishes or resumes from the visible Inbox cursor and returns outcome `inbox` with `messages` metadata and the newest `inboxCursor`; `--until any` combines the fleet settlement baseline with the Inbox cursor and returns outcome `any` with `terminal` Round entries, `messages`, or both. Omit `--after` to start from the newest visible message on the first successful read. Every wait prints one decision object and exits, re-reads candidate Tasks authoritatively before returning, and does not depend on SSE delivery. A fleet or Inbox wait has no fixed target list, so its `remaining` is `[]`; inspect `terminal` and `messages`, then read the full Task state, Round output, or message by ID.
 
 ### 5. Let Workers claim
 
@@ -143,7 +154,7 @@ Use `rounds.current`, `rounds.observed`, `rounds.settled`, `rounds.completedStep
 For a repeatable development workflow, keep one standing review Task and one development Task per change. Discover the review Worker from `myrlet --json list workers` by the capability that holds the review account; do not hard-code a Worker ID in the standing rules. The standing review Task is the live Task carrying a known tag such as `review` on that Worker, with `manual` completion policy and a prompt that reviews the appended pull request at the given head, waits for background work before ending its turn, requests changes for blocking findings, otherwise approves without merging, posts non-blocking findings and comments on the referenced issue, and keeps its Result to the review table. Send a review only when there is a pull request; send spikes and investigations to the maintainer instead. Keep exactly one live review Task.
 
 1. Submit the development Task with `--completion-policy manual`, naming the issue and the standing review Task ID. The development Task opens one pull request on its own branch and appends its own review request to the review Task.
-2. Wait on the development Round with a targeted `myrlet --json watch <dev-id> --round <n>` in the background. The untargeted global `watch` stream never exits on its own, so it cannot wake a background Owner; do not use it as a trigger.
+2. Wait in the background with a blocking watch wait such as `myrlet --json watch --until any` or a targeted `myrlet --json watch <dev-id> --round <n>`. The untargeted global `watch` stream never exits on its own, so it cannot wake a background Owner; do not use it as a trigger.
 3. When the development Round settles, confirm its Task Result has the pull request URL and head SHA and says the review request was appended. If not, append the request yourself.
 4. Wait for the review on that pull request at the exact head, not only for the review Task's Round to settle: a Round can settle before the review is posted. Poll the pull request reviews for one whose `commit_id` equals the head (for example `gh api repos/<owner>/<repo>/pulls/<n>/reviews`).
 5. If changes are requested, append the review URL to the development Task with `--after-round <n>`. It fixes the same pull request and appends a new review request; go back to step 2.
@@ -169,11 +180,11 @@ before acting. Record each request ID and observed reply in your own session
 so you can resume safely.
 
 Wait for the fix Task with myrlet --json watch <fix-id> --round <n> --timeout 600,
-or wait on the visible fleet with myrlet --json watch --until idle --timeout 600
-or myrlet --json watch --until settled --timeout 600 when a Task or Round
-may appear after the wait starts. On timeout, read both Tasks again. On
-settlement, read show <fix-id> --round <n>
-and the Task Result. If cancelled, report it.
+or wait on the visible fleet and Inbox with myrlet --json watch --until any --timeout 600
+when a Task, Round, or Inbox message may appear after the wait starts. Pass the
+last inboxCursor with --after to resume after already-read messages. On timeout,
+read both Tasks and the Inbox again. On a fleet Round or Inbox wake, read the
+reported Round or message before deciding. If cancelled, report it.
 
 When another fix round is needed, read the Round you just reviewed, then send
 the authorized findings once with myrlet --json append <fix-id> --message

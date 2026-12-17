@@ -37,6 +37,12 @@ pub enum Command {
         until_idle: bool,
         /// Any Round settlement observed after the wait begins.
         until_settled: bool,
+        /// Wait for a new Inbox message.
+        until_inbox: bool,
+        /// Wait for a fleet Round settlement or a new Inbox message.
+        until_any: bool,
+        /// Inbox cursor to wait after; absent establishes the wait's own baseline.
+        inbox_after: Option<protocol::InboxCursor>,
         /// A Round number that must be durably settled for the observed Task(s).
         round: Option<u32>,
         /// Whole-command bound in seconds for a targeted or fleet wait.

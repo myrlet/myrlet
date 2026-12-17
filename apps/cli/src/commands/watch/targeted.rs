@@ -1,11 +1,10 @@
-//! Targeted and fleet waits: the shared polling loop behind `watch` and `append --wait`.
+//! Targeted waits for named Tasks: the shared polling loop behind `watch` and `append --wait`.
 //!
-//! `watch` supports four conditions: terminal (`finished`/`cancelled`), the current
-//! actionable Idle, a new Round settlement after the wait begins, and durable settlement of
-//! an exact Round number. `append --wait` correlates one accepted control request with the
-//! Round it actually affected. Every decision comes from an authoritative Hub read, never
-//! from an SSE hint, a heartbeat sample, or a previous Idle.
-//!
+//! `watch` supports terminal (`finished`/`cancelled`), the current actionable Idle, a new
+//! Round settlement after the wait begins, and durable settlement of an exact Round number.
+//! `append --wait` correlates one accepted control request with the Round it actually
+//! affected. Every decision comes from an authoritative Hub read, never from an SSE hint, a
+//! heartbeat sample, or a previous Idle.
 use std::collections::HashMap;
 use std::future::Future;
 use std::io::Write;
@@ -14,23 +13,18 @@ use std::time::Duration;
 use futures::stream::{self, StreamExt};
 use tokio::time::Instant;
 
-use client::{Client, ClientError};
-use protocol::{
-    SnapshotTaskSummary, TaskArchiveFilter, TaskId, TaskListQuery, TaskReadResponse, TaskState,
-};
+use client::Client;
+use protocol::{TaskId, TaskReadResponse, TaskState};
 
-use super::{runtime, Backoff, Target};
-use crate::output::{self, AppendOutcome, WatchDecision, WatchTerminal};
+use super::{
+    finish_wait, is_not_found, runtime, Backoff, Target, TARGET_POLL_INTERVAL,
+    TARGET_READ_CONCURRENCY,
+};
+use crate::output::{AppendOutcome, WatchDecision, WatchTerminal};
 use crate::CliError;
 
 /// Fixed bound for `append --wait` when the caller supplies no `--timeout`.
 const APPEND_WAIT_BOUND: Duration = Duration::from_secs(300);
-/// One polling round's bound for every target read. Bounding the reads together prevents a
-/// slow target from consuming the whole-command deadline before another target is read.
-const TARGET_POLL_INTERVAL: Duration = Duration::from_secs(1);
-/// Most target reads kept in flight by one polling round. Bounds aggregate Hub/client fan-out
-/// while a slow target still cannot block a later target from being read.
-const TARGET_READ_CONCURRENCY: usize = 8;
 
 pub(super) async fn watch<W: Write>(
     client: &Client,
@@ -41,307 +35,9 @@ pub(super) async fn watch<W: Write>(
     stdout: &mut W,
 ) -> Result<(), CliError> {
     let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
-    let decision = match wait(client, &targets, target, deadline).await {
-        Ok(decision) => decision,
-        // The deadline can elapse during a read or a pause.
-        Err(CliError::Timeout) => WatchDecision::timeout(targets.clone()),
-        Err(error) => return Err(error),
-    };
-    output::watch_decision(stdout, &decision, json)
-        .map_err(|error| CliError::Runtime(error.to_string()))?;
-    match decision.outcome {
-        output::WatchOutcome::Timeout => Err(CliError::Timeout),
-        output::WatchOutcome::Unavailable => {
-            Err(CliError::Runtime(decision.reason.clone().unwrap_or_else(
-                || "the requested condition can no longer occur".to_string(),
-            )))
-        }
-        _ => Ok(()),
-    }
-}
-
-/// Fleet wait: block until any visible non-archived Task reaches the condition.
-pub(super) async fn watch_fleet<W: Write>(
-    client: &Client,
-    target: Target,
-    timeout_seconds: Option<u64>,
-    json: bool,
-    stdout: &mut W,
-) -> Result<(), CliError> {
-    let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
-    let decision = match wait_fleet(client, target, deadline).await {
-        Ok(decision) => decision,
-        Err(CliError::Timeout) => WatchDecision::timeout(Vec::new()),
-        Err(error) => return Err(error),
-    };
-    output::watch_decision(stdout, &decision, json)
-        .map_err(|error| CliError::Runtime(error.to_string()))?;
-    match decision.outcome {
-        output::WatchOutcome::Timeout => Err(CliError::Timeout),
-        output::WatchOutcome::Unavailable => {
-            Err(CliError::Runtime(decision.reason.clone().unwrap_or_else(
-                || "the requested condition can no longer occur".to_string(),
-            )))
-        }
-        _ => Ok(()),
-    }
-}
-
-async fn wait_fleet(
-    client: &Client,
-    target: Target,
-    deadline: Option<Instant>,
-) -> Result<WatchDecision, CliError> {
-    let mut backoff = Backoff::new();
-    let mut settled_baseline: HashMap<String, u32> = HashMap::new();
-    let mut settled_armed = false;
-    loop {
-        let poll_started = Instant::now();
-        let poll_end = deadline.map_or(poll_started + TARGET_POLL_INTERVAL, |deadline| {
-            deadline.min(poll_started + TARGET_POLL_INTERVAL)
-        });
-        let tasks = match tokio::time::timeout_at(poll_end, list_visible_tasks(client)).await {
-            Ok(Ok(tasks)) => tasks,
-            Ok(Err(error)) if error.is_retryable() => {
-                pause(deadline, backoff.take()).await?;
-                continue;
-            }
-            Ok(Err(error)) => return Err(runtime(error)),
-            Err(_) => {
-                let delay = backoff.take();
-                pause(deadline, delay).await?;
-                continue;
-            }
-        };
-        backoff.reset();
-        let matched = match target {
-            Target::Idle => observe_fleet_idle(client, &tasks, deadline).await?,
-            Target::Round(number) => observe_fleet_round(client, &tasks, number, deadline).await?,
-            Target::Settled => {
-                if !settled_armed {
-                    for task in &tasks {
-                        settled_baseline
-                            .entry(task.id.to_string())
-                            .or_insert(task.rounds.settled);
-                    }
-                    settled_armed = true;
-                    Vec::new()
-                } else {
-                    let mut candidates = Vec::new();
-                    for task in &tasks {
-                        let id = task.id.to_string();
-                        let baseline = settled_baseline.get(&id).copied();
-                        match baseline {
-                            Some(baseline) if task.rounds.settled > baseline => {
-                                candidates.push(id);
-                            }
-                            Some(_) => {}
-                            None if task.rounds.settled > 0 => candidates.push(id),
-                            None => {
-                                settled_baseline.insert(id, 0);
-                            }
-                        }
-                    }
-                    observe_fleet_settled(client, candidates, &settled_baseline, deadline).await?
-                }
-            }
-            Target::Terminal => {
-                unreachable!("fleet wait requires idle, settled, or round")
-            }
-        };
-        if !matched.is_empty() {
-            return Ok(WatchDecision::matched(matched, Vec::new()));
-        }
-        let delay = TARGET_POLL_INTERVAL.saturating_sub(poll_started.elapsed());
-        pause(deadline, delay).await?;
-    }
-}
-
-/// Read every visible non-archived Task summary; pagination is bounded by the caller.
-async fn list_visible_tasks(client: &Client) -> Result<Vec<SnapshotTaskSummary>, ClientError> {
-    let mut tasks = Vec::new();
-    let mut cursor = None;
-    loop {
-        let page = client
-            .list_tasks(&TaskListQuery {
-                archived: TaskArchiveFilter::Exclude,
-                cursor: cursor.clone(),
-                ..Default::default()
-            })
-            .await?;
-        tasks.extend(page.tasks);
-        match page.next_cursor {
-            None => break,
-            Some(next) if cursor.as_deref() == Some(next.as_str()) => break,
-            Some(next) => cursor = Some(next),
-        }
-    }
-    Ok(tasks)
-}
-
-fn idle_candidates(tasks: &[SnapshotTaskSummary]) -> Vec<String> {
-    tasks
-        .iter()
-        .filter(|task| {
-            matches!(task.state, TaskState::Execution(protocol::TaskStatus::Idle))
-                && task.control_available
-        })
-        .map(|task| task.id.to_string())
-        .collect()
-}
-
-async fn observe_fleet_idle(
-    client: &Client,
-    tasks: &[SnapshotTaskSummary],
-    deadline: Option<Instant>,
-) -> Result<Vec<WatchTerminal>, CliError> {
-    let candidates = idle_candidates(tasks);
-    if candidates.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut results = stream::iter(
-        candidates
-            .into_iter()
-            .enumerate()
-            .map(|(index, id)| async move { (index, verify_idle(client, &id, deadline).await) }),
-    )
-    .buffer_unordered(TARGET_READ_CONCURRENCY)
-    .collect::<Vec<_>>()
-    .await;
-    results.sort_by_key(|(index, _)| *index);
-    let mut matched = Vec::new();
-    for (_, result) in results {
-        if let Some(entry) = result? {
-            matched.push(entry);
-        }
-    }
-    Ok(matched)
-}
-
-async fn verify_idle(
-    client: &Client,
-    id: &str,
-    deadline: Option<Instant>,
-) -> Result<Option<WatchTerminal>, CliError> {
-    if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-        return Ok(None);
-    }
-    let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
-    let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
-    match tokio::time::timeout_at(end, client.get_task(&TaskId::new(id))).await {
-        Ok(Ok(TaskReadResponse::Full { task, .. }))
-            if matches!(task.state, TaskState::Execution(protocol::TaskStatus::Idle))
-                && task.control_available =>
-        {
-            Ok(Some(WatchTerminal::task(task.id.to_string(), task.state)))
-        }
-        Ok(Ok(_)) => Ok(None),
-        Ok(Err(error)) if error.is_retryable() || is_not_found(&error) => Ok(None),
-        Ok(Err(error)) => Err(runtime(error)),
-        Err(_) => Ok(None),
-    }
-}
-
-async fn observe_fleet_round(
-    client: &Client,
-    tasks: &[SnapshotTaskSummary],
-    number: u32,
-    deadline: Option<Instant>,
-) -> Result<Vec<WatchTerminal>, CliError> {
-    let candidates: Vec<String> = tasks
-        .iter()
-        .filter(|task| task.rounds.settled >= number)
-        .map(|task| task.id.to_string())
-        .collect();
-    if candidates.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut results = stream::iter(candidates.into_iter().enumerate().map(
-        |(index, id)| async move { (index, verify_round(client, &id, number, deadline).await) },
-    ))
-    .buffer_unordered(TARGET_READ_CONCURRENCY)
-    .collect::<Vec<_>>()
-    .await;
-    results.sort_by_key(|(index, _)| *index);
-    let mut matched = Vec::new();
-    for (_, result) in results {
-        if let Some(entry) = result? {
-            matched.push(entry);
-        }
-    }
-    Ok(matched)
-}
-
-async fn verify_round(
-    client: &Client,
-    id: &str,
-    number: u32,
-    deadline: Option<Instant>,
-) -> Result<Option<WatchTerminal>, CliError> {
-    if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-        return Ok(None);
-    }
-    let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
-    let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
-    let read = tokio::time::timeout_at(end, client.round(&TaskId::new(id), number)).await;
-    match read {
-        Ok(Ok(detail)) if detail.summary.ended_at_ms.is_some() => {
-            Ok(Some(WatchTerminal::round(id.to_string(), number)))
-        }
-        Ok(Ok(_)) => Ok(None),
-        Ok(Err(error)) if error.is_retryable() || is_not_found(&error) => Ok(None),
-        Ok(Err(error)) => Err(runtime(error)),
-        Err(_) => Ok(None),
-    }
-}
-
-async fn observe_fleet_settled(
-    client: &Client,
-    candidates: Vec<String>,
-    baseline: &HashMap<String, u32>,
-    deadline: Option<Instant>,
-) -> Result<Vec<WatchTerminal>, CliError> {
-    if candidates.is_empty() {
-        return Ok(Vec::new());
-    }
-    let baselines: HashMap<String, u32> = baseline.clone();
-    let mut results = stream::iter(candidates.into_iter().enumerate().map(|(index, id)| {
-        let baseline = baselines.get(&id).copied().unwrap_or(0);
-        async move { (index, verify_settled(client, &id, baseline, deadline).await) }
-    }))
-    .buffer_unordered(TARGET_READ_CONCURRENCY)
-    .collect::<Vec<_>>()
-    .await;
-    results.sort_by_key(|(index, _)| *index);
-    let mut matched = Vec::new();
-    for (_, result) in results {
-        if let Some(entry) = result? {
-            matched.push(entry);
-        }
-    }
-    Ok(matched)
-}
-
-async fn verify_settled(
-    client: &Client,
-    id: &str,
-    baseline: u32,
-    deadline: Option<Instant>,
-) -> Result<Option<WatchTerminal>, CliError> {
-    if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-        return Ok(None);
-    }
-    let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
-    let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
-    match tokio::time::timeout_at(end, client.get_task(&TaskId::new(id))).await {
-        Ok(Ok(TaskReadResponse::Full { task, .. })) if task.rounds.settled > baseline => Ok(Some(
-            WatchTerminal::round(task.id.to_string(), task.rounds.settled),
-        )),
-        Ok(Ok(_)) => Ok(None),
-        Ok(Err(error)) if error.is_retryable() || is_not_found(&error) => Ok(None),
-        Ok(Err(error)) => Err(runtime(error)),
-        Err(_) => Ok(None),
-    }
+    // The deadline can elapse during a read or a pause.
+    let result = wait(client, &targets, target, deadline).await;
+    finish_wait(result, targets.clone(), json, stdout).await
 }
 
 /// One poll of one target.
@@ -524,6 +220,7 @@ async fn observe(
             Err(error) if error.is_retryable() => Ok(Observation::Retry),
             Err(error) => Err(runtime(error)),
         },
+        Target::Inbox | Target::Any => unreachable!("targeted waits do not use Inbox/Any"),
     }
 }
 
@@ -606,7 +303,7 @@ fn state_observation(read: &TaskReadResponse, target: Target) -> Observation {
             )),
             _ => Observation::Pending,
         },
-        Target::Settled | Target::Round(_) => {
+        Target::Settled | Target::Round(_) | Target::Inbox | Target::Any => {
             unreachable!("state_observation is only for terminal and idle targets")
         }
     }
@@ -789,10 +486,6 @@ fn read_state(read: &TaskReadResponse) -> TaskState {
     }
 }
 
-fn is_not_found(error: &ClientError) -> bool {
-    matches!(error, ClientError::Http { status: 404, .. })
-}
-
 /// Partition targets into matched entries and remaining IDs, in argument order.
 fn split(
     targets: &[String],
@@ -819,19 +512,5 @@ async fn before<T>(
         Some(deadline) => tokio::time::timeout_at(deadline, future)
             .await
             .map_err(|_| CliError::Timeout)?,
-    }
-}
-
-/// Sleep for the reconnect delay, but never past the whole-command deadline.
-async fn pause(deadline: Option<Instant>, delay: Duration) -> Result<(), CliError> {
-    let Some(deadline) = deadline else {
-        tokio::time::sleep(delay).await;
-        return Ok(());
-    };
-    tokio::time::sleep_until((Instant::now() + delay).min(deadline)).await;
-    if Instant::now() >= deadline {
-        Err(CliError::Timeout)
-    } else {
-        Ok(())
     }
 }

@@ -110,6 +110,8 @@ myrlet --json watch '<task-id>' --round 2 --timeout 600    # this Round durably 
 myrlet --json watch --until idle --timeout 600             # fleet: any visible actionable idle
 myrlet --json watch --until settled --timeout 600          # fleet: any new Round settlement
 myrlet --json watch --round 2 --timeout 600                # fleet: any visible Round 2 settled
+myrlet --json watch --until inbox --after '<cursor>' --timeout 600 # new visible Inbox message
+myrlet --json watch --until any --after '<cursor>' --timeout 600   # new Round settlement or Inbox message
 ```
 
 A targeted wait prints one decision when any named Task reaches the requested condition, then
@@ -122,7 +124,14 @@ the exact Round, so a previous Idle can never satisfy waiting for a new Round; `
 uses the wait's first fleet read as its baseline and wakes only on a newer settlement;
 `--until idle` counts only when the Hub proves a usable live control channel (`controlAvailable`).
 Fleet candidates are re-read authoritatively before the decision and do not depend on SSE
-delivery.
+delivery. `--until inbox` and `--until any` accept no Task IDs; omit `--after <cursor>` to
+start from the newest visible Inbox message on the first successful read, then pass the
+decision's `inboxCursor` to the next wait. An Inbox or combined wake adds `messages` metadata
+(message IDs, sender, Task, createdAtMs) and `inboxCursor`; read full messages with
+`show message:<id>`. `--until any` returns outcome `any` with `terminal` Round entries,
+`messages`, or both. The full operator Inbox requires Admin credentials. Message creation
+emits `inbox.changed` on Admin event streams, but these waits read authoritative Inbox state
+and do not depend on SSE delivery.
 
 A `manual` execution can become `idle` and hold its Slot after a Round settles. Heartbeat
 samples never wake either watch. `--until idle` is the supported wait; `controlAvailable` is

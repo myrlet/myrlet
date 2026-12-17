@@ -135,6 +135,18 @@ pub(crate) fn fleet_task_summary(
     })
 }
 
+/// One Inbox message fixture.
+pub(crate) fn inbox_message(id: &str, created_at_ms: i64, markdown: &str) -> Value {
+    json!({
+        "id": id,
+        "senderWorkerId": "0000000000000000",
+        "taskId": null,
+        "markdown": markdown,
+        "createdAtMs": created_at_ms,
+        "readAtMs": null
+    })
+}
+
 pub(crate) fn task_list() -> Value {
     json!({
         "tasks":[{
