@@ -48,6 +48,8 @@ pub(super) struct Request {
     pub targets: Vec<String>,
     /// Wait for the current actionable Idle instead of a terminal state.
     pub until_idle: bool,
+    /// Wait for any Task to settle a new Round after the wait begins.
+    pub until_settled: bool,
     /// Wait for this Round to be durably settled.
     pub round: Option<u32>,
     pub timeout_seconds: Option<u64>,
@@ -58,6 +60,7 @@ pub(super) struct Request {
 pub(super) enum Target {
     Terminal,
     Idle,
+    Settled,
     Round(u32),
 }
 
@@ -65,6 +68,8 @@ impl Target {
     fn from_request(request: &Request) -> Self {
         if request.until_idle {
             Self::Idle
+        } else if request.until_settled {
+            Self::Settled
         } else if let Some(round) = request.round {
             Self::Round(round)
         } else {
@@ -80,6 +85,11 @@ pub(super) async fn watch<W: Write>(
     stdout: &mut W,
 ) -> Result<(), CliError> {
     if request.targets.is_empty() {
+        if request.until_idle || request.until_settled || request.round.is_some() {
+            let target = Target::from_request(&request);
+            return targeted::watch_fleet(client, target, request.timeout_seconds, json, stdout)
+                .await;
+        }
         return stream(client, request.limit, json, stdout).await;
     }
     let target = Target::from_request(&request);

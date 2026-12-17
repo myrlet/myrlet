@@ -50,6 +50,10 @@ pub(crate) struct Hub {
     pub(crate) cancel_reply: Arc<Mutex<CancelReply>>,
     /// Per-Task status this stub reports; absent IDs keep the default `R1DX502S605EFK24` record.
     pub(crate) task_statuses: Arc<Mutex<HashMap<String, String>>>,
+    /// Fleet Task summaries returned by `GET /v1/tasks` when set; otherwise the static list.
+    pub(crate) fleet_tasks: Arc<Mutex<Option<Vec<Value>>>>,
+    /// Per-Task `rounds.settled` override reported by full Task reads.
+    pub(crate) task_settled: Arc<Mutex<HashMap<String, u32>>>,
     /// Task IDs this stub answers with `404 NotFound`.
     pub(crate) missing_tasks: Arc<Mutex<HashSet<String>>>,
     /// Task IDs this stub answers with `403 Forbidden`.
@@ -199,6 +203,8 @@ pub(crate) fn router(hub: Hub) -> Router {
     let submit_reply = Arc::clone(&hub.submit_reply);
     let cancel_reply = Arc::clone(&hub.cancel_reply);
     let task_statuses = Arc::clone(&hub.task_statuses);
+    let fleet_tasks = Arc::clone(&hub.fleet_tasks);
+    let task_settled = Arc::clone(&hub.task_settled);
     let missing_tasks = Arc::clone(&hub.missing_tasks);
     let unavailable_tasks = Arc::clone(&hub.unavailable_tasks);
     let forbidden_tasks = Arc::clone(&hub.forbidden_tasks);
@@ -489,7 +495,20 @@ pub(crate) fn router(hub: Hub) -> Router {
         )
         .route(
             "/v1/tasks",
-            get(|| async {Json(task_list())})
+            get(move || {
+                let fleet_tasks = Arc::clone(&fleet_tasks);
+                async move {
+                    match fleet_tasks.lock().unwrap().clone() {
+                        Some(tasks) => Json(json!({
+                            "tasks": tasks,
+                            "totalTasks": tasks.len(),
+                            "truncated": false,
+                            "nextCursor": null
+                        })),
+                        None => Json(task_list()),
+                    }
+                }
+            })
             .post(move || {
                 let submit_reply = Arc::clone(&submit_reply);
                 async move {
@@ -543,6 +562,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                 let artifact = Arc::clone(&task_read_artifact);
                 let rejected_request_ids = Arc::clone(&rejected_request_ids);
                 let released_claims = Arc::clone(&released_claims);
+                let task_settled = Arc::clone(&task_settled);
                 async move {
                     let _in_flight =
                         ReadInFlight::enter(task_reads_in_flight, task_reads_max_in_flight);
@@ -594,6 +614,10 @@ pub(crate) fn router(hub: Hub) -> Router {
                     }
                     if released_claims.lock().unwrap().contains(&id) {
                         read["task"]["claimReleasedAtMs"] = json!(999);
+                    }
+                    if let Some(settled) = task_settled.lock().unwrap().get(&id).copied() {
+                        read["task"]["rounds"]["settled"] = json!(settled);
+                        read["task"]["rounds"]["observed"] = json!(settled.max(2));
                     }
                     if let Some(input) = task_input.lock().unwrap().clone() {
                         read["task"]["task"]["input"] = input;

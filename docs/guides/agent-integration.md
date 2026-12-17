@@ -73,7 +73,7 @@ Subscribe with `myrlet --json watch`. It prints a fresh Snapshot each time a con
 
 For a known batch, wait with `myrlet --json watch '<task-a>' '<task-b>' --timeout 600`. It prints one decision object when any named Task is `finished` or `cancelled` (a coordination group when derived `finished`), exits `0`, and leaves every unverified ID in `remaining`. Reaching the deadline exits `8` with `outcome: "timeout"`. Exact modes are in the [CLI reference — Watch](../../skills/myrlet/references/cli.md#watch).
 
-For interaction boundaries, wait on the fact you actually need instead of polling an ephemeral state:
+For interaction boundaries, wait on the fact you actually need instead of polling an ephemeral state. Omit Task IDs to watch the visible fleet, so a Task or Round you did not know up front still wakes the wait:
 
 ```bash
 # Current actionable idle: the current connection proves a usable live control channel.
@@ -81,9 +81,18 @@ myrlet --json watch '<task-id>' --until idle --timeout 600
 
 # A specific Round is durably settled and its Round Result can be read.
 myrlet --json watch '<task-id>' --round 2 --timeout 600
+
+# Fleet wait: any visible Task becomes actionable idle.
+myrlet --json watch --until idle --timeout 600
+
+# Fleet wait: any visible Task settles a new Round after the wait starts.
+myrlet --json watch --until settled --timeout 600
+
+# Fleet wait: any visible Task has this exact Round durably settled.
+myrlet --json watch --round 2 --timeout 600
 ```
 
-`--until idle` uses only current-connection freshness data (`liveTaskIds`), never a stored execution state or a prior idle sample. `--round <n>` wakes only after that Round settles. Both reread authoritative state after reconnecting.
+`--until idle` uses only current-connection freshness data (`liveTaskIds`), never a stored execution state or a prior idle sample. `--round <n>` wakes only after that exact Round settles; `--until settled` establishes the visible fleet's settled-Round baseline on its first successful read and wakes only when a newer Round settles. Every wait prints one decision object and exits, re-reads candidate Tasks authoritatively before returning, and does not depend on SSE delivery. A fleet wait has no fixed target list, so its `remaining` is `[]`; inspect `terminal` and then read the full Task state and Round output.
 
 ### 5. Let Workers claim
 
@@ -133,8 +142,11 @@ for both IDs. Check the Task Result, the latest settled Round, and activity
 before acting. Record each request ID and observed reply in your own session
 so you can resume safely.
 
-Wait for the fix Task with myrlet --json watch <fix-id> --round <n> --timeout 600.
-On timeout, read both Tasks again. On settlement, read show <fix-id> --round <n>
+Wait for the fix Task with myrlet --json watch <fix-id> --round <n> --timeout 600,
+or wait on the visible fleet with myrlet --json watch --until idle --timeout 600
+or myrlet --json watch --until settled --timeout 600 when a Task or Round
+may appear after the wait starts. On timeout, read both Tasks again. On
+settlement, read show <fix-id> --round <n>
 and the Task Result. If cancelled, report it.
 
 When another fix round is needed, read the Round you just reviewed, then send

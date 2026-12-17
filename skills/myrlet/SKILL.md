@@ -107,14 +107,22 @@ as hints to read again. Missed events are never replayed.
 myrlet --json watch '<task-a>' '<task-b>' --timeout 600   # until any is terminal
 myrlet --json watch '<task-id>' --until idle --timeout 600 # current actionable idle
 myrlet --json watch '<task-id>' --round 2 --timeout 600    # this Round durably settled
+myrlet --json watch --until idle --timeout 600             # fleet: any visible actionable idle
+myrlet --json watch --until settled --timeout 600          # fleet: any new Round settlement
+myrlet --json watch --round 2 --timeout 600                # fleet: any visible Round 2 settled
 ```
 
 A targeted wait prints one decision when any named Task reaches the requested condition, then
-exits. Inspect each entry in `terminal` (a terminal/idle Task state, or `{"id":…,"round":2}`
+exits. A fleet wait omits Task IDs and uses a wait condition; it reads the visible non-archived
+fleet fresh on each poll and prints one decision when any Task matches, with `remaining: []`.
+Inspect each entry in `terminal` (a terminal/idle Task state, or `{"id":…,"round":2}`
 for a settled Round) with `show` and re-arm only for nonempty `remaining`. Exit `8` means
 timeout. Recheck current state and your deadline before waiting again. A `--round` wait names
-the exact Round, so a previous Idle can never satisfy waiting for a new Round; `--until idle`
-counts only when the Hub proves a usable live control channel (`controlAvailable`).
+the exact Round, so a previous Idle can never satisfy waiting for a new Round; `--until settled`
+uses the wait's first fleet read as its baseline and wakes only on a newer settlement;
+`--until idle` counts only when the Hub proves a usable live control channel (`controlAvailable`).
+Fleet candidates are re-read authoritatively before the decision and do not depend on SSE
+delivery.
 
 A `manual` execution can become `idle` and hold its Slot after a Round settles. Heartbeat
 samples never wake either watch. `--until idle` is the supported wait; `controlAvailable` is

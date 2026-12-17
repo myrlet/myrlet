@@ -293,12 +293,22 @@ myrlet --json watch '<task-id>' --until idle --timeout 600
 
 # Wait until Round 2 is durably settled
 myrlet --json watch '<task-id>' --round 2 --timeout 600
+
+# Fleet wait: any visible Task becomes actionable idle
+myrlet --json watch --until idle --timeout 600
+
+# Fleet wait: any visible Task settles a new Round after the wait starts
+myrlet --json watch --until settled --timeout 600
+
+# Fleet wait: any visible Task has this exact Round settled
+myrlet --json watch --round 2 --timeout 600
 ```
 
 - The default targeted wait is terminal-only: `finished` or `cancelled` (a coordination group when derived `finished`). It does not wake on Progress, Activity, or a non-terminal status change.
 - `--until idle` waits for the current connection to prove a usable live control channel and report this Task among its live interactive executions. It uses only `liveTaskIds` freshness data, never a stored or heartbeat-inferred execution state. A previous idle sample or a stale connection never satisfies it. The rule is owned by [Worker protocol](../architecture/worker-protocol.md).
 - `--round <n>` wakes only after that Round has a durable settlement. It is the right boundary before reading a Round Result and deciding on Review/Fix input.
-- Every wait rereads authoritative state after reconnecting; SSE events are invalidation hints only. A missing or forbidden target is fatal. A timeout is exit `8` with a decision object, not an error. Exact output and exit rules are in [CLI reference — Watch](../../skills/myrlet/references/cli.md#watch).
+- Omitting Task IDs with `--until idle`, `--until settled`, or `--round <n>` polls the visible non-archived fleet fresh on every round, so Tasks created or changing after the wait starts are included. `--until settled` uses the first successful fleet read as its settled-Round baseline and wakes only on a newer settlement; `--round <n>` wakes on any visible Task whose Round `n` is durably settled. Candidates are re-read authoritatively before the decision is printed, and SSE loss cannot hide the wake-up. A fleet decision has `remaining: []`.
+- Every wait rereads authoritative state after reconnecting; SSE events are invalidation hints only. A missing or forbidden named target is fatal. A timeout is exit `8` with a decision object, not an error. Exact output and exit rules are in [CLI reference — Watch](../../skills/myrlet/references/cli.md#watch).
 
 ## Owner-driven Review/Fix example
 

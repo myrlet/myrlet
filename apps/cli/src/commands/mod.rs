@@ -250,6 +250,7 @@ async fn run_hub<W: Write>(
             limit,
             targets,
             until_idle,
+            until_settled,
             round,
             timeout_seconds,
         } => {
@@ -259,6 +260,7 @@ async fn run_hub<W: Write>(
                     limit,
                     targets,
                     until_idle,
+                    until_settled,
                     round,
                     timeout_seconds,
                 },

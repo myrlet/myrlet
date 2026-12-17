@@ -151,10 +151,16 @@ impl Verb {
                 timeout,
             } => {
                 task::distinct(&task_ids)?;
+                if task_ids.is_empty() && timeout.is_some() && until.is_none() && round.is_none() {
+                    return Err(usage(
+                        "--timeout requires a Task ID or an --until/--round wait condition",
+                    ));
+                }
                 Ok(Command::Watch {
                     limit,
                     targets: task_ids,
-                    until_idle: until.is_some(),
+                    until_idle: until.as_deref() == Some("idle"),
+                    until_settled: until.as_deref() == Some("settled"),
                     round,
                     timeout_seconds: timeout,
                 })

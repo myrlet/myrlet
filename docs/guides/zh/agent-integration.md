@@ -73,7 +73,7 @@ myrlet --json show '<task-id>'
 
 对已知的一批任务，用 `myrlet --json watch '<task-a>' '<task-b>' --timeout 600` 等待。任一命名任务进入 `finished` 或 `cancelled`（协调任务为派生的 `finished`）时，它打印一个决策对象并以 `0` 退出，未确认的 ID 留在 `remaining`。到达截止时间则以 `8` 退出并输出 `outcome: "timeout"`。具体模式见 [CLI 参考 — Watch](../../../skills/myrlet/references/cli.md#watch)。
 
-对于交互边界，等待你真正需要的事实，而不是轮询短暂状态：
+对于交互边界，等待你真正需要的事实，而不是轮询短暂状态。省略任务 ID 可以监视可见的整个任务集合，因此等待开始后才知道 ID 的任务或 Round 也能唤醒：
 
 ```bash
 # 当前可操作的 idle：当前连接已证明可用的实时控制通道。
@@ -81,9 +81,18 @@ myrlet --json watch '<task-id>' --until idle --timeout 600
 
 # 某个 Round 已持久结算，可以读取其 Round Result。
 myrlet --json watch '<task-id>' --round 2 --timeout 600
+
+# 整个任务集合：任一可见任务变为可操作的 idle。
+myrlet --json watch --until idle --timeout 600
+
+# 整个任务集合：任一可见任务在等待开始后结算了新的 Round。
+myrlet --json watch --until settled --timeout 600
+
+# 整个任务集合：任一可见任务的该精确 Round 已持久结算。
+myrlet --json watch --round 2 --timeout 600
 ```
 
-`--until idle` 只使用当前连接的新鲜度数据（`liveTaskIds`），绝不使用存储的执行状态或之前的 idle 采样。`--round <n>` 只在该 Round 结算后唤醒。两者都会在重连后重读权威状态。
+`--until idle` 只使用当前连接的新鲜度数据（`liveTaskIds`），绝不使用存储的执行状态或之前的 idle 采样。`--round <n>` 只在该精确 Round 结算后唤醒；`--until settled` 在第一次成功读取时建立可见任务集合已结算 Round 的基线，只在更新的 Round 结算后唤醒。每次等待都会打印一个决策对象后退出，在返回前重新权威读取候选任务，并且不依赖 SSE 送达。集合等待没有固定目标列表，因此其 `remaining` 为 `[]`；查看 `terminal`，再读取完整任务状态和 Round 输出。
 
 ### 5. 让 Worker 领取
 
