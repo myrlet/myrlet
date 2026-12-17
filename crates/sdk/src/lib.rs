@@ -2,6 +2,12 @@
 //! WSS transport, Hub HTTP claim/reporting, the registration handshake, the session lease
 //! heartbeat clock, the reconnect backoff policy, and origin-bound credential pairing.
 //!
+//! For third-party use, construct transports through [`setup::HubEndpoint`], which validates
+//! the Hub URL, binds one Worker credential to that origin, and builds verified TLS/HTTP
+//! policy with no redirects or environment proxy. The lower-level `HubReporter::new`,
+//! `session::connect_and_register`, and `tls` builders are raw primitives whose callers must
+//! enforce those same origin, credential, and transport preconditions themselves.
+//!
 //! This crate is the internal communication layer for the official Worker and CLI. It owns
 //! no Task lifecycle, local Task store, Harness adapter, execution, cancellation, or process
 //! recovery; those stay in the `execution` crate and the `worker` daemon. Its only workspace dependency is
@@ -18,5 +24,6 @@ pub mod credentials;
 pub mod reconnect;
 pub mod reporting;
 pub mod session;
+pub mod setup;
 pub mod tls;
 pub mod wss;

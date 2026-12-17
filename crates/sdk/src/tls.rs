@@ -98,6 +98,31 @@ pub fn build_http_client(ca_file: Option<&Path>) -> Result<reqwest::Client, TlsE
         })
 }
 
+/// Validate and normalize an absolute HTTP(S) Hub base URL for SDK transport.
+///
+/// Rejects a relative URL, a non-HTTP(S) scheme, embedded userinfo, a query, or a fragment.
+/// The host is canonicalized and trailing slashes are removed while any base path is kept.
+pub fn normalize_hub_url(raw: &str) -> Result<String, TlsError> {
+    let parsed = Url::parse(raw.trim()).map_err(|error| TlsError::Url {
+        url: raw.to_owned(),
+        message: error.to_string(),
+    })?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err(TlsError::Url {
+            url: raw.to_owned(),
+            message: "expected an absolute HTTP(S) Hub URL without credentials, query, or fragment"
+                .to_owned(),
+        });
+    }
+    Ok(parsed.as_str().trim_end_matches('/').to_owned())
+}
+
 /// `http://` → `ws://` and `https://` → `wss://`, targeting the WSS upgrade route.
 pub fn hub_ws_url(hub_http_url: &str) -> Result<String, TlsError> {
     let mut url = Url::parse(hub_http_url).map_err(|error| TlsError::Url {

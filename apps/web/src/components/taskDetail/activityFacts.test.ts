@@ -3,10 +3,16 @@ import { describe, expect, it } from "vitest";
 import type { ActivityItem, ReasoningData } from "../../api/types";
 import {
   activityDisplayTime,
+  activityLabel,
   activityPreview,
   activityTimeSourceLabel,
+  backgroundFailureStatus,
+  isBackgroundTaskError,
+  isMetadataOnlyReasoning,
   matchesSearch,
+  reasoningGroupMeta,
   reasoningText,
+  reportedError,
   structuredInput,
   validActivityTimeMs,
 } from "./activityFacts";
@@ -34,6 +40,92 @@ it("condenses command previews while preserving the original input for search an
   expect(matchesSearch(item, "/repo")).toBe(true);
   expect(structuredInput(input)).toContain("/bin/zsh -c");
   expect(activityPreview({ ...item, data: { ...item.data, input: { count: 2 } } })).toBe('{"count":2}');
+});
+
+describe("background task failure classification", () => {
+  it("marks only explicit native failure statuses as errors", () => {
+    const background = (reportedStatus: string | null | undefined): ActivityItem => ({
+      seq: 1,
+      kind: "backgroundTask",
+      data: { taskId: "bg", status: "completed", reportedStatus },
+    });
+    for (const status of ["failed", "FAILURE", " error ", "cancelled", "timed_out", "killed"]) {
+      expect(backgroundFailureStatus(background(status))).toBe(status.trim());
+      expect(isBackgroundTaskError(background(status))).toBe(true);
+      expect(reportedError(background(status))).toBe(true);
+    }
+    for (const status of [undefined, null, "", "   ", "completed", "success", "in_progress", "paused"]) {
+      expect(backgroundFailureStatus(background(status))).toBeNull();
+      expect(isBackgroundTaskError(background(status))).toBe(false);
+      expect(reportedError(background(status))).toBe(false);
+    }
+    // Incomplete is an unknown ending, never inferred to be a failure.
+    expect(
+      reportedError({ seq: 1, kind: "backgroundTask", data: { taskId: "bg", status: "incomplete" } }),
+    ).toBe(false);
+    expect(
+      reportedError({
+        seq: 1,
+        kind: "backgroundTask",
+        data: { taskId: "bg", status: "incomplete", reportedStatus: "failed" },
+      }),
+    ).toBe(true);
+  });
+});
+
+describe("unknown system and reasoning presentation facts", () => {
+  it("presents unfamiliar system subtypes without promoting unknown fields", () => {
+    const system: ActivityItem = {
+      seq: 1,
+      kind: "unknown",
+      sourceType: "system",
+      sourceSubtype: "compaction_start",
+      data: { count: 2 },
+    };
+    expect(activityLabel(system)).toBe("Unknown system event");
+    expect(activityPreview(system)).toBe("system · compaction_start");
+    expect(matchesSearch(system, "compaction_start")).toBe(true);
+
+    const generic: ActivityItem = {
+      seq: 2,
+      kind: "unknown",
+      sourceType: "new_event",
+      sourceSubtype: "detail",
+      data: { count: 1 },
+    };
+    expect(activityLabel(generic)).toBe("Unknown event");
+    expect(activityPreview(generic)).toBe("new_event · detail");
+  });
+
+  it("keeps metadata-only reasoning honest and aggregates only complete metadata", () => {
+    const first: ActivityItem = {
+      seq: 1,
+      kind: "reasoning",
+      data: { status: "completed", durationMs: 1200, estimatedTokens: 40 },
+    };
+    const second: ActivityItem = {
+      seq: 2,
+      kind: "reasoning",
+      data: { status: "completed", durationMs: 800, estimatedTokens: 10 },
+    };
+    const missing: ActivityItem = {
+      seq: 3,
+      kind: "reasoning",
+      data: { status: "completed", durationMs: 500 },
+    };
+    expect(isMetadataOnlyReasoning(first)).toBe(true);
+    expect(activityPreview(first)).toBe("No summary supplied · 1.2s · ~40 tokens");
+    expect(matchesSearch(first, "~40 tokens")).toBe(true);
+    expect(reasoningGroupMeta([first, second])).toEqual(["2.0s", "~50 tokens"]);
+    expect(reasoningGroupMeta([first, missing])).toEqual(["1.7s"]);
+    expect(
+      isMetadataOnlyReasoning({
+        seq: 4,
+        kind: "reasoning",
+        data: { status: "completed", displaySummary: "Provider summary" },
+      }),
+    ).toBe(false);
+  });
 });
 
 describe("activity time source preference", () => {

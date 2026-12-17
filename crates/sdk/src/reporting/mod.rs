@@ -35,6 +35,10 @@ fn artifact_endpoint(artifact_id: &str) -> String {
 }
 
 impl HubReporter {
+    /// Raw constructor. The caller must pass a verified Hub origin, a credential bound to
+    /// that origin, and an HTTP client enforcing the SDK transport policy (verified TLS, no
+    /// redirects, no environment proxy). Prefer [`crate::setup::HubEndpoint::reporter`]
+    /// unless the caller already enforces those preconditions.
     pub fn new(
         hub_url: impl Into<String>,
         bearer: impl Into<String>,

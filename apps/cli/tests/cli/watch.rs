@@ -1301,6 +1301,40 @@ async fn inbox_watch_preserves_confirmed_messages_and_cursor_when_deadline_hits_
         decision["inboxCursor"], old_cursor,
         "the cursor must not advance past unscanned pages"
     );
+
+    // Replaying with the retained cursor recovers every newer message; duplicates of the
+    // already-confirmed prefix are acceptable, gaps are not.
+    *hub.inbox_page_delay.lock().unwrap() = None;
+    let replay_args = [
+        "--json",
+        "watch",
+        "--until",
+        "inbox",
+        "--after",
+        old_cursor.as_str(),
+        "--timeout",
+        "4",
+    ];
+    let (out, err) = ok(&replay_args, &url).await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "inbox");
+    let returned: Vec<&str> = decision["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        returned,
+        ids[1..]
+            .iter()
+            .rev()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        "the replay after a partial deadline must not skip unscanned messages"
+    );
+    assert_eq!(decision["inboxCursor"], format!("600:{}", ids[5]));
 }
 
 #[tokio::test]
@@ -1345,6 +1379,38 @@ async fn any_watch_preserves_confirmed_inbox_messages_when_deadline_hits_paginat
         decision["inboxCursor"], old_cursor,
         "the cursor must not advance past unscanned pages"
     );
+
+    *hub.inbox_page_delay.lock().unwrap() = None;
+    let replay_args = [
+        "--json",
+        "watch",
+        "--until",
+        "any",
+        "--after",
+        old_cursor.as_str(),
+        "--timeout",
+        "4",
+    ];
+    let (out, err) = ok(&replay_args, &url).await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "any");
+    let returned: Vec<&str> = decision["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        returned,
+        ids[1..]
+            .iter()
+            .rev()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        "the replay after a partial deadline must not skip unscanned messages"
+    );
+    assert_eq!(decision["inboxCursor"], format!("600:{}", ids[5]));
 }
 
 #[tokio::test]
@@ -1444,4 +1510,129 @@ async fn any_watch_wakes_on_a_new_fleet_round_settlement() {
     assert_eq!(decision["terminal"], json!([{ "id": id, "round": 1 }]));
     assert_eq!(decision["remaining"], json!([]));
     assert!(decision.get("messages").is_none(), "{decision}");
+}
+
+#[tokio::test]
+async fn inbox_watch_retries_a_failed_later_page_without_skipping_messages() {
+    let hub = Hub::default();
+    let ids: Vec<String> = (1..=6).map(|n| format!("msg_{n:032x}")).collect();
+    let messages: Vec<Value> = ids
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(index, id)| inbox_message(id, 100 * (index as i64 + 1), "note"))
+        .collect();
+    set_inbox_messages(&hub, messages);
+    *hub.inbox_page_size.lock().unwrap() = Some(2);
+    *hub.inbox_page_failures.lock().unwrap() = 1;
+    let url = start(hub.clone()).await;
+    let old_cursor = format!("100:{}", ids[0]);
+    let args = [
+        "--json",
+        "watch",
+        "--until",
+        "inbox",
+        "--after",
+        old_cursor.as_str(),
+        "--timeout",
+        "4",
+    ];
+    let (out, err) = ok(&args, &url).await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "inbox");
+    let returned: Vec<&str> = decision["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        returned,
+        ids[1..]
+            .iter()
+            .rev()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        "a failed later Inbox page must be retried without losing an earlier page"
+    );
+    assert_eq!(decision["inboxCursor"], format!("600:{}", ids[5]));
+    assert_eq!(
+        inbox_reads(&hub),
+        4,
+        "one failed later-page attempt must be retried from the saved cursor"
+    );
+}
+
+#[tokio::test]
+async fn fleet_watch_retries_a_failed_later_page_without_skipping_tasks() {
+    let hub = Hub::default();
+    let first = "VDEF9MW1430B91M0";
+    let later = "B1HVFTVC1MGC2PSK";
+    set_fleet_tasks(
+        &hub,
+        vec![
+            fleet_task_summary(first, "running", false, 0, 1),
+            fleet_task_summary(later, "idle", true, 1, 1),
+        ],
+    );
+    *hub.fleet_page_size.lock().unwrap() = Some(1);
+    *hub.fleet_page_failures.lock().unwrap() = 1;
+    let url = start(hub.clone()).await;
+    let (out, err) = ok(&["--json", "watch", "--round", "1", "--timeout", "4"], &url).await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "round");
+    assert_eq!(decision["terminal"], json!([{ "id": later, "round": 1 }]));
+    assert_eq!(
+        task_list_reads(&hub),
+        3,
+        "one failed later-page attempt must be retried from the saved fleet cursor"
+    );
+}
+
+#[tokio::test]
+async fn any_watch_polls_inbox_while_the_fleet_watermark_is_slow() {
+    let hub = Hub::default();
+    let old_id = "msg_00000000000000000000000000000009";
+    let new_id = "msg_0000000000000000000000000000000a";
+    set_inbox_messages(
+        &hub,
+        vec![
+            inbox_message(new_id, 200, "new note"),
+            inbox_message(old_id, 100, "old note"),
+        ],
+    );
+    set_fleet_tasks(&hub, Vec::new());
+    *hub.stats_delay.lock().unwrap() = Some(Duration::from_secs(5));
+    let url = start(hub.clone()).await;
+    let old_cursor = format!("100:{old_id}");
+    let args = [
+        "--json",
+        "watch",
+        "--until",
+        "any",
+        "--after",
+        old_cursor.as_str(),
+        "--timeout",
+        "1",
+    ];
+    let started = Instant::now();
+    let (out, err) = ok(&args, &url).await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(
+        decision["outcome"], "any",
+        "Inbox must still be evaluated while Stats is slow: {decision}"
+    );
+    assert_eq!(decision["messages"][0]["id"], new_id);
+    assert_eq!(decision["inboxCursor"], format!("200:{new_id}"));
+    assert!(
+        inbox_reads(&hub) >= 1,
+        "the Inbox must be polled independently of watermark acquisition"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "a slow Stats read must not consume the whole deadline before polling Inbox"
+    );
 }

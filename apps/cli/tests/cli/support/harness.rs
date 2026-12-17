@@ -62,13 +62,19 @@ pub(crate) struct Hub {
     pub(crate) inbox_page_delay: Arc<Mutex<Option<std::time::Duration>>>,
     /// Per-Task rows returned by `GET /v1/inbox/summary`.
     pub(crate) inbox_summary: Arc<Mutex<Vec<Value>>>,
+    /// Upcoming retryable `503` replies for `GET /v1/inbox` cursor (later-page) reads.
+    pub(crate) inbox_page_failures: Arc<Mutex<usize>>,
 
     /// Override page size for `GET /v1/tasks` to exercise multi-page fleet scans.
     pub(crate) fleet_page_size: Arc<Mutex<Option<usize>>>,
     /// Delay `GET /v1/tasks` cursor (later-page) responses to interleave state changes.
     pub(crate) fleet_page_delay: Arc<Mutex<Option<std::time::Duration>>>,
+    /// Upcoming retryable `503` replies for `GET /v1/tasks` cursor (later-page) reads.
+    pub(crate) fleet_page_failures: Arc<Mutex<usize>>,
     /// Override `generatedAtMs` on `GET /v1/stats` for watermark tests.
     pub(crate) stats_generated_at_ms: Arc<Mutex<Option<i64>>>,
+    /// Delay `GET /v1/stats` responses to exercise independent Inbox polling.
+    pub(crate) stats_delay: Arc<Mutex<Option<std::time::Duration>>>,
     /// Remaining retryable 503 replies per Task for `GET /v1/tasks/{id}/rounds/{number}`.
     pub(crate) round_failures: Arc<Mutex<HashMap<String, usize>>>,
     /// Per-Task delay before a Round detail answers.
@@ -233,9 +239,12 @@ pub(crate) fn router(hub: Hub) -> Router {
     let inbox_page_size = Arc::clone(&hub.inbox_page_size);
     let inbox_page_delay = Arc::clone(&hub.inbox_page_delay);
     let inbox_summary = Arc::clone(&hub.inbox_summary);
+    let inbox_page_failures = Arc::clone(&hub.inbox_page_failures);
     let fleet_page_size = Arc::clone(&hub.fleet_page_size);
     let fleet_page_delay = Arc::clone(&hub.fleet_page_delay);
+    let fleet_page_failures = Arc::clone(&hub.fleet_page_failures);
     let stats_generated_at_ms = Arc::clone(&hub.stats_generated_at_ms);
+    let stats_delay = Arc::clone(&hub.stats_delay);
     let missing_tasks = Arc::clone(&hub.missing_tasks);
     let unavailable_tasks = Arc::clone(&hub.unavailable_tasks);
     let forbidden_tasks = Arc::clone(&hub.forbidden_tasks);
@@ -305,7 +314,12 @@ pub(crate) fn router(hub: Hub) -> Router {
             "/v1/stats",
             get(move || {
                 let stats_generated_at_ms = Arc::clone(&stats_generated_at_ms);
+                let stats_delay = Arc::clone(&stats_delay);
                 async move {
+                    let delay = *stats_delay.lock().unwrap();
+                    if let Some(delay) = delay {
+                        tokio::time::sleep(delay).await;
+                    }
                     let mut value = stats_value();
                     if let Some(generated_at_ms) = *stats_generated_at_ms.lock().unwrap() {
                         value["generatedAtMs"] = json!(generated_at_ms);
@@ -590,8 +604,21 @@ pub(crate) fn router(hub: Hub) -> Router {
                     let inbox_messages = Arc::clone(&inbox_messages);
                     let inbox_page_size = Arc::clone(&inbox_page_size);
                     let inbox_page_delay = Arc::clone(&inbox_page_delay);
+                    let inbox_page_failures = Arc::clone(&inbox_page_failures);
                     async move {
                         if query.contains_key("cursor") {
+                            let failed = {
+                                let mut failures = inbox_page_failures.lock().unwrap();
+                                if *failures > 0 {
+                                    *failures -= 1;
+                                    true
+                                } else {
+                                    false
+                                }
+                            };
+                            if failed {
+                                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                            }
                             let delay = *inbox_page_delay.lock().unwrap();
                             if let Some(delay) = delay {
                                 tokio::time::sleep(delay).await;
@@ -634,7 +661,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                         } else {
                             None
                         };
-                        Json(json!({ "messages": messages, "nextCursor": next_cursor }))
+                        Json(json!({ "messages": messages, "nextCursor": next_cursor })).into_response()
                     }
                 },
             )
@@ -733,15 +760,28 @@ pub(crate) fn router(hub: Hub) -> Router {
                     let fleet_tasks = Arc::clone(&fleet_tasks);
                     let fleet_page_size = Arc::clone(&fleet_page_size);
                     let fleet_page_delay = Arc::clone(&fleet_page_delay);
+                    let fleet_page_failures = Arc::clone(&fleet_page_failures);
                     async move {
                         if query.contains_key("cursor") {
+                            let failed = {
+                                let mut failures = fleet_page_failures.lock().unwrap();
+                                if *failures > 0 {
+                                    *failures -= 1;
+                                    true
+                                } else {
+                                    false
+                                }
+                            };
+                            if failed {
+                                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                            }
                             let delay = *fleet_page_delay.lock().unwrap();
                             if let Some(delay) = delay {
                                 tokio::time::sleep(delay).await;
                             }
                         }
                         let Some(all) = fleet_tasks.lock().unwrap().clone() else {
-                            return Json(task_list());
+                            return Json(task_list()).into_response();
                         };
                         let start = query
                             .get("cursor")
@@ -782,7 +822,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                             "totalTasks": all.len(),
                             "truncated": next_cursor.is_some(),
                             "nextCursor": next_cursor
-                        }))
+                        })).into_response()
                     }
                 },
             )

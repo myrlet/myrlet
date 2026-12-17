@@ -110,7 +110,7 @@ interface RowHeaderProps {
   readonly preview: string | null;
   readonly statusLabel: string | null;
   readonly status: string | null;
-  readonly errorKind: "harness" | "tool" | null;
+  readonly errorKind: "harness" | "tool" | "background" | null;
   readonly expandable: boolean;
   readonly expanded: boolean;
   readonly bodyId: string;
@@ -140,7 +140,14 @@ export function RowHeader({
   onToggle,
 }: RowHeaderProps) {
   const sequence = `#${String(seq).padStart(3, "0")}`;
-  const error = errorKind === "tool" ? "Tool reported error" : errorKind === "harness" ? "Harness error" : null;
+  const error =
+    errorKind === "tool"
+      ? "Tool reported error"
+      : errorKind === "harness"
+        ? "Harness error"
+        : errorKind === "background"
+          ? "Background task reported failure"
+          : null;
   const glyph = !error && kind === "toolCall" ? inputIcon(input) : null;
   const compactCommand = glyph === Terminal && !!preview;
   const content = (

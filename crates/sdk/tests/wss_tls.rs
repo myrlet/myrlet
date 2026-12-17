@@ -5,11 +5,15 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
-use protocol::{WorkerId, WorkerWireEnvelope, WorkerWireKind};
+use protocol::{
+    TaskId, WorkerCredentials, WorkerHelloPayload, WorkerId, WorkerInventory, WorkerWireEnvelope,
+    WorkerWireKind,
+};
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use serde_json::{json, Value};
@@ -23,6 +27,10 @@ use tokio_tungstenite::tungstenite::handshake::server::{
 use tokio_tungstenite::tungstenite::http::StatusCode;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
+use worker_sdk::credentials;
+use worker_sdk::reporting::ReportError;
+use worker_sdk::session::HandshakeError;
+use worker_sdk::setup::{HubEndpoint, SetupError};
 use worker_sdk::tls::{build_http_client, build_tls_config, TlsError};
 use worker_sdk::wss::{self, WssError};
 
@@ -138,6 +146,18 @@ async fn verify_ipv6_wss() {
         observed.recv().await.expect("the Hub saw the upgrade"),
         WorkerWireKind::WorkerHello
     );
+}
+
+fn hello_payload() -> WorkerHelloPayload {
+    WorkerHelloPayload {
+        inventory: WorkerInventory {
+            slots: 1,
+            capabilities: Vec::new(),
+            executors: Vec::new(),
+            os_family: None,
+        },
+        retained_task_ids: Vec::new(),
+    }
 }
 
 fn hello_envelope(worker_id: WorkerId) -> WorkerWireEnvelope<Value> {
@@ -399,4 +419,142 @@ async fn spawn_redirect() -> String {
         let _ = stream.shutdown().await;
     });
     format!("http://{address}")
+}
+
+/// The safe public constructor validates the origin, binds credentials, and reuses the
+/// verified TLS/no-redirect/no-proxy policy for both HTTP and WSS.
+#[tokio::test]
+async fn safe_endpoint_binds_origin_and_enforces_transport_policy() {
+    tokio::time::timeout(TIMEOUT, async {
+        let dir = tempfile::tempdir().expect("create the temporary PKI directory");
+        let pki = issue_cert(dir.path(), "endpoint", "DNS:localhost,IP:127.0.0.1");
+        let (hub_url, mut observed, _hub) = spawn_hub("127.0.0.1:0", &pki).await;
+        let credentials = WorkerCredentials {
+            worker_id: WorkerId::new("0000000000000T1S"),
+            credential: CREDENTIAL.to_owned(),
+        };
+
+        // The default roots reject the private test chain through the safe constructor.
+        let untrusted = HubEndpoint::new(&hub_url, credentials.clone(), None)
+            .expect("endpoint construction itself does not trust the chain");
+        match untrusted
+            .connect_and_register(hello_payload())
+            .await
+        {
+            Err(HandshakeError::Transport(WssError::Connect { .. })) => {}
+            Err(error) => panic!("expected certificate verification to fail, got {error}"),
+            Ok(_) => panic!("the untrusted test certificate must be rejected"),
+        }
+
+        // The same endpoint trusts the supplied CA and registers over verified WSS.
+        let trusted = HubEndpoint::new(
+            &hub_url,
+            credentials.clone(),
+            Some(pki.cert.as_path()),
+        )
+        .expect("build the CA-trusting endpoint");
+        let registered = trusted
+            .connect_and_register(hello_payload())
+            .await
+            .expect("the custom CA must be trusted");
+        assert_eq!(registered.welcome.connection_id, "conn_tls_test");
+        assert_eq!(
+            observed.recv().await.expect("the Hub saw the upgrade"),
+            WorkerWireKind::WorkerHello
+        );
+
+        // A stored credential bound to another origin is refused before any transport.
+        let binding_dir = dir.path().join("worker");
+        protocol::ensure_private_dir(&binding_dir).expect("create private binding directory");
+        let binding_path = binding_dir.join("credentials.json");
+        credentials::save_credentials(&binding_path, &credentials, "https://other.example")
+            .expect("write the mismatched binding");
+        let mismatch = HubEndpoint::from_credentials_file(
+            &hub_url,
+            &binding_path,
+            Some(pki.cert.as_path()),
+        );
+        assert!(
+            matches!(
+                mismatch,
+                Err(SetupError::Credentials(credentials::CredentialsError::Load(
+                    protocol::CredentialsError::Origin
+                )))
+            ),
+            "a credential bound to another origin must fail closed"
+        );
+
+        // A redirect is returned to the caller, never followed to an unconfigured origin.
+        let redirect_url = spawn_redirect().await;
+        let redirect = HubEndpoint::new(&redirect_url, credentials.clone(), None)
+            .expect("redirect target is a valid origin");
+        let error = redirect
+            .reporter()
+            .get_task(&TaskId::new("BXEGG8W34WTZTRM8"))
+            .await
+            .expect_err("a 302 is not a successful Task read");
+        assert!(
+            matches!(error, ReportError::Response { status: 302, .. }),
+            "the 302 must be surfaced, not followed: {error:?}"
+        );
+
+        // No environment proxy is consulted even when one is configured.
+        let proxy = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind the proxy listener");
+        let proxy_addr = proxy.local_addr().expect("proxy address");
+        let proxy_hits = Arc::new(AtomicUsize::new(0));
+        let proxy_hits_task = Arc::clone(&proxy_hits);
+        let proxy_task = tokio::spawn(async move {
+            while let Ok((mut stream, _peer)) = proxy.accept().await {
+                proxy_hits_task.fetch_add(1, Ordering::SeqCst);
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let mut buffer = [0_u8; 512];
+                let _ = stream.read(&mut buffer).await;
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    .await;
+            }
+        });
+        let closed = TcpListener::bind("127.0.0.1:0").await.expect("bind a temporary port");
+        let closed_addr = closed.local_addr().expect("closed address");
+        drop(closed);
+        let proxy_value = format!("http://{proxy_addr}");
+        let keys = ["HTTP_PROXY", "ALL_PROXY", "http_proxy", "all_proxy"];
+        let saved: Vec<_> = keys.iter().map(|key| (*key, std::env::var_os(key))).collect();
+        for key in keys {
+            std::env::set_var(key, &proxy_value);
+        }
+        let direct = HubEndpoint::new(
+            &format!("http://{closed_addr}"),
+            credentials,
+            None,
+        )
+        .expect("closed loopback port is a valid origin");
+        let error = direct
+            .reporter()
+            .get_task(&TaskId::new("BXEGG8W34WTZTRM8"))
+            .await
+            .expect_err("the closed direct target must fail");
+        for (key, value) in saved {
+            match value {
+                Some(value) => std::env::set_var(key, value),
+                None => std::env::remove_var(key),
+            }
+        }
+        proxy_task.abort();
+        assert!(
+            matches!(error, ReportError::Transport(_)),
+            "the client must connect directly, not via the proxy: {error:?}"
+        );
+        assert_eq!(
+            proxy_hits.load(Ordering::SeqCst),
+            0,
+            "the environment proxy must never receive the credential"
+        );
+    })
+    .await
+    .expect("the safe endpoint test timed out");
 }
