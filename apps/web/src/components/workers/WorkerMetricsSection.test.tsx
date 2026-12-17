@@ -65,4 +65,18 @@ describe("WorkerMetricsSection", () => {
     expect(screen.getByText("0 B free")).toBeTruthy();
     expect(container.querySelector(".worker-metric-bar, .worker-metric-io")).toBeNull();
   });
+
+  it("distinguishes a sample without measurements from disk throughput alone", () => {
+    const latest = { ...SAMPLE, cpu: { usageCores: null, capacityCores: null },
+      memory: { usedBytes: null, capacityBytes: null },
+      disk: { totalBytes: null, availableBytes: null, readBytesPerSecond: null, writeBytesPerSecond: null } };
+    const worker = makeWorker("empty", { metrics: { latest, freshness: "fresh" } });
+    const view = render(<WorkerMetricsSection worker={worker} online />);
+    expect(screen.getByText("No measurements reported")).toBeTruthy();
+    const next = { ...latest, disk: { ...latest.disk, writeBytesPerSecond: 0 } };
+    view.rerender(<WorkerMetricsSection worker={{ ...worker, metrics: { latest: next, freshness: "fresh" } }} online />);
+    expect(screen.queryByText("No measurements reported")).toBeNull();
+    expect(screen.getByText("Disk I/O")).toBeTruthy();
+    expect(screen.getByText("Write 0 B/s")).toBeTruthy();
+  });
 });

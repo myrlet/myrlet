@@ -1,7 +1,7 @@
 import { Cpu, HardDrive, MemoryStick, type LucideIcon } from "lucide-react";
 
 import type { WorkerRecord } from "../../api/types";
-import { formatTimestamp } from "../../format";
+import { formatCompactDateTime, formatTimestamp } from "../../format";
 import { diskUsedBytes, formatBytes, formatBytesPerSecond, formatCores, metricScopeLabel, ratioPercent } from "../../model/workerMetrics";
 
 interface ReadingProps {
@@ -45,7 +45,7 @@ export function WorkerMetricsSection({ worker, online }: { worker: WorkerRecord;
   const { cpu, memory, disk, sampledAtMs, scope } = latest;
   const { readBytesPerSecond: read, writeBytesPerSecond: write } = disk;
   const sampled = formatTimestamp(sampledAtMs);
-  const hasCapacity = disk.totalBytes !== null && disk.availableBytes !== null;
+  const showFree = disk.totalBytes !== null && disk.availableBytes !== null;
   const empty = [cpu.usageCores, cpu.capacityCores, memory.usedBytes, memory.capacityBytes,
     disk.totalBytes, disk.availableBytes, read, write].every(value => value == null);
   return (
@@ -54,7 +54,7 @@ export function WorkerMetricsSection({ worker, online }: { worker: WorkerRecord;
         <h3>Resources</h3>
         <span className="lane-scope">{metricScopeLabel(scope)}</span>
         {freshness === "stale" && <span className="lane-stale">Stale</span>}
-        <time className="tabular" title={`Sampled ${sampled}`}>Sampled {sampled.slice(-8)}</time>
+        <time className="tabular" title={`Sampled ${sampled}`}>Sampled {formatCompactDateTime(sampledAtMs, "second")}</time>
       </header>
       {empty && <span className="worker-metrics-notice">No measurements reported</span>}
       <div className="resource-readings">
@@ -63,9 +63,10 @@ export function WorkerMetricsSection({ worker, online }: { worker: WorkerRecord;
         <Reading icon={HardDrive} label="Disk" used={diskUsedBytes(disk)} capacity={disk.totalBytes}
           free={disk.availableBytes} format={formatBytes} />
       </div>
-      {(hasCapacity || read !== null || write !== null) && (
+      {(showFree || read !== null || write !== null) && (
         <div className="worker-metric-io tabular">
-          {hasCapacity && <span>{formatBytes(disk.availableBytes)} free</span>}
+          {disk.totalBytes === null && disk.availableBytes === null && <span>Disk I/O</span>}
+          {showFree && <span>{formatBytes(disk.availableBytes)} free</span>}
           {read !== null && <span>Read {formatBytesPerSecond(read)}</span>}
           {write !== null && <span>Write {formatBytesPerSecond(write)}</span>}
         </div>

@@ -16,7 +16,7 @@
 .resource-reading h4 span { margin-left: auto; font-weight: 500; }
 .resource-reading > .tabular { font-size: var(--type-fact); }
 .resource-reading strong { color: var(--text-primary); font-size: var(--type-body); font-weight: 550; }
-.worker-metric-io { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
+.worker-metric-io { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
 .worker-metric-bar {
   height: 3px;
   border-radius: var(--radius-sm);
@@ -28,6 +28,7 @@
 .worker-metric-bar-fill[data-warn] { background: var(--status-queued-fg); }
 .fleet-telemetry[data-stale] .worker-metric-bar-fill { background: var(--text-muted); }
 @container fleet (max-width: 570px) {
+  .worker-metric-io { justify-content: flex-start; }
   .resource-readings { grid-template-columns: 1fr; gap: var(--space-2); }
   .resource-reading { grid-template-columns: 1fr auto; align-items: baseline; column-gap: var(--space-3); }
   .resource-reading h4 span { margin-left: 0; }
