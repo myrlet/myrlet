@@ -462,13 +462,14 @@ async fn cross_space_dependencies_and_edges_are_rejected_or_concealed() {
         .control_target(root.clone(), control_worker.clone())
         .await
         .expect("general collaborate");
-    let denied = store
+    let hidden = store
         .control_target(ops_child.clone(), control_worker.clone())
         .await
         .unwrap_err();
-    assert!(matches!(denied, StoreError::NotTaskOwner), "{denied:?}");
+    assert!(matches!(hidden, StoreError::NotFound), "{hidden:?}");
 
-    // A read grant alone is still insufficient for live control; collaborate admits it.
+    // A read grant makes the Task visible but is still insufficient for live control;
+    // collaborate admits it.
     store
         .put_space_grant(
             ops.clone(),
