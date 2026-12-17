@@ -204,6 +204,7 @@ mod tests {
                 current: Some(2),
                 observed: 2,
                 settled: 1,
+                settled_received_at_ms: Some(1_764_070_001_000),
                 completed_steps: 3,
                 known_steps: 5,
                 active_ms: 60_000,
@@ -219,6 +220,7 @@ mod tests {
         assert_eq!(value["cancelState"], "uncertain");
         assert_eq!(value["activityCount"], 3);
         assert_eq!(value["rounds"]["current"], 2);
+        assert_eq!(value["rounds"]["settledReceivedAtMs"], 1_764_070_001_000i64);
         assert_eq!(value["workerOnline"], true);
         assert_eq!(value["controlAvailable"], true);
         assert!(value.get("progressSummary").is_none());

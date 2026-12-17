@@ -242,6 +242,37 @@ async fn close_drains_accepted_work_and_never_returns_to_idle() {
 }
 
 #[tokio::test]
+async fn a_closing_task_settlement_records_its_own_hub_receipt_time() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let id = running(&store, "closing-receipt").await;
+    store
+        .report_lifecycle(worker(), id.clone(), closing(2, T0 + 10), T0 + 10)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(
+            worker(),
+            id.clone(),
+            settle_event(3, 1, RoundEndReason::Closed, T0 + 20),
+            T0 + 1_000,
+        )
+        .await
+        .unwrap();
+
+    // The Worker-observed boundary and the Hub receipt time stay distinct, and the
+    // closing settle path still records a fresh Hub-owned timestamp without refreshing
+    // the Task row.
+    let round = store.task_round(id.clone(), 1).await.unwrap().summary;
+    assert_eq!(round.ended_at_ms, Some(T0 + 20));
+    assert_eq!(round.settled_received_at_ms, Some(T0 + 1_000));
+    let task = store.get_task(id).await.unwrap();
+    assert_eq!(task.updated_at_ms, T0 + 10);
+    assert_eq!(task.rounds.settled, 1);
+    assert_eq!(task.rounds.settled_received_at_ms, Some(T0 + 1_000));
+}
+
+#[tokio::test]
 async fn finish_requires_no_open_round_even_after_cancellation_and_keeps_the_claim() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;

@@ -24,6 +24,7 @@ pub struct RoundRow {
     pub number: u32,
     pub started_at_ms: i64,
     pub ended_at_ms: Option<i64>,
+    pub settled_received_at_ms: Option<i64>,
     pub reason: Option<RoundEndReason>,
     pub request_id: Option<String>,
     pub usage: Option<Usage>,
@@ -55,6 +56,7 @@ impl RoundRow {
             number: self.number,
             started_at_ms: self.started_at_ms,
             ended_at_ms: self.ended_at_ms,
+            settled_received_at_ms: self.settled_received_at_ms,
             reason: self.reason,
             request_id: self.request_id.clone(),
             usage: self.usage,
@@ -80,8 +82,8 @@ impl RoundRow {
     }
 }
 
-const ROUND_COLUMNS: &str = "task_id, number, started_at_ms, ended_at_ms, reason, \
-     request_id, usage_json, progress_json, progress_observed_at_ms, result_text";
+const ROUND_COLUMNS: &str = "task_id, number, started_at_ms, ended_at_ms, settled_received_at_ms, \
+     reason, request_id, usage_json, progress_json, progress_observed_at_ms, result_text";
 
 fn parse_reason(raw: Option<String>) -> rusqlite::Result<Option<RoundEndReason>> {
     raw.map(|value| {
@@ -137,6 +139,7 @@ fn round_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RoundRow> {
         number,
         started_at_ms: row.get("started_at_ms")?,
         ended_at_ms: row.get("ended_at_ms")?,
+        settled_received_at_ms: row.get("settled_received_at_ms")?,
         reason: parse_reason(row.get("reason")?)?,
         request_id: row.get("request_id")?,
         usage,
@@ -316,13 +319,15 @@ pub fn close_round(
     number: u32,
     reason: RoundEndReason,
     ended_at_ms: i64,
+    received_at_ms: i64,
 ) -> Result<(), StoreError> {
     let changed = conn.execute(
-        "UPDATE task_rounds SET ended_at_ms = ?1, reason = ?2 \
-         WHERE task_id = ?3 AND number = ?4 AND ended_at_ms IS NULL",
+        "UPDATE task_rounds SET ended_at_ms = ?1, reason = ?2, settled_received_at_ms = ?3 \
+         WHERE task_id = ?4 AND number = ?5 AND ended_at_ms IS NULL",
         params![
             ended_at_ms,
             reason.as_str(),
+            received_at_ms,
             task_id.as_str(),
             i64::from(number)
         ],
@@ -647,6 +652,7 @@ struct GroupedStats {
     observed: i64,
     current: Option<i64>,
     settled: i64,
+    settled_received_at_ms: Option<i64>,
     active_ms: i64,
     known_steps: i64,
     completed_steps: i64,
@@ -693,7 +699,9 @@ pub(crate) fn load_round_stats(
                                  THEN CAST(json_extract(usage_json, '$.reasoningTokens') AS REAL) END) AS INTEGER) AS reasoning_tokens, \
                     SUM(CASE WHEN usage_json IS NULL THEN 0 ELSE 1 END) AS usage_rows, \
                     SUM(CASE WHEN ({PROGRESS_IS_READABLE}) = 0 OR ({USAGE_IS_READABLE}) = 0 \
-                             THEN 1 ELSE 0 END) AS suspect_rows \
+                             THEN 1 ELSE 0 END) AS suspect_rows, \
+                    MAX(CASE WHEN ended_at_ms IS NOT NULL THEN settled_received_at_ms END) \
+                        AS settled_received_at_ms \
              FROM task_rounds WHERE task_id IN ({}) GROUP BY task_id",
             crate::reads::placeholders(chunk.len())
         );
@@ -717,6 +725,7 @@ pub(crate) fn load_round_stats(
                 counters,
                 usage_rows: row.get(12)?,
                 suspect_rows: row.get(13)?,
+                settled_received_at_ms: row.get(14)?,
             })
         })?;
         // A Task with any suspected document is re-derived from its rows instead of being
@@ -757,6 +766,7 @@ pub(crate) fn load_round_stats(
                         .transpose()?,
                     observed: u32::try_from(group.observed).unwrap_or(u32::MAX),
                     settled: u32::try_from(group.settled).unwrap_or(u32::MAX),
+                    settled_received_at_ms: group.settled_received_at_ms,
                     completed_steps: u64::try_from(group.completed_steps)
                         .map_err(|_| StoreError::corrupt("a stored Round counter is negative"))?,
                     known_steps: u64::try_from(group.known_steps)
@@ -805,6 +815,9 @@ pub(crate) fn round_stats(rounds: &[RoundRow]) -> Result<RoundStats, StoreError>
         stats.known_steps = stats.known_steps.saturating_add(known);
         if let Some(ended) = round.ended_at_ms {
             stats.settled = stats.settled.saturating_add(1);
+            stats.settled_received_at_ms = stats
+                .settled_received_at_ms
+                .max(round.settled_received_at_ms);
             stats.active_ms = stats.active_ms.saturating_add(
                 u64::try_from(ended.saturating_sub(round.started_at_ms)).unwrap_or(0),
             );

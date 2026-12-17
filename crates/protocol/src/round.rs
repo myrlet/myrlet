@@ -59,6 +59,9 @@ pub struct RoundStats {
     pub observed: u32,
     /// Rounds with an observed end and end reason.
     pub settled: u32,
+    /// The latest Hub receipt time among settled Rounds; absent when none is settled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settled_received_at_ms: Option<i64>,
     /// Completed (`done` or `skipped`) steps across every observed Round.
     pub completed_steps: u64,
     /// Known steps across every observed Round; unknown future work is not counted.
@@ -77,8 +80,11 @@ pub struct RoundSummary {
     /// Task-local Round number, starting at 1 and monotonic.
     pub number: u32,
     pub started_at_ms: i64,
-    /// When the Round settled; `null` while it is the open Round.
+    /// When the Round settled on the Worker clock; `null` while it is the open Round.
     pub ended_at_ms: Option<i64>,
+    /// When the Hub accepted this Round's settlement; absent while it is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settled_received_at_ms: Option<i64>,
     /// Why the Round ended; `null` while it is open.
     pub reason: Option<RoundEndReason>,
     /// The accepted idle input that began this Round; `null` for the initial launch.
@@ -158,6 +164,7 @@ mod tests {
             number,
             started_at_ms: 1_797_120_000_000,
             ended_at_ms: ended,
+            settled_received_at_ms: ended.map(|value| value + 1),
             reason: ended.map(|_| RoundEndReason::Idle),
             request_id: None,
             usage: ended.map(|_| usage()),
@@ -173,6 +180,7 @@ mod tests {
             current: Some(2),
             observed: 2,
             settled: 1,
+            settled_received_at_ms: Some(1_797_120_000_000),
             completed_steps: 4,
             known_steps: 7,
             active_ms: 900_000,
@@ -185,6 +193,7 @@ mod tests {
                 "current": 2,
                 "observed": 2,
                 "settled": 1,
+                "settledReceivedAtMs": 1797120000000i64,
                 "completedSteps": 4,
                 "knownSteps": 7,
                 "activeMs": 900000u64,
