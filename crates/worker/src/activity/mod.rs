@@ -8,8 +8,6 @@
 //! reuse it. The tailer owns `seq` assignment and restart state; the parsers own Harness
 //! native fields and correlation keys.
 
-use std::collections::HashMap;
-
 use serde_json::{Map, Value};
 
 pub use protocol::{ActivityStatus, RunEndOutcome};
@@ -17,6 +15,7 @@ pub use protocol::{ActivityStatus, RunEndOutcome};
 use crate::HarnessKind;
 
 pub(crate) mod tail;
+pub(crate) mod time;
 
 /// One normalized observation from a Harness stream, before `seq` assignment.
 ///
@@ -49,21 +48,6 @@ impl ActivityEvent {
             parent_key: None,
             timestamp_ms: None,
         }
-    }
-
-    /// Mark the item incomplete, preserving every other observed field.
-    pub(crate) fn into_incomplete(mut self) -> Self {
-        match &mut self.data {
-            protocol::ActivityData::Message(data) => data.status = ActivityStatus::Incomplete,
-            protocol::ActivityData::Reasoning(data) => data.status = ActivityStatus::Incomplete,
-            protocol::ActivityData::ToolCall(data) => data.status = ActivityStatus::Incomplete,
-            protocol::ActivityData::BackgroundTask(data) => {
-                data.status = ActivityStatus::Incomplete
-            }
-            _ => {}
-        }
-        self.status = Some(ActivityStatus::Incomplete);
-        self
     }
 }
 
@@ -362,6 +346,3 @@ pub(crate) fn bounded(text: String, limit: usize) -> String {
     let omitted = text.len() - end;
     format!("{}…[truncated {omitted} bytes]", &text[..end])
 }
-
-/// Pending tool starts keyed by Harness id, so an end event without name/input still pairs.
-pub(crate) type Pending<T> = HashMap<String, T>;

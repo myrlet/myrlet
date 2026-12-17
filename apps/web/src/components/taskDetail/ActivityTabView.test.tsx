@@ -643,6 +643,77 @@ it("renders Assistant Markdown, copy icon and a stable event clock on expansion"
   expect(container.querySelector("time")).toBe(clock);
 });
 
+it("uses source time before Hub receipt time, identifies the source, and keeps seq order", () => {
+  const items: ActivityItem[] = [
+    {
+      seq: 0,
+      timestampMs: 9000,
+      receivedAtMs: 5000,
+      kind: "error",
+      data: { text: "native clock skew" },
+    },
+    {
+      seq: 1,
+      receivedAtMs: 6000,
+      kind: "error",
+      data: { text: "receipt only" },
+    },
+    {
+      seq: 2,
+      kind: "error",
+      data: { text: "neither time" },
+    },
+    {
+      seq: 3,
+      timestampMs: -5,
+      receivedAtMs: 7000,
+      kind: "error",
+      data: { text: "invalid source fallback" },
+    },
+    {
+      seq: 4,
+      timestampMs: 1000,
+      receivedAtMs: 8000,
+      kind: "error",
+      data: { text: "later seq earlier source" },
+    },
+  ];
+  const view = render(
+    <ActivityTabView
+      task={makeTaskRecord("time-source", { activityCount: items.length })}
+      activity={makeActivityState(items)}
+      onCopyText={vi.fn()}
+    />,
+  );
+  const rows = [...view.container.querySelectorAll<HTMLElement>(".activity-row")];
+  expect(rows.map((row) => row.dataset.seq)).toEqual(["0", "1", "2", "3", "4"]);
+
+  const sourceClock = rows[0].querySelector("time")!;
+  expect(sourceClock.dateTime).toBe(new Date(9000).toISOString());
+  expect(sourceClock.dataset.timeSource).toBe("source");
+  expect(sourceClock.getAttribute("title")).toContain("Source time");
+
+  const receiptClock = rows[1].querySelector("time")!;
+  expect(receiptClock.dateTime).toBe(new Date(6000).toISOString());
+  expect(receiptClock.dataset.timeSource).toBe("receipt");
+  expect(receiptClock.getAttribute("title")).toContain("Hub receipt time");
+
+  expect(rows[2].querySelector("time")).toBeNull();
+  const fallback = rows[2].querySelector<HTMLElement>(".log-time")!;
+  expect(fallback.dataset.timeSource).toBe("sequence");
+  expect(fallback.textContent).toBe("#002");
+
+  const invalidSourceClock = rows[3].querySelector("time")!;
+  expect(invalidSourceClock.dateTime).toBe(new Date(7000).toISOString());
+  expect(invalidSourceClock.dataset.timeSource).toBe("receipt");
+
+  const outOfOrderClock = rows[4].querySelector("time")!;
+  expect(outOfOrderClock.dateTime).toBe(new Date(1000).toISOString());
+  expect(outOfOrderClock.dataset.timeSource).toBe("source");
+  // Non-monotonic displayed times never reorder the list or change the sequence scrubber.
+  expect(screen.getByRole("slider", { name: "Activity by sequence" })).toBeTruthy();
+});
+
 it("keeps activity search available during loading and after filtering to zero events", () => {
   const task = makeTaskRecord("busy", {
     activityCount: 493,

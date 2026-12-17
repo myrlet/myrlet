@@ -10,7 +10,8 @@
       },
       "sourceType": "system",
       "sourceSubtype": "init",
-      "timestampMs": 1797120311000
+      "timestampMs": 1797120311000,
+      "receivedAtMs": 1797120311500
     },
     {
       "seq": 1,
@@ -21,7 +22,8 @@
         "status": "completed",
         "text": "I will verify the packaged release."
       },
-      "sourceType": "assistant"
+      "sourceType": "assistant",
+      "receivedAtMs": 1797120312500
     },
     {
       "seq": 2,

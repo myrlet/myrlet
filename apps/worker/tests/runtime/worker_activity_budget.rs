@@ -179,6 +179,90 @@ fn seqs(report: &Report) -> Vec<u64> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_restored_unresolved_tool_finalizes_incomplete_with_its_prior_payload() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    let id = "A7Q9M3V2X8K4P6RN";
+    let start = json!({
+        "type": "assistant",
+        "message": { "content": [ {
+            "type": "tool_use",
+            "id": "t1",
+            "name": "Bash",
+            "input": { "command": "sleep 5" }
+        } ] },
+        "parent_tool_use_id": null
+    })
+    .to_string();
+    let accepted = format!("{start}\n");
+    seed_finished_claude_task(&home, id, "prompt", &[start]);
+    let checkpoint = execution::ActivityCheckpoint {
+        offset: accepted.len() as u64,
+        next_seq: 1,
+        pending: vec![execution::PendingCorrelation {
+            key: "tool:t1".to_owned(),
+            item: ActivityItem {
+                seq: 0,
+                data: protocol::ActivityData::ToolCall(protocol::ToolCallData {
+                    status: protocol::ActivityStatus::Running,
+                    duration_ms: None,
+                    is_error: None,
+                    progress: Some("elapsed 3s".to_owned()),
+                    name: "Bash".to_owned(),
+                    input: Some(json!({"command": "sleep 5"})),
+                    output: None,
+                }),
+                round_number: Some(1),
+                source_type: Some("tool_use".to_owned()),
+                source_subtype: Some("Bash".to_owned()),
+                source_id: Some("t1".to_owned()),
+                parent_seq: None,
+                timestamp_ms: None,
+                received_at_ms: None,
+            },
+        }],
+        facts: execution::RunFacts::default(),
+        rounds: Vec::new(),
+    };
+    execution::save_activity_checkpoint(
+        &home.worker_tasks_dir().join(id).join("activity.json"),
+        &checkpoint,
+    )
+    .expect("activity checkpoint");
+    let (worker, shutdown) = start_worker(&mut hub, &home).await;
+    let reports = collect_until_finish(&mut hub).await;
+    support::stop_worker(worker, shutdown).await;
+
+    let items: Vec<ActivityItem> = reports
+        .iter()
+        .filter_map(activity_items)
+        .flatten()
+        .cloned()
+        .collect();
+    let item = items
+        .iter()
+        .find(|item| item.seq == 0)
+        .expect("the restored open item is uploaded after restart");
+    assert_eq!(item.round_number, Some(1));
+    assert!(matches!(
+        &item.data,
+        protocol::ActivityData::ToolCall(data)
+            if data.status == protocol::ActivityStatus::Incomplete
+                && data.name == "Bash"
+                && data.input == Some(json!({"command": "sleep 5"}))
+                && data.progress.as_deref() == Some("elapsed 3s")
+    ));
+    assert!(
+        !items.iter().any(|item| matches!(
+            &item.data,
+            protocol::ActivityData::ToolCall(data)
+                if data.status == protocol::ActivityStatus::Completed
+        )),
+        "missing completion evidence is never invented as success"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn missing_observation_source_does_not_hold_finish_or_replace_the_archive() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();

@@ -630,3 +630,140 @@ async fn activity_round_provenance_is_exposed_and_conflicting_replays_are_reject
     assert_eq!(detail.1["task"]["status"], "running");
     assert_eq!(detail.1["task"]["rounds"]["current"], 1);
 }
+
+#[tokio::test]
+async fn activity_exposes_immutable_hub_receipt_and_rejects_worker_supplied_receipt() {
+    let hub = start().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "activity-time")
+        .await;
+    let path = format!("/v1/worker/tasks/{task_id}/activity");
+    let upload = json!({
+        "items": [
+            { "seq": 0, "kind": "message", "timestampMs": 1_797_120_311_000i64,
+              "data": { "role": "assistant", "status": "completed", "text": "one" } },
+            { "seq": 1, "kind": "error", "data": { "text": "two" } }
+        ]
+    });
+    let posted = hub
+        .post_worker(&path, &credential, &connection, &upload.to_string())
+        .await;
+    assert_eq!(posted.0, 200, "{}", posted.1);
+    assert_eq!(posted.1["changed"], true);
+
+    let first = hub
+        .get_admin(&format!("/v1/tasks/{task_id}/activity?limit=10"))
+        .await;
+    assert_eq!(first.0, 200, "{}", first.1);
+    assert_eq!(first.1["items"][0]["timestampMs"], 1_797_120_311_000i64);
+    assert!(first.1["items"][1].get("timestampMs").is_none());
+    let receipt = first.1["items"][0]["receivedAtMs"]
+        .as_i64()
+        .expect("the Hub assigns a receipt time");
+    assert!(receipt > 0);
+    assert_eq!(
+        first.1["items"][1]["receivedAtMs"].as_i64(),
+        Some(receipt),
+        "one batch shares its first-successful-insert receipt time"
+    );
+
+    // A later update preserves the first receipt while accepting revised source time/content.
+    let updated = json!({
+        "items": [
+            { "seq": 0, "kind": "message", "timestampMs": 1_797_120_312_000i64,
+              "data": { "role": "assistant", "status": "completed", "text": "revised" } }
+        ]
+    });
+    let changed = hub
+        .post_worker(&path, &credential, &connection, &updated.to_string())
+        .await;
+    assert_eq!(changed.0, 200, "{}", changed.1);
+    assert_eq!(changed.1["changed"], true);
+    let after_update = hub
+        .get_admin(&format!("/v1/tasks/{task_id}/activity?limit=10"))
+        .await;
+    assert_eq!(
+        after_update.1["items"][0]["receivedAtMs"].as_i64(),
+        Some(receipt)
+    );
+    assert_eq!(
+        after_update.1["items"][0]["timestampMs"],
+        1_797_120_312_000i64
+    );
+
+    // An identical retry changes nothing and does not invent a second receipt.
+    let replay = hub
+        .post_worker(&path, &credential, &connection, &updated.to_string())
+        .await;
+    assert_eq!(replay.0, 200, "{}", replay.1);
+    assert_eq!(replay.1["changed"], false);
+
+    // The Worker can neither supply a receipt for a new row nor overwrite an existing one.
+    let forged_new = json!({
+        "items": [
+            { "seq": 2, "kind": "error", "receivedAtMs": 1,
+              "data": { "text": "forged" } }
+        ]
+    });
+    let refused = hub
+        .post_worker(&path, &credential, &connection, &forged_new.to_string())
+        .await;
+    assert_eq!(refused.0, 400, "{}", refused.1);
+    let forged_existing = json!({
+        "items": [
+            { "seq": 0, "kind": "message", "receivedAtMs": 1,
+              "data": { "role": "assistant", "status": "completed", "text": "overwrite" } }
+        ]
+    });
+    let refused = hub
+        .post_worker(
+            &path,
+            &credential,
+            &connection,
+            &forged_existing.to_string(),
+        )
+        .await;
+    assert_eq!(refused.0, 400, "{}", refused.1);
+    let page = hub
+        .get_admin(&format!("/v1/tasks/{task_id}/activity?limit=10"))
+        .await;
+    assert_eq!(page.1["items"].as_array().unwrap().len(), 2);
+    assert_eq!(page.1["items"][0]["data"]["text"], "revised");
+    assert_eq!(page.1["items"][0]["receivedAtMs"].as_i64(), Some(receipt));
+
+    // A historical row with unknown receipt stays unknown through reads and replay.
+    hub.store()
+        .execute_test_sql(format!(
+            "UPDATE task_activity SET received_at_ms = NULL WHERE task_id = '{task_id}' AND seq = 1"
+        ))
+        .await
+        .unwrap();
+    let historical = hub
+        .get_admin(&format!("/v1/tasks/{task_id}/activity?limit=10"))
+        .await;
+    assert!(
+        historical.1["items"][1].get("receivedAtMs").is_none(),
+        "{}",
+        historical.1
+    );
+    let replay_historical = json!({
+        "items": [
+            { "seq": 1, "kind": "error", "data": { "text": "two" } }
+        ]
+    });
+    let replay = hub
+        .post_worker(
+            &path,
+            &credential,
+            &connection,
+            &replay_historical.to_string(),
+        )
+        .await;
+    assert_eq!(replay.0, 200, "{}", replay.1);
+    assert_eq!(replay.1["changed"], false);
+    let historical = hub
+        .get_admin(&format!("/v1/tasks/{task_id}/activity?limit=10"))
+        .await;
+    assert!(historical.1["items"][1].get("receivedAtMs").is_none());
+}

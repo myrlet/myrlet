@@ -35,6 +35,7 @@ struct TaskState {
     reported_status: Option<String>,
     summary: Option<String>,
     duration_ms: Option<u64>,
+    timestamp_ms: Option<i64>,
 }
 
 #[derive(Debug, Default)]
@@ -68,6 +69,7 @@ impl BackgroundActivity {
         &mut self,
         obj: &Map<String, Value>,
         parent: Option<&str>,
+        timestamp: Option<i64>,
         out: &mut Vec<ActivityEvent>,
     ) {
         let id = task_id(obj);
@@ -89,6 +91,7 @@ impl BackgroundActivity {
                 ActivityStatus::Running,
                 "task_started",
                 parent,
+                timestamp,
             ));
             return;
         };
@@ -105,13 +108,23 @@ impl BackgroundActivity {
         if self.snapshot_seen && !self.tasks.contains_key(id) {
             return;
         }
-        self.record(id, fields, "task_started", parent, out, false, false);
+        self.record(
+            id,
+            fields,
+            "task_started",
+            parent,
+            timestamp,
+            out,
+            false,
+            false,
+        );
     }
 
     pub(super) fn task_progress(
         &mut self,
         obj: &Map<String, Value>,
         parent: Option<&str>,
+        timestamp: Option<i64>,
         out: &mut Vec<ActivityEvent>,
     ) {
         let id = task_id(obj);
@@ -121,19 +134,35 @@ impl BackgroundActivity {
         let fields = TaskFields::from_event(obj);
         let Some(id) = id else {
             let status = event_status(&fields, false, true);
-            out.push(keyless_event(fields, status, "task_progress", parent));
+            out.push(keyless_event(
+                fields,
+                status,
+                "task_progress",
+                parent,
+                timestamp,
+            ));
             return;
         };
         if !self.tasks.contains_key(id) && self.snapshot_seen {
             return;
         }
-        self.record(id, fields, "task_progress", parent, out, false, true);
+        self.record(
+            id,
+            fields,
+            "task_progress",
+            parent,
+            timestamp,
+            out,
+            false,
+            true,
+        );
     }
 
     pub(super) fn task_updated(
         &mut self,
         obj: &Map<String, Value>,
         parent: Option<&str>,
+        timestamp: Option<i64>,
         out: &mut Vec<ActivityEvent>,
     ) {
         let id = task_id(obj);
@@ -143,16 +172,32 @@ impl BackgroundActivity {
         let fields = TaskFields::from_event(obj);
         let Some(id) = id else {
             let status = event_status(&fields, false, true);
-            out.push(keyless_event(fields, status, "task_updated", parent));
+            out.push(keyless_event(
+                fields,
+                status,
+                "task_updated",
+                parent,
+                timestamp,
+            ));
             return;
         };
-        self.record(id, fields, "task_updated", parent, out, false, true);
+        self.record(
+            id,
+            fields,
+            "task_updated",
+            parent,
+            timestamp,
+            out,
+            false,
+            true,
+        );
     }
 
     pub(super) fn task_notification(
         &mut self,
         obj: &Map<String, Value>,
         parent: Option<&str>,
+        timestamp: Option<i64>,
         out: &mut Vec<ActivityEvent>,
     ) {
         let id = task_id(obj);
@@ -166,16 +211,27 @@ impl BackgroundActivity {
                 ActivityStatus::Completed,
                 "task_notification",
                 parent,
+                timestamp,
             ));
             return;
         };
-        self.record(id, fields, "task_notification", parent, out, true, true);
+        self.record(
+            id,
+            fields,
+            "task_notification",
+            parent,
+            timestamp,
+            out,
+            true,
+            true,
+        );
     }
 
     pub(super) fn snapshot(
         &mut self,
         obj: &Map<String, Value>,
         parent: Option<&str>,
+        timestamp: Option<i64>,
         out: &mut Vec<ActivityEvent>,
     ) {
         let Some(tasks) = obj.get("tasks").and_then(Value::as_array) else {
@@ -199,6 +255,7 @@ impl BackgroundActivity {
                 fields,
                 "background_tasks_changed",
                 parent,
+                timestamp,
                 out,
                 false,
                 true,
@@ -230,6 +287,7 @@ impl BackgroundActivity {
         fields: TaskFields,
         source_subtype: &str,
         parent: Option<&str>,
+        timestamp: Option<i64>,
         out: &mut Vec<ActivityEvent>,
         terminal_event: bool,
         accept_terminal_status: bool,
@@ -247,6 +305,7 @@ impl BackgroundActivity {
                     }
                     let mut state = existing;
                     let before = state.clone();
+                    state.timestamp_ms = state.timestamp_ms.or(timestamp);
                     merge_metadata(&mut state, fields, true);
                     if state != before {
                         self.tasks.insert(id.to_owned(), state.clone());
@@ -261,6 +320,7 @@ impl BackgroundActivity {
                     }
                     let mut state = existing;
                     state.status = ActivityStatus::Completed;
+                    state.timestamp_ms = state.timestamp_ms.or(timestamp);
                     merge_terminal_status(&mut state, fields);
                     self.tasks.insert(id.to_owned(), state.clone());
                     out.push(make_event(id, &state, source_subtype, parent));
@@ -268,6 +328,7 @@ impl BackgroundActivity {
                 ActivityStatus::Running => {
                     let mut state = existing;
                     let before = state.clone();
+                    state.timestamp_ms = state.timestamp_ms.or(timestamp);
                     state.status = if incoming_terminal {
                         ActivityStatus::Completed
                     } else {
@@ -292,6 +353,7 @@ impl BackgroundActivity {
                 reported_status: fields.reported_status,
                 summary: fields.summary,
                 duration_ms: fields.duration_ms,
+                timestamp_ms: timestamp,
             };
             self.tasks.insert(id.to_owned(), state.clone());
             out.push(make_event(id, &state, source_subtype, parent));
@@ -429,6 +491,7 @@ fn make_event(
             duration_ms: state.duration_ms,
         },
     );
+    event.timestamp_ms = state.timestamp_ms;
     tag(
         &mut event,
         "system",
@@ -444,6 +507,7 @@ fn keyless_event(
     status: ActivityStatus,
     source_subtype: &str,
     parent: Option<&str>,
+    timestamp: Option<i64>,
 ) -> ActivityEvent {
     let mut event = background_task_event(
         None,
@@ -456,6 +520,7 @@ fn keyless_event(
             duration_ms: fields.duration_ms,
         },
     );
+    event.timestamp_ms = timestamp;
     tag(&mut event, "system", Some(source_subtype), None);
     attach_parent(&mut event, parent);
     event

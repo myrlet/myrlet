@@ -26,7 +26,16 @@ impl PiParser {
             tool_result,
             suppressed,
             blocks: Vec::new(),
+            timestamp_ms: message_timestamp(obj),
         });
+    }
+
+    fn note_message_timestamp(&mut self, timestamp_ms: Option<i64>) {
+        if let (Some(timestamp_ms), Some(message)) = (timestamp_ms, self.message.as_mut()) {
+            if message.timestamp_ms.is_none() {
+                message.timestamp_ms = Some(timestamp_ms);
+            }
+        }
     }
 
     pub(super) fn update_message(
@@ -37,6 +46,7 @@ impl PiParser {
         if self.message.is_none() {
             self.start_message(obj);
         }
+        self.note_message_timestamp(message_timestamp(obj));
         if let Some(event) = obj.get("assistantMessageEvent").and_then(Value::as_object) {
             self.apply_assistant_event(event, out);
             return;
@@ -138,7 +148,11 @@ impl PiParser {
             }
         }
         let key = format!("pi-think:{msg_key}:{index}");
-        out.push(reasoning_event(
+        let timestamp_ms = self
+            .message
+            .as_ref()
+            .and_then(|message| message.timestamp_ms);
+        let mut event = reasoning_event(
             Some(key),
             p::ReasoningData {
                 status: ActivityStatus::Running,
@@ -147,18 +161,23 @@ impl PiParser {
                 duration_ms: None,
                 estimated_tokens: None,
             },
-        ));
+        );
+        event.timestamp_ms = timestamp_ms;
+        out.push(event);
     }
 
     fn replace_text_block(&mut self, index: usize, text: &str, out: &mut Vec<ActivityEvent>) {
-        let Some((msg_key, role, suppressed, tool_result)) = self.message.as_ref().map(|message| {
-            (
-                message.key.clone(),
-                message.role,
-                message.suppressed,
-                message.tool_result,
-            )
-        }) else {
+        let Some((msg_key, role, suppressed, tool_result, timestamp_ms)) =
+            self.message.as_ref().map(|message| {
+                (
+                    message.key.clone(),
+                    message.role,
+                    message.suppressed,
+                    message.tool_result,
+                    message.timestamp_ms,
+                )
+            })
+        else {
             return;
         };
         if suppressed || tool_result {
@@ -193,18 +212,28 @@ impl PiParser {
             return;
         }
         let key = format!("pi-msg:{msg_key}:{index}");
-        emit_text_block(key, role, text, ActivityStatus::Completed, out);
+        emit_text_block(
+            key,
+            role,
+            text,
+            ActivityStatus::Completed,
+            timestamp_ms,
+            out,
+        );
     }
 
     fn apply_delta(&mut self, index: Option<u64>, delta: &Value, out: &mut Vec<ActivityEvent>) {
-        let Some((msg_key, role, suppressed, tool_result)) = self.message.as_ref().map(|message| {
-            (
-                message.key.clone(),
-                message.role,
-                message.suppressed,
-                message.tool_result,
-            )
-        }) else {
+        let Some((msg_key, role, suppressed, tool_result, timestamp_ms)) =
+            self.message.as_ref().map(|message| {
+                (
+                    message.key.clone(),
+                    message.role,
+                    message.suppressed,
+                    message.tool_result,
+                    message.timestamp_ms,
+                )
+            })
+        else {
             return;
         };
         let index = index.unwrap_or(0) as usize;
@@ -263,6 +292,7 @@ impl PiParser {
                 role,
                 bounded(text, 64 * 1024),
                 ActivityStatus::Running,
+                timestamp_ms,
                 out,
             );
         }
@@ -275,14 +305,17 @@ impl PiParser {
         final_block: bool,
         out: &mut Vec<ActivityEvent>,
     ) {
-        let Some((msg_key, role, suppressed, tool_result)) = self.message.as_ref().map(|message| {
-            (
-                message.key.clone(),
-                message.role,
-                message.suppressed,
-                message.tool_result,
-            )
-        }) else {
+        let Some((msg_key, role, suppressed, tool_result, timestamp_ms)) =
+            self.message.as_ref().map(|message| {
+                (
+                    message.key.clone(),
+                    message.role,
+                    message.suppressed,
+                    message.tool_result,
+                    message.timestamp_ms,
+                )
+            })
+        else {
             return;
         };
         {
@@ -329,7 +362,7 @@ impl PiParser {
                 } else {
                     ActivityStatus::Running
                 };
-                emit_text_block(key, role, text, status, out);
+                emit_text_block(key, role, text, status, timestamp_ms, out);
             }
             "thinking" => {
                 if role != p::MessageRole::Assistant {
@@ -369,7 +402,7 @@ impl PiParser {
                 } else {
                     ActivityStatus::Running
                 };
-                out.push(reasoning_event(
+                let mut event = reasoning_event(
                     Some(key),
                     p::ReasoningData {
                         status,
@@ -378,7 +411,9 @@ impl PiParser {
                         duration_ms: duration,
                         estimated_tokens: None,
                     },
-                ));
+                );
+                event.timestamp_ms = timestamp_ms;
+                out.push(event);
             }
             "toolCall" => {
                 let (Some(id), Some(name)) = (
@@ -392,7 +427,7 @@ impl PiParser {
                     let message = self.message.as_mut().expect("message");
                     message.blocks[index] = BlockState::ToolCall;
                 }
-                self.upsert_tool(id, name, &args, ActivityStatus::Running, out);
+                self.upsert_tool(id, name, &args, ActivityStatus::Running, timestamp_ms, out);
             }
             other => {
                 let key = format!("pi-unk:{msg_key}:{index}:{other}");
@@ -401,6 +436,7 @@ impl PiParser {
                 let mut event =
                     ActivityEvent::new(p::ActivityData::Unknown(p::UnknownData { count: *count }));
                 event.key = Some(key);
+                event.timestamp_ms = timestamp_ms;
                 event.source_type = Some("message".to_owned());
                 event.source_subtype = Some(other.to_owned());
                 out.push(event);
@@ -417,6 +453,7 @@ impl PiParser {
         if self.message.is_none() {
             self.start_message(obj);
         }
+        self.note_message_timestamp(message_timestamp(obj));
         let Some(msg) = obj.get("message").and_then(Value::as_object) else {
             return;
         };
@@ -441,7 +478,12 @@ impl PiParser {
             let detail = string_field(msg, "errorMessage")
                 .or_else(|| string_field(msg, "rawStopReason"))
                 .unwrap_or("the Harness reported an error");
-            out.push(error_event(detail));
+            let mut event = error_event(detail);
+            event.timestamp_ms = self
+                .message
+                .as_ref()
+                .and_then(|message| message.timestamp_ms);
+            out.push(event);
         }
         // The final assistant `stopReason` is this turn's terminal evidence; only a recognized
         // terminal value is conclusive, and only `agent_settled` settles the run.
@@ -464,14 +506,17 @@ impl PiParser {
     /// A final message snapshot without a block for an already streamed text block still ends
     /// that block; keep its observed display text and close it instead of leaving it running.
     fn complete_open_text_blocks(&mut self, out: &mut Vec<ActivityEvent>) {
-        let Some((msg_key, role, suppressed, tool_result)) = self.message.as_ref().map(|message| {
-            (
-                message.key.clone(),
-                message.role,
-                message.suppressed,
-                message.tool_result,
-            )
-        }) else {
+        let Some((msg_key, role, suppressed, tool_result, timestamp_ms)) =
+            self.message.as_ref().map(|message| {
+                (
+                    message.key.clone(),
+                    message.role,
+                    message.suppressed,
+                    message.tool_result,
+                    message.timestamp_ms,
+                )
+            })
+        else {
             return;
         };
         if suppressed || tool_result {
@@ -493,9 +538,29 @@ impl PiParser {
         }
         for (index, text) in completions {
             let key = format!("pi-msg:{msg_key}:{index}");
-            emit_text_block(key, role, text, ActivityStatus::Completed, out);
+            emit_text_block(
+                key,
+                role,
+                text,
+                ActivityStatus::Completed,
+                timestamp_ms,
+                out,
+            );
         }
     }
+}
+
+pub(super) fn timestamp_of(obj: &Map<String, Value>) -> Option<i64> {
+    ["timestamp", "timestampMs", "startedAtMs"]
+        .iter()
+        .find_map(|key| crate::activity::time::field_ms(obj, key))
+}
+
+fn message_timestamp(obj: &Map<String, Value>) -> Option<i64> {
+    obj.get("message")
+        .and_then(Value::as_object)
+        .and_then(timestamp_of)
+        .or_else(|| timestamp_of(obj))
 }
 
 fn has_display_text(text: &str) -> bool {
@@ -507,6 +572,7 @@ fn emit_text_block(
     role: p::MessageRole,
     text: String,
     status: ActivityStatus,
+    timestamp_ms: Option<i64>,
     out: &mut Vec<ActivityEvent>,
 ) {
     let mut event = message_event(Some(key), role, text);
@@ -514,6 +580,7 @@ fn emit_text_block(
         data.status = status;
     }
     event.status = Some(status);
+    event.timestamp_ms = timestamp_ms;
     out.push(event);
 }
 

@@ -113,6 +113,7 @@ export const ActivityRow = memo(function ActivityRow({
       <RowHeader
         seq={item.seq}
         timestampMs={item.timestampMs}
+        receivedAtMs={item.receivedAtMs}
         label={activityLabel(item)}
         preview={preview}
         statusLabel={statusLabel}

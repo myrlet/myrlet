@@ -49,6 +49,11 @@ pub struct ActivityItem {
     /// Source time in Unix milliseconds; absent when the source provides none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timestamp_ms: Option<i64>,
+    /// Hub receipt time in Unix milliseconds, assigned on the first successful insert of
+    /// this `(taskId, seq)` and immutable across updates, retries and restarts. Absent for
+    /// historical rows and whenever the Hub has no receipt observation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub received_at_ms: Option<i64>,
 }
 
 impl ActivityItem {
@@ -63,6 +68,7 @@ impl ActivityItem {
             source_id: None,
             parent_seq: None,
             timestamp_ms: None,
+            received_at_ms: None,
         }
     }
 
@@ -70,6 +76,14 @@ impl ActivityItem {
     pub fn validate_round_number(&self) -> Result<(), String> {
         if self.round_number == Some(0) {
             return Err("activity roundNumber must be positive".to_owned());
+        }
+        Ok(())
+    }
+
+    /// `receivedAtMs` is Hub-assigned only; a Worker upload may never supply or override it.
+    pub fn validate_received_at_ms(&self) -> Result<(), String> {
+        if self.received_at_ms.is_some() {
+            return Err("activity receivedAtMs is assigned by the Hub".to_owned());
         }
         Ok(())
     }

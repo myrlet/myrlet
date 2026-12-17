@@ -27,12 +27,13 @@ use protocol as p;
 
 use crate::activity::{
     bool_field, bounded, error_event, first_string, first_u64, lifecycle_event, message_event,
-    notification_event, reasoning_event, string_field, ActivityEvent, ActivityStatus, Pending,
+    notification_event, reasoning_event, string_field, ActivityEvent, ActivityStatus,
     RunEndOutcome, RunFacts,
 };
 
 mod background;
 mod tools;
+use tools::PendingTool;
 
 /// Top-level event types that are known but never produce an Activity item.
 const IGNORED_TYPES: &[&str] = &[
@@ -58,7 +59,7 @@ const THINKING_TEXT_LIMIT: usize = 64 * 1024;
 
 #[derive(Default)]
 pub struct ClaudeParser {
-    tools: Pending<p::ToolCallData>,
+    tools: HashMap<String, PendingTool>,
     unknown: HashMap<String, u64>,
     /// Replayed user inputs seen: the first is the echoed startup prompt, which is excluded.
     replayed_user_messages: u64,
@@ -88,17 +89,18 @@ impl ClaudeParser {
                 facts.session_id = Some(session.to_owned());
             }
         }
+        let timestamp = claude_timestamp(obj);
         let parent = nested_parent(obj);
         match string_field(obj, "type") {
-            Some("system") => self.push_system(obj, facts, parent.as_deref(), out),
-            Some("assistant") => self.push_assistant(obj, parent.as_deref(), out),
-            Some("user") => self.push_user(obj, parent.as_deref(), out),
-            Some("tool_progress") => self.push_progress(obj, out),
-            Some("result") => self.push_result(obj, facts, out),
+            Some("system") => self.push_system(obj, facts, parent.as_deref(), timestamp, out),
+            Some("assistant") => self.push_assistant(obj, parent.as_deref(), timestamp, out),
+            Some("user") => self.push_user(obj, parent.as_deref(), timestamp, out),
+            Some("tool_progress") => self.push_progress(obj, timestamp, out),
+            Some("result") => self.push_result(obj, facts, timestamp, out),
             Some(kind) if IGNORED_TYPES.contains(&kind) => {}
             Some(kind) => {
                 let subtype = string_field(obj, "subtype");
-                self.unknown_event(kind, subtype, parent.as_deref(), out);
+                self.unknown_event(kind, subtype, parent.as_deref(), timestamp, out);
             }
             None => {}
         }
@@ -109,6 +111,7 @@ impl ClaudeParser {
         obj: &Map<String, Value>,
         facts: &mut RunFacts,
         parent: Option<&str>,
+        timestamp: Option<i64>,
         out: &mut Vec<ActivityEvent>,
     ) {
         let Some(subtype) = string_field(obj, "subtype") else {
@@ -133,7 +136,7 @@ impl ClaudeParser {
                         "system",
                         Some("init"),
                         None,
-                        None,
+                        timestamp,
                     ));
                 }
                 // The bidirectional process opens a native turn per `init`; the Session stays
@@ -148,15 +151,17 @@ impl ClaudeParser {
                         "system",
                         Some("init"),
                         None,
-                        None,
+                        timestamp,
                     ));
                 }
             }
-            "task_started" => self.background.task_started(obj, parent, out),
-            "task_progress" => self.background.task_progress(obj, parent, out),
-            "task_updated" => self.background.task_updated(obj, parent, out),
-            "task_notification" => self.background.task_notification(obj, parent, out),
-            "background_tasks_changed" => self.background.snapshot(obj, parent, out),
+            "task_started" => self.background.task_started(obj, parent, timestamp, out),
+            "task_progress" => self.background.task_progress(obj, parent, timestamp, out),
+            "task_updated" => self.background.task_updated(obj, parent, timestamp, out),
+            "task_notification" => self
+                .background
+                .task_notification(obj, parent, timestamp, out),
+            "background_tasks_changed" => self.background.snapshot(obj, parent, timestamp, out),
             "code_change_published" => {
                 let provider = first_string(obj, &["provider"]);
                 let identifier = first_string(obj, &["identifier", "change_id", "id"]);
@@ -174,6 +179,7 @@ impl ClaudeParser {
                     identifier,
                     url,
                 });
+                event.timestamp_ms = timestamp;
                 tag(&mut event, "system", Some("code_change_published"), None);
                 attach_parent(&mut event, parent);
                 out.push(event);
@@ -194,6 +200,7 @@ impl ClaudeParser {
                                 estimated_tokens: Some(tokens),
                             },
                         );
+                        event.timestamp_ms = timestamp;
                         tag(&mut event, "system", Some("thinking_tokens"), Some(block));
                         attach_parent(&mut event, parent);
                         out.push(event);
@@ -201,7 +208,7 @@ impl ClaudeParser {
                 }
             }
             other if IGNORED_SYSTEM.contains(&other) => {}
-            other => self.unknown_event("system", Some(other), parent, out),
+            other => self.unknown_event("system", Some(other), parent, timestamp, out),
         }
     }
 
@@ -209,6 +216,7 @@ impl ClaudeParser {
         &mut self,
         obj: &Map<String, Value>,
         parent: Option<&str>,
+        timestamp: Option<i64>,
         out: &mut Vec<ActivityEvent>,
     ) {
         let uuid = string_field(obj, "uuid").map(str::to_owned);
@@ -227,6 +235,7 @@ impl ClaudeParser {
                         if !text.is_empty() {
                             let mut event =
                                 message_event(key, p::MessageRole::Assistant, text.to_owned());
+                            event.timestamp_ms = timestamp;
                             tag(&mut event, "assistant", Some("text"), None);
                             attach_parent(&mut event, parent);
                             out.push(event);
@@ -254,6 +263,7 @@ impl ClaudeParser {
                             estimated_tokens: estimated,
                         },
                     );
+                    event.timestamp_ms = timestamp;
                     tag(&mut event, "assistant", Some("thinking"), None);
                     attach_parent(&mut event, parent);
                     out.push(event);
@@ -266,10 +276,10 @@ impl ClaudeParser {
                     else {
                         continue;
                     };
-                    out.push(self.start_tool(id, name, block.get("input"), parent));
+                    out.push(self.start_tool(id, name, block.get("input"), parent, timestamp));
                 }
                 other => {
-                    self.unknown_event("assistant", Some(other), parent, out);
+                    self.unknown_event("assistant", Some(other), parent, timestamp, out);
                 }
             }
         }
@@ -279,6 +289,7 @@ impl ClaudeParser {
         &mut self,
         obj: &Map<String, Value>,
         parent: Option<&str>,
+        timestamp: Option<i64>,
         out: &mut Vec<ActivityEvent>,
     ) {
         let uuid = string_field(obj, "uuid").map(str::to_owned);
@@ -299,7 +310,7 @@ impl ClaudeParser {
             };
             match string_field(block, "type") {
                 Some("tool_result") => {
-                    self.finish_tool(block, out);
+                    self.finish_tool(block, timestamp, out);
                 }
                 Some("text") => {
                     let Some(text) = string_field(block, "text") else {
@@ -310,6 +321,7 @@ impl ClaudeParser {
                     }
                     let key = uuid.as_ref().map(|uuid| format!("ublk:{uuid}:{index}"));
                     let mut event = message_event(key, p::MessageRole::User, text.to_owned());
+                    event.timestamp_ms = timestamp;
                     if let p::ActivityData::Message(data) = &mut event.data {
                         data.is_synthetic = source_bool(block, obj, "isSynthetic", "is_synthetic");
                     }
@@ -318,7 +330,7 @@ impl ClaudeParser {
                     out.push(event);
                 }
                 Some(other) => {
-                    self.unknown_event("user", Some(other), parent, out);
+                    self.unknown_event("user", Some(other), parent, timestamp, out);
                 }
                 None => {}
             }
@@ -329,6 +341,7 @@ impl ClaudeParser {
         &mut self,
         obj: &Map<String, Value>,
         facts: &mut RunFacts,
+        timestamp: Option<i64>,
         out: &mut Vec<ActivityEvent>,
     ) {
         // The result of the initial `init` is the authoritative session id; an interrupted
@@ -352,7 +365,7 @@ impl ClaudeParser {
                 "result",
                 stop_reason.as_deref(),
                 None,
-                None,
+                timestamp,
             );
             if let p::ActivityData::Lifecycle(data) = &mut boundary.data {
                 data.stop_reason = stop_reason.clone();
@@ -371,7 +384,9 @@ impl ClaudeParser {
                 .filter(|text| !text.is_empty())
                 .or_else(|| stop_reason.clone())
                 .unwrap_or_else(|| "the Harness reported an error".to_owned());
-            out.push(error_event(detail));
+            let mut event = error_event(detail);
+            event.timestamp_ms = timestamp;
+            out.push(event);
         }
     }
 
@@ -382,6 +397,7 @@ impl ClaudeParser {
         source_type: &str,
         subtype: Option<&str>,
         parent: Option<&str>,
+        timestamp: Option<i64>,
         out: &mut Vec<ActivityEvent>,
     ) {
         let scope = parent.unwrap_or("-");
@@ -391,6 +407,7 @@ impl ClaudeParser {
         let mut event =
             ActivityEvent::new(p::ActivityData::Unknown(p::UnknownData { count: *count }));
         event.key = Some(key);
+        event.timestamp_ms = timestamp;
         event.source_type = Some(source_type.to_owned());
         event.source_subtype = subtype.map(str::to_owned);
         attach_parent(&mut event, parent);
@@ -426,6 +443,15 @@ fn classify_result(is_error: bool, terminal_reason: Option<&str>) -> Option<RunE
         None if is_error => Some(RunEndOutcome::Failed),
         None => Some(RunEndOutcome::Completed),
     }
+}
+
+fn claude_timestamp(obj: &Map<String, Value>) -> Option<i64> {
+    obj.get("timestamp")
+        .and_then(crate::activity::time::time_value)
+        .or_else(|| {
+            obj.get("written_at")
+                .and_then(crate::activity::time::time_value)
+        })
 }
 
 fn content_blocks(obj: &Map<String, Value>) -> Option<Vec<Value>> {
