@@ -14,6 +14,7 @@ import { AtlasCardLayer } from "./AtlasCardLayer";
 import { AtlasEdgeLayer } from "./AtlasEdges";
 import type { AtlasCardMetrics } from "./atlasProjection";
 import type { AtlasDensity, AtlasLod } from "./atlasViewport";
+import { NODE_HEIGHT } from "../workAtlasLayout";
 import type { AtlasEdge, AtlasLayout, AtlasPosition, AtlasSubgraph, AtlasView } from "../workAtlasLayout";
 import type { WorkerRecord } from "../../api/types";
 
@@ -101,8 +102,8 @@ export function AtlasCanvas({
     if (focus.overlayOpen) setTraceEnabled(false);
   }, [focus.overlayOpen]);
   const { layout, positions, edges, workerById, density, cardMetrics, filteredOutIds, relationTaskIds, selectedTaskId } = model;
-  const tileHeight = cardMetrics && cardMetrics.standardHeight * view.scale;
-  const tileSize = tileHeight && density === "expanded" ? (tileHeight >= 300 ? "large" : "medium") : undefined;
+  const tileHeight = (cardMetrics?.standardHeight ?? NODE_HEIGHT) * view.scale;
+  const tileSize = density !== "expanded" ? undefined : tileHeight >= 300 ? "large" : cardMetrics ? "medium" : undefined;
   return (
     <section
       ref={stageRef}

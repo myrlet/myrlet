@@ -26,8 +26,9 @@ function parts(usage: TokenUsage) {
   return { active, cache };
 }
 
-export function TokenBar({ usage }: { usage: TokenUsage }) {
+export function TokenBar({ usage, compact }: { usage: TokenUsage; compact?: boolean }) {
   const { active, cache } = parts(usage);
+  if (compact && active.length < 2) return null;
   if (!active.length && !cache.length) return null;
   return (
     <div className="usage-composition" aria-label="Token composition">
@@ -39,7 +40,7 @@ export function TokenBar({ usage }: { usage: TokenUsage }) {
         </div>
       )}
       <dl className="grid grid-cols-[1fr_auto] gap-y-1 tabular-nums">
-        {[...active, ...cache].map(({ label, value, color }) => (
+        {(compact ? active : [...active, ...cache]).map(({ label, value, color }) => (
           <div key={label} className={color ? "contents" : "usage-cache-line"}>
             <dt>
               {color && <i style={{ background: color }} />}

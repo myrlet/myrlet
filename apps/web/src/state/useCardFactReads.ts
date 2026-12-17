@@ -10,17 +10,20 @@ const NO_ROUNDS: CardRoundsMap = new Map();
 function useVisibleCards() {
   const elements = useRef(new Map<HTMLElement, boolean>());
   const observer = useRef<IntersectionObserver | null>(null);
-  const [ids, setIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [cards, setCards] = useState(() => ({ ids: new Set<string>(), expanded: new Set<string>() }));
   const frame = useRef<number | undefined>(undefined);
   const refresh = useCallback(() => {
     if (frame.current !== undefined) return;
     frame.current = requestAnimationFrame(() => {
       frame.current = undefined;
-      const next = new Set<string>();
+      const ids = new Set<string>();
+      const expanded = new Set<string>();
       for (const [element, visible] of elements.current) {
-        if (visible && element.dataset.taskId) next.add(element.dataset.taskId);
+        if (!visible || !element.dataset.taskId) continue;
+        ids.add(element.dataset.taskId);
+        if (element.dataset.density === "expanded" && !element.inert) expanded.add(element.dataset.taskId);
       }
-      setIds(next);
+      setCards({ ids, expanded });
     });
   }, []);
   const observeCard = useCallback(
@@ -58,7 +61,7 @@ function useVisibleCards() {
     },
     [],
   );
-  return { ids, observeCard };
+  return { cards, observeCard };
 }
 
 export type CardInvalidationRef = RefObject<((taskId: string | null) => void) | null>;
@@ -71,7 +74,7 @@ export function useCardFactReads(
   tree: readonly TaskRecord[],
   invalidateCardsRef?: CardInvalidationRef,
 ) {
-  const { ids, observeCard } = useVisibleCards();
+  const { cards, observeCard } = useVisibleCards();
   const [loaded, setLoaded] = useState<{ client: HubClient; facts: CardFactsMap; rounds: CardRoundsMap }>();
   const reads = useMemo(
     () => client && createCardFactReads(client, (facts, rounds) => setLoaded({ client, facts, rounds })),
@@ -96,8 +99,8 @@ export function useCardFactReads(
     };
   }, [reads, invalidateCardsRef]);
   useLayoutEffect(() => {
-    reads?.update(tasks, ids, readingId, selected, tree);
-  }, [reads, tasks, ids, readingId, selected, tree, revision]);
+    reads?.update(tasks, cards.ids, readingId, selected, tree, cards.expanded);
+  }, [reads, tasks, cards, readingId, selected, tree, revision]);
   return {
     observeCard,
     factsById: loaded?.client === client ? loaded.facts : EMPTY,

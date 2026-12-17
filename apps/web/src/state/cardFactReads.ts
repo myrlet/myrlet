@@ -5,7 +5,7 @@ import { cardFacts, cardRound, cardRoundNumber, type CardRound } from "../model/
 type CardFacts = ReturnType<typeof cardFacts>;
 export type CardFactsMap = ReadonlyMap<string, CardFacts | null>;
 export type CardRoundsMap = ReadonlyMap<string, CardRound>;
-type Demand = { version: number; round: number | null; needsTask: boolean };
+type Demand = { version: number; round: number | null; settled: boolean; needsTask: boolean };
 const MAX_READS = 3;
 
 /** One workspace client owns its reads. Reconcile demand by id, independently of Snapshot identity. */
@@ -41,13 +41,14 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
     changed();
   }
 
-  async function read(id: string, { version, round }: Demand, controller: AbortController) {
+  async function read(id: string, { version, round, settled }: Demand, controller: AbortController) {
     const current = () => active.get(id) === controller && !controller.signal.aborted;
     if (round !== null) {
       try {
         const detail = await client.getTaskRound(id, round, controller.signal);
-        if (current() && wanted.get(id)?.version === version && detail.taskId === id &&
-            detail.number === round && detail.endedAtMs === null) {
+        const latest = wanted.get(id);
+        if (current() && latest?.version === version && latest.round === round && latest.settled === settled &&
+            detail.taskId === id && detail.number === round && (detail.endedAtMs !== null) === settled) {
           rounds.set(id, cardRound(detail, version));
           changed();
         }
@@ -78,7 +79,7 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
     const latest = wanted.get(id);
     const changedDuringRead = invalidated.has(id) && revision !== invalidated.get(id);
     if (latest && (controller.signal.aborted || latest.version > version || changedDuringRead ||
-        (latest.round !== null && latest.round !== round))) {
+        (latest.round !== null && (latest.round !== round || latest.settled !== settled)))) {
       pending.add(id);
     }
     pump();
@@ -102,6 +103,7 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
     readingId: string | undefined,
     selected: TaskRecord | null,
     tree: readonly TaskRecord[],
+    expanded?: ReadonlySet<string>,
   ) {
     const byId = new Map<string, SnapshotTaskSummary | TaskRecord>(tasks.map(task => [task.id, task]));
     if (selected && selected.id === readingId && selected.updatedAtMs >= (byId.get(selected.id)?.updatedAtMs ?? -1)) {
@@ -109,7 +111,8 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
     }
     for (const [id, plan] of rounds) {
       const task = byId.get(id);
-      if (task?.status !== "running" || task.rounds.current !== plan.number || task.updatedAtMs !== plan.updatedAtMs) {
+      if (!task || cardRoundNumber(task, true) !== plan.number || (task.status === "idle") !== !!plan.settled ||
+          task.updatedAtMs !== plan.updatedAtMs) {
         rounds.delete(id);
         changed();
       }
@@ -143,10 +146,10 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
     for (const id of demand) {
       const task = byId.get(id);
       if (!task) continue;
-      const round = rounds.has(id) ? null : cardRoundNumber(task);
+      const round = rounds.has(id) ? null : cardRoundNumber(task, expanded?.has(id));
       const needsTask = id !== readingId && (invalidated.has(id) || (cache.get(id)?.updatedAtMs ?? -1) < task.updatedAtMs);
       if (round === null && !needsTask) continue;
-      wanted.set(id, { version: task.updatedAtMs, round, needsTask });
+      wanted.set(id, { version: task.updatedAtMs, round, settled: task.status === "idle", needsTask });
       if (!active.has(id)) pending.add(id);
     }
     for (const [id, controller] of active) {

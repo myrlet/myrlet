@@ -1,6 +1,6 @@
 /** Task cards retain their footprint during selection and detail reads. */
 
-import { memo } from "react";
+import { memo, useMemo } from "react";
 
 import { TaskCard, taskCardAriaParts } from "../TaskCard";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
@@ -64,6 +64,10 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   const cardHeight = cardHeightProp ?? nodeHeightFor(task);
   const presentation = useTaskPresentation(task, worker);
   const { observeCard } = useTaskCardFacts();
+  // Crossing the reading threshold changes demand even without an intersection change.
+  const expanded = density === "expanded" && !filteredOut;
+  const observe = useMemo(() => expanded ? (node: HTMLElement | null) => observeCard?.(node) : observeCard,
+    [expanded, observeCard]);
   const slot = slotLabel(task.slotId);
   const claimedWorkerOffline =
     isLiveState(task) && task.claimedWorkerId !== null && presentation.worker.online === false;
@@ -118,7 +122,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   };
 
   return (
-    <div {...commonProps} ref={execution ? observeCard : undefined} inert={filteredOut || undefined}>
+    <div {...commonProps} ref={execution ? observe : undefined} inert={filteredOut || undefined}>
       <button
         type="button"
         className="triage-open"

@@ -1,4 +1,4 @@
-import type { Deliverable, LinkMetadata, RoundDetail, SnapshotTaskSummary, TaskRecord, TokenUsage } from "../api/types";
+import type { Deliverable, LinkMetadata, ProgressStep, RoundDetail, SnapshotTaskSummary, TaskRecord, TokenUsage } from "../api/types";
 
 export function classifyLink(link: LinkMetadata) {
   try {
@@ -88,18 +88,32 @@ export function cardFacts(record: TaskRecord) {
   };
 }
 
-export function cardRoundNumber(task: SnapshotTaskSummary | TaskRecord) {
-  return task.status === "running" && task.rounds.knownSteps > 0 ? task.rounds.current : null;
+export function cardRoundNumber(task: SnapshotTaskSummary | TaskRecord, expanded = false) {
+  const { current, observed, settled, knownSteps } = task.rounds;
+  if (task.status === "running" && (knownSteps > 0 || expanded)) return current;
+  if (expanded && task.status === "idle" && current === null && observed > 0 && observed === settled) return observed;
+  return null;
 }
 
 /** Bounded text for zoomed cards. The full plan and Result stay in the reader. */
 export function cardRound(round: RoundDetail, updatedAtMs: number) {
   const steps = [...(round.progress ?? [])].sort((a, b) => a.index - b.index);
-  const active = steps.filter(step => step.status === "running" || step.status === "blocked");
+  const active = round.endedAtMs === null ? steps.filter(step => step.status === "running" || step.status === "blocked") : [];
   const first = active.find(step => step.status === "running") ?? active[0];
+  const done = steps.reduce<ProgressStep | undefined>((latest, step) =>
+    step.status === "done" && step.endedAtMs != null && step.endedAtMs > (latest?.endedAtMs ?? -1)
+      ? step : latest, undefined);
+  const result = round.endedAtMs != null && round.result
+    ? markdownParagraphs(round.result).join(" · ").replace(/\s+/g, " ").trim().slice(0, 320) : null;
   return {
     updatedAtMs,
     number: round.number,
+    startedAtMs: round.startedAtMs,
+    settled: round.endedAtMs == null ? null : {
+      endedAtMs: round.endedAtMs, reason: round.reason, usage: round.usage, result,
+    },
+    recent: done ? { title: done.title.trim().slice(0, 160), startedAtMs: done.startedAtMs, endedAtMs: done.endedAtMs } : null,
+    timing: first ? { status: first.status, estimateMin: first.estimateMin, startedAtMs: first.startedAtMs } : null,
     completedSteps: round.completedSteps,
     knownSteps: round.knownSteps,
     focus: first ? `${first.status === "blocked" ? "Blocked · " : ""}${first.title.trim()}` : null,
@@ -107,7 +121,7 @@ export function cardRound(round: RoundDetail, updatedAtMs: number) {
     additional: Math.max(0, active.length - 1),
     // Never infer the current step from the completed count. Other unresolved
     // steps retain their own statuses and only a bounded title and estimate.
-    remaining: steps.filter(step => step !== first && step.status !== "done" && step.status !== "skipped")
+    remaining: round.endedAtMs !== null ? [] : steps.filter(step => step !== first && step.status !== "done" && step.status !== "skipped")
       .slice(0, 3).map(({ index, status, title, estimateMin }) => ({ index, status, title: title.trim().slice(0, 160), estimateMin })),
   };
 }
