@@ -341,6 +341,7 @@ async fn os_family_never_changes_claims_or_authorization_outcomes() {
         assert!(store
             .scheduling_workers(HashSet::new())
             .await
+            .unwrap()
             .iter()
             .any(|candidate| candidate.worker_id == *worker_id && candidate.supports(&def)));
         assert!(detail.claimable_task_ids.contains(task_id));
