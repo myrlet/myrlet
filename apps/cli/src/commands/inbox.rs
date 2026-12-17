@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::io::{self, Write};
 
-use client::{Client, ClientError};
+use client::Client;
 use protocol::{InboxMessage, TaskId, TaskReadResponse, WorkerId};
 
 use super::{render, runtime};
@@ -20,20 +20,15 @@ fn task_title(read: &TaskReadResponse) -> &str {
     }
 }
 
-async fn resolve_task_title(client: &Client, task_id: &TaskId) -> Result<String, CliError> {
-    match client.get_task(task_id).await {
-        Ok(read) => {
-            let title = task_title(&read).trim();
-            if title.is_empty() {
-                Ok(task_id.to_string())
-            } else {
-                Ok(title.to_owned())
-            }
-        }
-        Err(ClientError::Http {
-            status: 403 | 404, ..
-        }) => Ok(task_id.to_string()),
-        Err(error) => Err(runtime(error)),
+async fn resolve_task_title(client: &Client, task_id: &TaskId) -> String {
+    let title = match client.get_task(task_id).await {
+        Ok(read) => task_title(&read).trim().to_owned(),
+        Err(_) => String::new(),
+    };
+    if title.is_empty() {
+        task_id.to_string()
+    } else {
+        title
     }
 }
 
@@ -47,17 +42,14 @@ fn worker_label(worker_id: &WorkerId, name: Option<&str>) -> String {
     }
 }
 
-async fn worker_names(client: &Client) -> Result<HashMap<WorkerId, Option<String>>, CliError> {
+async fn worker_names(client: &Client) -> HashMap<WorkerId, Option<String>> {
     match client.list_workers().await {
-        Ok(response) => Ok(response
+        Ok(response) => response
             .workers
             .into_iter()
             .map(|worker| (worker.worker_id, worker.name))
-            .collect()),
-        Err(ClientError::Http {
-            status: 403 | 404, ..
-        }) => Ok(HashMap::new()),
-        Err(error) => Err(runtime(error)),
+            .collect(),
+        Err(_) => HashMap::new(),
     }
 }
 
@@ -72,12 +64,15 @@ pub(super) async fn list<W: Write>(
         .list_messages(limit, cursor.as_deref())
         .await
         .map_err(runtime)?;
+    if json {
+        return render(stdout, &page, true, |_| Ok(()));
+    }
     let mut titles = Vec::with_capacity(page.messages.len());
     for item in &page.messages {
-        titles.push(resolve_task_title(client, &item.task_id).await?);
+        titles.push(resolve_task_title(client, &item.task_id).await);
     }
-    let workers = worker_names(client).await?;
-    render(stdout, &page, json, |out| {
+    let workers = worker_names(client).await;
+    render(stdout, &page, false, |out| {
         for (item, title) in page.messages.iter().zip(&titles) {
             let state = if item.read_at_ms.is_some() {
                 "read"
@@ -121,15 +116,15 @@ pub(super) async fn message<W: Write>(
     item: &InboxMessage,
     json: bool,
 ) -> Result<(), CliError> {
-    let title = resolve_task_title(client, &item.task_id).await?;
+    if json {
+        return render(out, item, true, |_| Ok(()));
+    }
+    let title = resolve_task_title(client, &item.task_id).await;
     let sender = match client.get_worker(&item.sender_worker_id).await {
         Ok(detail) => worker_label(&item.sender_worker_id, detail.worker.name.as_deref()),
-        Err(ClientError::Http {
-            status: 403 | 404, ..
-        }) => worker_label(&item.sender_worker_id, None),
-        Err(error) => return Err(runtime(error)),
+        Err(_) => worker_label(&item.sender_worker_id, None),
     };
-    render(out, item, json, |out| -> io::Result<()> {
+    render(out, item, false, |out| -> io::Result<()> {
         writeln!(out, "Task: {}", sanitize_terminal(&title))?;
         writeln!(out, "TaskId: {}", item.task_id)?;
         writeln!(out, "Worker: {}", sanitize_terminal(&sender))?;
