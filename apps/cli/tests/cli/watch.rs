@@ -1149,6 +1149,92 @@ async fn any_watch_preserves_completed_inbox_result_when_baseline_read_times_out
 }
 
 #[tokio::test]
+async fn inbox_watch_preserves_confirmed_messages_and_cursor_when_deadline_hits_pagination() {
+    let hub = Hub::default();
+    let ids: Vec<String> = (1..=6).map(|n| format!("msg_{n:032x}")).collect();
+    let messages: Vec<Value> = ids
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(index, id)| inbox_message(id, 100 * (index as i64 + 1), "note"))
+        .collect();
+    set_inbox_messages(&hub, messages);
+    *hub.inbox_page_size.lock().unwrap() = Some(2);
+    *hub.inbox_page_delay.lock().unwrap() = Some(Duration::from_secs(5));
+    let url = start(hub.clone()).await;
+    let old_cursor = format!("100:{}", ids[0]);
+    let args = [
+        "--json",
+        "watch",
+        "--until",
+        "inbox",
+        "--after",
+        old_cursor.as_str(),
+        "--timeout",
+        "1",
+    ];
+    let (out, err) = ok(&args, &url).await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "inbox");
+    let returned: Vec<&str> = decision["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(returned, vec![ids[5].as_str(), ids[4].as_str()]);
+    assert_eq!(
+        decision["inboxCursor"], old_cursor,
+        "the cursor must not advance past unscanned pages"
+    );
+}
+
+#[tokio::test]
+async fn any_watch_preserves_confirmed_inbox_messages_when_deadline_hits_pagination() {
+    let hub = Hub::default();
+    let ids: Vec<String> = (1..=6).map(|n| format!("msg_{n:032x}")).collect();
+    let messages: Vec<Value> = ids
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(index, id)| inbox_message(id, 100 * (index as i64 + 1), "note"))
+        .collect();
+    set_inbox_messages(&hub, messages);
+    *hub.inbox_page_size.lock().unwrap() = Some(2);
+    *hub.inbox_page_delay.lock().unwrap() = Some(Duration::from_secs(5));
+    set_fleet_tasks(&hub, Vec::new());
+    *hub.stats_generated_at_ms.lock().unwrap() = Some(500);
+    let url = start(hub.clone()).await;
+    let old_cursor = format!("100:{}", ids[0]);
+    let args = [
+        "--json",
+        "watch",
+        "--until",
+        "any",
+        "--after",
+        old_cursor.as_str(),
+        "--timeout",
+        "1",
+    ];
+    let (out, err) = ok(&args, &url).await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "any");
+    let returned: Vec<&str> = decision["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(returned, vec![ids[5].as_str(), ids[4].as_str()]);
+    assert_eq!(
+        decision["inboxCursor"], old_cursor,
+        "the cursor must not advance past unscanned pages"
+    );
+}
+
+#[tokio::test]
 async fn fleet_watch_returns_a_page_one_match_before_a_slow_later_page_deadline() {
     let hub = Hub::default();
     let matched = "VDEF9MW1430B91M0";

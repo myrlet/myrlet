@@ -18,6 +18,20 @@ use super::{finish_wait, pause, Backoff, TARGET_POLL_INTERVAL};
 use crate::output::{WatchDecision, WatchInboxMessage};
 use crate::CliError;
 
+fn deadline_any_decision(inbox: &mut InboxWatch) -> WatchDecision {
+    let poll = inbox.take_deadline_poll();
+    if poll.messages.is_empty() {
+        return inbox.timeout_decision();
+    }
+    let cursor = inbox.cursor_string();
+    let messages = poll
+        .messages
+        .into_iter()
+        .map(WatchInboxMessage::from)
+        .collect();
+    WatchDecision::matched_any(Vec::new(), messages, cursor)
+}
+
 /// Combined wait: wake on a new fleet Round settlement or a new Inbox message.
 pub(super) async fn watch_any<W: Write>(
     client: &Client,
@@ -63,7 +77,7 @@ async fn wait_any(
         let task_timed_out = task_step
             .as_ref()
             .is_some_and(|result| matches!(result, Err(CliError::Timeout)));
-        let inbox_timed_out = matches!(&inbox_step, Err(CliError::Timeout));
+        let mut inbox_timed_out = matches!(&inbox_step, Err(CliError::Timeout));
         let mut made_progress = false;
         let mut any_ready = false;
         let mut task_complete = false;
@@ -98,6 +112,10 @@ async fn wait_any(
             Ok(InboxStep::Ready(poll)) => {
                 any_ready = true;
                 Some(poll)
+            }
+            Ok(InboxStep::TimedOut) => {
+                inbox_timed_out = true;
+                Some(inbox.take_deadline_poll())
             }
             Ok(InboxStep::Retry) | Err(CliError::Timeout) => None,
             Err(error) => return Err(error),
@@ -168,7 +186,7 @@ async fn wait_any(
             ));
         }
         if baseline_timed_out || task_timed_out || inbox_timed_out {
-            return Ok(inbox.timeout_decision());
+            return Ok(deadline_any_decision(&mut inbox));
         }
         if made_progress {
             backoff.reset();
@@ -178,12 +196,12 @@ async fn wait_any(
             backoff.reset();
             let delay = TARGET_POLL_INTERVAL.saturating_sub(poll_started.elapsed());
             if pause(deadline, delay).await.is_err() {
-                return Ok(inbox.timeout_decision());
+                return Ok(deadline_any_decision(&mut inbox));
             }
             continue;
         }
         if pause(deadline, backoff.take()).await.is_err() {
-            return Ok(inbox.timeout_decision());
+            return Ok(deadline_any_decision(&mut inbox));
         }
     }
 }

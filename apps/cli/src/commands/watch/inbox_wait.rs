@@ -21,6 +21,7 @@ pub(super) struct InboxPoll {
 pub(super) enum InboxStep {
     Progress,
     Ready(InboxPoll),
+    TimedOut,
     Retry,
 }
 
@@ -58,6 +59,32 @@ impl InboxWatch {
         WatchDecision::timeout(Vec::new()).with_inbox_cursor(self.cursor_string())
     }
 
+    /// Drain already-confirmed messages when the deadline stops later-page scanning.
+    ///
+    /// The returned cursor stays at the original wait cursor: later unscanned pages can
+    /// still hold newer messages than that cursor, so the next wait resumes from it.
+    pub(super) fn take_deadline_poll(&mut self) -> InboxPoll {
+        self.scan_cursor = None;
+        InboxPoll {
+            messages: std::mem::take(&mut self.scan_messages),
+            cursor: None,
+        }
+    }
+
+    pub(super) fn deadline_decision(&mut self) -> WatchDecision {
+        let poll = self.take_deadline_poll();
+        if poll.messages.is_empty() {
+            return self.timeout_decision();
+        }
+        let cursor = self.cursor_string();
+        let messages = poll
+            .messages
+            .into_iter()
+            .map(WatchInboxMessage::from)
+            .collect();
+        WatchDecision::matched_inbox(messages, cursor)
+    }
+
     /// Read at most one Inbox page, preserving pagination progress across retries.
     ///
     /// `GET /v1/inbox` is keyset-paginated and may shorten a page on its byte bound, so the
@@ -80,7 +107,7 @@ impl InboxWatch {
             Ok(Err(error)) => return Err(runtime(error)),
             Err(_) => {
                 if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-                    return Err(CliError::Timeout);
+                    return Ok(InboxStep::TimedOut);
                 }
                 return Ok(InboxStep::Retry);
             }
@@ -157,13 +184,14 @@ async fn wait_inbox(
         let poll_started = Instant::now();
         let step = match inbox.next_step(client, deadline).await {
             Ok(step) => step,
-            Err(CliError::Timeout) => return Ok(inbox.timeout_decision()),
+            Err(CliError::Timeout) => return Ok(inbox.deadline_decision()),
             Err(error) => return Err(error),
         };
         match step {
+            InboxStep::TimedOut => return Ok(inbox.deadline_decision()),
             InboxStep::Retry => {
                 if pause(deadline, backoff.take()).await.is_err() {
-                    return Ok(inbox.timeout_decision());
+                    return Ok(inbox.deadline_decision());
                 }
             }
             InboxStep::Progress => {
@@ -182,7 +210,7 @@ async fn wait_inbox(
                 }
                 let delay = TARGET_POLL_INTERVAL.saturating_sub(poll_started.elapsed());
                 if pause(deadline, delay).await.is_err() {
-                    return Ok(inbox.timeout_decision());
+                    return Ok(inbox.deadline_decision());
                 }
             }
         }

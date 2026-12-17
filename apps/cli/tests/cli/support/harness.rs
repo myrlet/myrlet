@@ -58,6 +58,9 @@ pub(crate) struct Hub {
     pub(crate) inbox_messages: Arc<Mutex<Vec<Value>>>,
     /// Override page size for `GET /v1/inbox` to simulate byte-shortened pages.
     pub(crate) inbox_page_size: Arc<Mutex<Option<usize>>>,
+    /// Delay `GET /v1/inbox` cursor (later-page) responses to exercise deadlines.
+    pub(crate) inbox_page_delay: Arc<Mutex<Option<std::time::Duration>>>,
+
     /// Override page size for `GET /v1/tasks` to exercise multi-page fleet scans.
     pub(crate) fleet_page_size: Arc<Mutex<Option<usize>>>,
     /// Delay `GET /v1/tasks` cursor (later-page) responses to interleave state changes.
@@ -223,6 +226,7 @@ pub(crate) fn router(hub: Hub) -> Router {
     let task_settled = Arc::clone(&hub.task_settled);
     let inbox_messages = Arc::clone(&hub.inbox_messages);
     let inbox_page_size = Arc::clone(&hub.inbox_page_size);
+    let inbox_page_delay = Arc::clone(&hub.inbox_page_delay);
     let fleet_page_size = Arc::clone(&hub.fleet_page_size);
     let fleet_page_delay = Arc::clone(&hub.fleet_page_delay);
     let stats_generated_at_ms = Arc::clone(&hub.stats_generated_at_ms);
@@ -553,7 +557,14 @@ pub(crate) fn router(hub: Hub) -> Router {
                 move |axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>| {
                     let inbox_messages = Arc::clone(&inbox_messages);
                     let inbox_page_size = Arc::clone(&inbox_page_size);
+                    let inbox_page_delay = Arc::clone(&inbox_page_delay);
                     async move {
+                        if query.contains_key("cursor") {
+                            let delay = *inbox_page_delay.lock().unwrap();
+                            if let Some(delay) = delay {
+                                tokio::time::sleep(delay).await;
+                            }
+                        }
                         let all = inbox_messages.lock().unwrap().clone();
                         let start = query
                             .get("cursor")
