@@ -1,7 +1,7 @@
 name: Bug Report
 description: Report a reproducible defect
 title: "fix(scope): "
-labels: ["bug"]
+type: Bug
 body:
   - type: textarea
     id: summary
@@ -21,6 +21,6 @@ body:
     id: expected_vs_actual
     attributes:
       label: Expected vs. actual behavior
-      description: Cite the relevant rule in docs/architecture/ if applicable.
+      description: Describe the observable behavior that would show the fix worked. Cite the relevant architecture rule if applicable.
     validations:
       required: true

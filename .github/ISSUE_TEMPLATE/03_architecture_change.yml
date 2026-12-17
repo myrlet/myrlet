@@ -1,12 +1,13 @@
 name: Architecture Change
 description: Propose a change to docs/architecture/ (requires Maintainer approval before coding)
 title: "docs(architecture): "
+type: Task
 labels: ["architecture"]
 body:
   - type: markdown
     attributes:
       value: |
-        `docs/architecture/` is the single normative contract for Myrlet. Filing this Issue is a proposal, not approval. Prefer narrowing boundaries or deleting mechanisms over adding new ones.
+        `docs/architecture/` is the single normative contract for Myrlet. Filing this Issue is a proposal, not approval. Record the Maintainer decision here and link it from the implementation Issue and PR. Prefer narrowing boundaries or deleting mechanisms over adding new ones.
   - type: textarea
     id: problem
     attributes:
@@ -33,5 +34,12 @@ body:
     attributes:
       label: Security & invariant impact
       description: Confirm core invariants (auth, TLS/file safety, fencing, idempotency, non-invasive Harness, honest uncertainty) remain intact.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria & verification
+      description: Observable outcome and checks required before merge. List any non-blocking deployed or installed-Harness checks separately.
     validations:
       required: true
