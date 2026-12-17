@@ -32,7 +32,6 @@ interface ActivityRowProps {
   readonly onOpenWide?: (seq: number) => void;
   /** The reported native parent is visible above this row. Indentation only. */
   readonly nativeChild?: boolean;
-  readonly sourceChanged?: boolean;
 }
 
 function formatActivityDuration(durationMs: number | null | undefined): string | null {
@@ -74,7 +73,6 @@ export const ActivityRow = memo(function ActivityRow({
   onShowContext,
   onOpenWide,
   nativeChild = false,
-  sourceChanged,
 }: ActivityRowProps) {
   const status = itemStatus(item);
   const statusLabel = activityStatusLabel(item);
@@ -109,7 +107,6 @@ export const ActivityRow = memo(function ActivityRow({
       className="raw-logs activity-row"
       data-seq={item.seq}
       data-source-round={item.roundNumber}
-      data-source-change={sourceChanged || undefined}
       aria-current={located || undefined}
       data-kind={item.kind}
       data-status={status ?? undefined}

@@ -64,9 +64,13 @@ export function CardOutputs({ model, expanded }: { model: TaskPresentation; expa
   const mixed = other.length > 0 && totalArtifacts > 0 && other.length !== links.length;
   const files = `${totalArtifacts} ${totalArtifacts === 1 ? "file" : "files"}` + (imageCount ? ` (${imageCount} img)` : "");
   const limit = expanded ? 4 : 2;
+  const single = expanded && links.length === 1 && links[0].kind === "github_pr" && !totalArtifacts ? links[0] : null;
   return (
     <div className="triage-line card-outputs">
       <CardPullRequests links={links} limit={mixed ? limit / 2 : limit} />
+      {single?.title && single.title !== single.shortLabel && single.title !== model.title && (
+        <span className="truncate" title={single.title}>{single.title}</span>
+      )}
       {other.length > 0 && <OutputLink compact link={other[0]} />}
       <RemainingLinks links={other} visible={1} label="Other links" />
       {totalArtifacts > 0 && (

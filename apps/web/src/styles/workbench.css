@@ -187,6 +187,7 @@
   background: var(--bg-surface);
   padding-block: 8px;
   margin-top: -8px;
+  flex-wrap: nowrap;
 }
 .pace-track {
   margin-top: var(--space-1);
@@ -221,62 +222,48 @@
 }
 .bench-outputs .detail-section-actions { display: contents; }
 .bench-result .task-result-body,
-.bench-result .result-markdown > :is(h1,h2,h3) { scroll-margin-top: 104px; }
-.report-navigation {
-  display: flex;
-  flex-basis: 100%;
+.bench-result .result-markdown > :is(h1,h2,h3) { scroll-margin-top: 56px; }
+.bench-outputs time {
+  margin-inline-end: auto;
   min-width: 0;
-  gap: var(--space-2);
-  align-items: center;
-  border-bottom: 1px solid var(--border-subtle);
-}
-.report-navigation nav {
-  position: relative;
-  flex: 1;
-  display: flex;
-  min-width: 0;
-  overflow-x: auto;
-  gap: var(--space-3);
-  scrollbar-width: thin;
-}
-.report-navigation nav button {
-  flex: none;
-  max-width: min(44ch, 100%);
-  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  padding: var(--space-2) 0;
-  background: transparent;
-  color: var(--text-secondary);
-  font: 500 var(--type-fact)/1.4 var(--font-sans);
-  cursor: pointer;
-  outline-offset: -2px;
-  transition: var(--transition-colors);
-}
-.report-navigation nav button:is(:hover, [aria-current]) { color: var(--text-primary); }
-.report-navigation nav button[aria-current] { border-bottom-color: var(--accent); }
-@media (max-height: 460px) and (min-width: 560px) {
-  .bench-result > .detail-section-head:has(.report-navigation) {
-    flex-wrap: nowrap;
-    padding-block: var(--space-1);
-  }
-  .bench-result .report-navigation {
-    flex: 1;
-    order: 1;
-    border-bottom: 0;
-  }
-  .bench-result .detail-section-actions > :is(time, .bench-copy) { flex: none; }
-  .bench-result .task-result-body,
-  .bench-result .result-markdown > :is(h1,h2,h3) { scroll-margin-top: 64px; }
-}
-.bench-outputs time {
+  white-space: nowrap;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
 }
-.bench-outputs .bench-copy {
-  margin-left: auto;
+.bench-result .bench-copy { flex: none; min-height: var(--control-default); }
+.report-outline-trigger[aria-expanded="true"] { color: var(--accent); background: var(--bg-selected); }
+.report-outline {
+  width: min(320px, calc(100vw - 24px));
+  --menu-max-height: min(60vh, 24rem);
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.report-outline-item {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--type-body);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.report-outline-item span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-width: 0;
+}
+.report-outline-item.report-top { color: var(--text-secondary); font-size: var(--type-fact); }
+.report-outline-item[aria-current] { color: var(--accent); font-weight: 550; }
+.report-outline-item[data-highlighted] { background: var(--bg-hover); outline: none; }
+@media (pointer: coarse) {
+  .report-outline-item, .bench-result .bench-copy { min-height: 40px; }
 }
 .bench-outputs .task-result-body {
   max-height: none;
@@ -594,7 +581,7 @@
   overflow: hidden;
 }
 .context-plan:is(:hover, :focus-visible) { background: var(--bg-hover); box-shadow: 0 0 0 4px var(--bg-hover); }
-.context-state + .context-rows { margin-top: var(--space-1); }
+.context-state + .context-row { margin-top: var(--space-1); }
 .context-toggle { flex: none; }
 @media (max-width: 420px) {
   .context-toggle { font-size: var(--type-meta); gap: var(--space-1); padding-inline: 0; }
@@ -715,7 +702,8 @@
 .bench-reader .result-markdown code { font-size: 0.88em; }
 .bench-reader .result-markdown a { text-decoration: underline; text-underline-offset: 3px; }
 .bench-reader .result-markdown table { font-size: var(--type-body); }
-.bench-reader .result-markdown > :first-child { margin-top: 0; }
+.bench-reader .result-markdown > :first-child,
+.bench-reader .bench-result .result-markdown > :first-child { margin-top: 0; }
 .bench-reader .result-markdown > :last-child { margin-bottom: 0; }
 .task-instructions { display: grid; gap: var(--space-6); grid-template-columns: minmax(0, 1fr); }
 .task-instructions .detail-section + .detail-section { border-top: 1px solid var(--border-subtle); padding-top: var(--space-4); }

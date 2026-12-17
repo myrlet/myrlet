@@ -9,16 +9,30 @@
  */
 
 import { useEffect, useRef } from "react";
-import { ExternalLink } from "lucide-react";
+import { Copy, ExternalLink } from "lucide-react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 export interface ResultMarkdownProps {
   readonly markdown: string;
+  readonly onCopyText?: (label: string, text: string) => void;
   readonly onSections?: (sections: HTMLElement[]) => void;
 }
 
-export default function ResultMarkdown({ markdown, onSections }: ResultMarkdownProps) {
+// Make the rendered column names available beside each value in the narrow layout.
+// The original table, header associations, links and selectable text stay intact.
+function labelWideTable(table: HTMLTableElement | null) {
+  const headers = table?.tHead?.rows[0]?.cells;
+  if (!table || !headers || headers.length < 5) return;
+  const labels = Array.from(headers, cell => cell.textContent?.trim());
+  if (labels.some(label => !label) || table.tHead?.querySelector("a")) return;
+  table.classList.add("result-wide-table");
+  for (const row of table.tBodies[0]?.rows ?? []) {
+    for (const cell of row.cells) cell.dataset.column = labels[cell.cellIndex];
+  }
+}
+
+export default function ResultMarkdown({ markdown, onSections, onCopyText }: ResultMarkdownProps) {
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (onSections && root.current) {
@@ -39,6 +53,22 @@ export default function ResultMarkdown({ markdown, onSections }: ResultMarkdownP
         skipHtml
         remarkPlugins={[remarkGfm]}
         components={{
+          pre({ children }) {
+            if (!onCopyText) return <pre>{children}</pre>;
+            return (
+              <div className="result-code">
+                <pre>{children}</pre>
+                <button type="button" className="icon-button" title="Copy code" aria-label="Copy code"
+                  onClick={event => {
+                    // Markdown adds a final newline to code blocks. Never copy a soft wrap.
+                    const code = event.currentTarget.previousElementSibling?.textContent;
+                    if (code) onCopyText("code", code.replace(/\n$/, ""));
+                  }}>
+                  <Copy size={14} aria-hidden />
+                </button>
+              </div>
+            );
+          },
           code({ children, className }) {
             const short = typeof children === "string" && children.length <= 24 && !children.includes("\n");
             return (
@@ -47,11 +77,17 @@ export default function ResultMarkdown({ markdown, onSections }: ResultMarkdownP
               </code>
             );
           },
+          th({ children, node: _node, ...props }) {
+            return <th {...props} scope="col">{children}</th>;
+          },
+          td({ children, node: _node, ...props }) {
+            return <td {...props}><span>{children}</span></td>;
+          },
           // Keep wide tables inside the reading pane.
           table({ children }) {
             return (
               <div className="result-table-scroll">
-                <table>{children}</table>
+                <table ref={labelWideTable}>{children}</table>
               </div>
             );
           },

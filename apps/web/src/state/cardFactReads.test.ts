@@ -38,6 +38,7 @@ it("loads only the visible current Round, ignores a late reply and retains only 
     reads.update([running(3)], visible, undefined, null, []);
     resolve(detail(2));
     await waitFor(() => expect(rounds.get("run")).toEqual({
+      startedAtMs: 1, settled: null, timing: { status: "running", estimateMin: 1 }, recent: null,
       number: 3, updatedAtMs: 3, knownSteps: 2, completedSteps: 0, focus: "Verify", note: "Long note", additional: 0,
       remaining: [{ index: 1, title: "Pending", status: "pending", estimateMin: 1 }],
     }));
@@ -163,6 +164,57 @@ it("does not read settled replies to find unregistered PR links", async () => {
     reads.update([makeSnapshot("run", { status: "idle", rounds, updatedAtMs: 1 })], new Set(["run"]), undefined, null, []);
     await waitFor(() => expect(seen).toHaveBeenCalledWith([]));
     expect(getTaskRound).not.toHaveBeenCalled();
+  } finally {
+    reads.dispose();
+  }
+});
+
+it("requests only the latest settled round on a visible expanded Idle card and drops it on resume", async () => {
+  const stats = emptyRoundStats({ current: null, observed: 9, settled: 9 });
+  const task = makeSnapshot("run", { status: "idle", rounds: stats, updatedAtMs: 9 });
+  const getTaskRound = vi.fn<HubClient["getTaskRound"]>().mockResolvedValueOnce({
+    ...detail(9), hasResult: true, result: "Report ".repeat(1000), endedAtMs: 9000, reason: "idle",
+  }).mockResolvedValueOnce(detail(10));
+  const getTask = vi.fn().mockResolvedValue({ task: makeTaskRecord("run", { status: "idle", rounds: stats, updatedAtMs: 9 }) });
+  let plans: CardRoundsMap = new Map();
+  const reads = createCardFactReads({ getTask, getTaskRound } as unknown as HubClient, (_, next) => { plans = next; });
+  const visible = new Set([task.id]);
+  try {
+    reads.update([task], visible, undefined, null, []);
+    await waitFor(() => expect(getTask).toHaveBeenCalledTimes(1));
+    expect(getTaskRound).not.toHaveBeenCalled();
+    reads.update([task], visible, undefined, null, [], visible);
+    await waitFor(() => expect(plans.get(task.id)?.settled?.result).toHaveLength(320));
+    expect(getTaskRound).toHaveBeenCalledWith(task.id, 9, expect.any(AbortSignal));
+    reads.update([task], visible, undefined, null, [], visible);
+    expect(getTaskRound).toHaveBeenCalledTimes(1);
+    reads.update([running(10)], visible, undefined, null, [], visible);
+    await waitFor(() => expect(plans.get(task.id)?.number).toBe(10));
+    expect(plans.get(task.id)?.settled).toBeNull();
+  } finally {
+    reads.dispose();
+  }
+});
+
+it("rejects a late settled reply even when the next snapshot shares its timestamp", async () => {
+  let resolve!: (value: RoundDetail) => void;
+  const getTaskRound = vi.fn<HubClient["getTaskRound"]>()
+    .mockReturnValueOnce(new Promise(done => { resolve = done; }))
+    .mockResolvedValueOnce(detail(3));
+  const task = makeSnapshot("run", { status: "idle", updatedAtMs: 3,
+    rounds: emptyRoundStats({ observed: 2, settled: 2, current: null }) });
+  const seen: number[] = [];
+  const reads = createCardFactReads({ getTaskRound } as unknown as HubClient, (_, plans) => {
+    const plan = plans.get("run");
+    if (plan) seen.push(plan.number);
+  });
+  const visible = new Set([task.id]);
+  try {
+    reads.update([task], visible, undefined, null, [], visible);
+    reads.update([running(3)], visible, undefined, null, [], visible);
+    resolve({ ...detail(2), endedAtMs: 9, reason: "idle", result: "Old reply", hasResult: true });
+    await waitFor(() => expect(seen).toContain(3));
+    expect(seen).not.toContain(2);
   } finally {
     reads.dispose();
   }

@@ -79,7 +79,10 @@ describe("WorkersView one-time credential", () => {
 
     expect(await screen.findByText("New credential (shown once)")).toBeTruthy();
     expect(screen.getByText(ROTATED)).toBeTruthy();
-    // Bravo left the Online filter, but its detail canvas stayed mounted.
+    // Bravo remains identifiable and selected outside the filter during rotation.
+    const pinned = screen.getByRole("option", { name: /Bravo/, selected: true });
+    expect(pinned.getAttribute("tabindex")).toBe("0");
+    expect(screen.getByRole("button", { name: "Show all" })).toBeTruthy();
     const detail = container.querySelector(".worker-detail");
     expect(detail?.getAttribute("aria-label")).toBe("Bravo details");
 

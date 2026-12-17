@@ -129,14 +129,66 @@
   bottom: calc(100% + var(--space-1));
 }
 .log-stream .activity-list {
+  isolation: isolate;
   padding: 0;
   margin: 0;
   list-style: none;
 }
-.activity-list > [data-source-change] { box-shadow: inset 0 1px var(--border-subtle); }
+/* A section stays in the same scrollport as its events. The next time
+   stamp pushes the current one off the edge below the Activity controls. */
+.activity-round-events { list-style: none; margin: 0; padding: 0; }
+.activity-round > summary, .activity-unattributed > span {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 38px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font: 500 var(--type-fact)/1.4 var(--font-sans);
+  white-space: nowrap;
+  background: var(--bg-surface);
+}
+.activity-round > summary {
+  position: sticky;
+  top: var(--activity-top, 0);
+  scroll-margin-top: var(--activity-top, 0);
+  z-index: var(--z-canvas);
+  cursor: pointer;
+  list-style: none;
+  transition: background-color var(--duration-fast) var(--ease-out);
+  &::-webkit-details-marker { display: none; }
+  &:is(:hover, :focus-visible) { background: var(--bg-hover); }
+  & > svg { flex: none; transition: transform var(--duration-fast) var(--ease-out); }
+}
+.activity-round[open] > summary > svg { transform: rotate(90deg); }
+.activity-round-time { color: var(--text-primary); font-weight: 600; }
+.activity-round-preview { color: var(--text-secondary); font-weight: 400; flex: 1; }
+.activity-round[open] .activity-round-preview { visibility: hidden; }
+@media (pointer: coarse) { .activity-round > summary { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) {
+  .activity-round > summary, .activity-round > summary > svg { transition: none; }
+}
+.activity-round-errors { display: inline-flex; align-items: center; gap: 3px; color: var(--status-cancelled-fg); }
+.activity-round-events .log-line { scroll-margin-top: calc(var(--activity-top, 0px) + 40px); }
+.turn-boundary {
+  display: flex;
+  align-items: center;
+  height: 16px;
+  padding-inline: 8px;
+  gap: 4px;
+  color: var(--text-muted);
+  cursor: pointer;
+  &::before { content: ""; width: 36px; border-top: 1px solid var(--border-default); }
+  &:is(:hover, :focus-visible) .log-chevron { opacity: 1; }
+}
+@media (hover: hover) and (pointer: fine) {
+  .turn-boundary .log-chevron { opacity: 0; }
+}
+@media (pointer: coarse) { .turn-boundary { height: 24px; } }
 /* Keep long logs searchable and keyboard accessible while skipping offscreen
    layout. A collapsed row must forget its previously expanded height. */
-.activity-list > .activity-row:not([data-kind="message"], [data-error], .activity-reasoning-group) {
+:is(.activity-list, .activity-round-events) > .activity-row:not([data-kind="message"], [data-error], .activity-reasoning-group, .activity-turn-group) {
   content-visibility: auto;
   contain-intrinsic-block-size: auto 260px;
   &:not([data-expanded]) { block-size: 36px; }
@@ -178,25 +230,6 @@
   font-family: var(--font-mono);
   width: 8ch;
   font-variant-numeric: tabular-nums;
-}
-/* Keep the stamp inside its original 8ch column and the 36px row. The
-   rail can be offscreen on touch or still waiting for the source page. */
-.log-source {
-  position: absolute;
-  width: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-.log-line:is(:hover, :focus) .log-time:has(.log-source) {
-  line-height: 12px;
-}
-.log-line:is(:hover, :focus) .log-source {
-  display: block;
-  position: static;
-  width: auto;
-  clip-path: none;
-  font-family: var(--font-sans);
-  color: var(--accent);
 }
 .log-kind {
   display: grid;
@@ -242,7 +275,7 @@
 }
 .log-line:is(:hover, :focus-visible) .log-chevron { opacity: 1; }
 .log-line[aria-expanded="true"] .log-chevron,
-.activity-reasoning-disclosure[open] > summary .log-chevron {
+.activity-disclosure[open] > summary .log-chevron {
   transform: rotate(90deg);
   opacity: 1;
 }
@@ -359,10 +392,10 @@
   font-size: 11px;
   cursor: pointer;
 }
-.activity-reasoning-disclosure summary {
+.activity-disclosure summary {
   list-style: none;
 }
-.activity-reasoning-disclosure summary::-webkit-details-marker {
+.activity-disclosure summary::-webkit-details-marker {
   display: none;
 }
 .activity-live-anchor {
@@ -460,4 +493,16 @@
   .log-line {
     gap: 4px;
   }
+}
+
+.activity-waiting { padding-block: var(--space-5); }
+.activity-waiting p { margin: 0 0 var(--space-2); }
+.activity-waiting .text-muted { font-size: var(--type-fact); }
+.activity-excerpt {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
 }

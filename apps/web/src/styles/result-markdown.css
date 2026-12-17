@@ -52,8 +52,7 @@
   margin: var(--space-2) 0;
   font-size: var(--text-sm);
 }
-/* Wide tables scroll inside their own container, never the dialog or pane.
-   Prose cells wrap naturally; inline code stays unwrapped. */
+/* Keep genuinely wide tables inside their own container. */
 .result-table-scroll {
   max-width: 100%;
   margin: var(--space-2) 0;
@@ -87,4 +86,99 @@
   color: var(--text-muted);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+}
+
+/* GFM already supplies the task marker. Keep wrapped lines aligned with the text. */
+.result-markdown li.task-list-item { list-style: none; position: relative; }
+.result-markdown .task-list-item input[type="checkbox"] {
+  position: absolute;
+  inset-inline-start: -1.35em;
+  top: .35em;
+  width: 1em;
+  height: 1em;
+  margin: 0;
+  appearance: none;
+  border: 1px solid var(--text-muted);
+  border-radius: 3px;
+  &:checked { background: var(--text-secondary); border-color: transparent; }
+  &:checked::after {
+    content: "";
+    position: absolute;
+    inset: 12% 30% 22% 32%;
+    border: solid var(--bg-surface);
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(45deg);
+  }
+}
+.result-markdown ul ul { list-style-type: circle; }
+
+/* Reports share the reader's width. Preserve whitespace when a long command wraps. */
+:is(.bench-result, .round-result) .result-markdown {
+  & pre { white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; line-height: 1.5; }
+  & pre code { white-space: inherit; }
+  & .result-code { position: relative; margin-block: var(--space-3); }
+  & .result-code pre { margin: 0; padding-inline-end: 44px; }
+  & .result-code button {
+    position: absolute;
+    inset: 6px 6px auto auto;
+  }
+  & :is(th, td) {
+    min-width: 4.5em;
+    padding: 7px 8px;
+    border-width: 0 0 1px;
+    overflow-wrap: break-word;
+    font-variant-numeric: tabular-nums;
+  }
+  & th { background: transparent; color: var(--text-secondary); border-color: var(--border-default); }
+  & :is(th, td) :is(code, a) { overflow-wrap: anywhere; }
+  & :is(th, td) code { white-space: normal; }
+  & :is(th, td):first-child { padding-inline-start: 0; }
+  & :is(th, td):last-child { padding-inline-end: 0; }
+  & :not(pre) > code {
+    box-decoration-break: clone;
+    background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+    padding-inline: .2em;
+  }
+  & :is(th, td) :not(pre) > code, & :is(th, td) > code { background: transparent; padding: 0; }
+  & hr { margin-block: var(--space-5); border-color: var(--border-subtle); }
+}
+@container reader (max-width: 500px) {
+  :is(.bench-result, .round-result) .result-markdown :is(th, td) {
+    min-width: 4.5em;
+    padding-inline: 4px;
+    font-size: var(--type-fact);
+    line-height: 1.5;
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  .result-code:not(:hover, :focus-within) .icon-button { opacity: 0; }
+}
+@media (pointer: coarse) {
+  .result-code .icon-button { width: 36px; height: 36px; inset: 2px 2px auto auto; }
+}
+
+/* Five or more columns leave too little room to compare values on phones. */
+@container reader (max-width: 440px) {
+  :is(.bench-result, .round-result) .result-wide-table {
+    display: block;
+    & thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    & tbody, & tr { display: block; }
+    & tr { padding-block: var(--space-2); border-bottom: 1px solid var(--border-subtle); }
+    & tr:first-child { padding-block-start: 0; }
+    & tr td[data-column] {
+      display: grid;
+      grid-template-columns: 29% minmax(0, 1fr);
+      column-gap: 3%;
+      padding: 2px 0;
+      border: 0;
+      text-align: start !important;
+      overflow-wrap: anywhere;
+      font-size: var(--type-body);
+      min-height: 1.75em;
+    }
+    & td[data-column]::before {
+      content: attr(data-column) / "";
+      color: var(--text-muted);
+    }
+  }
 }

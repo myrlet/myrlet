@@ -30,24 +30,47 @@ describe("ResultAndArtifacts Task Result presence", () => {
     expect(screen.queryByText("None yet")).toBeNull();
   });
 
+  it("copies one fenced block without prose, soft wraps or the renderer's trailing newline", async () => {
+    const code = "if ready:\n    print('" + "long".repeat(40) + "')\n\n    send()";
+    const markdown = `Check this first.\n\n\`\`\`python\n${code}\n\`\`\`\n\nNext step.`;
+    const copy = renderDeliverables(makeTaskRecord("code", { deliverable: withResult(markdown) }));
+    fireEvent.click(await screen.findByRole("button", { name: "Copy code" }));
+    expect(copy).toHaveBeenCalledWith("code", code);
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(copy).toHaveBeenLastCalledWith("Task Result", markdown);
+  });
+
+  it("reuses rendered column names for narrow reports without flattening cell content", async () => {
+    const markdown = "| Host | **Build** | Size | State | Notes |\n|---|---|---|---|---|\n| Mac | `arm64` | 20MB | Ready | [Log](https://example.org) |";
+    renderDeliverables(makeTaskRecord("wide", { deliverable: withResult(markdown) }));
+    const table = await screen.findByRole("table");
+    expect(within(table).getAllByRole("columnheader")).toHaveLength(5);
+    expect(within(table).getAllByRole("cell").map(cell => cell.dataset.column))
+      .toEqual(["Host", "Build", "Size", "State", "Notes"]);
+    expect(within(table).getByRole("link", { name: "Log" }).getAttribute("href")).toBe("https://example.org");
+  });
+
   it("navigates rendered sections without treating quotations or code samples as chapters", async () => {
     const markdown = ["# Report", "## Work", "> ## Quote", "### Detail", "```", "## Example", "```", "## Checks"].join("\n\n");
     const view = render(<ResultAndArtifacts task={makeTaskRecord("sections", { deliverable: withResult(markdown) })} />);
-    const nav = await screen.findByRole("navigation", { name: "Result sections" });
-    expect(within(nav).getAllByRole("button").map(button => button.textContent)).toEqual(["Work", "Checks"]);
+    const outline = await screen.findByRole("button", { name: "Result outline" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.click(outline);
+    const menu = await screen.findByRole("menu", { name: "Result outline" });
+    expect(within(menu).getAllByRole("menuitem").map(item => item.textContent))
+      .toEqual(["Top of deliverables", "Work", "Checks"]);
     const checks = screen.getByRole("heading", { name: "Checks" });
     checks.scrollIntoView = vi.fn();
-    const button = within(nav).getByRole("button", { name: "Checks" });
-    fireEvent.click(button);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Checks" }));
+    await waitFor(() => expect(document.activeElement).toBe(checks));
     expect(checks.scrollIntoView).toHaveBeenCalledWith({ block: "start" });
-    expect(document.activeElement).toBe(checks);
-    expect(button.getAttribute("aria-current")).toBe("location");
     const top = view.container.querySelector<HTMLElement>(".bench-outputs")!;
     top.scrollIntoView = vi.fn();
-    fireEvent.click(screen.getByRole("button", { name: "Top of deliverables" }));
-    expect(document.activeElement).toBe(top);
+    fireEvent.click(outline);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Top of deliverables" }));
+    await waitFor(() => expect(document.activeElement).toBe(top));
     view.rerender(<ResultAndArtifacts task={makeTaskRecord("sections", { deliverable: withResult("# Short") })} />);
-    await waitFor(() => expect(screen.queryByRole("navigation")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Result outline" })).toBeNull());
   });
 
   it("states the empty case for a Task with no Result, links or artifacts", () => {

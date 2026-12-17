@@ -2,7 +2,7 @@ import { Copy } from "lucide-react";
 import type { TaskRecord } from "../../api/types";
 import { tokenCount } from "../../model/triage";
 import { RUN_END_OUTCOME_LABELS, formatCount, formatTimestamp } from "../../format";
-import { TokenBar } from "./TokenUsage";
+import { formatTokens, TokenBar } from "./TokenUsage";
 
 /** Task-wide run facts stay visible when the reader switches tabs or filters Activity. */
 export function RunTelemetry({ task, onCopyText }: {
@@ -14,7 +14,7 @@ export function RunTelemetry({ task, onCopyText }: {
   const session = run?.sessionId;
   const tokens = tokenCount(rounds.usage);
   const hasCache = rounds.usage?.cacheReadTokens != null || rounds.usage?.cacheWriteTokens != null;
-  const usageSummary = tokens === null ? (hasCache ? "Cache only" : "Not reported") : `${formatCount(tokens)} tok`;
+  const usageSummary = tokens === null ? (hasCache ? "Cache only" : null) : `${formatTokens(tokens)} tok`;
   const events = [
     ["Claimed", claimedAtMs], ["Started", run?.startedAtMs],
     ["Ended", run?.endedAtMs], ["Released", task.claimReleasedAtMs],
@@ -22,10 +22,12 @@ export function RunTelemetry({ task, onCopyText }: {
   const times = events.flatMap(([label, ms]) => ms == null ? [] : [{ label, stamp: formatTimestamp(ms) }]);
   const date = times.length > 1 && times.every(({ stamp }) => stamp.slice(0, 10) === times[0].stamp.slice(0, 10))
     ? times[0].stamp.slice(0, 10) : null;
+  const hasRun = times.length > 0 || run?.endOutcome || session;
+  if (!hasRun && !usageSummary) return null;
   return (
     <section className="context-section" aria-label="Run details">
-      <h3>Run{date && <span className="tabular">{date}</span>}</h3>
-      <dl className="context-values">
+      {hasRun && <h3>Run{date && <span className="tabular">{date}</span>}</h3>}
+      {hasRun && <dl className="context-values">
         {times.map(({ label, stamp }) => (
           <div key={label}><dt>{label}</dt><dd title={stamp}>{date ? stamp.slice(11) : stamp}</dd></div>
         ))}
@@ -43,9 +45,11 @@ export function RunTelemetry({ task, onCopyText }: {
             </dd>
           </div>
         )}
-      </dl>
-      <h3>Usage <span className="tabular">{usageSummary}</span></h3>
-      {rounds.usage && <TokenBar usage={rounds.usage} />}
+      </dl>}
+      {usageSummary && rounds.usage && <>
+        <h3>Usage <span className="tabular" title={tokens === null ? undefined : `${formatCount(tokens)} tokens`}>{usageSummary}</span></h3>
+        <TokenBar usage={rounds.usage} />
+      </>}
     </section>
   );
 }

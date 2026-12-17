@@ -59,6 +59,7 @@ export function ActivitySpark({
   const targeted = cursor == null ? undefined : indices.get(cursor);
   const index = targeted !== undefined && (!view.width || (targeted >= first && targeted <= end))
     ? targeted : visibleIndex;
+  const source = ordered[index].roundNumber;
   const hover = preview === "keyboard" ? index : preview == null ? null : indices.get(preview);
   const active = hover == null ? undefined : ordered[hover];
   const current = ordered[index];
@@ -101,7 +102,7 @@ export function ActivitySpark({
       aria-valuemin={1}
       aria-valuemax={ordered.length}
       aria-valuenow={index + 1}
-      aria-valuetext={currentValueText}
+      aria-valuetext={`${source == null ? "" : `Round ${source} · `}${currentValueText}`}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -162,7 +163,7 @@ export function ActivitySpark({
           data-above={hover <= first + 1 || undefined}
           style={{ left: `${positions[hover] * 100}%`, transform: `translateX(-${positions[hover] * 100}%)` }}
         >
-          #{active.seq} ·{" "}
+          {active.roundNumber != null && `Round ${active.roundNumber} · `}#{active.seq} ·{" "}
           {activeTime != null && (
             <>
               <ActivityTime ms={activeTime.ms} timeSource={activeTime.source} /> ·{" "}

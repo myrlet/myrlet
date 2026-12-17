@@ -374,3 +374,29 @@ it("explains a blank manual draft without offering a task mutation", () => {
   expect(screen.getByText("A prompt is needed before this draft can run.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /trigger/i })).toBeNull();
 });
+
+it("omits the stepper for a single Task", () => {
+  open(makeTaskRecord("single"));
+  expect(screen.queryByText("1 / 1")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Next task" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Previous task" })).toBeNull();
+});
+
+it("keeps Activity selected and offers useful content while the first event is pending", async () => {
+  const task = makeTaskRecord("quiet", { status: "running", activityCount: 0, task: { prompt: "Inspect deployment notes" } });
+  open(task);
+  expect(screen.getByRole("tab", { name: "Activity", selected: true })).toBeTruthy();
+  expect(screen.getByText("Inspect deployment notes")).toBeTruthy();
+  expect(screen.queryByText("Active time")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "View instructions" }));
+  expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Instructions", selected: true }));
+  expect(await screen.findByText("Inspect deployment notes")).toBeTruthy();
+});
+
+it("offers a reported result before the prompt on a quiet live task", async () => {
+  open(makeTaskRecord("quiet", { status: "running", task: { prompt: "Initial request" },
+    deliverable: makeDeliverable({ result: { markdown: "# Findings", sha256: "a".repeat(64), recordedAtMs: 1 } }) }));
+  expect(screen.queryByText("Initial request")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "View deliverables" }));
+  expect(await screen.findByRole("heading", { name: "Findings" })).toBeTruthy();
+});

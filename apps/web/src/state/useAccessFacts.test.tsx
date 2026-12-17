@@ -11,14 +11,14 @@ afterEach(cleanup);
 
 const worker = makeWorker("one");
 const testing: SpaceGrantList = { spaceId: "testing", grants: [
-  { workerId: worker.workerId, spaceId: "testing", level: "execute", createdAtMs: 1, updatedAtMs: 1 },
+  { workerId: worker.workerId, spaceId: "testing", level: "collaborate", createdAtMs: 1, updatedAtMs: 1 },
 ] };
 
 it("keeps implicit access, explicit grants, trust and missing facts distinct", () => {
   expect(spaceAccess(worker, "general")).toBe("Collaborate");
   expect(spaceAccess({ ...worker, approval: "pending" }, "general")).toBe("Pending approval");
   expect(spaceAccess({ ...worker, revoked: true }, "testing", testing)).toBe("Revoked");
-  expect(spaceAccess(worker, "testing", testing)).toBe("Execute");
+  expect(spaceAccess(worker, "testing", testing)).toBe("Collaborate");
   expect(spaceAccess(worker, "elsewhere", testing)).toBeNull();
   expect(spaceAccess(worker, "testing", null)).toBeNull();
   expect(spaceAccess(makeWorker("two"), "testing", testing)).toBe("No grant");

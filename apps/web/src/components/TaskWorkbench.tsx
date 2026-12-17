@@ -5,6 +5,7 @@ import { hasResult } from "../model/taskResult";
 import { isLiveState, isTaskTerminal } from "../model/taskState";
 import type { WorkspaceHub } from "../state/workspaceHub";
 import type { useWorkspaceNavigation } from "../state/useWorkspaceNavigation";
+import { DialogClose } from "../shared/ui/Dialog";
 import { WorkbenchShell } from "./WorkbenchShell";
 import { SelectionLine } from "../shared/ui/SelectionLine";
 import { Tooltip } from "../shared/ui/Tooltip";
@@ -12,7 +13,7 @@ import { TaskActions } from "./taskDetail/TaskActions";
 import { DetailErrorNotice } from "./taskDetail/DetailErrorNotice";
 import { InlineExecutionDetails } from "./taskDetail/InlineExecutionDetails";
 import { ResultAndArtifacts } from "./taskDetail/ResultAndArtifacts";
-import { useRoundDetail } from "../state/useRoundHistory";
+import { useRoundDetail, useTaskRoundHistory } from "../state/useRoundHistory";
 import { QueueDiagnostic } from "./taskDetail/QueueDiagnostic";
 import { RoundList } from "./taskDetail/RoundList";
 import { hasTaskInstructions, TaskInstructions } from "./taskDetail/TaskInstructions";
@@ -116,10 +117,11 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
   const queueInReader = mode === "Activity" && showQueue;
   const activityLabel = showBlockers ? "Blockers" : showQueue ? "Queue" : "Activity";
   const blockersInReader = mode === "Activity" && showBlockers;
-  const cancelledWithoutOutput = task?.status === "cancelled" && !hasResult(task) &&
-    !task.deliverable.artifacts.length && !task.deliverable.links.length;
+  const hasOutput = task && (hasResult(task) || task.deliverable.artifacts.length > 0 || task.deliverable.links.length > 0);
+  const cancelledWithoutOutput = task?.status === "cancelled" && !hasOutput;
   const total = reading?.order.length ?? 0;
   const selectedRound = choice?.round ?? task?.rounds.current ?? task?.rounds.observed ?? 0;
+  const history = useTaskRoundHistory(task, clientRef);
   const roundRead = useRoundDetail({
     taskId: task?.id ?? null,
     number: selectedRound || null,
@@ -202,7 +204,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
       label="Task workbench"
       className="task-workbench"
       onClose={clearSelection}
-      onStep={step}
+      onStep={total > 1 && index >= 0 ? step : undefined}
       fallbackRef={source.current ? {
         get current() {
           const entry = Array.from(document.querySelectorAll<HTMLElement>(".atlas-node, .atlas-compact-row"))
@@ -219,11 +221,16 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
       header={
         <>
           <div className="bench-nav">
-            <button type="button" onClick={nav.returnToOrigin} aria-label={`Back to ${reading?.origin}`}>
-              <ArrowLeft size={15} />
-              {reading?.origin}
-            </button>
-            <div className="bench-stepper">
+            {reading?.origin === "List" ? (
+              <button type="button" onClick={nav.returnToOrigin} aria-label="Back to List">
+                <ArrowLeft size={15} />List
+              </button>
+            ) : (
+              <DialogClose aria-label={`Back to ${reading?.origin}`}>
+                <ArrowLeft size={15} />{reading?.origin}
+              </DialogClose>
+            )}
+            {total > 1 && index >= 0 && <div className="bench-stepper">
               <Tooltip label="Previous task (K)">
                 <button type="button" aria-label="Previous task" disabled={index <= 0} onClick={() => step(-1)}>
                   <ArrowUp size={14} />
@@ -239,10 +246,8 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                   <ArrowDown size={14} />
                 </button>
               </Tooltip>
-              <span className="tabular">
-                {index < 0 ? "—" : index + 1} / {total}
-              </span>
-            </div>
+              <span className="tabular">{index + 1} / {total}</span>
+            </div>}
             {!!reading?.stack.length && (
               <button
                 type="button"
@@ -325,7 +330,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
             {!coordination && task.rounds.observed > 0 && (
               <RoundList
                 task={task}
-                clientRef={clientRef}
+                history={history}
                 active={mode === "Round history"}
                 selectedNumber={selectedRound}
                 selectedDetail={roundRead.detail}
@@ -406,9 +411,15 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                       <TaskInstructions task={task} onCopyText={onCopyText} />
                     ) : (
                       <InlineExecutionDetails
+                        rounds={history.rounds}
                         task={task}
                         clientRef={clientRef}
                         activityHint={hub.activityHint}
+                        fallback={isLiveState(task) && (hasOutput || hasInstructions) ? {
+                          label: hasOutput ? "View deliverables" : "View instructions",
+                          text: hasOutput ? task.deliverable.result?.markdown ?? "" : task.task.prompt,
+                          open: () => openView(hasOutput ? "Deliverables" : "Instructions"),
+                        } : undefined}
                         onCopyText={onCopyText}
                       />
                     )}

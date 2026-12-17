@@ -19,6 +19,7 @@ export interface ActivityUiState {
   readonly filter: ActivityFilter;
   readonly query: string;
   readonly expanded: ReadonlySet<number>;
+  readonly openBySeq?: Map<number, boolean>;
 }
 
 export interface ActivityUiCache {

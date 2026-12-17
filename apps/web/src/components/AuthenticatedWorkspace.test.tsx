@@ -671,7 +671,7 @@ describe("AuthenticatedWorkspace sign-out guard", () => {
 it("only loads Inbox for a confirmed Admin and immediately discards it after access loss", async () => {
   const client = new HubClient({ baseUrl: "" });
   const list = vi.spyOn(client, "listInbox").mockResolvedValue({
-    messages: [{ id: "sample", senderWorkerId: WORKER.workerId, taskId: null, markdown: "Review handoff",
+    messages: [{ id: "sample", senderWorkerId: WORKER.workerId, taskId: "task-id", markdown: "Review handoff",
       createdAtMs: 1, readAtMs: null }], nextCursor: null,
   });
   const app = (adminAuthorization: "confirmed" | "denied" | "unknown") => (
@@ -690,4 +690,31 @@ it("only loads Inbox for a confirmed Admin and immediately discards it after acc
   expect(screen.queryByRole("dialog", { name: "Inbox" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Inbox" })).toBeNull();
   expect(list).toHaveBeenCalledTimes(1);
+});
+
+it("returns from worker inspection to the same queued task, tab and keyboard target", async () => {
+  const calls: (string | null)[] = [];
+  const client = new HubClient({ baseUrl: "" });
+  vi.spyOn(client, "listInbox").mockResolvedValue({ messages: [], nextCursor: null });
+  vi.spyOn(client, "getTaskEligibility").mockResolvedValue({ taskId: OTHER.id, claimable: true, blockedBy: [], diagnostics: {
+    onlineEligibleWorkerCount: 0, missingCapabilities: [], workerWithPreferredRoleOnline: null,
+    workerWithPreferredExecutorKindOnline: null, queuedForMs: 3200,
+  } });
+  render(<Harness calls={calls} client={client} tasks={[OTHER, TARGET]} />);
+  fireEvent.click(screen.getByRole("button", { name: /Other visible — Queued/ }));
+  const inspect = await screen.findByRole("button", { name: "Inspect workers" });
+  inspect.focus();
+  fireEvent.click(inspect);
+  const workers = screen.getByRole("dialog", { name: "Workers and pairing" });
+  fireEvent.click(within(workers).getByRole("button", { name: "Back to task" }));
+  await waitFor(() => expect(document.activeElement).toBe(inspect));
+  expect(screen.getByRole("tabpanel", { name: "Queue" })).toBeTruthy();
+  expect(calls).toEqual([OTHER.id]);
+
+  fireEvent.click(inspect);
+  fireEvent.click(await screen.findByRole("button", { name: "Filtered target" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to Workers" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to task" }));
+  expect(await screen.findByRole("button", { name: "Inspect workers" })).toBeTruthy();
+  expect(calls).toEqual([OTHER.id, TARGET.id, null, OTHER.id]);
 });

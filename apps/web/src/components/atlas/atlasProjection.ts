@@ -14,7 +14,7 @@
 import type { SnapshotTaskSummary, TaskState } from "../../api/types";
 import { isTaskTerminal } from "../../model/taskState";
 import type { SpatialGroup, StandaloneZone } from "../spatialLayout";
-import { GROUP_HEADER_HEIGHT, GROUP_PADDING, STANDALONE_HEADER_HEIGHT } from "../spatialLayout";
+import { FRAME_RIGHT_GUTTER, GROUP_HEADER_HEIGHT, GROUP_PADDING, STANDALONE_HEADER_HEIGHT } from "../spatialLayout";
 import {
   NODE_HEIGHT,
   NODE_HEIGHT_COMPACT,
@@ -25,12 +25,6 @@ import type { AtlasPosition } from "../workAtlasLayout";
 const WORLD_COL_STEP = NODE_WIDTH + 12;
 const WORLD_COMPACT_ROW_STEP = NODE_HEIGHT_COMPACT + 12;
 const WORLD_STD_ROW_STEP = NODE_HEIGHT + 12;
-
-/**
- * Right-side gutter inside group/standalone frames so right-column loopback
- * dependency arcs (max cubic Bezier excursion ~69px) stay fully enclosed.
- */
-export const FRAME_RIGHT_GUTTER = 76;
 
 type CurveStop = readonly [number, number];
 
@@ -86,8 +80,13 @@ function piecewiseLerp(scale: number, stops: readonly CurveStop[]): number {
 
 export interface AtlasCardMetrics {
   readonly width: number;
+  readonly widths?: ReadonlyMap<string, number>;
   readonly compactHeight: number;
   readonly standardHeight: number;
+}
+
+export function cardWidthFor(metrics: AtlasCardMetrics, id: string) {
+  return metrics.widths?.get(id) ?? metrics.width;
 }
 
 export interface AtlasAxisScales {
@@ -201,6 +200,8 @@ export function projectSpatialFrames(
       bottom = Math.max(bottom, pos.y + h);
     }
     if (!Number.isFinite(minX)) {
+      maxRight = Math.max(maxRight, group.x + group.width);
+      maxBottom = Math.max(maxBottom, group.y + group.height);
       return group;
     }
     const x = minX - GROUP_PADDING;

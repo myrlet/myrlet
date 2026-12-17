@@ -8,6 +8,9 @@ export function DropdownMenu({
   className,
   align = "end",
   matchWidth,
+  onOpenChange,
+  onOpenChangeComplete,
+  finalFocus,
 }: {
   label: string;
   trigger: ReactElement;
@@ -15,15 +18,19 @@ export function DropdownMenu({
   className?: string;
   align?: "start" | "end";
   matchWidth?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  onOpenChangeComplete?: (open: boolean) => void;
+  finalFocus?: () => boolean;
 }) {
   return (
-    <Menu.Root modal={false}>
+    <Menu.Root modal={false} onOpenChange={onOpenChange} onOpenChangeComplete={onOpenChangeComplete}>
       <Menu.Trigger render={trigger} />
       <Menu.Portal>
         <Menu.Positioner align={align} sideOffset={6} collisionPadding={8} className="z-popover">
           <Menu.Popup
             aria-label={label}
-            className={`ui-popup flex max-h-[var(--available-height)] max-w-[calc(100vw-16px)] flex-col overflow-auto rounded-control border border-line bg-raised p-1 text-ink shadow-xl ${matchWidth ? "w-[var(--anchor-width)]" : ""} ${className ?? ""}`}
+            finalFocus={finalFocus}
+            className={`ui-popup flex max-h-[min(var(--menu-max-height,100vh),var(--available-height))] max-w-[calc(100vw-16px)] flex-col overflow-auto rounded-control border border-line bg-raised p-1 text-ink shadow-xl ${matchWidth ? "w-[var(--anchor-width)]" : ""} ${className ?? ""}`}
           >
             {children}
           </Menu.Popup>

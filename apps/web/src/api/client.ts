@@ -15,17 +15,23 @@ import type {
   CreateCapabilityResponse,
   CreateEnrollmentCodeRequest,
   CreateEnrollmentCodeResponse,
+  CreateSpaceRequest,
+  DeleteSpaceGrantResponse,
+  DeleteSpaceResponse,
   GlobalSnapshot,
   InboxMessage,
   InboxPage,
   PromptListResponse,
   PromptRecord,
+  PutSpaceGrantRequest,
   RemoveCapabilityResponse,
   RemovePromptResponse,
   RotateWorkerResponse,
   RoundDetail,
   RoundPage,
   SecurityTrustSettings,
+  Space,
+  SpaceGrant,
   SpaceGrantList,
   SpaceListResponse,
   TaskEligibility,
@@ -36,6 +42,7 @@ import type {
   TaskTreeResponse,
   UpdatePromptRequest,
   UpdateSecurityTrustRequest,
+  UpdateSpaceRequest,
   WorkerDetail,
   WorkerUpdateRequest,
   WorkerUpdateResponse,
@@ -329,9 +336,50 @@ export class HubClient {
     return this.request("GET", `/v1/spaces/${encodeURIComponent(id)}/grants`, { signal });
   }
 
+  /** Create or change one explicit per-Space Worker grant (Admin only). */
+  async putSpaceGrant(
+    spaceId: string,
+    workerId: string,
+    request: PutSpaceGrantRequest,
+  ): Promise<SpaceGrant> {
+    return this.request<SpaceGrant>(
+      "PUT",
+      `/v1/spaces/${encodeURIComponent(spaceId)}/grants/${encodeURIComponent(workerId)}`,
+      { body: request },
+    );
+  }
+
+  /** Revoke one explicit per-Space Worker grant (Admin only). */
+  async deleteSpaceGrant(
+    spaceId: string,
+    workerId: string,
+  ): Promise<DeleteSpaceGrantResponse> {
+    return this.request<DeleteSpaceGrantResponse>(
+      "DELETE",
+      `/v1/spaces/${encodeURIComponent(spaceId)}/grants/${encodeURIComponent(workerId)}`,
+    );
+  }
+
   /** The Space catalog (Owner/Admin). */
   async listSpaces(): Promise<SpaceListResponse> {
     return this.request<SpaceListResponse>("GET", "/v1/spaces");
+  }
+
+  /** Create one Space (Admin only); duplicate ID returns `409`. */
+  async createSpace(request: CreateSpaceRequest): Promise<Space> {
+    return this.request<Space>("POST", "/v1/spaces", { body: request });
+  }
+
+  /** Rename one Space (Admin only). */
+  async updateSpace(id: string, request: UpdateSpaceRequest): Promise<Space> {
+    return this.request<Space>("PATCH", `/v1/spaces/${encodeURIComponent(id)}`, {
+      body: request,
+    });
+  }
+
+  /** Delete an unreferenced Space (Admin only); `general` or referenced returns `409`. */
+  async deleteSpace(id: string): Promise<DeleteSpaceResponse> {
+    return this.request<DeleteSpaceResponse>("DELETE", `/v1/spaces/${encodeURIComponent(id)}`);
   }
 
   /** Add one capability; a duplicate name returns `409`. */

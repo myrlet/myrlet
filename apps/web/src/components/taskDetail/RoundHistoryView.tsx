@@ -123,7 +123,7 @@ function RoundDetailView({
             </button>
           </>
         }>
-          <MarkdownText markdown={result} />
+          <MarkdownText onCopyText={onCopyText} markdown={result} />
         </DetailSection>
       ) : (
         <p className="round-result-empty" role="status">

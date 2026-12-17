@@ -15,6 +15,7 @@ import {
   BookText,
   Cpu,
   ChevronRight,
+  FolderKanban,
   Layers,
   KeyRound,
   Keyboard,
@@ -217,6 +218,7 @@ export interface RightIslandProps {
   readonly disconnectPending?: boolean;
   readonly onOpenShortcuts: () => void;
   readonly onOpenWorkers: () => void;
+  readonly onOpenSpaces: () => void;
   readonly onOpenPrompts: () => void;
   readonly onOpenCapabilities: () => void;
   readonly onOpenAdminAccess: () => void;
@@ -235,6 +237,7 @@ export function RightIsland(props: RightIslandProps) {
     disconnectPending,
     onOpenShortcuts,
     onOpenWorkers,
+    onOpenSpaces,
     onOpenPrompts,
     onOpenCapabilities,
     onOpenAdminAccess,
@@ -316,6 +319,17 @@ export function RightIsland(props: RightIslandProps) {
         >
           <Layers size={14} aria-hidden="true" />
           <span className="settings-menu-item-label">Manage workers</span>
+          <ChevronRight size={13} aria-hidden="true" />
+        </MenuItem>
+
+        <MenuItem
+          className="settings-menu-item"
+          onClick={() => {
+            onOpenSpaces();
+          }}
+        >
+          <FolderKanban size={14} strokeWidth={1.75} aria-hidden="true" />
+          <span className="settings-menu-item-label">Spaces</span>
           <ChevronRight size={13} aria-hidden="true" />
         </MenuItem>
 

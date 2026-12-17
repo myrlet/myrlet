@@ -1,18 +1,18 @@
 import { useWorkspaceStore } from "../../state/useWorkspaceStore";
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, useState } from "react";
+import { ArrowUpRight, ChevronDown, ChevronRight, Layers } from "lucide-react";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { compareSlotOrder } from "../../model/taskRouting";
 import { holdsClaim, isLiveState } from "../../model/taskState";
-import { isWorkerSchedulable, workerLabel } from "../../model/workerPresence";
+import { workerLabel } from "../../model/workerPresence";
 import { useTaskCardFacts, useTaskPresentation } from "../../state/TaskCardFacts";
 import { nodeHeightFor } from "../workAtlasLayout";
 import { slotLabel } from "../../format";
 import { TaskCard, taskCardAriaParts } from "../TaskCard";
-import { HarnessGlyph, harnessName } from "./WorkerInventory";
 import { ClusterSlotSummary } from "./WorkerClusterSlots";
 import { LaneNavigation } from "./LaneNavigation";
 import { WorkerLaneHeader } from "./WorkerLaneHeader";
-import { sortWorkers } from "./workerFilters";
+import { sortWorkers, workerState } from "./workerFilters";
 
 interface Props {
   tasks: readonly SnapshotTaskSummary[];
@@ -33,7 +33,7 @@ function LaneTask({ task, selected, onOpen }: { task: SnapshotTaskSummary; selec
       style={{ minHeight: nodeHeightFor(task) }}
       data-task-id={task.id}
       data-status={task.status}
-      onClick={event => {
+      onClick={(event) => {
         // Text and metrics share the card hit area. Always restore focus to
         // this card after closing a workbench opened from any of them.
         event.currentTarget.querySelector<HTMLElement>(".triage-open")?.focus({ preventScroll: true });
@@ -52,12 +52,13 @@ function LaneTask({ task, selected, onOpen }: { task: SnapshotTaskSummary; selec
 }
 
 export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, onSelectTask }: Props) {
-  const columns = useRef<HTMLDivElement>(null);
+  const sections = useRef<HTMLDivElement>(null);
+  const [stagingOpen, setStagingOpen] = useState(false);
   const onSelectWorker = useWorkspaceStore((s) => s.openWorkersWorkbench);
   const { staging, lanes, order } = useMemo(() => {
     const staging = ["held", "queued", "draft"].flatMap((status) => tasks.filter((task) => task.status === status));
     const active = new Map<string, SnapshotTaskSummary[]>();
-    // Idle and closing Tasks still occupy a Slot, so they stay in the Worker's lane.
+    // Idle and closing Tasks still occupy a Slot, so they stay in the Worker's section.
     for (const task of tasks) {
       if (!holdsClaim(task) || !task.claimedWorkerId) continue;
       const group = active.get(task.claimedWorkerId) ?? [];
@@ -71,6 +72,7 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
     const order = [...staging, ...lanes.flatMap((l) => l.claims)].map((t) => t.id);
     return { staging, lanes, order };
   }, [tasks, workers]);
+
   const card = (task: SnapshotTaskSummary) => (
     <LaneTask
       key={task.id}
@@ -79,6 +81,7 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
       onOpen={() => onSelectTask(task.id, order)}
     />
   );
+
   const counts = ["held", "queued", "draft"]
     .map((status) => {
       const count = staging.filter((t) => t.status === status).length;
@@ -86,6 +89,7 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
     })
     .filter(Boolean)
     .join(" · ");
+
   return (
     <section
       className="worker-slots-view flex h-full min-h-0 w-full flex-col bg-canvas"
@@ -93,51 +97,87 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
       data-staging-empty={!staging.length || undefined}
     >
       <ClusterSlotSummary workers={workers} tasks={relationTasks ?? tasks} />
-      <LaneNavigation columns={columns} lanes={lanes} waiting={staging.length} />
-      <div ref={columns} className="worker-columns">
-        <section className="worker-column grid w-[min(320px,calc(100vw-24px))] shrink-0 gap-3" aria-label="Staging" tabIndex={-1}>
-          <header className="staging-head">
-            <strong>Staging</strong>
-            {counts && <span className="lane-count">{counts}</span>}
-          </header>
-          {staging.map(card)}
-          {!staging.length && <p className="lane-empty">No tasks waiting</p>}
-        </section>
-        {lanes.map(({ worker, claims }) => {
-          const slots = worker.inventory?.slots;
-          const free = slots == null ? null : Math.max(0, slots - worker.activeTasks);
-          const backends = [...new Set(worker.inventory?.executors.map(e => e.kind))];
-          return (
+      <LaneNavigation sections={sections} lanes={lanes} waiting={staging.length} />
+      <div ref={sections} className="worker-sections">
+        <div className="worker-sections-inner">
+          {staging.length > 0 && (
             <section
-              key={worker.workerId}
-              className="worker-column grid w-[min(320px,calc(100vw-24px))] shrink-0 gap-3"
+              className="worker-staging-bar"
+              aria-label="Staging"
+              data-lane-anchor="staging"
+              data-open={stagingOpen || undefined}
               tabIndex={-1}
-              aria-label={workerLabel(worker)}
             >
-              <WorkerLaneHeader worker={worker} claims={claims} onSelect={() => onSelectWorker(worker.workerId)} />
-              {claims.map(card)}
-              {worker.activeTasks > claims.length && (
-                <p className="lane-empty">{worker.activeTasks - claims.length} claims outside this view</p>
+              <button
+                type="button"
+                className="worker-staging-toggle"
+                aria-expanded={stagingOpen}
+                onClick={() => setStagingOpen((open) => !open)}
+              >
+                <span className="worker-staging-title">
+                  {stagingOpen ? <ChevronDown size={15} aria-hidden /> : <ChevronRight size={15} aria-hidden />}
+                  <strong>Staging</strong>
+                  <span className="lane-count tabular">{counts}</span>
+                </span>
+                <span className="worker-staging-hint">
+                  {stagingOpen ? "Hide waiting tasks" : "Show waiting tasks"}
+                </span>
+              </button>
+              {stagingOpen && (
+                <div className="worker-task-grid worker-staging-grid">
+                  {staging.map(card)}
+                </div>
               )}
-              {!isWorkerSchedulable(worker) ? (
-                <p className="lane-empty">Unavailable{slots != null && ` · ${slots} slots last reported`}</p>
-              ) : free === null ? (
-                <p className="lane-empty">Capacity not reported</p>
-              ) : free > 0 ? (
-                <p className="lane-empty lane-capacity">
-                  <span>{free} free {free === 1 ? "slot" : "slots"}</span>
-                  {backends.map(kind => (
-                    <span className="worker-harness-pill-icon" key={kind} role="img"
-                      title={harnessName(kind)} aria-label={`${harnessName(kind)} ready`}>
-                      <HarnessGlyph kind={kind} />
-                    </span>
-                  ))}
-                </p>
-              ) : null}
             </section>
-          );
-        })}
-        {!workers.length && <p className="lane-empty">No workers enrolled yet.</p>}
+          )}
+
+          {lanes.map(({ worker, claims }) => {
+            const hiddenClaims = Math.max(0, worker.activeTasks - claims.length);
+            const hasBody = claims.length > 0 || hiddenClaims > 0;
+            return (
+              <section
+                key={worker.workerId}
+                className="worker-section"
+                data-lane-anchor={worker.workerId}
+                data-state={workerState(worker)}
+                data-empty={!hasBody || undefined}
+                tabIndex={-1}
+                aria-label={workerLabel(worker)}
+              >
+                <WorkerLaneHeader worker={worker} claims={claims} onSelect={() => onSelectWorker(worker.workerId)} />
+                {hasBody && (
+                  <div className="worker-section-body">
+                    {claims.length > 0 && (
+                      <div className="worker-task-grid">
+                        {claims.map(card)}
+                      </div>
+                    )}
+                    {hiddenClaims > 0 && (
+                      <div className="worker-outside-notice" role="status">
+                        <span className="worker-outside-copy">
+                          <Layers size={14} aria-hidden />
+                          <span>
+                            {hiddenClaims} {hiddenClaims === 1 ? "other occupied slot" : "other occupied slots"} outside this view
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          className="worker-outside-action"
+                          onClick={() => onSelectWorker(worker.workerId)}
+                        >
+                          Inspect worker
+                          <ArrowUpRight size={13} aria-hidden />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
+            );
+          })}
+
+          {!workers.length && <p className="worker-fleet-empty">No workers enrolled yet.</p>}
+        </div>
       </div>
     </section>
   );

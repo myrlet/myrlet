@@ -17,7 +17,8 @@ import {
   formatRelativeTime,
   taskStateMeta,
 } from "../format";
-import { cardFacts, type CardRound, type ClassifiedLink } from "./triage";
+import { cardFacts, cardRoundNumber, type CardRound, type ClassifiedLink } from "./triage";
+import { workerLabel } from "./workerPresence";
 import { shortId } from "./shortId";
 import type { TaskTreeSource } from "./taskIndex";
 import { progressPresentation, type TaskProgressPresentation } from "./taskProgress";
@@ -303,6 +304,8 @@ interface TaskPresentationFields {
   readonly worker: TaskWorkerPresentation;
   readonly progress: TaskProgressPresentation;
   readonly currentPlan: CardRound | null;
+  readonly lastRound: CardRound | null;
+  readonly blockerDetail: { worker?: string; plan?: CardRound; waitingOn?: string } | null;
   readonly observedRounds: number;
   readonly executorPreferred: boolean;
   readonly executorKind: ExecutorKind | null;
@@ -366,7 +369,20 @@ export function selectTaskPresentation(
   const roundNumber = currentRound(rounds);
   const plan = context.roundsById?.get(task.id);
   const graph = context.graph;
+  const upstream = blockers.length === 1 ? graph?.byId.get(blockers[0].id) : undefined;
+  const upstreamWorker = upstream?.claimedWorkerId && workerById.get(upstream.claimedWorkerId);
+  const upstreamPlan = upstream && context.roundsById?.get(upstream.id);
+  const waiting = upstream?.blockedBy?.length === 1 ? upstream.blockedBy[0] : undefined;
+  const blockerDetail = upstream && upstream.status === blockers[0].status ? {
+    worker: upstreamWorker ? workerLabel(upstreamWorker) : undefined,
+    plan: upstream.status === "running" && upstream.workerOnline !== false && upstreamPlan && !upstreamPlan.settled &&
+      upstreamPlan.updatedAtMs === upstream.updatedAtMs && upstreamPlan.number === upstream.rounds?.current ? upstreamPlan : undefined,
+    waitingOn: waiting ? graph?.byId.get(waiting.taskId)?.title : undefined,
+  } : null;
   return {
+    blockerDetail,
+    lastRound: task.status === "idle" && plan?.settled && plan.number === cardRoundNumber(task, true) &&
+      plan.updatedAtMs === task.updatedAtMs ? plan : null,
     resultExcerpt: facts?.resultExcerpt ?? "",
     resultPreview: facts?.resultPreview ?? "",
     firstArtifact: facts?.firstArtifact ?? null,
@@ -405,7 +421,7 @@ export function selectTaskPresentation(
     routingPending,
     worker,
     progress,
-    currentPlan: task.status === "running" && plan && plan.number === roundNumber && plan.updatedAtMs === task.updatedAtMs
+    currentPlan: task.status === "running" && plan && !plan.settled && plan.number === roundNumber && plan.updatedAtMs === task.updatedAtMs
       ? plan : null,
     observedRounds: rounds.observed,
     executorPreferred: task.executorKind == null && routing?.preferredExecutorKind != null,

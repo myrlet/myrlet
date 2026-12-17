@@ -1,9 +1,9 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ActivityItem } from "../../api/types";
 import type { TaskActivityState } from "../../state/useTaskActivity";
-import { makeTaskRecord } from "../../test/fixtures";
+import { emptyRoundStats, makeTaskRecord } from "../../test/fixtures";
 import { archiveDownloadFilename } from "./activityFacts";
 import { TaskActions } from "./TaskActions";
 import { HubApiError } from "../../api/http";
@@ -780,7 +780,117 @@ it("shows optional Round provenance on each Activity item without reordering the
   const rows = document.querySelectorAll<HTMLElement>(".activity-row");
   expect([...rows].map((row) => row.dataset.seq)).toEqual(["0", "1", "2"]);
   expect([...rows].map(row => row.dataset.sourceRound)).toEqual(["1", undefined, "2"]);
-  expect([...rows].map(row => row.dataset.sourceChange)).toEqual([undefined, "true", "true"]);
+  expect(document.querySelectorAll(".activity-round")).toHaveLength(2);
+  expect(rows[1].closest(".activity-round")).toBeNull();
+});
+
+it("folds history by time and reply, reveals search hits, and restores the original sections", async () => {
+  const task = makeTaskRecord("long", { rounds: emptyRoundStats({ observed: 9, settled: 8, current: 9 }) });
+  const items = [8, 8, 9, 9].map((roundNumber, seq): ActivityItem => ({
+    seq, roundNumber, kind: "message", data: { role: "assistant", text: `message ${seq}`, status: "completed" },
+  }));
+  const rounds = [8, 9].map(number => ({ number, taskId: task.id, startedAtMs: number * 60_000,
+    endedAtMs: number === 9 ? null : number * 60_000 + 30_000, reason: number === 9 ? null : "idle" as const,
+    knownSteps: 0, completedSteps: 0, requestId: null, hasResult: false, usage: null }));
+  const view = render(<div className="detail-body"><ActivityTabView task={task} rounds={rounds}
+    activity={makeActivityState(items)} onCopyText={vi.fn()} /></div>);
+  const slider = screen.getByRole("slider");
+  Object.defineProperty(slider, "clientWidth", { value: 320 });
+  const port = view.container.firstElementChild!;
+  port.getBoundingClientRect = () => new DOMRect(0, 0, 320, 100);
+  const rows = view.container.querySelectorAll<HTMLElement>(".activity-list > li");
+  rows.forEach((row, i) => { row.getBoundingClientRect = () => new DOMRect(0, (i - 1) * 36, 320, 36); });
+  fireEvent.scroll(port);
+  await waitFor(() => expect(slider.getAttribute("aria-valuetext")).toContain("Round 9"));
+  const groups = () => [...view.container.querySelectorAll<HTMLDetailsElement>("details.activity-round")];
+  expect(groups().map(group => group.open)).toEqual([false, true]);
+  const summary = groups()[0].querySelector("summary")!;
+  expect(summary.textContent).toContain("message 1");
+  expect(summary.textContent).toContain("30s");
+  expect(summary.textContent).not.toContain("Round");
+  expect(summary.getAttribute("aria-label")).toContain("Round 8");
+  fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "message 0" } });
+  expect(groups().map(group => group.open)).toEqual([true]);
+  expect(screen.getByRole("button", { name: /message 0/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Close search" }));
+  expect(groups().map(group => group.open)).toEqual([false, true]);
+  fireEvent.click(groups()[0].querySelector("summary")!);
+  expect(groups()[0].open).toBe(true);
+});
+
+it("keeps a live section open when a new Round starts and exposes nested jumps", () => {
+  const items = [8, 8, 9, 10].map((roundNumber, seq): ActivityItem => ({
+    seq, roundNumber, kind: "reasoning", data: { status: "completed" },
+  }));
+  const timeline = (observed: number) => <ActivityTabView task={makeTaskRecord("live", {
+    rounds: emptyRoundStats({ observed, current: observed, settled: observed - 1 }),
+  })} activity={makeActivityState(items.slice(0, observed - 6))} onCopyText={vi.fn()} />;
+  const view = render(timeline(9));
+  const groups = () => [...view.container.querySelectorAll<HTMLDetailsElement>("details.activity-round")];
+  expect(groups().map(group => group.open)).toEqual([false, true]);
+  view.rerender(timeline(10));
+  expect(groups().map(group => group.open)).toEqual([false, true, true]);
+  const row = view.container.querySelector<HTMLElement>('[data-seq="0"]')!;
+  row.scrollIntoView = vi.fn();
+  fireEvent.keyDown(screen.getByRole("slider"), { key: "Home" });
+  expect(groups()[0].open).toBe(true);
+  expect(row.closest("details")?.open).toBe(true);
+  expect(row.scrollIntoView).toHaveBeenCalledOnce();
+});
+
+it("keeps bulk changes through a refresh and reopens the tail on Bottom", async () => {
+  const items = [1, 2, 3].map((roundNumber, seq): ActivityItem => ({
+    seq, roundNumber, kind: "message", data: { role: "assistant", text: `entry ${seq}`, status: "completed" },
+  }));
+  const task = makeTaskRecord("bulk-rounds", { rounds: emptyRoundStats({ observed: 3 }) });
+  const timeline = () => <ActivityTabView task={task} activity={makeActivityState([...items])} onCopyText={vi.fn()} />;
+  const view = render(timeline());
+  const states = () => [...view.container.querySelectorAll<HTMLDetailsElement>(".activity-round")].map(group => group.open);
+  expect(states()).toEqual([false, false, true]);
+  fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
+  expect(states()).toEqual([true, true, true]);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+  view.rerender(timeline());
+  expect(states()).toEqual([false, false, false]);
+  fireEvent.click(screen.getByRole("button", { name: "Bottom" }));
+  expect(states()).toEqual([false, false, true]);
+});
+
+it("folds only consecutive plain turn boundaries in one known Round and preserves search and jumps", () => {
+  const turn = (seq: number, roundNumber: number | null, phase: "start" | "end", stopReason?: string): ActivityItem => ({
+    seq, roundNumber, kind: "lifecycle", data: { scope: "turn", phase, stopReason },
+  });
+  const items = [turn(1, 8, "end"), turn(2, 9, "start"), turn(3, 9, "end"), turn(4, 9, "start"),
+    turn(5, 9, "end", "interrupted"), turn(6, 9, "start"), turn(7, null, "end"), turn(8, null, "start"),
+    turn(9, 9, "end"), turn(11, 9, "start")];
+  const task = makeTaskRecord("turns", { activityCount: items.length });
+  const timeline = (loaded: ActivityItem[]) => <ActivityTabView task={task} activity={makeActivityState(loaded)} onCopyText={vi.fn()} />;
+  const view = render(timeline(items.slice(0, 3)));
+  expect(view.container.querySelector(".turn-boundary")).toBeNull();
+  view.rerender(timeline(items));
+  const groups = view.container.querySelectorAll<HTMLDetailsElement>(".activity-turn-group details");
+  expect(groups).toHaveLength(1);
+  expect(groups[0].open).toBe(false);
+  expect([...groups[0].querySelectorAll<HTMLElement>("li")].map(row => row.dataset.seq)).toEqual(["3", "4"]);
+  expect(view.container.querySelectorAll(".activity-list [data-seq]")).toHaveLength(items.length);
+  expect(view.container.querySelector('[data-seq="7"]')?.closest(".activity-unattributed")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
+  expect(groups[0].open).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+  expect(groups[0].open).toBe(false);
+  const slider = screen.getByRole("slider");
+  for (const seq of [2, 3]) {
+    view.container.querySelector<HTMLElement>(`[data-seq="${seq}"]`)!.scrollIntoView = vi.fn();
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+  }
+  expect(groups[0].open).toBe(true);
+  expect(slider.getAttribute("aria-valuetext")).toContain("Round 9 · #3");
+  fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "turn" } });
+  expect(view.container.querySelector(".turn-boundary")).toBeNull();
+  expect(view.container.querySelectorAll(".activity-round-events > li")).toHaveLength(items.length);
 });
 
 it("makes a reported source keyboard-readable on non-expandable events", () => {
@@ -789,9 +899,9 @@ it("makes a reported source keyboard-readable on non-expandable events", () => {
   render(<ActivityTabView task={makeTaskRecord("lifecycle")} activity={makeActivityState(items)} onCopyText={vi.fn()} />);
   const [known, unknown] = document.querySelectorAll<HTMLElement>(".activity-row .log-line");
   expect(known.tabIndex).toBe(0);
-  expect(known.querySelector(".log-source")?.textContent).toBe("Round 23");
+  expect(known.querySelector(".visually-hidden")?.textContent).toBe("Round 23");
   expect(unknown.tabIndex).toBe(-1);
-  expect(unknown.querySelector(".log-source")).toBeNull();
+  expect(unknown.querySelector(".log-time .visually-hidden")).toBeNull();
 });
 
 it("shows a concise command while keeping its native name and full input accessible", () => {
@@ -842,7 +952,7 @@ it("keeps empty reasoning groups within one reported source", () => {
   }));
   const view = render(<ActivityTabView task={makeTaskRecord("sources")}
     activity={makeActivityState(items)} onCopyText={vi.fn()} />);
-  const entries = [...view.container.querySelectorAll<HTMLElement>(".activity-list > li")];
+  const entries = [...view.container.querySelectorAll<HTMLElement>(".activity-round-events > li")];
   expect(entries.map(row => row.dataset.sourceRound)).toEqual(["1", "2", undefined, "2"]);
   expect(entries.map(row => row.querySelectorAll("li").length)).toEqual([2, 2, 0, 0]);
 });

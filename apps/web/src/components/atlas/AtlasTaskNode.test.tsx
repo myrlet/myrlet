@@ -6,6 +6,8 @@ import { formatDuration } from "../../format";
 
 import { makeSnapshot, makeWorker, makeTaskRecord, makeDeliverable, emptyRoundStats } from "../../test/fixtures";
 import type { RoundStats } from "../../api/types";
+import { cardRound } from "../../model/triage";
+import { buildTaskRelationIndex } from "../../model/taskRelations";
 import { selectTaskPresentation } from "../../model/taskPresentation";
 import { TaskCard } from "../TaskCard";
 import { densityFor } from "./atlasViewport";
@@ -14,6 +16,7 @@ import { AtlasTaskNode } from "./AtlasTaskNode";
 afterEach(cleanup);
 
 const NOOP = (): void => undefined;
+const emptyPlan = { timing: null, recent: null, settled: null, startedAtMs: 1 };
 const CREATED_MS = 1_700_000_000_000;
 
 /** Derived Round statistics with a reported step count. */
@@ -48,11 +51,7 @@ function textOf(container: HTMLElement, selector: string): string {
 }
 
 function statusName(container: HTMLElement): string {
-  return (
-    container.querySelector(".triage-head > span:nth-child(2)")?.textContent ??
-    container.querySelector(".task-card-status")?.getAttribute("aria-label") ??
-    ""
-  );
+  return textOf(container, ".triage-head .task-card-status");
 }
 
 function visibleFacts(container: HTMLElement): readonly string[] {
@@ -95,7 +94,7 @@ describe("Atlas Task card information allocation", () => {
       status: "running", claimedWorkerId: "w", executorKind: "codex", workerOnline: true,
       rounds: emptyRoundStats({ current: 3, observed: 3, settled: 2, completedSteps: 11, knownSteps: 13 }),
     });
-    const plan = { number: 3, updatedAtMs: task.updatedAtMs, completedSteps: 2, knownSteps: 4, focus: "Check build", note: "Run final tests", additional: 0, remaining: [] };
+    const plan = { ...emptyPlan, number: 3, updatedAtMs: task.updatedAtMs, completedSteps: 2, knownSteps: 4, focus: "Check build", note: "Run final tests", additional: 0, remaining: [] };
     const context = { workers: [makeWorker("w", { name: "local" })], roundsById: new Map([[task.id, plan]]) };
     const card = (snapshot: SnapshotTaskSummary) => (
       <TaskCard summaryOnly presentation={selectTaskPresentation(snapshot, context)} />
@@ -114,12 +113,46 @@ describe("Atlas Task card information allocation", () => {
     expect(view.queryByRole("progressbar")).toBeNull();
   });
 
+  it.each(["running", "idle", "finished"] as const)("shows nine rounds and compact usage once on a %s card", status => {
+    const usage = { inputTokens: 1_402_007, outputTokens: 347_020, reasoningTokens: null, cacheReadTokens: 174_240_512, cacheWriteTokens: 0 };
+    const task = makeSnapshot("usage", { status, rounds: emptyRoundStats({
+      observed: 9, settled: status === "running" ? 8 : 9, current: status === "running" ? 9 : null,
+      activeMs: 90_000, completedSteps: 36, knownSteps: 36, usage,
+    }) });
+    const view = renderCard(task);
+    expect(textOf(view.container, ".triage-rounds")).toBe("9 rounds");
+    expect(view.getByText("1.7M tok").parentElement?.title).toContain("1,749,027 reported tokens");
+    expect(view.container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("1,749,027 reported tokens");
+    const card = (zoom: number) => <TaskCard presentation={selectTaskPresentation(task)} density={densityFor(zoom)} summaryOnly />;
+    for (const zoom of [1, 1.15, 1.5]) {
+      view.rerender(card(zoom));
+      expect(view.container.querySelectorAll(".triage-rounds")).toHaveLength(1);
+      expect(view.getAllByText("1.7M tok")).toHaveLength(1);
+    }
+    view.rerender(card(.45));
+    expect(view.queryByText("1.7M tok")).toBeNull();
+  });
+
+  it("distinguishes a measured zero from unreported or cache-only usage", () => {
+    const card = (inputTokens: number | null) => cardElement(makeSnapshot("cache", {
+      status: "idle", rounds: emptyRoundStats({ usage: {
+        inputTokens, outputTokens: null, reasoningTokens: null, cacheReadTokens: 500_000, cacheWriteTokens: null,
+      } }),
+    }), false);
+    const view = render(card(null));
+    expect(view.container.querySelector(".triage-metrics")).toBeNull();
+    view.rerender(card(0));
+    expect(view.getByText("0 tok")).toBeTruthy();
+    view.rerender(card(654_578));
+    expect(view.getByText("654.6K tok")).toBeTruthy();
+  });
+
   it("adds real metrics and a step note as a live card gains room, and removes them on zoom out", () => {
     const task = makeSnapshot("run", {
       status: "running", workerOnline: true, activityCount: 1228,
       rounds: emptyRoundStats({ observed: 3, current: 3, activeMs: 120000, knownSteps: 13, completedSteps: 11 }),
     });
-    const plan = { number: 3, updatedAtMs: task.updatedAtMs, completedSteps: 2, knownSteps: 4,
+    const plan = { ...emptyPlan, number: 3, updatedAtMs: task.updatedAtMs, completedSteps: 2, knownSteps: 4,
       focus: "Verify", note: "Run the targeted checks", additional: 0,
       remaining: [{ index: 4, title: "Publish report", status: "pending" as const, estimateMin: 8 }] };
     const presentation = selectTaskPresentation(task, { roundsById: new Map([[task.id, plan]]) });
@@ -141,12 +174,111 @@ describe("Atlas Task card information allocation", () => {
     expect(textOf(view.container, ".triage-focus")).toBe("Verify");
   });
 
+  it("uses tile height for unresolved steps without repeating the current step", () => {
+    const task = makeSnapshot("run", { status: "running", workerOnline: true,
+      rounds: emptyRoundStats({ observed: 1, current: 1, knownSteps: 4 }) });
+    const plan = { ...emptyPlan, number: 1, updatedAtMs: task.updatedAtMs, completedSteps: 0, knownSteps: 4,
+      focus: "Review", note: "Read the report", additional: 0,
+      remaining: [2, 3, 4].map(index => ({ index, title: `Check ${index}`, status: "pending" as const, estimateMin: 8 })) };
+    const model = selectTaskPresentation(task, { roundsById: new Map([[task.id, plan]]) });
+    const view = render(<TaskCard presentation={model} density="expanded" tileSize="large" />);
+    expect(view.getAllByText("Review")).toHaveLength(1);
+    expect(view.container.querySelectorAll(".triage-step-preview")).toHaveLength(3);
+    view.rerender(<TaskCard presentation={model} density="expanded" tileSize="medium" />);
+    expect(view.container.querySelectorAll(".triage-step-preview")).toHaveLength(1);
+    expect(view.getByText(plan.note)).toBeTruthy();
+  });
+
+  it("shows the registered outputs once and keeps a PR mentioned only in prose out of the links", () => {
+    const task = makeTaskRecord("review", { status: "idle", deliverable: makeDeliverable({
+      result: { markdown: "Verified https://github.com/example/demo/pull/323", recordedAtMs: 9, sha256: "abc" },
+      links: [{ id: "pr", url: "https://github.com/example/demo/pull/42", title: null }],
+      artifacts: [{ id: "file", name: "notes.md", sha256: "abc", mediaType: "text/markdown", sizeBytes: 9 }],
+    }) });
+    const view = render(<TaskCard presentation={selectTaskPresentation(task)} density="expanded" tileSize="large" />);
+    expect(view.getByText(/Verified/)).toBeTruthy();
+    expect(view.getByText("notes.md")).toBeTruthy();
+    expect(view.getAllByRole("link")).toHaveLength(1);
+    expect(view.getByRole("link").getAttribute("href")).toBe("https://github.com/example/demo/pull/42");
+  });
+
+  it("keeps the model in the runtime pair and replaces prompt filler with the current round time", () => {
+    const task = makeTaskRecord("quiet", { status: "running", workerOnline: true, executorKind: "codex",
+      task: { prompt: "Original instructions" }, rounds: emptyRoundStats({ current: 1, observed: 1 }),
+      run: { executorKind: "codex", model: "gpt-5", startedAtMs: 1, endedAtMs: null, sessionId: null } });
+    const round = cardRound({ taskId: task.id, number: 1, startedAtMs: 1000, endedAtMs: null, reason: null,
+      requestId: null, usage: null, knownSteps: 0, completedSteps: 0, hasResult: false, result: null, progress: null }, task.updatedAtMs);
+    const presentation = selectTaskPresentation(task, { nowMs: 121000, roundsById: new Map([[task.id, round]]) });
+    const view = render(<TaskCard presentation={presentation} density="expanded" tileSize="large" />);
+    expect(view.container.querySelector(".card-runtime .model-glyph")?.getAttribute("aria-label")).toContain("gpt-5");
+    expect(textOf(view.container, ".triage-footer")).not.toContain("gpt-5");
+    expect(view.container.textContent).not.toContain("Original instructions");
+    expect(view.container.textContent).toContain("This round · 2m");
+  });
+
+  it("keeps a settled reply separate from the Task Result and never converts prose into PR links", () => {
+    const task = makeTaskRecord("idle", { status: "idle", workerOnline: true, controlAvailable: true,
+      rounds: emptyRoundStats({ current: null, observed: 6, settled: 6 }),
+      deliverable: makeDeliverable({ result: { markdown: "Task report", sha256: "abc", recordedAtMs: 10 } }) });
+    const round = cardRound({ taskId: task.id, number: 6, startedAtMs: 1000, endedAtMs: 65000, reason: "interrupted",
+      requestId: null, usage: null, knownSteps: 0, completedSteps: 0, hasResult: true, progress: null,
+      result: "Round reply https://github.com/example/demo/pull/323" }, task.updatedAtMs);
+    const presentation = selectTaskPresentation(task, { roundsById: new Map([[task.id, round]]) });
+    const view = render(<TaskCard presentation={presentation} density="expanded" tileSize="large" />);
+    expect(textOf(view.container, ".card-round-summary")).toContain("Round reply");
+    expect(view.getByText("Interrupted")).toBeTruthy();
+    expect(view.getByText("1m 4s")).toBeTruthy();
+    expect(view.getByText("Task report")).toBeTruthy();
+    expect(view.queryByRole("link")).toBeNull();
+    view.rerender(<TaskCard presentation={presentation} density="regular" />);
+    expect(view.container.textContent).not.toContain("Round reply");
+  });
+
+  it("attributes the blocker step to its actual Worker and discards it when the upstream version changes", () => {
+    const source = makeSnapshot("source", { title: "Scan dependencies", status: "running", claimedWorkerId: "w",
+      workerOnline: true, rounds: emptyRoundStats({ current: 1, observed: 1, knownSteps: 3 }) });
+    const held = makeSnapshot("held", { status: "held", blockedBy: [{ taskId: source.id, condition: "finished", status: "running" }] });
+    const round = cardRound({ taskId: source.id, number: 1, startedAtMs: 1000, endedAtMs: null, reason: null,
+      requestId: null, usage: null, knownSteps: 3, completedSteps: 1, hasResult: false, result: null,
+      progress: [{ index: 2, title: "Read lockfile", status: "running", startedAtMs: 5000, estimateMin: 1 }] }, source.updatedAtMs);
+    const card = (updatedAtMs: number) => <TaskCard density="expanded" tileSize="large" presentation={selectTaskPresentation(held, {
+      nowMs: 125000, workers: [makeWorker("w", { name: "Build Mac" })], roundsById: new Map([[source.id, round]]),
+      graph: buildTaskRelationIndex([held, { ...source, updatedAtMs }]),
+    })} />;
+    const view = render(card(source.updatedAtMs));
+    expect(textOf(view.container, ".card-prerequisite")).toContain("Build Mac");
+    expect(view.getByText("Read lockfile")).toBeTruthy();
+    expect(view.getByRole("progressbar", { name: "Prerequisite steps this round" }).getAttribute("aria-valuenow")).toBe("1");
+    expect(view.container.querySelector(".card-step-time")?.getAttribute("data-overrun")).toBe("true");
+    view.rerender(card(source.updatedAtMs + 1));
+    expect(view.queryByText("Read lockfile")).toBeNull();
+  });
+
+  it("uses the most recent reported finish, not step index, and omits untimed or skipped work", () => {
+    const task = makeSnapshot("run", { status: "running", workerOnline: true,
+      rounds: emptyRoundStats({ current: 1, observed: 1, completedSteps: 4, knownSteps: 5 }) });
+    const plan = cardRound({ number: 1, taskId: task.id, startedAtMs: 1, endedAtMs: null, reason: null,
+      usage: null, requestId: null, result: null, hasResult: false, knownSteps: 5, completedSteps: 4,
+      progress: [
+        { index: 1, status: "done", title: "Verified", estimateMin: 1, startedAtMs: 2000, endedAtMs: 9000 },
+        { index: 2, status: "done", title: "Older", estimateMin: 1, endedAtMs: 3000 },
+        { index: 3, status: "done", title: "No time", estimateMin: 1 },
+        { index: 4, status: "skipped", title: "Skipped", estimateMin: 1, endedAtMs: 12000 },
+        { index: 5, status: "running", title: "Build", estimateMin: 1 },
+      ] }, task.updatedAtMs);
+    const model = selectTaskPresentation(task, { roundsById: new Map([[task.id, plan]]) });
+    const view = render(<TaskCard presentation={model} density="expanded" tileSize="large" />);
+    expect(view.getByTitle("Done · Verified").textContent).toContain("7s");
+    expect(textOf(view.container, ".card-step-time")).not.toContain("Elapsed");
+    expect(view.queryByText("Skipped")).toBeNull();
+  });
+
   it("keeps previous steps distinct when a new Round has not reported its own plan", () => {
     const task = makeSnapshot("four", {
       status: "running", workerOnline: true,
       rounds: emptyRoundStats({ current: 4, observed: 4, settled: 3, knownSteps: 13, completedSteps: 13 }),
     });
-    const plan = { number: 4, updatedAtMs: task.updatedAtMs, completedSteps: 0, knownSteps: 0,
+    const plan = { ...emptyPlan, number: 4, updatedAtMs: task.updatedAtMs, completedSteps: 0, knownSteps: 0,
       focus: null, note: null, additional: 0, remaining: [] };
     const model = selectTaskPresentation(task, { roundsById: new Map([[task.id, plan]]) });
     const view = render(<TaskCard presentation={model} density="expanded" />);
@@ -174,12 +306,11 @@ describe("Atlas Task card information allocation", () => {
       status: "running",
     });
     const { container } = renderCard(task);
-    const state = container.querySelector(".triage-head > span:nth-child(2)");
     const anchor = container.querySelector(".task-card-status");
     const node = container.querySelector(".triage-open");
 
     expect(anchor?.getAttribute("data-status")).toBe("running");
-    expect(state?.textContent).toBe("Running");
+    expect(anchor?.textContent).toBe("Running");
     expect(anchor?.getAttribute("aria-label")).toBe("Running");
     expect(node?.getAttribute("aria-label")).toContain("Running");
   });
@@ -232,7 +363,7 @@ describe("Atlas Task card information allocation", () => {
       status: "idle", workerOnline: true, controlAvailable: true, rounds: rounds(6, 6),
     }));
     expect(textOf(container, ".triage-body")).toContain("6/6 steps");
-    expect(textOf(container, ".triage-body")).toContain("Slot held");
+    expect(textOf(container, ".triage-body")).toContain("Slot occupied");
     expect(container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("between Rounds");
   });
 
@@ -315,6 +446,7 @@ describe("Atlas Task card information allocation", () => {
     expect(container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("Slot 2");
 
     expect(textOf(container, ".triage-body")).toBe("Running · Worker offline");
+    expect(container.querySelector(".task-card-status")?.getAttribute("data-stale")).toBe("true");
   });
 
   it("explains cancellation instead of repeating the original prompt", () => {

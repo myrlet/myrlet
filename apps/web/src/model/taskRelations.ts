@@ -7,6 +7,10 @@ import { taskStateOf } from "./taskState";
 /** One Task as it appears in a relationship list, with its served state pair. */
 export type TaskGraphRow = {
   readonly rounds?: RoundStats;
+  readonly updatedAtMs?: number;
+  readonly claimedWorkerId?: string | null;
+  readonly workerOnline?: boolean;
+  readonly blockedBy?: TaskTreeSource["blockedBy"];
   readonly id: string;
   readonly title: string;
 } & TaskState;
@@ -40,7 +44,11 @@ function sourceSourceTaskId(task: TaskTreeSource): string | null {
 }
 
 function rowFor(task: TaskTreeSource): TaskGraphRow {
-  return { id: task.id, title: sourceTitle(task), ...taskStateOf(task), rounds: task.rounds };
+  return {
+    id: task.id, title: sourceTitle(task), ...taskStateOf(task), rounds: task.rounds,
+    updatedAtMs: task.updatedAtMs, claimedWorkerId: task.claimedWorkerId,
+    workerOnline: task.workerOnline, blockedBy: task.blockedBy,
+  };
 }
 
 /**

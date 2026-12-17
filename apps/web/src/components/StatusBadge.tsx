@@ -1,21 +1,9 @@
 /**
  * Shared Task status presentation for every surface.
  *
- * One deliberately drawn 16px inline SVG set carries the nine Hub states in
- * `currentColor`: `draft` = a dashed pencil-like square, `held` = two dependency
- * lines converging on a vertical gate, `queued` = three receding stack rows,
- * `starting` = a hollow chevron with a stem, `running` = a solid rightward
- * chevron, `idle` = a paused double bar, `closing` = a downward drain arrow,
- * `finished` = a line ending in a hollow square endpoint, and `cancelled` = a
- * diagonal cross. Only `running` is filled; the rest stay outlined. Icons are
- * static: no pulse, glow, or ambient motion. `finished` keeps the neutral tone
- * and an endpoint mark, never a check or a green success verdict; `idle` is a
- * pause mark, never a check.
- *
- * The Canvas and List render `icon` only; the English name stays in
- * `aria-label` and the description in `title`. The Inspector and the status
- * filter menu render `labeled` so operators can learn the icon-to-state
- * mapping from visible text.
+ * Task cards pair the same static mark and English label at every density.
+ * A group keeps its own label even when its tone matches an execution.
+ * Idle is between rounds. Finished indicates an endpoint, never a verdict.
  *
  * Worker connectivity keeps its own hairline dot and pill frame.
  */
@@ -31,7 +19,7 @@ const marks = {
       <path d="M5.4 10.4h5.2" strokeWidth={1.5} />
     </>
   ),
-  /* Dashed hollow ring — matches the transparent dashed Held card. */
+  /* Dashed ring — waiting on a prerequisite. */
   held: (
     <circle
       cx={8}
@@ -87,19 +75,16 @@ const marks = {
   ),
 } satisfies Record<TaskStatus, React.ReactElement>;
 
-/**
- * Fixed status anchor shared by the Atlas and the Slot grid. A coordination
- * state draws its tone's mark; its label names the group.
- */
-export function TaskCardStatus({ state, className = "", children }: {
-  readonly state: TaskState;
-  readonly className?: string;
-  readonly children?: React.ReactNode;
-}) {
-  const { label, tone } = taskStateMeta(state);
-  return <span className={`task-card-status ${className}`} data-status={tone} data-kind={state.kind} aria-label={label} title={label}>
-    {children ?? <TaskStatusIcon status={tone} size={12} />}
-  </span>;
+/** One state marker for canvas cards, Worker slots and compact rows. */
+export function TaskCardStatus({ state, stale }: { readonly state: TaskState; readonly stale?: boolean }) {
+  const { label, tone, description } = taskStateMeta(state);
+  return (
+    <span className="task-card-status" data-status={tone} data-kind={state.kind} data-stale={stale || undefined}
+      aria-label={label} title={stale ? `Last observed · ${label}` : description}>
+      <TaskStatusIcon status={tone} size={16} />
+      {label}
+    </span>
+  );
 }
 
 export function TaskStatusIcon({

@@ -14,6 +14,7 @@ import { AtlasCardLayer } from "./AtlasCardLayer";
 import { AtlasEdgeLayer } from "./AtlasEdges";
 import type { AtlasCardMetrics } from "./atlasProjection";
 import type { AtlasDensity, AtlasLod } from "./atlasViewport";
+import { NODE_HEIGHT } from "../workAtlasLayout";
 import type { AtlasEdge, AtlasLayout, AtlasPosition, AtlasSubgraph, AtlasView } from "../workAtlasLayout";
 import type { WorkerRecord } from "../../api/types";
 
@@ -101,6 +102,8 @@ export function AtlasCanvas({
     if (focus.overlayOpen) setTraceEnabled(false);
   }, [focus.overlayOpen]);
   const { layout, positions, edges, workerById, density, cardMetrics, filteredOutIds, relationTaskIds, selectedTaskId } = model;
+  const tileHeight = (cardMetrics?.standardHeight ?? NODE_HEIGHT) * view.scale;
+  const tileSize = density !== "expanded" ? undefined : tileHeight >= 300 ? "large" : cardMetrics ? "medium" : undefined;
   return (
     <section
       ref={stageRef}
@@ -109,6 +112,7 @@ export function AtlasCanvas({
       aria-label={compact ? "Task relationships" : "Dependency graph canvas"}
       data-panning={compact ? undefined : panning}
       data-lod={lod}
+      data-tiled={!!cardMetrics || undefined}
       data-low-zoom={summaryOnly || undefined}
       onFocus={compact ? undefined : event => {
         const control = event.target;
@@ -148,7 +152,7 @@ export function AtlasCanvas({
       {empty}
       {compact ? (
         compactContent
-      ) : layout.nodes.length === 0 ? null : (
+      ) : empty ? null : (
         <div
           className="atlas-world"
           data-animating={animating && !panning ? "true" : undefined}
@@ -162,6 +166,7 @@ export function AtlasCanvas({
               transformOrigin: "0 0",
               transform: `translate(${view.panX}px, ${view.panY}px) scale(${view.scale})`,
               "--atlas-zoom": view.scale,
+              "--tile-height": tileHeight,
             } as CSSProperties
           }
         >
@@ -182,6 +187,7 @@ export function AtlasCanvas({
             focusedTaskId={focus.hoveredTaskId ?? selectedTaskId}
             density={density}
             cardMetrics={cardMetrics}
+            tileSize={tileSize}
             zoomedId={focus.zoomedId} onFit={focus.onFit}
             onZoom={focus.onZoom}
             onHover={focus.onHover}

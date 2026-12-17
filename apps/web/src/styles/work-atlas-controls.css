@@ -100,7 +100,7 @@
   background: var(--border-strong);
 }
 
-.atlas-minimap-node[data-tone="held"] { background: var(--status-held-fg); opacity: 0.7; }
+.atlas-minimap-node[data-tone="held"] { background: var(--atlas-held-ink); opacity: 0.7; }
 .atlas-minimap-node[data-tone="queued"] { background: var(--status-queued-fg); opacity: 0.8; }
 .atlas-minimap-node[data-tone="starting"] { background: var(--status-starting-fg); opacity: 0.8; }
 .atlas-minimap-node[data-tone="running"] { background: var(--status-running-fg); opacity: 0.85; }

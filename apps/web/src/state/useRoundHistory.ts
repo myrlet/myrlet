@@ -12,8 +12,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
 import type { HubClient } from "../api/client";
+import { tokenCount } from "../model/triage";
 import { isAbortError } from "../api/http";
-import type { RoundDetail, RoundPage, RoundSummary } from "../api/types";
+import type { RoundDetail, RoundPage, RoundSummary, TaskRecord } from "../api/types";
 
 /** One page of Round history as the Hub returned it, tagged with its session. */
 export interface RoundHistory {
@@ -50,6 +51,16 @@ export function mergeRoundPages(
   for (const round of current) byNumber.set(round.number, round);
   for (const round of incoming) byNumber.set(round.number, round);
   return [...byNumber.values()].sort((a, b) => a.number - b.number);
+}
+
+/** The rail and Activity share one paged read, including any continuation. */
+export function useTaskRoundHistory(task: TaskRecord | null | undefined, clientRef: RefObject<HubClient | null>) {
+  const stats = task?.rounds;
+  return useRoundHistory({
+    taskId: task?.kind === "execution" && task.rounds.observed > 0 ? task.id : null,
+    clientRef,
+    revision: stats ? [stats.observed, stats.settled, stats.knownSteps, stats.completedSteps, tokenCount(stats.usage)].join(":") : 0,
+  });
 }
 
 export function useRoundHistory({

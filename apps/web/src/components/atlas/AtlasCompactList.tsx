@@ -20,9 +20,10 @@ import {
   relatedTaskIds,
 } from "../../model/taskRelations";
 import { selectTaskPresentation } from "../../model/taskPresentation";
+import { CardUsage } from "../taskDetail/TokenUsage";
 import { CardPullRequests } from "../CardOutputs";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
-import { TaskStatusBadge } from "../StatusBadge";
+import { TaskCardStatus } from "../StatusBadge";
 
 export interface AtlasCompactListProps {
   readonly tasks: readonly SnapshotTaskSummary[];
@@ -78,7 +79,7 @@ function CompactRow({
         aria-label={taskCardAriaParts(presentation, { slotLabel: slot }).join(" — ")}
         onClick={() => onSelectTask(task.id)}
       >
-        <TaskStatusBadge state={task} variant="icon" />
+        <TaskCardStatus state={task} stale={presentation.signal.tone === "stale"} />
         <span className="atlas-compact-title" title={title}>
           {title}
         </span>
@@ -93,7 +94,8 @@ function CompactRow({
           {!routingPending && <span className="truncate">
             {worker.kind === "preferred" && !presentation.executorPreferred ? `Pref ${worker.label}` : worker.label}
           </span>}
-          {slot && <span>{slot}</span>}
+          {slot && <span className="atlas-compact-slot">{slot}</span>}
+          <CardUsage usage={presentation.usage} compact />
           <span className="atlas-compact-updated">{relativeTime}</span>
         </span>
       </button>

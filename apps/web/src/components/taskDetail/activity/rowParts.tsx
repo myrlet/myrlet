@@ -97,7 +97,7 @@ export function ActivityStamp({
   return (
     <span className="log-time" title={title} data-time-source={timeSource}>
       {time == null ? sequence : <ActivityTime ms={time.ms} source={source} timeSource={time.source} />}
-      {round != null && <span className="log-source">{round < 100 ? `Round ${round}` : `R${round}`}</span>}
+      {round != null && <span className="visually-hidden">Round {round}</span>}
     </span>
   );
 }

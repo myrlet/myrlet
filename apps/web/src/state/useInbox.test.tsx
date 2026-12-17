@@ -8,7 +8,7 @@ import { useInbox } from "./useInbox";
 afterEach(cleanup);
 
 function message(id: string): InboxMessage {
-  return { id, taskId: null, senderWorkerId: "w", markdown: id, createdAtMs: 1, readAtMs: null };
+  return { id, taskId: "task-id", senderWorkerId: "w", markdown: id, createdAtMs: 1, readAtMs: null };
 }
 function page(ids: string, nextCursor: string | null = null): InboxPage {
   return { messages: ids.split("").map(message), nextCursor };
@@ -162,4 +162,53 @@ it("discards a stale list response after the read-marker request is forbidden", 
   expect(read.mock.calls[1][1]?.aborted).toBe(true);
   expect(result.current.loading).toBe(false);
   expect(result.current.marker).toBeNull();
+});
+
+it("checks beyond the loaded page for unread mail and stops at the first match", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const first = { messages: [{ ...message("a"), readAtMs: 4 }], nextCursor: "later" };
+  const read = vi.spyOn(client, "listInbox").mockResolvedValueOnce(first)
+    .mockResolvedValueOnce(page("b", "tail")).mockResolvedValueOnce(first)
+    .mockResolvedValueOnce({ messages: [{ ...message("b"), readAtMs: 5 }], nextCursor: null });
+  const fail = vi.fn();
+  const { result, rerender } = renderHook((revision: number) => useInbox(client, revision, false, fail), { initialProps: 0 });
+  await waitFor(() => expect(result.current.hasUnread).toBe(true));
+  expect(result.current.messages).toEqual(first.messages);
+  expect(read.mock.calls.map(call => call[0])).toEqual([null, "later"]);
+  rerender(1);
+  await waitFor(() => expect(result.current.hasUnread).toBe(false));
+  expect(read.mock.calls.map(call => call[0])).toEqual([null, "later", null, "later"]);
+});
+
+it("keeps an older unread marker through a closed refresh and cancels probes on access loss", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const first = { messages: [{ ...message("a"), readAtMs: 4 }], nextCursor: "later" };
+  const read = vi.spyOn(client, "listInbox").mockResolvedValueOnce(first).mockResolvedValueOnce(page("b"))
+    .mockResolvedValueOnce(page("b")).mockResolvedValueOnce(first).mockReturnValueOnce(new Promise(() => {}));
+  const fail = vi.fn();
+  const { result, rerender } = renderHook(({ session, revision, open }) => useInbox(session, revision, open, fail),
+    { initialProps: { session: client as HubClient | null, revision: 0, open: true } });
+  await waitFor(() => expect(result.current.hasUnread).toBe(true));
+  await act(() => result.current.load(true));
+  rerender({ session: client, revision: 1, open: false });
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(5));
+  expect(result.current.hasUnread).toBe(true);
+  rerender({ session: null, revision: 1, open: false });
+  expect(read.mock.calls[4][1]?.aborted).toBe(true);
+  expect(result.current.hasUnread).toBe(false);
+});
+
+it("follows an older unread match without skipping intervening rows or restarting the search", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const first = { messages: [{ ...message("a"), readAtMs: 3 }], nextCursor: "b" };
+  const middle = { messages: [{ ...message("b"), readAtMs: 2 }], nextCursor: "c" };
+  const read = vi.spyOn(client, "listInbox").mockResolvedValueOnce(first)
+    .mockResolvedValueOnce(middle).mockResolvedValueOnce(page("c", "d"))
+    .mockResolvedValueOnce(middle).mockResolvedValueOnce(page("c", "d"));
+  const { result } = mount(client);
+  await waitFor(() => expect(result.current.olderMatch).toBe(true));
+  await act(() => result.current.load(true, true));
+  expect(result.current.messages.map(m => m.id)).toEqual(["a", "b", "c"]);
+  expect(result.current.hasMore).toBe(true);
+  expect(read.mock.calls.map(call => call[0])).toEqual([null, "b", "c", "b", "c"]);
 });
