@@ -1,4 +1,4 @@
-//! Shared operator Inbox. Verify the actual sender and current Task scope on every
+//! Shared operator Inbox. Verify the actual sender and claimed originating Task on every
 //! operation, including replay. Message content never goes into the invalidation ring.
 
 use protocol::{
@@ -22,7 +22,7 @@ fn map_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<InboxMessage> {
     Ok(InboxMessage {
         id: row.get(0)?,
         sender_worker_id: WorkerId::new(row.get::<_, String>(1)?),
-        task_id: row.get::<_, Option<String>>(2)?.map(TaskId::new),
+        task_id: TaskId::new(row.get::<_, String>(2)?),
         markdown: row.get(3)?,
         created_at_ms: row.get(4)?,
         read_at_ms: row.get(5)?,
@@ -128,27 +128,9 @@ pub(crate) fn create_message(
         .map_err(|e| StoreError::invalid(e.to_string()))?;
     let digest = digest_request(request)?;
     let tx = conn.transaction()?;
-    let (sender, tier) = caller.verified_worker(&tx)?.ok_or(StoreError::Forbidden)?;
-    match (&request.task_id, tier) {
-        (None, PermissionTier::Worker) => {
-            return Err(StoreError::invalid(
-                "a worker-tier sender must reference a Task it claimed",
-            ))
-        }
-        (Some(id), PermissionTier::Worker) if !crate::scoped::worker_claimed(&tx, sender, id)? => {
-            return Err(StoreError::NotFound);
-        }
-        (Some(id), PermissionTier::Owner) => {
-            let exists: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)",
-                [id.as_str()],
-                |row| row.get(0),
-            )?;
-            if !exists {
-                return Err(StoreError::NotFound);
-            }
-        }
-        _ => {}
+    let (sender, _tier) = caller.verified_worker(&tx)?.ok_or(StoreError::Forbidden)?;
+    if !crate::scoped::worker_claimed(&tx, &sender, &request.task_id)? {
+        return Err(StoreError::NotFound);
     }
     let scope = IdempotencyScope::new("inbox.create", Some(sender), key);
     if let Some(hit) = check_idempotency(&tx, scope.clone(), &digest)? {
@@ -168,7 +150,7 @@ pub(crate) fn create_message(
         params![
             message.id,
             sender.as_str(),
-            message.task_id.as_ref().map(TaskId::as_str),
+            message.task_id.as_str(),
             message.markdown,
             now_ms
         ],

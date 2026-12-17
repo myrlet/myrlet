@@ -1,5 +1,5 @@
-//! Shared Inbox semantics: sender authority, Task scope, the Admin-only read marker,
-//! idempotent replay, invalidations, and persistence.
+//! Shared Inbox semantics: originating-Task sender authority, sender attribution, the
+//! Admin-only read marker, idempotent replay, invalidations, and persistence.
 
 use protocol::{CreateMessageRequest, PermissionTier, UpdateMessageRequest, WorkerId};
 use store::access::Coordinator;
@@ -8,13 +8,13 @@ use store::{HubStore, StoreError};
 #[path = "common/mod.rs"]
 mod common;
 
-use common::task::{claim, definition, submit};
-use common::worker::{enrolled, other, pair_as};
+use common::task::{claim, claim_slot, definition, submit};
+use common::worker::{enrolled, inventory, other, pair_as};
 use common::T0;
 
 const KEY: &str = "inbox-key";
 
-fn create(markdown: &str, task_id: Option<protocol::TaskId>) -> CreateMessageRequest {
+fn create(markdown: &str, task_id: protocol::TaskId) -> CreateMessageRequest {
     CreateMessageRequest {
         markdown: markdown.to_owned(),
         task_id,
@@ -52,20 +52,13 @@ async fn a_worker_sender_requires_its_own_claimed_task() {
     let (worker_id, credential) = enrolled(&store).await;
     let caller = Coordinator::worker(worker_id.clone(), &credential);
 
-    assert!(matches!(
-        store
-            .inbox_create(KEY.into(), caller.clone(), create("no task", None), T0)
-            .await,
-        Err(StoreError::InvalidInput(_))
-    ));
-
     let unclaimed = submit(&store, "unclaimed", definition("Unclaimed")).await;
     assert!(matches!(
         store
             .inbox_create(
                 "k2".into(),
                 caller.clone(),
-                create("unclaimed", Some(unclaimed)),
+                create("unclaimed", unclaimed),
                 T0
             )
             .await,
@@ -77,14 +70,14 @@ async fn a_worker_sender_requires_its_own_claimed_task() {
         .inbox_create(
             KEY.into(),
             caller.clone(),
-            create("claimed", Some(task_id.clone())),
+            create("claimed", task_id.clone()),
             T0,
         )
         .await
         .unwrap();
     assert!(!replay);
     assert_eq!(message.sender_worker_id, worker_id);
-    assert_eq!(message.task_id, Some(task_id));
+    assert_eq!(message.task_id, task_id);
     assert_eq!(message.read_at_ms, None);
     assert_eq!(event.expect("invalidation").kind, "inbox.changed");
 
@@ -92,7 +85,7 @@ async fn a_worker_sender_requires_its_own_claimed_task() {
         .inbox_create(
             KEY.into(),
             caller.clone(),
-            create("claimed", Some(message.task_id.clone().unwrap())),
+            create("claimed", message.task_id.clone()),
             T0,
         )
         .await
@@ -100,6 +93,8 @@ async fn a_worker_sender_requires_its_own_claimed_task() {
     assert!(replay);
     assert!(event.is_none());
     assert_eq!(again.id, message.id);
+    assert_eq!(again.sender_worker_id, message.sender_worker_id);
+    assert_eq!(again.task_id, message.task_id);
 
     // The same key with different content is a conflict, not a silent overwrite.
     assert!(matches!(
@@ -107,7 +102,7 @@ async fn a_worker_sender_requires_its_own_claimed_task() {
             .inbox_create(
                 KEY.into(),
                 caller,
-                create("different", Some(message.task_id.clone().unwrap())),
+                create("different", message.task_id.clone()),
                 T0
             )
             .await,
@@ -116,12 +111,112 @@ async fn a_worker_sender_requires_its_own_claimed_task() {
 }
 
 #[tokio::test]
-async fn only_the_sender_reads_its_messages_and_owners_need_no_task() {
+async fn two_tasks_on_one_worker_keep_distinct_task_senders_and_worker_attribution() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (worker_id, credential) = enrolled(&store).await;
+    let mut two_slots = inventory(&[]);
+    two_slots.slots = 2;
+    store
+        .record_inventory(worker_id.clone(), two_slots, T0)
+        .await
+        .unwrap();
+    let caller = Coordinator::worker(worker_id.clone(), &credential);
+
+    let first_task = claimed_task(&store, &worker_id).await;
+    let second_task = submit(&store, "second-task", definition("Second")).await;
+    store
+        .claim_task(worker_id.clone(), claim_slot(&second_task, "slot-2"), T0)
+        .await
+        .expect("claim second");
+
+    let (first, _, _) = store
+        .inbox_create(
+            "first".into(),
+            caller.clone(),
+            create("from first", first_task.clone()),
+            T0,
+        )
+        .await
+        .unwrap();
+    let (second, _, _) = store
+        .inbox_create(
+            "second".into(),
+            caller.clone(),
+            create("from second", second_task.clone()),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+
+    assert_ne!(first.task_id, second.task_id);
+    assert_eq!(first.sender_worker_id, worker_id);
+    assert_eq!(second.sender_worker_id, worker_id);
+
+    let first_read = store
+        .inbox_get(caller.clone(), first.id.clone())
+        .await
+        .unwrap();
+    let second_read = store
+        .inbox_get(caller.clone(), second.id.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        (first_read.sender_worker_id, first_read.task_id),
+        (worker_id.clone(), first_task)
+    );
+    assert_eq!(
+        (second_read.sender_worker_id, second_read.task_id),
+        (worker_id, second_task)
+    );
+
+    let page = store.inbox_list(caller, 20, None).await.unwrap();
+    assert_eq!(page.messages.len(), 2);
+    assert_eq!(page.messages[0].id, second.id);
+    assert_eq!(page.messages[1].id, first.id);
+    assert_eq!(
+        page.messages[0].sender_worker_id,
+        page.messages[1].sender_worker_id
+    );
+    assert_ne!(page.messages[0].task_id, page.messages[1].task_id);
+}
+
+#[tokio::test]
+async fn only_the_sender_reads_its_messages_and_owners_must_claim_the_task() {
     let store = HubStore::open_in_memory().unwrap();
     let (owner_id, owner_credential) = owner(&store).await;
     let owner_caller = Coordinator::worker(owner_id.clone(), &owner_credential);
+
+    // Owner-tier read access does not authorize sending for a Task it did not claim.
+    let readable = submit(&store, "owner-task", definition("Any")).await;
+    assert!(matches!(
+        store
+            .inbox_create(
+                "o1".into(),
+                owner_caller.clone(),
+                create("unclaimed task", readable.clone()),
+                T0
+            )
+            .await,
+        Err(StoreError::NotFound)
+    ));
+    assert!(matches!(
+        store
+            .inbox_create(
+                "o3".into(),
+                owner_caller.clone(),
+                create("missing", protocol::TaskId::new("ABCDEFGHJKMNPQRS")),
+                T0
+            )
+            .await,
+        Err(StoreError::NotFound)
+    ));
+
+    store
+        .claim_task(owner_id.clone(), claim(&readable), T0)
+        .await
+        .expect("owner claims task");
     let (message, _, _) = store
-        .inbox_create("o".into(), owner_caller, create("owner note", None), T0)
+        .inbox_create("o".into(), owner_caller, create("owner note", readable), T0)
         .await
         .unwrap();
 
@@ -139,40 +234,23 @@ async fn only_the_sender_reads_its_messages_and_owners_need_no_task() {
         .unwrap();
     assert_eq!(page.messages.len(), 1);
     assert_eq!(page.messages[0].id, message.id);
+    assert_eq!(page.messages[0].sender_worker_id, owner_id);
     assert!(page.next_cursor.is_none());
-
-    // An Owner may reference any existing Task but never a missing one.
-    let task_id = submit(&store, "owner-task", definition("Any")).await;
-    let owner_caller = Coordinator::worker(owner_id.clone(), &owner_credential);
-    store
-        .inbox_create(
-            "o2".into(),
-            owner_caller.clone(),
-            create("any task", Some(task_id)),
-            T0,
-        )
-        .await
-        .unwrap();
-    assert!(matches!(
-        store
-            .inbox_create(
-                "o3".into(),
-                owner_caller,
-                create("missing", Some(protocol::TaskId::new("ABCDEFGHJKMNPQRS"))),
-                T0
-            )
-            .await,
-        Err(StoreError::NotFound)
-    ));
 }
 
 #[tokio::test]
 async fn admin_alone_manages_the_shared_marker_and_never_writes_content() {
     let store = HubStore::open_in_memory().unwrap();
     let (owner_id, credential) = owner(&store).await;
+    let task_id = claimed_task(&store, &owner_id).await;
     let caller = Coordinator::worker(owner_id.clone(), &credential);
     let (message, _, _) = store
-        .inbox_create("m".into(), caller.clone(), create("note", None), T0)
+        .inbox_create(
+            "m".into(),
+            caller.clone(),
+            create("note", task_id.clone()),
+            T0,
+        )
         .await
         .unwrap();
 
@@ -181,7 +259,7 @@ async fn admin_alone_manages_the_shared_marker_and_never_writes_content() {
             .inbox_create(
                 "admin".into(),
                 Coordinator::Admin,
-                create("admin cannot send", None),
+                create("admin cannot send", task_id),
                 T0
             )
             .await,
@@ -235,21 +313,20 @@ async fn admin_alone_manages_the_shared_marker_and_never_writes_content() {
 }
 
 #[tokio::test]
-async fn demotion_hides_a_message_that_no_longer_has_task_scope() {
+async fn demotion_keeps_a_claimed_sender_message_readable() {
     let store = HubStore::open_in_memory().unwrap();
     let (owner_id, credential) = owner(&store).await;
+    let task_id = claimed_task(&store, &owner_id).await;
     let caller = Coordinator::worker(owner_id.clone(), &credential);
     let (message, _, _) = store
-        .inbox_create("d".into(), caller, create("owner note", None), T0)
-        .await
-        .unwrap();
-    assert!(store
-        .inbox_get(
-            Coordinator::worker(owner_id.clone(), &credential),
-            message.id.clone()
+        .inbox_create(
+            "d".into(),
+            caller,
+            create("owner note", task_id.clone()),
+            T0,
         )
         .await
-        .is_ok());
+        .unwrap();
 
     store
         .update_worker_attributes(
@@ -263,39 +340,21 @@ async fn demotion_hides_a_message_that_no_longer_has_task_scope() {
         .await
         .unwrap();
     let caller = Coordinator::worker(owner_id.clone(), &credential);
-    assert!(matches!(
-        store
-            .inbox_create(
-                "d".into(),
-                caller.clone(),
-                create("owner note", None),
-                T0 + 2
-            )
-            .await,
-        Err(StoreError::InvalidInput(_))
-    ));
-    assert!(matches!(
-        store
-            .inbox_update(
-                "edit".into(),
-                caller.clone(),
-                message.id.clone(),
-                UpdateMessageRequest::Read(true),
-                T0 + 2
-            )
-            .await,
-        Err(StoreError::NotFound)
-    ));
-    assert!(matches!(
-        store.inbox_get(caller.clone(), message.id).await,
-        Err(StoreError::NotFound)
-    ));
-    assert!(store
-        .inbox_list(caller, 20, None)
+    let read = store
+        .inbox_get(caller.clone(), message.id.clone())
         .await
-        .unwrap()
-        .messages
-        .is_empty());
+        .unwrap();
+    assert_eq!(read.sender_worker_id, owner_id);
+    assert_eq!(read.task_id, task_id);
+    assert_eq!(
+        store
+            .inbox_list(caller, 20, None)
+            .await
+            .unwrap()
+            .messages
+            .len(),
+        1
+    );
     assert_eq!(
         store
             .inbox_list(Coordinator::Admin, 20, None)
@@ -314,6 +373,7 @@ async fn messages_are_paged_newest_first_and_survive_a_reopen() {
     let message_id = {
         let store = HubStore::open(&path).unwrap();
         let (owner_id, credential) = owner(&store).await;
+        let task_id = claimed_task(&store, &owner_id).await;
         let caller = Coordinator::worker(owner_id, &credential);
         let mut ids = Vec::new();
         for (index, markdown) in ["one", "two", "three"].iter().enumerate() {
@@ -321,7 +381,7 @@ async fn messages_are_paged_newest_first_and_survive_a_reopen() {
                 .inbox_create(
                     format!("page-{index}"),
                     caller.clone(),
-                    create(markdown, None),
+                    create(markdown, task_id.clone()),
                     T0 + index as i64,
                 )
                 .await
@@ -352,6 +412,7 @@ async fn messages_are_paged_newest_first_and_survive_a_reopen() {
 async fn escaped_content_shortens_a_page_without_losing_equal_time_messages() {
     let store = HubStore::open_in_memory().unwrap();
     let (sender, token) = owner(&store).await;
+    let task_id = claimed_task(&store, &sender).await;
     let caller = Coordinator::worker(sender, &token);
     let content = "\u{0001}".repeat(protocol::MAX_INBOX_MARKDOWN_BYTES);
     for index in 0..7 {
@@ -359,7 +420,7 @@ async fn escaped_content_shortens_a_page_without_losing_equal_time_messages() {
             .inbox_create(
                 format!("note-{index}"),
                 caller.clone(),
-                create(&content, None),
+                create(&content, task_id.clone()),
                 T0,
             )
             .await
@@ -387,12 +448,7 @@ async fn inbox_messages_are_immutable_after_creation() {
     let task_id = claimed_task(&store, &worker_id).await;
     let caller = Coordinator::worker(worker_id, &credential);
     let (message, _, _) = store
-        .inbox_create(
-            "c".into(),
-            caller.clone(),
-            create("original", Some(task_id)),
-            T0,
-        )
+        .inbox_create("c".into(), caller.clone(), create("original", task_id), T0)
         .await
         .unwrap();
     assert_eq!(message.markdown, "original");

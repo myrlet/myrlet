@@ -52,9 +52,9 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 | `myrlet show space:<id> --grants` | Owner or Admin | Explicit Worker grants for one Space, Worker-ID ordered: `spaceId`, `workerId`, `level`, timestamps |
 | `myrlet show prompt:<scope>` | Owner or Admin | One Prompt; prints its Markdown text, or the full record including `isDefault` with `--json` |
 | `myrlet show policy` | Owner or Admin | The Worker approval policy |
-| `myrlet list messages [--limit <n>] [--cursor <c>]` | Worker, Owner or Admin | Newest first. Default 20, maximum 50. The 2 MiB page bound can return fewer messages. Follow `nextCursor` until null. Admin sees all, senders see only their currently authorized messages. |
-| `myrlet show message:<id>` | Sender or Admin | Read one message without changing the shared marker. |
-| `myrlet create message --message <text> [--task-id <id>] [--idempotency-key <key>]` | Worker or Owner | Send nonblank Markdown up to 64 KiB. Ordinary Workers must name their own claimed Task. Owners may omit the Task. |
+| `myrlet list messages [--limit <n>] [--cursor <c>]` | Worker, Owner or Admin | Newest first. Default 20, maximum 50. The 2 MiB page bound can return fewer messages. Follow `nextCursor` until null. Admin sees all, senders see only their currently authorized messages. Human output leads with each originating Task title and ID, then the sending Worker name or short ID; an unavailable title falls back to the Task ID. |
+| `myrlet show message:<id>` | Sender or Admin | Read one message without changing the shared marker. Human output leads with the originating Task title and ID, then the sending Worker name or short ID; an unavailable title falls back to the Task ID. |
+| `myrlet create message --message <text> --task-id <id> [--idempotency-key <key>]` | Worker or Owner | Send nonblank Markdown up to 64 KiB. Both tiers must name a Task the sending Worker claimed; an Owner cannot omit `--task-id` or send for an unrelated readable Task. |
 | `myrlet update message:<id> --read \| --unread [--idempotency-key <key>]` | Admin | Set or clear the shared operator read marker. Inbox messages are immutable after creation; content cannot be replaced or appended. |
 | `myrlet create space:<id> --name <name>` | Admin | Create a Space; a duplicate id is a conflict |
 | `myrlet create capability:<name> --description <text>` | Admin | Add a capability name to the list |
