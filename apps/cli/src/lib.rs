@@ -122,11 +122,13 @@ async fn dispatch<W: Write, E: Write, F: Fn(&str) -> Option<String>>(
     let hub_ca_file = env("MYRLET_HUB_CA_FILE").filter(|path| !path.trim().is_empty());
     let admin_token = env("MYRLET_ADMIN_TOKEN").filter(|token| !token.is_empty());
     let home = env("MYRLET_HOME").filter(|home| !home.trim().is_empty());
+    let credential_mode = env("MYRLET_CREDENTIAL_MODE").filter(|mode| !mode.is_empty());
     let environment = commands::Env {
         hub_url: &hub_url,
         hub_ca_file: hub_ca_file.as_deref(),
         admin_token: admin_token.as_deref(),
         home: home.as_deref(),
+        credential_mode: credential_mode.as_deref(),
     };
     commands::execute_with_stdin(
         &environment,

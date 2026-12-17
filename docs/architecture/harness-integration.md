@@ -56,7 +56,7 @@ The wire contract for ordered lifecycle reports, Round reads, and their receipts
 
 ## Startup Prompt
 
-The Worker passes its configured Hub URL and optional absolute CA bundle path to each launched Harness through `MYRLET_HUB_URL` and `MYRLET_HUB_CA_FILE` for Myrlet CLI calls. It does not change provider trust settings or inject credentials, and it removes `MYRLET_ADMIN_TOKEN` from the inherited environment. See [configuration](storage.md#environment-variables).
+The Worker passes its configured Hub URL and optional absolute CA bundle path to each launched Harness through `MYRLET_HUB_URL` and `MYRLET_HUB_CA_FILE`, and sets `MYRLET_CREDENTIAL_MODE=worker` so Myrlet CLI calls select only the launching Worker's credential for that Hub. It does not change provider trust settings or inject credentials, and it removes `MYRLET_ADMIN_TOKEN` from the inherited environment. The mode selects an identity; it is not credential isolation within one OS account. See [configuration](storage.md#environment-variables).
 
 All adapters share one startup-prompt builder and pass its byte-stable output unchanged to every Executor kind. It is the only Myrlet-authored instruction injected at launch: exactly one sentence naming the mandatory Context command with the registered Task ID substituted.
 

@@ -15,13 +15,30 @@ pub(crate) async fn run_with_home(
     admin_token: Option<&str>,
     home: &Path,
 ) -> (ExitCode, String, String) {
+    let extras: Vec<(&str, &str)> = admin_token
+        .map(|token| vec![("MYRLET_ADMIN_TOKEN", token)])
+        .unwrap_or_default();
+    run_with_home_env(args, url, home, &extras).await
+}
+
+/// Run one command against a fixed home and explicit extra environment variables.
+pub(crate) async fn run_with_home_env(
+    args: &[&str],
+    url: &str,
+    home: &Path,
+    extras: &[(&str, &str)],
+) -> (ExitCode, String, String) {
     let mut env = HashMap::new();
     env.insert("MYRLET_HUB_URL".to_string(), url.to_string());
     env.insert(
         "MYRLET_HOME".to_string(),
         home.to_string_lossy().into_owned(),
     );
-    env.extend(admin_token.map(|t| ("MYRLET_ADMIN_TOKEN".to_string(), t.to_string())));
+    env.extend(
+        extras
+            .iter()
+            .map(|(key, value)| ((*key).to_string(), (*value).to_string())),
+    );
     let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     let code = myrlet::run_with_io(&args, |k| env.get(k).cloned(), &mut stdout, &mut stderr).await;

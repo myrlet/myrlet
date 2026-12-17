@@ -49,6 +49,8 @@ Rules for all three:
 - Do not put them in Task prompts, commands, repository files, images, or logs.
 - `MYRLET_ADMIN_TOKEN` remains an optional CLI-only override for non-interactive use; it is an ordinary revocable Admin credential and never grants Local Root.
 
+A Worker launching a Harness removes `MYRLET_ADMIN_TOKEN` and sets `MYRLET_CREDENTIAL_MODE=worker`. In that mode the CLI uses only the launching Worker credential bound to that Worker's configured Hub; a missing, invalid, or origin-mismatched Worker credential fails instead of falling back to the Admin token or `$MYRLET_HOME/credentials.json`. The mode selects an identity; it does not isolate or hide Admin files that the same OS account can still read, and a Harness can change its own environment. Treat it as accidental-identity protection, not same-UID credential isolation.
+
 A Worker or Owner Agent uses its Worker's credential at `$MYRLET_HOME/worker/credentials.json` and inherits the Hub-assigned tier. The file binds the credential to the Hub origin it was paired or imported for, and the Worker and CLI refuse to send it anywhere else. There is no separate Agent credential.
 
 To recover access, use Local Root on the Hub host:

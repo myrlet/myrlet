@@ -47,6 +47,7 @@ Examples:
 Environment:
   MYRLET_HUB_URL       Hub base URL (default http://127.0.0.1:4140)
   MYRLET_ADMIN_TOKEN   optional Admin override; never grants Local Root
+  MYRLET_CREDENTIAL_MODE  set to `worker` by a launching Worker; uses only that Worker credential
   MYRLET_HUB_CA_FILE   optional additional PEM CA bundle
   MYRLET_HOME          credentials and local control sockets
 

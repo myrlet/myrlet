@@ -123,3 +123,176 @@ async fn a_worker_binding_never_crosses_origins() {
     assert!(error.contains("different Hub origin"));
     assert!(hub.all().is_empty());
 }
+
+fn save_admin(home: &std::path::Path, hub_origin: &str, credential_id: &str) {
+    let credentials = protocol::AdminCredentials {
+        hub_origin: hub_origin.to_string(),
+        credential_id: credential_id.to_string(),
+        token: "stored-admin-token".to_string(),
+    };
+    protocol::save_admin_credentials(&home.join("credentials.json"), &credentials).unwrap();
+}
+
+const WORKER_MODE: (&str, &str) = ("MYRLET_CREDENTIAL_MODE", "worker");
+
+#[tokio::test]
+async fn worker_mode_uses_only_the_worker_credential_even_with_admin_sources() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer", &url);
+    save_admin(home.path(), &url, "{{SECRET_hxhw2ihd}}");
+
+    let (code, _, err) =
+        run_with_home_env(&["list", "tasks"], &url, home.path(), &[WORKER_MODE]).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+
+    let (code, _, err) = run_with_home_env(
+        &["list", "tasks"],
+        &url,
+        home.path(),
+        &[WORKER_MODE, ("MYRLET_ADMIN_TOKEN", "override-token")],
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+
+    let sent = hub.all();
+    assert_eq!(sent.len(), 2);
+    assert!(
+        sent.iter()
+            .all(|request| request.authorization.as_deref() == Some("Bearer worker-bearer")),
+        "Worker mode must ignore both Admin sources: {sent:?}"
+    );
+
+    let (code, _, err) = run_with_home_env(
+        &["enroll"],
+        &url,
+        home.path(),
+        &[WORKER_MODE, ("MYRLET_ADMIN_TOKEN", "override-token")],
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(2u8), "{err}");
+    assert!(err.contains("Admin credential"), "{err}");
+    assert_eq!(hub.all().len(), 2, "an Admin command sends nothing");
+}
+
+#[tokio::test]
+async fn worker_mode_fails_closed_when_the_worker_credential_is_missing_or_invalid() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer", &url);
+    save_admin(home.path(), &url, "{{SECRET_hxhw2ihd}}");
+    std::fs::remove_file(home.path().join("worker/credentials.json")).unwrap();
+
+    let extras = [WORKER_MODE, ("MYRLET_ADMIN_TOKEN", "override-token")];
+    let (code, _, err) = run_with_home_env(&["list", "tasks"], &url, home.path(), &extras).await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(err.contains("MYRLET_CREDENTIAL_MODE=worker"), "{err}");
+    assert!(err.contains("no Worker credential"), "{err}");
+
+    let (code, _, err) = run_with_home_env(&["--json", "whoami"], &url, home.path(), &extras).await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(err.contains("MYRLET_CREDENTIAL_MODE=worker"), "{err}");
+    assert!(
+        hub.all().is_empty(),
+        "missing Worker credential must not use Admin"
+    );
+
+    protocol::write_private_file_atomic(
+        &home.path().join("worker/credentials.json"),
+        b"{\"hubOrigin\":",
+    )
+    .unwrap();
+    let (code, _, err) = run_with_home_env(&["list", "tasks"], &url, home.path(), &extras).await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(err.contains("MYRLET_CREDENTIAL_MODE=worker"), "{err}");
+    assert!(
+        hub.all().is_empty(),
+        "invalid Worker credential must not use Admin"
+    );
+}
+
+#[tokio::test]
+async fn worker_mode_refuses_a_mismatched_worker_binding_without_admin_fallback() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer", "https://other.example");
+    save_admin(home.path(), &url, "{{SECRET_hxhw2ihd}}");
+
+    let (code, _, err) = run_with_home_env(
+        &["list", "tasks"],
+        &url,
+        home.path(),
+        &[WORKER_MODE, ("MYRLET_ADMIN_TOKEN", "override-token")],
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(err.contains("MYRLET_CREDENTIAL_MODE=worker"), "{err}");
+    assert!(err.contains("different Hub origin"), "{err}");
+    assert!(
+        hub.all().is_empty(),
+        "mismatched Worker binding must not use Admin"
+    );
+}
+
+#[tokio::test]
+async fn worker_mode_whoami_reports_the_worker_identity_without_sending_it() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer", &url);
+    save_admin(home.path(), &url, "{{SECRET_hxhw2ihd}}");
+
+    let (code, out, err) = run_with_home_env(
+        &["--json", "whoami"],
+        &url,
+        home.path(),
+        &[WORKER_MODE, ("MYRLET_ADMIN_TOKEN", "override-token")],
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let status: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(status["credentialSource"], "worker/credentials.json");
+    assert_eq!(status["credentialId"], "0000000000000000");
+    assert_eq!(status["hubOrigin"], url);
+    assert!(!out.contains("worker-bearer"));
+    assert!(hub.all().is_empty(), "whoami never sends the credential");
+}
+
+#[tokio::test]
+async fn worker_only_installation_works_with_and_without_worker_mode() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer", &url);
+
+    let (code, _, err) = run_with_home_env(&["list", "tasks"], &url, home.path(), &[]).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let (code, _, err) =
+        run_with_home_env(&["list", "tasks"], &url, home.path(), &[WORKER_MODE]).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+
+    let sent = hub.all();
+    assert_eq!(sent.len(), 2);
+    assert!(
+        sent.iter()
+            .all(|request| request.authorization.as_deref() == Some("Bearer worker-bearer")),
+        "a Worker-only installation keeps its Worker credential: {sent:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_credential_mode_fails_closed_without_any_request() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer", &url);
+    save_admin(home.path(), &url, "{{SECRET_hxhw2ihd}}");
+
+    let (code, _, err) = run_with_home_env(
+        &["list", "tasks"],
+        &url,
+        home.path(),
+        &[("MYRLET_CREDENTIAL_MODE", "admin")],
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(2u8), "{err}");
+    assert!(err.contains("MYRLET_CREDENTIAL_MODE"), "{err}");
+    assert!(hub.all().is_empty());
+}

@@ -38,6 +38,7 @@ pub struct Env<'a> {
     pub hub_ca_file: Option<&'a str>,
     pub admin_token: Option<&'a str>,
     pub home: Option<&'a str>,
+    pub credential_mode: Option<&'a str>,
 }
 
 impl Env<'_> {
@@ -47,6 +48,7 @@ impl Env<'_> {
             hub_url: self.hub_url,
             admin_token: self.admin_token,
             home: self.home,
+            credential_mode: self.credential_mode,
         }
     }
 }

@@ -8,6 +8,7 @@
 mod all_in_one;
 
 mod activity_live;
+mod credential_mode;
 mod dispatch;
 mod download;
 mod e2e_process;

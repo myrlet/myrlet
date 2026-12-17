@@ -68,7 +68,7 @@ async fn launched_harness_inherits_live_hub_connection_settings() {
         Some(PathBuf::from("/bin/sh")),
         vec![
             "-c".to_owned(),
-            r#"printf '%s\n%s\n' "$MYRLET_HUB_URL" "$MYRLET_HUB_CA_FILE""#.to_owned(),
+            r#"printf '%s\n%s\n%s\n%s\n' "$MYRLET_HUB_URL" "$MYRLET_HUB_CA_FILE" "$MYRLET_CREDENTIAL_MODE" "${MYRLET_ADMIN_TOKEN-unset}""#.to_owned(),
         ],
     );
     let mut request = submit_request(temp.path());
@@ -83,6 +83,9 @@ async fn launched_harness_inherits_live_hub_connection_settings() {
     let output = std::fs::read_to_string(temp.path().join("events.jsonl")).unwrap();
     assert_eq!(
         output,
-        format!("https://hub.example.invalid:4140\n{}\n", ca.display())
+        format!(
+            "https://hub.example.invalid:4140\n{}\nworker\nunset\n",
+            ca.display()
+        )
     );
 }
