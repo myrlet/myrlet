@@ -768,12 +768,31 @@
 .card-runtime {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 10px;
   flex: none;
   position: relative;
   font-size: var(--type-fact);
 }
 .card-runtime > * { pointer-events: none; }
+.card-runtime::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(50% - 1px);
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+/* Equal boxes keep the dot centered. Match the visual weight of the artwork
+   inside them without stretching wide marks or moving the Worker label. */
+.card-runtime .worker-brand-mark[data-kind="pi"] { scale: .9; }
+.card-runtime .worker-brand-mark[data-kind="codex"] { scale: 1.22; }
+.card-runtime .worker-brand-mark[data-kind="claude"] { scale: 1.06; }
+.card-runtime .model-glyph[data-family="deepseek"] { scale: 1.06; }
+.card-runtime .model-glyph[data-family="openai"] { scale: .94; }
+.card-runtime .model-glyph[data-family="claude"] { scale: .9; }
+
 .runtime-key {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
