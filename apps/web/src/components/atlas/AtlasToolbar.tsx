@@ -21,8 +21,8 @@ export interface AtlasToolbarProps {
   readonly isolated: boolean;
   readonly selectedTaskId: string | null;
   readonly onIsolateSelected: () => void;
-  readonly restoreSnapshot: boolean;
-  readonly onRestore: () => void;
+  readonly hasManualPositions: boolean;
+  readonly onArrange: () => void;
 }
 
 function Tool({ label, hint = label, glyph: Glyph, pressed, unavailable, onClick, shortcut, ref }: {
@@ -59,8 +59,8 @@ export function AtlasToolbar({
   isolated,
   selectedTaskId,
   onIsolateSelected,
-  restoreSnapshot,
-  onRestore,
+  hasManualPositions,
+  onArrange,
 }: AtlasToolbarProps) {
   const [mapOpen, setMapOpen] = useState(false);
   const mapTrigger = useRef<HTMLButtonElement>(null);
@@ -119,8 +119,8 @@ export function AtlasToolbar({
         <Tool label="Related nodes" glyph={GitFork} pressed={isolated} unavailable={!selectedTaskId}
           hint={!selectedTaskId ? "Locate a task in List first (Shift+Enter)" : isolated ? "Show all tasks" : "Focus related tasks"}
           onClick={onIsolateSelected} />
-        <Tool label="Restore auto layout" glyph={LayoutGrid} unavailable={!restoreSnapshot}
-          hint={restoreSnapshot ? "Reset manual card positions" : "Already using auto layout"} onClick={onRestore} />
+        <Tool label="Arrange tasks" glyph={LayoutGrid}
+          hint={hasManualPositions ? "Arrange tasks and reset manual positions" : "Arrange tasks"} onClick={onArrange} />
         <span className="atlas-floating-divider" aria-hidden />
         <Tool label={fullscreenLabel} glyph={fullscreen ? Minimize2 : Maximize2} onClick={toggleFullscreen}
           unavailable={!document.fullscreenEnabled} />

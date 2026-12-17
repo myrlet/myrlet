@@ -18,14 +18,14 @@ export function useRelationFocus({
   edges,
   positions,
   setView,
-  setCollapsedGroups,
+  expandGroup,
 }: {
   readonly stageRef: MutableRefObject<HTMLElement | null>;
   readonly groups: readonly SpatialGroup[];
   readonly edges: readonly AtlasEdge[];
   readonly positions: ReadonlyMap<string, AtlasPosition>;
   readonly setView: Dispatch<SetStateAction<AtlasView>>;
-  readonly setCollapsedGroups: Dispatch<SetStateAction<ReadonlySet<string>>>;
+  readonly expandGroup: (group: SpatialGroup) => void;
 }): { focusRelations: (taskId: string) => void } {
   const [pendingRelationFocus, setPendingRelationFocus] = useState<string | null>(null);
 
@@ -35,11 +35,7 @@ export function useRelationFocus({
         group.tasks.some((task) => task.id === taskId),
       );
       if (home?.collapsed) {
-        setCollapsedGroups((current) => {
-          const next = new Set(current);
-          next.delete(home.rootId);
-          return next;
-        });
+        expandGroup(home);
         setPendingRelationFocus(taskId);
         return;
       }
@@ -84,7 +80,7 @@ export function useRelationFocus({
         panY: 40 + (availableHeight - clearance - height * scale) / 2 - minY * scale,
       });
     },
-    [edges, groups, positions, setCollapsedGroups, setView, stageRef],
+    [edges, groups, positions, expandGroup, setView, stageRef],
   );
 
   /* Expand first, frame once the collapsed group's cards exist again. */
@@ -94,8 +90,7 @@ export function useRelationFocus({
       group.tasks.some((task) => task.id === pendingRelationFocus));
     if (home === undefined) return;
     setPendingRelationFocus(null);
-    const frame = window.requestAnimationFrame(() => focusRelations(pendingRelationFocus));
-    return () => window.cancelAnimationFrame(frame);
+    focusRelations(pendingRelationFocus);
   }, [focusRelations, groups, pendingRelationFocus]);
 
   return { focusRelations };

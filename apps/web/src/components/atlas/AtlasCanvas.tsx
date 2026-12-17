@@ -148,7 +148,7 @@ export function AtlasCanvas({
       {empty}
       {compact ? (
         compactContent
-      ) : layout.nodes.length === 0 ? null : (
+      ) : empty ? null : (
         <div
           className="atlas-world"
           data-animating={animating && !panning ? "true" : undefined}

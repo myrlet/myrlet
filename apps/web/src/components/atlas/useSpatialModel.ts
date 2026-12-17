@@ -5,18 +5,13 @@
  * offsets, so pan/zoom and hover never rebuild the layout.
  */
 
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
-import {
-  GROUP_HEADER_HEIGHT,
-  GROUP_PADDING,
-  STANDALONE_HEADER_HEIGHT,
-  buildSpatialLayout,
-} from "../spatialLayout";
+import { buildSpatialLayout, placementPriority } from "../spatialLayout";
 import type { SpatialLayout } from "../spatialLayout";
 import type { AtlasEdge, AtlasPosition } from "../workAtlasLayout";
-import { computeAtlasEdges, NODE_WIDTH, nodeHeightFor } from "../workAtlasLayout";
+import { computeAtlasEdges } from "../workAtlasLayout";
 import { fitWholeAtlas, standaloneColumnsFor } from "./atlasViewport";
 import type { AtlasOffsets } from "./atlasOffsets";
 
@@ -33,13 +28,26 @@ export function useSpatialModel(
   offsets: AtlasOffsets,
   collapsedGroups: ReadonlySet<string>,
   layoutSize: { width: number; height: number } | null,
+  expandedEnded: ReadonlySet<string>,
+  arrangement: number,
 ): SpatialModel {
+  // Remember only placement priorities, never old Task data. Telemetry can
+  // replace every record while the same cards stay in their original order.
+  const previous = useRef<{ arrangement: number; priorities: Map<string, number> } | null>(null);
+  const priorities = useMemo(() => {
+    const saved = previous.current?.arrangement === arrangement ? previous.current.priorities : null;
+    return new Map(tasks.map(task => [task.id, saved?.get(task.id) ?? placementPriority(task)]));
+  }, [tasks, arrangement]);
+  useLayoutEffect(() => {
+    if (tasks.length) previous.current = { arrangement, priorities };
+  }, [arrangement, priorities, tasks.length]);
   const spatial = useMemo(() => {
-    if (!layoutSize) return buildSpatialLayout(tasks, collapsedGroups, 1);
+    const choices = { expandedEnded, priorities };
+    if (!layoutSize) return buildSpatialLayout(tasks, collapsedGroups, 1, undefined, choices);
     const columns = standaloneColumnsFor(tasks.length, layoutSize.width);
     return buildSpatialLayout(tasks, collapsedGroups, columns, (width, height) =>
-      fitWholeAtlas(layoutSize.width, layoutSize.height, { minX: 0, minY: 0, width, height }).scale);
-  }, [tasks, collapsedGroups, layoutSize]);
+      fitWholeAtlas(layoutSize.width, layoutSize.height, { minX: 0, minY: 0, width, height }).scale, choices);
+  }, [tasks, collapsedGroups, layoutSize, expandedEnded, priorities]);
 
   const workerById = useMemo(() => {
     const map = new Map<string, WorkerRecord>();
@@ -58,58 +66,10 @@ export function useSpatialModel(
     return map;
   }, [spatial, offsets]);
 
-  const spatialWithMovedGroups = useMemo(() => {
-    const groups = spatial.groups.map((group) => {
-      const placed = group.tasks
-        .map((task) => {
-          const pos = positions.get(task.id);
-          return pos ? { pos, height: nodeHeightFor(task) } : null;
-        })
-        .filter((entry): entry is { pos: AtlasPosition; height: number } => entry !== null);
-      if (placed.length === 0) return group;
-      const minX = Math.min(...placed.map((entry) => entry.pos.x));
-      const minY = Math.min(...placed.map((entry) => entry.pos.y));
-      const maxX = Math.max(...placed.map((entry) => entry.pos.x + NODE_WIDTH));
-      const maxY = Math.max(...placed.map((entry) => entry.pos.y + entry.height));
-      return {
-        ...group,
-        x: minX - GROUP_PADDING,
-        y: minY - GROUP_HEADER_HEIGHT - GROUP_PADDING / 2,
-        width: maxX - minX + GROUP_PADDING * 2,
-        height: maxY - minY + GROUP_HEADER_HEIGHT + GROUP_PADDING * 1.5,
-      };
-    });
-
-    let standaloneZone = spatial.standaloneZone;
-    if (standaloneZone !== null && spatial.standalone.length > 0) {
-      const placed = spatial.standalone
-        .map((task) => {
-          const pos = positions.get(task.id);
-          return pos ? { pos, height: nodeHeightFor(task) } : null;
-        })
-        .filter((entry): entry is { pos: AtlasPosition; height: number } => entry !== null);
-      if (placed.length > 0) {
-        const minX = Math.min(...placed.map((entry) => entry.pos.x));
-        const minY = Math.min(...placed.map((entry) => entry.pos.y));
-        const maxX = Math.max(...placed.map((entry) => entry.pos.x + NODE_WIDTH));
-        const maxY = Math.max(...placed.map((entry) => entry.pos.y + entry.height));
-        standaloneZone = {
-          ...standaloneZone,
-          x: Math.min(standaloneZone.x, minX - GROUP_PADDING),
-          y: minY - STANDALONE_HEADER_HEIGHT - GROUP_PADDING / 2,
-          width: Math.max(standaloneZone.width, maxX - minX + GROUP_PADDING * 2),
-          height: maxY - minY + STANDALONE_HEADER_HEIGHT + GROUP_PADDING * 1.5,
-        };
-      }
-    }
-
-    return { ...spatial, groups, standaloneZone };
-  }, [positions, spatial]);
-
   const edges = useMemo(
     () => computeAtlasEdges(spatial.nodes.map((node) => node.task), positions),
     [positions, spatial],
   );
 
-  return { spatial: spatialWithMovedGroups, positions, edges, workerById };
+  return { spatial, positions, edges, workerById };
 }

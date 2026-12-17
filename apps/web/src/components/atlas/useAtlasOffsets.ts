@@ -1,15 +1,9 @@
-/**
- * Board card offsets: persisted manual positions plus Arrange / Restore.
- *
- * `Arrange` and `Restore` both return every card to the deterministic layout.
- * `Restore` is a one-click reset for any drag sequence, not a snapshot rollback.
- */
-
+/** Persist manual offsets on drag end. Rearranging one canvas must leave
+ * positions belonging to other spaces and perspectives untouched. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MutableRefObject } from "react";
 
 import {
-  clearStoredOffsets,
   readStoredOffsets,
   writeStoredOffsets,
 } from "./atlasOffsets";
@@ -19,17 +13,12 @@ interface UseAtlasOffsetsResult {
   readonly offsets: AtlasOffsets;
   readonly offsetsRef: MutableRefObject<AtlasOffsets>;
   readonly setOffsets: (next: AtlasOffsets) => void;
-  readonly restoreSnapshot: AtlasOffsets | null;
   readonly saveOffsets: (next: AtlasOffsets) => void;
-  readonly arrange: () => void;
-  readonly restore: () => void;
+  readonly resetPositions: (ids: readonly string[]) => void;
 }
 
 export function useAtlasOffsets(storageKey: string): UseAtlasOffsetsResult {
   const [offsets, setOffsetsState] = useState<AtlasOffsets>(() => readStoredOffsets(storageKey));
-  const [restoreSnapshot, setRestoreSnapshot] = useState<AtlasOffsets | null>(() =>
-    Object.keys(offsets).length ? {} : null,
-  );
   const offsetsRef = useRef<AtlasOffsets>(offsets);
   const storageKeyRef = useRef(storageKey);
 
@@ -45,35 +34,19 @@ export function useAtlasOffsets(storageKey: string): UseAtlasOffsetsResult {
     const stored = readStoredOffsets(storageKey);
     offsetsRef.current = stored;
     setOffsetsState(stored);
-    setRestoreSnapshot(Object.keys(stored).length ? {} : null);
   }, [storageKey]);
 
   const saveOffsets = useCallback((next: AtlasOffsets) => {
-    setRestoreSnapshot((current) => current ?? {});
     setOffsets(next);
     writeStoredOffsets(storageKeyRef.current, next);
   }, [setOffsets]);
 
-  const arrange = useCallback(() => {
-    setRestoreSnapshot(null);
-    setOffsets({});
-    clearStoredOffsets(storageKeyRef.current);
-  }, [setOffsets]);
+  const resetPositions = useCallback((ids: readonly string[]) => {
+    if (!ids.some(id => offsetsRef.current[id])) return;
+    const next = { ...offsetsRef.current };
+    for (const id of ids) delete next[id];
+    saveOffsets(next);
+  }, [saveOffsets]);
 
-  const restore = useCallback(() => {
-    if (restoreSnapshot === null) return;
-    setOffsets({});
-    clearStoredOffsets(storageKeyRef.current);
-    setRestoreSnapshot(null);
-  }, [restoreSnapshot, setOffsets]);
-
-  return {
-    offsets,
-    offsetsRef,
-    setOffsets,
-    saveOffsets,
-    restoreSnapshot,
-    arrange,
-    restore,
-  };
+  return { offsets, offsetsRef, setOffsets, saveOffsets, resetPositions };
 }

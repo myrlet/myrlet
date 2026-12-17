@@ -5,12 +5,13 @@
  * segment per observed state, and a collapse control. Its numbers are plain
  * counts of the Hub's states — `finished` is "Ended", never success.
  *
- * Collapsing only changes presentation: the frame shrinks to its summary card
- * and the child cards stop rendering. Nothing about the Tasks changes.
+ * Active groups retain their upstream card when closed. An ended group only
+ * needs one disclosure row. Neither action changes the Tasks.
  */
 
 import { ChevronRight, Layers } from "lucide-react";
 
+import { taskDisplayTitle } from "../../model/taskDisplay";
 import { TaskStatusIcon } from "../StatusBadge";
 import type { TaskStatus } from "../../api/types";
 import type { SpatialGroup, StandaloneZone } from "../spatialLayout";
@@ -40,12 +41,14 @@ function statusDistribution(group: SpatialGroup | StandaloneZone) {
 export interface AtlasGroupFramesProps {
   readonly groups: readonly SpatialGroup[];
   readonly standaloneZone?: StandaloneZone | null;
-  readonly onToggleCollapse: (rootId: string) => void;
+  readonly filteredOutIds: ReadonlySet<string> | null;
+  readonly onToggleCollapse: (group: SpatialGroup) => void;
 }
 
 export function AtlasGroupFrames({
   groups,
   standaloneZone = null,
+  filteredOutIds,
   onToggleCollapse,
 }: AtlasGroupFramesProps) {
   return (
@@ -53,11 +56,18 @@ export function AtlasGroupFrames({
       {groups.map((group) => {
         const { segments, summary } = statusDistribution(group);
         const total = group.tasks.length;
+        const compact = group.ended && group.collapsed;
+        const chain = !group.collapsed && total > 2 && group.tasks.every((task, i) =>
+          i === 0 || task.dependencies.some(d => d.taskId === group.tasks[i - 1].id));
+        const title = chain ? `${group.title} → ${taskDisplayTitle(group.tasks[total - 1])}` : group.title;
+        const muted = compact && filteredOutIds && group.tasks.every(task => filteredOutIds.has(task.id));
         return (
           <div
             key={group.rootId}
             className="atlas-group-frame"
             data-collapsed={group.collapsed}
+            data-ended={group.ended || undefined}
+            data-filtered={muted ? "out" : undefined}
             style={{
               left: group.x,
               top: group.y,
@@ -72,43 +82,49 @@ export function AtlasGroupFrames({
                 aria-expanded={!group.collapsed}
                 aria-label={`${group.collapsed ? "Expand" : "Collapse"} ${group.title}`}
                 aria-description={summary}
-                title={group.collapsed ? `Expand this group · ${summary}` : "Collapse this group"}
-                onClick={() => onToggleCollapse(group.rootId)}
+                title={group.collapsed ? `${group.title} · ${summary}` : "Collapse this group"}
+                onClick={() => onToggleCollapse(group)}
               >
                 <ChevronRight size={13} strokeWidth={1.75} aria-hidden="true" />
+                {compact && <>
+                  <span className="atlas-group-title truncate">{group.title}</span>
+                  <span className="atlas-group-count tabular">{segments.length ? summary : `${total} ended`}</span>
+                </>}
               </button>
-              {!group.collapsed && <span className="atlas-group-title truncate" title={group.title}>
-                {group.title}
-              </span>}
-              <span className="atlas-group-count tabular">
-                {total} {total === 1 ? "task" : "tasks"}
-              </span>
-              <span className="header-spacer" />
-              {group.collapsed ? (
-                <span className="atlas-group-totals tabular" role="img" aria-label={summary} title={summary}>
-                  {segments.map(({ status, count }) => (
-                    <span key={status} title={`${count} ${status}`} data-status={status}>
-                      <TaskStatusIcon status={status} size={14} />{count}
-                    </span>
-                  ))}
+              {!compact && <>
+                {!group.collapsed && <span className="atlas-group-title truncate" title={title}>
+                  {title}
+                </span>}
+                <span className="atlas-group-count tabular">
+                  {total} {total === 1 ? "task" : "tasks"}
                 </span>
-              ) : <span className="atlas-group-summary tabular" title={summary}>{summary}</span>}
-              <div
-                className="atlas-group-bar"
-                role="img"
-                aria-label={`Task status distribution · ${summary}`}
-              >
-                {segments.map((segment) => (
-                  <span
-                    key={segment.status}
-                    className="atlas-group-segment"
-                    data-tone={segment.status}
-                    data-status={segment.status}
-                    style={{ flexGrow: segment.count }}
-                    title={`${segment.count} ${segment.status}`}
-                  />
-                ))}
-              </div>
+                <span className="header-spacer" />
+                {group.collapsed ? (
+                  <span className="atlas-group-totals tabular" role="img" aria-label={summary} title={summary}>
+                    {segments.map(({ status, count }) => (
+                      <span key={status} title={`${count} ${status}`} data-status={status}>
+                        <TaskStatusIcon status={status} size={14} />{count}
+                      </span>
+                    ))}
+                  </span>
+                ) : <span className="atlas-group-summary tabular" title={summary}>{summary}</span>}
+                <div
+                  className="atlas-group-bar"
+                  role="img"
+                  aria-label={`Task status distribution · ${summary}`}
+                >
+                  {segments.map((segment) => (
+                    <span
+                      key={segment.status}
+                      className="atlas-group-segment"
+                      data-tone={segment.status}
+                      data-status={segment.status}
+                      style={{ flexGrow: segment.count }}
+                      title={`${segment.count} ${segment.status}`}
+                    />
+                  ))}
+                </div>
+              </>}
             </div>
           </div>
         );

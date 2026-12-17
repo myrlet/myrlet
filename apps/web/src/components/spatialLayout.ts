@@ -1,24 +1,7 @@
-/**
- * Spatial canvas layout: relation groups plus independent tasks, deterministic.
- *
- * The canvas stops tiling every Task into one grid. Instead it separates the
- * loaded set by what a reader actually needs:
- *
- * - **Relation groups** (Zone 1): every connected component of the three Hub
- *   relations (parent, dependency, source) becomes a framed group. Members are
- *   ranked upstream-first so a dependency's source sits in the column to its
- *   left and its edge stays short and visible. Collapsing a group shrinks it to
- *   one summary card without moving any other zone.
- * - **Independent Tasks** (Zone 2): Tasks that own no relation inside the
- *   loaded set are laid out in a responsive grid beside Zone 1.
- *
- * Terminal tasks without relations are partitioned into History before layout.
- *
- * Pure functions only: the same Task list and collapse set always produce the
- * same positions.
- */
-
+/** Deterministic Topology layout. Preserve upstream ranks within each workflow,
+ * then pack live workflows, independent work and ended workflows in reading order. */
 import type { SnapshotTaskSummary, TaskStatus } from "../api/types";
+import { isTaskTerminal } from "../model/taskState";
 import { compareTasks, countStatuses } from "../model/taskIndex";
 import { taskDisplayTitle } from "../model/taskDisplay";
 import { NODE_HEIGHT, NODE_HEIGHT_COMPACT, NODE_WIDTH, nodeHeightFor } from "./workAtlasLayout";
@@ -40,12 +23,14 @@ const TREE_GAP_Y = 22;
 /** Horizontal gap between relation columns (upstream → downstream). */
 const TREE_GAP_X = 64;
 /** Extra right-side gutter inside a group frame for cross-row dependency curves. */
-const GROUP_DEP_GUTTER_RIGHT = 32;
+export const FRAME_RIGHT_GUTTER = 76;
+const ENDED_ROW_HEIGHT = 46;
+const ENDED_ROW_GAP = 2;
 /** Standalone cards per row: `1` is the single column a narrow stage falls back to. */
 export const DEFAULT_STANDALONE_COLUMNS = 3;
 export const MAX_STANDALONE_COLUMNS = 8;
 
-/** Dashed container framing independent (relation-free) Tasks below the workflow zone. */
+/** Bounds of the independent grid below the workflow zone. */
 export interface StandaloneZone {
   readonly x: number;
   readonly y: number;
@@ -71,6 +56,7 @@ export interface SpatialGroup {
   /** Aggregate counts for the header bar and the collapsed summary. */
   readonly counts: Readonly<Record<TaskStatus, number>>;
   readonly collapsed: boolean;
+  readonly ended: boolean;
 }
 
 export interface SpatialLayout {
@@ -87,6 +73,8 @@ export interface SpatialLayout {
 }
 
 interface GroupDraft {
+  readonly ended: boolean;
+  readonly collapsed: boolean;
   readonly rootId: string;
   readonly root: SnapshotTaskSummary;
   readonly tasks: readonly SnapshotTaskSummary[];
@@ -99,18 +87,22 @@ interface GroupDraft {
 function draftGroup(
   members: readonly SnapshotTaskSummary[],
   collapsedGroups: ReadonlySet<string>,
+  expandedEnded: ReadonlySet<string>,
   fitScale?: (width: number, height: number) => number,
 ): GroupDraft {
   const { columns } = relationColumns(members);
   const layoutOrder = columns.flat();
   const anchor = layoutOrder[0] ?? members[0];
   const rootId = anchor.id;
-  if (collapsedGroups.has(rootId)) {
-    // A collapsed group is one summary card, so its frame is the card plus the
-    // header band and padding: every other zone keeps its position.
+  const ended = members.every(isTaskTerminal);
+  const collapsed = ended ? !expandedEnded.has(rootId) : collapsedGroups.has(rootId);
+  if (ended && collapsed) {
+    return { rootId, root: anchor, tasks: layoutOrder, ended, collapsed, nodes: [], width: NODE_WIDTH, height: ENDED_ROW_HEIGHT };
+  }
+  if (collapsed) {
     const anchorHeight = nodeHeightFor(anchor);
     return {
-      rootId: anchor.id,
+      ended, collapsed, rootId: anchor.id,
       root: anchor,
       tasks: layoutOrder,
       nodes: [
@@ -125,7 +117,7 @@ function draftGroup(
     };
   }
 
-  // On a wide single workflow, a long sibling rank can dominate Fit. Give it
+  // On a wide workflow, a long sibling rank can dominate Fit. Give it
   // a second lane if it reduces the tallest stack. Never split a chain, move a
   // dependency ahead of its source or change rank order on a status update.
   const tallest = Math.max(...columns.map(layer => layer.length));
@@ -173,7 +165,7 @@ function draftGroup(
   );
 
   return {
-    rootId,
+    ended, collapsed, rootId,
     root: anchor,
     tasks: layoutOrder,
     nodes,
@@ -182,177 +174,150 @@ function draftGroup(
   };
 }
 
-/**
- * Build the zones.
- *
- * Group frames stack in the left band by size (largest component first) so the
- * eye lands on the biggest body of work; independent Tasks (which have no
- * relation to route) tile into a width-aware grid to their right, so a flat
- * board stays readable instead of becoming one several-thousand-pixel-tall
- * column. The grid is ordered by creation and filled row-major, so a lifecycle
- * update that keeps a Task's created time preserves its slot.
- */
+/** Capture this priority on entry or Arrange. An ordinary status change updates
+ * the card in its existing slot, including a Worker moving in and out of Idle. */
+export function placementPriority(task: SnapshotTaskSummary): number {
+  switch (task.status) {
+    case "running": case "starting": case "closing": case "active": return 0;
+    case "queued": case "held": case "pending": return 1;
+    case "idle": return 2;
+    default: return 3;
+  }
+}
+
+interface LayoutChoices {
+  readonly expandedEnded?: ReadonlySet<string>;
+  readonly priorities?: ReadonlyMap<string, number>;
+}
+
+/** Pack whole workflows on shelves, never split a dependency chain across rows. */
+function packGroups(drafts: readonly GroupDraft[], limit: number) {
+  let x = 0, y = 0, width = 0, height = 0;
+  const placed = drafts.map(draft => {
+    if (x && x + draft.width > limit) {
+      x = 0;
+      y = height + GROUP_GAP_Y;
+    }
+    const position = { draft, x, y };
+    width = Math.max(width, x + draft.width);
+    height = Math.max(height, y + draft.height);
+    x += draft.width + GROUP_GAP_X;
+    return position;
+  });
+  return { placed, width, height };
+}
+
 export function buildSpatialLayout(
   tasks: readonly SnapshotTaskSummary[],
   collapsedGroups: ReadonlySet<string> = new Set<string>(),
   standaloneColumns: number = DEFAULT_STANDALONE_COLUMNS,
   fitScale?: (width: number, height: number) => number,
+  { expandedEnded = new Set<string>(), priorities }: LayoutChoices = {},
 ): SpatialLayout {
-  const columns = Math.max(
-    1,
-    Math.min(MAX_STANDALONE_COLUMNS, Math.floor(standaloneColumns) || 1),
-  );
-  const groupDrafts: GroupDraft[] = [];
+  const columns = Math.max(1, Math.min(MAX_STANDALONE_COLUMNS, Math.floor(standaloneColumns) || 1));
+  const live: GroupDraft[] = [], ended: GroupDraft[] = [], folded: GroupDraft[] = [];
   const standalone: SnapshotTaskSummary[] = [];
-
-  const components = relationComponents(tasks);
-  for (const members of components) {
+  const priority = (task: SnapshotTaskSummary) => priorities?.get(task.id) ?? placementPriority(task);
+  for (const members of relationComponents(tasks)) {
     if (members.length === 1) {
       standalone.push(members[0]);
       continue;
     }
-    const draft = draftGroup(members, collapsedGroups, components.length === 1 ? fitScale : undefined);
-    groupDrafts.push(draft);
+    const draft = draftGroup(members, collapsedGroups, expandedEnded, fitScale);
+    const target = !draft.ended ? live : draft.collapsed ? folded : ended;
+    // Only a same-column or backwards route uses the outside gutter.
+    const xs = new Map(draft.nodes.map(node => [node.task.id, node.x]));
+    const gutter = draft.nodes.some(({ task, x }) => task.dependencies.some(d => (xs.get(d.taskId) ?? -1) >= x) ||
+      (task.sourceTaskId !== null && (xs.get(task.sourceTaskId) ?? -1) >= x));
+    target.push(gutter ? { ...draft, width: draft.width + FRAME_RIGHT_GUTTER } : draft);
   }
+  live.sort((a, b) => b.tasks.length - a.tasks.length || compareTasks(a.root, b.root));
+  standalone.sort((a, b) => priority(a) - priority(b) || compareTasks(a, b));
 
-  groupDrafts.sort(
-    (a, b) =>
-      b.tasks.length - a.tasks.length ||
-      a.root.createdAtMs - b.root.createdAtMs ||
-      (a.rootId < b.rootId ? -1 : a.rootId > b.rootId ? 1 : 0),
-  );
-
-  standalone.sort(compareTasks);
-
-  const groups: SpatialGroup[] = [];
+  // Start a fresh row at a status boundary when it costs no extra rows.
+  const runs: SnapshotTaskSummary[][] = [];
+  for (const task of standalone) {
+    const last = runs.at(-1);
+    if (!last || priority(last[0]) !== priority(task)) runs.push([task]);
+    else last.push(task);
+  }
   const nodes: AtlasNode[] = [];
-  const positions = new Map<string, AtlasPosition>();
-  const useTwoColumns = columns > 1 && groupDrafts.length + (standalone.length > 0 ? 1 : 0) >= 3;
-
-  // Pack groups into balanced columns (2 columns when multiple zones exist on
-  // desktop, 1 column on narrow stages or tiny 1-group boards) so Fit stays in
-  // a readable 55%–75% zoom range instead of shrinking a tall single tower.
-  const colY = useTwoColumns ? [0, 0] : [0];
-  const colWidth = useTwoColumns ? [0, 0] : [0];
-  const groupPlacements: { draft: GroupDraft; col: number; y: number }[] = [];
-
-  for (const draft of groupDrafts) {
-    const hasDeps = draft.tasks.some(
-      (task) => task.dependencies.length > 0 || task.sourceTaskId !== null,
-    );
-    const frameWidth = draft.width + (hasDeps ? GROUP_DEP_GUTTER_RIGHT : 0);
-    const col = useTwoColumns && colY[1] < colY[0] ? 1 : 0;
-    const y = colY[col];
-    groupPlacements.push({
-      draft: { ...draft, width: frameWidth },
-      col,
-      y,
-    });
-    colY[col] = y + draft.height + GROUP_GAP_Y;
-    colWidth[col] = Math.max(colWidth[col], frameWidth);
+  const groups: SpatialGroup[] = [];
+  function place(draft: GroupDraft, x: number, y: number) {
+    const { root, rootId, tasks, collapsed, ended, width, height } = draft;
+    groups.push({ rootId, root, tasks, collapsed, ended, width, height, x, y,
+      title: taskDisplayTitle(root), counts: countStatuses(tasks) });
+    for (const node of draft.nodes) nodes.push({ task: node.task, x: x + node.x, y: y + node.y });
   }
 
-  const colX = useTwoColumns ? [0, colWidth[0] + GROUP_GAP_X] : [0];
-  for (const { draft, col, y } of groupPlacements) {
-    const x = colX[col];
-    groups.push({
-      rootId: draft.rootId,
-      title: taskDisplayTitle({ id: draft.rootId, title: draft.root.title }),
-      root: draft.root,
-      tasks: draft.tasks,
-      x,
-      y,
-      width: draft.width,
-      height: draft.height,
-      counts: countStatuses(draft.tasks),
-      collapsed: collapsedGroups.has(draft.rootId),
-    });
-    for (const node of draft.nodes) {
-      const placed = { task: node.task, x: x + node.x, y: y + node.y };
-      nodes.push(placed);
-      positions.set(node.task.id, { x: placed.x, y: placed.y });
+  const step = NODE_WIDTH + TREE_GAP_X;
+  const widest = Math.max(0, ...live.map(d => d.width));
+  const available = Math.max(widest, columns * step - TREE_GAP_X + GROUP_PADDING * 2);
+  const gridGap = live.length ? TREE_GAP_X : STANDALONE_GAP_X;
+  const maxCols = Math.max(columns, Math.floor((widest + TREE_GAP_X - GROUP_PADDING * 2) / step));
+  const limit = Math.min(maxCols, MAX_STANDALONE_COLUMNS);
+  const rowStep = ENDED_ROW_HEIGHT + ENDED_ROW_GAP;
+  // Compare real board bounds. Prefer the right-hand summary column when its
+  // width is already covered by a workflow, otherwise allow a row underneath.
+  function candidate(cols: number, beside: boolean, top: ReturnType<typeof packGroups>) {
+    const rows = Math.ceil(standalone.length / cols);
+    const separate = runs.reduce((sum, run) => sum + Math.ceil(run.length / cols), 0) === rows;
+    const used = separate
+      ? Math.max(0, ...runs.map(run => Math.ceil(run.length / Math.ceil(run.length / cols))))
+      : Math.ceil(standalone.length / rows);
+    const gridWidth = used ? used * (NODE_WIDTH + gridGap) - gridGap + GROUP_PADDING * 2 : 0;
+    const gridHeight = rows ? STANDALONE_HEADER_HEIGHT + GROUP_PADDING * 1.5 +
+      rows * NODE_HEIGHT + (rows - 1) * STANDALONE_GAP_Y : 0;
+    const gridY = top.height ? top.height + ZONE_GAP_Y : 0;
+    const summaryX = beside ? gridWidth + GROUP_GAP_X + GROUP_PADDING : GROUP_PADDING;
+    const summaryY = gridY + (beside || !rows ? 0 : gridHeight + ZONE_GAP_Y);
+    const summaryCols = beside ? 1 : Math.min(columns, Math.max(1, Math.ceil(folded.length / 8)));
+    const summaryHeight = Math.ceil(folded.length / summaryCols) * rowStep;
+    const summaryWidth = summaryX + (summaryCols - 1) * (NODE_WIDTH + GROUP_GAP_X) + NODE_WIDTH + GROUP_PADDING;
+    const width = Math.max(top.width, gridWidth, folded.length ? summaryWidth : 0);
+    const height = Math.max(top.height, rows ? gridY + gridHeight : 0, folded.length ? summaryY + summaryHeight : 0);
+    const scale = fitScale?.(width, height) ?? 1;
+    return { top, gridWidth, gridHeight, gridY, used, separate, summaryX, summaryY, summaryCols, width, height, scale };
+  }
+  const canShare = !!(standalone.length && folded.length);
+  let best = candidate(limit, canShare, packGroups(live, available));
+  if (fitScale) {
+    const widths = new Set([available]);
+    for (let n = 1; n <= Math.min(live.length, MAX_STANDALONE_COLUMNS); n++) {
+      widths.add(n * (widest + GROUP_GAP_X) - GROUP_GAP_X);
+    }
+    for (const width of widths) {
+      const top = packGroups(live, width);
+      for (let cols = limit; cols >= 1; cols--) {
+        for (const beside of canShare ? [true, false] : [false]) {
+          const next = candidate(cols, beside, top);
+          if (next.scale > best.scale || (next.scale === best.scale && next.separate && !best.separate)) best = next;
+        }
+      }
     }
   }
-
-  const colBottom = colY.map((y) => (y > 0 ? y - GROUP_GAP_Y : 0));
-  const workflowBottom = Math.max(0, ...colBottom);
-  const workflowWidth = useTwoColumns
-    ? colWidth[1] > 0
-      ? colX[1] + colWidth[1]
-      : colWidth[0]
-    : colWidth[0];
-
-  let standaloneZone: StandaloneZone | null = null;
-  let totalHeight = workflowBottom;
-  let totalWidth = workflowWidth;
-
-  if (standalone.length > 0) {
-    const placeSideBySide = useTwoColumns && groupDrafts.length > 0;
-    const targetCol = placeSideBySide ? (colBottom[1] <= colBottom[0] ? 1 : 0) : 0;
-    const maxColumns = groupDrafts.length > 0 ? Math.min(columns, 4) : columns;
-    // Balance the last row without adding another row of independent cards.
-    const effectiveColumns = Math.ceil(standalone.length / Math.ceil(standalone.length / maxColumns));
-    const zoneX = placeSideBySide ? colX[targetCol] : 0;
-    const zoneY = placeSideBySide
-      ? colBottom[targetCol] > 0
-        ? colBottom[targetCol] + GROUP_GAP_Y
-        : 0
-      : workflowBottom > 0
-        ? workflowBottom + ZONE_GAP_Y
-        : 0;
-    const usedColumns = Math.min(effectiveColumns, standalone.length);
-    const gridStartX = zoneX + GROUP_PADDING;
-    const gridStartY = zoneY + STANDALONE_HEADER_HEIGHT + GROUP_PADDING / 2;
-
-    let rowY = gridStartY;
-    for (let start = 0; start < standalone.length; start += effectiveColumns) {
-      const rowTasks = standalone.slice(start, start + effectiveColumns);
-      let rowHeight = 0;
-      rowTasks.forEach((task, column) => {
-        const placed = {
-          task,
-          x: gridStartX + column * (NODE_WIDTH + STANDALONE_GAP_X),
-          y: rowY,
-        };
-        nodes.push(placed);
-        positions.set(task.id, { x: placed.x, y: placed.y });
-        rowHeight = Math.max(rowHeight, nodeHeightFor(task));
-      });
-      rowY += rowHeight + STANDALONE_GAP_Y;
+  for (const { draft, x, y } of best.top.placed) place(draft, x, y);
+  const standaloneZone = standalone.length ? {
+    x: 0, y: best.gridY, width: best.gridWidth, height: best.gridHeight,
+    count: standalone.length, counts: countStatuses(standalone),
+  } : null;
+  let rowY = best.gridY + STANDALONE_HEADER_HEIGHT + GROUP_PADDING / 2;
+  for (const run of best.separate ? runs : [standalone]) {
+    for (let i = 0; i < run.length; i++) {
+      nodes.push({ task: run[i], x: GROUP_PADDING + (i % best.used) * (NODE_WIDTH + gridGap), y: rowY });
+      if ((i + 1) % best.used === 0 || i + 1 === run.length) rowY += NODE_HEIGHT + STANDALONE_GAP_Y;
     }
-
-    const contentHeight = Math.max(0, rowY - STANDALONE_GAP_Y - gridStartY);
-    const contentWidth =
-      usedColumns * NODE_WIDTH + Math.max(0, usedColumns - 1) * STANDALONE_GAP_X;
-    /* Size the zone to the columns and rows that are occupied, not to the
-       neighbouring group column. A partly filled last row keeps its own
-       width; it does not inherit empty room from another zone. */
-    const usedRows = Math.ceil(standalone.length / effectiveColumns);
-    const zoneWidth = contentWidth + GROUP_PADDING * 2;
-    const zoneHeight =
-      STANDALONE_HEADER_HEIGHT +
-      (usedRows === 0 ? 0 : contentHeight) +
-      GROUP_PADDING * 1.5;
-
-    standaloneZone = {
-      x: zoneX,
-      y: zoneY,
-      width: zoneWidth,
-      height: zoneHeight,
-      count: standalone.length,
-      counts: countStatuses(standalone),
-    };
-    totalWidth = Math.max(totalWidth, zoneX + zoneWidth);
-    totalHeight = Math.max(totalHeight, zoneY + zoneHeight);
   }
-
-  return {
-    nodes,
-    positions,
-    groups,
-    standalone,
-    standaloneZone,
-    width: Math.max(totalWidth, NODE_WIDTH),
-    height: Math.max(totalHeight, 148),
+  folded.forEach((draft, i) => place(draft,
+    best.summaryX + (i % best.summaryCols) * (NODE_WIDTH + GROUP_GAP_X),
+    best.summaryY + Math.floor(i / best.summaryCols) * rowStep,
+  ));
+  const expanded = packGroups(ended, available);
+  const bottom = best.height ? best.height + GROUP_GAP_Y : 0;
+  for (const { draft, x, y } of expanded.placed) place(draft, x, y + bottom);
+  return { nodes, groups, standalone, standaloneZone,
+    positions: new Map(nodes.map(({ task, x, y }) => [task.id, { x, y }])),
+    width: Math.max(best.width, expanded.width, NODE_WIDTH),
+    height: Math.max(expanded.height ? bottom + expanded.height : best.height, 148),
   };
 }

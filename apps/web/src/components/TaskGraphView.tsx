@@ -17,6 +17,7 @@ import { DEFAULT_ATLAS_STORAGE_KEY } from "./atlas/atlasOffsets";
 import { AtlasCanvas } from "./atlas/AtlasCanvas";
 import { AtlasEmptyBoard } from "./atlas/AtlasChrome";
 import { AtlasGroupFrames } from "./atlas/AtlasGroupFrames";
+import { switchCanvasLayout } from "./workspace/switchCanvasLayout";
 import { AtlasToolbar } from "./atlas/AtlasToolbar";
 import {
   MAX_SCALE,
@@ -38,6 +39,7 @@ import { useAtlasViewport } from "./atlas/useAtlasViewport";
 import { useRelationFocus } from "./atlas/useRelationFocus";
 import { useSpatialModel } from "./atlas/useSpatialModel";
 import { canvasSelection, useWorkspaceStore } from "../state/useWorkspaceStore";
+import type { SpatialGroup } from "./spatialLayout";
 import { toggleIn } from "../shared/toggleIn";
 import { buildTaskRelationIndex, relatedTaskIds, type TaskRelationIndex } from "../model/taskRelations";
 
@@ -122,14 +124,15 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     offsetsRef,
     setOffsets,
     saveOffsets,
-    restoreSnapshot,
-    arrange,
-    restore,
+    resetPositions,
   } = useAtlasOffsets(storageKey);
 
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(
     () => new Set<string>(),
   );
+  const [expandedEnded, setExpandedEnded] = useState<ReadonlySet<string>>(() => new Set());
+  const [arrangement, setArrangement] = useState(0);
+  const refit = useRef(false);
   const isolated = useWorkspaceStore(s => s.isolated);
 
   /* Measure the settled stage once for a given
@@ -151,6 +154,8 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     offsets,
     collapsedGroups,
     layoutSize,
+    expandedEnded,
+    arrangement,
   );
 
   const dynamicFrames = useMemo(
@@ -264,10 +269,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     view,
     axisScales: { scaleX: view.scale, scaleY: view.scale },
     setView,
-    basePositions: spatial.nodes.reduce(
-      (map, node) => map.set(node.task.id, { x: node.x, y: node.y }),
-      new Map<string, { x: number; y: number }>(),
-    ),
+    basePositions: spatial.positions,
     offsetsRef,
     setOffsets,
     saveOffsets,
@@ -291,13 +293,42 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   const zoomIn = useCallback(() => zoomTo((scale) => scale * ZOOM_FACTOR), [zoomTo]);
   const zoomOut = useCallback(() => zoomTo((scale) => scale / ZOOM_FACTOR), [zoomTo]);
 
+  const restore = useCallback(() => {
+    resetPositions(layoutTasks.map(task => task.id));
+  }, [layoutTasks, resetPositions]);
+  const arrange = useCallback(() => switchCanvasLayout(stageRef.current?.parentElement ?? null, () => {
+    const stage = stageRef.current;
+    if (stage?.clientWidth && stage.clientHeight) {
+      setLayoutSize({ width: stage.clientWidth, height: stage.clientHeight });
+    }
+    restore();
+    setCollapsedGroups(new Set());
+    setExpandedEnded(new Set());
+    setArrangement(value => value + 1);
+    refit.current = true;
+  }), [restore]);
+  useLayoutEffect(() => {
+    if (!refit.current) return;
+    refit.current = false;
+    fit(false);
+  }, [fit, arrangement, expandedEnded, collapsedGroups]);
+
+  const expandGroup = useCallback((group: SpatialGroup) => {
+    if (group.ended) setExpandedEnded(current => new Set(current).add(group.rootId));
+    else setCollapsedGroups(current => {
+      const next = new Set(current);
+      next.delete(group.rootId);
+      return next;
+    });
+  }, []);
+
   const { focusRelations } = useRelationFocus({
     stageRef,
     groups: spatial.groups,
     edges,
     positions,
     setView,
-    setCollapsedGroups,
+    expandGroup,
   });
 
   /* A flight deferred by a collapsed group or a hidden stage, retried once the
@@ -320,11 +351,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
       if (home?.collapsed) {
         // Expanding re-renders the group; the retry effect below flies once the
         // child's real position exists.
-        setCollapsedGroups((current) => {
-          const next = new Set(current);
-          next.delete(home.rootId);
-          return next;
-        });
+        expandGroup(home);
         pendingFlyToRef.current = taskId;
         return false;
       }
@@ -343,7 +370,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
       flyTo(position.x + NODE_WIDTH / 2, position.y + NODE_HEIGHT / 2, Math.max(view.scale, minScale));
       return true;
     },
-    [flyTo, positions, spatial.groups, stageRef, view.scale, viewport.height, viewport.width],
+    [expandGroup, flyTo, positions, spatial.groups, stageRef, view.scale, viewport.height, viewport.width],
   );
 
   const isolateSelected = useCallback(() => {
@@ -424,8 +451,12 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     [setView, viewport.height, viewport.width],
   );
 
-  const toggleGroup = useCallback((rootId: string) => {
-    setCollapsedGroups((current) => toggleIn(current, rootId));
+  const toggleGroup = useCallback((group: SpatialGroup) => {
+    switchCanvasLayout(stageRef.current?.parentElement ?? null, () => {
+      refit.current = true;
+      if (group.ended) setExpandedEnded(current => toggleIn(current, group.rootId));
+      else setCollapsedGroups(current => toggleIn(current, group.rootId));
+    });
   }, []);
 
   // A short touch screen can fit the graph only by shrinking controls to a
@@ -440,9 +471,14 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     return () => media.removeEventListener?.("change", update);
   }, []);
   const narrow = shortTouch || (viewport.width > 0 && viewport.width < NARROW_STAGE_WIDTH);
+  const compactTasks = useMemo(() => narrow ? [
+    ...spatial.groups.filter(group => !group.ended).flatMap(group => group.tasks),
+    ...spatial.standalone,
+    ...spatial.groups.filter(group => group.ended).flatMap(group => group.tasks),
+  ] : [], [narrow, spatial]);
   const onSelectTask = (id: string) => {
     if (narrow) {
-      selectTask(id, layoutTasks.filter(t => !filteredOutIds?.has(t.id)).map(t => t.id));
+      selectTask(id, compactTasks.filter(t => !filteredOutIds?.has(t.id)).map(t => t.id));
       return;
     }
     const visible = spatial.nodes.filter(node => !filteredOutIds?.has(node.task.id));
@@ -514,13 +550,14 @@ export function TaskGraphView(props: TaskGraphViewProps) {
           <AtlasGroupFrames
             groups={dynamicFrames.groups}
             standaloneZone={dynamicFrames.standaloneZone}
+            filteredOutIds={filteredOutIds}
             onToggleCollapse={toggleGroup}
           />
         }
         compactContent={
           narrow && !empty ? (
             <AtlasCompactList
-              tasks={layoutTasks}
+              tasks={compactTasks}
               selectedTaskId={selectedTaskId}
               filteredOutIds={filteredOutIds}
               relationTaskIds={relatedIds}
@@ -545,8 +582,8 @@ export function TaskGraphView(props: TaskGraphViewProps) {
               isolated={isolated}
               selectedTaskId={selectedTaskId}
               onIsolateSelected={isolateSelected}
-              restoreSnapshot={restoreSnapshot !== null}
-              onRestore={restore}
+              hasManualPositions={layoutTasks.some(task => !!offsets[task.id])}
+              onArrange={arrange}
             />
           </>
         )}

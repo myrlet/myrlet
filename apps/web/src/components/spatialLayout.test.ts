@@ -168,6 +168,55 @@ describe("buildSpatialLayout relation groups", () => {
 });
 
 
+describe("workflow, independent work and ended chains", () => {
+  const chain = (id: string, length: number, ended: boolean) => Array.from({ length }, (_, i) =>
+    makeSnapshot(`${id}-${i}`, {
+      createdAtMs: i, status: ended ? "finished" : i ? "held" : "running",
+      dependencies: i ? [{ taskId: `${id}-${i - 1}`, condition: "finished" }] : [],
+    }));
+  const fit = (width: number, height: number) => fitWholeAtlas(1440, 852, { minX: 0, minY: 0, width, height }).scale;
+
+  it("aligns independent work under the live chain and keeps the ended pair in the fourth column", () => {
+    const independent = tasks(6).map((task, i) => makeSnapshot(task.id, { createdAtMs: i, status: i % 2 ? "running" : "idle" }));
+    const board = [...chain("old", 2, true), ...independent, ...chain("live", 4, false)];
+    const layout = buildSpatialLayout(board, new Set(), 4, fit);
+    const [live, ended] = layout.groups;
+    expect(live.ended).toBe(false);
+    expect(ended.collapsed).toBe(true);
+    expect(layout.nodes).toHaveLength(10);
+    expect(fit(layout.width, layout.height)).toBeGreaterThan(.9);
+    expect(layout.standalone.map(task => task.status)).toEqual(["running", "running", "running", "idle", "idle", "idle"]);
+    expect(ended.x).toBe(layout.positions.get("live-3")!.x);
+    expect(ended.x).toBeGreaterThan(layout.standaloneZone!.width);
+    for (const [i, task] of layout.standalone.entries()) {
+      const pos = layout.positions.get(task.id)!;
+      expect(pos.x).toBe(layout.positions.get(`live-${i % 3}`)!.x);
+      expect(pos.y).toBeGreaterThan(live.y + live.height);
+    }
+    expect(buildSpatialLayout(board.reverse(), new Set(), 4, fit).positions).toEqual(layout.positions);
+    const expanded = buildSpatialLayout(board, new Set(), 4, fit, { expandedEnded: new Set([ended.rootId]) });
+    expect(expanded.nodes).toHaveLength(12);
+    expect(computeAtlasEdges(board, expanded.positions)).toHaveLength(4);
+  });
+
+  it("never overlaps frames when several chains, a large history and an uneven grid share the board", () => {
+    const board = [...chain("live", 4, false), ...chain("next", 2, false), ...tasks(13),
+      ...Array.from({ length: 19 }, (_, i) => chain(`done-${i}`, 2, true)).flat()];
+    for (const width of [700, 1024, 1440, 2200]) {
+      const layout = buildSpatialLayout(board, new Set(), standaloneColumnsFor(board.length, width), (w, h) =>
+        fitWholeAtlas(width, 850, { minX: 0, minY: 0, width: w, height: h }).scale);
+      const frames = [...layout.groups, layout.standaloneZone!];
+      for (const [i, a] of frames.entries()) {
+        expect(a.x + a.width).toBeLessThanOrEqual(layout.width);
+        expect(a.y + a.height).toBeLessThanOrEqual(layout.height);
+        for (const b of frames.slice(i + 1)) {
+          expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true);
+        }
+      }
+    }
+  });
+});
+
 describe("wide workflow layout", () => {
   const root = makeSnapshot("root");
   const branches = tasks(8).map(task => ({ ...task, parentTaskId: root.id, rootTaskId: root.id }));

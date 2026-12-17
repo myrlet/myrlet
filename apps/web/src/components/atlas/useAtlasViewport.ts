@@ -52,7 +52,7 @@ interface AtlasViewport {
   readonly zoomPercent: number;
   readonly animating: boolean;
   readonly cancelCameraAnimation: () => void;
-  readonly fit: () => void;
+  readonly fit: (animate?: boolean) => void;
   readonly focusSelected: () => void;
   readonly resetZoom: () => void;
   readonly zoomTo: (resolve: (scale: number) => number) => void;
@@ -140,7 +140,7 @@ export function useAtlasViewport({
     [bounds, cancelCameraAnimation, viewport],
   );
 
-  const fit = useCallback(() => {
+  const fit = useCallback((animate = true) => {
     const element = stageRef.current;
     if (!element || bounds === null) return;
     const width = element.clientWidth;
@@ -150,9 +150,10 @@ export function useAtlasViewport({
        following instead of freezing the board at this width. */
     gestureCameraRef.current = false;
     framedSizeRef.current = { width, height };
-    animateCamera();
+    if (animate) animateCamera();
+    else cancelCameraAnimation();
     setViewState(fitWholeAtlas(width, height, bounds));
-  }, [animateCamera, bounds, stageRef]);
+  }, [animateCamera, bounds, cancelCameraAnimation, stageRef]);
 
   const focusSelected = useCallback(() => {
     const element = stageRef.current;

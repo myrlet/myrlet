@@ -548,7 +548,7 @@
 }
 
 .atlas-group-title {
-  max-width: 260px;
+  max-width: 60%;
   color: var(--text-primary);
   font-size: var(--text-sm);
   font-weight: 650;
@@ -579,20 +579,34 @@
   overflow: hidden;
 }
 
-/* Standalone Tasks Zone (dashed container below workflow trees) */
+/* Ended chains open from the whole row. Keep the name and outcome legible
+   at overview zoom without enlarging the hit area over adjacent rows. */
+.atlas-group-frame[data-ended][data-collapsed="true"] {
+  border: 0;
+  background: transparent;
+  &[data-filtered="out"] { opacity: .4; }
+  & .atlas-group-head { height: 100%; margin: 0; }
+  & .atlas-group-toggle {
+    width: 100%;
+    height: 100%;
+    padding: 0 var(--space-2);
+    gap: var(--space-2);
+    border-radius: var(--radius-md);
+    border-top: 1px solid var(--border-default);
+    transform: none;
+    text-align: start;
+  }
+  & .atlas-group-toggle::after { inset: 0; }
+  & .atlas-group-title { flex: 1; max-width: none; font-weight: 500; }
+  & .atlas-group-toggle svg { flex: none; }
+  & .atlas-group-count { max-width: 54%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  & .atlas-group-toggle:hover { background: var(--bg-hover); }
+}
+
 .atlas-standalone-zone {
   position: absolute;
   z-index: var(--z-canvas);
-  border: 1px dashed var(--border-subtle);
-  border-radius: var(--radius-xl);
-  background: color-mix(in srgb, var(--bg-surface) 24%, transparent);
   pointer-events: none;
-}
-
-:root[data-theme="dark"] .atlas-standalone-zone,
-:root:not([data-theme="light"]) .atlas-standalone-zone {
-  border-color: color-mix(in srgb, var(--border-strong) 85%, transparent);
-  background: color-mix(in srgb, var(--bg-surface) 22%, transparent);
 }
 
 .atlas-standalone-head {
@@ -604,6 +618,9 @@
   padding: 0 var(--space-1);
 }
 
+.atlas-standalone-head :is(.atlas-standalone-badge, .atlas-group-count, .atlas-group-summary) {
+  font-size: clamp(var(--type-fact), calc(11px / var(--atlas-zoom, 1)), 17px);
+}
 .atlas-standalone-badge {
   display: inline-flex;
   align-items: center;
