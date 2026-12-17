@@ -3,6 +3,7 @@
 //! withdrawal, bounded summary discovery, replay, validation, and invalidations.
 
 use crate::common::*;
+use futures::StreamExt;
 
 /// A worker-tier caller and the Task it claimed.
 async fn worker_with_claimed_task(hub: &Hub) -> (String, String, Socket, String, String) {
@@ -106,6 +107,60 @@ async fn accept_control(socket: &mut Socket, worker_id: &str, frame: &Value) {
     send_json(socket, result).await;
 }
 
+fn spawn_slow_body_answer(
+    hub: &Hub,
+    path: String,
+    token: String,
+    key: &str,
+    body_delay: Duration,
+    body: String,
+) -> tokio::task::JoinHandle<(u16, Value)> {
+    let url = format!("{}{path}", hub.base);
+    let key = key.to_owned();
+    tokio::spawn(async move {
+        let stream = futures::stream::unfold(
+            (Some(body.into_bytes()), body_delay),
+            |(bytes, delay)| async move {
+                let bytes = bytes?;
+                tokio::time::sleep(delay).await;
+                Some((Ok::<_, std::io::Error>(bytes), (None, delay)))
+            },
+        );
+        let request = reqwest::Client::new()
+            .post(url)
+            .bearer_auth(token)
+            .header("Idempotency-Key", key)
+            .body(reqwest::Body::wrap_stream(stream));
+        let response = request.send().await.unwrap();
+        let status = response.status().as_u16();
+        (status, response.json().await.unwrap_or(Value::Null))
+    })
+}
+
+async fn next_control_within(socket: &mut Socket, bound: Duration) -> Value {
+    let deadline = tokio::time::Instant::now() + bound;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let message = tokio::time::timeout(remaining, socket.next())
+            .await
+            .expect("timeout waiting for task.control")
+            .expect("socket closed")
+            .expect("worker frame read failed");
+        match message {
+            tokio_tungstenite::tungstenite::Message::Text(text) => {
+                let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                if frame["kind"] == "task.control" {
+                    return frame;
+                }
+            }
+            tokio_tungstenite::tungstenite::Message::Close(_) => {
+                panic!("socket closed before task.control frame")
+            }
+            _ => {}
+        }
+    }
+}
+
 fn spawn_inbox_request(
     hub: &Hub,
     method: &'static str,
@@ -157,12 +212,20 @@ async fn create_decision(
 }
 
 async fn assert_no_control_frame(socket: &mut Socket) {
-    assert!(
-        tokio::time::timeout(Duration::from_millis(200), read_frame(socket))
-            .await
-            .is_err(),
-        "unexpected task.control frame"
-    );
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(200);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return;
+        }
+        match tokio::time::timeout(remaining, read_frame(socket)).await {
+            Err(_) => return,
+            Ok(frame) => assert_ne!(
+                frame["kind"], "task.control",
+                "unexpected task.control frame: {frame}"
+            ),
+        }
+    }
 }
 
 #[tokio::test]
@@ -1443,4 +1506,63 @@ async fn revocation_during_inflight_append_still_commits_accepted_answer() {
         )
         .await;
     assert_eq!(denied.0, 401, "{}", denied.1);
+}
+
+#[tokio::test]
+async fn slow_body_delivery_does_not_cancel_written_append_before_recording() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, _connection, task_id) =
+        worker_with_claimed_task(&hub).await;
+    let decision =
+        create_decision(&hub, &credential, &task_id, "slow-body-decision", json!([])).await;
+    assert_eq!(decision.0, 201, "{}", decision.1);
+    let message_id = decision.1["id"].as_str().unwrap().to_owned();
+
+    // Consume most of the 30-second request budget before the body completes, then reply
+    // after the old combined deadline would have expired while the Append frame is written.
+    // Keep the Worker WSS lease fresh while the slow body is still arriving.
+    let request = spawn_slow_body_answer(
+        &hub,
+        format!("/v1/inbox/{message_id}/answer"),
+        ADMIN.to_owned(),
+        "slow-body-answer",
+        Duration::from_secs(26),
+        r#"{"text":"accepted after slow body"}"#.to_owned(),
+    );
+    for _ in 0..13 {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        send_json(
+            &mut socket,
+            json!({
+                "kind": "worker.heartbeat",
+                "messageId": format!("msg_hb_{}", rand_suffix()),
+                "workerId": worker_id,
+                "sentAtMs": 1,
+                "payload": {},
+            }),
+        )
+        .await;
+    }
+    let frame = next_control_within(&mut socket, Duration::from_secs(40)).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    accept_control(&mut socket, &worker_id, &frame).await;
+
+    let (status, answered) = request.await.unwrap();
+    assert_eq!(status, 200, "{}", answered);
+    assert_eq!(answered["answer"]["text"], "accepted after slow body");
+    assert_eq!(answered["answer"]["appendResult"]["outcome"], "accepted");
+    let detail = hub.get_admin(&format!("/v1/inbox/{message_id}")).await;
+    assert_eq!(detail.0, 200, "{}", detail.1);
+    assert_eq!(detail.1["answer"]["text"], "accepted after slow body");
+
+    // A same-key retry replays the committed answer and never sends another Append.
+    let replay = hub
+        .post_admin(
+            &format!("/v1/inbox/{message_id}/answer"),
+            Some("slow-body-answer"),
+            Some(r#"{"text":"accepted after slow body"}"#),
+        )
+        .await;
+    assert_eq!(replay.0, 200, "{}", replay.1);
+    assert_no_control_frame(&mut socket).await;
 }

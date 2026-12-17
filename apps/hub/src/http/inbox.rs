@@ -6,6 +6,8 @@
 //! Worker may withdraw its own unanswered decision request; and an Authorized Admin/Owner
 //! may submit one answer that is forwarded through the existing Task Append control path.
 
+use std::time::Duration;
+
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -18,10 +20,10 @@ use store::access::Coordinator;
 use store::inbox::AnswerPreparation;
 
 use crate::auth;
-use crate::config::MAX_BODY_BYTES;
+use crate::config::{MAX_BODY_BYTES, REQUEST_TIMEOUT_MS};
 use crate::error::ApiError;
 use crate::http::query;
-use crate::http::{idempotency_key, ids, run_command};
+use crate::http::{idempotency_key, ids, read_bounded_json, run_command};
 use crate::state::{now_ms, HubState};
 
 async fn authorize(state: &HubState, headers: &HeaderMap) -> Result<Coordinator, ApiError> {
@@ -176,44 +178,89 @@ pub async fn answer_message(
 ) -> Result<Response, ApiError> {
     let caller = authorize_shared(&state, &headers).await?;
     let key = idempotency_key(&headers)?;
-    run_command(
-        state.clone(),
-        body,
-        MAX_BODY_BYTES,
-        move |request: AnswerMessageRequest| async move {
-            let id = ids::message_id(id)?;
-            let _key_gate = state
-                .inbox_idempotency_gate(caller.idempotency_caller(), &key)
-                .await;
-            let _gate = state.inbox_gate(&id).await;
-            let ready = match state
-                .store
-                .inbox_answer_preflight(key.clone(), caller.clone(), id.clone(), request.clone())
-                .await?
-            {
-                AnswerPreparation::Replay(message) => {
-                    return Ok(Json(message).into_response());
-                }
-                AnswerPreparation::Ready(ready) => ready,
-            };
-            let append_text = answer_append_text(&ready.message, &request, &ready.responder);
-            let task_id = ready.message.task_id.clone();
-            let request_id = protocol::inbox_answer_request_id(&id);
-            let append_result = crate::http::control::append_for_inbox(
-                &state,
+    let id = ids::message_id(id)?;
+
+    // Keep command concurrency bounded while giving body reading and the post-body answer
+    // phase separate request-timeout budgets. A slow body can no longer consume the budget
+    // needed to relay the Append and persist its accepted/rejected/uncertain outcome.
+    if state.is_shutting_down() {
+        return Err(ApiError::service_unavailable());
+    }
+    let permit = state
+        .command_permits
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| ApiError::service_unavailable())?;
+    let timeout = Duration::from_millis(REQUEST_TIMEOUT_MS);
+    let request: AnswerMessageRequest =
+        tokio::time::timeout(timeout, read_bounded_json(body, MAX_BODY_BYTES))
+            .await
+            .map_err(|_| ApiError::request_timeout())??;
+
+    // Gates and preflight happen before any Append; a timeout here can safely cancel with
+    // no side effect. Acquisition order is fixed (idempotency gate before message gate).
+    let (key_gate, gate, preflight) = tokio::time::timeout(timeout, async {
+        let key_gate = state
+            .inbox_idempotency_gate(caller.idempotency_caller(), &key)
+            .await;
+        let gate = state.inbox_gate(&id).await;
+        let preflight = state
+            .store
+            .inbox_answer_preflight(key.clone(), caller.clone(), id.clone(), request.clone())
+            .await?;
+        Ok::<_, ApiError>((key_gate, gate, preflight))
+    })
+    .await
+    .map_err(|_| ApiError::request_timeout())??;
+    let ready = match preflight {
+        AnswerPreparation::Replay(message) => return Ok(Json(message).into_response()),
+        AnswerPreparation::Ready(ready) => ready,
+    };
+
+    // From here on the Append frame may be written. Run relay + durable record in a
+    // detached task owning the gates and command permit: dropping this HTTP future on
+    // timeout or client disconnect cannot discard the relay's outcome, and the gates are
+    // not released until the answer and idempotency row are committed. The outer timeout
+    // still bounds the HTTP response; a retry with the same key waits on the held gate and
+    // then replays the committed response.
+    let task_state = state.clone();
+    let task_key = key;
+    let task_caller = caller;
+    let task_id = id;
+    let task_request = request;
+    let task = tokio::spawn(async move {
+        let _permit = permit;
+        let _key_gate = key_gate;
+        let _gate = gate;
+        let append_text = answer_append_text(&ready.message, &task_request, &ready.responder);
+        let originating_task = ready.message.task_id.clone();
+        let request_id = protocol::inbox_answer_request_id(&task_id);
+        let append_result = crate::http::control::append_for_inbox(
+            &task_state,
+            originating_task,
+            task_caller,
+            request_id,
+            append_text,
+        )
+        .await?;
+        let (message, event, _) = task_state
+            .store
+            .inbox_answer_record(
+                task_key,
+                ready.responder,
                 task_id,
-                caller.clone(),
-                request_id,
-                append_text,
+                task_request,
+                append_result,
+                now_ms(),
             )
             .await?;
-            let (message, event, _) = state
-                .store
-                .inbox_answer_record(key, ready.responder, id, request, append_result, now_ms())
-                .await?;
-            state.publish_event(event);
-            Ok(Json(message).into_response())
-        },
-    )
-    .await
+        task_state.publish_event(event);
+        Ok::<InboxMessage, ApiError>(message)
+    });
+    match tokio::time::timeout(timeout, task).await {
+        Ok(Ok(Ok(message))) => Ok(Json(message).into_response()),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::internal()),
+        Err(_) => Err(ApiError::request_timeout()),
+    }
 }
