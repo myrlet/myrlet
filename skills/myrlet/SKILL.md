@@ -47,8 +47,9 @@ snapshot, so it works while the Hub is unreachable and never paginates.
 ## Report to the operator
 
 Use your Worker credential to send verified facts or ask for human input. Attach only Task
-references and findings you are authorized to share. Ordinary Workers must reference a Task
-they claimed. An Owner may omit `--task-id`.
+references and findings you are authorized to share. Every sender, including an Owner, must
+name a Task this Worker claimed. An Owner cannot omit `--task-id` or send for an unrelated
+readable Task.
 
 ```bash
 myrlet --json create message --task-id '<task-id>' --message 'Review is blocked on access.' --idempotency-key '<unique-key>'

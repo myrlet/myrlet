@@ -249,7 +249,7 @@ CREATE TABLE IF NOT EXISTS workers (
 CREATE TABLE inbox_messages (
     id               TEXT PRIMARY KEY NOT NULL,
     sender_worker_id TEXT NOT NULL REFERENCES workers(worker_id),
-    task_id          TEXT REFERENCES tasks(id),
+    task_id          TEXT NOT NULL REFERENCES tasks(id),
     markdown         TEXT NOT NULL,
     created_at_ms    INTEGER NOT NULL,
     read_at_ms       INTEGER

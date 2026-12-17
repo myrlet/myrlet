@@ -90,7 +90,7 @@ pub(super) struct CreateArgs {
     /// Inbox Markdown
     #[arg(long, allow_hyphen_values = true, help_heading = "Message")]
     message: Option<String>,
-    /// Optional for an Owner, required for an ordinary Worker
+    /// Originating Task the sending Worker claimed (required for message)
     #[arg(long, help_heading = "Message")]
     task_id: Option<protocol::TaskId>,
     /// Key for retrying a Task or message creation
@@ -139,7 +139,7 @@ impl CreateArgs {
             reject("create message", &[name, description, local])?;
             return Ok(CreateCommand::Message {
                 request: protocol::CreateMessageRequest {
-                    task_id: self.task_id,
+                    task_id: required(self.task_id, "create message", "--task-id")?,
                     markdown: required(self.message, "create message", "--message")?,
                 },
                 idempotency_key: self.idempotency_key,

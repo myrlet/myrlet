@@ -109,7 +109,17 @@ fn every_command_parses_to_its_operation() {
     let cases: &[(&[&str], &str)] = &[
         (&["list", "tasks"], "list tasks"),
         (&["list", "messages", "--limit", "10"], "list messages"),
-        (&["create", "message", "--message", "FYI"], "create message"),
+        (
+            &[
+                "create",
+                "message",
+                "--task-id",
+                "R1DX502S605EFK24",
+                "--message",
+                "FYI",
+            ],
+            "create message",
+        ),
         (
             &["show", "message:msg_0123456789abcdef0123456789abcdef"],
             "show message",

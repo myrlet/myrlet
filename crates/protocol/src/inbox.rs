@@ -1,8 +1,7 @@
 //! The shared operator Inbox (`hub-api.md#operator-inbox`, `authorization.md#inbox-authority`).
 //!
-//! A message has no Task authority and gives no access to its referenced Task. The
-//! authenticated sender is the only Worker that may change its content, and only the Admin
-//! principal manages the one shared read marker.
+//! The originating Task is the sender and the authenticated Worker is immutable attribution.
+//! A message gives no Task access; only the Admin principal manages the shared read marker.
 
 use serde::{Deserialize, Serialize};
 
@@ -21,7 +20,7 @@ pub const MAX_INBOX_LIMIT: usize = 50;
 pub struct InboxMessage {
     pub id: String,
     pub sender_worker_id: WorkerId,
-    pub task_id: Option<TaskId>,
+    pub task_id: TaskId,
     pub markdown: String,
     pub created_at_ms: i64,
     pub read_at_ms: Option<i64>,
@@ -36,24 +35,20 @@ pub struct InboxPage {
     pub next_cursor: Option<String>,
 }
 
-/// `POST /v1/inbox` request.
+/// `POST /v1/inbox` request. The originating Task is required and must be one the
+/// authenticated sending Worker claimed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateMessageRequest {
     pub markdown: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub task_id: Option<TaskId>,
+    pub task_id: TaskId,
 }
 
 impl CreateMessageRequest {
     /// Validate the content bound and canonical Task reference.
     pub fn validate(&self) -> Result<(), InboxValidationError> {
         validate_markdown(&self.markdown, InboxValidationError::EmptyMarkdown)?;
-        if self
-            .task_id
-            .as_ref()
-            .is_some_and(|task_id| !task_id.is_canonical())
-        {
+        if !self.task_id.is_canonical() {
             return Err(InboxValidationError::InvalidTaskId);
         }
         Ok(())
@@ -183,17 +178,30 @@ mod tests {
 
     #[test]
     fn content_bounds_name_the_blank_and_oversized_cases() {
-        let blank: CreateMessageRequest = serde_json::from_str(r#"{"markdown":"  "}"#).unwrap();
+        let blank: CreateMessageRequest =
+            serde_json::from_str(r#"{"markdown":"  ","taskId":"ABCDEFGHJKMNPQRS"}"#).unwrap();
         assert_eq!(blank.validate(), Err(InboxValidationError::EmptyMarkdown));
         let oversized = "x".repeat(MAX_INBOX_MARKDOWN_BYTES + 1);
         let request = CreateMessageRequest {
             markdown: oversized,
-            task_id: None,
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS"),
         };
         assert_eq!(
             request.validate(),
             Err(InboxValidationError::MarkdownTooLong)
         );
+    }
+
+    #[test]
+    fn a_message_requires_the_originating_task_and_forbids_identity_input() {
+        assert!(serde_json::from_str::<CreateMessageRequest>(r#"{"markdown":"note"}"#).is_err());
+        assert!(serde_json::from_str::<CreateMessageRequest>(
+            r#"{"markdown":"note","taskId":"ABCDEFGHJKMNPQRS","senderWorkerId":"0000000000000000"}"#,
+        )
+        .is_err());
+        let request: CreateMessageRequest =
+            serde_json::from_str(r#"{"markdown":"note","taskId":"ABCDEFGHJKMNPQRS"}"#).unwrap();
+        assert_eq!(request.validate(), Ok(()));
     }
 
     #[test]
@@ -212,7 +220,7 @@ mod tests {
         let message = InboxMessage {
             id: generate_message_id(),
             sender_worker_id: WorkerId::new("0000000000000000"),
-            task_id: Some(TaskId::new("ABCDEFGHJKMNPQRS")),
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS"),
             markdown: "note".into(),
             created_at_ms: 1,
             read_at_ms: None,
