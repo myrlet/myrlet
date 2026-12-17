@@ -356,6 +356,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
                 source_id: Some("t1".to_owned()),
                 parent_seq: None,
                 timestamp_ms: None,
+                received_at_ms: None,
             },
         }],
         facts: RunFacts {

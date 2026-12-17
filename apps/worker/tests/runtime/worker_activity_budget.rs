@@ -218,6 +218,7 @@ async fn a_restored_unresolved_tool_finalizes_incomplete_with_its_prior_payload(
                 source_id: Some("t1".to_owned()),
                 parent_seq: None,
                 timestamp_ms: None,
+                received_at_ms: None,
             },
         }],
         facts: execution::RunFacts::default(),
