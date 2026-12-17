@@ -275,6 +275,12 @@ async fn pi_steers_over_rpc() {
         (follow.outcome, follow.reason),
         "a repeated request ID returns the recorded outcome"
     );
+    wait_for("the dialog to be answered", || {
+        stdin_records(&fixture.task_dir)
+            .iter()
+            .any(|record| record["type"] == "extension_ui_response")
+    })
+    .await;
     assert_eq!(adapter.cancel(&execution_ref).await, CancelState::Confirmed);
     ended(&mut fixture).await;
     let records = stdin_records(&fixture.task_dir);
@@ -379,17 +385,36 @@ async fn claude_steers_active_turn_and_interrupts_with_receipt() {
     let adapter = &fixture.adapter;
     let task_dir = fixture.task_dir.clone();
     wait_for("claude init capabilities", || {
-        std::fs::read_to_string(task_dir.join("events.jsonl"))
-            .is_ok_and(|events| events.contains("\"subtype\":\"init\""))
+        std::fs::read(task_dir.join("events.jsonl"))
+            .is_ok_and(|events| String::from_utf8_lossy(&events).contains("\"subtype\": \"init\""))
     })
     .await;
 
-    let steer = adapter
-        .control(&execution_ref, &append("f", "steer now"))
-        .await;
-    assert_eq!(steer.outcome, ControlOutcome::Accepted, "{steer:?}");
+    // Wait until the driver has processed the init capability record; before that the
+    // installed Claude capability/version is not yet established.
+    let mut accepted = None;
+    for attempt in 0..50 {
+        let id = format!("f{attempt}");
+        let answer = adapter
+            .control(&execution_ref, &append(&id, "steer now"))
+            .await;
+        if answer.outcome == ControlOutcome::Accepted {
+            accepted = Some((id, answer));
+            break;
+        }
+        assert_eq!(
+            (answer.outcome, answer.reason),
+            (
+                ControlOutcome::Unsupported,
+                Some(ControlReason::NotSupported)
+            ),
+            "before capabilities are processed the version is unsupported: {answer:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let (request_id, steer) = accepted.expect("steer accepted after init capabilities");
     let repeat = adapter
-        .control(&execution_ref, &append("f", "steer now"))
+        .control(&execution_ref, &append(&request_id, "steer now"))
         .await;
     assert_eq!(
         (repeat.outcome, repeat.reason),
@@ -397,7 +422,7 @@ async fn claude_steers_active_turn_and_interrupts_with_receipt() {
         "a repeated request ID returns the recorded outcome"
     );
     let changed = adapter
-        .control(&execution_ref, &append("f", "different"))
+        .control(&execution_ref, &append(&request_id, "different"))
         .await;
     assert_eq!(
         (changed.outcome, changed.reason),
@@ -427,8 +452,8 @@ async fn claude_steers_active_turn_and_interrupts_with_receipt() {
         })
         .expect("Claude native interrupt control request");
     assert_eq!(control["request"]["cancel_queued"], true);
-    let events = std::fs::read_to_string(task_dir.join("events.jsonl")).unwrap();
-    assert!(events.contains("\"terminal_reason\":\"aborted_streaming\""));
+    let events = std::fs::read(task_dir.join("events.jsonl")).unwrap();
+    assert!(String::from_utf8_lossy(&events).contains("\"terminal_reason\": \"aborted_streaming\""));
 
     // The interrupted session stays live and a later Idle Append resumes it in the same
     // process without any synthetic prompt.
@@ -458,8 +483,8 @@ async fn claude_rejects_steer_and_interrupt_without_capabilities() {
     let execution_ref = submitted.expect("submit");
     let task_dir = fixture.task_dir.clone();
     wait_for("claude init without capabilities", || {
-        std::fs::read_to_string(task_dir.join("events.jsonl"))
-            .is_ok_and(|events| events.contains("\"subtype\":\"init\""))
+        std::fs::read(task_dir.join("events.jsonl"))
+            .is_ok_and(|events| String::from_utf8_lossy(&events).contains("\"subtype\": \"init\""))
     })
     .await;
     let steer = fixture

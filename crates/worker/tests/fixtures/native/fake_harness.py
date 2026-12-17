@@ -32,6 +32,7 @@ def emit(record=None, raw=None):
 
 def pi():
     active = False
+    emit({"type": "extension_ui_request", "id": "ui-1", "method": "confirm", "title": "ok?"})
     for line in sys.stdin.buffer:
         LOG.write(line)
         LOG.flush()
