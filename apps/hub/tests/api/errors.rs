@@ -419,6 +419,35 @@ async fn a_malformed_worker_frame_closes_with_1008() {
 }
 
 #[tokio::test]
+async fn a_worker_frame_with_an_obsolete_field_closes_with_a_shape_error() {
+    let hub = start().await;
+    let (worker_id, _credential, mut socket, _connection) = hub.enrolled().await;
+
+    let obsolete = serde_json::json!({
+        "kind": "worker.heartbeat",
+        "messageId": "msg_000000000000",
+        "workerId": worker_id,
+        "v": 1,
+        "sentAtMs": 0,
+        "payload": {},
+    })
+    .to_string();
+    socket.send(Message::Text(obsolete)).await.unwrap();
+    loop {
+        let message = tokio::time::timeout(Duration::from_secs(5), socket.next())
+            .await
+            .expect("the Hub closes the obsolete-field session")
+            .expect("the socket stays readable")
+            .expect("a close frame arrives");
+        if let Message::Close(Some(frame)) = message {
+            assert_eq!(u16::from(frame.code), 1008);
+            assert_eq!(&*frame.reason, "worker frame contains an unknown field");
+            return;
+        }
+    }
+}
+
+#[tokio::test]
 async fn task_list_filters_are_validated_before_lookup() {
     let hub = start().await;
 

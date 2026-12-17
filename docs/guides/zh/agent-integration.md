@@ -220,7 +220,7 @@ myrlet --json close <修复 ID> 和 myrlet --json close <评审 ID>，继续等�
 
 ## 最小操作规则
 
-- 一个任务在 `prompt` 中承载一个目标；可复用的指令属于作用域 Prompt，并在 claim 时被捕获，而不是复制到每个任务中。用 `myrlet update prompt:<scope> --file <file>` 编辑 Prompt，并用 `myrlet show prompt:<scope>` 确认；已领取任务保留其快照，因此要给活动任务发送规则变更，应使用 `append`。要求执行 Harness（在 Hub 或 Space Prompt 中）把确切的文件坐标、分支/提交引用和结论写入 `result.md`，并用 `myrlet attach` 注册补丁或文件，以便后续工作在全新 Session 中快速开始。参见[作用域 Prompt 与 Context](../../architecture/context.md)和 [Hub 与 Worker 管理](hub-worker-management.md)。
+- 一个任务在 `prompt` 中承载一个目标；可复用的指令属于作用域 Prompt，并在 claim 时被捕获，而不是复制到每个任务中。用 `myrlet update prompt:<scope> --file <file>`（需要 Admin 凭据）编辑 Prompt，并用 `myrlet show prompt:<scope>` 确认；已领取任务保留其快照，因此要给活动任务发送规则变更，应使用 `append`。要求执行 Harness（在 Hub 或 Space Prompt 中）把确切的文件坐标、分支/提交引用和结论写入 `result.md`，并用 `myrlet attach` 注册补丁或文件，以便后续工作在全新 Session 中快速开始。参见[作用域 Prompt 与 Context](../../architecture/context.md)和 [Hub 与 Worker 管理](hub-worker-management.md)。
 - 同一份工作跨 Round 保留同一个 Task 和 claim；不要为每一轮 review/fix 新建 Task，也不要给协作中的两个 Task 添加循环依赖边。用 `spaceId` 对相关任务分组；Space 是逻辑分组，不是文件系统或执行沙箱。参见 [Space](../../architecture/spaces.md)。
 - 开发任务的 PR 获得批准且 CI 通过，或 PR 已合并后，关闭开发任务；关闭被取代的任务，并在审查 Worker 上只保留恰好一个常驻审查任务，以释放 Slot。提交前检查空闲 Slot。
 - 把 Progress 和 Activity 当作观测。消费者绝不根据步骤预估或先前耗时预测剩余时间，也绝不从未知的未来工作推断整个任务的完成百分比。

@@ -307,11 +307,37 @@ async fn read_hello(
     }
 }
 
+/// Classify a `serde_json` decode failure so valid JSON rejected by the closed protocol
+/// schema is not reported as malformed JSON.
+pub(super) fn frame_decode_reason(
+    error: &serde_json::Error,
+    malformed_json: &'static str,
+    unknown_field: &'static str,
+    invalid_frame: &'static str,
+) -> &'static str {
+    match error.classify() {
+        serde_json::error::Category::Syntax
+        | serde_json::error::Category::Eof
+        | serde_json::error::Category::Io => malformed_json,
+        serde_json::error::Category::Data if error.to_string().starts_with("unknown field `") => {
+            unknown_field
+        }
+        serde_json::error::Category::Data => invalid_frame,
+    }
+}
+
 /// Decode one Worker handshake frame, keeping every rejection cause distinguishable so it
 /// can be reported in both the close reason and the Hub log.
 fn parse_hello(text: &str, expected: &WorkerId) -> Result<WorkerHelloPayload, &'static str> {
     let frame: WorkerWireEnvelope<WorkerHelloPayload> =
-        serde_json::from_str(text).map_err(|_| "worker.hello was not valid JSON")?;
+        serde_json::from_str(text).map_err(|error| {
+            frame_decode_reason(
+                &error,
+                "worker.hello was not valid JSON",
+                "worker.hello contains an unknown field",
+                "worker.hello is not a valid protocol frame",
+            )
+        })?;
     if frame.kind != WorkerWireKind::WorkerHello {
         return Err("expected a worker.hello frame");
     }
@@ -466,5 +492,13 @@ mod tests {
         for (raw, reason) in cases {
             assert_eq!(parse_hello(&raw, &expected), Err(reason), "{raw}");
         }
+
+        let mut obsolete: serde_json::Value =
+            serde_json::from_str(&hello("worker.hello", WORKER, inventory())).unwrap();
+        obsolete["v"] = serde_json::json!(1);
+        assert_eq!(
+            parse_hello(&obsolete.to_string(), &expected),
+            Err("worker.hello contains an unknown field")
+        );
     }
 }

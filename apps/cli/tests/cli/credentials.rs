@@ -251,8 +251,22 @@ async fn worker_mode_whoami_reports_the_worker_identity_without_sending_it() {
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
     let status: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(status["credentialSource"], "worker/credentials.json");
-    assert_eq!(status["credentialId"], "0000000000000000");
+    assert!(status["credentialId"].is_null(), "{out}");
+    assert_eq!(status["workerId"], "0000000000000000");
     assert_eq!(status["hubOrigin"], url);
+    assert!(!out.contains("worker-bearer"));
+    assert!(hub.all().is_empty(), "whoami never sends the credential");
+
+    let (code, out, err) = run_with_home_env(
+        &["whoami"],
+        &url,
+        home.path(),
+        &[WORKER_MODE, ("MYRLET_ADMIN_TOKEN", "override-token")],
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert!(out.contains("Worker ID:     0000000000000000"), "{out}");
+    assert!(!out.contains("Credential ID:"), "{out}");
     assert!(!out.contains("worker-bearer"));
     assert!(hub.all().is_empty(), "whoami never sends the credential");
 }

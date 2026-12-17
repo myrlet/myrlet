@@ -265,6 +265,38 @@ fn malformed_and_foreign_frames_are_protocol_errors() {
         parse_envelope(&frame("0000000000010000"), &worker_id),
         Err(FrameOutcome::ProtocolError(expected))
     );
+
+    // Valid JSON rejected by the closed schema keeps a protocol-shape diagnostic rather
+    // than being reported as malformed JSON.
+    let obsolete = json!({
+        "kind": "worker.heartbeat",
+        "messageId": "msg_000000000000",
+        "workerId": WORKER,
+        "v": 1,
+        "sentAtMs": 0,
+        "payload": {},
+    })
+    .to_string();
+    assert_eq!(
+        parse_envelope(&obsolete, &worker_id),
+        Err(FrameOutcome::ProtocolError(
+            "worker frame contains an unknown field"
+        ))
+    );
+    let wrong_type = json!({
+        "kind": "worker.heartbeat",
+        "messageId": "msg_000000000000",
+        "workerId": WORKER,
+        "sentAtMs": "not-a-number",
+        "payload": {},
+    })
+    .to_string();
+    assert_eq!(
+        parse_envelope(&wrong_type, &worker_id),
+        Err(FrameOutcome::ProtocolError(
+            "worker frame is not a valid protocol frame"
+        ))
+    );
 }
 
 /// A `task.cancelled` frame whose payload does not decode is a protocol error, not an

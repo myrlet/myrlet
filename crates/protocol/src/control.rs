@@ -66,7 +66,11 @@ pub enum ControlOutcome {
     /// The Harness accepted input as a native Steer (acceptance is not consumption), an
     /// Interrupt was confirmed and durably settled, or the Worker latched graceful Close.
     Accepted,
-    /// Invalid for the current condition; nothing was sent natively.
+    /// Not accepted or retained for execution. The input was invalid for the current
+    /// condition or the native Steer was refused. Rejection does not prove nothing was sent
+    /// natively: a native Steer may already have been transmitted before the Worker rejects
+    /// it (for example `noActiveTurn`). `Unsupported` and `Unavailable` guarantee no native
+    /// send.
     Rejected,
     /// The Harness or Executor does not offer this operation; nothing was sent natively.
     Unsupported,

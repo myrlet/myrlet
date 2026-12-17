@@ -211,7 +211,7 @@ myrlet --json append '<task-id>' --message 'Address the review findings.' --afte
 - 已接受的 idle 输入会把任务移到 `starting`；实际工作会打开下一个 Round。被明确拒绝的输入会让任务回到 `idle` 且不创建 Round，并记录为 claim 的最后被拒请求 ID。
 - `--after-round <n>` 是在串行化的 Worker 驱动内部执行的 compare-and-act 保护，而不仅是 CLI 检查。若运行中的当前 Round 或空闲时最后结算的 Round 不匹配，答复携带原因 `roundMismatch`，不会应用任何内容。
 - `--wait` 等待回执指定的 Round 结算。新 Round 还须匹配本次 `requestId`。执行中追加消息时，当前 Round 保留原来的启动请求。旧的空闲状态不能满足这两种等待。
-- `rejected`、`unsupported` 和 `unavailable` 表示没有向 Harness 发送任何内容（例如不支持的 Harness 版本、原生 Steer 被拒、任务已在关闭，或 Worker 离线）。没有投递模式字段，也没有模式选择。
+- `rejected` 表示输入未被接受或保留用于执行，但不能证明没有任何内容到达 Harness：原生 Steer 可能在 Worker 拒绝前已经发出（例如 `noActiveTurn`）。`unsupported` 和 `unavailable` 保证没有向原生 Harness 发送任何内容（例如不支持的 Harness 版本或 Worker 离线）；原生 Steer 被拒会报告为 `rejected`（`nativeRejected`）。没有投递模式字段，也没有模式选择。
 - `uncertain` 表示在超时或断开前无法确认投递或消费，Myrlet 绝不会自动重试。用相同的 `--request-id` 重复命令，以便 Worker 返回任何已记录的答案，而不会把消息应用两次。CLI 只会对已证实的未投递结果（`controlBusy`、`workerOffline`、HTTP 503）在较短的有界窗口内以相同的 request ID 和请求体重试。
 
 `pause <task-id>` 发送 `interrupt`：在支持时停止当前原生轮次，以 `interrupted` 结算该 Round，只有观测到原生中断证据（对 Claude Code 还包括已撤回排队输入的成功中断回执）并完成持久结算后才回答 `accepted`，并保留 claim、Slot 与会话使任务保持实时 `idle`；已经空闲的任务是幂等成功。当该 Round 中 Harness 可观测的后台工作尚未排空或其收尾轮次仍在排空时，`pause` 会以 `controlBusy` 拒绝（或在竞态中绝不回答成功），Round 保持打开；原生中断不会取消后台工作。缺少所需能力的旧版 Claude Code 会返回 `unsupported`。使用 `append` 恢复。没有持久化的 paused 状态。

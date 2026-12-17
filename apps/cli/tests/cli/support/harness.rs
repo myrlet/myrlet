@@ -225,6 +225,7 @@ pub(crate) fn router(hub: Hub) -> Router {
     let fleet_tasks = Arc::clone(&hub.fleet_tasks);
     let task_settled = Arc::clone(&hub.task_settled);
     let inbox_messages = Arc::clone(&hub.inbox_messages);
+    let inbox_messages_by_id = Arc::clone(&hub.inbox_messages);
     let inbox_page_size = Arc::clone(&hub.inbox_page_size);
     let inbox_page_delay = Arc::clone(&hub.inbox_page_delay);
     let fleet_page_size = Arc::clone(&hub.fleet_page_size);
@@ -604,6 +605,42 @@ pub(crate) fn router(hub: Hub) -> Router {
                         };
                         Json(json!({ "messages": messages, "nextCursor": next_cursor }))
                     }
+                },
+            )
+            .post(|Json(body): Json<Value>| async move {
+                Json(json!({
+                    "id": "msg_0123456789abcdef0123456789abcdef",
+                    "senderWorkerId": "0000000000000000",
+                    "taskId": body.get("taskId").cloned().unwrap_or(Value::Null),
+                    "markdown": body.get("markdown").cloned().unwrap_or(Value::Null),
+                    "createdAtMs": 500,
+                    "readAtMs": null,
+                }))
+            }),
+        )
+        .route(
+            "/v1/inbox/:id",
+            get(move |axum::extract::Path(id): axum::extract::Path<String>| {
+                let inbox_messages = Arc::clone(&inbox_messages_by_id);
+                async move {
+                    let messages = inbox_messages.lock().unwrap().clone();
+                    match messages.into_iter().find(|message| message["id"] == id) {
+                        Some(message) => Json(message).into_response(),
+                        None => StatusCode::NOT_FOUND.into_response(),
+                    }
+                }
+            })
+            .patch(
+                |axum::extract::Path(id): axum::extract::Path<String>,
+                 Json(body): Json<Value>| async move {
+                    Json(json!({
+                        "id": id,
+                        "senderWorkerId": "0000000000000000",
+                        "taskId": "VDEF9MW1430B91M0",
+                        "markdown": "note",
+                        "createdAtMs": 100,
+                        "readAtMs": body["read"].as_bool().unwrap_or(false).then_some(400),
+                    }))
                 },
             ),
         )

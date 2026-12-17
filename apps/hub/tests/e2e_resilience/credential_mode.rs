@@ -297,8 +297,12 @@ async fn shared_home_harness_uses_worker_identity_and_never_falls_back_to_admin(
         Some("worker/credentials.json"),
         "{whoami}"
     );
+    assert!(
+        whoami["credentialId"].is_null(),
+        "Worker mode must not label the Worker ID as an Admin credentialId: {whoami}"
+    );
     assert_eq!(
-        whoami["credentialId"].as_str(),
+        whoami["workerId"].as_str(),
         Some(worker1_id.as_str()),
         "{whoami}"
     );

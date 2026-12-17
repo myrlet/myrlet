@@ -530,10 +530,9 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     .expect("control socket reachable");
     assert!(done.local_receipt);
     assert_eq!(done.hub_confirmed, Some(true));
-    assert!(
-        !done.outcome.contains("handling ended") && !done.outcome.contains("handling recorded"),
-        "done reconciles the Result and never claims handling ended: {}",
-        done.outcome
+    assert_eq!(
+        done.outcome, "the Hub holds the current result",
+        "done only reconciles the Result and never claims Finish or Close"
     );
     assert!(matches!(hub.next_report().await, Report::Result { .. }));
 
@@ -564,6 +563,75 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
         !result_file.exists(),
         "the Worker never writes the result file"
     );
+
+    support::stop_worker(worker, shutdown).await;
+}
+
+/// An unconfirmed `done` still reports only Result reconciliation, never Finish or Close.
+#[tokio::test(flavor = "multi_thread")]
+async fn local_control_done_reports_unconfirmed_result_without_claiming_finish() {
+    let mut hub = support::start_with_malformed_result_reply().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
+    save_credentials(
+        &home.worker_credentials(),
+        &support::credentials(),
+        &execution::WorkerConfig::load(&home.worker_config())
+            .unwrap()
+            .hub,
+    )
+    .expect("credentials");
+    let socket_path = home.worker_control_socket();
+
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
+    let (shutdown, shutdown_rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
+
+    hub.complete_handshake().await;
+    hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+    assert!(matches!(
+        hub.next_report().await,
+        Report::Lifecycle {
+            event: protocol::LifecycleEvent::Begin {
+                round_number: 1,
+                ..
+            },
+            ..
+        }
+    ));
+
+    let done = protocol::send(
+        &socket_path,
+        &LocalCommand::Done {
+            task_id: TaskId::new("CDD5NYYMD1MVK3KK"),
+        },
+    )
+    .expect("control socket reachable");
+    assert!(done.local_receipt);
+    assert_eq!(done.hub_confirmed, Some(false));
+    assert!(
+        done.outcome.starts_with("the Hub did not confirm yet: "),
+        "done reports an unconfirmed reconciliation: {}",
+        done.outcome
+    );
+    let outcome = done.outcome.to_ascii_lowercase();
+    for forbidden in [
+        "handling ended",
+        "handling recorded",
+        "finish",
+        "finished",
+        "close",
+        "closed",
+    ] {
+        assert!(
+            !outcome.contains(forbidden),
+            "done must not claim Finish or Close ({forbidden}): {}",
+            done.outcome
+        );
+    }
+    assert!(matches!(hub.next_report().await, Report::Result { .. }));
 
     support::stop_worker(worker, shutdown).await;
 }
