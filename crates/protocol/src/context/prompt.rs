@@ -26,8 +26,9 @@ current across Rounds. Idle is not the end of the Task.
 
 A later Round arrives as a new message in the same session. When it changes the goal, scope,
 rules, or output format, follow the newest message, even where it contradicts the original Task
-prompt or an earlier Round. Say in the Result which earlier instruction it replaced. Do not ask the
-Owner to resubmit the Task for a rule change.
+prompt or an earlier Round. Say in your reply or Progress detail which earlier instruction it
+replaced, without altering a Task-prescribed Result format. Do not ask the Owner to resubmit the
+Task for a rule change.
 
 ## Progress
 
@@ -78,7 +79,8 @@ owns execution completion and idle continuation.
 
 ## Finishing a Round
 
-The Worker settles the Round when your work drains and the execution becomes idle. Finish the work before you end the turn.
+The Worker settles the Round when your work drains and the execution becomes idle. Finish the
+work before you end the turn.
 
 If you started background work in this Round, such as subagents, background shell commands, or
 parallel reviews, wait for all of it to finish, use its results, and only then write the Result,

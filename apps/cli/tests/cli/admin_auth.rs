@@ -311,6 +311,8 @@ async fn whoami_reports_the_stored_credential_without_sending_it() {
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
     let status: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(status["credentialSource"], "credentials.json");
+    assert_eq!(status["credentialId"], "{{SECRET_hxhw2ihd}}");
+    assert!(status["workerId"].is_null());
     assert!(hub.all().is_empty(), "whoami never sends the credential");
 }
 

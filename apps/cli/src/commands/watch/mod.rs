@@ -21,7 +21,7 @@ pub(crate) use append_wait::wait_for_append;
 
 type NativeClient = client::Client;
 
-/// One polling round's bound for a wait read.
+/// Bound for one wait read, and the target period between polling rounds.
 pub(super) const TARGET_POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// Most candidate reads kept in flight by one polling round.
 pub(super) const TARGET_READ_CONCURRENCY: usize = 8;

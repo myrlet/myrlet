@@ -120,6 +120,7 @@ fn whoami<W: Write>(env: &Env<'_>, json: bool, stdout: &mut W) -> Result<(), Cli
             stdout,
             &origin,
             "worker/credentials.json",
+            None,
             Some(worker.worker_id.as_str()),
             json,
         );
@@ -129,6 +130,7 @@ fn whoami<W: Write>(env: &Env<'_>, json: bool, stdout: &mut W) -> Result<(), Cli
             stdout,
             &configured_origin(env.hub_url)?,
             "MYRLET_ADMIN_TOKEN",
+            None,
             None,
             json,
         );
@@ -141,11 +143,19 @@ fn whoami<W: Write>(env: &Env<'_>, json: bool, stdout: &mut W) -> Result<(), Cli
                 &admin.hub_origin,
                 "credentials.json",
                 Some(&admin.credential_id),
+                None,
                 json,
             );
         }
     }
-    render_status(stdout, &configured_origin(env.hub_url)?, "none", None, json)
+    render_status(
+        stdout,
+        &configured_origin(env.hub_url)?,
+        "none",
+        None,
+        None,
+        json,
+    )
 }
 
 /// `logout`: clear the local Admin credential; server-side revocation is separate.
@@ -259,6 +269,7 @@ struct AuthStatusView<'a> {
     hub_origin: &'a str,
     credential_source: &'a str,
     credential_id: Option<&'a str>,
+    worker_id: Option<&'a str>,
 }
 
 /// Render `whoami` without sending the credential anywhere.
@@ -267,12 +278,14 @@ fn render_status<W: Write>(
     origin: &str,
     source: &str,
     credential_id: Option<&str>,
+    worker_id: Option<&str>,
     json: bool,
 ) -> Result<(), CliError> {
     let view = AuthStatusView {
         hub_origin: origin,
         credential_source: source,
         credential_id,
+        worker_id,
     };
     render(stdout, &view, json, |out| {
         output::status(
@@ -280,6 +293,7 @@ fn render_status<W: Write>(
             view.hub_origin,
             view.credential_source,
             view.credential_id,
+            view.worker_id,
         )
     })
 }

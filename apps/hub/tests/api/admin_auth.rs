@@ -428,6 +428,10 @@ async fn logout_is_a_bounded_command_refused_during_shutdown() {
         .await
         .unwrap();
     assert_eq!(response.status().as_u16(), 503);
+    assert!(
+        response.headers().get(SET_COOKIE).is_none(),
+        "a refused logout must not clear or rewrite the browser cookie"
+    );
 }
 
 #[tokio::test]

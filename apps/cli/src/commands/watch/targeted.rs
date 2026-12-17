@@ -35,10 +35,13 @@ pub(super) async fn watch<W: Write>(
     finish_wait(result, targets.clone(), json, stdout).await
 }
 
-/// Read every target within one bounded polling round, keeping at most
-/// [`TARGET_READ_CONCURRENCY`] reads in flight. A transient error or read timeout on one
-/// target must not prevent observing another target reach the condition. Back off only when
-/// every target read failed. Otherwise poll once per second.
+/// Read every target in polling rounds, keeping at most [`TARGET_READ_CONCURRENCY`] reads
+/// in flight. A transient error or read timeout on one target must not prevent observing
+/// another target reach the condition. Back off only when every target read failed.
+/// Each read has its own [`TARGET_POLL_INTERVAL`] bound, so a round with more than
+/// [`TARGET_READ_CONCURRENCY`] slow targets can stretch to
+/// ceil(targets / TARGET_READ_CONCURRENCY) seconds; otherwise the next round starts one
+/// interval after the previous one began.
 async fn wait(
     client: &Client,
     targets: &[String],
@@ -106,8 +109,8 @@ async fn wait(
     }
 }
 
-/// Read one target without letting a slow response hold the polling round past its bound or
-/// the whole-command deadline.
+/// Read one target with its own interval bound and the whole-command deadline. This bounds
+/// each read, not the aggregate polling round.
 async fn poll_target(
     client: &Client,
     id: &str,

@@ -6,6 +6,7 @@ mod admin_auth;
 mod credentials;
 mod download;
 mod grammar;
+mod inbox;
 mod local;
 mod password_pty;
 mod prompts;

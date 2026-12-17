@@ -36,7 +36,7 @@ use serde_json::Value;
 
 use store::StoreError;
 
-use super::{build_hub_frame, send_message};
+use super::{build_hub_frame, frame_decode_reason, send_message};
 use crate::state::{now_ms, HubState};
 
 /// The bounded number of live Task IDs one heartbeat may carry; one per interactive
@@ -165,10 +165,14 @@ fn parse_envelope(text: &str, worker_id: &WorkerId) -> Result<WorkerWireEnvelope
     let frame = match serde_json::from_str::<WorkerWireEnvelope>(text) {
         Ok(frame) => frame,
         Err(error) => {
-            tracing::warn!(%worker_id, error = %error, "worker frame is not valid JSON");
-            return Err(FrameOutcome::ProtocolError(
+            let reason = frame_decode_reason(
+                &error,
                 "worker frame is not valid JSON",
-            ));
+                "worker frame contains an unknown field",
+                "worker frame is not a valid protocol frame",
+            );
+            tracing::warn!(%worker_id, error = %error, reason, "worker frame rejected");
+            return Err(FrameOutcome::ProtocolError(reason));
         }
     };
     if &frame.worker_id != worker_id {

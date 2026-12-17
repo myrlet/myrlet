@@ -34,11 +34,15 @@ pub fn status<W: Write>(
     hub_origin: &str,
     credential_source: &str,
     credential_id: Option<&str>,
+    worker_id: Option<&str>,
 ) -> io::Result<()> {
     writeln!(out, "Hub origin:    {hub_origin}")?;
     writeln!(out, "Credential:    {credential_source}")?;
     if let Some(credential_id) = credential_id {
         writeln!(out, "Credential ID: {credential_id}")?;
+    }
+    if let Some(worker_id) = worker_id {
+        writeln!(out, "Worker ID:     {worker_id}")?;
     }
     Ok(())
 }
