@@ -788,3 +788,170 @@ it("keeps a terminal empty timeline quiet and reveals controls on the first late
   expect(screen.getByRole("group", { name: "Filter Activity" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Search Activity" })).toBeTruthy();
 });
+
+describe("ActivityTabView historical message placeholders", () => {
+  const emptyMessage = (seq: number): ActivityItem => ({
+    seq,
+    kind: "message",
+    data: { role: "assistant", status: "completed", text: "" },
+  });
+  const whitespaceMessage = (seq: number): ActivityItem => ({
+    seq,
+    kind: "message",
+    data: { role: "assistant", status: "completed", text: " \n\t " },
+  });
+  const tool = (seq: number, command = "echo kept"): ActivityItem => ({
+    seq,
+    kind: "toolCall",
+    data: {
+      status: "completed",
+      name: "Bash",
+      input: { command },
+      output: "kept",
+      isError: false,
+    },
+  });
+
+  it("hides legacy empty and whitespace-only messages without renumbering real events", () => {
+    const items: ActivityItem[] = [
+      emptyMessage(0),
+      tool(1),
+      whitespaceMessage(2),
+      {
+        seq: 3,
+        kind: "message",
+        data: { role: "assistant", status: "completed", text: "Real answer" },
+      },
+      {
+        seq: 4,
+        kind: "message",
+        data: { role: "assistant", status: "running", text: "" },
+      },
+    ];
+    const task = makeTaskRecord("legacy-placeholders", {
+      status: "finished",
+      activityCount: items.length,
+    });
+    const { container } = render(
+      <ActivityTabView task={task} activity={makeActivityState(items)} onCopyText={vi.fn()} />,
+    );
+    const shownSeqs = (): string[] =>
+      Array.from(
+        container.querySelectorAll("li.activity-row"),
+        (element) => element.getAttribute("data-seq") ?? "",
+      );
+
+    expect(shownSeqs()).toEqual(["1", "3"]);
+    expect(container.querySelector(".activity-count")?.textContent).toBe("2 events");
+    const filters = within(screen.getByRole("group", { name: "Filter Activity" }));
+    expect(filters.getByRole("button", { name: "Messages 1" })).toBeTruthy();
+    expect(filters.getByRole("button", { name: /^Errors/ }).textContent).toContain("0");
+
+    fireEvent.click(filters.getByRole("button", { name: "Messages 1" }));
+    expect(shownSeqs()).toEqual(["3"]);
+    expect(container.querySelector(".activity-count")?.textContent).toContain("1/2");
+    fireEvent.click(filters.getByRole("button", { name: "All" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
+    const search = screen.getByRole("searchbox", { name: "Search Activity" });
+    fireEvent.change(search, { target: { value: "kept" } });
+    expect(shownSeqs()).toEqual(["1"]);
+    fireEvent.change(search, { target: { value: "answer" } });
+    expect(shownSeqs()).toEqual(["3"]);
+    fireEvent.change(search, { target: { value: "" } });
+    expect(shownSeqs()).toEqual(["1", "3"]);
+
+    const slider = screen.getByRole("slider", { name: "Activity by sequence" });
+    expect(slider.getAttribute("aria-valuemax")).toBe("2");
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    expect(
+      container.querySelector<HTMLElement>('li[data-seq="3"]')?.getAttribute("aria-current"),
+    ).toBe("true");
+    expect(container.querySelector<HTMLElement>('li[data-seq="1"]')?.dataset.seq).toBe("1");
+  });
+
+  it("keeps pagination and load-more working across pages containing legacy placeholders", () => {
+    const task = makeTaskRecord("legacy-paged", { status: "running", activityCount: 4 });
+    const loadMore = vi.fn(async () => undefined);
+    const activity = (items: readonly ActivityItem[], hasMore: boolean) => ({
+      ...makeActivityState(items),
+      hasMore,
+      loadMore,
+    });
+    const view = render(
+      <ActivityTabView task={task} activity={activity([emptyMessage(0), tool(1)], true)} onCopyText={vi.fn()} />,
+    );
+    const shownSeqs = (): string[] =>
+      Array.from(
+        view.container.querySelectorAll("li.activity-row"),
+        (element) => element.getAttribute("data-seq") ?? "",
+      );
+
+    expect(shownSeqs()).toEqual(["1"]);
+    loadMore.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Load more records" }));
+    expect(loadMore).toHaveBeenCalledOnce();
+
+    view.rerender(
+      <ActivityTabView
+        task={task}
+        activity={activity(
+          [
+            emptyMessage(0),
+            tool(1),
+            whitespaceMessage(2),
+            {
+              seq: 3,
+              kind: "message",
+              data: { role: "assistant", status: "completed", text: "Later answer" },
+            },
+          ],
+          false,
+        )}
+        onCopyText={vi.fn()}
+      />,
+    );
+    expect(shownSeqs()).toEqual(["1", "3"]);
+    expect(screen.queryByRole("button", { name: "Load more records" })).toBeNull();
+    expect(view.container.querySelector(".activity-count")?.textContent).toBe("2 events");
+  });
+
+  it("shows the quiet empty state when history contains only legacy message placeholders", () => {
+    const items = [emptyMessage(0), whitespaceMessage(1)];
+    const task = makeTaskRecord("only-placeholders", {
+      status: "finished",
+      activityCount: items.length,
+    });
+    const { container } = render(
+      <ActivityTabView task={task} activity={makeActivityState(items)} onCopyText={vi.fn()} />,
+    );
+
+    expect(container.querySelectorAll("li.activity-row")).toHaveLength(0);
+    expect(screen.getByRole("status").textContent).toBe("No Activity captured.");
+    expect(screen.queryByRole("group", { name: "Filter Activity" })).toBeNull();
+  });
+
+  it("selects and expands a real row after hidden legacy placeholders", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const items = [emptyMessage(0), tool(1)];
+    const task = makeTaskRecord("legacy-focus", { activityCount: items.length });
+    const view = render(
+      <ActivityTabView
+        task={task}
+        activity={makeActivityState(items)}
+        onCopyText={vi.fn()}
+        focusSeq={1}
+      />,
+    );
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+    expect(
+      view.container
+        .querySelector('[data-seq="1"] button[aria-expanded]')
+        ?.getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(view.container.querySelector('li[data-seq="0"]')).toBeNull();
+  });
+});

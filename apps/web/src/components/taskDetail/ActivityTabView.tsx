@@ -15,6 +15,7 @@ import { ActivityRow, isExpandable } from "./ActivityRow";
 import { ActivitySpark } from "./ActivitySpark";
 import {
   ACTIVITY_FILTERS,
+  isMessagePlaceholder,
   matchesFilter,
   matchesSearch,
   reasoningSummary,
@@ -71,6 +72,14 @@ function ActivityTimeline({
    * is loading instead of claiming it has nothing.
    */
   const pending = activity.loading || (activity.items.length === 0 && activity.awaitingFirstPage);
+  const visibleItems = useMemo(
+    () => activity.items.filter((item) => !isMessagePlaceholder(item)),
+    [activity.items],
+  );
+  const displayActivity = useMemo(
+    () => ({ ...activity, items: visibleItems }),
+    [activity, visibleItems],
+  );
   const uiCache = useActivityUiCache();
   const cachedUi = uiCache.read(task.id);
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => cachedUi?.expanded ?? new Set());
@@ -95,7 +104,7 @@ function ActivityTimeline({
     offscreenNewCount,
     goToBottom,
     goToTop,
-  } = useActivityScroll(task.id, activity, focusSeq, uiCache, filter, query);
+  } = useActivityScroll(task.id, displayActivity, focusSeq, uiCache, filter, query);
   const [located, setLocated] = useState<number | null>(null);
   function jumpToLatest() {
     setLocated(null);
@@ -140,9 +149,9 @@ function ActivityTimeline({
   // Search once across the loaded events. Counts and rows always use the same
   // matches, even if the selected category contains none of them.
   const matches = useMemo(() => {
-    const all = trimmedQuery ? activity.items.filter(item => matchesSearch(item, trimmedQuery)) : activity.items;
+    const all = trimmedQuery ? visibleItems.filter(item => matchesSearch(item, trimmedQuery)) : visibleItems;
     return { all, errors: all.filter(reportedError), messages: all.filter(item => matchesFilter(item, "messages")) };
-  }, [activity.items, trimmedQuery]);
+  }, [visibleItems, trimmedQuery]);
   const shownItems = matches[filter];
   function selectFilter(next: ActivityFilter) {
     if (next === filter) return;
@@ -314,11 +323,13 @@ function ActivityTimeline({
     if (row) revealEvent(row, collapse, dragging || prefersReducedMotion());
   }
   const complete = !activity.hasMore && (roundScoped || activity.items.length === task.activityCount);
+  const displayTotal = complete ? visibleItems.length : task.activityCount;
+  const onlyPlaceholdersLoaded = activity.items.length > 0 && visibleItems.length === 0;
   const showTotal = !roundScoped && complete && filter === "all" && !trimmedQuery;
   return (
     <section className="detail-section detail-section-inline log-stream" data-pinned={following || undefined}>
       <div ref={controlsRef} className="activity-controls activity-controls-unified"
-        hidden={!hasTimeline && !searchOpen && !activity.hasMore}>
+        hidden={(!hasTimeline || onlyPlaceholdersLoaded) && !searchOpen && !activity.hasMore}>
         <div className="log-controls">
           <div className="log-filters" role="group" aria-label="Filter Activity">
             <SelectionLine value={filter} />
@@ -335,7 +346,7 @@ function ActivityTimeline({
                   <span className="tabular" data-zero={!matches[entry.id].length || undefined}> {matches[entry.id].length}</span>
                 )}
                 {entry.id === "all" && searchOpen && !roundScoped && (
-                  <span className="tabular activity-search-total">{trimmedQuery ? "/" : " "}{task.activityCount}</span>
+                  <span className="tabular activity-search-total">{trimmedQuery ? "/" : " "}{displayTotal}</span>
                 )}
               </button>
             ))}
@@ -345,16 +356,16 @@ function ActivityTimeline({
             data-redundant={(!roundScoped && complete) || undefined}
             title={
               roundScoped
-                ? `Loaded ${activity.items.length} entries from Round ${round}`
-                : `Loaded ${activity.items.length} of ${task.activityCount}`
+                ? `Loaded ${visibleItems.length} entries from Round ${round}`
+                : `Loaded ${visibleItems.length} of ${displayTotal}`
             }
           >
             {roundScoped
               ? <>{shownItems.length} {shownItems.length === 1 ? "event" : "events"}<span className="visually-hidden"> in Round {round}</span></>
               : showTotal ? `${shownItems.length} ${shownItems.length === 1 ? "event" : "events"}`
               : following && activity.hasMore
-                ? `Loading ${activity.items.length}/${task.activityCount}`
-                : `${shownItems.length}/${task.activityCount}`}
+                ? `Loading ${visibleItems.length}/${displayTotal}`
+                : `${shownItems.length}/${displayTotal}`}
           </span>
           <div className="activity-toolbar-utilities">
             {!searchOpen && (
@@ -466,26 +477,37 @@ function ActivityTimeline({
       ) : (
         <>
           {shownItems.length === 0 ? (
-            <div className="activity-empty" role="status">
-              {trimmedQuery ? <SearchTrail /> : <Search size={20} aria-hidden="true" />}
-              {trimmedQuery && matches.all.length > 0 ? (
-                <>
-                  <p>{`No matching ${filter}${complete ? "" : " in loaded events"}.`}</p>
-                  <button type="button" className="button button-sm" onClick={() => {
-                    selectFilter("all");
-                    searchField.current?.focus({ preventScroll: true });
-                  }}>
-                    Show {matches.all.length} {matches.all.length === 1 ? "match" : "matches"}
-                  </button>
-                </>
-              ) : (
+            onlyPlaceholdersLoaded && !trimmedQuery && filter === "all" ? (
+              <div className="activity-empty" role="status">
+                <Activity size={20} aria-hidden="true" />
                 <p>
-                  {trimmedQuery
-                    ? `No match in ${activity.items.length} ${complete ? "" : "loaded "}${activity.items.length === 1 ? "entry" : "entries"}.`
-                    : `No ${filter === "errors" ? "reported errors" : "messages"}${complete ? "" : " in loaded events"}.`}
+                  {activity.hasMore
+                    ? "Loading Activity…"
+                    : isTaskTerminal(task) ? "No Activity captured." : "No Activity captured yet."}
                 </p>
-              )}
-            </div>
+              </div>
+            ) : (
+              <div className="activity-empty" role="status">
+                {trimmedQuery ? <SearchTrail /> : <Search size={20} aria-hidden="true" />}
+                {trimmedQuery && matches.all.length > 0 ? (
+                  <>
+                    <p>{`No matching ${filter}${complete ? "" : " in loaded events"}.`}</p>
+                    <button type="button" className="button button-sm" onClick={() => {
+                      selectFilter("all");
+                      searchField.current?.focus({ preventScroll: true });
+                    }}>
+                      Show {matches.all.length} {matches.all.length === 1 ? "match" : "matches"}
+                    </button>
+                  </>
+                ) : (
+                  <p>
+                    {trimmedQuery
+                      ? `No match in ${visibleItems.length} ${complete ? "" : "loaded "}${visibleItems.length === 1 ? "entry" : "entries"}.`
+                      : `No ${filter === "errors" ? "reported errors" : "messages"}${complete ? "" : " in loaded events"}.`}
+                  </p>
+                )}
+              </div>
+            )
           ) : (
             <ul ref={listRef} className="activity-list" aria-label="Harness Activity timeline">
               {timelineEntries.map((entry) =>

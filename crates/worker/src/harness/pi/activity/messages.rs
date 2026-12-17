@@ -108,6 +108,7 @@ impl PiParser {
         if matches!(message.blocks[index], BlockState::Other) {
             message.blocks[index] = BlockState::Text {
                 text: String::new(),
+                completed: false,
             };
         }
     }
@@ -163,21 +164,36 @@ impl PiParser {
         if suppressed || tool_result {
             return;
         }
-        {
+        let text = {
             let message = self.message.as_mut().expect("message");
             while message.blocks.len() <= index {
                 message.blocks.push(BlockState::Other);
             }
-            message.blocks[index] = BlockState::Text {
-                text: text.to_owned(),
+            if !matches!(message.blocks[index], BlockState::Text { .. }) {
+                message.blocks[index] = BlockState::Text {
+                    text: String::new(),
+                    completed: false,
+                };
+            }
+            let BlockState::Text {
+                text: current,
+                completed,
+            } = &mut message.blocks[index]
+            else {
+                unreachable!();
             };
+            if has_display_text(text) {
+                current.clear();
+                current.push_str(text);
+            }
+            *completed = true;
+            current.clone()
+        };
+        if !has_display_text(&text) {
+            return;
         }
         let key = format!("pi-msg:{msg_key}:{index}");
-        let mut event = message_event(Some(key), role, text.to_owned());
-        if let p::ActivityData::Message(data) = &mut event.data {
-            data.status = ActivityStatus::Completed;
-        }
-        out.push(event);
+        emit_text_block(key, role, text, ActivityStatus::Completed, out);
     }
 
     fn apply_delta(&mut self, index: Option<u64>, delta: &Value, out: &mut Vec<ActivityEvent>) {
@@ -213,7 +229,13 @@ impl PiParser {
                 message.blocks.push(BlockState::Other);
             }
             match &mut message.blocks[index] {
-                BlockState::Text { text: current, .. } => {
+                BlockState::Text {
+                    text: current,
+                    completed,
+                } => {
+                    if *completed {
+                        return;
+                    }
                     current.push_str(&text);
                     snapshot = Some(current.clone());
                 }
@@ -226,19 +248,23 @@ impl PiParser {
                             duration_ms: None,
                         };
                     } else if role == p::MessageRole::Assistant {
-                        message.blocks[index] = BlockState::Text { text: text.clone() };
+                        message.blocks[index] = BlockState::Text {
+                            text: text.clone(),
+                            completed: false,
+                        };
                         snapshot = Some(text.clone());
                     }
                 }
             }
         }
-        if let Some(text) = snapshot {
-            let mut event = message_event(Some(key), role, bounded(text, 64 * 1024));
-            if let p::ActivityData::Message(data) = &mut event.data {
-                data.status = ActivityStatus::Running;
-            }
-            event.status = Some(ActivityStatus::Running);
-            out.push(event);
+        if let Some(text) = snapshot.filter(|text| has_display_text(text)) {
+            emit_text_block(
+                key,
+                role,
+                bounded(text, 64 * 1024),
+                ActivityStatus::Running,
+                out,
+            );
         }
     }
 
@@ -271,33 +297,39 @@ impl PiParser {
             "text" if suppressed || tool_result => {}
             "thinking" if suppressed || tool_result => {}
             "text" => {
-                let text = string_field(block, "text").unwrap_or_default().to_owned();
+                let incoming = string_field(block, "text").unwrap_or_default().to_owned();
                 let key = format!("pi-msg:{msg_key}:{index}");
-                {
+                let (text, completed) = {
                     let message = self.message.as_mut().expect("message");
                     if !matches!(message.blocks[index], BlockState::Text { .. }) {
                         message.blocks[index] = BlockState::Text {
                             text: String::new(),
+                            completed: false,
                         };
                     }
-                    if let BlockState::Text { text: current, .. } = &mut message.blocks[index] {
+                    let BlockState::Text {
+                        text: current,
+                        completed,
+                    } = &mut message.blocks[index]
+                    else {
+                        unreachable!();
+                    };
+                    if has_display_text(&incoming) {
                         current.clear();
-                        current.push_str(&text);
+                        current.push_str(&incoming);
                     }
+                    *completed = *completed || final_block;
+                    (current.clone(), *completed)
+                };
+                if !has_display_text(&text) {
+                    return;
                 }
-                let status = if final_block {
+                let status = if completed {
                     ActivityStatus::Completed
                 } else {
                     ActivityStatus::Running
                 };
-                if !text.is_empty() {
-                    let mut event = message_event(Some(key), role, text);
-                    if let p::ActivityData::Message(data) = &mut event.data {
-                        data.status = status;
-                    }
-                    event.status = Some(status);
-                    out.push(event);
-                }
+                emit_text_block(key, role, text, status, out);
             }
             "thinking" => {
                 if role != p::MessageRole::Assistant {
@@ -424,9 +456,65 @@ impl PiParser {
                     }
                 }
             }
+            self.complete_open_text_blocks(out);
         }
         self.message = None;
     }
+
+    /// A final message snapshot without a block for an already streamed text block still ends
+    /// that block; keep its observed display text and close it instead of leaving it running.
+    fn complete_open_text_blocks(&mut self, out: &mut Vec<ActivityEvent>) {
+        let Some((msg_key, role, suppressed, tool_result)) = self.message.as_ref().map(|message| {
+            (
+                message.key.clone(),
+                message.role,
+                message.suppressed,
+                message.tool_result,
+            )
+        }) else {
+            return;
+        };
+        if suppressed || tool_result {
+            return;
+        }
+        let mut completions = Vec::new();
+        {
+            let Some(message) = self.message.as_mut() else {
+                return;
+            };
+            for (index, block) in message.blocks.iter_mut().enumerate() {
+                if let BlockState::Text { text, completed } = block {
+                    if !*completed && has_display_text(text) {
+                        *completed = true;
+                        completions.push((index, text.clone()));
+                    }
+                }
+            }
+        }
+        for (index, text) in completions {
+            let key = format!("pi-msg:{msg_key}:{index}");
+            emit_text_block(key, role, text, ActivityStatus::Completed, out);
+        }
+    }
+}
+
+fn has_display_text(text: &str) -> bool {
+    !text.trim().is_empty()
+}
+
+fn emit_text_block(
+    key: String,
+    role: p::MessageRole,
+    text: String,
+    status: ActivityStatus,
+    out: &mut Vec<ActivityEvent>,
+) {
+    let mut event = message_event(Some(key), role, text);
+    if let p::ActivityData::Message(data) = &mut event.data {
+        data.status = status;
+    }
+    event.status = Some(status);
+    out.push(event);
 }
 
 fn message_role(message: Option<&Map<String, Value>>) -> p::MessageRole {
