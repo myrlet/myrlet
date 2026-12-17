@@ -958,6 +958,94 @@ async fn any_watch_wakes_on_a_new_inbox_message_with_the_fleet_unchanged() {
 }
 
 #[tokio::test]
+async fn settled_watch_does_not_miss_later_page_settlement_during_baseline_scan() {
+    let hub = Hub::default();
+    let first = "VDEF9MW1430B91M0";
+    let later = "B1HVFTVC1MGC2PSK";
+    set_fleet_tasks(
+        &hub,
+        vec![
+            fleet_task_summary(first, "running", false, 0, 1),
+            fleet_task_summary(later, "running", false, 0, 1),
+        ],
+    );
+    *hub.fleet_page_size.lock().unwrap() = Some(1);
+    *hub.fleet_page_delay.lock().unwrap() = Some(Duration::from_millis(800));
+    *hub.stats_generated_at_ms.lock().unwrap() = Some(500);
+    let url = start(hub.clone()).await;
+    let args = ["--json", "watch", "--until", "settled", "--timeout", "5"];
+    let (result, _) = tokio::join!(ok(&args, &url), async {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while task_list_reads(&hub) < 2 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        hub.task_settled
+            .lock()
+            .unwrap()
+            .insert(later.to_string(), 1);
+        let mut tasks = hub.fleet_tasks.lock().unwrap().clone().unwrap();
+        for task in &mut tasks {
+            if task["id"] == later {
+                task["status"] = json!("idle");
+                task["rounds"]["settled"] = json!(1);
+                task["rounds"]["observed"] = json!(1);
+                task["rounds"]["current"] = Value::Null;
+                task["updatedAtMs"] = json!(600);
+            }
+        }
+        *hub.fleet_tasks.lock().unwrap() = Some(tasks);
+    });
+    assert_eq!(result.1, "");
+    let decision = parse_decision(&result.0);
+    assert_eq!(decision["outcome"], "round");
+    assert_eq!(decision["terminal"], json!([{ "id": later, "round": 1 }]));
+    assert_eq!(decision["remaining"], json!([]));
+}
+
+#[tokio::test]
+async fn any_watch_keeps_completed_fleet_scan_while_inbox_paginates() {
+    let hub = Hub::default();
+    let ids: Vec<String> = (1..=6).map(|n| format!("msg_{n:032x}")).collect();
+    let messages: Vec<Value> = ids
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(index, id)| inbox_message(id, 100 * (index as i64 + 1), "note"))
+        .collect();
+    set_inbox_messages(&hub, messages);
+    *hub.inbox_page_size.lock().unwrap() = Some(2);
+    set_fleet_tasks(&hub, Vec::new());
+    *hub.stats_generated_at_ms.lock().unwrap() = Some(500);
+    let url = start(hub.clone()).await;
+    let old_cursor = format!("100:{}", ids[0]);
+    let args = [
+        "--json",
+        "watch",
+        "--until",
+        "any",
+        "--after",
+        old_cursor.as_str(),
+        "--timeout",
+        "4",
+    ];
+    let (out, err) = ok(&args, &url).await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "any");
+    assert_eq!(decision["messages"].as_array().unwrap().len(), 5);
+    assert_eq!(decision["inboxCursor"], format!("600:{}", ids[5]));
+    assert_eq!(
+        task_list_reads(&hub),
+        1,
+        "the completed fleet scan must not restart for each Inbox page"
+    );
+}
+
+#[tokio::test]
 async fn any_watch_wakes_on_a_new_fleet_round_settlement() {
     let hub = Hub::default();
     let id = "VDEF9MW1430B91M0";

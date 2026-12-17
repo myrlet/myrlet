@@ -58,6 +58,12 @@ pub(crate) struct Hub {
     pub(crate) inbox_messages: Arc<Mutex<Vec<Value>>>,
     /// Override page size for `GET /v1/inbox` to simulate byte-shortened pages.
     pub(crate) inbox_page_size: Arc<Mutex<Option<usize>>>,
+    /// Override page size for `GET /v1/tasks` to exercise multi-page fleet scans.
+    pub(crate) fleet_page_size: Arc<Mutex<Option<usize>>>,
+    /// Delay `GET /v1/tasks` cursor (later-page) responses to interleave state changes.
+    pub(crate) fleet_page_delay: Arc<Mutex<Option<std::time::Duration>>>,
+    /// Override `generatedAtMs` on `GET /v1/stats` for watermark tests.
+    pub(crate) stats_generated_at_ms: Arc<Mutex<Option<i64>>>,
     /// Task IDs this stub answers with `404 NotFound`.
     pub(crate) missing_tasks: Arc<Mutex<HashSet<String>>>,
     /// Task IDs this stub answers with `403 Forbidden`.
@@ -211,6 +217,9 @@ pub(crate) fn router(hub: Hub) -> Router {
     let task_settled = Arc::clone(&hub.task_settled);
     let inbox_messages = Arc::clone(&hub.inbox_messages);
     let inbox_page_size = Arc::clone(&hub.inbox_page_size);
+    let fleet_page_size = Arc::clone(&hub.fleet_page_size);
+    let fleet_page_delay = Arc::clone(&hub.fleet_page_delay);
+    let stats_generated_at_ms = Arc::clone(&hub.stats_generated_at_ms);
     let missing_tasks = Arc::clone(&hub.missing_tasks);
     let unavailable_tasks = Arc::clone(&hub.unavailable_tasks);
     let forbidden_tasks = Arc::clone(&hub.forbidden_tasks);
@@ -272,7 +281,19 @@ pub(crate) fn router(hub: Hub) -> Router {
                 }
             }),
         )
-        .route("/v1/stats", get(|| async { Json(stats_value()) }))
+        .route(
+            "/v1/stats",
+            get(move || {
+                let stats_generated_at_ms = Arc::clone(&stats_generated_at_ms);
+                async move {
+                    let mut value = stats_value();
+                    if let Some(generated_at_ms) = *stats_generated_at_ms.lock().unwrap() {
+                        value["generatedAtMs"] = json!(generated_at_ms);
+                    }
+                    Json(value)
+                }
+            }),
+        )
         .route(
             "/v1/prompts",
             get(|| async {
@@ -550,20 +571,64 @@ pub(crate) fn router(hub: Hub) -> Router {
         )
         .route(
             "/v1/tasks",
-            get(move || {
-                let fleet_tasks = Arc::clone(&fleet_tasks);
-                async move {
-                    match fleet_tasks.lock().unwrap().clone() {
-                        Some(tasks) => Json(json!({
+            get(
+                move |axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>| {
+                    let fleet_tasks = Arc::clone(&fleet_tasks);
+                    let fleet_page_size = Arc::clone(&fleet_page_size);
+                    let fleet_page_delay = Arc::clone(&fleet_page_delay);
+                    async move {
+                        if query.contains_key("cursor") {
+                            let delay = *fleet_page_delay.lock().unwrap();
+                            if let Some(delay) = delay {
+                                tokio::time::sleep(delay).await;
+                            }
+                        }
+                        let Some(all) = fleet_tasks.lock().unwrap().clone() else {
+                            return Json(task_list());
+                        };
+                        let start = query
+                            .get("cursor")
+                            .and_then(|cursor| cursor.split_once(':'))
+                            .and_then(|(_, id)| {
+                                all.iter().position(|task| task["id"].as_str() == Some(id))
+                            })
+                            .map_or(0, |index| index + 1);
+                        let page_size = fleet_page_size
+                            .lock()
+                            .unwrap()
+                            .or_else(|| {
+                                query
+                                    .get("limit")
+                                    .and_then(|limit| limit.parse::<usize>().ok())
+                            })
+                            .unwrap_or(500)
+                            .max(1);
+                        let end = (start + page_size).min(all.len());
+                        let tasks = if start >= all.len() {
+                            Vec::new()
+                        } else {
+                            all[start..end].to_vec()
+                        };
+                        let next_cursor = if end < all.len() {
+                            tasks.last().map(|task| {
+                                format!(
+                                    "{}:{}",
+                                    task["createdAtMs"].as_i64().unwrap_or_default(),
+                                    task["id"].as_str().unwrap_or_default()
+                                )
+                            })
+                        } else {
+                            None
+                        };
+                        Json(json!({
                             "tasks": tasks,
-                            "totalTasks": tasks.len(),
-                            "truncated": false,
-                            "nextCursor": null
-                        })),
-                        None => Json(task_list()),
+                            "totalTasks": all.len(),
+                            "truncated": next_cursor.is_some(),
+                            "nextCursor": next_cursor
+                        }))
                     }
-                }
-            })
+                },
+            )
             .post(move || {
                 let submit_reply = Arc::clone(&submit_reply);
                 async move {
