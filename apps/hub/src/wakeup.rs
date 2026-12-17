@@ -373,6 +373,7 @@ mod tests {
                 slots: 1,
                 capabilities: Vec::new(),
                 executors: vec![ExecutorKind::Process.into()],
+                os_family: None,
             }),
             roles: Vec::new(),
         }
@@ -396,6 +397,7 @@ mod tests {
             slots: 1,
             capabilities: Vec::new(),
             executors: vec![ExecutorKind::Claude.into()],
+            os_family: None,
         });
         let eligible = [&a, &b];
         let mut def = definition();
@@ -416,6 +418,7 @@ mod tests {
             slots: 1,
             capabilities: Vec::new(),
             executors: vec![ExecutorKind::Claude.into()],
+            os_family: None,
         });
         let eligible = [&a, &b, &c];
         let mut def = definition();
@@ -433,6 +436,7 @@ mod tests {
             slots: 1,
             capabilities: Vec::new(),
             executors: vec![ExecutorKind::Claude.into()],
+            os_family: None,
         });
         let eligible = [&a, &b];
         let mut def = definition();
@@ -462,6 +466,7 @@ mod tests {
             slots: 1,
             capabilities: Vec::new(),
             executors: vec![ExecutorKind::Process.into(), ExecutorKind::Pi.into()],
+            os_family: None,
         });
         let b = worker("00000000000B0000");
         let mut manual = definition();
@@ -478,6 +483,7 @@ mod tests {
             slots: 1,
             capabilities: Vec::new(),
             executors: vec![ExecutorKind::Pi.into()],
+            os_family: None,
         });
         manual.routing.preferred_executor_kind = Some(ExecutorKind::Pi);
         let eligible = [&a, &b];

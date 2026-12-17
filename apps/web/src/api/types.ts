@@ -601,14 +601,19 @@ export interface ExecutorInventory {
   models: string[];
 }
 
+/** Bounded OS family of the environment running the Worker process; display metadata only. */
+export type OsFamily = "linux" | "macos" | "windows" | "android" | "ios";
+
 /**
  * The reported scheduling inventory exactly as `worker.hello` reported it:
- * Slot count, capability names, and ordered Executors (first is default).
+ * Slot count, capability names, ordered Executors (first is default), and the
+ * display-only OS family when the Worker could detect it.
  */
 export interface WorkerInventory {
   slots: number;
   capabilities: string[];
   executors: ExecutorInventory[];
+  osFamily?: OsFamily | null;
 }
 
 /** The execution boundary represented by one Worker resource sample. */

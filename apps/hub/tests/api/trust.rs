@@ -255,6 +255,7 @@ async fn a_reported_inventory_is_latest_only_and_replaces_the_previous_one() {
                 "slots": 2,
                 "capabilities": ["shell", "gpu"],
                 "executors": [{"kind": "codex", "models": ["gpt-5-codex"]}, {"kind": "claude", "models": []}],
+                "osFamily": "linux",
             },
             "retainedTaskIds": [],
         },
@@ -284,6 +285,16 @@ async fn a_reported_inventory_is_latest_only_and_replaces_the_previous_one() {
     assert_eq!(
         detail.1["worker"]["unknownCapabilities"],
         json!(["shell", "gpu"])
+    );
+    assert_eq!(detail.1["worker"]["inventory"]["osFamily"], "linux");
+    assert_eq!(detail.1["worker"]["metrics"]["freshness"], "neverReported");
+    let listed = hub.get_admin("/v1/workers").await;
+    assert_eq!(listed.1["workers"][0]["inventory"]["osFamily"], "linux");
+    let snapshot = hub.get_admin("/v1/snapshot").await;
+    assert_eq!(snapshot.1["workers"][0]["inventory"]["osFamily"], "linux");
+    assert_eq!(
+        snapshot.1["workers"][0]["metrics"]["freshness"],
+        "neverReported"
     );
 }
 

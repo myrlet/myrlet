@@ -171,3 +171,182 @@ async fn unknown_reported_capabilities_are_derived_and_never_stored() {
         vec!["shell".to_string(), "gone".to_string()]
     );
 }
+
+fn inventory_with_os(
+    capabilities: &[&str],
+    os_family: Option<protocol::OsFamily>,
+) -> protocol::WorkerInventory {
+    let mut reported = inventory(capabilities);
+    reported.os_family = os_family;
+    reported
+}
+
+#[tokio::test]
+async fn os_family_flows_through_inventory_projections_and_clears_on_repair() {
+    let store = HubStore::open_in_memory().unwrap();
+    list_capability(&store, "shell").await;
+    pair(&store).await;
+    let reported: protocol::WorkerInventory = serde_json::from_value(serde_json::json!({
+        "slots": 2,
+        "capabilities": ["shell"],
+        "executors": [{"kind": "claude", "models": []}],
+        "osFamily": "linux",
+    }))
+    .unwrap();
+    connect(&store, reported).await;
+    approve(&store).await;
+
+    // No metrics sample exists, yet the display value still projects everywhere.
+    let snapshot = store
+        .get_worker(worker(), HashSet::new(), Default::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        snapshot.inventory.as_ref().unwrap().os_family,
+        Some(protocol::OsFamily::Linux)
+    );
+    assert_eq!(
+        snapshot.metrics.freshness,
+        protocol::MetricsFreshness::NeverReported
+    );
+    let listed = store
+        .list_workers(HashSet::new(), Default::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        listed[0].inventory.as_ref().unwrap().os_family,
+        Some(protocol::OsFamily::Linux)
+    );
+    for caller in [
+        store::access::WorkerView::Owner,
+        store::access::WorkerView::Admin,
+    ] {
+        let detail = store
+            .worker_detail(worker(), HashSet::new(), Default::default(), caller, 10)
+            .await
+            .unwrap();
+        assert_eq!(
+            detail.worker.inventory.as_ref().unwrap().os_family,
+            Some(protocol::OsFamily::Linux)
+        );
+    }
+
+    // Reconnect with changed inventory updates the latest value without history.
+    connect(
+        &store,
+        inventory_with_os(&["shell"], Some(protocol::OsFamily::Macos)),
+    )
+    .await;
+    let detail = store
+        .worker_detail(
+            worker(),
+            HashSet::new(),
+            Default::default(),
+            store::access::WorkerView::Admin,
+            10,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        detail.worker.inventory.as_ref().unwrap().os_family,
+        Some(protocol::OsFamily::Macos)
+    );
+
+    // Re-pairing clears the whole inventory, so no stale OS survives the clear.
+    store.revoke_worker(worker(), T0).await.unwrap();
+    let (repaired, _credential) = pair(&store).await;
+    assert_eq!(repaired, worker());
+    let cleared = store
+        .get_worker(worker(), HashSet::new(), Default::default())
+        .await
+        .unwrap();
+    assert!(cleared.inventory.is_none());
+}
+
+#[tokio::test]
+async fn os_family_never_changes_claims_or_authorization_outcomes() {
+    let store = HubStore::open_in_memory().unwrap();
+    list_capability(&store, "shell").await;
+    let (a, credential_a) =
+        crate::common::worker::pair_as(&store, crate::common::worker::WORKER).await;
+    let (b, credential_b) =
+        crate::common::worker::pair_as(&store, crate::common::worker::OTHER).await;
+    for (worker_id, os_family) in [
+        (&a, protocol::OsFamily::Linux),
+        (&b, protocol::OsFamily::Macos),
+    ] {
+        let reported = inventory_with_os(&["shell"], Some(os_family));
+        store
+            .record_inventory(worker_id.clone(), reported, T0)
+            .await
+            .unwrap();
+        store.approve_worker(worker_id.clone(), T0).await.unwrap();
+    }
+    assert_eq!(
+        store
+            .authenticate_worker(credential_a)
+            .await
+            .unwrap()
+            .permission_tier,
+        protocol::PermissionTier::Worker
+    );
+    assert_eq!(
+        store
+            .authenticate_worker(credential_b)
+            .await
+            .unwrap()
+            .permission_tier,
+        protocol::PermissionTier::Worker
+    );
+
+    let def = definition("shell");
+    let (first, _, _) = store
+        .create_task(
+            "a".into(),
+            def.clone(),
+            store::access::Coordinator::Admin,
+            T0,
+        )
+        .await
+        .unwrap();
+    let (second, _, _) = store
+        .create_task(
+            "b".into(),
+            def.clone(),
+            store::access::Coordinator::Admin,
+            T0,
+        )
+        .await
+        .unwrap();
+    for (worker_id, task_id) in [(&a, &first.id), (&b, &second.id)] {
+        let detail = store
+            .worker_detail(
+                worker_id.clone(),
+                HashSet::new(),
+                Default::default(),
+                store::access::WorkerView::Admin,
+                10,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            detail.worker.inventory.as_ref().unwrap().os_family,
+            Some(if *worker_id == a {
+                protocol::OsFamily::Linux
+            } else {
+                protocol::OsFamily::Macos
+            })
+        );
+        assert!(detail.worker.may_receive_work());
+        assert!(store
+            .scheduling_workers(HashSet::new())
+            .await
+            .iter()
+            .any(|candidate| candidate.worker_id == *worker_id && candidate.supports(&def)));
+        assert!(detail.claimable_task_ids.contains(task_id));
+        store
+            .claim_task(worker_id.clone(), claim(task_id), T0)
+            .await
+            .unwrap();
+    }
+}

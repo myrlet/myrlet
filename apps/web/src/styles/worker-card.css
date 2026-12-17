@@ -351,13 +351,15 @@
   border-radius: 28%;
   background: color-mix(in srgb, currentColor 12%, transparent);
 }
-.worker-mark::before {
+.worker-mark[data-initials]::before {
   content: attr(data-initials);
   font: 650 9px/1 var(--font-sans);
   letter-spacing: -.04em;
 }
-.fleet-name .worker-mark::before, .context-identity > .worker-mark::before { font-size: 11px; }
-.lane-heading .worker-mark::before { font-size: 10px; }
+.worker-mark svg { display: block; width: 13px; height: 13px; }
+.fleet-name .worker-mark[data-initials]::before, .context-identity > .worker-mark[data-initials]::before { font-size: 11px; }
+.lane-heading .worker-mark[data-initials]::before { font-size: 10px; }
+.fleet-name .worker-mark svg, .context-identity > .worker-mark svg { width: 16px; height: 16px; }
 .worker-mark[data-ink="0"] { color: light-dark(#495abe, #a4b2ff); }
 .worker-mark[data-ink="1"] { color: light-dark(#16736c, #7bcfc0); }
 .worker-mark[data-ink="2"] { color: light-dark(#8854a4, #cba4eb); }

@@ -165,6 +165,7 @@ fn inventory_fixture_matches_the_rust_wire_shape() {
     let inventory: WorkerInventory = assert_round_trip("worker-inventory.json");
     assert_eq!(inventory.slots, 2);
     assert_eq!(inventory.executor_kinds().count(), 2);
+    assert_eq!(inventory.os_family, Some(protocol::OsFamily::Linux));
 }
 
 #[test]

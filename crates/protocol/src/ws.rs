@@ -246,6 +246,7 @@ mod tests {
                 slots: 2,
                 capabilities: vec!["docker".into()],
                 executors: vec![ExecutorKind::Claude.into()],
+                os_family: None,
             },
             retained_task_ids: vec![TaskId::new("task_1")],
         };

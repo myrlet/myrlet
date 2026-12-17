@@ -16,7 +16,7 @@ import type {
 } from "../../api/types";
 import { formatRelativeTime, formatRoundStepCounts, formatTimestamp, slotLabel, taskStateMeta, type TaskStatusMeta } from "../../format";
 import { shortId } from "../../model/shortId";
-import { workerSlots } from "../../model/workerInventory";
+import { workerOsFamily, workerSlots } from "../../model/workerInventory";
 import { workerLabel, isWorkerOnline } from "../../model/workerPresence";
 import { SlotBar } from "./SlotBar";
 import { JsonViewer } from "../../shared/ui/JsonViewer";
@@ -153,7 +153,7 @@ export function WorkerDetailCanvas({
       <header className="fleet-identity flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="fleet-name">
-            <WorkerMark id={worker.workerId} label={workerLabel(worker)} />
+            <WorkerMark id={worker.workerId} label={workerLabel(worker)} osFamily={workerOsFamily(worker)} />
             <h2>{workerLabel(worker)}</h2>
             <WorkerStatusBadge online={worker.online} revoked={worker.revoked} approval={worker.approval} />
             <span className="lane-scope">

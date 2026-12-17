@@ -4,6 +4,7 @@ import { ArrowUpRight, Cpu, HardDrive, MemoryStick } from "lucide-react";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { formatBytes, metricScopeLabel, ratioPercent } from "../../model/workerMetrics";
 import { isWorkerOnline, isWorkerSchedulable, workerLabel } from "../../model/workerPresence";
+import { workerOsFamily } from "../../model/workerInventory";
 import { SlotBar } from "./SlotBar";
 import { shortWorkerId, workerState } from "./workerFilters";
 
@@ -39,7 +40,7 @@ export function WorkerLaneHeader({ worker, claims, onSelect }: {
       >
         <span className="lane-heading">
           <span className="connection-dot" data-state={online ? "online" : "offline"} />
-          <WorkerMark id={worker.workerId} label={workerLabel(worker)} />
+          <WorkerMark id={worker.workerId} label={workerLabel(worker)} osFamily={workerOsFamily(worker)} />
           <strong className="truncate" title={workerLabel(worker)}>
             {workerLabel(worker)}
           </strong>

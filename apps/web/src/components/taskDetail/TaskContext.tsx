@@ -86,7 +86,7 @@ export function TaskContext({
         {!connected && <p role="status">Reconnecting · Last known task data</p>}
         {(m.worker.kind !== "none" || executor || compact) && (
           <div className="context-identity">
-            {assigned ? <WorkerMark id={assigned} label={m.worker.label} /> : m.worker.kind !== "none" && <Monitor size={16} aria-hidden />}
+            {assigned ? <WorkerMark id={assigned} label={m.worker.label} osFamily={m.worker.osFamily} /> : m.worker.kind !== "none" && <Monitor size={16} aria-hidden />}
             <div className="context-agent">
               {m.worker.kind !== "none" && (
                 <div className="context-worker" title={m.worker.title}>
