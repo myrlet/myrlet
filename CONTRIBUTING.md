@@ -11,7 +11,6 @@ type(scope): description
 - **Types**: `feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `perf`, `security`
 - **Scopes**: `hub`, `worker`, `protocol`, `client`, `cli`, `app`, `security`, `architecture`, `ci`, `repo`
 - English, lowercase imperative summary, <= 72 chars, no trailing period, no milestone prefixes (`Phase 1:`).
-- Link Issues in PR bodies: `Closes #123` only when all acceptance criteria are met; otherwise `Part of #123` or `Refs #123`.
 
 ## Classifying GitHub issues
 
@@ -22,6 +21,13 @@ Set the native GitHub **Type** when creating or triaging an issue:
 - **Task**: Documentation, maintenance, investigation, or verification work that is neither a bug nor a feature.
 
 Use one type. Do not add `bug`, `enhancement`, or other labels solely to duplicate it. Keep labels that convey independent information, such as `architecture`, affected area, or priority. If your account or tool cannot set the native Type, leave it for a maintainer to set instead of using a duplicate label. These are GitHub issue types, not the title prefixes above.
+
+## Issue-to-merge workflow
+
+1. **Issue:** State the intended outcome and observable acceptance criteria. Separate checks required before merge from non-blocking checks that need a deployed or installed environment. Record human Maintainer approval in the Architecture Change issue before implementing a change to an accepted contract. If the approved scope changes, update the implementation issue and link the decision.
+2. **PR:** Say which criteria the PR covers and what is still missing. Use `Closes #123` only when the PR delivers the complete approved implementation and meets the pre-merge criteria; otherwise use `Refs #123` or `Part of #123` and leave the implementation issue open. Use `None` for a standalone change with no linked issue.
+3. **Review and merge:** State whether the PR is ready or blocked. Resolve P0/P1 findings before merging. Put worthwhile deferred P2 findings in [#241](https://github.com/myrlet/myrlet/issues/241), with the source and a reason for deferring; link a separate issue only when it needs independent scope or ownership. Confirm independent approval, applicable checks, and any required Maintainer approval on the current PR head before merging.
+4. **Closeout:** Once the approved implementation merges, close its issue if no implementation or blocking acceptance criteria remain. Link any agreed non-blocking real-environment checks in [#349](https://github.com/myrlet/myrlet/issues/349) before closing; include the source, environment, and observable pass criteria, then record the tested revision and result when run. Merge or publication is not proof that those checks passed. Do not move unfinished implementation or blockers to #349.
 
 ## Anti-Overengineering Rules (Read Before Coding)
 
@@ -75,7 +81,7 @@ Review for **correctness, boundary discipline, clean decoupling, and net simplic
 
 ## Local Verification
 
-Run and report only checks that actually executed on the PR head SHA (never claim a skipped check passed). The authoritative check sequence, including the Web build and documentation checks, lives in [Development verification](docs/contributing/verification.md#local-checks). Run the Rust checks there before claiming completion.
+Run and report only checks that actually executed on the PR head SHA (never claim a skipped check passed). The authoritative check sequence, including the Web build and documentation checks, lives in [Development verification](docs/contributing/verification.md#local-checks). For docs-only changes, report the applicable documentation checks without filling out a Rust checklist; follow the verification guide for exceptions.
 
 ## Documentation Rules
 

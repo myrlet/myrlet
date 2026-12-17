@@ -20,14 +20,14 @@ body:
   - type: textarea
     id: scope
     attributes:
-      label: Affected crates / files & contract reference
-      description: Cite the governing section in docs/architecture/ and target crate(s).
+      label: Affected area & contract reference
+      description: Name the affected area and cite the governing architecture section if applicable.
     validations:
       required: true
   - type: textarea
     id: acceptance
     attributes:
       label: Acceptance criteria & verification
-      description: Observable behavior and exact cargo test / E2E checks required to close this Issue.
+      description: Observable outcome and checks required before merge. List any non-blocking deployed or installed-Harness checks separately.
     validations:
       required: true
