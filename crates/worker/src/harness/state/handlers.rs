@@ -1,10 +1,10 @@
-//! Transition rules of [`Machine`] for native records, write results and timers.
+//! Transition rules of [`Machine`] for native records, writes and turn state.
 
-use protocol::{ControlOutcome, ControlReason, RoundEndReason};
+use protocol::{ControlOutcome, ControlReason};
 
 use super::{
-    running_correlation, Action, Command, InFlight, Machine, NativeReply, Op, Purpose, Timer,
-    Written, RECONCILE_BOUND, RESPONSE_BOUND,
+    running_correlation, Command, InFlight, Machine, NativeReply, Op, Purpose, Timer, Written,
+    RESPONSE_BOUND,
 };
 
 impl Machine {
@@ -90,6 +90,12 @@ impl Machine {
                     running_correlation(self.open_round),
                 );
             }
+            Purpose::CleanupQueue => {
+                // The stale native queue could not be withdrawn: keep control unavailable
+                // and converge through the ordinary close path.
+                self.control_lost = true;
+                self.start_closing();
+            }
             Purpose::Prompt => {}
         }
         // Only a failed write means the pipe is gone; `NoActiveTurn` is a codec refusal with
@@ -138,6 +144,18 @@ impl Machine {
                     }
                 }
             }
+            Purpose::CleanupQueue => match result {
+                Ok(_) => {
+                    // The acknowledged clear_queue is authoritative for Pi's native queue.
+                    self.pending_steers.clear();
+                }
+                Err(_) => {
+                    // The stale native queue may still hold accepted input: never release
+                    // Idle, mark control unavailable and converge through Close.
+                    self.control_lost = true;
+                    self.start_closing();
+                }
+            },
             Purpose::Prompt => match result {
                 Ok(reply) if !reply.handled => {
                     // A native acceptance of the startup prompt proves the run started, but a
@@ -265,6 +283,7 @@ impl Machine {
             Purpose::Interrupt { .. } => {}
             Purpose::Steer { call } => match result {
                 Ok(reply) if reply.handled => {
+                    self.pending_steers.remove(&op);
                     if !timed_out {
                         self.reply(
                             call,
@@ -303,9 +322,11 @@ impl Machine {
                         }
                         self.pending_steers.insert(op);
                     } else if self.profile.withdraw_queued_before_interrupt {
-                        // Pi accepted a queued steer after the target turn ended. Withdraw
-                        // the stale native queue entry; nothing was injected into that turn.
-                        self.issue_untracked(Command::ClearQueue);
+                        // Pi accepted a queued steer after the target turn ended. Keep it
+                        // pending until the tracked native clear is confirmed; nothing was
+                        // injected into the ended turn and Idle must not be released early.
+                        self.pending_steers.insert(op);
+                        self.withdraw_stale_queue();
                         if !timed_out {
                             self.reply(
                                 call,
@@ -326,6 +347,9 @@ impl Machine {
                     }
                 }
                 Err(_) => {
+                    // A timed-out Claude Steer kept settlement blocked; a native rejection
+                    // proves it did not enter the queue, so settlement may now proceed.
+                    self.pending_steers.remove(&op);
                     if !timed_out {
                         self.reply(
                             call,
@@ -359,200 +383,22 @@ impl Machine {
         self.ensure_round();
     }
 
-    pub(super) fn on_settled(&mut self, interrupted: bool) {
-        // The settling record can itself be the first evidence of the Round (a turn that
-        // started and ended between observations). Open it before it is settled.
-        self.ensure_round();
-        self.turn_active = false;
-        self.turn_ready = false;
-        // Settlement is authoritative for the turn it ends, including an optimistic one.
-        self.optimistic_prompt = None;
-        // Keep an Interrupt operation alive while its required native receipt is still
-        // outstanding so an aborted result arriving first can be completed when it arrives.
-        let await_receipt = interrupted
-            && self.profile.interrupt_receipt_required
-            && self.pending_interrupt.is_some()
-            && !self.interrupt_receipt_confirmed;
-        // Only the turn-starting prompt and source interrupt are cleared here. An idle
-        // Append's prompt stays until its own answer arrives, so settlement can never look
-        // like an acknowledged append.
-        self.inflight.retain(|_, flight| match &flight.purpose {
-            Purpose::Prompt | Purpose::WithdrawQueue { .. } => false,
-            Purpose::Interrupt { .. } => await_receipt,
-            _ => true,
-        });
-        if interrupted {
-            if self.profile.interrupt_receipt_required {
-                self.interrupt_aborted_observed = true;
-                if !self.interrupt_receipt_confirmed {
-                    if self.pending_interrupt.is_none() {
-                        // Receipt failed or timed out before the aborted result; never
-                        // release Idle, make control unavailable and converge through Close.
-                        self.control_lost = true;
-                        self.start_closing();
-                    }
-                    return;
-                }
-            }
-            if !self.pending_steers.is_empty() && self.pending_interrupt.is_none() {
-                // The native turn aborted, but its interrupt was not confirmed for the
-                // pending native queue. Never release Idle while that queue may still
-                // deliver an old message into the next Append.
-                self.control_lost = true;
-                self.start_closing();
-                return;
-            }
-            self.settle_interrupted();
-            return;
-        }
-        // The turn finished normally before any interrupt was observed: record its actual
-        // ending and resolve the racing interrupt as non-success, never relabel it.
-        if let Some(call) = self.pending_interrupt.take() {
-            self.reply(
-                call,
-                ControlOutcome::Rejected,
-                Some(ControlReason::NoActiveTurn),
-                running_correlation(self.open_round),
-            );
-        }
-        self.interrupt_receipt_confirmed = false;
-        self.interrupt_aborted_observed = false;
-        // An ordinary settlement clears the interruption context; normal completion policy
-        // applies to the next subsequent Round.
-        if self.profile.steer_fallback_next_turn {
-            // Claude Code queues a steer that missed its active turn and starts the next
-            // native turn in the same Session. Keep the Round open so that turn is not
-            // orphaned and remains attributed to this Round.
-        } else {
-            if !self.pending_steers.is_empty() {
-                if self.profile.withdraw_queued_before_interrupt {
-                    // Pi: withdraw a stale steering queue entry so a later prompt cannot
-                    // consume it as an unintended next turn.
-                    self.issue_untracked(Command::ClearQueue);
+    pub(super) fn on_queue_changed(&mut self, count: u32) {
+        self.native_queued = count;
+        if count == 0 && self.profile.withdraw_queued_before_interrupt {
+            // Explicit queue-empty evidence proves Pi's stale queue is gone even before the
+            // clear_queue response arrives; retire the cleanup so Idle can settle.
+            let cleanups: Vec<Op> = self
+                .inflight
+                .iter()
+                .filter(|(_, flight)| matches!(flight.purpose, Purpose::CleanupQueue))
+                .map(|(op, _)| *op)
+                .collect();
+            if !cleanups.is_empty() {
+                for op in cleanups {
+                    self.inflight.remove(&op);
                 }
                 self.pending_steers.clear();
-            }
-        }
-        self.advance();
-    }
-
-    fn settle_interrupted(&mut self) {
-        // Both required confirmations (native receipt when required, and aborted terminal
-        // event) are present. Clear withdrawn steers, settle the Round, and release the
-        // pending Interrupt answer only after settlement is emitted.
-        self.pending_steers.clear();
-        let closed = self.open_round;
-        self.interrupted_idle = true;
-        self.interrupt_receipt_confirmed = false;
-        self.interrupt_aborted_observed = false;
-        self.settle_round(RoundEndReason::Interrupted);
-        if let Some(call) = self.pending_interrupt.take() {
-            if let Some(pending) = self.calls.get_mut(&call) {
-                pending.correlation = running_correlation(closed);
-            }
-            self.reply(
-                call,
-                ControlOutcome::Accepted,
-                None,
-                running_correlation(closed),
-            );
-        }
-        // An explicit Close accepted while the interrupted turn was still finishing
-        // must now enter the close path instead of leaving the execution stranded.
-        if self.close_requested || self.closing {
-            self.start_closing();
-            self.advance();
-        }
-    }
-
-    pub(super) fn on_timer(&mut self, timer: Timer) {
-        match timer {
-            Timer::Response(op) => self.response_timed_out(op),
-            Timer::Reconcile(op) => self.reconcile_timed_out(op),
-            Timer::CloseGrace => self.out.push(Action::Terminate),
-        }
-    }
-
-    /// Reconcile a prompt whose native state was never established (no ACK, no start record,
-    /// no settlement) once [`RECONCILE_BOUND`] has elapsed.
-    ///
-    /// A turn that native evidence established is left alone: its settlement (or the
-    /// whole-execution timeout) ends it. An unresolved prompt ends the execution through the
-    /// ordinary close path, exactly as control loss does, so Closing converges and Finish and
-    /// Slot release follow. The prompt is never replayed and a missing ACK is never treated
-    /// as settlement, and no Round is opened or settled from the uncertainty.
-    fn reconcile_timed_out(&mut self, op: Op) {
-        if !self.owns_turn(op) {
-            // Native evidence reconciled this prompt (start or settlement); nothing to do.
-            return;
-        }
-        tracing::warn!("native prompt state was never established; ending the execution");
-        self.control_lost = true;
-        self.start_closing();
-        self.advance();
-    }
-
-    fn response_timed_out(&mut self, op: Op) {
-        let Some(flight) = self.inflight.get_mut(&op) else {
-            return;
-        };
-        if flight.timed_out {
-            return;
-        }
-        flight.timed_out = true;
-        let purpose = flight.purpose.clone();
-        match purpose {
-            Purpose::Interrupt { call } => {
-                self.pending_interrupt = None;
-                self.interrupt_receipt_confirmed = false;
-                self.reply(
-                    call,
-                    ControlOutcome::Uncertain,
-                    Some(ControlReason::NativeDeliveryUnknown),
-                    running_correlation(self.open_round),
-                );
-                if self.profile.interrupt_receipt_required {
-                    self.control_lost = true;
-                    self.start_closing();
-                }
-            }
-            Purpose::Steer { call } => {
-                self.reply(
-                    call,
-                    ControlOutcome::Uncertain,
-                    Some(ControlReason::NativeDeliveryUnknown),
-                    running_correlation(self.open_round),
-                );
-            }
-            Purpose::WithdrawQueue { call } => {
-                self.pending_interrupt = None;
-                self.reply(
-                    call,
-                    ControlOutcome::Uncertain,
-                    Some(ControlReason::NativeDeliveryUnknown),
-                    running_correlation(self.open_round),
-                );
-            }
-            Purpose::IdleAppend { call, .. } => {
-                // A missing ACK is uncertainty, not settlement: the write may have started a
-                // turn whose records have not been observed yet. Keep the turn active so no
-                // later prompt overlaps it and no usable idle is advertised. A settlement or
-                // a late definitive response reconciles it; if none ever arrives, this
-                // prompt's reconciliation timer ends the execution through the ordinary
-                // close path, so a Task with no whole-execution timeout cannot hang it.
-                self.arm(Timer::Reconcile(op), RECONCILE_BOUND);
-                self.reply(
-                    call,
-                    ControlOutcome::Uncertain,
-                    Some(ControlReason::NativeDeliveryUnknown),
-                    running_correlation(self.open_round),
-                );
-            }
-            Purpose::Prompt => {
-                // The startup prompt was written but never acknowledged. Its
-                // turn stays active (no idle, no overlap); a start/settlement reconciles it,
-                // and the reconciliation timer bounds the case where none ever arrives.
-                self.arm(Timer::Reconcile(op), RECONCILE_BOUND);
             }
         }
         self.advance();

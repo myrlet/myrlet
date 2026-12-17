@@ -742,14 +742,16 @@ fn pi_steer_response_after_turn_end_is_withdrawn_and_rejected() {
     let answer = reply(&late, 1);
     assert_eq!(answer.outcome, ControlOutcome::Rejected);
     assert_eq!(answer.reason, Some(ControlReason::NoActiveTurn));
-    assert!(!machine.pending_steers.contains(&op));
+    let (cleanup, command) = commands(&late)[0].clone();
+    assert_eq!(command, Command::ClearQueue);
     assert!(
-        commands(&late)
-            .iter()
-            .any(|(_, command)| matches!(command, Command::ClearQueue)),
-        "a stale Pi steering entry is withdrawn before any later prompt"
+        settles(&late).is_empty(),
+        "Idle waits for the tracked clear acknowledgement"
     );
-    assert_eq!(settles(&late).len(), 1);
+    assert!(machine.pending_steers.contains(&op));
+    let cleared = machine.native(ok(cleanup));
+    assert_eq!(settles(&cleared).len(), 1);
+    assert!(machine.pending_steers.is_empty());
 }
 
 #[test]
@@ -818,6 +820,144 @@ fn a_claude_queued_acceptance_after_result_stays_in_the_same_round() {
         vec![(1, RoundEndReason::Closed, 0)],
         "auto completion applies after the steered turn drains"
     );
+}
+
+#[test]
+fn claude_timed_out_steer_blocks_round_and_keeps_late_next_turn_inside_it() {
+    let mut machine = started_policy(HarnessKind::Claude, CompletionPolicy::Auto);
+    let _ = machine.native(Native::Capabilities {
+        steer: true,
+        interrupt: true,
+    });
+    machine.native(Native::TurnStarted);
+    let actions = drive!(
+        machine,
+        machine.control(1, &follow("f", "late after timeout"))
+    );
+    let (op, command) = commands(&actions)[0].clone();
+    assert_eq!(command, Command::Steer("late after timeout".into()));
+    let timed = machine.timer(Timer::Response(op));
+    let answer = reply(&timed, 1);
+    assert_eq!(answer.outcome, ControlOutcome::Uncertain);
+    assert_eq!(answer.reason, Some(ControlReason::NativeDeliveryUnknown));
+    assert!(machine.pending_steers.contains(&op));
+
+    let ended = machine.native(Native::Settled { interrupted: false });
+    assert!(
+        settles(&ended).is_empty(),
+        "an uncertain timed-out Claude Steer keeps settlement blocked"
+    );
+    assert_eq!(machine.open_round(), Some(1));
+
+    // The delayed queued acceptance proves the steer may still start the next native turn.
+    let late = machine.native(ok(op));
+    assert!(!late
+        .iter()
+        .any(|action| matches!(action, Action::Reply { call: 1, .. })));
+    assert!(settles(&late).is_empty());
+    assert_eq!(machine.open_round(), Some(1));
+    assert!(machine.pending_steers.contains(&op));
+
+    let started = machine.native(Native::TurnStarted);
+    assert!(
+        lifecycle_events(&started).is_empty(),
+        "the queued continuation stays in the same open Round"
+    );
+    assert_eq!(machine.open_round(), Some(1));
+    machine.native(Native::SteerConsumed { op });
+    let done = machine.native(Native::Settled { interrupted: false });
+    assert_eq!(settles(&done), vec![(1, RoundEndReason::Closed, 0)]);
+}
+
+#[test]
+fn claude_timed_out_steer_rejection_releases_blocked_settlement() {
+    let mut machine = started_policy(HarnessKind::Claude, CompletionPolicy::Manual);
+    let _ = machine.native(Native::Capabilities {
+        steer: true,
+        interrupt: true,
+    });
+    machine.native(Native::TurnStarted);
+    let actions = drive!(machine, machine.control(1, &follow("f", "rejected late")));
+    let (op, _) = commands(&actions)[0].clone();
+    let _ = machine.timer(Timer::Response(op));
+    assert!(settles(&machine.native(Native::Settled { interrupted: false })).is_empty());
+    let rejected = machine.native(Native::Response {
+        op,
+        result: Err("not queued".into()),
+    });
+    assert_eq!(settles(&rejected), vec![(1, RoundEndReason::Idle, 0)]);
+    assert!(!machine.pending_steers.contains(&op));
+}
+
+#[test]
+fn pi_stale_cleanup_blocks_idle_until_clear_acknowledged() {
+    let mut machine = started_policy(HarnessKind::Pi, CompletionPolicy::Manual);
+    machine.native(Native::TurnStarted);
+    let actions = drive!(machine, machine.control(1, &follow("f", "stale")));
+    let (steer_op, _) = commands(&actions)[0].clone();
+    let _ = machine.native(ok(steer_op));
+    assert!(machine.pending_steers.contains(&steer_op));
+    let ended = machine.native(Native::Settled { interrupted: false });
+    assert!(settles(&ended).is_empty());
+    let (cleanup_op, command) = commands(&ended)[0].clone();
+    assert_eq!(command, Command::ClearQueue);
+    assert!(machine.pending_steers.contains(&steer_op));
+    assert!(!machine.is_usable_idle());
+    let busy = machine.control(2, &follow("next", "must wait"));
+    assert_eq!(reply(&busy, 2).outcome, ControlOutcome::Rejected);
+    assert_eq!(reply(&busy, 2).reason, Some(ControlReason::ControlBusy));
+
+    let cleared = machine.native(ok(cleanup_op));
+    assert_eq!(settles(&cleared), vec![(1, RoundEndReason::Idle, 0)]);
+    assert!(machine.pending_steers.is_empty());
+    assert!(machine.is_usable_idle());
+}
+
+#[test]
+fn pi_stale_cleanup_failure_keeps_control_unavailable_and_closes() {
+    let mut machine = started(HarnessKind::Pi);
+    machine.native(Native::TurnStarted);
+    let actions = drive!(machine, machine.control(1, &follow("f", "stale")));
+    let (steer_op, _) = commands(&actions)[0].clone();
+    let _ = machine.native(ok(steer_op));
+    let ended = machine.native(Native::Settled { interrupted: false });
+    let (cleanup_op, _) = commands(&ended)[0].clone();
+    let failed = machine.native(Native::Response {
+        op: cleanup_op,
+        result: Err("clear failed".into()),
+    });
+    assert!(settles(&failed).is_empty());
+    assert!(closes(&failed));
+    assert!(has_close_grace(&failed));
+    assert!(!machine.control_available());
+    assert!(!machine.is_usable_idle());
+    let next = machine.control(2, &follow("next", "must not run"));
+    assert_eq!(reply(&next, 2).outcome, ControlOutcome::Rejected);
+    assert_eq!(reply(&next, 2).reason, Some(ControlReason::Closing));
+}
+
+#[test]
+fn pi_queue_empty_evidence_retires_stale_cleanup_before_ack() {
+    let mut machine = started_policy(HarnessKind::Pi, CompletionPolicy::Manual);
+    machine.native(Native::TurnStarted);
+    let actions = drive!(machine, machine.control(1, &follow("f", "stale")));
+    let (steer_op, _) = commands(&actions)[0].clone();
+    let _ = machine.native(ok(steer_op));
+    let ended = machine.native(Native::Settled { interrupted: false });
+    let (cleanup_op, _) = commands(&ended)[0].clone();
+    assert!(settles(&ended).is_empty());
+    let empty = machine.native(Native::QueueChanged(0));
+    assert_eq!(settles(&empty), vec![(1, RoundEndReason::Idle, 0)]);
+    assert!(machine.pending_steers.is_empty());
+    assert!(machine.is_usable_idle());
+    // A delayed failure after explicit empty-queue evidence cannot undo the proof.
+    let late = machine.native(Native::Response {
+        op: cleanup_op,
+        result: Err("late failure".into()),
+    });
+    assert!(settles(&late).is_empty());
+    assert!(!closes(&late));
+    assert!(machine.is_usable_idle());
 }
 
 #[test]

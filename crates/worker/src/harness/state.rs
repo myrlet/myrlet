@@ -34,6 +34,8 @@ const _: () = assert!(RESPONSE_BOUND.as_millis() < NATIVE_CONTROL_BOUND_MS as u1
 
 mod control;
 mod handlers;
+mod settlement;
+mod timers;
 mod turns;
 mod types;
 
@@ -62,12 +64,14 @@ enum Purpose {
     WithdrawQueue {
         call: Call,
     },
+    /// Tracked withdrawal of Pi's stale native queue after a Steer missed its ended turn.
+    CleanupQueue,
 }
 
 impl Purpose {
     /// Whether settlement must wait for this operation's answer before closing.
     fn may_add_work(&self) -> bool {
-        matches!(self, Self::Steer { .. })
+        matches!(self, Self::Steer { .. } | Self::CleanupQueue)
     }
 }
 
@@ -271,10 +275,7 @@ impl Machine {
                 Native::Settled { interrupted } => self.on_settled(interrupted),
                 Native::Observed => self.on_observation(),
                 Native::Note { text, usage } => self.note(text, usage),
-                Native::QueueChanged(count) => {
-                    self.native_queued = count;
-                    self.advance();
-                }
+                Native::QueueChanged(count) => self.on_queue_changed(count),
             }
         }
         self.take()
@@ -366,17 +367,17 @@ impl Machine {
     }
 
     fn on_steer_consumed(&mut self, op: Op) {
-        if self.pending_steers.remove(&op) {
-            // Consumption may arrive just before the next native turn's start record
-            // (Claude Code emits command_lifecycle before system/init). Never settle the
-            // Round from consumption alone while the turn is not active.
-            return;
-        }
+        self.pending_steers.remove(&op);
+        // Mark an in-flight (for example timed-out) Steer consumed as well, so a delayed
+        // acceptance response cannot re-arm a pending entry for already consumed input.
         if let Some(flight) = self.inflight.get_mut(&op) {
             if matches!(flight.purpose, Purpose::Steer { .. }) {
                 flight.consumed = true;
             }
         }
+        // Consumption may arrive just before the next native turn's start record (Claude
+        // Code emits command_lifecycle before system/init). Never settle the Round from
+        // consumption alone while the turn is not active.
     }
 
     fn on_steer_cancelled(&mut self, op: Op) {
@@ -404,11 +405,18 @@ impl Machine {
         self.advance();
     }
 
-    /// Issue a protocol command whose response is not tracked (stale-queue cleanup).
-    pub(super) fn issue_untracked(&mut self, command: Command) {
-        self.next_op += 1;
-        let op = self.next_op;
-        self.out.push(Action::Native { op, command });
+    /// Withdraw Pi's stale native queue through a tracked command whose success or
+    /// explicit empty-queue evidence is required before pending state is cleared or Idle is
+    /// released. One cleanup is enough while another is already outstanding.
+    pub(super) fn withdraw_stale_queue(&mut self) {
+        if self
+            .inflight
+            .values()
+            .any(|flight| matches!(flight.purpose, Purpose::CleanupQueue))
+        {
+            return;
+        }
+        self.issue(Purpose::CleanupQueue, Command::ClearQueue);
     }
 
     /// Whether the driver still holds a usable live native control channel.
