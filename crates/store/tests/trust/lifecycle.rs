@@ -339,7 +339,7 @@ async fn os_family_never_changes_claims_or_authorization_outcomes() {
         );
         assert!(detail.worker.is_schedulable());
         assert!(store
-            .scheduling_workers(HashSet::new())
+            .scheduling_workers(HashSet::from([worker_id.clone()]))
             .await
             .unwrap()
             .iter()
