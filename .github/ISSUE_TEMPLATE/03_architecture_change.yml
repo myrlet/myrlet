@@ -1,6 +1,7 @@
 name: Architecture Change
 description: Propose a change to docs/architecture/ (requires Maintainer approval before coding)
 title: "docs(architecture): "
+type: Task
 labels: ["architecture"]
 body:
   - type: markdown

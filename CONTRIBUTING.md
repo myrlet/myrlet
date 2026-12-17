@@ -13,6 +13,16 @@ type(scope): description
 - English, lowercase imperative summary, <= 72 chars, no trailing period, no milestone prefixes (`Phase 1:`).
 - Link Issues in PR bodies: `Closes #123` only when all acceptance criteria are met; otherwise `Part of #123` or `Refs #123`.
 
+## Classifying GitHub issues
+
+Set the native GitHub **Type** when creating or triaging an issue:
+
+- **Bug**: Existing behavior is broken or differs from the documented contract.
+- **Feature**: Add or expand supported behavior.
+- **Task**: Documentation, maintenance, investigation, or verification work that is neither a bug nor a feature.
+
+Use one type. Do not add `bug`, `enhancement`, or other labels solely to duplicate it. Keep labels that convey independent information, such as `architecture`, affected area, or priority. If your account or tool cannot set the native Type, leave it for a maintainer to set instead of using a duplicate label. These are GitHub issue types, not the title prefixes above.
+
 ## Anti-Overengineering Rules (Read Before Coding)
 
 **Code is a liability, not an asset.** Retain the smallest amount of code, state, and schema that satisfies [docs/architecture/README.md](docs/architecture/README.md) and its invariants.

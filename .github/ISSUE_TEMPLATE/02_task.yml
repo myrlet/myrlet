@@ -1,12 +1,13 @@
-name: Task / Feature
-description: Scoped implementation work aligned with docs/architecture/
-title: "feat(scope): "
+name: Task
+description: Plan scoped maintenance, documentation, or verification work
+title: "chore(scope): "
+type: Task
 body:
   - type: textarea
     id: goal
     attributes:
       label: Goal
-      description: What concrete capability or simplification does this deliver?
+      description: What concrete work needs to be done, and why?
     validations:
       required: true
   - type: textarea

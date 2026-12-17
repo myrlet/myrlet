@@ -1,7 +1,7 @@
 name: Bug Report
 description: Report a reproducible defect
 title: "fix(scope): "
-labels: ["bug"]
+type: Bug
 body:
   - type: textarea
     id: summary
