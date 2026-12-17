@@ -10,7 +10,6 @@ interface LoadedInbox extends InboxPage {
 interface Marker {
   id: string;
   read: boolean;
-  updatedAtMs: number;
   key: string;
   error?: string;
 }
@@ -89,7 +88,7 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
           if (read.controller.signal.aborted) return;
           messages.push(...next.messages);
           cursor = next.nextCursor;
-          // A shorter edit can move the old tail into the middle of a page.
+          // A change in page boundaries can move the old tail into the middle of a page.
           // Retain the full page so its continuation never skips a message.
           if (!prior || !tail || !next.messages.length || !expanded.current ||
               next.messages.some(message => message.id === tail)) break;
@@ -102,11 +101,9 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
         latest.current = { client, messages, nextCursor: cursor };
         setPage(latest.current);
         if (!write.current && !read.again) {
-          // Only an unchanged message with the original marker can still
-          // retry a failed write. Never replay a key after a sender edit.
+          // Retire failed writes once another operator changes the shared marker.
           setMarker(attempt => attempt?.error && messages.some(message =>
-            message.id === attempt.id && message.updatedAtMs === attempt.updatedAtMs &&
-            (message.readAtMs === null) === attempt.read) ? attempt : null);
+            message.id === attempt.id && (message.readAtMs === null) === attempt.read) ? attempt : null);
         }
         setError(null);
       } catch (cause) {
@@ -133,7 +130,7 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
       ? marker.key : crypto.getRandomValues(new Uint32Array(4)).join("-");
     const controller = new AbortController();
     write.current = controller;
-    const attempt = { id: message.id, updatedAtMs: message.updatedAtMs, read, key };
+    const attempt = { id: message.id, read, key };
     setMarker(attempt);
     try {
       await client.setInboxRead(message.id, read, key, controller.signal);
@@ -143,7 +140,7 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
     } finally {
       if (write.current === controller) {
         write.current = null;
-        // An idempotent replay can return an older receipt after a sender edit.
+        // A replayed receipt may predate another operator’s read marker.
         if (!controller.signal.aborted && latest.current) void load();
       }
     }

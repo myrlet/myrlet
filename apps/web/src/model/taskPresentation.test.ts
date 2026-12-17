@@ -304,18 +304,9 @@ describe("slot order and eligibility", () => {
   });
 });
 
-it("distinguishes scheduled and manual repeats without releasing a draft by its clock", () => {
-  const scheduled = makeSnapshot("schedule", { status: "draft", triggerAtMs: 0, repeatEverySeconds: 86400 });
-  const due = selectTaskPresentation(scheduled, { nowMs: 60000 });
-  expect(due.status).toBe("draft");
-  expect(due.signal.text).toContain("Every day");
-  expect(due.signal.ariaText).toMatch(/Scheduled for .* local time/);
-  expect(selectTaskPresentation(makeTaskRecord("repeating", { status: "draft", task: { repeat: true } })).signal.text)
-    .toBe("Manual trigger · Repeats");
-  const manual = makeSnapshot("manual", { status: "draft" });
-  expect(selectTaskPresentation(manual).signal.text).toBe("Manual trigger");
-  expect(selectTaskPresentation(makeTaskRecord("once", { status: "draft", task: { repeat: true, triggerAtMs: 3000 } })).signal.text)
-    .toContain("Next draft is manual");
+it("keeps drafts manual in both the snapshot and detail", () => {
+  expect(selectTaskPresentation(makeSnapshot("manual", { status: "draft" })).signal.text).toBe("Manual trigger");
+  expect(selectTaskPresentation(makeTaskRecord("manual", { status: "draft" })).signal.text).toBe("Manual trigger");
 });
 
 it("does not infer a slot wait from the global fleet in a restricted Space", () => {

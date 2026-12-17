@@ -8,7 +8,7 @@ import { useInbox } from "./useInbox";
 afterEach(cleanup);
 
 function message(id: string): InboxMessage {
-  return { id, taskId: null, senderWorkerId: "w", markdown: id, createdAtMs: 1, updatedAtMs: 1, readAtMs: null };
+  return { id, taskId: null, senderWorkerId: "w", markdown: id, createdAtMs: 1, readAtMs: null };
 }
 function page(ids: string, nextCursor: string | null = null): InboxPage {
   return { messages: ids.split("").map(message), nextCursor };
@@ -47,7 +47,7 @@ it("drops late reads after losing Admin access and fences the next session", asy
   expect(read).toHaveBeenCalledTimes(1);
 });
 
-it("reuses the write key on retry and reads the authoritative result of a concurrent edit", async () => {
+it("reuses the write key on retry and reads the authoritative result of a concurrent marker change", async () => {
   const client = new HubClient({ baseUrl: "" });
   const m = message("a");
   vi.spyOn(client, "listInbox").mockResolvedValue(page("a"));

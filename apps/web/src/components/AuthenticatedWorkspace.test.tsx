@@ -637,7 +637,7 @@ it("only loads Inbox for a confirmed Admin and immediately discards it after acc
   const client = new HubClient({ baseUrl: "" });
   const list = vi.spyOn(client, "listInbox").mockResolvedValue({
     messages: [{ id: "sample", senderWorkerId: WORKER.workerId, taskId: null, markdown: "Review handoff",
-      createdAtMs: 1, updatedAtMs: 1, readAtMs: null }], nextCursor: null,
+      createdAtMs: 1, readAtMs: null }], nextCursor: null,
   });
   const app = (adminAuthorization: "confirmed" | "denied" | "unknown") => (
     <Harness calls={[]} client={client} tasks={[]} adminAuthorization={adminAuthorization} />

@@ -75,7 +75,6 @@ export function cardFacts(record: TaskRecord) {
   return {
     updatedAtMs: record.updatedAtMs,
     routing: record.task.routing,
-    repeat: record.task.repeat,
     completionPolicy: record.task.execution?.completionPolicy,
     rounds: record.rounds,
     cancelReason: record.cancelReason?.trim().replace(/\s+/g, " ").slice(0, 320) || null,

@@ -357,15 +357,15 @@ it("explains mixed dependency conditions without deriving readiness from the lat
 
 it("opens a draft on its instructions and follows release without forcing a tab change", async () => {
   const draft = makeTaskRecord("nightly", { status: "draft", task: {
-    prompt: "Check the changes", repeat: true, triggerAtMs: 5000, repeatEverySeconds: 3600,
+    prompt: "Check the changes",
   } });
   const view = render(<Harness tasks={[draft]} />);
   fireEvent.click(screen.getByText("Open"));
   expect(screen.getByRole("tab", { name: "Instructions", selected: true })).toBeTruthy();
-  expect(screen.getByText("Every hour")).toBeTruthy();
+  expect(screen.getByText("Manual trigger")).toBeTruthy();
   expect(await screen.findByText("Check the changes")).toBeTruthy();
   view.rerender(<Harness tasks={[makeTaskRecord("nightly", { status: "queued", task: { prompt: "Check the changes" } })]} />);
-  expect(screen.queryByText("Every hour")).toBeNull();
+  expect(screen.queryByText("Manual trigger")).toBeNull();
   expect(screen.getByRole("tab", { name: "Instructions", selected: true })).toBeTruthy();
 });
 

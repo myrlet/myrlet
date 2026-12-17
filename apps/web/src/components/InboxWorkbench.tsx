@@ -158,7 +158,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
                 <span className="inbox-sender truncate" title={message.senderWorkerId}>
                   {name}{unreadOnly && message.readAtMs !== null && <span className="text-muted"> · Read</span>}
                 </span>
-                <time className="tabular" title={formatTimestamp(message.updatedAtMs)}>{formatCompactDateTime(message.updatedAtMs)}</time>
+                <time className="tabular" title={formatTimestamp(message.createdAtMs)}>{formatCompactDateTime(message.createdAtMs)}</time>
                 <span className="inbox-preview">{message.readAtMs === null && <span className="visually-hidden">Unread · </span>}{previews[i]}</span>
               </button>;
             })}
@@ -172,18 +172,13 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
                   <WorkerMark id={current.senderWorkerId} label={sender(current.senderWorkerId)} />
                   <span className="inbox-from truncate">{sender(current.senderWorkerId)}</span>
                   <ChevronDown size={13} aria-hidden />
-                  <time className="tabular">{current.updatedAtMs !== current.createdAtMs && "Updated "}
-                    {formatCompactDateTime(current.updatedAtMs)}
-                  </time>
+                  <time className="tabular">{formatCompactDateTime(current.createdAtMs)}</time>
                 </button>
               }>
                 <strong>{sender(current.senderWorkerId)}</strong>
                 <div className="mono text-muted">{current.senderWorkerId}</div>
                 <dl className="context-values">
                   <div><dt>Sent</dt><dd>{formatTimestamp(current.createdAtMs)}</dd></div>
-                  {current.updatedAtMs !== current.createdAtMs && (
-                    <div><dt>Updated</dt><dd>{formatTimestamp(current.updatedAtMs)}</dd></div>
-                  )}
                   <div><dt>Shared status</dt><dd>{current.readAtMs === null ? "Unread" : `Read ${formatTimestamp(current.readAtMs)}`}</dd></div>
                 </dl>
               </Popover>

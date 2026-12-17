@@ -1,7 +1,7 @@
 import { WorkerMark } from "../workers/WorkerMark";
 import { ModelGlyph } from "../workers/ModelGlyph";
 import { useMemo, useState, type ReactNode } from "react";
-import { formatRepeatInterval, formatRelativeTime, formatTimestamp, slotLabel } from "../../format";
+import { formatRelativeTime, formatTimestamp, slotLabel } from "../../format";
 import { CalendarClock, ChevronDown, ChevronRight, Copy, Monitor, Timer, Clock3 } from "lucide-react";
 import type { TaskRecord } from "../../api/types";
 import { TaskStatusBadge } from "../StatusBadge";
@@ -67,7 +67,6 @@ export function TaskContext({
     ["Timeout", m.timeout],
     ["Capabilities", m.requiredCapabilities.join(", ")],
   ].filter(([, value]) => value);
-  const { repeatEverySeconds, triggerAtMs, repeat } = task.task;
   const slot = holdsClaim(task) ? slotLabel(task.slotId) : null;
   return (
     <aside className="bench-context min-w-0 overflow-y-auto bg-canvas" aria-label="Task context">
@@ -121,13 +120,7 @@ export function TaskContext({
         )}
         {task.status === "draft" && <div className="draft-timing">
           <CalendarClock size={15} aria-hidden />
-          <div>
-            {triggerAtMs == null ? "Manual trigger" : <time className="tabular" title="Scheduled trigger in local time">
-              {formatTimestamp(triggerAtMs)}
-            </time>}
-            {repeat && <div className="text-muted">{repeatEverySeconds != null
-              ? formatRepeatInterval(repeatEverySeconds) : "Next draft is manual"}</div>}
-          </div>
+          Manual trigger
         </div>}
         {plan && plan.knownSteps > 0 && (
           <button type="button" className="context-plan" data-source-round={plan.number} onClick={onOpenPlan}

@@ -26,8 +26,8 @@ export type TaskKind = "execution" | "coordination";
 /**
  * The nine Hub-owned execution states; no success/failure verdict.
  *
- * A `draft` captures work without authorizing execution. A manual or
- * scheduled trigger releases it. `starting`, `running`, `idle`, and `closing` are
+ * A `draft` captures work without authorizing execution. Only an explicit
+ * manual trigger releases it. `starting`, `running`, `idle`, and `closing` are
  * the claimed states: they hold the Task's claim and Slot, and `idle` is
  * availability between Rounds rather than evidence of completed work. `closing`
  * drains accepted work before Finish. `finished` and `cancelled` are terminal.
@@ -117,7 +117,6 @@ export interface InboxMessage {
   taskId: TaskId | null;
   markdown: string;
   createdAtMs: number;
-  updatedAtMs: number;
   readAtMs: number | null;
 }
 

@@ -7,8 +7,7 @@ import { InboxWorkbench } from "./InboxWorkbench";
 afterEach(cleanup);
 const worker = makeWorker("studio", { name: "Studio" });
 const first: InboxMessage = {
-  id: "one", senderWorkerId: worker.workerId, taskId: "linked-task", createdAtMs: 1000, updatedAtMs: 2000,
-  readAtMs: null, markdown: "# Handoff\n\nReview [notes](https://example.org) and ![chart](https://example.org/image)",
+  id: "one", senderWorkerId: worker.workerId, taskId: "linked-task", createdAtMs: 1000, readAtMs: null, markdown: "# Handoff\n\nReview [notes](https://example.org) and ![chart](https://example.org/image)",
 };
 const second = { ...first, id: "two", taskId: null, markdown: "Independent message", readAtMs: 2500 };
 
@@ -57,8 +56,8 @@ it("retains the selected message, scroll and keyboard target through an insertio
   expect(rows[1].getAttribute("aria-current")).toBe("true");
   fireEvent.click(screen.getByRole("button", { name: "Mark as unread" }));
   expect(toggleRead).not.toHaveBeenCalled();
-  update([first, { ...second, readAtMs: null, markdown: "Updated by sender" }]);
-  expect(await within(content).findByText("Updated by sender")).toBeTruthy();
+  update([first, { ...second, readAtMs: null }]);
+  expect(await within(content).findByText("Independent message")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Mark as read" })).toBeTruthy();
 });
 
