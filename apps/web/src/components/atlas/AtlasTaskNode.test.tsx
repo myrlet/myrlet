@@ -114,6 +114,40 @@ describe("Atlas Task card information allocation", () => {
     expect(view.queryByRole("progressbar")).toBeNull();
   });
 
+  it.each(["running", "idle", "finished"] as const)("shows nine rounds and compact usage once on a %s card", status => {
+    const usage = { inputTokens: 1_402_007, outputTokens: 347_020, reasoningTokens: null, cacheReadTokens: 174_240_512, cacheWriteTokens: 0 };
+    const task = makeSnapshot("usage", { status, rounds: emptyRoundStats({
+      observed: 9, settled: status === "running" ? 8 : 9, current: status === "running" ? 9 : null,
+      activeMs: 90_000, completedSteps: 36, knownSteps: 36, usage,
+    }) });
+    const view = renderCard(task);
+    expect(textOf(view.container, ".triage-rounds")).toBe("9 rounds");
+    expect(view.getByText("1.7M tok").parentElement?.title).toContain("1,749,027 reported tokens");
+    expect(view.container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("1,749,027 reported tokens");
+    const card = (zoom: number) => <TaskCard presentation={selectTaskPresentation(task)} density={densityFor(zoom)} summaryOnly />;
+    for (const zoom of [1, 1.15, 1.5]) {
+      view.rerender(card(zoom));
+      expect(view.container.querySelectorAll(".triage-rounds")).toHaveLength(1);
+      expect(view.getAllByText("1.7M tok")).toHaveLength(1);
+    }
+    view.rerender(card(.45));
+    expect(view.queryByText("1.7M tok")).toBeNull();
+  });
+
+  it("distinguishes a measured zero from unreported or cache-only usage", () => {
+    const card = (inputTokens: number | null) => cardElement(makeSnapshot("cache", {
+      status: "idle", rounds: emptyRoundStats({ usage: {
+        inputTokens, outputTokens: null, reasoningTokens: null, cacheReadTokens: 500_000, cacheWriteTokens: null,
+      } }),
+    }), false);
+    const view = render(card(null));
+    expect(view.container.querySelector(".triage-metrics")).toBeNull();
+    view.rerender(card(0));
+    expect(view.getByText("0 tok")).toBeTruthy();
+    view.rerender(card(654_578));
+    expect(view.getByText("654.6K tok")).toBeTruthy();
+  });
+
   it("adds real metrics and a step note as a live card gains room, and removes them on zoom out", () => {
     const task = makeSnapshot("run", {
       status: "running", workerOnline: true, activityCount: 1228,

@@ -598,10 +598,19 @@
     :is(.triage-metrics, .triage-note, .triage-downstream-title) { opacity: 0; transform: translateY(2px); }
   }
 }
+.atlas-node[data-density="regular"] {
+  --card-meta: clamp(11px, calc(11px / var(--atlas-zoom)), 15px);
+  --card-gap: 6px;
+}
+.atlas-node[data-density="regular"] .triage-metrics { margin-top: 0; }
+.atlas-node[data-density="regular"] .triage-metrics + .triage-footer {
+  margin-top: auto;
+  padding-top: 4px;
+}
 .triage-metrics {
   display: flex;
   align-items: center;
-  gap: calc(15px / var(--atlas-zoom));
+  gap: calc(12px / var(--atlas-zoom));
   min-width: 0;
   margin-top: auto;
   padding-top: var(--card-gap);

@@ -11,6 +11,7 @@ import { CardOutputs, CardPullRequests } from "./CardOutputs";
 import { TaskCardStatus } from "./StatusBadge";
 import { HarnessGlyph, harnessName } from "./workers/WorkerInventory";
 import { DEPENDENCY_LABELS, formatCount, formatRoundStepCounts, formatTimestamp, slotLabel, taskStateMeta } from "../format";
+import { tokenCount } from "../model/triage";
 import type { TaskPresentation } from "../model/taskPresentation";
 
 export interface TaskCardProps {
@@ -59,6 +60,9 @@ export function taskCardAriaParts(
   }
   if (presentation.runModel) parts.push(`Model ${presentation.runModel}`);
   if (presentation.roundNumber !== null) parts.push(`Round ${presentation.roundNumber}`);
+  else if (presentation.observedRounds > 1) parts.push(`${presentation.observedRounds} rounds`);
+  const tokens = tokenCount(presentation.usage);
+  if (tokens !== null) parts.push(`${formatCount(tokens)} reported tokens`);
   const plan = presentation.currentPlan;
   if (plan) {
     parts.push(plan.knownSteps ? `${plan.completedSteps} of ${plan.knownSteps} steps this round` : "No steps reported this round");
@@ -139,10 +143,10 @@ export function CardPlan({ model: m, slotShown, expanded }: {
   const total = !currentPlan && m.observedRounds > 1;
   const label = currentPlan ? `Round ${roundNumber} steps` : "Reported steps across rounds";
   const idle = m.status === "idle";
-  const terminal = m.status === "finished" || m.status === "cancelled";
   const stale = signal.tone === "stale";
   const held = slotShown ? (knownSteps ? null : "Between rounds") : `${slotLabel(m.worker.slotId) ?? "Slot"} held`;
   const note = stale ? signal.text : idle ? held : currentPlan?.focus;
+  const missing = currentPlan && m.observedRounds > 1 ? "No steps reported this round" : "No steps reported";
   const room = (currentPlan?.note ? 1 : 3) - (m.downstreamTasks.length ? 1 : 0);
   const remaining = expanded && !stale ? currentPlan?.remaining.slice(0, room) : undefined;
   return (
@@ -155,17 +159,14 @@ export function CardPlan({ model: m, slotShown, expanded }: {
       )}
       {(expanded || slotShown) && !stale && currentPlan?.note && <span className="triage-note">{currentPlan.note}</span>}
       <span className="triage-line tabular">
-        {roundNumber !== null && currentPlan && m.observedRounds > 1 && !knownSteps && <span>This round</span>}
-        {(idle || terminal) && roundNumber === null && m.observedRounds > 1 && (
-          <RoundCount count={m.observedRounds} />
-        )}
+        {m.observedRounds > 1 && <RoundCount count={m.observedRounds} />}
         {knownSteps > 0 ? (
           <>
             <ProgressMeter completed={completedSteps} known={knownSteps} label={label} />
             <span title={label}>{completedSteps}/{knownSteps}{total ? " total" : <span className="visually-hidden"> steps</span>}</span>
           </>
         ) : !note && (
-          <span className="truncate">{m.status === "running" ? "No steps reported" : m.stateFacts?.detail}</span>
+          <span className="truncate">{m.status === "running" ? missing : m.stateFacts?.detail}</span>
         )}
       </span>
       {remaining && remaining.length > 1 && remaining.some(hasStepEstimate) && (
@@ -285,25 +286,26 @@ function TriageBody({ model: m, density }: { model: TaskPresentation; density?: 
   );
 }
 
-/** At reading zoom show actual run facts without enlarging the card footprint. */
-function CardMetrics({ model: m, expanded }: { model: TaskPresentation; expanded: boolean }) {
+function CardMetrics({ model: m, detailed, planShown }: { model: TaskPresentation; detailed: boolean; planShown: boolean }) {
+  const usage = tokenCount(m.usage) !== null;
   const active = m.activeTime !== "—";
   const timeLabel = m.status === "finished" && m.activeTime === m.duration
     ? "Active time and recorded duration" : "Active time across rounds";
-  const showRounds = m.status === "finished" && m.observedRounds > 1;
-  const cumulative = m.currentPlan && m.observedRounds > 1 && m.progress.knownSteps > m.currentPlan.knownSteps;
-  if (!active && !m.activityCount && !showRounds && !cumulative && !(expanded && m.usage)) return null;
+  const showRounds = !planShown && m.observedRounds > 1;
+  const cumulative = detailed && m.currentPlan && m.observedRounds > 1 && m.progress.knownSteps > m.currentPlan.knownSteps;
+  const events = detailed && m.activityCount > 0 && !(usage && cumulative);
+  if (!active && !events && !showRounds && !cumulative && !usage) return null;
   return (
     <div className="triage-metrics tabular">
       {cumulative && (
         <span title="Reported steps across all rounds">
-          <Layers aria-hidden />{m.progress.completedSteps}/{m.progress.knownSteps} total
+          {m.progress.completedSteps}/{m.progress.knownSteps} total
         </span>
       )}
       {showRounds && <RoundCount count={m.observedRounds} />}
       {active && <span title={timeLabel}><Timer aria-hidden /><span className="visually-hidden">{timeLabel} </span>{m.activeTime}</span>}
-      {m.activityCount > 0 && <span title="Activity"><Activity aria-hidden />{formatCount(m.activityCount)}<span className="visually-hidden"> events</span></span>}
-      {expanded && <CardUsage usage={m.usage} />}
+      {events && <span title="Activity"><Activity aria-hidden />{formatCount(m.activityCount)}<span className="visually-hidden"> events</span></span>}
+      <CardUsage usage={m.usage} />
     </div>
   );
 }
@@ -322,10 +324,13 @@ export const TaskCard = memo(function TaskCard({
   const detailed = expanded || density === "detail";
   const status = m.kind === "execution" ? m.status : null;
   const showHistory = (status === "cancelled" || (summaryOnly && status === "finished")) && m.progress.knownSteps > 0;
+  const planShown = showHistory || !!m.stateFacts;
+  const showMetrics = m.kind === "execution" && density !== "compact" &&
+    (detailed || tokenCount(m.usage) !== null || (!planShown && m.observedRounds > 1));
   const steps = !showHistory && m.progress.knownSteps > 0 && `${m.progress.completedSteps}/${m.progress.knownSteps} steps`;
   let facts: string | null = null;
   if (status === "finished") {
-    const duration = detailed && m.activeTime === m.duration ? null : m.duration;
+    const duration = showMetrics && m.activeTime === m.duration ? null : m.duration;
     facts = [steps, duration].filter(Boolean).join(" · ");
   }
   if (status === "cancelled" && showHistory) facts = m.signal.text;
@@ -356,7 +361,7 @@ export const TaskCard = memo(function TaskCard({
         {showHistory && !summaryOnly && (m.cancelReason || m.promptExcerpt) && (
           <div className="triage-excerpt">{m.cancelReason || m.promptExcerpt}</div>
         )}
-        {showHistory || m.stateFacts
+        {planShown
           ? <CardPlan model={m} slotShown={!!slot} expanded={expanded} />
           : <TriageBody model={m} density={density} />}
         {expanded && m.stateFacts && !!downstreamTasks.length && (
@@ -369,7 +374,7 @@ export const TaskCard = memo(function TaskCard({
           <span className="triage-note"><FileText aria-label="Task Result" />{m.resultPreview}</span>
         )}
       </div>
-      {detailed && m.kind === "execution" && <CardMetrics model={m} expanded={expanded || !!slot} />}
+      {showMetrics && <CardMetrics model={m} detailed={detailed} planShown={planShown} />}
       <div className="triage-footer flex items-center gap-1 text-muted">
         <CardCopy id={m.id} />
         {m.kind === "execution" && (status !== "finished" || summaryOnly) && (

@@ -20,6 +20,7 @@ import {
   relatedTaskIds,
 } from "../../model/taskRelations";
 import { selectTaskPresentation } from "../../model/taskPresentation";
+import { CardUsage } from "../taskDetail/TokenUsage";
 import { CardPullRequests } from "../CardOutputs";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { TaskStatusBadge } from "../StatusBadge";
@@ -93,7 +94,8 @@ function CompactRow({
           {!routingPending && <span className="truncate">
             {worker.kind === "preferred" && !presentation.executorPreferred ? `Pref ${worker.label}` : worker.label}
           </span>}
-          {slot && <span>{slot}</span>}
+          {slot && <span className="atlas-compact-slot">{slot}</span>}
+          <CardUsage usage={presentation.usage} compact />
           <span className="atlas-compact-updated">{relativeTime}</span>
         </span>
       </button>

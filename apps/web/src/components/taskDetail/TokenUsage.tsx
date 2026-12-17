@@ -5,9 +5,12 @@ const NUMBER_FMT = new Intl.NumberFormat("en-US");
 
 const COMPACT = new Intl.NumberFormat("en-US", {
   notation: "compact",
-  minimumFractionDigits: 1,
   maximumFractionDigits: 1,
 });
+
+export function formatTokens(value: number) {
+  return (value < 1000 ? NUMBER_FMT : COMPACT).format(value);
+}
 
 function parts(usage: TokenUsage) {
   const active = [
@@ -43,7 +46,7 @@ export function TokenBar({ usage }: { usage: TokenUsage }) {
               {label}
             </dt>
             <dd className="text-right font-mono text-ink" title={NUMBER_FMT.format(value)}>
-              {(color || value < 1000 ? NUMBER_FMT : COMPACT).format(value)}
+              {formatTokens(value)}
             </dd>
           </div>
         ))}
@@ -68,15 +71,15 @@ function TokenRing({ active, total }: { active: ReturnType<typeof parts>["active
   );
 }
 
-export function CardUsage({ usage }: { usage: TokenUsage | null }) {
+export function CardUsage({ usage, compact }: { usage: TokenUsage | null; compact?: boolean }) {
   const total = tokenCount(usage);
   if (!usage || total === null) return null;
   const { active } = parts(usage);
   const summary = active.map(({ label, value }) => `${label} ${NUMBER_FMT.format(value)}`).join(" · ");
   const title = `${NUMBER_FMT.format(total)} reported tokens${summary ? ` · ${summary}` : ""}`;
-  return <span title={title}>
-    <TokenRing active={active} total={total} />
-    <span aria-hidden>{(total < 1000 ? NUMBER_FMT : COMPACT).format(total)} tok</span>
+  return <span className="card-usage" title={title}>
+    {!compact && <TokenRing active={active} total={total} />}
+    <span aria-hidden>{formatTokens(total)} tok</span>
     <span className="visually-hidden">{title}</span>
   </span>;
 }
@@ -92,7 +95,7 @@ export function RoundUsage({ usage }: { usage: TokenUsage | null }) {
       <dd className="round-usage">
         {cache.map(({ label, value }) => (
           <span key={label} title={`${label} · ${NUMBER_FMT.format(value)} tokens`}>
-            {label} {(value >= 1000 ? COMPACT : NUMBER_FMT).format(value)}
+            {label} {formatTokens(value)}
           </span>
         ))}
       </dd>
@@ -100,15 +103,15 @@ export function RoundUsage({ usage }: { usage: TokenUsage | null }) {
   }
   return (
     <dd className="round-usage">
-      <span className="round-usage-total">
+      <span className="round-usage-total" title={`${NUMBER_FMT.format(total)} tokens`}>
         <TokenRing active={active} total={total} />
-        {NUMBER_FMT.format(total)} tok
+        {formatTokens(total)} tok
       </span>
       {active.length > 1 && <span className="round-usage-key">
         {active.map(({ label, value, color }) => (
           <span key={label} title={`${label} · ${NUMBER_FMT.format(value)} tokens`}>
             <i aria-hidden style={{ background: color }} />{label}
-            <strong>{(value >= 1000 ? COMPACT : NUMBER_FMT).format(value)}</strong>
+            <strong>{formatTokens(value)}</strong>
           </span>
         ))}
       </span>}

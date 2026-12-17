@@ -795,6 +795,7 @@
   color: var(--text-secondary);
 }
 .atlas-compact-meta {
+  container: task-meta / inline-size;
   --runtime-size: 14px;
   min-width: 0;
   grid-column: 2;
@@ -807,6 +808,12 @@
   white-space: nowrap;
 }
 .atlas-compact-updated { margin-inline-start: auto; }
+@container task-meta (max-width: 285px) {
+  .atlas-compact-slot:has(+ .card-usage) { display: none; }
+}
+@container task-meta (max-width: 230px) {
+  .card-usage + .atlas-compact-updated { display: none; }
+}
 .atlas-compact-signal:empty { display: none; }
 
 .atlas-compact-relations {

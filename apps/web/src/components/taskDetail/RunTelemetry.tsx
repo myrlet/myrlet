@@ -2,7 +2,7 @@ import { Copy } from "lucide-react";
 import type { TaskRecord } from "../../api/types";
 import { tokenCount } from "../../model/triage";
 import { RUN_END_OUTCOME_LABELS, formatCount, formatTimestamp } from "../../format";
-import { TokenBar } from "./TokenUsage";
+import { formatTokens, TokenBar } from "./TokenUsage";
 
 /** Task-wide run facts stay visible when the reader switches tabs or filters Activity. */
 export function RunTelemetry({ task, onCopyText }: {
@@ -14,7 +14,7 @@ export function RunTelemetry({ task, onCopyText }: {
   const session = run?.sessionId;
   const tokens = tokenCount(rounds.usage);
   const hasCache = rounds.usage?.cacheReadTokens != null || rounds.usage?.cacheWriteTokens != null;
-  const usageSummary = tokens === null ? (hasCache ? "Cache only" : null) : `${formatCount(tokens)} tok`;
+  const usageSummary = tokens === null ? (hasCache ? "Cache only" : null) : `${formatTokens(tokens)} tok`;
   const events = [
     ["Claimed", claimedAtMs], ["Started", run?.startedAtMs],
     ["Ended", run?.endedAtMs], ["Released", task.claimReleasedAtMs],
@@ -47,7 +47,7 @@ export function RunTelemetry({ task, onCopyText }: {
         )}
       </dl>}
       {usageSummary && rounds.usage && <>
-        <h3>Usage <span className="tabular">{usageSummary}</span></h3>
+        <h3>Usage <span className="tabular" title={tokens === null ? undefined : `${formatCount(tokens)} tokens`}>{usageSummary}</span></h3>
         <TokenBar usage={rounds.usage} />
       </>}
     </section>
