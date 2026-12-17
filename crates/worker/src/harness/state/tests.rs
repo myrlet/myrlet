@@ -937,6 +937,23 @@ fn pi_stale_cleanup_failure_keeps_control_unavailable_and_closes() {
 }
 
 #[test]
+fn pi_stale_cleanup_timeout_keeps_control_unavailable_and_closes() {
+    let mut machine = started(HarnessKind::Pi);
+    machine.native(Native::TurnStarted);
+    let actions = drive!(machine, machine.control(1, &follow("f", "stale")));
+    let (steer_op, _) = commands(&actions)[0].clone();
+    let _ = machine.native(ok(steer_op));
+    let ended = machine.native(Native::Settled { interrupted: false });
+    let (cleanup_op, _) = commands(&ended)[0].clone();
+    let timed_out = machine.timer(Timer::Response(cleanup_op));
+    assert!(settles(&timed_out).is_empty());
+    assert!(closes(&timed_out));
+    assert!(has_close_grace(&timed_out));
+    assert!(!machine.control_available());
+    assert!(!machine.is_usable_idle());
+}
+
+#[test]
 fn pi_queue_empty_evidence_retires_stale_cleanup_before_ack() {
     let mut machine = started_policy(HarnessKind::Pi, CompletionPolicy::Manual);
     machine.native(Native::TurnStarted);
