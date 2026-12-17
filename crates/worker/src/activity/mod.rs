@@ -50,21 +50,6 @@ impl ActivityEvent {
             timestamp_ms: None,
         }
     }
-
-    /// Mark the item incomplete, preserving every other observed field.
-    pub(crate) fn into_incomplete(mut self) -> Self {
-        match &mut self.data {
-            protocol::ActivityData::Message(data) => data.status = ActivityStatus::Incomplete,
-            protocol::ActivityData::Reasoning(data) => data.status = ActivityStatus::Incomplete,
-            protocol::ActivityData::ToolCall(data) => data.status = ActivityStatus::Incomplete,
-            protocol::ActivityData::BackgroundTask(data) => {
-                data.status = ActivityStatus::Incomplete
-            }
-            _ => {}
-        }
-        self.status = Some(ActivityStatus::Incomplete);
-        self
-    }
 }
 
 /// The lifecycle status carried by a payload, if it has one.

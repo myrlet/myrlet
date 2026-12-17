@@ -308,7 +308,7 @@ fn a_checkpoint_keeps_the_open_keys_and_next_seq() {
     assert_eq!(checkpoint.next_seq, 1);
     assert_eq!(checkpoint.pending.len(), 1);
     assert_eq!(checkpoint.pending[0].key, "tool:t1");
-    assert_eq!(checkpoint.pending[0].seq, 0);
+    assert_eq!(checkpoint.pending[0].item.seq, 0);
 }
 
 #[test]
@@ -955,7 +955,7 @@ fn restart_preserves_a_pending_items_round_after_the_next_round_begins() {
     assert_eq!(first.items[0].round_number, Some(1));
     let checkpoint = tailer.checkpoint();
     assert_eq!(checkpoint.pending.len(), 1);
-    assert_eq!(checkpoint.pending[0].round_number, Some(1));
+    assert_eq!(checkpoint.pending[0].item.round_number, Some(1));
     assert_eq!(checkpoint.rounds.len(), 1);
 
     boundaries.settle(&task, 1, round_one_end);
@@ -1143,4 +1143,376 @@ fn pi_whitespace_only_assistant_deltas_never_create_a_message_row() {
         .items
         .iter()
         .any(|item| matches!(item.data, ActivityData::ToolCall(_))));
+}
+
+// ---------------------------------------------------------------------------
+// Restart recovery and late progress: a restored open item carries its prior wire payload,
+// finalizes as incomplete without replaying the accepted prefix, and terminal observations
+// are never downgraded by late progress or duplicates.
+// ---------------------------------------------------------------------------
+
+fn append_tool_start(events: &Path, kind: HarnessKind) {
+    match kind {
+        HarnessKind::Claude => append(
+            events,
+            &json!({"type":"assistant","message":{"content":[
+                {"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sleep 5"}}
+            ]},"parent_tool_use_id":null}),
+        ),
+        HarnessKind::Pi => append(
+            events,
+            &json!({"type":"tool_execution_start","toolCallId":"t1","toolName":"bash","args":{"command":"sleep 5"}}),
+        ),
+        HarnessKind::Codex => {
+            append(
+                events,
+                &json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}),
+            );
+            append(
+                events,
+                &json!({"method":"turn/started","params":{"threadId":"th",
+                    "turn":{"id":"tu","status":"inProgress","items":[]}}}),
+            );
+            append(
+                events,
+                &json!({"method":"item/started","params":{"threadId":"th","turnId":"tu",
+                    "item":{"id":"t1","type":"commandExecution","command":"sleep 5","status":"inProgress"}}}),
+            );
+        }
+    }
+}
+
+fn append_tool_progress(events: &Path, kind: HarnessKind) {
+    match kind {
+        HarnessKind::Claude => append(
+            events,
+            &json!({"type":"tool_progress","tool_use_id":"t1","tool_name":"Bash","elapsed_time_seconds":3}),
+        ),
+        HarnessKind::Pi => append(
+            events,
+            &json!({"type":"tool_execution_update","toolCallId":"t1",
+                "partialResult":{"content":[{"type":"text","text":"waiting"}]}}),
+        ),
+        HarnessKind::Codex => {}
+    }
+}
+
+fn append_tool_completion(events: &Path, kind: HarnessKind, is_error: bool, output: &str) {
+    match kind {
+        HarnessKind::Claude => append(
+            events,
+            &json!({"type":"user","message":{"content":[
+                {"type":"tool_result","tool_use_id":"t1","content":output,"is_error":is_error}
+            ]},"parent_tool_use_id":null}),
+        ),
+        HarnessKind::Pi => append(
+            events,
+            &json!({"type":"tool_execution_end","toolCallId":"t1",
+                "result":{"content":[{"type":"text","text":output}]},"isError":is_error}),
+        ),
+        HarnessKind::Codex => append(
+            events,
+            &json!({"method":"item/completed","params":{"threadId":"th","turnId":"tu",
+                "item":{"id":"t1","type":"commandExecution",
+                    "status": if is_error {"failed"} else {"completed"},
+                    "aggregatedOutput":output,"exitCode": if is_error {1} else {0},
+                    "durationMs":5}}}),
+        ),
+    }
+}
+
+fn expected_tool(kind: HarnessKind) -> (&'static str, serde_json::Value, Option<&'static str>) {
+    match kind {
+        HarnessKind::Claude => ("Bash", json!({"command":"sleep 5"}), Some("elapsed 3s")),
+        HarnessKind::Pi => ("bash", json!({"command":"sleep 5"}), Some("waiting")),
+        HarnessKind::Codex => ("commandExecution", json!({"command":"sleep 5"}), None),
+    }
+}
+
+fn tool_item(items: &[ActivityItem]) -> &ActivityItem {
+    items
+        .iter()
+        .find(|item| matches!(item.data, ActivityData::ToolCall(_)))
+        .expect("tool item")
+}
+
+#[test]
+fn restored_tool_start_finalizes_incomplete_with_prior_payload_for_every_adapter() {
+    let task = protocol::TaskId::new("ABCDEFGHJKMNPQRS");
+    for kind in [HarnessKind::Claude, HarnessKind::Codex, HarnessKind::Pi] {
+        let temp = tempfile::tempdir().unwrap();
+        let events = temp.path().join("events.jsonl");
+        let boundaries = Arc::new(RoundBoundaryStore::new());
+        boundaries.begin(task.clone(), 1, 0);
+        append_tool_start(&events, kind);
+        append_tool_progress(&events, kind);
+        let end_offset = std::fs::metadata(&events).unwrap().len();
+        boundaries.settle(&task, 1, end_offset);
+        boundaries.begin(task.clone(), 2, end_offset);
+
+        let mut tailer = test_tailer(kind, ActivityCheckpoint::fresh())
+            .with_task_id(task.clone())
+            .with_boundaries(boundaries);
+        let first = tailer.poll(&events);
+        let opened = tool_item(&first.items);
+        let seq = opened.seq;
+        assert_eq!(opened.round_number, Some(1));
+        let checkpoint = tailer.checkpoint();
+        assert_eq!(checkpoint.pending.len(), 1);
+        assert_eq!(checkpoint.pending[0].item.seq, seq);
+        let normal_end = tailer.finish(&events);
+
+        let mut restored_checkpoint = checkpoint.clone();
+        // Recovery rebuilds boundary collectors from durable lifecycle data; the pending item
+        // must keep its own payload, seq and original Round attribution in the checkpoint.
+        restored_checkpoint.rounds.clear();
+        let mut restored =
+            test_tailer(kind, restored_checkpoint.clone()).with_task_id(task.clone());
+        assert!(
+            restored.poll(&events).items.is_empty(),
+            "{kind:?}: the accepted prefix is not replayed"
+        );
+        let restored_end = restored.finish(&events);
+
+        assert!(restored_end.ended);
+        assert_eq!(
+            normal_end.items, restored_end.items,
+            "{kind:?}: normal finish and restored finish produce the same item"
+        );
+        let item = tool_item(&restored_end.items);
+        assert_eq!(item.seq, seq, "{kind:?}: the original seq is kept");
+        assert_eq!(
+            item.round_number,
+            Some(1),
+            "{kind:?}: the original Round attribution is kept"
+        );
+        assert_eq!(status(item), Some(ActivityStatus::Incomplete));
+        let (name, input, progress) = expected_tool(kind);
+        assert!(matches!(
+            &item.data,
+            ActivityData::ToolCall(data)
+                if data.name == name
+                    && data.input.as_ref() == Some(&input)
+                    && data.progress.as_deref() == progress
+        ));
+        assert_eq!(restored_end.offset, checkpoint.offset);
+        assert_eq!(restored_end.next_seq, checkpoint.next_seq);
+        assert!(restored.checkpoint().pending.is_empty());
+    }
+}
+
+#[test]
+fn completion_after_restore_keeps_prior_payload_and_finishes_without_stale_running_row() {
+    for kind in [HarnessKind::Claude, HarnessKind::Codex, HarnessKind::Pi] {
+        let temp = tempfile::tempdir().unwrap();
+        let events = temp.path().join("events.jsonl");
+        append_tool_start(&events, kind);
+        append_tool_progress(&events, kind);
+
+        let mut first = test_tailer(kind, ActivityCheckpoint::fresh());
+        let opened = first.poll(&events);
+        let seq = tool_item(&opened.items).seq;
+        let checkpoint = first.checkpoint();
+        assert_eq!(checkpoint.pending.len(), 1);
+
+        let mut restored = test_tailer(kind, checkpoint.clone());
+        assert!(restored.poll(&events).items.is_empty());
+
+        append_tool_completion(&events, kind, false, "done");
+        let completed = restored.poll(&events);
+        assert_eq!(
+            completed.items.len(),
+            1,
+            "{kind:?}: only the completion after the accepted prefix is uploaded"
+        );
+        let item = tool_item(&completed.items);
+        assert_eq!(item.seq, seq, "{kind:?}: completion reuses the start seq");
+        assert_eq!(status(item), Some(ActivityStatus::Completed));
+        let (name, input, progress) = expected_tool(kind);
+        assert!(matches!(
+            &item.data,
+            ActivityData::ToolCall(data)
+                if data.name == name
+                    && data.input.as_ref() == Some(&input)
+                    && data.progress.as_deref() == progress
+                    && data.output.as_deref().is_some_and(|text| text.contains("done"))
+                    && data.is_error == Some(false)
+        ));
+
+        let end = restored.finish(&events);
+        assert!(end.ended);
+        assert!(
+            end.items.is_empty(),
+            "{kind:?}: a completed tool is not re-emitted as incomplete"
+        );
+        assert!(restored.checkpoint().pending.is_empty());
+    }
+}
+
+#[test]
+fn pi_late_progress_never_downgrades_a_successful_or_failed_tool() {
+    for is_error in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let events = temp.path().join("events.jsonl");
+        let mut tailer = test_tailer(HarnessKind::Pi, ActivityCheckpoint::fresh());
+        append(
+            &events,
+            &json!({"type":"tool_execution_start","toolCallId":"t1","toolName":"bash","args":{"command":"sleep 5"}}),
+        );
+        append(
+            &events,
+            &json!({"type":"tool_execution_update","toolCallId":"t1",
+                "partialResult":{"content":[{"type":"text","text":"waiting"}]}}),
+        );
+        let running = tailer.poll(&events);
+        let seq = tool_item(&running.items).seq;
+
+        append_tool_completion(&events, HarnessKind::Pi, is_error, "terminal output");
+        let completed = tailer.poll(&events);
+        let item = completed
+            .items
+            .iter()
+            .find(|item| item.seq == seq)
+            .expect("completion updates the same row");
+        assert!(matches!(
+            &item.data,
+            ActivityData::ToolCall(data)
+                if data.status == ActivityStatus::Completed
+                    && data.is_error == Some(is_error)
+                    && data.output.as_deref() == Some("terminal output")
+                    && data.progress.as_deref() == Some("waiting")
+        ));
+
+        // Delayed progress, a duplicate start and a duplicate end all arrive after the
+        // terminal result and must neither reopen nor overwrite it.
+        append(
+            &events,
+            &json!({"type":"tool_execution_update","toolCallId":"t1",
+                "partialResult":{"content":[{"type":"text","text":"late progress"}]}}),
+        );
+        append(
+            &events,
+            &json!({"type":"tool_execution_start","toolCallId":"t1","toolName":"bash","args":{"command":"other"}}),
+        );
+        append_tool_completion(&events, HarnessKind::Pi, !is_error, "duplicate terminal");
+        append(
+            &events,
+            &json!({"type":"tool_execution_update","toolCallId":"t1"}),
+        );
+        let ignored = tailer.poll(&events);
+        assert!(
+            ignored.items.is_empty(),
+            "late tool observations after terminal are ignored: {:?}",
+            ignored.items
+        );
+        let end = tailer.finish(&events);
+        assert!(end.ended);
+        assert!(
+            end.items.is_empty(),
+            "the terminal result is never rewritten as incomplete"
+        );
+    }
+}
+
+#[test]
+fn pi_duplicate_tool_events_keep_one_terminal_row_and_sequence() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = test_tailer(HarnessKind::Pi, ActivityCheckpoint::fresh());
+    append(
+        &events,
+        &json!({"type":"tool_execution_start","toolCallId":"t1","toolName":"bash","args":{"command":"sleep 5"}}),
+    );
+    append(
+        &events,
+        &json!({"type":"tool_execution_update","toolCallId":"t1",
+            "partialResult":{"content":[{"type":"text","text":"first progress"}]}}),
+    );
+    append_tool_completion(&events, HarnessKind::Pi, false, "first result");
+    append_tool_completion(&events, HarnessKind::Pi, true, "duplicate result");
+    append(
+        &events,
+        &json!({"type":"tool_execution_update","toolCallId":"t1",
+            "partialResult":{"content":[{"type":"text","text":"late progress"}]}}),
+    );
+    let batch = tailer.poll(&events);
+    assert_eq!(batch.items.len(), 1, "duplicate events keep one row");
+    let item = tool_item(&batch.items);
+    assert_eq!(item.seq, 0);
+    assert!(matches!(
+        &item.data,
+        ActivityData::ToolCall(data)
+            if data.status == ActivityStatus::Completed
+                && data.is_error == Some(false)
+                && data.output.as_deref() == Some("first result")
+                && data.progress.as_deref() == Some("first progress")
+    ));
+
+    // A later transcript snapshot repeating the completed tool result is also ignored.
+    append(
+        &events,
+        &json!({"type":"agent_end","messages":[{
+            "role":"user",
+            "content":[{"type":"toolResult","toolCallId":"t1",
+                "content":[{"type":"text","text":"snapshot duplicate"}],"isError":true}]
+        }]}),
+    );
+    let snapshot = tailer.poll(&events);
+    assert!(
+        snapshot.items.iter().all(|item| item.seq != 0),
+        "the snapshot does not rewrite the completed tool: {:?}",
+        snapshot.items
+    );
+    let end = tailer.finish(&events);
+    assert!(end.ended);
+    assert!(end.items.is_empty());
+}
+
+#[test]
+fn pi_bounded_progress_is_preserved_in_the_checkpoint_and_restored_incomplete_item() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let long_progress = "x".repeat(2048);
+    let mut tailer = test_tailer(HarnessKind::Pi, ActivityCheckpoint::fresh());
+    append(
+        &events,
+        &json!({"type":"tool_execution_start","toolCallId":"t1","toolName":"bash","args":{"command":"sleep 5"}}),
+    );
+    append(
+        &events,
+        &json!({"type":"tool_execution_update","toolCallId":"t1",
+            "partialResult":{"content":[{"type":"text","text":long_progress}]}}),
+    );
+    let running = tailer.poll(&events);
+    let progress = match &tool_item(&running.items).data {
+        ActivityData::ToolCall(data) => data.progress.clone().expect("bounded progress"),
+        _ => unreachable!(),
+    };
+    assert!(
+        progress.len() <= 1024,
+        "progress stays bounded: {}",
+        progress.len()
+    );
+    assert!(progress.contains("truncated"));
+
+    let checkpoint = tailer.checkpoint();
+    assert_eq!(checkpoint.pending.len(), 1);
+    assert!(matches!(
+        &checkpoint.pending[0].item.data,
+        ActivityData::ToolCall(data) if data.progress.as_deref() == Some(progress.as_str())
+    ));
+    let serialized = serde_json::to_string(&checkpoint).unwrap();
+    assert!(
+        !serialized.contains(&long_progress),
+        "the checkpoint stores the bounded projection, not the raw oversized progress"
+    );
+
+    let mut restored = test_tailer(HarnessKind::Pi, checkpoint);
+    let end = restored.finish(&events);
+    let item = tool_item(&end.items);
+    assert_eq!(status(item), Some(ActivityStatus::Incomplete));
+    assert!(matches!(
+        &item.data,
+        ActivityData::ToolCall(data) if data.progress.as_deref() == Some(progress.as_str())
+    ));
 }

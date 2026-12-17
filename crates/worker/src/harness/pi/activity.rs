@@ -35,7 +35,8 @@ const CONTROL_TYPES: &[&str] = &["response", "queue_update", "extension_ui_reque
 pub struct PiParser {
     message: Option<MessageState>,
     tools: HashMap<String, ToolState>,
-    /// Tool keys already completed, so a later snapshot cannot downgrade them to running.
+    /// Tool keys already completed, so a later snapshot, late progress, duplicate start or
+    /// duplicate completion cannot reopen, overwrite or downgrade a terminal row.
     completed_tools: HashSet<String>,
     unknown: HashMap<String, u64>,
     turn_index: u64,
