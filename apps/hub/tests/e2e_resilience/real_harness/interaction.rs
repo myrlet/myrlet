@@ -19,13 +19,9 @@ pub(crate) fn outcome(reply: &Value) -> (&str, &str) {
     )
 }
 
-/// An active turn can only accept a native follow-up on Pi.
-pub(crate) fn active_follow_up(kind: &str, reply: &Value) -> bool {
-    if kind == "pi" {
-        outcome(reply).0 == "accepted"
-    } else {
-        outcome(reply) == ("unsupported", "notSupported")
-    }
+/// All three interactive Harnesses accept an active-turn native Steer.
+pub(crate) fn active_follow_up(_kind: &str, reply: &Value) -> bool {
+    outcome(reply).0 == "accepted"
 }
 
 /// A follow-up while the model streams; duplicate request IDs are answered, and a changed
@@ -136,7 +132,7 @@ async fn near_completion(kind: &'static str) {
             outcome(reply)
         );
         match outcome(reply).0 {
-            "unsupported" => assert_ne!(kind, "pi"),
+            "unsupported" => panic!("unexpected unsupported append for {kind}: {reply}"),
             "accepted" => {
                 assert!(delivered, "accepted {word} was delivered");
                 // An accepted idle input that actually ran is a new Round it started.

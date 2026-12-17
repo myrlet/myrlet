@@ -57,7 +57,8 @@ myrlet --json create message --task-id '<task-id>' --message 'Review is blocked 
 ```
 
 Keep the same key and body when retrying an uncertain write. A read marker conveys no
-approval. Return to watching unaffected work and follow the user's escalation rules.
+approval. Keep watching unaffected work in the current turn and follow the user's escalation
+rules.
 
 ## Submit and inspect
 
@@ -97,12 +98,20 @@ object, the run record (an absent `endOutcome` means unknown), `workerOnline`, `
 confirmed Artifact with `download`; it verifies the confirmed byte count and SHA-256 and never
 overwrites an existing file. Round Progress is an observation, not a countdown; a settled Round does not imply all steps are done or correct, and `finished` is never a success verdict. Delivery outputs are registered with `attach` and `link`.
 
-### Watch as a background Owner
+### Watch as an Owner
+
+Keep your own Owner turn open while coordination work remains and the user has not asked you
+to stop. Send intermediate messages to report progress; do not put a watch in the background
+and end your turn with a final reply. A background command's output or exit does not guarantee
+that an ended Agent turn resumes. Process ready work first, then block in the current turn
+with a bounded targeted wait. A Worker Task's Round settles independently of your turn, so
+handle each event and wait again in the same turn.
 
 Keep the goal, permitted actions, deadline, Task IDs and request IDs in your own session.
-On startup and after reconnect, refresh `list workers` and `show` for tracked Tasks.
-Global `myrlet --json watch` prints a fresh Snapshot on each connection. Use event lines
-as hints to read again. Missed events are never replayed.
+On startup and after reconnect, refresh `list workers`, `show` for tracked Tasks, and any
+unhandled Rounds or Inbox messages you are authorized to read. Global `myrlet --json watch`
+prints a fresh Snapshot on each connection. Use event lines as hints to read again. Missed
+events are never replayed.
 
 ```bash
 myrlet --json watch '<task-a>' '<task-b>' --timeout 600   # until any is terminal
@@ -120,27 +129,36 @@ exits. A fleet wait omits Task IDs and uses a wait condition; it reads the visib
 fleet fresh on each poll and prints one decision when any Task matches, with `remaining: []`.
 Inspect each entry in `terminal` (a terminal/idle Task state, or `{"id":…,"round":2}`
 for a settled Round) with `show` and re-arm only for nonempty `remaining`. Exit `8` means
-timeout. Recheck current state and your deadline before waiting again. A `--round` wait names
-the exact Round, so a previous Idle can never satisfy waiting for a new Round; `--until settled`
-uses the wait's first fleet read as its baseline and wakes only on a newer settlement;
-`--until idle` counts only when the Hub proves a usable live control channel (`controlAvailable`).
-Fleet candidates are re-read authoritatively before the decision and do not depend on SSE
-delivery. `--until inbox` and `--until any` accept no Task IDs; omit `--after <cursor>` to
-start from the newest visible Inbox message on the first successful read, then pass the
-decision's `inboxCursor` to the next wait. An Inbox or combined wake adds `messages` metadata
-(message IDs, sender, Task, createdAtMs) and `inboxCursor`; read full messages with
-`show message:<id>`. `--until any` returns outcome `any` with `terminal` Round entries,
-`messages`, or both. The full operator Inbox requires Admin credentials: Admin alone reads the entire Inbox and receives `inbox.changed`, while an Owner-tier Worker credential only sees messages it sent itself (self-sent messages can wake it, but Worker-originated messages and `inbox.changed` stay invisible), so `--until inbox` and the Inbox side of `--until any` are Admin/operator waits and the Owner Inbox requirement remains partial pending an approved Architecture Change. Message creation
-emits `inbox.changed` on Admin event streams, but these waits read authoritative Inbox state
-and do not depend on SSE delivery.
+timeout, not completion: recheck current state, your deadline, other tracked Tasks, and the
+Inbox you are authorized to read for work that arrived while you were busy, then handle ready
+work and wait again. A `--round` wait names the exact Round, so a previous Idle can never
+satisfy waiting for a new Round; `--until settled` uses the wait's first fleet read as its
+baseline and wakes only on a newer settlement; `--until idle` counts only when the Hub proves a
+usable live control channel (`controlAvailable`). Fleet candidates are re-read authoritatively
+before the decision and do not depend on SSE delivery. `--until inbox` and `--until any` accept
+no Task IDs; omit `--after <cursor>` to start from the newest visible Inbox message on the
+first successful read, then pass the decision's `inboxCursor` to the next wait. An Inbox or
+combined wake adds `messages` metadata (message IDs, sender, Task, createdAtMs) and
+`inboxCursor`; read full messages with `show message:<id>`. `--until any` returns outcome `any`
+with `terminal` Round entries, `messages`, or both. The full operator Inbox requires Admin
+credentials: Admin alone reads the entire Inbox and receives `inbox.changed`, while an
+Owner-tier Worker credential only sees messages it sent itself (self-sent messages can wake it,
+but Worker-originated messages and `inbox.changed` stay invisible), so `--until inbox` and the
+Inbox side of `--until any` are Admin/operator waits and the Owner Inbox requirement remains
+partial pending an approved Architecture Change. Message creation emits `inbox.changed` on
+Admin event streams, but these waits read authoritative Inbox state and do not depend on SSE
+delivery.
 
 A `manual` execution can become `idle` and hold its Slot after a Round settles. Heartbeat
 samples never wake either watch. `--until idle` is the supported wait; `controlAvailable` is
 freshness data, not a Task status. After an actionable Idle, review the latest Round Activity
-and Task Result before an authorized `append` or `close`. Because follow-ups either continue the
-same live execution or start the next Round, name a concrete goal. For independent follow-ups,
+and Task Result before an authorized `append` or `close`. Because an append steers the
+active turn or starts the next Round, name a concrete goal. For independent follow-ups,
 use `submit --source-task-id` with a stable idempotency key and track the new ID. Report blockers
-and uncertain outcomes to the user within the agreed scope.
+and uncertain outcomes to the user within the agreed scope. End your turn only when the work is
+complete, the user stops you, or everything remaining truly waits on an external decision;
+state the pending items. Once only an idle standing review Task remains, you do not need to
+keep waiting.
 
 ## Change pending work and cancel
 
@@ -172,12 +190,18 @@ myrlet --json retry '<task-id>'    # new Task linked by sourceTaskId
   that never settled it is a distinct nonzero outcome (`rejected`/`terminal`/`uncertain`), never a success.
   A running append waits for the exact returned active Round to settle. The bounded wait prints
   one object and exits 0 only on `settled`, 8 on `timeout`, 1 otherwise.
-- **Minor in-flight adjustment** (`running`/`idle` Task): send one message with `append`
-  (Harness-native FollowUp; there is no steering mode). During an active turn only Pi supports
-  native follow-up; Claude and Codex require actionable idle for the next prompt. Use `myrlet pause
-  <task-id>` for a session-preserving Interrupt: the active Round settles `interrupted`, the Task
-  stays live idle, and a later `append` resumes the same native Session. Inspect `uncertain`
-  outcomes before any retry. Deduplication covers only the last 128 request IDs of a live execution.
+- **Minor in-flight adjustment** (`running`/`idle` Task): send one message with `append`.
+  While a turn is active, Append always uses the Harness-native Steer on Pi, Claude Code, and
+  Codex; there is no mode choice, and neither the Worker nor the Hub buffers, replays, or
+  deliberately downgrades a running Steer to a later turn. Claude Code's native `priority: "next"`
+  queue may start the next native turn in the same Session and Round if the active turn ends
+  first; this is native continuation, not a Worker fallback or a new Round. Acceptance means the
+  Harness accepted the Steer, never that the turn consumed it or that a new Round started.
+  From actionable Idle, Append starts the next Round in the same native Session. Use `myrlet pause
+  <task-id>` for a session-preserving Interrupt where the Harness/version supports it: the active
+  Round settles `interrupted`, the Task stays live idle, and a later `append` resumes the same
+  native Session. Unsupported versions stay explicit. Inspect `uncertain` outcomes before any
+  retry. Deduplication covers only the last 128 request IDs of a live execution.
 - **Major course change or continuation**: `cancel` the running Task if needed, read
   `show '<task-id>'` and `activity '<task-id>'` to preserve what was discovered, and
   `submit --source-task-id '<task-id>'` a clean Task naming concrete findings, repository/branch

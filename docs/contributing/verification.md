@@ -86,7 +86,7 @@ A real-Harness result must be from the exact PR head being reviewed; evidence fr
 
 ### Real-Harness acceptance
 
-[`real_harness`](../../apps/hub/tests/e2e_resilience/real_harness/) drives the installed Harnesses through real `hub`, `worker`, and `myrlet` processes: native bidirectional execution, CLI in-flight `append` (steer and follow-up), request-ID dedupe, Worker and Hub restarts, a superseded connection, Cancel races, background children, and Web login plus read-only Task observation. Every test is `#[ignore]` because it spends model tokens, and it runs only for the kinds named in `MYRLET_REAL_HARNESS`. A named kind whose executable is not on `PATH` fails as a verification blocker. Build the workspace and the Web UI first:
+[`real_harness`](../../apps/hub/tests/e2e_resilience/real_harness/) drives the installed Harnesses through real `hub`, `worker`, and `myrlet` processes: native bidirectional execution, CLI in-flight `append` (native Steer), request-ID dedupe, Worker and Hub restarts, a superseded connection, Cancel races, background children, and Web login plus read-only Task observation. Every test is `#[ignore]` because it spends model tokens, and it runs only for the kinds named in `MYRLET_REAL_HARNESS`. A named kind whose executable is not on `PATH` fails as a verification blocker. Build the workspace and the Web UI first:
 
 ```bash
 cargo build --workspace --bins

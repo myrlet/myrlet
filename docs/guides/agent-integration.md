@@ -56,7 +56,7 @@ Inbox content is immutable after creation: replacing or appending Markdown is re
 
 Read the global `GET /v1/snapshot` (or `myrlet --json list tasks` and `myrlet --json list workers`) to inspect Tasks, trees, blockers, Workers, capabilities, active claims, Round statistics, connectivity, and claimable Task IDs. The Snapshot is a bounded observation, not a reservation or concurrency authority.
 
-On startup, takeover, or reconnect, confirm the credential and Hub, read `myrlet --json list workers`, `myrlet --json list tasks`, and the open pull requests for your repositories, then decide the next step for every live Task and arm one blocking fleet/Inbox wait instead of a watch per Task. Find a Worker by capability, display name, role, permission tier, online state, and free Slots rather than hard-coding its ID, and re-read the inventory when routing. Identify the standing review Task as the live Task carrying a known tag such as `review` on the Worker that holds the review account's capability. Read your own recorded defects before acting.
+On startup, takeover, or reconnect, confirm the credential and Hub, read `myrlet --json list workers`, `myrlet --json list tasks`, and the open pull requests for your repositories, then decide the next step for every live Task and prepare a bounded targeted or fleet/Inbox wait in the current turn instead of a watch per Task. Find a Worker by capability, display name, role, permission tier, online state, and free Slots rather than hard-coding its ID, and re-read the inventory when routing. Identify the standing review Task as the live Task carrying a known tag such as `review` on the Worker that holds the review account's capability. Read your own recorded defects before acting.
 
 ### 2. Submit
 
@@ -79,6 +79,8 @@ For a task tree, pass `--parent-task-id` and sibling `--depends-on` (Finish) or 
 A `held` Task names its blocking dependency IDs, statuses, and conditions in `blockedBy`. To unblock it, finish the prerequisite, let a manual prerequisite settle a durable `idle` Round for an `idle` condition, or edit the Task's `dependencies` to point at other same-Space siblings. Cancelling a prerequisite does **not** cascade; dependents stay `held` until edited or cancelled unless a durable `idle` Round already satisfied the condition. `myrlet eligibility <task-id>` reports claimability and diagnostics without changing state.
 
 ### 4. Watch
+
+Keep your own Owner turn open while coordination work remains and the user has not asked you to stop. Send intermediate messages to report progress; do not put a watch in the background and send a final reply, because a background command's output or exit does not guarantee that an ended Agent turn resumes. Process ready work first, then block in the current turn with the bounded targeted waits below. Read authoritative state after each wait, handle ready work, and wait again; a Worker Task's Round settles independently of your turn.
 
 Subscribe with `myrlet --json watch`. It prints a fresh Snapshot each time a connection opens, then live invalidations. Re-read tracked Tasks on each connection and before acting. SSE hints may be lost.
 
@@ -111,6 +113,8 @@ myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
 
 `--until idle` uses only current-connection freshness data (`liveTaskIds`), never a stored execution state or a prior idle sample. `--round <n>` wakes only after that exact Round settles; `--until settled` establishes the visible fleet's settled-Round baseline on its first successful read and wakes only when a newer Round settles. `--until inbox` establishes or resumes from the visible Inbox cursor and returns outcome `inbox` with `messages` metadata and the newest `inboxCursor`; `--until any` combines the fleet settlement baseline with the Inbox cursor and returns outcome `any` with `terminal` Round entries, `messages`, or both. Omit `--after` to start from the newest visible message on the first successful read. Every wait prints one decision object and exits, re-reads candidate Tasks authoritatively before returning, and does not depend on SSE delivery. A fleet or Inbox wait has no fixed target list, so its `remaining` is `[]`; inspect `terminal` and `messages`, then read the full Task state, Round output, or message by ID. The Inbox side requires Admin/operator Inbox visibility; an Owner-tier Worker credential only observes messages it sent itself (so a newly self-sent message can wake it) and receives no `inbox.changed`, so the Owner Inbox requirement remains partial pending an approved Architecture Change.
 
+Exit `8` is a timeout, not completion. On timeout or after any wake, recheck authoritative state, other tracked Tasks, and the Inbox you are authorized to read for work that arrived while you were busy, then handle ready work and wait again. After reconnect or resume, reread tracked Tasks and handle any unhandled Rounds before waiting. End your turn only when the work is complete, the user stops you, or every remaining item truly waits on an external decision; state the pending items. Once only an idle standing review Task remains, you do not need to keep waiting.
+
 ### 5. Let Workers claim
 
 A `queued` Task is claimable. The Hub wakes an eligible Worker and exactly one claim wins; you never choose the Worker for a matched claim. Slot choice and `requiredCapabilities` are hard constraints; `preferredWorkerId`, `preferredRole`, and `preferredExecutorKind` are soft preferences and never block a claim. See [Wakeup and claim](../architecture/worker-protocol.md#wakeup-and-claim).
@@ -119,15 +123,15 @@ A committed claim moves the Task to `starting`; actual execution opens a Round a
 
 ### 6. Steer in flight, or start the next Round
 
-While a Task is `running` or `idle` on a Harness Executor, `append` is always Harness-native FollowUp; there is no steering mode. Active-turn support and `pause` differ by Harness Executor; exact flags and replies are in the [CLI reference](../../skills/myrlet/references/cli.md#task-coordination):
+While a Task is `running` on a Harness Executor, `append` always uses the Harness-native Steer; there is no mode choice, and neither the Worker nor the Hub buffers, replays, or deliberately downgrades a running Steer to a later turn. Claude Code's native `priority: "next"` queue is the explicit exception: if the active turn ends first, it starts the next native turn in the same Session and Round. From `idle`, `append` starts the next Round in the same live Session. Acceptance means only that the Harness accepted the Steer, never that the turn consumed it or that a new Round started. Exact flags and replies are in the [CLI reference](../../skills/myrlet/references/cli.md#task-coordination):
 
 | Harness Executor | `append` while a turn is active | `pause` |
 | --- | --- | --- |
-| Pi | FollowUp | supported |
-| Codex | input only when idle | supported (`turn/interrupt`) |
-| Claude Code | input only when idle | unsupported |
+| Pi | native `steer` | supported |
+| Codex | `turn/steer` with `expectedTurnId` | supported (`turn/interrupt`) |
+| Claude Code | stream-json `user` with `priority: "next"` and UUID | supported with native capabilities (receipt + cancel queued) |
 
-When active FollowUp is available, use `append`; otherwise queue the change and append once the Task reaches actionable Idle. `myrlet pause` is the session-preserving Interrupt: it stops the active native turn where supported, settles the Round as `interrupted`, keeps the claim, Slot, and Session live in Idle, and a later `append` resumes the same Session. Do not cancel and resubmit for a rule or wording change.
+If the installed Harness version reports `unsupported` (for example an older Claude Code without the required capabilities), wait for actionable Idle or keep the unsupported outcome explicit; do not silently downgrade a running Steer to a later turn. `myrlet pause` is the session-preserving Interrupt: it stops the active native turn where supported, settles the Round as `interrupted`, keeps the claim, Slot, and Session live in Idle, and a later `append` resumes the same Session. Do not cancel and resubmit for a rule or wording change.
 
 - **Minor course correction**: send one in-flight message with `myrlet --json append '<task-id>' --message '...'`. Repeat an `uncertain` request with the same `--request-id`.
 - **Next interaction after idle**: again `append`; accepted idle input moves the Task to `starting`, and actual work opens the next Round in the same native Session.
@@ -153,19 +157,21 @@ Use `rounds.current`, `rounds.observed`, `rounds.settled`, `rounds.completedStep
 
 ### 9. Run a development and review loop
 
-For a repeatable development workflow, keep one standing review Task and one development Task per change. Discover the review Worker from `myrlet --json list workers` by the capability that holds the review account; do not hard-code a Worker ID in the standing rules. The standing review Task is the live Task carrying a known tag such as `review` on that Worker, with `manual` completion policy and a prompt that reviews the appended pull request at the given head, waits for background work before ending its turn, requests changes for blocking findings, otherwise approves without merging, posts non-blocking findings and comments on the referenced issue, and keeps its Result to the review table. Send a review only when there is a pull request; send spikes and investigations to the maintainer instead. Keep exactly one live review Task.
+For a repeatable development workflow, keep one standing review Task and one development Task per change. Discover the review Worker from `myrlet --json list workers` by the capability that holds the review account; do not hard-code a Worker ID in the standing rules. The standing review Task is the live Task carrying a known tag such as `review` on that Worker, with `manual` completion policy and a prompt that reviews the appended pull request at the given head, waits for background work before ending its turn, requests changes only for genuinely blocking findings, otherwise approves without merging, comments on the referenced issue, records non-blocking findings worth keeping in the project's existing centralized tracking issue (for example `<tracking-issue>`), and keeps its Result to the review table. Send a review only when there is a pull request; send spikes and investigations to the maintainer instead. Keep exactly one live review Task.
 
 1. Submit the development Task with `--completion-policy manual`, naming the issue and the standing review Task ID. The development Task opens one pull request on its own branch and appends its own review request to the review Task.
-2. Wait in the background with a blocking watch wait such as `myrlet --json watch --until any` or a targeted `myrlet --json watch <dev-id> --round <n>`. The untargeted global `watch` stream never exits on its own, so it cannot wake a background Owner; do not use it as a trigger.
+2. Wait on the development Round in your current turn with a bounded targeted watch such as `myrlet --json watch <dev-id> --round <n> --timeout 600`, or use a fleet/Inbox wait such as `myrlet --json watch --until any --timeout 600`. The untargeted global `watch` stream never exits on its own; do not use it as a background completion trigger.
 3. When the development Round settles, confirm its Task Result has the pull request URL and head SHA and says the review request was appended. If not, append the request yourself.
 4. Wait for the review on that pull request at the exact head, not only for the review Task's Round to settle: a Round can settle before the review is posted. Poll the pull request reviews for one whose `commit_id` equals the head (for example `gh api repos/<owner>/<repo>/pulls/<n>/reviews`).
-5. If changes are requested, append the review URL to the development Task with `--after-round <n>`. It fixes the same pull request and appends a new review request; go back to step 2.
+5. If the review requests changes for genuinely blocking findings, append the review URL to the development Task with `--after-round <n>`. It fixes the same pull request and appends a new review request; go back to step 2. Non-blocking suggestions alone do not trigger rework.
 6. If approved, check that CI on that head passes (for example `gh pr checks <n>` and `gh run watch <id> --exit-status`). If CI fails, append the failure to the development Task and go back to step 2.
 7. Once approved with green CI, comment on the issue that the pull request is ready for the maintainer, close the development Task to free its Slot, and report. Never merge.
 
 ## Run as a background Owner
 
 Run the loop in your existing Harness. Give it a goal, the Task IDs it may manage, a time limit and a clear boundary for decisions that need you. The Hub checks the same permissions as it does for interactive use.
+
+Even as a background Owner, keep the current turn open while coordination work remains and the user has not asked you to stop. Send intermediate messages to report progress; do not put a watch in the background and end the turn with a final reply, because a background command's output or exit does not guarantee that an ended Agent turn resumes. Process ready items first, then block in the current turn with a bounded targeted wait, read authoritative state after it returns, handle the result, and wait again.
 
 Run the Worker as a background service that outlives the Owner session. A Worker restart ends its live executions, including manual Tasks waiting in Idle; avoid restarting a Worker while manual Tasks are live, and recreate or resubmit any lost standing Task such as the review Task afterwards. Check free Slots in `myrlet --json list workers` before submitting.
 
@@ -176,10 +182,21 @@ Monitor <review-id> and <fix-id> until <deadline>. You may ask for another
 round and close both once <acceptance criteria> are met. Report conflicting
 findings or missing access to me and pause the affected work.
 
+Keep your current turn open while there is work to coordinate and I have not
+asked you to stop. Send intermediate messages to report progress instead of
+ending your turn after starting a background command. Process ready items,
+then block in this turn with bounded myrlet watch calls. A timeout is not
+completion: recheck both Tasks and the Inbox you are authorized to read for
+work that arrived while you were busy, handle it, and wait again. After
+reconnect or resume, reread the Tasks and handle any unhandled Rounds. You may
+end your turn once both Tasks are done, I stop you, or everything remaining
+waits on an external decision; state what is pending. Once only the idle
+standing review Task remains, you do not need to keep waiting.
+
 On startup or reconnect, use myrlet --json list workers and myrlet --json show
-for both IDs. Check the Task Result, the latest settled Round, and activity
-before acting. Record each request ID and observed reply in your own session
-so you can resume safely.
+for both IDs. Check the Task Result, the latest settled Round, activity, and
+any Inbox messages you are authorized to read before acting. Record each
+request ID and observed reply in your own session so you can resume safely.
 
 Wait for the fix Task with myrlet --json watch <fix-id> --round <n> --timeout 600,
 or wait on the visible fleet and Inbox with myrlet --json watch --until any --timeout 600
@@ -217,4 +234,4 @@ An idle Task holds its Slot and stays controllable only while the current connec
 - Close a development Task once its pull request is approved with green CI, or merged; close superseded Tasks and keep exactly one standing review Task on the review Worker so Slots stay free. Check free Slots before submitting.
 - Treat Progress and Activity as observations. Consumers never predict remaining time from step estimates or prior durations, and never infer a Task-wide completion percentage from unknown future work.
 - Keep decisions about dependency changes, cancellation, retries, and Round boundaries in the Agent, not in the Hub.
-- If the maintainer asks for something the CLI cannot do (for example `pause` on Claude Code while a turn is active), say so before choosing a substitute.
+- If the maintainer asks for something the CLI cannot do (for example `pause` on an unsupported Executor or an older Claude Code version without the required capabilities), say so before choosing a substitute.

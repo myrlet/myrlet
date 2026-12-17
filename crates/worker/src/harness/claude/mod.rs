@@ -11,13 +11,15 @@ pub(super) fn harness() -> Harness {
         launch: &LAUNCH,
         profile: super::state::Profile {
             acks_prompt: false,
-            native_follow_up: false,
+            native_steer: true,
+            capability_gated: true,
+            steer_fallback_next_turn: true,
+            withdraw_queued_before_interrupt: false,
             turn_id_required: false,
-            // No safe, session-preserving native interruption path has been verified for
-            // Claude Code; Interrupt stays `unsupported` rather than falling back to signals.
-            native_interrupt: false,
+            native_interrupt: true,
+            interrupt_receipt_required: true,
         },
-        codec: || super::codec::Codec::Claude(codec::Codec),
+        codec: || super::codec::Codec::Claude(codec::Codec::default()),
     }
 }
 
