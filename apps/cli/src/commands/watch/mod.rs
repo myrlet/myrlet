@@ -1,17 +1,73 @@
-//! `watch`: the global Snapshot/SSE stream, or a targeted wait for named Tasks.
+//! `watch`: the global Snapshot/SSE stream, or one of its blocking waits.
 
 use std::io::Write;
 use std::time::Duration;
 
+use client::ClientError;
+use tokio::time::Instant;
+
 use super::{render_result, runtime};
-use crate::output;
+use crate::output::{self, WatchDecision, WatchTerminal};
 use crate::CliError;
 
+mod append_wait;
+mod combined;
+mod fleet;
+mod fleet_scan;
+mod inbox_wait;
 mod targeted;
 
-pub(crate) use targeted::wait_for_append;
+pub(crate) use append_wait::wait_for_append;
 
 type NativeClient = client::Client;
+
+/// One polling round's bound for a wait read.
+pub(super) const TARGET_POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// Most candidate reads kept in flight by one polling round.
+pub(super) const TARGET_READ_CONCURRENCY: usize = 8;
+
+pub(super) fn is_not_found(error: &ClientError) -> bool {
+    matches!(error, ClientError::Http { status: 404, .. })
+}
+
+/// Sleep for the wait delay, but never past the whole-command deadline.
+pub(super) async fn pause(deadline: Option<Instant>, delay: Duration) -> Result<(), CliError> {
+    let Some(deadline) = deadline else {
+        tokio::time::sleep(delay).await;
+        return Ok(());
+    };
+    tokio::time::sleep_until((Instant::now() + delay).min(deadline)).await;
+    if Instant::now() >= deadline {
+        Err(CliError::Timeout)
+    } else {
+        Ok(())
+    }
+}
+
+/// Print one wait decision and translate its outcome into the CLI exit behavior.
+pub(super) async fn finish_wait<W: Write>(
+    result: Result<WatchDecision, CliError>,
+    remaining_on_timeout: Vec<String>,
+    json: bool,
+    stdout: &mut W,
+) -> Result<(), CliError> {
+    let decision = match result {
+        Ok(decision) => decision,
+        Err(CliError::Timeout) => WatchDecision::timeout(remaining_on_timeout),
+        Err(error) => return Err(error),
+    };
+    output::watch_decision(stdout, &decision, json)
+        .map_err(|error| CliError::Runtime(error.to_string()))?;
+    match decision.outcome {
+        output::WatchOutcome::Timeout => Err(CliError::Timeout),
+        output::WatchOutcome::Unavailable => {
+            Err(CliError::Runtime(decision.reason.clone().unwrap_or_else(
+                || "the requested condition can no longer occur".to_string(),
+            )))
+        }
+        _ => Ok(()),
+    }
+}
 
 /// Delay before reopening the stream after it ends; doubles up to the cap.
 pub(super) const INITIAL_RECONNECT_BACKOFF: Duration = Duration::from_millis(500);
@@ -42,29 +98,78 @@ impl Backoff {
     }
 }
 
-/// One parsed `watch`: either the global stream or a named-target wait.
+/// One poll of one target.
+pub(super) enum Observation {
+    /// The requested condition was observed.
+    Reached(WatchTerminal),
+    /// The first authoritative read for a `--until settled` target; the wait starts here.
+    Baseline(u32),
+    /// The condition has not been observed yet, but may still occur.
+    Pending,
+    /// No authoritative response arrived. Back off without resubmitting control.
+    Retry,
+    /// The condition can no longer occur.
+    Impossible(Impossible),
+}
+
+/// Why a requested condition can never occur.
+pub(super) enum Impossible {
+    /// The exact input was durably rejected without starting work.
+    Rejected(String),
+    /// The Task became terminal without the requested start or settlement.
+    Terminal(String),
+    /// The read cannot prove the condition (for example, a one-hop related summary).
+    Unavailable(String),
+}
+
+impl Impossible {
+    pub(super) fn reason(&self) -> &str {
+        match self {
+            Self::Rejected(reason) | Self::Terminal(reason) | Self::Unavailable(reason) => reason,
+        }
+    }
+}
+
+/// One parsed `watch`: either the global stream or a blocking wait.
 pub(super) struct Request {
     pub limit: Option<usize>,
     pub targets: Vec<String>,
     /// Wait for the current actionable Idle instead of a terminal state.
     pub until_idle: bool,
+    /// Wait for any Task to settle a new Round after the wait begins.
+    pub until_settled: bool,
+    /// Wait for a new Inbox message.
+    pub until_inbox: bool,
+    /// Wait for either a new Round settlement on the fleet or a new Inbox message.
+    pub until_any: bool,
+    /// Inbox cursor to wait after; absent establishes the wait's own baseline.
+    pub inbox_after: Option<protocol::InboxCursor>,
     /// Wait for this Round to be durably settled.
     pub round: Option<u32>,
     pub timeout_seconds: Option<u64>,
 }
 
-/// How a targeted wait decides that a Task has reached its requested condition.
+/// How a wait decides that its requested condition was reached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Target {
     Terminal,
     Idle,
+    Settled,
     Round(u32),
+    Inbox,
+    Any,
 }
 
 impl Target {
     fn from_request(request: &Request) -> Self {
         if request.until_idle {
             Self::Idle
+        } else if request.until_settled {
+            Self::Settled
+        } else if request.until_inbox {
+            Self::Inbox
+        } else if request.until_any {
+            Self::Any
         } else if let Some(round) = request.round {
             Self::Round(round)
         } else {
@@ -80,6 +185,30 @@ pub(super) async fn watch<W: Write>(
     stdout: &mut W,
 ) -> Result<(), CliError> {
     if request.targets.is_empty() {
+        if request.until_idle || request.until_settled || request.round.is_some() {
+            let target = Target::from_request(&request);
+            return fleet::watch_fleet(client, target, request.timeout_seconds, json, stdout).await;
+        }
+        if request.until_inbox {
+            return inbox_wait::watch_inbox(
+                client,
+                request.inbox_after,
+                request.timeout_seconds,
+                json,
+                stdout,
+            )
+            .await;
+        }
+        if request.until_any {
+            return combined::watch_any(
+                client,
+                request.inbox_after,
+                request.timeout_seconds,
+                json,
+                stdout,
+            )
+            .await;
+        }
         return stream(client, request.limit, json, stdout).await;
     }
     let target = Target::from_request(&request);

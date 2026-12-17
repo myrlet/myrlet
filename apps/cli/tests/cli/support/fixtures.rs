@@ -101,6 +101,52 @@ pub(crate) fn stats_value() -> Value {
     })
 }
 
+/// One Snapshot/List Task summary for fleet-wait stub scenarios.
+pub(crate) fn fleet_task_summary(
+    id: &str,
+    status: &str,
+    control_available: bool,
+    settled: u32,
+    observed: u32,
+) -> Value {
+    let current = if observed > settled {
+        json!(observed)
+    } else {
+        Value::Null
+    };
+    json!({
+        "id": id, "parentTaskId": null, "rootTaskId": id, "depth": 1,
+        "sourceTaskId": null, "dependencies": [], "blockedBy": [], "spaceId": "general",
+        "title": "Fleet Task", "kind": "execution", "status": status,
+        "createdAtMs": 10, "updatedAtMs": 20, "finishedAtMs": null, "archivedAtMs": null,
+        "claimedWorkerId": null, "slotId": null, "executorKind": null,
+        "claimReleasedAtMs": null, "workerOnline": true, "controlAvailable": control_available,
+        "cancelState": null,
+        "rounds": {
+            "current": current,
+            "observed": observed, "settled": settled,
+            "completedSteps": 0, "knownSteps": 0, "activeMs": 0, "usage": null
+        },
+        "activityCount": 0,
+        "subtree": {
+            "total": 1, "draft": 0, "held": 0, "queued": 0, "starting": 0,
+            "running": 0, "idle": 0, "closing": 0, "finished": 0, "cancelled": 0
+        }
+    })
+}
+
+/// One Inbox message fixture.
+pub(crate) fn inbox_message(id: &str, created_at_ms: i64, markdown: &str) -> Value {
+    json!({
+        "id": id,
+        "senderWorkerId": "0000000000000000",
+        "taskId": "VDEF9MW1430B91M0",
+        "markdown": markdown,
+        "createdAtMs": created_at_ms,
+        "readAtMs": null
+    })
+}
+
 pub(crate) fn task_list() -> Value {
     json!({
         "tasks":[{

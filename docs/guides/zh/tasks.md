@@ -272,12 +272,29 @@ myrlet --json watch '<task-id>' --until idle --timeout 600
 
 # 等待第 2 个 Round 持久结算
 myrlet --json watch '<task-id>' --round 2 --timeout 600
+
+# 整个任务集合：任一可见任务变为可操作的 idle
+myrlet --json watch --until idle --timeout 600
+
+# 整个任务集合：任一可见任务在等待开始后结算新的 Round
+myrlet --json watch --until settled --timeout 600
+
+# 整个任务集合：任一可见任务的该精确 Round 已结算
+myrlet --json watch --round 2 --timeout 600
+
+# 收件箱等待：cursor 或基线之后出现新的可见 Inbox 消息
+myrlet --json watch --until inbox --after '<inboxCursor>' --timeout 600
+
+# 组合等待：新的任务集合 Round 结算或新的 Inbox 消息
+myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
 ```
 
-- 默认定向等待只关心终态：`finished` 或 `cancelled`（协调任务为派生的 `finished`）。它不会因 Progress、Activity 或非终态状态变化而唤醒。
+- 默认定向等待只关心终态：`finished` 或 `cancelled`（协调任务为派生的 `finished`）。它不会因 Progress、Activity 或终态以外的状态变化而唤醒。
 - `--until idle` 等待当前连接证明存在可用的实时控制通道，并把该任务列入其交互式执行。它只使用 `liveTaskIds` 新鲜度数据，绝不使用存储或由心跳推断的执行状态。旧的 idle 采样或陈旧连接绝不满足它。该规则由 [Worker 协议](../../architecture/worker-protocol.md)定义。
 - `--round <n>` 只在该 Round 持久结算后唤醒。它是在读取 Round Result 并决定 Review/Fix 输入之前正确的边界。
-- 每次等待在重连后都会重读权威状态；SSE 事件只是失效提示。目标缺失或无权读取会直接失败。超时以 `8` 退出并输出决策对象，不是错误。确切输出与退出规则见 [CLI 参考 — Watch](../../../skills/myrlet/references/cli.md#watch)。
+- 省略任务 ID 并结合 `--until idle`、`--until settled` 或 `--round <n>` 时，每轮都会重新读取可见的非归档任务集合，因此等待开始后创建或变化的任务也会纳入。`--until settled` 以第一次成功读取的集合结算基线为准，只在更新的 Round 结算后唤醒；`--round <n>` 在任一可见任务的 Round `n` 持久结算后唤醒。打印决策前会重新权威读取候选任务，SSE 丢失不会隐藏唤醒。集合等待的决策带有 `remaining: []`。
+- `--until inbox` 轮询最新可见 Inbox 页，当存在比 `--after <cursor>`（或第一次成功读取建立的基线）更新的消息时唤醒。其决策带有 `messages` 元数据和 `inboxCursor`；把该 cursor 传给下一次 `--after`。`--until any` 组合任务集合结算基线与收件箱 cursor，在任一新的 Round 结算或新的 Inbox 消息时唤醒，返回 `outcome: "any"`，带有 `terminal` 和/或 `messages`。消息创建会在 Admin 流上发布现有的 `inbox.changed` 失效提示；等待使用权威读取，不依赖 SSE 送达。完整操作员收件箱需要 Admin 凭据；Owner 层级 Worker 凭据只能看到自己发送的消息（新发送的自发消息仍可能唤醒等待，但无法看到其他 Worker 发来的消息和 `inbox.changed`），因此 `--until inbox` 以及 `--until any` 的收件箱一侧属于 Admin/操作员等待，#326 的 Owner 收件箱要求仍需已批准的架构变更，当前仅部分满足。
+- 每次等待在重连后都会重读权威状态；SSE 事件只是失效提示。命名目标缺失或无权读取会直接失败。`--timeout` 统一限制定向、集合或 Inbox 等待；超时以 `8` 退出并输出决策对象，不是错误。确切输出与退出规则见 [CLI 参考 — Watch](../../../skills/myrlet/references/cli.md#watch)。
 
 ## Owner 驱动的 Review/Fix 示例
 

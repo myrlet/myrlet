@@ -1,8 +1,8 @@
-//! The one decision line a targeted `watch` prints.
+//! The one decision line a blocking `watch` prints.
 
 use std::io::{self, Write};
 
-use protocol::TaskState;
+use protocol::{InboxMessage, TaskId, TaskState, WorkerId};
 use serde::Serialize;
 
 use super::{sanitize_terminal, to_json};
@@ -14,6 +14,8 @@ pub enum WatchOutcome {
     Terminal,
     Idle,
     Round,
+    Inbox,
+    Any,
     Unavailable,
     Timeout,
 }
@@ -24,6 +26,8 @@ impl WatchOutcome {
             Self::Terminal => "terminal",
             Self::Idle => "idle",
             Self::Round => "round",
+            Self::Inbox => "inbox",
+            Self::Any => "any",
             Self::Unavailable => "unavailable",
             Self::Timeout => "timeout",
         }
@@ -78,7 +82,28 @@ impl WatchTerminal {
     }
 }
 
-/// The compact decision object a targeted `watch` emits on a match or timeout.
+/// One Inbox message observed by an Inbox or combined wait, without its Markdown body.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchInboxMessage {
+    pub id: String,
+    pub sender_worker_id: WorkerId,
+    pub task_id: TaskId,
+    pub created_at_ms: i64,
+}
+
+impl From<InboxMessage> for WatchInboxMessage {
+    fn from(message: InboxMessage) -> Self {
+        Self {
+            id: message.id,
+            sender_worker_id: message.sender_worker_id,
+            task_id: message.task_id,
+            created_at_ms: message.created_at_ms,
+        }
+    }
+}
+
+/// The compact decision object a blocking `watch` emits on a match or timeout.
 ///
 /// `terminal` holds only conditions confirmed by an authoritative Hub read; every other
 /// requested ID, including one whose state could not be verified, stays in `remaining` in
@@ -89,6 +114,12 @@ pub struct WatchDecision {
     pub outcome: WatchOutcome,
     pub terminal: Vec<WatchTerminal>,
     pub remaining: Vec<String>,
+    /// New Inbox messages observed on an Inbox or combined wake.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub messages: Vec<WatchInboxMessage>,
+    /// Cursor of the newest Inbox message in this decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox_cursor: Option<String>,
     /// Why the condition can no longer occur; present only for `unavailable`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -108,6 +139,36 @@ impl WatchDecision {
             outcome,
             terminal,
             remaining,
+            messages: Vec::new(),
+            inbox_cursor: None,
+            reason: None,
+        }
+    }
+
+    /// A wait that matched one or more new Inbox messages.
+    pub fn matched_inbox(messages: Vec<WatchInboxMessage>, inbox_cursor: Option<String>) -> Self {
+        Self {
+            outcome: WatchOutcome::Inbox,
+            terminal: Vec::new(),
+            remaining: Vec::new(),
+            messages,
+            inbox_cursor,
+            reason: None,
+        }
+    }
+
+    /// A combined wait that matched a fleet Round settlement, Inbox messages, or both.
+    pub fn matched_any(
+        terminal: Vec<WatchTerminal>,
+        messages: Vec<WatchInboxMessage>,
+        inbox_cursor: Option<String>,
+    ) -> Self {
+        Self {
+            outcome: WatchOutcome::Any,
+            terminal,
+            remaining: Vec::new(),
+            messages,
+            inbox_cursor,
             reason: None,
         }
     }
@@ -119,6 +180,8 @@ impl WatchDecision {
             outcome: WatchOutcome::Unavailable,
             terminal: Vec::new(),
             remaining,
+            messages: Vec::new(),
+            inbox_cursor: None,
             reason: Some(reason),
         }
     }
@@ -129,8 +192,16 @@ impl WatchDecision {
             outcome: WatchOutcome::Timeout,
             terminal: Vec::new(),
             remaining,
+            messages: Vec::new(),
+            inbox_cursor: None,
             reason: None,
         }
+    }
+
+    /// Attach the current Inbox cursor so the next wait can resume without a gap.
+    pub fn with_inbox_cursor(mut self, inbox_cursor: Option<String>) -> Self {
+        self.inbox_cursor = inbox_cursor;
+        self
     }
 
     pub fn timed_out(&self) -> bool {
@@ -159,6 +230,24 @@ pub fn watch_decision<W: Write>(
             .join(", ")
     };
     writeln!(out, "terminal: {terminal}")?;
+    if !decision.messages.is_empty() {
+        let messages = decision
+            .messages
+            .iter()
+            .map(|message| {
+                format!(
+                    "{} at {}",
+                    sanitize_terminal(&message.id),
+                    message.created_at_ms
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(out, "messages: {messages}")?;
+    }
+    if let Some(cursor) = &decision.inbox_cursor {
+        writeln!(out, "inboxCursor: {}", sanitize_terminal(cursor))?;
+    }
     if let Some(reason) = &decision.reason {
         writeln!(out, "reason: {}", sanitize_terminal(reason))?;
     }

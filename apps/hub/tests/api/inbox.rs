@@ -169,6 +169,52 @@ async fn worker_sender_needs_its_own_claimed_task_and_reads_only_its_own() {
 }
 
 #[tokio::test]
+async fn owner_inbox_listing_and_wait_visibility_stay_sender_scoped() {
+    let hub = start().await;
+    let (_owner_id, owner_credential, _owner_socket, _owner_connection, owner_task_id) =
+        owner_with_claimed_task(&hub).await;
+    let (_worker_id, worker_credential, _socket, _connection, task_id) =
+        worker_with_claimed_task(&hub).await;
+
+    let worker_message = hub
+        .request(
+            "POST",
+            "/v1/inbox",
+            Some(&worker_credential),
+            Some("kw"),
+            Some(&json!({ "markdown": "from worker", "taskId": task_id }).to_string()),
+        )
+        .await;
+    assert_eq!(worker_message.0, 201, "{}", worker_message.1);
+    let owner_message = hub
+        .request(
+            "POST",
+            "/v1/inbox",
+            Some(&owner_credential),
+            Some("ko"),
+            Some(&json!({ "markdown": "from owner", "taskId": owner_task_id }).to_string()),
+        )
+        .await;
+    assert_eq!(owner_message.0, 201, "{}", owner_message.1);
+
+    // Owner-tier reads remain sender-scoped, so only a self-sent message can wake it.
+    let owner_page = hub
+        .request("GET", "/v1/inbox", Some(&owner_credential), None, None)
+        .await;
+    assert_eq!(owner_page.0, 200, "{}", owner_page.1);
+    let owner_messages = owner_page.1["messages"].as_array().unwrap();
+    assert_eq!(owner_messages.len(), 1, "{}", owner_page.1);
+    assert_eq!(owner_messages[0]["markdown"], "from owner");
+
+    // Admin sees both Worker-originated messages and Owner messages.
+    let admin_page = hub
+        .request("GET", "/v1/inbox", Some(common::ADMIN), None, None)
+        .await;
+    assert_eq!(admin_page.0, 200, "{}", admin_page.1);
+    assert_eq!(admin_page.1["messages"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn only_admin_marks_and_only_the_sender_edits() {
     let hub = start().await;
     let (_worker_id, credential, _socket, _connection, task_id) =

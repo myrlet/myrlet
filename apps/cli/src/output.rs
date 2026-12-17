@@ -37,7 +37,9 @@ pub use tasks::{
     bundle_import, round_detail, round_list, task_activity, task_eligibility, task_list, task_read,
     task_receipt, task_record, task_tree, task_trigger,
 };
-pub use watch::{watch_decision, WatchCondition, WatchDecision, WatchOutcome, WatchTerminal};
+pub use watch::{
+    watch_decision, WatchCondition, WatchDecision, WatchInboxMessage, WatchOutcome, WatchTerminal,
+};
 
 pub(crate) fn to_json<W: Write, T: Serialize>(out: &mut W, value: &T) -> io::Result<()> {
     serde_json::to_writer(&mut *out, value).map_err(io::Error::other)?;
