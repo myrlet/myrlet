@@ -594,7 +594,7 @@
   overflow: hidden;
 }
 .context-plan:is(:hover, :focus-visible) { background: var(--bg-hover); box-shadow: 0 0 0 4px var(--bg-hover); }
-.context-state + .context-rows { margin-top: var(--space-1); }
+.context-state + .context-row { margin-top: var(--space-1); }
 .context-toggle { flex: none; }
 @media (max-width: 420px) {
   .context-toggle { font-size: var(--type-meta); gap: var(--space-1); padding-inline: 0; }

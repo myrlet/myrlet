@@ -461,3 +461,15 @@
     gap: 4px;
   }
 }
+
+.activity-waiting { padding-block: var(--space-5); }
+.activity-waiting p { margin: 0 0 var(--space-2); }
+.activity-waiting .text-muted { font-size: var(--type-fact); }
+.activity-excerpt {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}

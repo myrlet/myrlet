@@ -45,7 +45,8 @@ describe("RunTelemetry", () => {
 
   it("keeps unreported Round usage absent rather than zero", () => {
     render(<RunTelemetry onCopyText={copy} task={taskWithOutcome("completed")} />);
-    expect(screen.getByText("Not reported")).toBeTruthy();
+    expect(screen.queryByText("Not reported")).toBeNull();
+    expect(screen.queryByRole("heading", { name: /Usage/ })).toBeNull();
   });
 });
 

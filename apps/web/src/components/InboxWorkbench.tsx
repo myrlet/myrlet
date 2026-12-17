@@ -193,9 +193,13 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
                   <time className="tabular">{formatCompactDateTime(current.createdAtMs)}</time>
                 </button>
               }>
+                <strong>{taskTitle(current.taskId)}</strong>
                 <dl className="context-values">
                   <div><dt>Task</dt><dd className="mono">{current.taskId}</dd></div>
-                  <div><dt>Worker</dt><dd className="mono">{current.senderWorkerId}</dd></div>
+                  {machines.get(current.senderWorkerId)?.name?.trim() && (
+                    <div><dt>Worker</dt><dd>{machines.get(current.senderWorkerId)?.name}</dd></div>
+                  )}
+                  <div><dt>Worker ID</dt><dd className="mono">{current.senderWorkerId}</dd></div>
                   <div><dt>Sent</dt><dd>{formatTimestamp(current.createdAtMs)}</dd></div>
                   <div><dt>Shared status</dt><dd>{current.readAtMs === null ? "Unread" : `Read ${formatTimestamp(current.readAtMs)}`}</dd></div>
                 </dl>

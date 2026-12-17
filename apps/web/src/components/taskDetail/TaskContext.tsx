@@ -1,7 +1,7 @@
 import { WorkerMark } from "../workers/WorkerMark";
 import { ModelGlyph } from "../workers/ModelGlyph";
 import { useMemo, useState, type ReactNode } from "react";
-import { formatRelativeTime, formatTimestamp, slotLabel } from "../../format";
+import { formatTimestamp, slotLabel } from "../../format";
 import { CalendarClock, ChevronDown, ChevronRight, Copy, Monitor, Timer, Clock3 } from "lucide-react";
 import type { TaskRecord } from "../../api/types";
 import { TaskStatusBadge } from "../StatusBadge";
@@ -60,7 +60,11 @@ export function TaskContext({
   const live = task.kind === "execution" ? isLiveStatus(task.status) : false;
   // Share the displayed value only at the current precision, never while the
   // wall clock is ticking. Neither measure substitutes for missing telemetry.
-  const sameTime = !live && m.activeTime !== "—" && m.activeTime === m.duration;
+  const active = m.activeTime !== "—" ? m.activeTime : null;
+  const duration = live ? m.elapsed : m.duration;
+  const sameTime = !live && active === duration;
+  const online = task.workerOnline && m.worker.online !== false;
+  const controllable = connected && online && task.controlAvailable;
   const [expanded, setExpanded] = useState(initiallyExpanded);
   const routing = [
     ["Preferred model", task.task.execution?.preferredModel],
@@ -137,42 +141,33 @@ export function TaskContext({
           </button>
         )}
       </header>
-      {(live || m.duration) && (
+      {(live || m.duration) && (active || duration) && (
         <dl className="context-times tabular">
-          <div title={sameTime ? "Active time and recorded duration at display precision" : "Measured execution across rounds"}>
+          {active && <div title={sameTime ? "Active time and recorded duration at display precision" : "Measured execution across rounds"}>
             <dt><Timer size={13} aria-hidden /> {sameTime ? "Active time & duration" : "Active time"}</dt>
-            <dd>{m.activeTime}</dd>
-          </div>
-          {!sameTime && (
+            <dd>{active}</dd>
+          </div>}
+          {!sameTime && duration && (
             <div title={live ? "Time since the claim, including idle time" : "Recorded duration"}>
               <dt><Clock3 size={13} aria-hidden /> {live ? "Elapsed" : "Duration"}</dt>
-              <dd>{(live ? m.elapsed : m.duration) ?? "—"}</dd>
+              <dd>{duration}</dd>
             </div>
           )}
         </dl>
       )}
       {children}
-      {m.stateFacts && m.status !== "running" && task.workerOnline && m.worker.online !== false && (
-        <p className="context-state" role="status" data-state={m.statusTone} title={m.stateFacts.detail}>
-          {m.status === "idle" && task.workerOnline && task.controlAvailable && connected
-            ? "Waiting for input" : m.stateFacts.detail}
-        </p>
+      {m.stateFacts && online && (m.status === "starting" || m.status === "closing") && (
+        <p className="context-state" role="status" data-state={m.statusTone}>{m.stateFacts.detail}</p>
       )}
-      {task.kind === "execution" && task.claimedWorkerId !== null && (live || task.claimReleasedAtMs === null) && (
-        <div className="context-rows">
-          <div className="context-row" title="The claim is released only when the Worker proves it is safe">
-            <span>Claim</span>
-            <span className="tabular">
-              {task.claimReleasedAtMs === null ? "Retained" : `Released ${formatRelativeTime(task.claimReleasedAtMs)}`}
-            </span>
-          </div>
-          {live && (
-            <div className="context-row">
-              <span>Live control</span>
-              <span>{connected && task.workerOnline && task.controlAvailable ? "Available" : "Unconfirmed"}</span>
-            </div>
-          )}
+      {m.status === "idle" && controllable && <p className="context-state">Waiting for input</p>}
+      {live && online && (
+        <div className="context-row">
+          <span>Live control</span>
+          <span>{controllable ? "Available" : "Unconfirmed"}</span>
         </div>
+      )}
+      {!live && task.claimedWorkerId && task.claimReleasedAtMs === null && (
+        <p className="context-state">Worker still holds this slot</p>
       )}
       {m.status === "queued" && !queueInReader && (
         <CapabilityDiagnostic
@@ -192,7 +187,7 @@ export function TaskContext({
       )}
       {m.status === "cancelled" && !cancellationInReader && <CancellationDiagnostic task={task} />}
       {live && (task.workerOnline === false || m.worker.online === false) && (
-        <p>Worker offline · Last observed {m.statusLabel.toLowerCase()}; this does not prove the execution stopped.</p>
+        <p>Worker offline · Last seen {m.statusLabel.toLowerCase()}</p>
       )}
       <TaskRelatedResources related={related} />
       <Relations

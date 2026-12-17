@@ -117,8 +117,8 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
   const queueInReader = mode === "Activity" && showQueue;
   const activityLabel = showBlockers ? "Blockers" : showQueue ? "Queue" : "Activity";
   const blockersInReader = mode === "Activity" && showBlockers;
-  const cancelledWithoutOutput = task?.status === "cancelled" && !hasResult(task) &&
-    !task.deliverable.artifacts.length && !task.deliverable.links.length;
+  const hasOutput = task && (hasResult(task) || task.deliverable.artifacts.length > 0 || task.deliverable.links.length > 0);
+  const cancelledWithoutOutput = task?.status === "cancelled" && !hasOutput;
   const total = reading?.order.length ?? 0;
   const selectedRound = choice?.round ?? task?.rounds.current ?? task?.rounds.observed ?? 0;
   const roundRead = useRoundDetail({
@@ -413,6 +413,11 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                         task={task}
                         clientRef={clientRef}
                         activityHint={hub.activityHint}
+                        fallback={isLiveState(task) && (hasOutput || hasInstructions) ? {
+                          label: hasOutput ? "View deliverables" : "View instructions",
+                          text: hasOutput ? task.deliverable.result?.markdown ?? "" : task.task.prompt,
+                          open: () => openView(hasOutput ? "Deliverables" : "Instructions"),
+                        } : undefined}
                         onCopyText={onCopyText}
                       />
                     )}
