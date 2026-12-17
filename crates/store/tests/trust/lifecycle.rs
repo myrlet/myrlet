@@ -337,7 +337,7 @@ async fn os_family_never_changes_claims_or_authorization_outcomes() {
                 protocol::OsFamily::Macos
             })
         );
-        assert!(detail.worker.may_receive_work());
+        assert!(detail.worker.is_schedulable());
         assert!(store
             .scheduling_workers(HashSet::new())
             .await
