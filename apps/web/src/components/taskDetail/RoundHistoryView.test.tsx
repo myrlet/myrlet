@@ -193,6 +193,30 @@ it("shows a shared outcome once only for a complete history, retaining individua
   expect(screen.queryByTitle("All rounds have results")).toBeNull();
 });
 
+it("keeps a live ninth Round distinct from eight idle outcomes and reveals exceptions", async () => {
+  const hub = client();
+  const rounds = Array.from({ length: 8 }, (_, i) => summary(i + 1, (i + 1) * 1000 + 500, "idle"));
+  const open = summary(9, null, null);
+  vi.mocked(hub.getTaskRounds).mockResolvedValue({ rounds: [...rounds, open], nextAfter: null });
+  const clientRef = { current: hub };
+  const list = (completedSteps: number) => <RoundList task={makeTaskRecord("t_rounds", {
+    rounds: emptyRoundStats({ observed: 9, current: 9, settled: 8, completedSteps }),
+  })} clientRef={clientRef} active={false} selectedNumber={9} select={vi.fn()} />;
+  const view = render(list(8));
+  const live = await screen.findByRole("button", { name: "Round 9, Open" });
+  expect(live.querySelector(".round-row-outcome")?.textContent).toBe("Open");
+  expect(screen.getByText("8/9 settled").title).toContain("Idle");
+  expect(screen.getByTitle("All settled rounds have results")).toBeTruthy();
+  expect(view.container.querySelectorAll(".round-row-time svg")).toHaveLength(0);
+  expect(view.container.querySelectorAll(".round-row-outcome")).toHaveLength(1);
+  expect(screen.queryByTitle("All rounds have results")).toBeNull();
+  vi.mocked(hub.getTaskRounds).mockResolvedValue({ rounds: [summary(1, 1500, "interrupted"), ...rounds.slice(1), open], nextAfter: null });
+  view.rerender(list(9));
+  await screen.findByText("Interrupted");
+  expect(view.container.querySelectorAll(".round-row-outcome")).toHaveLength(2);
+  expect(screen.getByText("8/9 settled").title).toContain("7 Idle");
+});
+
 it("uses the same ordered, weighted step report in both panes even if the summary lags", async () => {
   const hub = client();
   vi.mocked(hub.getTaskRound).mockResolvedValueOnce({

@@ -102,13 +102,17 @@ export function RoundList({ task, clientRef, active, selectedNumber, selectedDet
     ? selectedDetail : null;
   const report = detail && stepReport(detail.progress, task.kind === "execution" ? task.status : "finished", detail.endedAtMs === null);
   const rounds = detail ? summaries.map(round => round.number === selectedNumber ? detail : round) : summaries;
-  // Only hoist facts shared by the entire history. A partial page or a newly
-  // opened round must never inherit the preceding rounds' outcome.
-  const complete = !hasMore && rounds.length > 1 && rounds.length === stats.observed &&
-    stats.settled === stats.observed && rounds.every(round => round.endedAtMs !== null);
-  const commonReason = complete && rounds.every(round => round.reason === rounds[0].reason) ? rounds[0].reason : null;
+  // A live tail must never inherit the settled rows' shared outcome.
+  const settled = rounds.filter(round => round.endedAtMs !== null);
+  const complete = !hasMore && rounds.length === stats.observed && settled.length === stats.settled &&
+    rounds.every(round => (round.endedAtMs === null) === (round.number === stats.current));
+  const commonReason = complete && rounds.length > 1 && stats.current == null &&
+    rounds.every(round => round.reason === rounds[0].reason) ? rounds[0].reason : null;
+  const idleCount = settled.filter(round => round.reason === "idle").length;
+  const repeatedIdle = complete && idleCount > 1 && idleCount > settled.length / 2;
   const only = !hasMore && rounds.length === 1 && stats.observed === 1 ? rounds[0] : null;
-  const allResults = complete && rounds.every(round => round.hasResult);
+  const sharedResults = complete && settled.length > 1 && settled.every(round => round.hasResult);
+  const resultLabel = stats.current == null ? "All rounds have results" : "All settled rounds have results";
   const singleOutcome = only && only.reason !== task.status
     ? only.reason ? ROUND_END_REASON_LABELS[only.reason] : roundOutcomeLabel(null, only.endedAtMs)
     : undefined;
@@ -142,6 +146,7 @@ export function RoundList({ task, clientRef, active, selectedNumber, selectedDet
   const selectedLoaded = rounds.some(round => round.number === selectedNumber);
   const sourceBeyondPage = canHighlight && hasMore && highlighted != null && highlighted <= stats.observed &&
     !rounds.some(round => round.number === highlighted);
+  const outcomeHint = reason || (repeatedIdle ? `${idleCount} Idle` : null);
   const totals = reason ? `${stats.settled} · ${reason}` : `${formatRoundTotals(stats)} settled`;
   // Round detail already contains its authoritative summary. Keep it visible
   // beyond the page boundary without walking every intervening cursor.
@@ -225,15 +230,15 @@ export function RoundList({ task, clientRef, active, selectedNumber, selectedDet
 
   return (
     <section ref={list} className="round-history-list" aria-label="Round history" onKeyDown={navigate}
-      data-common={commonReason || undefined} data-single={only ? true : undefined}>
+      data-common={commonReason || repeatedIdle || undefined} data-single={only ? true : undefined}>
       {stats.observed > 1 && <header className="round-history-head">
         <span className="round-history-title">Rounds</span>
-        <span className="round-history-count tabular" title={`${formatRoundTotals(stats)} settled`}>
+        <span className="round-history-count tabular" title={[`${formatRoundTotals(stats)} settled`, outcomeHint].filter(Boolean).join(" · ")}>
           {sourceBeyondPage ? `Source · ${highlighted}` : totals}
         </span>
-        {allResults && (
-          <span className="round-all-results" title="All rounds have results">
-            <FileText size={13} aria-label="All rounds have results" />
+        {sharedResults && (
+          <span className="round-all-results" title={resultLabel}>
+            <FileText size={13} aria-label={resultLabel} />
           </span>
         )}
         {latest > 1 && (
@@ -274,8 +279,8 @@ export function RoundList({ task, clientRef, active, selectedNumber, selectedDet
               repeatDate={index > 0 && formatTimestamp(rounds[index - 1].startedAtMs).slice(0, 10) ===
                 formatTimestamp(round.startedAtMs).slice(0, 10)}
               report={round === detail ? report : null}
-              commonOutcome={commonReason !== null || only !== null}
-              allResults={allResults}
+              commonOutcome={commonReason !== null || only !== null || (repeatedIdle && round.reason === "idle")}
+              allResults={sharedResults && round.endedAtMs !== null}
               showSeconds={[rounds[index - 1], rounds[index + 1]].some(other =>
                 other && Math.floor(other.startedAtMs / 60000) === Math.floor(round.startedAtMs / 60000))}
               selected={active && round.number === selectedNumber}

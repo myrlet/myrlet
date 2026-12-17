@@ -99,15 +99,24 @@
 .round-all-results { color: var(--text-muted); }
 .round-row-date { white-space: nowrap; color: var(--text-muted); font-size: var(--type-meta); font-weight: 400; }
 @media (min-width: 761px) {
-  .round-history-list[data-common] .round-row {
-    grid-template-columns: minmax(0, 1fr) auto minmax(4ch, auto);
-    min-height: var(--control-compact);
-    padding-block: var(--space-2);
-  }
-  .round-history-list[data-common] .round-row-duration { grid-column: 2; }
-  .round-history-list[data-common] .round-row-steps { min-width: 4ch; }
   .round-row:not(:has(.round-row-steps)) { grid-template-columns: minmax(0, 1fr) auto auto; }
   .round-row:not(:has(.round-row-steps)) .round-row-duration { grid-column: auto; }
+  .round-history-list[data-common] { max-height: max(36vh, min(360px, 45vh)); }
+  /* Keep the duration column aligned even when only some rounds have a plan. */
+  .round-history-list[data-common] .round-list {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 0 var(--space-2);
+    & li, & .round-row {
+      display: grid;
+      grid-column: 1 / -1;
+      grid-template-columns: subgrid;
+    }
+    & .round-row { min-height: var(--control-compact); padding-block: var(--space-1); }
+    & .round-row-duration { grid-area: 1 / 2; text-align: end; }
+    & .round-row[data-open] .round-row-duration { display: none; }
+    & .round-row[data-open] .round-row-outcome { grid-area: 1 / 2; }
+    & .round-row-steps, & .round-row-outcome { grid-column: 3; }
+  }
 }
 
 .round-history-list[data-single] { padding-block: var(--space-1); }
@@ -277,7 +286,7 @@
     min-width: 58px;
   }
   .round-history-list:not([data-single]) .round-row-time { flex-direction: column; gap: 0; font-size: var(--type-fact); white-space: nowrap; }
-  .round-history-list[data-common] .round-row .round-row-duration,
+  .round-history-list[data-common] .round-row:not(:has(.round-row-outcome)) .round-row-duration,
   .round-history-list:not([data-single]) .round-row:not(:has(.round-row-steps)) .round-row-duration { display: inline; }
   .round-history-list:not([data-single]) .round-row-steps { flex-direction: column-reverse; gap: var(--space-1); white-space: nowrap; }
   .round-history-list:not([data-single]) .round-completion { width: 42px; }
