@@ -17,12 +17,6 @@ on:
 permissions:
   contents: read
 
-# PR runs share a group and cancel older runs. Main runs use unique run IDs;
-# per-job groups cancel stale builds while publication jobs are never interrupted.
-concurrency:
-  group: ci-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
-
 env:
   REGISTRY: ghcr.io
   BINARIES: hub worker myrlet
@@ -192,6 +186,9 @@ jobs:
   docs:
     name: Docs
     if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    concurrency:
+      group: ci-docs-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -764,6 +761,9 @@ jobs:
     name: Docker gate
     if: github.event_name == 'pull_request' && always()
     needs: [changes, build-web, build-linux-binaries, docker-build]
+    concurrency:
+      group: ci-docker-gate-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
