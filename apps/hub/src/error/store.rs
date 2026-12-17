@@ -151,6 +151,16 @@ impl From<StoreError> for ApiError {
                 "LinkLimitExceeded",
                 "the Task already has the maximum number of Links",
             ),
+            StoreError::InboxAlreadyAnswered => (
+                StatusCode::CONFLICT,
+                "InboxAlreadyAnswered",
+                "the Inbox decision request already has an answer",
+            ),
+            StoreError::InboxWithdrawn => (
+                StatusCode::CONFLICT,
+                "InboxWithdrawn",
+                "the Inbox decision request was withdrawn",
+            ),
             StoreError::InvalidInput(_) => {
                 unreachable!("handled before the fixed-message match")
             }

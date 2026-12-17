@@ -60,6 +60,8 @@ pub(crate) struct Hub {
     pub(crate) inbox_page_size: Arc<Mutex<Option<usize>>>,
     /// Delay `GET /v1/inbox` cursor (later-page) responses to exercise deadlines.
     pub(crate) inbox_page_delay: Arc<Mutex<Option<std::time::Duration>>>,
+    /// Per-Task rows returned by `GET /v1/inbox/summary`.
+    pub(crate) inbox_summary: Arc<Mutex<Vec<Value>>>,
     /// Upcoming retryable `503` replies for `GET /v1/inbox` cursor (later-page) reads.
     pub(crate) inbox_page_failures: Arc<Mutex<usize>>,
 
@@ -236,6 +238,7 @@ pub(crate) fn router(hub: Hub) -> Router {
     let inbox_messages_by_id = Arc::clone(&hub.inbox_messages);
     let inbox_page_size = Arc::clone(&hub.inbox_page_size);
     let inbox_page_delay = Arc::clone(&hub.inbox_page_delay);
+    let inbox_summary = Arc::clone(&hub.inbox_summary);
     let inbox_page_failures = Arc::clone(&hub.inbox_page_failures);
     let fleet_page_size = Arc::clone(&hub.fleet_page_size);
     let fleet_page_delay = Arc::clone(&hub.fleet_page_delay);
@@ -674,6 +677,55 @@ pub(crate) fn router(hub: Hub) -> Router {
             }),
         )
         .route(
+            "/v1/inbox/summary",
+            get(
+                move |axum::extract::Query(_query): axum::extract::Query<HashMap<String, String>>| {
+                    let inbox_summary = Arc::clone(&inbox_summary);
+                    async move {
+                        Json(json!({
+                            "tasks": inbox_summary.lock().unwrap().clone(),
+                            "nextCursor": null,
+                        }))
+                    }
+                },
+            ),
+        )
+        .route(
+            "/v1/inbox/:id/answer",
+            post(
+                |axum::extract::Path(id): axum::extract::Path<String>,
+                 Json(body): Json<Value>| async move {
+                    let mut answer = json!({
+                        "answeredBy": {"kind": "admin"},
+                        "answeredAtMs": 700,
+                        "appendResult": {
+                            "taskId": "R1DX502S605EFK24",
+                            "requestId": format!("inbox_{id}"),
+                            "operation": "append",
+                            "outcome": "accepted",
+                            "startsRound": false,
+                        },
+                    });
+                    if let Some(choice) = body.get("choiceId") {
+                        answer["choiceId"] = choice.clone();
+                    }
+                    if let Some(text) = body.get("text") {
+                        answer["text"] = text.clone();
+                    }
+                    Json(json!({
+                        "id": id,
+                        "senderWorkerId": "0000000000000000",
+                        "taskId": "R1DX502S605EFK24",
+                        "markdown": "Which build?",
+                        "createdAtMs": 100,
+                        "readAtMs": null,
+                        "decision": {"choices": [{"id": "publish", "label": "Publish now"}]},
+                        "answer": answer,
+                    }))
+                },
+            ),
+        )
+        .route(
             "/v1/inbox/:id",
             get(move |axum::extract::Path(id): axum::extract::Path<String>| {
                 let inbox_messages = Arc::clone(&inbox_messages_by_id);
@@ -688,6 +740,7 @@ pub(crate) fn router(hub: Hub) -> Router {
             .patch(
                 |axum::extract::Path(id): axum::extract::Path<String>,
                  Json(body): Json<Value>| async move {
+                    let withdrawn = body["withdraw"].as_bool().unwrap_or(false);
                     Json(json!({
                         "id": id,
                         "senderWorkerId": "0000000000000000",
@@ -695,6 +748,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                         "markdown": "note",
                         "createdAtMs": 100,
                         "readAtMs": body["read"].as_bool().unwrap_or(false).then_some(400),
+                        "withdrawnAtMs": withdrawn.then_some(500),
                     }))
                 },
             ),

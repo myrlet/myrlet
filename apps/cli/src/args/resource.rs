@@ -6,7 +6,7 @@
 
 use clap::builder::BoolishValueParser;
 use clap::Args;
-use protocol::{PermissionTier, SpaceAccessLevel, SpaceId};
+use protocol::{InboxChoice, InboxDecision, PermissionTier, SpaceAccessLevel, SpaceId};
 
 use super::locator::{tokens, worker_id as parse_worker_id, Target};
 use super::task::TaskEdit;
@@ -93,6 +93,20 @@ pub(super) struct CreateArgs {
     /// Originating Task the sending Worker claimed (required for message)
     #[arg(long, help_heading = "Message")]
     task_id: Option<protocol::TaskId>,
+    /// Explicit message intent: notice (default) or decision
+    #[arg(long, help_heading = "Message", value_parser = tokens(
+        &["notice", "decision"],
+        |raw| matches!(raw, "notice" | "decision").then(|| raw.to_string()),
+    ))]
+    intent: Option<String>,
+    /// Suggested decision choice as ID=LABEL (repeatable; requires --intent decision)
+    #[arg(
+        long = "choice",
+        value_name = "ID=LABEL",
+        allow_hyphen_values = true,
+        help_heading = "Message"
+    )]
+    choices: Vec<String>,
     /// Key for retrying a Task or message creation
     #[arg(long)]
     idempotency_key: Option<String>,
@@ -137,10 +151,39 @@ impl CreateArgs {
             reject("create message", &task)?;
             reject("create message", &schedule)?;
             reject("create message", &[name, description, local])?;
+            let intent = self.intent.as_deref().unwrap_or("notice");
+            let decision = match intent {
+                "notice" => {
+                    if !self.choices.is_empty() {
+                        return Err(usage("--choice requires --intent decision"));
+                    }
+                    None
+                }
+                "decision" => {
+                    let mut choices = Vec::with_capacity(self.choices.len());
+                    for raw in self.choices {
+                        let (id, label) = match raw.split_once('=') {
+                            Some((id, label))
+                                if !id.trim().is_empty() && !label.trim().is_empty() =>
+                            {
+                                (id, label)
+                            }
+                            _ => return Err(usage("--choice must use nonblank ID=LABEL")),
+                        };
+                        choices.push(InboxChoice {
+                            id: id.to_owned(),
+                            label: label.to_owned(),
+                        });
+                    }
+                    Some(InboxDecision { choices })
+                }
+                _ => unreachable!("clap validates --intent"),
+            };
             return Ok(CreateCommand::Message {
                 request: protocol::CreateMessageRequest {
                     task_id: required(self.task_id, "create message", "--task-id")?,
                     markdown: required(self.message, "create message", "--message")?,
+                    decision,
                 },
                 idempotency_key: self.idempotency_key,
             });
@@ -150,6 +193,8 @@ impl CreateArgs {
             &[
                 ("--task-id", self.task_id.is_some()),
                 ("--message", self.message.is_some()),
+                ("--intent", self.intent.is_some()),
+                ("--choice", !self.choices.is_empty()),
             ],
         )?;
         let accepts_key = matches!(&self.target, Target::Task(word) if word == "task")
@@ -248,11 +293,14 @@ pub(super) struct UpdateArgs {
     #[command(flatten, next_help_heading = "Task")]
     task: TaskEdit,
     /// Mark the shared message read (Admin only)
-    #[arg(long, help_heading = "Message", conflicts_with = "unread")]
+    #[arg(long, help_heading = "Message", conflicts_with_all = ["unread", "withdraw"])]
     read: bool,
     /// Mark the shared message unread (Admin only)
-    #[arg(long, help_heading = "Message")]
+    #[arg(long, help_heading = "Message", conflicts_with = "withdraw")]
     unread: bool,
+    /// Withdraw the sending Worker's own unanswered decision request
+    #[arg(long, help_heading = "Message", conflicts_with_all = ["read", "unread"])]
+    withdraw: bool,
     /// Key for retrying a Task or message edit
     #[arg(long)]
     idempotency_key: Option<String>,
@@ -405,18 +453,31 @@ impl UpdateArgs {
             reject(form, &[schedule_flag])?;
         }
         if !matches!(self.target, Target::Message(_)) {
-            reject(form, &[("--read", self.read), ("--unread", self.unread)])?;
+            reject(
+                form,
+                &[
+                    ("--read", self.read),
+                    ("--unread", self.unread),
+                    ("--withdraw", self.withdraw),
+                ],
+            )?;
         }
         reject(form, &inapplicable)?;
         Ok(match self.target {
             Target::Message(id) => {
-                if !self.read && !self.unread {
-                    return Err(usage("update message:<id> requires --read or --unread"));
-                }
+                let request = if self.withdraw {
+                    protocol::UpdateMessageRequest::Withdraw(true)
+                } else if self.read || self.unread {
+                    protocol::UpdateMessageRequest::Read(self.read)
+                } else {
+                    return Err(usage(
+                        "update message:<id> requires --read, --unread, or --withdraw",
+                    ));
+                };
                 UpdateCommand::Message {
                     id,
                     idempotency_key: self.idempotency_key,
-                    request: protocol::UpdateMessageRequest::Read(self.read),
+                    request,
                 }
             }
             Target::Schedule(id) => {

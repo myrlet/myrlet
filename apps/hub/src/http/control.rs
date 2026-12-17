@@ -78,6 +78,29 @@ fn interrupt_state(target: &ControlTarget) -> Result<(), ApiError> {
     }
 }
 
+/// Forward one Inbox answer to its immutable originating Task through the ordinary Append
+/// control path, preserving its authorization, correlation, and outcome semantics.
+pub(crate) async fn append_for_inbox(
+    state: &HubState,
+    task_id: protocol::TaskId,
+    credential: store::access::Coordinator,
+    request_id: String,
+    message: String,
+) -> Result<TaskControlReply, ApiError> {
+    let target = state
+        .store
+        .control_target(task_id.clone(), credential)
+        .await?;
+    let payload = TaskControlPayload {
+        task_id,
+        request_id,
+        operation: ControlOperation::Append,
+        message: Some(message),
+        after_round: None,
+    };
+    Ok(answer(state, &target, payload).await)
+}
+
 /// Answer one authorized request: locally when the claim or state rules it out, else by
 /// relay.
 async fn answer(

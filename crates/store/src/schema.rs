@@ -255,11 +255,30 @@ CREATE TABLE inbox_messages (
     sender_worker_id TEXT NOT NULL REFERENCES workers(worker_id),
     task_id          TEXT NOT NULL REFERENCES tasks(id),
     markdown         TEXT NOT NULL,
+    decision_json    TEXT,
     created_at_ms    INTEGER NOT NULL,
-    read_at_ms       INTEGER
+    read_at_ms       INTEGER,
+    withdrawn_at_ms  INTEGER
 );
 CREATE INDEX idx_inbox_created ON inbox_messages(created_at_ms, id);
 CREATE INDEX idx_inbox_sender ON inbox_messages(sender_worker_id, created_at_ms, id);
+CREATE INDEX idx_inbox_task ON inbox_messages(task_id, created_at_ms, id);
+
+-- At most one durable answer per decision message; never overwritten or deleted.
+CREATE TABLE inbox_answers (
+    message_id          TEXT PRIMARY KEY NOT NULL REFERENCES inbox_messages(id) ON DELETE CASCADE,
+    choice_id           TEXT,
+    text                TEXT,
+    responder_kind      TEXT NOT NULL CHECK (responder_kind IN ('admin', 'worker')),
+    responder_worker_id TEXT REFERENCES workers(worker_id),
+    answered_at_ms      INTEGER NOT NULL,
+    append_json         TEXT NOT NULL,
+    CHECK ((choice_id IS NOT NULL) + (text IS NOT NULL) = 1),
+    CHECK (
+        (responder_kind = 'admin' AND responder_worker_id IS NULL)
+        OR (responder_kind = 'worker' AND responder_worker_id IS NOT NULL)
+    )
+);
 
 CREATE TABLE IF NOT EXISTS capabilities (
     name          TEXT PRIMARY KEY NOT NULL,
@@ -429,6 +448,7 @@ mod tests {
             "task_rounds",
             "task_claims",
             "inbox_messages",
+            "inbox_answers",
             "admin_credentials",
         ] {
             assert!(
@@ -462,6 +482,8 @@ mod tests {
             .collect();
         assert!(!inbox_columns.contains(&"updated_at_ms".to_string()));
         assert!(inbox_columns.contains(&"read_at_ms".to_string()));
+        assert!(inbox_columns.contains(&"decision_json".to_string()));
+        assert!(inbox_columns.contains(&"withdrawn_at_ms".to_string()));
         let grants_sql: String = conn
             .query_row(
                 "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'space_worker_grants'",

@@ -22,10 +22,12 @@ fn label(command: &Command) -> &'static str {
         Command::Pair { .. } => "pair",
         Command::ImportWorker { .. } => "import worker",
         Command::List(ListCommand::Tasks { .. }) => "list tasks",
-        Command::List(ListCommand::Messages { .. }) => "list messages",
+        Command::List(ListCommand::Messages { summary: false, .. }) => "list messages",
+        Command::List(ListCommand::Messages { summary: true, .. }) => "list messages --summary",
         Command::Show(ShowCommand::Message { .. }) => "show message",
         Command::Create(CreateCommand::Message { .. }) => "create message",
         Command::Update(UpdateCommand::Message { .. }) => "update message",
+        Command::Answer(_) => "answer",
         Command::List(ListCommand::Workers) => "list workers",
         Command::List(ListCommand::Spaces) => "list spaces",
         Command::List(ListCommand::Prompts) => "list prompts",
@@ -109,6 +111,43 @@ fn every_command_parses_to_its_operation() {
     let cases: &[(&[&str], &str)] = &[
         (&["list", "tasks"], "list tasks"),
         (&["list", "messages", "--limit", "10"], "list messages"),
+        (
+            &["list", "messages", "--summary", "--limit", "10"],
+            "list messages --summary",
+        ),
+        (
+            &[
+                "create",
+                "message",
+                "--task-id",
+                "R1DX502S605EFK24",
+                "--message",
+                "Which build?",
+                "--intent",
+                "decision",
+                "--choice",
+                "publish=Publish now",
+            ],
+            "create message",
+        ),
+        (
+            &[
+                "answer",
+                "message:msg_0123456789abcdef0123456789abcdef",
+                "--choice-id",
+                "publish",
+            ],
+            "answer",
+        ),
+        (
+            &[
+                "answer",
+                "message:msg_0123456789abcdef0123456789abcdef",
+                "--text",
+                "Send it to staging first",
+            ],
+            "answer",
+        ),
         (
             &[
                 "create",

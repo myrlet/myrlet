@@ -28,6 +28,7 @@ const COMMANDS: &[&str] = &[
     "rounds",
     "eligibility",
     "append",
+    "answer",
     "pause",
     "close",
     "watch",

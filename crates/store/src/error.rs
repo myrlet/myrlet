@@ -55,6 +55,10 @@ pub enum StoreError {
     LinkConflict,
     #[error("the Task already has the maximum number of Links")]
     LinkLimitExceeded,
+    #[error("the Inbox decision request already has an answer")]
+    InboxAlreadyAnswered,
+    #[error("the Inbox decision request was withdrawn")]
+    InboxWithdrawn,
     #[error("invalid input: {0}")]
     InvalidInput(String),
     #[error("internal store failure: {0}")]

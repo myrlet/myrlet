@@ -110,10 +110,6 @@ fn event_stream(
                 break;
             }
             if let Some(event) = next {
-                // An Owner can read sent messages but must never see global Inbox activity.
-                if event.kind == store::inbox::EVENT_INBOX_CHANGED && !matches!(auth, StreamAuth::Admin(_)) {
-                    continue;
-                }
                 let Ok(frame) = Event::default().event(&event.kind).json_data(&event) else { break };
                 yield Ok(frame);
             }

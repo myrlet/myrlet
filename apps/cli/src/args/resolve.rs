@@ -2,8 +2,8 @@
 
 use super::Target;
 use super::{
-    resource, task, usage, AuthCommand, CheckTarget, CliError, Command, DownloadCommand,
-    ImportWorker, LocalTarget, TaskKey, TasksCommand, Verb,
+    resource, task, usage, AnswerCommand, AuthCommand, CheckTarget, CliError, Command,
+    DownloadCommand, ImportWorker, ListCommand, LocalTarget, TaskKey, TasksCommand, Verb,
 };
 use protocol::{LocalCommand, TaskId};
 
@@ -16,7 +16,19 @@ impl Verb {
         let auth =
             |command: AuthCommand| -> Result<Command, CliError> { Ok(Command::Auth(command)) };
         match self {
-            Self::List(list) => Ok(Command::List(list)),
+            Self::List(list) => {
+                if let ListCommand::Messages {
+                    summary: false,
+                    limit: Some(limit),
+                    ..
+                } = &list
+                {
+                    if *limit > 50 {
+                        return Err(usage("list messages --limit must be at most 50"));
+                    }
+                }
+                Ok(Command::List(list))
+            }
             Self::Show {
                 target,
                 round,
@@ -33,6 +45,36 @@ impl Verb {
             })),
             Self::Create(args) => args.resolve().map(Command::Create),
             Self::Update(args) => args.resolve().map(Command::Update),
+            Self::Answer {
+                target,
+                choice_id,
+                text,
+                idempotency_key,
+            } => {
+                let Target::Message(id) = target else {
+                    return Err(usage("answer requires message:<id>"));
+                };
+                let request = match (choice_id, text) {
+                    (Some(choice_id), None) => protocol::AnswerMessageRequest {
+                        choice_id: Some(choice_id),
+                        text: None,
+                    },
+                    (None, Some(text)) => protocol::AnswerMessageRequest {
+                        choice_id: None,
+                        text: Some(text),
+                    },
+                    _ => {
+                        return Err(usage(
+                            "answer requires exactly one of --choice-id or --text",
+                        ))
+                    }
+                };
+                Ok(Command::Answer(AnswerCommand {
+                    id,
+                    request,
+                    idempotency_key,
+                }))
+            }
             Self::Delete { target } => resource::delete(target).map(Command::Delete),
             Self::Submit(args) => args.resolve().map(tasks),
             Self::Import {

@@ -53,12 +53,21 @@ readable Task.
 
 ```bash
 myrlet --json create message --task-id '<task-id>' --message 'Review is blocked on access.' --idempotency-key '<unique-key>'
+# A notice needs no answer. For a question the human must answer, make the intent explicit:
+myrlet --json create message --task-id '<task-id>' --message 'How should we proceed?' \
+  --intent decision --choice publish='Publish now' --choice wait='Wait until tomorrow' \
+  --idempotency-key '<unique-key>'
 # Inbox content is immutable; send a new message for additional information.
 ```
 
 Keep the same key and body when retrying an uncertain write. A read marker conveys no
-approval. Keep watching unaffected work in the current turn and follow the user's escalation
-rules.
+approval and never resolves a decision. An Admin or Owner-tier Worker answers an open request
+with `myrlet --json answer message:<id> --choice-id <id>` or `--text '<response>'`; the Hub
+records one answer with attribution and forwards it once to the originating Task through
+normal Append. Inspect `appendResult` instead of treating a recorded answer as proof the work
+happened, and retry only with the same `--idempotency-key`. The sending Worker may withdraw its
+own unanswered request with `myrlet update message:<id> --withdraw`. Keep watching unaffected
+work in the current turn and follow the user's escalation rules.
 
 ## Submit and inspect
 
@@ -140,14 +149,14 @@ no Task IDs; omit `--after <cursor>` to start from the newest visible Inbox mess
 first successful read, then pass the decision's `inboxCursor` to the next wait. An Inbox or
 combined wake adds `messages` metadata (message IDs, sender, Task, createdAtMs) and
 `inboxCursor`; read full messages with `show message:<id>`. `--until any` returns outcome `any`
-with `terminal` Round entries, `messages`, or both. The full operator Inbox requires Admin
-credentials: Admin alone reads the entire Inbox and receives `inbox.changed`, while an
-Owner-tier Worker credential only sees messages it sent itself (self-sent messages can wake it,
-but Worker-originated messages and `inbox.changed` stay invisible), so `--until inbox` and the
-Inbox side of `--until any` are Admin/operator waits and the Owner Inbox requirement remains
-partial pending an approved Architecture Change. Message creation emits `inbox.changed` on
-Admin event streams, but these waits read authoritative Inbox state and do not depend on SSE
-delivery.
+with `terminal` Round entries, `messages`, or both. Admin and Owner-tier Worker credentials
+read the shared Inbox and receive its `inbox.changed` invalidations; ordinary Worker-tier
+credentials cannot read it and receive `403`. A notice needs no answer, while a decision
+request remains pending after reading until an Admin or Owner-tier Worker answers it or the
+sending Worker withdraws it. Use `list messages --summary` for bounded per-Task
+`pendingDecisionCount` and `unreadNoticeCount` across all Inbox pages, and `show message:<id>`
+for choices, answer, and `appendResult`; these waits read authoritative Inbox state and do not
+depend on SSE delivery or automatic Agent wake-up.
 
 A `manual` execution can become `idle` and hold its Slot after a Round settles. Heartbeat
 samples never wake either watch. `--until idle` is the supported wait; `controlAvailable` is
