@@ -197,3 +197,18 @@ it("keeps an older unread marker through a closed refresh and cancels probes on 
   expect(read.mock.calls[4][1]?.aborted).toBe(true);
   expect(result.current.hasUnread).toBe(false);
 });
+
+it("follows an older unread match without skipping intervening rows or restarting the search", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const first = { messages: [{ ...message("a"), readAtMs: 3 }], nextCursor: "b" };
+  const middle = { messages: [{ ...message("b"), readAtMs: 2 }], nextCursor: "c" };
+  const read = vi.spyOn(client, "listInbox").mockResolvedValueOnce(first)
+    .mockResolvedValueOnce(middle).mockResolvedValueOnce(page("c", "d"))
+    .mockResolvedValueOnce(middle).mockResolvedValueOnce(page("c", "d"));
+  const { result } = mount(client);
+  await waitFor(() => expect(result.current.olderMatch).toBe(true));
+  await act(() => result.current.load(true, true));
+  expect(result.current.messages.map(m => m.id)).toEqual(["a", "b", "c"]);
+  expect(result.current.hasMore).toBe(true);
+  expect(read.mock.calls.map(call => call[0])).toEqual([null, "b", "c", "b", "c"]);
+});

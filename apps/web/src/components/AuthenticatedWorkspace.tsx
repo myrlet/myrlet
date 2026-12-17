@@ -42,20 +42,30 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const navigation = useWorkspaceNavigation(hub.selectTask);
   const { reading, clearSelection } = navigation;
   const fromWorkers = reading?.origin === "Workers";
-  const fromInbox = reading?.origin === "Inbox";
+  const [inspection, setInspection] = useState<typeof reading>(null);
+  const inspectingTask = !!inspection && (reading === inspection || fromWorkers || surface === "workers");
+  const fromInbox = reading?.origin === "Inbox" || (inspectingTask && inspection?.origin === "Inbox");
   const inboxEnabled = hub.adminAuthorization === "confirmed";
   const inboxOpen = surface === "inbox" || fromInbox;
   const inbox = useInbox(inboxEnabled ? hub.clientRef.current : null, hub.inboxRevision, inboxOpen, hub.failSession);
   const inboxTriggerRef = useRef<HTMLButtonElement>(null);
-  const [inspecting, setInspecting] = useState<string | null>(null);
-  const inspectingTask = !!inspecting && inspecting === reading?.id && !fromWorkers;
   useEffect(() => {
-    if (!inspectingTask) setInspecting(null);
+    if (!inspectingTask) setInspection(null);
   }, [inspectingTask]);
+  function closeWorkers() {
+    if (!inspection) return closeSurface();
+    setInspection(null);
+    if (reading !== inspection) {
+      // A slot opened another Task. Restore the original order and relation trail
+      // and reread its authorized detail rather than caching its contents.
+      useWorkspaceStore.getState().openTaskWorkbench(inspection);
+      void hub.selectTask(inspection.id);
+    }
+  }
   const workersOpen = surface === "workers" || fromWorkers || inspectingTask;
   // Heartbeats have no SSE hint. Any newer Snapshot satisfies this read and
   // defers the next one by one sampling interval. The Hub handles tab resume.
-  const metricsVisible = inspectingTask || surface === "workers" || (!surface && projection === "workers");
+  const metricsVisible = (inspectingTask && !fromWorkers) || surface === "workers" || (!surface && projection === "workers");
   const { connection, lastSyncedAtMs, refreshSnapshot } = hub;
   useEffect(() => {
     if (!metricsVisible || connection !== "connected" || lastSyncedAtMs == null || !workers.some(w => w.online)) return;
@@ -114,7 +124,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   /* ------------------------------ Selection ---------------------------- */
 
   const focusWorkerTasks = (id: string) => {
-    if (inspectingTask) void hub.selectTask(null);
+    if (inspectingTask) {
+      setInspection(null);
+      void hub.selectTask(null);
+    }
     clearStatuses();
     setPerspective("all");
     setSpace(ALL_TASKS);
@@ -158,7 +171,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       nav={navigation}
       onCopyText={copyText}
       fallbackRef={listTriggerRef}
-      onInspectWorkers={() => fromWorkers ? clearSelection() : setInspecting(reading.id)}
+      onInspectWorkers={() => fromWorkers ? clearSelection() : setInspection(reading)}
     />
   );
   const workersPanel = workersOpen ? (
@@ -177,7 +190,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       tasks={tasks}
       issued={hub.enrollmentCode}
       busy={hub.issuingCode}
-      onClose={inspectingTask ? () => setInspecting(null) : closeSurface}
+      onClose={inspectingTask ? closeWorkers : closeSurface}
       onCreateEnrollmentCode={hub.createEnrollmentCode}
       onApproveWorker={approveWorker}
       onRotateWorker={rotateWorker}
@@ -281,7 +294,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               onOpenTask={id => navigation.open(id, "Inbox")}
               onClose={closeSurface}
             >
-              {fromInbox && taskPanel}
+              {fromInbox && !fromWorkers && taskPanel}
             </InboxWorkbench>
           )}
           {workersPanel}

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ArrowLeft, ArrowUpRight, ChevronDown, ListFilter, Mail, MailOpen } from "lucide-react";
 import type { SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { formatCompactDateTime, formatTimestamp } from "../format";
@@ -15,7 +15,7 @@ import { useReportPosition } from "./taskDetail/useReportPosition";
 import { MarkdownText } from "./taskDetail/MarkdownText";
 
 interface Props {
-  inbox: Omit<ReturnType<typeof useInbox>, "hasUnread">;
+  inbox: ReturnType<typeof useInbox>;
   workers: readonly WorkerRecord[];
   tasks: readonly SnapshotTaskSummary[];
   connected: boolean;
@@ -42,6 +42,12 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
     : loaded, [loaded, unreadOnly, selected]);
   const current = messages.find(message => message.id === selected) ?? messages[0];
   const index = messages.indexOf(current);
+  // A confirmed unread marker can be beyond the current page. Only advance
+  // on an empty filtered view, never underneath a pinned message.
+  const findUnread = unreadOnly && !current && hasMore && inbox.olderMatch && !error;
+  useEffect(() => {
+    if (findUnread && !loading) void load(true, true);
+  }, [findUnread, loading, load]);
   const titles = useMemo(() => new Map(tasks.map(task => [task.id, task.title.trim()])), [tasks]);
   const taskTitle = (id: string) => titles.get(id) || id;
   useReportPosition(split, ".inbox-content", undefined, current?.id);
@@ -62,11 +68,22 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
   const unread = current?.readAtMs === null;
   const markerError = current && marker?.id === current.id && marker.read === unread ? marker.error : null;
 
-  // Pin the first choice before a newer message arrives. Only an explicit
-  // navigation changes the reader or scrolls the list to another message.
+  function nextUnread() {
+    return messages[index + 1]?.id ?? messages[index - 1]?.id ?? null;
+  }
+  // A slow write or a remote change may arrive after Back. A hidden mobile
+  // reader must not keep a read row pinned in the visible unread list.
   useLayoutEffect(() => {
-    if (current && current.id !== selected) setSelected(current.id);
-  }, [current, selected]);
+    if (reading || !unreadOnly || !current || unread || !reader.current ||
+        getComputedStyle(reader.current).visibility !== "hidden") return;
+    returning.current = !!list.current?.contains(document.activeElement);
+    setSelected(nextUnread());
+  }, [current, reading, unreadOnly, unread, messages, index]);
+
+  // Pin the first choice before a newer message arrives.
+  useLayoutEffect(() => {
+    if (current && current.id !== selected && (!unreadOnly || unread)) setSelected(current.id);
+  }, [current, selected, unreadOnly, unread]);
   useLayoutEffect(() => {
     const pending = paging.current;
     if (!pending || loading) return;
@@ -75,7 +92,9 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
     const firstNew = loaded.slice(last + 1).find(message => !unreadOnly || message.readAtMs === null);
     if (last < 0 || !firstNew) return;
     if (document.activeElement !== pending.button && (pending.button.isConnected || document.activeElement !== document.body)) return;
-    const next = list.current?.querySelectorAll<HTMLButtonElement>("button[data-message]")[messages.indexOf(firstNew)];
+    if (!list.current || getComputedStyle(list.current).visibility === "hidden") return;
+    const next = list.current.querySelectorAll<HTMLButtonElement>("button[data-message]")[messages.indexOf(firstNew)];
+    if (next) setSelected(firstNew.id);
     next?.focus({ preventScroll: true });
     next?.scrollIntoView?.({ block: "nearest" });
   }, [loading, loaded, messages, unreadOnly]);
@@ -123,10 +142,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
         <button type="button" className="inbox-back" hidden={!reading} aria-label="Back to messages" onClick={event => {
           // Move focus inside the modal before hiding the compact back button.
           event.currentTarget.closest<HTMLElement>(".bench")?.focus({ preventScroll: true });
-          if (unreadOnly && !unread) {
-            const next = messages[index + 1] ?? messages[index - 1];
-            setSelected(next?.id ?? null);
-          }
+          if (unreadOnly && !unread) setSelected(nextUnread());
           returning.current = true;
           setReading(false);
         }}><ArrowLeft size={16} aria-hidden /></button>
@@ -139,12 +155,12 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
       </div>}
       {!current ? (
         error !== "refresh" && <div className="inbox-empty" role="status">
-          {!loading && <div className="inbox-illustration" aria-hidden>
+          {!loading && !findUnread && <div className="inbox-illustration" aria-hidden>
             <TrailAnt /><TrailAnt /><Mail size={42} strokeWidth={1.2} />
           </div>}
-          {loading ? (paging.current ? null : "Loading messages…") : error === "more" ? "Could not load older messages."
+          {findUnread ? "Finding unread messages…" : loading ? (paging.current ? null : "Loading messages…") : error === "more" ? "Could not load older messages."
             : unreadOnly ? hasMore ? "No unread messages here" : "No unread messages" : "No messages yet"}
-          {more}
+          {!findUnread && more}
         </div>
       ) : (
         <div ref={split} className="inbox-split" data-reading={reading || undefined}>

@@ -700,7 +700,7 @@ it("returns from worker inspection to the same queued task, tab and keyboard tar
     onlineEligibleWorkerCount: 0, missingCapabilities: [], workerWithPreferredRoleOnline: null,
     workerWithPreferredExecutorKindOnline: null, queuedForMs: 3200,
   } });
-  render(<Harness calls={calls} client={client} tasks={[OTHER]} />);
+  render(<Harness calls={calls} client={client} tasks={[OTHER, TARGET]} />);
   fireEvent.click(screen.getByRole("button", { name: /Other visible — Queued/ }));
   const inspect = await screen.findByRole("button", { name: "Inspect workers" });
   inspect.focus();
@@ -710,4 +710,11 @@ it("returns from worker inspection to the same queued task, tab and keyboard tar
   await waitFor(() => expect(document.activeElement).toBe(inspect));
   expect(screen.getByRole("tabpanel", { name: "Queue" })).toBeTruthy();
   expect(calls).toEqual([OTHER.id]);
+
+  fireEvent.click(inspect);
+  fireEvent.click(await screen.findByRole("button", { name: "Filtered target" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to Workers" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to task" }));
+  expect(await screen.findByRole("button", { name: "Inspect workers" })).toBeTruthy();
+  expect(calls).toEqual([OTHER.id, TARGET.id, null, OTHER.id]);
 });

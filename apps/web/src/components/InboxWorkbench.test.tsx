@@ -17,7 +17,7 @@ function open(hasMore = false) {
   const view = (messages: InboxMessage[], connected = true) => (
     <InboxWorkbench workers={[worker]} tasks={[makeSnapshot("linked-task", { title: "Release notes" })]}
       connected={connected} fallbackRef={{ current: null }} onOpenTask={onOpenTask} onClose={vi.fn()}
-      inbox={{ messages, loading: false, marker: null, error: null, load: vi.fn(), hasMore, toggleRead }} />
+      inbox={{ messages, hasUnread: messages.some(m => m.readAtMs === null), olderMatch: false, loading: false, marker: null, error: null, load: vi.fn(), hasMore, toggleRead }} />
   );
   const { rerender } = render(view([first, second]));
   return { toggleRead, onOpenTask, update: (messages: InboxMessage[], connected = true) => rerender(view(messages, connected)) };
@@ -112,7 +112,7 @@ it("uses the Worker OS glyph and accessible name in the Inbox", () => {
   const message = { ...first, senderWorkerId: osWorker.workerId, taskId: "task-id" };
   render(<InboxWorkbench workers={[osWorker]} tasks={[]} connected fallbackRef={{ current: null }}
     onOpenTask={vi.fn()} onClose={vi.fn()}
-    inbox={{ messages: [message], loading: false, marker: null, error: null, load: vi.fn(), hasMore: false, toggleRead: vi.fn() }} />);
+    inbox={{ messages: [message], hasUnread: true, olderMatch: false, loading: false, marker: null, error: null, load: vi.fn(), hasMore: false, toggleRead: vi.fn() }} />);
   const marks = screen.getAllByRole("img", { name: "Linux operating system" });
   expect(marks.length).toBeGreaterThan(0);
   expect(marks.every(mark => mark.getAttribute("data-os") === "linux")).toBe(true);
@@ -144,4 +144,19 @@ it("releases a read message on mobile Back and focuses the next unread row or th
   fireEvent.click(screen.getByRole("button", { name: "Back to messages" }));
   expect(screen.getByText("No unread messages")).toBeTruthy();
   expect(document.activeElement).toBe(filter);
+});
+
+it("finds the first older unread message without moving an existing selection", () => {
+  const load = vi.fn();
+  const view = (messages: InboxMessage[]) => (
+    <InboxWorkbench workers={[worker]} tasks={[]} connected fallbackRef={{ current: null }}
+      onOpenTask={vi.fn()} onClose={vi.fn()}
+      inbox={{ messages, hasUnread: true, olderMatch: true, loading: false, marker: null, error: null, load, hasMore: true, toggleRead: vi.fn() }} />
+  );
+  const { rerender } = render(view([second]));
+  fireEvent.click(screen.getByRole("button", { name: "Unread" }));
+  expect(load).toHaveBeenCalledWith(true, true);
+  rerender(view([second, first]));
+  expect(screen.getByRole("button", { name: "Open task linked-task" })).toBeTruthy();
+  expect(load).toHaveBeenCalledTimes(1);
 });
