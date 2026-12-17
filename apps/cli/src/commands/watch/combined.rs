@@ -12,7 +12,7 @@ use protocol::InboxCursor;
 use super::fleet::{
     arm_settled_baseline, observe_fleet_settled, settled_candidates, verify_pending_baseline,
 };
-use super::fleet_scan::{hub_watermark, TaskScan, TaskStep};
+use super::fleet_scan::{next_watermark_step, TaskScan, TaskStep, WatermarkStep};
 use super::inbox_wait::{InboxStep, InboxWatch};
 use super::{finish_wait, pause, Backoff, TARGET_POLL_INTERVAL};
 use crate::output::{WatchDecision, WatchInboxMessage};
@@ -53,32 +53,54 @@ async fn wait_any(
     let mut backoff = Backoff::new();
     let mut task_scan = TaskScan::new();
     let mut inbox = InboxWatch::new(after);
-    let watermark = match hub_watermark(client, deadline).await {
-        Ok(watermark) => watermark,
-        Err(CliError::Timeout) => return Ok(inbox.timeout_decision()),
-        Err(error) => return Err(error),
-    };
+    let mut watermark: Option<i64> = None;
     let mut settled_baseline: HashMap<String, u32> = HashMap::new();
     let mut pending_baseline: HashMap<String, u32> = HashMap::new();
     let mut settled_armed = false;
     let mut next_task_poll = Instant::now();
     loop {
         let poll_started = Instant::now();
-        let poll_tasks = Instant::now() >= next_task_poll;
-        let (task_step, inbox_step) = if poll_tasks {
-            let (task_step, inbox_step) = tokio::join!(
-                task_scan.next_step(client, deadline),
-                inbox.next_step(client, deadline)
-            );
-            (Some(task_step), inbox_step)
-        } else {
-            (None, inbox.next_step(client, deadline).await)
+        let poll_tasks = watermark.is_some() && Instant::now() >= next_task_poll;
+        // While the fleet watermark is still being acquired, poll the Inbox concurrently so
+        // a slow or retrying Stats route cannot starve Inbox progress until the deadline.
+        let (task_step, inbox_step, watermark_step) = match (watermark, poll_tasks) {
+            (None, _) => {
+                let (watermark_step, inbox_step) = tokio::join!(
+                    next_watermark_step(client, deadline),
+                    inbox.next_step(client, deadline)
+                );
+                (None, inbox_step, Some(watermark_step))
+            }
+            (Some(_), true) => {
+                let (task_step, inbox_step) = tokio::join!(
+                    task_scan.next_step(client, deadline),
+                    inbox.next_step(client, deadline)
+                );
+                (Some(task_step), inbox_step, None)
+            }
+            (Some(_), false) => (None, inbox.next_step(client, deadline).await, None),
         };
+        let mut watermark_ready = false;
+        let mut watermark_timed_out = false;
+        let mut watermark_error = None;
+        if let Some(result) = watermark_step {
+            match result {
+                Ok(WatermarkStep::Ready(value)) => {
+                    watermark = Some(value);
+                    watermark_ready = true;
+                }
+                Ok(WatermarkStep::Retry) => {}
+                Ok(WatermarkStep::TimedOut) | Err(CliError::Timeout) => {
+                    watermark_timed_out = true;
+                }
+                Err(error) => watermark_error = Some(error),
+            }
+        }
         let task_timed_out = task_step
             .as_ref()
             .is_some_and(|result| matches!(result, Err(CliError::Timeout)));
         let mut inbox_timed_out = matches!(&inbox_step, Err(CliError::Timeout));
-        let mut made_progress = false;
+        let mut made_progress = watermark_ready;
         let mut any_ready = false;
         let mut task_complete = false;
         let task_page = match task_step {
@@ -125,6 +147,7 @@ async fn wait_any(
         let mut baseline_timed_out = false;
         if let Some(page) = task_page {
             if !settled_armed {
+                let watermark = watermark.expect("a task scan follows watermark acquisition");
                 match arm_settled_baseline(
                     client,
                     &page.tasks,
@@ -140,6 +163,7 @@ async fn wait_any(
                     Err(error) => return Err(error),
                 }
             } else {
+                let watermark = watermark.expect("a task scan follows watermark acquisition");
                 match verify_pending_baseline(
                     client,
                     &page.tasks,
@@ -178,6 +202,9 @@ async fn wait_any(
             }
             None => (Vec::new(), inbox.cursor_string()),
         };
+        if let Some(error) = watermark_error {
+            return Err(error);
+        }
         if !matched_rounds.is_empty() || !matched_messages.is_empty() {
             return Ok(WatchDecision::matched_any(
                 matched_rounds,
@@ -185,7 +212,7 @@ async fn wait_any(
                 cursor,
             ));
         }
-        if baseline_timed_out || task_timed_out || inbox_timed_out {
+        if watermark_timed_out || baseline_timed_out || task_timed_out || inbox_timed_out {
             return Ok(deadline_any_decision(&mut inbox));
         }
         if made_progress {

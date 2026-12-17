@@ -60,6 +60,10 @@ impl HandshakeError {
 }
 
 /// Connect, send `worker.hello`, and require a valid `hub.welcome` within the lease bound.
+///
+/// Raw handshake: the caller must validate `hub_url`, bind `credentials` to that origin, and
+/// pass a TLS configuration built by the SDK's verified policy. Prefer
+/// [`crate::setup::HubEndpoint::connect_and_register`] for third-party construction.
 pub async fn connect_and_register(
     hub_url: &str,
     credentials: &protocol::WorkerCredentials,
