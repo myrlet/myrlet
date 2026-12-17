@@ -18,6 +18,7 @@ pub(super) fn harness() -> Harness {
             turn_id_required: false,
             native_interrupt: true,
             interrupt_receipt_required: true,
+            background_tail_turn: true,
         },
         codec: || super::codec::Codec::Claude(codec::Codec::default()),
     }

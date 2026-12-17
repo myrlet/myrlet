@@ -99,6 +99,9 @@ pub enum Native {
     Settled { interrupted: bool },
     /// Pi's complete native queue length changed.
     QueueChanged(u32),
+    /// Harness-observed background work pending in this Round changed (Claude Code
+    /// background tasks, Codex managed child threads). This is accepted work, not Activity.
+    BackgroundChanged(usize),
 }
 
 /// What a successful response carried.
@@ -138,6 +141,10 @@ pub struct Profile {
     pub native_interrupt: bool,
     /// Interrupt success additionally requires a validated native receipt (Claude Code).
     pub interrupt_receipt_required: bool,
+    /// A Harness that clears its background-work snapshot can still start a closing native
+    /// turn with the completion notification (Claude Code). Keep the Round open until that
+    /// closing turn settles rather than settling on the empty snapshot.
+    pub background_tail_turn: bool,
 }
 
 /// How one control answer correlates with a Round.

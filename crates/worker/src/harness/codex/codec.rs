@@ -2,7 +2,7 @@
 //! the 0.172.0 generated schema's: `initialize`/`initialized`, `thread/start`,
 //! `turn/start`, `turn/interrupt`, and the `turn/started`/`turn/completed` notifications.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 
 use serde_json::{json, Map, Value};
@@ -36,6 +36,10 @@ pub struct Codec {
     settled: VecDeque<String>,
     /// Client message IDs of accepted steers awaiting their user-message item.
     steer_ids: HashMap<String, Op>,
+    /// Child threads with an explicit parent relationship to this execution.
+    managed_children: HashSet<String>,
+    /// Managed child threads that still have unmatched work for the Round drain gate.
+    pending_children: HashSet<String>,
 }
 
 /// One outstanding request: the [`Op`] it answers and its monotone turn sequence.
@@ -243,13 +247,25 @@ impl Codec {
 
     fn notification_event(&mut self, method: &str, record: &Value, decoded: &mut Decoded) {
         let params = record.get("params").unwrap_or(&Value::Null);
-        // Only this execution's thread; nested agents run on other threads.
+        // Only this execution's thread owns parent turn/result/usage state. Nested agents
+        // run on other threads, so their records never produce parent Notes or settlement.
         let ours =
             self.thread_id.is_some() && text(params, "threadId") == self.thread_id.as_deref();
         if !ours {
+            if matches!(method, "item/started" | "item/completed") {
+                if let Some(pending) = self.track_collab_item(params) {
+                    decoded.events.push(Native::BackgroundChanged(pending));
+                }
+            }
+            if let Some(pending) = self.track_child_notification(method, params) {
+                decoded.events.push(Native::BackgroundChanged(pending));
+            }
             return;
         }
         if matches!(method, "item/started" | "item/completed") {
+            if let Some(pending) = self.track_collab_item(params) {
+                decoded.events.push(Native::BackgroundChanged(pending));
+            }
             if let Some(client_id) = params.get("item").and_then(|item| text(item, "clientId")) {
                 if let Some(op) = self.steer_ids.remove(client_id) {
                     decoded.events.push(Native::SteerConsumed { op });
@@ -324,6 +340,72 @@ impl Codec {
             }
             _ => {}
         }
+    }
+}
+
+impl Codec {
+    /// Track explicit parent/child managed agent threads from collab tool-call items on
+    /// this execution's own thread (or a managed descendant). Only their lifecycle gates
+    /// settlement; their messages and usage stay out of the main thread result.
+    fn track_collab_item(&mut self, params: &Value) -> Option<usize> {
+        let item = params.get("item")?;
+        if text(item, "type") != Some("collabAgentToolCall") {
+            return None;
+        }
+        let sender = text(item, "senderThreadId")?;
+        let ours_or_descendant =
+            self.thread_id.as_deref() == Some(sender) || self.managed_children.contains(sender);
+        if !ours_or_descendant {
+            return None;
+        }
+        let receivers = item.get("receiverThreadIds")?.as_array()?;
+        let states = item.get("agentsStates");
+        let before = self.pending_children.len();
+        for receiver in receivers.iter().filter_map(Value::as_str) {
+            if self.thread_id.as_deref() == Some(receiver) {
+                continue;
+            }
+            self.managed_children.insert(receiver.to_owned());
+            let status = states
+                .and_then(|states| states.get(receiver))
+                .and_then(|state| text(state, "status"));
+            let terminal = matches!(
+                status,
+                Some("completed" | "errored" | "interrupted" | "shutdown" | "notFound")
+            );
+            if terminal {
+                self.pending_children.remove(receiver);
+            } else {
+                self.pending_children.insert(receiver.to_owned());
+            }
+        }
+        (self.pending_children.len() != before).then_some(self.pending_children.len())
+    }
+
+    /// A managed child thread notification gates settlement without becoming main-thread
+    /// turn/result/usage evidence.
+    fn track_child_notification(&mut self, method: &str, params: &Value) -> Option<usize> {
+        let thread = text(params, "threadId")?;
+        if !self.managed_children.contains(thread) {
+            return None;
+        }
+        let before = self.pending_children.len();
+        match method {
+            "turn/started" => {
+                self.pending_children.insert(thread.to_owned());
+            }
+            "turn/completed" | "thread/closed" | "thread/deleted" => {
+                self.pending_children.remove(thread);
+            }
+            "thread/status/changed" => {
+                let status = params.get("status").and_then(|s| text(s, "type"));
+                if matches!(status, Some("systemError" | "notLoaded")) {
+                    self.pending_children.remove(thread);
+                }
+            }
+            _ => {}
+        }
+        (self.pending_children.len() != before).then_some(self.pending_children.len())
     }
 }
 
@@ -1073,5 +1155,100 @@ mod tests {
             .control(1, &close)
             .iter()
             .any(|action| matches!(action, Action::CloseStdin)));
+    }
+    #[test]
+    fn managed_child_thread_keeps_background_pending_without_polluting_parent() {
+        let mut codec = opened();
+        assert!(decode(
+            &mut codec,
+            r#"{"method":"item/started","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c1","type":"collabAgentToolCall","tool":"spawnAgent","status":"inProgress","senderThreadId":"th1","receiverThreadIds":[],"agentsStates":{}}}}"#
+        )
+        .events
+        .is_empty());
+        assert_eq!(
+            decode(
+                &mut codec,
+                r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c1","type":"collabAgentToolCall","tool":"spawnAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["child1"],"agentsStates":{"child1":{"status":"pendingInit","message":null}}}}}"#
+            )
+            .events,
+            vec![Native::BackgroundChanged(1)]
+        );
+        // Parent ends first while the managed child keeps running.
+        assert_eq!(
+            decode(
+                &mut codec,
+                r#"{"method":"turn/completed","params":{"threadId":"th1","turn":{"id":"tu1","status":"completed"}}}"#
+            )
+            .events,
+            vec![Native::Settled { interrupted: false }]
+        );
+        // Child turn messages and usage never become parent Round facts.
+        assert!(decode(
+            &mut codec,
+            r#"{"method":"item/completed","params":{"threadId":"child1","turnId":"ct1","item":{"type":"agentMessage","text":"CHILD ONLY"}}}"#
+        )
+        .events
+        .is_empty());
+        assert!(decode(
+            &mut codec,
+            r#"{"method":"thread/tokenUsage/updated","params":{"threadId":"child1","turnId":"ct1","tokenUsage":{"last":{"inputTokens":9,"outputTokens":4}}}}"#
+        )
+        .events
+        .is_empty());
+        // The child completion drains the pending set; the parent is not woken.
+        assert_eq!(
+            decode(
+                &mut codec,
+                r#"{"method":"turn/completed","params":{"threadId":"child1","turn":{"id":"ct1","status":"completed"}}}"#
+            )
+            .events,
+            vec![Native::BackgroundChanged(0)]
+        );
+    }
+
+    #[test]
+    fn unmanaged_or_failed_child_threads_are_handled_explicitly() {
+        let mut codec = opened();
+        // An unrelated thread is never tracked.
+        assert!(decode(
+            &mut codec,
+            r#"{"method":"turn/completed","params":{"threadId":"stranger","turn":{"id":"x","status":"completed"}}}"#
+        )
+        .events
+        .is_empty());
+        // A failed child turn still drains its managed background entry.
+        assert_eq!(
+            decode(
+                &mut codec,
+                r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c2","type":"collabAgentToolCall","tool":"spawnAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["child2"],"agentsStates":{"child2":{"status":"running","message":null}}}}}"#
+            )
+            .events,
+            vec![Native::BackgroundChanged(1)]
+        );
+        assert_eq!(
+            decode(
+                &mut codec,
+                r#"{"method":"turn/completed","params":{"threadId":"child2","turn":{"id":"ct2","status":"failed"}}}"#
+            )
+            .events,
+            vec![Native::BackgroundChanged(0)]
+        );
+        // A terminal agentsStates update is also conclusive.
+        assert_eq!(
+            decode(
+                &mut codec,
+                r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c3","type":"collabAgentToolCall","tool":"resumeAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["child3"],"agentsStates":{"child3":{"status":"running","message":null}}}}}"#
+            )
+            .events,
+            vec![Native::BackgroundChanged(1)]
+        );
+        assert_eq!(
+            decode(
+                &mut codec,
+                r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c4","type":"collabAgentToolCall","tool":"closeAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["child3"],"agentsStates":{"child3":{"status":"completed","message":null}}}}}"#
+            )
+            .events,
+            vec![Native::BackgroundChanged(0)]
+        );
     }
 }

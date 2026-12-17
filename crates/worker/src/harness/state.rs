@@ -136,6 +136,11 @@ pub struct Machine {
     inflight: HashMap<Op, InFlight>,
     /// Accepted native steers that have not yet been observed consumed or cancelled.
     pending_steers: HashSet<Op>,
+    /// Harness-observed background work started in this open Round that has not drained.
+    pending_background: usize,
+    /// Claude Code cleared its background snapshot; a closing native turn with the
+    /// completion notification can still arrive before the Round may settle.
+    background_tail: bool,
     next_op: Op,
     /// Outstanding calls and what each answers.
     calls: HashMap<Call, PendingAnswer>,
@@ -181,6 +186,8 @@ impl Machine {
             interrupted_idle: false,
             inflight: HashMap::new(),
             pending_steers: HashSet::new(),
+            pending_background: 0,
+            background_tail: false,
             next_op: 0,
             calls: HashMap::new(),
             recent: Recent::default(),
@@ -276,6 +283,7 @@ impl Machine {
                 Native::Observed => self.on_observation(),
                 Native::Note { text, usage } => self.note(text, usage),
                 Native::QueueChanged(count) => self.on_queue_changed(count),
+                Native::BackgroundChanged(count) => self.on_background_changed(count),
             }
         }
         self.take()
@@ -417,6 +425,12 @@ impl Machine {
             return;
         }
         self.issue(Purpose::CleanupQueue, Command::ClearQueue);
+    }
+
+    /// Whether Harness-observed background work still blocks Round settlement. This is
+    /// accepted work, not Activity; it does not make control unavailable while a turn runs.
+    pub(super) fn background_pending(&self) -> bool {
+        self.pending_background > 0 || self.background_tail
     }
 
     /// Whether the driver still holds a usable live native control channel.

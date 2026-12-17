@@ -11,8 +11,8 @@ use execution::{
     SubmitRequest,
 };
 use protocol::{
-    CancelState, ControlOperation, ControlOutcome, ControlReason, ExecutionRef, TaskControlPayload,
-    TaskDefinition, TaskId,
+    CancelState, ControlOperation, ControlOutcome, ControlReason, ExecutionRef, RoundEndReason,
+    TaskControlPayload, TaskDefinition, TaskId,
 };
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -59,16 +59,24 @@ fn fake_program(root: &Path) -> Option<PathBuf> {
     Some(program)
 }
 
-fn request(
+fn request_with_timeout(
     task_dir: &Path,
     prompt: &str,
     policy: protocol::CompletionPolicy,
     lifecycle: execution::LifecycleSender,
+    timeout_seconds: Option<u64>,
 ) -> SubmitRequest {
+    let mut execution = serde_json::json!({
+        "preferredModel": "model-x",
+        "completionPolicy": policy,
+    });
+    if let Some(timeout) = timeout_seconds {
+        execution["timeoutSeconds"] = serde_json::json!(timeout);
+    }
     let task: TaskDefinition = serde_json::from_value(serde_json::json!({
         "title": "Native",
         "prompt": "unused",
-        "execution": {"preferredModel": "model-x", "completionPolicy": policy},
+        "execution": execution,
     }))
     .unwrap();
     SubmitRequest {
@@ -95,6 +103,15 @@ async fn launch_with(
     prompt: &str,
     policy: protocol::CompletionPolicy,
 ) -> Option<(Fixture, Result<ExecutionRef, AdapterError>)> {
+    launch_with_timeout(kind, prompt, policy, None).await
+}
+
+async fn launch_with_timeout(
+    kind: HarnessKind,
+    prompt: &str,
+    policy: protocol::CompletionPolicy,
+    timeout_seconds: Option<u64>,
+) -> Option<(Fixture, Result<ExecutionRef, AdapterError>)> {
     let temp = tempfile::tempdir().unwrap();
     let Some(program) = fake_program(temp.path()) else {
         eprintln!("python3 is not on PATH; skipping the native protocol test");
@@ -120,7 +137,10 @@ async fn launch_with(
         }
     });
     let submitted = adapter
-        .submit(request(&task_dir, prompt, policy, lifecycle), on_exit)
+        .submit(
+            request_with_timeout(&task_dir, prompt, policy, lifecycle, timeout_seconds),
+            on_exit,
+        )
         .await;
     let fixture = Fixture {
         _temp: temp,
@@ -786,4 +806,186 @@ async fn codex_idle_append_runs_another_turn_then_close() {
         })
     })
     .await;
+}
+
+fn events_contain(task_dir: &Path, needle: &str) -> bool {
+    std::fs::read(task_dir.join("events.jsonl"))
+        .is_ok_and(|events| String::from_utf8_lossy(&events).contains(needle))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_background_task_keeps_one_round_until_closing_turn_settles() {
+    let Some((mut fixture, submitted)) = launch_with(
+        HarnessKind::Claude,
+        "BACKGROUND task",
+        protocol::CompletionPolicy::Manual,
+    )
+    .await
+    else {
+        return;
+    };
+    let execution_ref = submitted.expect("submit");
+    let task_dir = fixture.task_dir.clone();
+    wait_for("the Claude background snapshot and initial result", || {
+        std::fs::read(task_dir.join("events.jsonl")).is_ok_and(|events| {
+            let events = String::from_utf8_lossy(&events);
+            events.contains("background_tasks_changed") && events.contains("STARTED")
+        })
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert_eq!(
+        *fixture.idle.borrow(),
+        0,
+        "the initial result cannot expose Idle while the background task runs"
+    );
+    assert!(fixture.exited.try_recv().is_err());
+    wait_for("the background closing turn to settle Round 1", || {
+        *fixture.idle.borrow() == 1
+    })
+    .await;
+    assert!(events_contain(&task_dir, "FINAL"));
+    assert!(
+        fixture.exited.try_recv().is_err(),
+        "a manual Round settlement keeps the Session live"
+    );
+    let close = TaskControlPayload {
+        task_id: TaskId::new("N4B7A84A56W85H5E"),
+        request_id: "close-background".into(),
+        operation: ControlOperation::Close,
+        message: None,
+        after_round: None,
+    };
+    assert_eq!(
+        fixture
+            .adapter
+            .control(&execution_ref, &close)
+            .await
+            .outcome,
+        ControlOutcome::Accepted
+    );
+    ended(&mut fixture).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_drains_claude_background_work_before_settling_closed() {
+    let Some((mut fixture, submitted)) = launch_with(
+        HarnessKind::Claude,
+        "BACKGROUND close",
+        protocol::CompletionPolicy::Manual,
+    )
+    .await
+    else {
+        return;
+    };
+    let execution_ref = submitted.expect("submit");
+    let task_dir = fixture.task_dir.clone();
+    wait_for("the Claude background snapshot and initial result", || {
+        std::fs::read(task_dir.join("events.jsonl")).is_ok_and(|events| {
+            let events = String::from_utf8_lossy(&events);
+            events.contains("background_tasks_changed") && events.contains("STARTED")
+        })
+    })
+    .await;
+    let close = TaskControlPayload {
+        task_id: TaskId::new("N4B7A84A56W85H5E"),
+        request_id: "close-while-background".into(),
+        operation: ControlOperation::Close,
+        message: None,
+        after_round: None,
+    };
+    assert_eq!(
+        fixture
+            .adapter
+            .control(&execution_ref, &close)
+            .await
+            .outcome,
+        ControlOutcome::Accepted
+    );
+    ended(&mut fixture).await;
+    assert_eq!(
+        *fixture.idle.borrow(),
+        0,
+        "Close settles the Round as closed, never as an intermediate Idle"
+    );
+    assert!(events_contain(&task_dir, "FINAL"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_managed_child_completion_drains_same_round_without_parent_wake() {
+    let Some((mut fixture, submitted)) = launch_with(
+        HarnessKind::Codex,
+        "CHILD task",
+        protocol::CompletionPolicy::Manual,
+    )
+    .await
+    else {
+        return;
+    };
+    let execution_ref = submitted.expect("submit");
+    let task_dir = fixture.task_dir.clone();
+    wait_for("parent turn completion with a pending child", || {
+        events_contain(&task_dir, "PARENT")
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert_eq!(
+        *fixture.idle.borrow(),
+        0,
+        "parent completion cannot expose Idle while the managed child runs"
+    );
+    assert!(fixture.exited.try_recv().is_err());
+    wait_for("the managed child completion to settle Round 1", || {
+        *fixture.idle.borrow() == 1
+    })
+    .await;
+    assert!(events_contain(&task_dir, "CHILD ONLY"));
+    let close = TaskControlPayload {
+        task_id: TaskId::new("N4B7A84A56W85H5E"),
+        request_id: "close-child".into(),
+        operation: ControlOperation::Close,
+        message: None,
+        after_round: None,
+    };
+    assert_eq!(
+        fixture
+            .adapter
+            .control(&execution_ref, &close)
+            .await
+            .outcome,
+        ControlOutcome::Accepted
+    );
+    ended(&mut fixture).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn timeout_still_ends_a_background_pending_execution() {
+    let Some((mut fixture, submitted)) = launch_with_timeout(
+        HarnessKind::Claude,
+        "BACKGROUND_FOREVER task",
+        protocol::CompletionPolicy::Manual,
+        Some(1),
+    )
+    .await
+    else {
+        return;
+    };
+    let execution_ref = submitted.expect("submit");
+    let task_dir = fixture.task_dir.clone();
+    wait_for("the forever background snapshot and initial result", || {
+        std::fs::read(task_dir.join("events.jsonl")).is_ok_and(|events| {
+            let events = String::from_utf8_lossy(&events);
+            events.contains("bg-forever") && events.contains("STARTED")
+        })
+    })
+    .await;
+    assert_eq!(*fixture.idle.borrow(), 0);
+    let end = ended(&mut fixture).await;
+    assert_eq!(end.execution_ref, execution_ref);
+    assert_eq!(end.reason, RoundEndReason::Timeout);
+    assert_eq!(
+        *fixture.idle.borrow(),
+        0,
+        "a timeout termination never fabricates an Idle settlement"
+    );
 }

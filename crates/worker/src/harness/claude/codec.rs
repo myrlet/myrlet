@@ -2,7 +2,7 @@
 //! --output-format stream-json`): user messages on stdin; `result` ends each turn.
 //! CLI-initiated `control_request`s are declined because no user is present.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -21,6 +21,75 @@ pub struct Codec {
     pending_interrupts: HashMap<String, Op>,
     /// Native steers keyed by the UUID sent on the user message.
     steers: HashMap<String, Op>,
+    /// Harness-reported background tasks for the execution drain gate.
+    background: BackgroundTracker,
+}
+
+/// Claude Code reports background tasks through an authoritative live-set snapshot plus
+/// per-task start/notification events. Foreground task events are excluded from gating.
+#[derive(Debug, Default)]
+struct BackgroundTracker {
+    /// Last `background_tasks_changed` snapshot, authoritative once received.
+    snapshot: Option<BTreeSet<String>>,
+    /// Background tasks seen started and not yet notified, also a fallback before a snapshot.
+    started: BTreeSet<String>,
+    /// Task ids observed as foreground; their notifications never gate settlement.
+    foreground: HashSet<String>,
+}
+
+impl BackgroundTracker {
+    fn pending(&self) -> usize {
+        match &self.snapshot {
+            Some(snapshot) => snapshot.union(&self.started).count(),
+            None => self.started.len(),
+        }
+    }
+
+    fn changed(&self, before: usize) -> Option<usize> {
+        let now = self.pending();
+        (now != before).then_some(now)
+    }
+
+    fn snapshot(&mut self, record: &Value) -> Option<usize> {
+        let before = self.pending();
+        let tasks = record.get("tasks")?.as_array()?;
+        let ids: BTreeSet<String> = tasks
+            .iter()
+            .filter_map(|task| text(task, "task_id").map(str::to_owned))
+            .collect();
+        self.started.retain(|id| ids.contains(id));
+        self.snapshot = Some(ids);
+        self.changed(before)
+    }
+
+    fn task_started(&mut self, record: &Value) -> Option<usize> {
+        let before = self.pending();
+        let id = text(record, "task_id")?;
+        match record.get("is_backgrounded").and_then(Value::as_bool) {
+            Some(true) => {
+                self.foreground.remove(id);
+                self.started.insert(id.to_owned());
+                if let Some(snapshot) = &mut self.snapshot {
+                    snapshot.insert(id.to_owned());
+                }
+            }
+            Some(false) => {
+                self.foreground.insert(id.to_owned());
+            }
+            None => {}
+        }
+        self.changed(before)
+    }
+
+    fn task_notification(&mut self, record: &Value) -> Option<usize> {
+        let before = self.pending();
+        let id = text(record, "task_id")?;
+        if self.foreground.remove(id) {
+            return None;
+        }
+        self.started.remove(id);
+        self.changed(before)
+    }
 }
 
 impl Codec {
@@ -61,19 +130,37 @@ impl Codec {
     pub fn decode(&mut self, record: &Value) -> Decoded {
         let mut decoded = Decoded::default();
         match text(record, "type") {
-            Some("system") if text(record, "subtype") == Some("init") => {
-                let capabilities: Vec<&str> = record
-                    .get("capabilities")
-                    .and_then(Value::as_array)
-                    .map(|values| values.iter().filter_map(Value::as_str).collect())
-                    .unwrap_or_default();
-                decoded.events.push(Native::Capabilities {
-                    steer: capabilities.contains(&CAP_MSG_LIFECYCLE),
-                    interrupt: capabilities.contains(&CAP_INTERRUPT_RECEIPT)
-                        && capabilities.contains(&CAP_INTERRUPT_CANCEL_QUEUED),
-                });
-                decoded.events.push(Native::TurnStarted);
-            }
+            Some("system") => match text(record, "subtype") {
+                Some("init") => {
+                    let capabilities: Vec<&str> = record
+                        .get("capabilities")
+                        .and_then(Value::as_array)
+                        .map(|values| values.iter().filter_map(Value::as_str).collect())
+                        .unwrap_or_default();
+                    decoded.events.push(Native::Capabilities {
+                        steer: capabilities.contains(&CAP_MSG_LIFECYCLE),
+                        interrupt: capabilities.contains(&CAP_INTERRUPT_RECEIPT)
+                            && capabilities.contains(&CAP_INTERRUPT_CANCEL_QUEUED),
+                    });
+                    decoded.events.push(Native::TurnStarted);
+                }
+                Some("background_tasks_changed") => {
+                    if let Some(pending) = self.background.snapshot(record) {
+                        decoded.events.push(Native::BackgroundChanged(pending));
+                    }
+                }
+                Some("task_started") => {
+                    if let Some(pending) = self.background.task_started(record) {
+                        decoded.events.push(Native::BackgroundChanged(pending));
+                    }
+                }
+                Some("task_notification") => {
+                    if let Some(pending) = self.background.task_notification(record) {
+                        decoded.events.push(Native::BackgroundChanged(pending));
+                    }
+                }
+                _ => {}
+            },
             Some("command_lifecycle") => {
                 if let (Some(uuid), Some(state)) =
                     (text(record, "command_uuid"), text(record, "state"))
@@ -129,7 +216,16 @@ impl Codec {
                 }
                 let interrupted = text(record, "terminal_reason")
                     .is_some_and(|reason| reason.starts_with("aborted"));
-                decoded.events.push(Native::Settled { interrupted });
+                // Batched background-task notifications emit one empty result per queued
+                // completion before the final result that actually carries the turn. Only
+                // the final result ends the native turn.
+                let empty_notification_result =
+                    record.get("origin").and_then(|origin| text(origin, "kind"))
+                        == Some("task-notification")
+                        && record.get("num_turns").and_then(Value::as_u64) == Some(0);
+                if !empty_notification_result {
+                    decoded.events.push(Native::Settled { interrupted });
+                }
             }
             // An assistant record is the first real execution evidence when the Harness
             // produces output before any other native boundary; it opens the Round.

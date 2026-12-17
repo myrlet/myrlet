@@ -9,6 +9,8 @@ turn active until interrupted; any other prompt completes its turn at once.
 import json
 import os
 import sys
+import threading
+import time
 import uuid
 
 ARGS = sys.argv[1:]
@@ -20,14 +22,16 @@ with open("cwd.txt", "w") as handle:
     handle.write(os.getcwd())
 LOG = open("stdin.log", "ab")
 COPY = open("stdout.copy", "ab")
+EMIT_LOCK = threading.Lock()
 
 
 def emit(record=None, raw=None):
     data = raw if raw is not None else (json.dumps(record) + "\n").encode()
-    sys.stdout.buffer.write(data)
-    sys.stdout.buffer.flush()
-    COPY.write(data)
-    COPY.flush()
+    with EMIT_LOCK:
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
+        COPY.write(data)
+        COPY.flush()
 
 
 def pi():
@@ -112,6 +116,44 @@ def claude():
                           "message": msg["message"], "session_id": "fake-claude"})
                 continue
             emit({"type": "user", "message": msg["message"]})
+            if "BACKGROUND_FOREVER" in content:
+                emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "STARTED"}]}})
+                emit({"type": "system", "subtype": "background_tasks_changed",
+                      "tasks": [{"task_id": "bg-forever", "task_type": "local_bash",
+                                 "description": "never ends"}]})
+                emit({"type": "system", "subtype": "task_started", "task_id": "bg-forever",
+                      "is_backgrounded": True, "task_type": "local_bash"})
+                emit({"type": "result", "subtype": "success", "is_error": False,
+                      "result": "STARTED"})
+                continue
+            if "BACKGROUND" in content:
+                emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "STARTED"}]}})
+                emit({"type": "system", "subtype": "background_tasks_changed",
+                      "tasks": [{"task_id": "bg-1", "task_type": "local_bash",
+                                 "description": "finishes later"}]})
+                emit({"type": "system", "subtype": "task_started", "task_id": "bg-1",
+                      "is_backgrounded": True, "task_type": "local_bash"})
+                emit({"type": "result", "subtype": "success", "is_error": False,
+                      "result": "STARTED"})
+
+                def finish_background():
+                    time.sleep(0.25)
+                    emit({"type": "system", "subtype": "task_updated", "task_id": "bg-1",
+                          "patch": {"status": "completed"}})
+                    emit({"type": "system", "subtype": "task_notification", "task_id": "bg-1",
+                          "status": "completed", "summary": "done", "duration_ms": 250})
+                    emit({"type": "system", "subtype": "background_tasks_changed", "tasks": []})
+                    emit({"type": "system", "subtype": "init", "session_id": "fake-claude",
+                          "capabilities": ["msg_lifecycle_v1", "interrupt_receipt_v1",
+                                           "interrupt_cancel_queued_v1"]})
+                    emit({"type": "assistant",
+                          "message": {"content": [{"type": "text", "text": "FINAL"}]}})
+                    emit({"type": "result", "subtype": "success", "is_error": False,
+                          "origin": {"kind": "task-notification"},
+                          "num_turns": 1, "result": "FINAL"})
+
+                threading.Thread(target=finish_background, daemon=True).start()
+                continue
             if "WAIT" in content:
                 active = True
             else:
@@ -165,7 +207,43 @@ def codex():
             thread = params["threadId"]
             emit({"id": rid, "result": {"turn": {"id": turn, "status": "inProgress", "items": []}}})
             emit({"method": "turn/started", "params": {"threadId": thread, "turn": {"id": turn}}})
-            if "WAIT" in params["input"][0]["text"]:
+            text = params["input"][0]["text"]
+            if "CHILD" in text:
+                emit({"method": "item/completed", "params": {
+                    "threadId": thread, "turnId": turn,
+                    "item": {"id": "collab-1", "type": "collabAgentToolCall",
+                             "tool": "spawnAgent", "status": "completed",
+                             "senderThreadId": thread,
+                             "receiverThreadIds": ["child-1"],
+                             "agentsStates": {"child-1": {"status": "pendingInit",
+                                                          "message": None}}}}})
+                emit({"method": "item/completed", "params": {
+                    "threadId": thread, "turnId": turn,
+                    "item": {"id": "parent-msg", "type": "agentMessage",
+                             "text": "PARENT"}}})
+                emit({"method": "turn/completed", "params": {
+                    "threadId": thread, "turn": {"id": turn, "status": "completed",
+                                                  "items": []}}})
+
+                def finish_child():
+                    time.sleep(0.25)
+                    emit({"method": "turn/started", "params": {
+                        "threadId": "child-1",
+                        "turn": {"id": "child-turn", "status": "inProgress"}}})
+                    emit({"method": "item/completed", "params": {
+                        "threadId": "child-1", "turnId": "child-turn",
+                        "item": {"id": "child-msg", "type": "agentMessage",
+                                 "text": "CHILD ONLY"}}})
+                    emit({"method": "thread/tokenUsage/updated", "params": {
+                        "threadId": "child-1", "turnId": "child-turn",
+                        "tokenUsage": {"last": {"inputTokens": 900, "outputTokens": 90}}}})
+                    emit({"method": "turn/completed", "params": {
+                        "threadId": "child-1",
+                        "turn": {"id": "child-turn", "status": "failed",
+                                 "items": []}}})
+
+                threading.Thread(target=finish_child, daemon=True).start()
+            elif "WAIT" in text:
                 active = (thread, turn)
             else:
                 emit({"method": "turn/completed", "params": {
