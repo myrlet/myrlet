@@ -11,7 +11,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use protocol::{AnswerMessageRequest, CreateMessageRequest, InboxMessage, UpdateMessageRequest};
+use protocol::{
+    AnswerMessageRequest, CreateMessageRequest, InboxMessage, InboxResponder, UpdateMessageRequest,
+};
 use store::access::Coordinator;
 use store::inbox::AnswerPreparation;
 
@@ -26,19 +28,10 @@ async fn authorize(state: &HubState, headers: &HeaderMap) -> Result<Coordinator,
     super::caller_proof(auth::authenticate(state, headers).await?, headers)
 }
 
-/// Require Admin or Owner-tier Worker and return both the stored coordinator and the
-/// authenticated responder label used in the forwarded Append text.
-async fn authorize_shared(
-    state: &HubState,
-    headers: &HeaderMap,
-) -> Result<(Coordinator, String), ApiError> {
+/// Require Admin or Owner-tier Worker for shared Inbox access.
+async fn authorize_shared(state: &HubState, headers: &HeaderMap) -> Result<Coordinator, ApiError> {
     let caller = auth::require_global_reader(state, headers).await?;
-    let responder = match &caller {
-        auth::Caller::Admin(_) => "Admin".to_owned(),
-        auth::Caller::Worker { worker_id, .. } => format!("Worker {worker_id}"),
-    };
-    let credential = super::caller_proof(caller, headers)?;
-    Ok((credential, responder))
+    super::caller_proof(caller, headers)
 }
 
 /// `GET /v1/inbox`: messages visible to the caller, newest first.
@@ -47,7 +40,7 @@ pub async fn list_messages(
     headers: HeaderMap,
     Query(query): Query<Vec<(String, String)>>,
 ) -> Result<Response, ApiError> {
-    let (caller, _) = authorize_shared(&state, &headers).await?;
+    let caller = authorize_shared(&state, &headers).await?;
     let (limit, cursor) = query::inbox_list(query)?;
     crate::http::read_page(&state, async {
         let page = state.store.inbox_list(caller, limit, cursor).await?;
@@ -62,7 +55,7 @@ pub async fn summary(
     headers: HeaderMap,
     Query(query): Query<Vec<(String, String)>>,
 ) -> Result<Response, ApiError> {
-    let (caller, _) = authorize_shared(&state, &headers).await?;
+    let caller = authorize_shared(&state, &headers).await?;
     let (limit, cursor) = query::inbox_summary(query)?;
     crate::http::read_page(&state, async {
         let page = state.store.inbox_summary(caller, limit, cursor).await?;
@@ -77,7 +70,7 @@ pub async fn get_message(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    let (caller, _) = authorize_shared(&state, &headers).await?;
+    let caller = authorize_shared(&state, &headers).await?;
     crate::http::read_page(&state, async {
         let id = ids::message_id(id)?;
         let message = state.store.inbox_get(caller, id).await?;
@@ -146,8 +139,12 @@ pub async fn update_message(
 fn answer_append_text(
     message: &InboxMessage,
     request: &AnswerMessageRequest,
-    responder: &str,
+    responder: &InboxResponder,
 ) -> String {
+    let responder = match responder {
+        InboxResponder::Admin => "Admin".to_owned(),
+        InboxResponder::Worker { worker_id } => format!("Worker {worker_id}"),
+    };
     let prefix = format!("Inbox response to {} from {responder}: ", message.id);
     match (&request.choice_id, &request.text) {
         (Some(choice_id), None) => {
@@ -177,7 +174,7 @@ pub async fn answer_message(
     Path(id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let (caller, responder) = authorize_shared(&state, &headers).await?;
+    let caller = authorize_shared(&state, &headers).await?;
     let key = idempotency_key(&headers)?;
     run_command(
         state.clone(),
@@ -185,8 +182,11 @@ pub async fn answer_message(
         MAX_BODY_BYTES,
         move |request: AnswerMessageRequest| async move {
             let id = ids::message_id(id)?;
+            let _key_gate = state
+                .inbox_idempotency_gate(caller.idempotency_caller(), &key)
+                .await;
             let _gate = state.inbox_gate(&id).await;
-            let message = match state
+            let ready = match state
                 .store
                 .inbox_answer_preflight(key.clone(), caller.clone(), id.clone(), request.clone())
                 .await?
@@ -194,13 +194,14 @@ pub async fn answer_message(
                 AnswerPreparation::Replay(message) => {
                     return Ok(Json(message).into_response());
                 }
-                AnswerPreparation::Ready(message) => message,
+                AnswerPreparation::Ready(ready) => ready,
             };
-            let append_text = answer_append_text(&message, &request, &responder);
+            let append_text = answer_append_text(&ready.message, &request, &ready.responder);
+            let task_id = ready.message.task_id.clone();
             let request_id = protocol::inbox_answer_request_id(&id);
             let append_result = crate::http::control::append_for_inbox(
                 &state,
-                message.task_id.clone(),
+                task_id,
                 caller.clone(),
                 request_id,
                 append_text,
@@ -208,7 +209,7 @@ pub async fn answer_message(
             .await?;
             let (message, event, _) = state
                 .store
-                .inbox_answer_record(key, caller, id, request, append_result, now_ms())
+                .inbox_answer_record(key, ready.responder, id, request, append_result, now_ms())
                 .await?;
             state.publish_event(event);
             Ok(Json(message).into_response())

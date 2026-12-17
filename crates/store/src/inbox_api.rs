@@ -5,7 +5,8 @@
 
 use protocol::{
     AnswerMessageRequest, CreateMessageRequest, HubEventEnvelope, InboxCursor, InboxMessage,
-    InboxPage, InboxSummaryCursor, InboxSummaryPage, TaskControlReply, UpdateMessageRequest,
+    InboxPage, InboxResponder, InboxSummaryCursor, InboxSummaryPage, TaskControlReply,
+    UpdateMessageRequest,
 };
 
 use crate::{access::Coordinator, inbox};
@@ -54,12 +55,12 @@ store_facade! {
     }
     inbox_answer_record(
         key: String,
-        caller: Coordinator,
+        responder: InboxResponder,
         id: String,
         request: AnswerMessageRequest,
         append_reply: TaskControlReply,
         now_ms: i64,
     ) -> InboxMutation {
-        inbox::answer_record(conn, &key, &caller, &id, &request, append_reply, now_ms)
+        inbox::answer_record(conn, &key, responder, &id, &request, append_reply, now_ms)
     }
 }

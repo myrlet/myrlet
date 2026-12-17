@@ -116,11 +116,11 @@ async fn answer(
         .await?
     {
         AnswerPreparation::Replay(message) => Ok((message, true)),
-        AnswerPreparation::Ready(_) => {
+        AnswerPreparation::Ready(ready) => {
             let (message, _, replay) = store
                 .inbox_answer_record(
                     key.to_owned(),
-                    caller,
+                    ready.responder,
                     message_id.to_owned(),
                     request,
                     append_reply(task_id, message_id, ControlOutcome::Accepted),

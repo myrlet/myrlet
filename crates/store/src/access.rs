@@ -70,6 +70,14 @@ impl Coordinator {
         }
     }
 
+    /// Stable caller identity used to serialize an operation by its idempotency key.
+    pub fn idempotency_caller(&self) -> &str {
+        match self {
+            Self::Admin => "admin",
+            Self::Worker(proof) => proof.worker_id.as_str(),
+        }
+    }
+
     /// Require Admin or an unrevoked `owner`-tier Worker. Task Owner assignment is not an
     /// authorization boundary; coordination authority comes from this tier alone.
     pub(crate) fn authenticate(&self, conn: &Connection) -> Result<(), StoreError> {

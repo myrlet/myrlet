@@ -1272,3 +1272,175 @@ async fn malformed_message_ids_and_blank_content_are_invalid_input() {
     assert_eq!(blank.0, 400, "{}", blank.1);
     assert_eq!(blank.1["error"], "InvalidInput");
 }
+
+#[tokio::test]
+async fn same_idempotency_key_across_different_messages_rejects_before_second_append() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, _connection, task_id) =
+        worker_with_claimed_task(&hub).await;
+    let first = create_decision(&hub, &credential, &task_id, "shared-key-q1", json!([])).await;
+    assert_eq!(first.0, 201, "{}", first.1);
+    let second = create_decision(&hub, &credential, &task_id, "shared-key-q2", json!([])).await;
+    assert_eq!(second.0, 201, "{}", second.1);
+    let first_id = first.1["id"].as_str().unwrap().to_owned();
+    let second_id = second.1["id"].as_str().unwrap().to_owned();
+
+    let request_one = spawn_inbox_request(
+        &hub,
+        "POST",
+        format!("/v1/inbox/{first_id}/answer"),
+        ADMIN.to_owned(),
+        Some("shared-key".to_owned()),
+        Some(r#"{"text":"answer one"}"#.to_owned()),
+    );
+    let request_two = spawn_inbox_request(
+        &hub,
+        "POST",
+        format!("/v1/inbox/{second_id}/answer"),
+        ADMIN.to_owned(),
+        Some("shared-key".to_owned()),
+        Some(r#"{"text":"answer two"}"#.to_owned()),
+    );
+    let frame = next_control(&mut socket).await;
+    accept_control(&mut socket, &worker_id, &frame).await;
+    let one = request_one.await.unwrap();
+    let two = request_two.await.unwrap();
+    let (winner, conflict) = if one.0 == 200 {
+        (&one, &two)
+    } else {
+        (&two, &one)
+    };
+    assert_eq!(winner.0, 200, "{}", winner.1);
+    assert_eq!(conflict.0, 409, "{}", conflict.1);
+    assert_eq!(conflict.1["error"], "IdempotencyConflict");
+    assert_no_control_frame(&mut socket).await;
+
+    let first_detail = hub.get_admin(&format!("/v1/inbox/{first_id}")).await;
+    let second_detail = hub.get_admin(&format!("/v1/inbox/{second_id}")).await;
+    assert_eq!(first_detail.0, 200, "{}", first_detail.1);
+    assert_eq!(second_detail.0, 200, "{}", second_detail.1);
+    let answered = [&first_detail.1, &second_detail.1]
+        .iter()
+        .filter(|message| message.get("answer").is_some())
+        .count();
+    assert_eq!(
+        answered, 1,
+        "a same-key conflict across messages must not record or send a second answer"
+    );
+}
+
+#[tokio::test]
+async fn demotion_during_inflight_append_still_commits_accepted_answer() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, _connection, task_id) =
+        worker_with_claimed_task(&hub).await;
+    let (owner_id, owner_credential) = owner_credentials(&hub).await;
+    let decision = create_decision(
+        &hub,
+        &credential,
+        &task_id,
+        "demotion-during-append",
+        json!([]),
+    )
+    .await;
+    assert_eq!(decision.0, 201, "{}", decision.1);
+    let message_id = decision.1["id"].as_str().unwrap().to_owned();
+
+    let request = spawn_inbox_request(
+        &hub,
+        "POST",
+        format!("/v1/inbox/{message_id}/answer"),
+        owner_credential.clone(),
+        Some("demotion-answer".to_owned()),
+        Some(r#"{"text":"accepted before demotion"}"#.to_owned()),
+    );
+    let frame = next_control(&mut socket).await;
+    let demoted = hub
+        .patch_admin(
+            &format!("/v1/workers/{owner_id}"),
+            Some(&json!({"permissionTier": "worker"}).to_string()),
+        )
+        .await;
+    assert_eq!(demoted.0, 200, "{}", demoted.1);
+    assert_eq!(demoted.1["permissionTier"], "worker");
+    accept_control(&mut socket, &worker_id, &frame).await;
+
+    let (status, answered) = request.await.unwrap();
+    assert_eq!(status, 200, "{}", answered);
+    assert_eq!(answered["answer"]["text"], "accepted before demotion");
+    assert_eq!(answered["answer"]["answeredBy"]["kind"], "worker");
+    assert_eq!(answered["answer"]["answeredBy"]["workerId"], owner_id);
+    assert_eq!(answered["answer"]["appendResult"]["outcome"], "accepted");
+    let detail = hub.get_admin(&format!("/v1/inbox/{message_id}")).await;
+    assert_eq!(detail.0, 200, "{}", detail.1);
+    assert_eq!(detail.1["answer"]["text"], "accepted before demotion");
+    let denied = hub
+        .request(
+            "GET",
+            &format!("/v1/inbox/{message_id}"),
+            Some(&owner_credential),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(denied.0, 403, "{}", denied.1);
+}
+
+#[tokio::test]
+async fn revocation_during_inflight_append_still_commits_accepted_answer() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, _connection, task_id) =
+        worker_with_claimed_task(&hub).await;
+    let (owner_id, owner_credential) = owner_credentials(&hub).await;
+    let decision = create_decision(
+        &hub,
+        &credential,
+        &task_id,
+        "revocation-during-append",
+        json!([]),
+    )
+    .await;
+    assert_eq!(decision.0, 201, "{}", decision.1);
+    let message_id = decision.1["id"].as_str().unwrap().to_owned();
+
+    let request = spawn_inbox_request(
+        &hub,
+        "POST",
+        format!("/v1/inbox/{message_id}/answer"),
+        owner_credential.clone(),
+        Some("revocation-answer".to_owned()),
+        Some(r#"{"text":"accepted before revocation"}"#.to_owned()),
+    );
+    let frame = next_control(&mut socket).await;
+    let revoked = hub
+        .request(
+            "POST",
+            &format!("/v1/workers/{owner_id}/revoke"),
+            Some(ADMIN),
+            None,
+            None,
+        )
+        .await;
+    assert!(revoked.0 == 200 || revoked.0 == 204, "{}", revoked.1);
+    accept_control(&mut socket, &worker_id, &frame).await;
+
+    let (status, answered) = request.await.unwrap();
+    assert_eq!(status, 200, "{}", answered);
+    assert_eq!(answered["answer"]["text"], "accepted before revocation");
+    assert_eq!(answered["answer"]["answeredBy"]["kind"], "worker");
+    assert_eq!(answered["answer"]["answeredBy"]["workerId"], owner_id);
+    assert_eq!(answered["answer"]["appendResult"]["outcome"], "accepted");
+    let detail = hub.get_admin(&format!("/v1/inbox/{message_id}")).await;
+    assert_eq!(detail.0, 200, "{}", detail.1);
+    assert_eq!(detail.1["answer"]["text"], "accepted before revocation");
+    let denied = hub
+        .request(
+            "GET",
+            &format!("/v1/inbox/{message_id}"),
+            Some(&owner_credential),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(denied.0, 401, "{}", denied.1);
+}

@@ -90,9 +90,21 @@ fn load_message(conn: &Connection, id: &str) -> Result<InboxMessage, StoreError>
         .ok_or(StoreError::NotFound)
 }
 
+/// Require Admin or an Owner-tier Worker, rechecking the current credential and tier, and
+/// return the durable responder attribution for this authorized operation.
+fn shared_responder(conn: &Connection, caller: &Coordinator) -> Result<InboxResponder, StoreError> {
+    match caller.verified_worker(conn)? {
+        Some((worker_id, tier)) if tier.is_global() => Ok(InboxResponder::Worker {
+            worker_id: worker_id.clone(),
+        }),
+        Some(_) => Err(StoreError::OwnerTierRequired),
+        None => Ok(InboxResponder::Admin),
+    }
+}
+
 /// Require Admin or an Owner-tier Worker, rechecking the current credential and tier.
 fn require_shared_reader(conn: &Connection, caller: &Coordinator) -> Result<(), StoreError> {
-    caller.authenticate(conn)
+    shared_responder(conn, caller).map(|_| ())
 }
 
 pub(crate) fn get_message(
@@ -369,10 +381,18 @@ pub(crate) fn update_message(
     }
 }
 
+/// Authorized answer target returned before the external Append is relayed.
+pub struct AnswerReady {
+    pub message: InboxMessage,
+    /// Attribution and authorization decision fixed before the Append; record must preserve
+    /// it even if the caller is later demoted, revoked, or rotated while the relay waits.
+    pub responder: InboxResponder,
+}
+
 /// Result of checking an answer before relaying it to the originating Task.
 pub enum AnswerPreparation {
     Replay(InboxMessage),
-    Ready(InboxMessage),
+    Ready(AnswerReady),
 }
 
 fn validate_answer_for_message(
@@ -404,7 +424,7 @@ pub(crate) fn answer_preflight(
 ) -> Result<AnswerPreparation, StoreError> {
     let digest = digest_request(&(id, request))?;
     let tx = conn.transaction()?;
-    require_shared_reader(&tx, caller)?;
+    let responder = shared_responder(&tx, caller)?;
     let message = load_message(&tx, id)?;
     let scope = IdempotencyScope::new("inbox.answer", caller.owner(), key);
     if let Some(hit) = check_idempotency(&tx, scope, &digest)? {
@@ -413,14 +433,19 @@ pub(crate) fn answer_preflight(
         )?));
     }
     validate_answer_for_message(&message, request)?;
-    Ok(AnswerPreparation::Ready(message))
+    Ok(AnswerPreparation::Ready(AnswerReady { message, responder }))
 }
 
 /// Persist the single answer and the originating-Task Append outcome atomically.
+///
+/// The authorization decision is fixed by [`answer_preflight`] before the external Append.
+/// This deliberately does not re-authorize the caller: if the caller is demoted, revoked, or
+/// rotated while the relay waits, an already-accepted Append still commits its answer instead
+/// of being silently discarded. Replays still require current authorization at preflight.
 pub(crate) fn answer_record(
     conn: &mut Connection,
     key: &str,
-    caller: &Coordinator,
+    responder: InboxResponder,
     id: &str,
     request: &AnswerMessageRequest,
     append_reply: TaskControlReply,
@@ -428,8 +453,14 @@ pub(crate) fn answer_record(
 ) -> Result<InboxMutation, StoreError> {
     let digest = digest_request(&(id, request))?;
     let tx = conn.transaction()?;
-    require_shared_reader(&tx, caller)?;
-    let scope = IdempotencyScope::new("inbox.answer", caller.owner(), key);
+    let scope = IdempotencyScope::new(
+        "inbox.answer",
+        match &responder {
+            InboxResponder::Admin => None,
+            InboxResponder::Worker { worker_id } => Some(worker_id),
+        },
+        key,
+    );
     if let Some(hit) = check_idempotency(&tx, scope.clone(), &digest)? {
         return Ok((serde_json::from_str(&hit.response_json)?, None, true));
     }
@@ -443,12 +474,7 @@ pub(crate) fn answer_record(
             "answer append result does not match its Inbox request",
         ));
     }
-    let answered_by = match caller.verified_worker(&tx)? {
-        Some((worker_id, _tier)) => InboxResponder::Worker {
-            worker_id: worker_id.clone(),
-        },
-        None => InboxResponder::Admin,
-    };
+    let answered_by = responder;
     let choice_id = request.choice_id.clone();
     let text = request.text.clone();
     let append_json = serde_json::to_string(&append_reply)?;
