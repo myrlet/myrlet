@@ -22,7 +22,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use protocol::{ActivityItem, ActivityStatus, TaskId, MAX_OUTPUT_TEXT_BYTES};
+use protocol::{ActivityData, ActivityItem, ActivityStatus, TaskId, MAX_OUTPUT_TEXT_BYTES};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use super::{message_event, ActivityEvent, ActivityParser, RunFacts};
@@ -149,7 +149,8 @@ impl ActivityBatch {
 }
 
 /// A display checkpoint. Restart resumes from the observed offset with the last run facts and
-/// outstanding identities. Never replay historical bytes.
+/// the outstanding open items, including their last observed wire payload. Never replay
+/// historical bytes.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ActivityCheckpoint {
@@ -157,7 +158,8 @@ pub struct ActivityCheckpoint {
     pub offset: u64,
     /// The next free sequence number (monotonic; never reused).
     pub next_seq: u64,
-    /// Logical items started but not yet completed, with the seq they already hold.
+    /// Logical items started but not yet completed, with the seq, payload and optional Round
+    /// attribution they already hold.
     pub pending: Vec<PendingCorrelation>,
     /// Run facts observed so far (model, session). Usage is not an Activity concern.
     pub facts: RunFacts,
@@ -166,15 +168,13 @@ pub struct ActivityCheckpoint {
     pub rounds: Vec<ActivityRoundCollector>,
 }
 
-/// One started-but-unpaired logical item, so a completion after a restart lands on its seq.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// One started-but-unpaired logical item with its last observed wire payload, so a
+/// completion or a restart finalization keeps its seq, attribution and prior evidence.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PendingCorrelation {
     pub key: String,
-    pub seq: u64,
-    /// The optional attribution bound when the logical item was first observed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub round_number: Option<u32>,
+    pub item: ActivityItem,
 }
 
 impl ActivityCheckpoint {
@@ -197,9 +197,7 @@ struct ItemIdentity {
 }
 
 struct OpenItem {
-    seq: u64,
-    event: ActivityEvent,
-    round_number: Option<u32>,
+    item: ActivityItem,
 }
 
 pub struct ActivityTailer {
@@ -227,19 +225,16 @@ impl ActivityTailer {
             || checkpoint.next_seq > 0
             || !checkpoint.pending.is_empty()
             || checkpoint.facts != RunFacts::default();
-        let seq_by_key = checkpoint
-            .pending
-            .into_iter()
-            .map(|p| {
-                (
-                    p.key,
-                    ItemIdentity {
-                        seq: p.seq,
-                        round_number: p.round_number,
-                    },
-                )
-            })
-            .collect();
+        let mut seq_by_key = HashMap::new();
+        let mut open = HashMap::new();
+        for pending in checkpoint.pending {
+            let identity = ItemIdentity {
+                seq: pending.item.seq,
+                round_number: pending.item.round_number,
+            };
+            seq_by_key.insert(pending.key.clone(), identity);
+            open.insert(pending.key, OpenItem { item: pending.item });
+        }
         let parser = if restored {
             ActivityParser::restored(kind, checkpoint.facts)
         } else {
@@ -248,7 +243,7 @@ impl ActivityTailer {
         Self {
             parser,
             seq_by_key,
-            open: HashMap::new(),
+            open,
             round_collectors: checkpoint.rounds,
             task_id: None,
             shared_boundaries: None,
@@ -356,13 +351,12 @@ impl ActivityTailer {
         let mut pending: Vec<_> = self
             .open
             .iter()
-            .map(|(key, item)| PendingCorrelation {
+            .map(|(key, open)| PendingCorrelation {
                 key: key.clone(),
-                seq: item.seq,
-                round_number: item.round_number,
+                item: open.item.clone(),
             })
             .collect();
-        pending.sort_by_key(|entry| entry.seq);
+        pending.sort_by_key(|entry| entry.item.seq);
         ActivityCheckpoint {
             offset: self.offset,
             next_seq: self.next_seq,
@@ -450,24 +444,40 @@ impl ActivityTailer {
     }
 
     /// Re-emit every still-open item as `incomplete`, preserving its seq, payload, Round
-    /// attribution and order.
+    /// attribution and order. Restored open items carry the checkpointed payload, so this is
+    /// the same finalization a non-restarted tailer produces.
     fn finalize_open(&mut self, batch: &mut ActivityBatch) {
-        let mut open: Vec<(u64, ActivityEvent, Option<u32>)> = self
-            .open
-            .drain()
-            .map(|(_, item)| (item.seq, item.event, item.round_number))
-            .collect();
-        open.sort_by_key(|(seq, _, _)| *seq);
-        let offset = self.offset;
-        for (seq, event, round_number) in open {
-            self.emit(event.into_incomplete(), seq, round_number, offset, batch);
+        let mut open: Vec<ActivityItem> = self.open.drain().map(|(_, open)| open.item).collect();
+        open.sort_by_key(|item| item.seq);
+        for mut item in open {
+            mark_incomplete(&mut item);
+            if let Some(existing) = batch.items.iter_mut().find(|stored| stored.seq == item.seq) {
+                *existing = item;
+            } else {
+                let seq = item.seq;
+                batch.items.push(item);
+                batch.last_seq = Some(batch.last_seq.map_or(seq, |stored| stored.max(seq)));
+            }
         }
     }
 
     /// Assign `seq` values and update correlation state for parsed events.
     fn assign(&mut self, events: Vec<(ActivityEvent, u64)>, batch: &mut ActivityBatch) {
         let mut positions: HashMap<u64, usize> = HashMap::new();
-        for (event, offset) in events {
+        for (mut event, offset) in events {
+            if let Some(key) = event.key.as_deref() {
+                // A late progress/start observation must never reopen a key that already
+                // reached a terminal state (completed or incomplete).
+                if event.status == Some(ActivityStatus::Running)
+                    && self.seq_by_key.contains_key(key)
+                    && !self.open.contains_key(key)
+                {
+                    continue;
+                }
+                if let Some(open) = self.open.get(key) {
+                    merge_missing_payload(&open.item.data, &mut event.data);
+                }
+            }
             let identity = match &event.key {
                 Some(key) => match self.seq_by_key.get(key) {
                     Some(identity) => *identity,
@@ -487,70 +497,46 @@ impl ActivityTailer {
             };
             let seq = identity.seq;
             let round_number = identity.round_number;
-            self.track_open(&event, seq, round_number);
-            {
-                let item = self.to_item(event, seq, round_number);
-                match positions.get(&seq) {
-                    Some(index) => batch.items[*index] = item,
-                    None => {
-                        positions.insert(seq, batch.items.len());
-                        batch.items.push(item);
-                    }
+            let key = event.key.clone();
+            let status = event.status;
+            let item = self.to_item(event, seq, round_number);
+            self.track_open(key, status, &item);
+            match positions.get(&seq) {
+                Some(index) => batch.items[*index] = item,
+                None => {
+                    positions.insert(seq, batch.items.len());
+                    batch.items.push(item);
                 }
-                batch.last_seq = Some(batch.last_seq.map_or(seq, |stored| stored.max(seq)));
             }
+            batch.last_seq = Some(batch.last_seq.map_or(seq, |stored| stored.max(seq)));
         }
     }
 
-    fn track_open(&mut self, event: &ActivityEvent, seq: u64, round_number: Option<u32>) {
-        let Some(key) = event.key.clone() else {
+    fn track_open(
+        &mut self,
+        key: Option<String>,
+        status: Option<ActivityStatus>,
+        item: &ActivityItem,
+    ) {
+        let Some(key) = key else {
             // A keyless running item cannot be paired later; finalize it under a synthetic key
             // so an interrupted one-shot still becomes incomplete.
-            if event.status == Some(ActivityStatus::Running) {
+            if status == Some(ActivityStatus::Running) {
                 self.open.insert(
-                    format!("@seq:{seq}"),
-                    OpenItem {
-                        seq,
-                        event: event.clone(),
-                        round_number,
-                    },
+                    format!("@seq:{}", item.seq),
+                    OpenItem { item: item.clone() },
                 );
             }
             return;
         };
-        match event.status {
+        match status {
             Some(ActivityStatus::Running) => {
-                self.open.insert(
-                    key,
-                    OpenItem {
-                        seq,
-                        event: event.clone(),
-                        round_number,
-                    },
-                );
+                self.open.insert(key, OpenItem { item: item.clone() });
             }
             Some(ActivityStatus::Completed) | Some(ActivityStatus::Incomplete) => {
                 self.open.remove(&key);
             }
             None => {}
-        }
-    }
-
-    /// Emit one already-numbered item, coalescing a repeated `seq` within this batch.
-    fn emit(
-        &self,
-        event: ActivityEvent,
-        seq: u64,
-        round_number: Option<u32>,
-        _offset: u64,
-        batch: &mut ActivityBatch,
-    ) {
-        let item = self.to_item(event, seq, round_number);
-        if let Some(existing) = batch.items.iter_mut().find(|item| item.seq == seq) {
-            *existing = item;
-        } else {
-            batch.items.push(item);
-            batch.last_seq = Some(batch.last_seq.map_or(seq, |stored| stored.max(seq)));
         }
     }
 
@@ -584,6 +570,88 @@ impl ActivityTailer {
             timestamp_ms: event.timestamp_ms,
         }
     }
+}
+
+/// Mark a restored or interrupted item incomplete without changing its retained payload.
+fn mark_incomplete(item: &mut ActivityItem) {
+    match &mut item.data {
+        ActivityData::Message(data) => data.status = ActivityStatus::Incomplete,
+        ActivityData::Reasoning(data) => data.status = ActivityStatus::Incomplete,
+        ActivityData::ToolCall(data) => data.status = ActivityStatus::Incomplete,
+        ActivityData::BackgroundTask(data) => data.status = ActivityStatus::Incomplete,
+        _ => {}
+    }
+}
+
+/// Keep prior observed display-safe payload fields when a later observation (for example a
+/// completion after restart, whose parser state was not persisted) omits them.
+fn merge_missing_payload(previous: &ActivityData, current: &mut ActivityData) {
+    match (previous, current) {
+        (ActivityData::Message(previous), ActivityData::Message(current)) => {
+            if current.text.trim().is_empty() && !previous.text.trim().is_empty() {
+                current.text = previous.text.clone();
+            }
+            if current.is_synthetic.is_none() {
+                current.is_synthetic = previous.is_synthetic;
+            }
+        }
+        (ActivityData::Reasoning(previous), ActivityData::Reasoning(current)) => {
+            if current.text.is_none() {
+                current.text = previous.text.clone();
+            }
+            if current.display_summary.is_none() {
+                current.display_summary = previous.display_summary.clone();
+            }
+            if current.duration_ms.is_none() {
+                current.duration_ms = previous.duration_ms;
+            }
+            if current.estimated_tokens.is_none() {
+                current.estimated_tokens = previous.estimated_tokens;
+            }
+        }
+        (ActivityData::ToolCall(previous), ActivityData::ToolCall(current)) => {
+            if placeholder_tool_name(&current.name) {
+                current.name = previous.name.clone();
+            }
+            if current.input.is_none() {
+                current.input = previous.input.clone();
+            }
+            if current.output.is_none() {
+                current.output = previous.output.clone();
+            }
+            if current.progress.is_none() {
+                current.progress = previous.progress.clone();
+            }
+            if current.duration_ms.is_none() {
+                current.duration_ms = previous.duration_ms;
+            }
+            if current.is_error.is_none() {
+                current.is_error = previous.is_error;
+            }
+        }
+        (ActivityData::BackgroundTask(previous), ActivityData::BackgroundTask(current)) => {
+            if current.task_id.is_empty() || current.task_id == "unknown" {
+                current.task_id = previous.task_id.clone();
+            }
+            if current.description.is_none() {
+                current.description = previous.description.clone();
+            }
+            if current.reported_status.is_none() {
+                current.reported_status = previous.reported_status.clone();
+            }
+            if current.summary.is_none() {
+                current.summary = previous.summary.clone();
+            }
+            if current.duration_ms.is_none() {
+                current.duration_ms = previous.duration_ms;
+            }
+        }
+        _ => {}
+    }
+}
+
+fn placeholder_tool_name(name: &str) -> bool {
+    matches!(name, "" | "unknown" | "mcp_tool_call" | "web_search")
 }
 
 /// The explicit, diagnosable item replacing a stream record larger than the read chunk.

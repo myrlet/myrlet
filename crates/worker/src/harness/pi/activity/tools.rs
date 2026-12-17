@@ -42,6 +42,9 @@ impl PiParser {
         ) else {
             return;
         };
+        if self.completed_tools.contains(id) {
+            return;
+        }
         let args = obj
             .get("args")
             .or_else(|| obj.get("arguments"))
@@ -54,6 +57,9 @@ impl PiParser {
         let Some(id) = string_field(obj, "toolCallId").or_else(|| string_field(obj, "id")) else {
             return;
         };
+        if self.completed_tools.contains(id) {
+            return;
+        }
         let progress = obj
             .get("partialResult")
             .and_then(|result| result.get("content"))
@@ -74,6 +80,9 @@ impl PiParser {
         let Some(id) = string_field(obj, "toolCallId").or_else(|| string_field(obj, "id")) else {
             return;
         };
+        if self.completed_tools.contains(id) {
+            return;
+        }
         // A completion-only observation still renders its specialized kind when the source
         // supplies the tool name and arguments.
         if !self.tools.contains_key(id) {

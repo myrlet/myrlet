@@ -339,8 +339,24 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
         next_seq: 3,
         pending: vec![PendingCorrelation {
             key: "tool:t1".to_owned(),
-            seq: 2,
-            round_number: Some(1),
+            item: protocol::ActivityItem {
+                seq: 2,
+                data: protocol::ActivityData::ToolCall(protocol::ToolCallData {
+                    status: protocol::ActivityStatus::Running,
+                    duration_ms: None,
+                    is_error: None,
+                    progress: None,
+                    name: "Read".to_owned(),
+                    input: Some(serde_json::json!({"file_path": "a"})),
+                    output: None,
+                }),
+                round_number: Some(1),
+                source_type: Some("tool_use".to_owned()),
+                source_subtype: Some("Read".to_owned()),
+                source_id: Some("t1".to_owned()),
+                parent_seq: None,
+                timestamp_ms: None,
+            },
         }],
         facts: RunFacts {
             turn_id: None,
@@ -384,6 +400,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
 
     let mut seqs: Vec<(u64, String)> = Vec::new();
     let mut rounds: Vec<(u64, Option<u32>)> = Vec::new();
+    let mut tool = None;
     let mut run = None;
     for _ in 0..20 {
         match tokio::time::timeout(Duration::from_secs(5), hub.next_report()).await {
@@ -392,6 +409,13 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
             }) => {
                 seqs.extend(items.iter().map(|item| (item.seq, status_label(item))));
                 rounds.extend(items.iter().map(|item| (item.seq, item.round_number)));
+                if let Some(item) = items.iter().find(|item| item.seq == 2) {
+                    if let protocol::ActivityData::ToolCall(data) = &item.data {
+                        if data.status == protocol::ActivityStatus::Completed {
+                            tool = Some(data.clone());
+                        }
+                    }
+                }
                 run = facts.or(run);
             }
             Ok(_) => {}
@@ -416,6 +440,10 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
             .any(|(seq, round)| *seq == 2 && *round == Some(1)),
         "the restarted item keeps its checkpointed Round attribution: {rounds:?}"
     );
+    let tool = tool.expect("the post-restart completion carries the tool payload");
+    assert_eq!(tool.name, "Read");
+    assert_eq!(tool.input, Some(serde_json::json!({"file_path": "a"})));
+    assert_eq!(tool.output.as_deref(), Some("body"));
     assert!(
         rounds
             .iter()
