@@ -73,7 +73,7 @@ This release replaces the one-shot `dispatched` lifecycle with the Round model a
 3. Upgrade the Hub, Workers, CLI, SDK consumers and embedded Web assets together. Start the Hub in a separate fresh data root. First start initializes the current schema.
 4. Use a fresh private data root for each Worker. Keep the old `worker/tasks/` directories for recovery with the corresponding binaries.
 5. The fresh database has no credentials: re-create the first Admin over Local Root (`myrlet create password --local` or `myrlet create webtoken --local`, then issue a CLI credential with `myrlet create credential --local` and store it by piping its secret to `myrlet login --credential-id <id>`) and re-enroll and re-approve each Worker.
-6. Re-create each Space you need with `myrlet create space:<id> --name <name>`, and publish each scoped Prompt again with `myrlet update prompt:<scope> --file <path>`.
+6. Re-create each Space you need with `myrlet create space:<id> --name <name>`, and publish each scoped or named Prompt again with `myrlet update prompt:<id> --file <path>`.
 7. Check the handshake and run a small automatic Task through one settled Round to `finished`. Confirm Slot release. Resubmit only work you explicitly want to continue. A restored old Task cannot be resumed as live execution; carry forward only the durable result text and Artifacts you exported.
 
 Never delete an operator-owned database, Worker directory, or credential file to force a cutover. Move it aside, verify the new deployment, then remove it deliberately after you are satisfied.

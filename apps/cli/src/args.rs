@@ -4,7 +4,7 @@
 //! only what clap cannot express: typed locators ([`Target`]) and the cross-field domain
 //! rules that turn one parsed verb into a validated [`Command`]. Every command is one English
 //! word; a bare target is a Task ID and other resources use a typed locator such as
-//! `worker:<id>`, `space:<id>`, `prompt:<scope>`, `capability:<name>`, `credential:<id>`,
+//! `worker:<id>`, `space:<id>`, `prompt:<id>`, `capability:<name>`, `credential:<id>`,
 //! `schedule:<id>`, `policy`, `webtoken`, or `password`.
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
@@ -29,7 +29,7 @@ pub const DEFAULT_HUB_URL: &str = "http://127.0.0.1:4140";
 
 const AFTER_HELP: &str = "\
 Targets: a bare target is a Task ID; other resources use worker:<id>, space:<id>,
-prompt:hub | prompt:space:<id> | prompt:worker:<id>, capability:<name>,
+prompt:hub | prompt:space:<id> | prompt:worker:<id> | prompt:<key>, capability:<name>,
 credential:<id>, schedule:<id>, message:<id>, policy, webtoken, or password. --local selects Hub-local Root and never uses
 HTTP. Results go to stdout; diagnostics go to stderr.
 
@@ -38,6 +38,7 @@ Examples:
   myrlet show <task-id> --round 2
   myrlet rounds <task-id>
   myrlet show prompt:hub
+  myrlet show prompt:review
   myrlet update prompt:space:myrlet --file prompts/spaces/myrlet.md
   myrlet context <task-id>
   myrlet attach <task-id> report.pdf
@@ -91,7 +92,7 @@ enum Verb {
     /// List tasks, messages, workers, spaces, prompts, capabilities, or schedules
     #[command(subcommand, arg_required_else_help = false)]
     List(ListCommand),
-    /// Show one Task, one Round, worker:<id>, message:<id>, space:<id>, prompt:<scope>, or policy
+    /// Show one Task, one Round, worker:<id>, message:<id>, space:<id>, prompt:<id>, or policy
     ///
     /// A prompt prints its Markdown, or the full record including isDefault with --json.
     /// `--round <n>` prints that Round's summary, latest Progress, and Result.
@@ -99,7 +100,7 @@ enum Verb {
     ///
     /// Credential: Worker, Owner, or Admin for a Task; Owner or Admin for an Inbox message; Owner or Admin otherwise.
     Show {
-        /// <task-id>, worker:<id>, message:<id>, space:<id>, prompt:<scope>, schedule:<id>, or policy
+        /// <task-id>, worker:<id>, message:<id>, space:<id>, prompt:<id>, schedule:<id>, or policy
         #[arg(value_parser = Target::parse)]
         target: Target,
         /// With a Task target, show this Round number
@@ -133,17 +134,17 @@ enum Verb {
     /// capability:<name> --description <text>; create schedule --name <n> --file <path>
     /// --next-trigger-at-ms <ms>; create credential --local; create webtoken --local; create
     /// password --local. A passphrase is read twice from the controlling terminal with echo disabled,
-    /// never from an argument. A scope's Prompt is written with `update prompt:<scope>`.
+    /// never from an argument. Prompts are written with `update prompt:<id>`.
     ///
     /// Credential: Owner or Admin for task; Admin for space or capability; Local Root with
     /// --local for webtoken or password.
     Create(Box<resource::CreateArgs>),
-    /// Edit a Task, message:<id> read state, worker:<id>, space:<id>, schedule:<id>, prompt:<scope>, or the approval policy
+    /// Edit a Task, message:<id> read state, worker:<id>, space:<id>, schedule:<id>, prompt:<id>, or the approval policy
     ///
     /// update <task-id> edits an unclaimed Task; omitted fields stay unchanged and at least
     /// one edit is required. update worker:<id> sets --permission-tier, --name, or --role;
     /// update space:<id> sets --name, --grant-worker <id> --access read|collaborate,
-    /// or --revoke-worker <id>; update prompt:<scope> --file <path> creates or replaces the
+    /// or --revoke-worker <id>; update prompt:<id> --file <path> creates or replaces the
     /// scope's Prompt; update schedule:<id> edits the Schedule record; update policy
     /// --auto-approve <bool>. update message:<id> sets the Admin-only shared read marker or
     /// withdraws the sending Worker's own unanswered decision request.
@@ -182,11 +183,11 @@ enum Verb {
         #[arg(long)]
         idempotency_key: Option<String>,
     },
-    /// Delete space:<id>, prompt:<scope>, capability:<name>, or schedule:<id>
+    /// Delete space:<id>, prompt:<id>, capability:<name>, or schedule:<id>
     ///
     /// Credential: Admin, or Owner-tier for schedule:<id>.
     Delete {
-        /// space:<id>, prompt:<scope>, capability:<name>, or schedule:<id>
+        /// space:<id>, prompt:<id>, capability:<name>, or schedule:<id>
         #[arg(value_parser = Target::parse)]
         target: Target,
     },

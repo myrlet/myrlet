@@ -871,11 +871,11 @@ export interface HubEventEnvelope {
 
 /**
  * One configured Prompt in `GET /v1/prompts` (metadata only, never the body).
- * `id` is `hub`, `space:<spaceId>`, or `worker:<workerId>`.
+ * `id` is `hub`, `space:<spaceId>`, `worker:<workerId>`, or a named key.
  */
 export interface PromptSummary {
   id: string;
-  /** The scope-derived name: `myrlet`, the Space id, or the Worker id. */
+  /** The derived name: `myrlet`, the Space/Worker id, or the named key. */
   name: string;
   /** UTF-8 byte length of the stored text. */
   byteLength: number;
@@ -890,7 +890,7 @@ export interface PromptListResponse {
   prompts: PromptSummary[];
 }
 
-/** `GET`/`PUT /v1/prompts/{id}` response: one scoped Prompt with full text. */
+/** `GET`/`PUT /v1/prompts/{id}` response: one scoped or named Prompt with full text. */
 export interface PromptRecord {
   id: string;
   name: string;

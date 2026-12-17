@@ -35,7 +35,7 @@ It reads the local snapshot, works while the Hub is unreachable, and never pagin
 | Space | `prompt:space:<space-id>` | Conventions and context for Tasks in this Space. |
 | Worker | `prompt:worker:<worker-id>` | Execution facts and constraints that apply to this Worker. |
 
-Each scope holds at most one Markdown Prompt. The first committed claim snapshots all three with the Task definition; editing a Prompt later changes only future claims. Follow the composition you received rather than assuming a precedence. The Prompt model is owned by [Scoped Prompts and Context — Scoped Prompts](../architecture/context.md#scoped-prompts), and startup composition by [Harness integration — Startup prompt](../architecture/harness-integration.md#startup-prompt).
+Each scope holds at most one Markdown Prompt. The first committed claim snapshots all three with the Task definition; editing a Prompt later changes only future claims. Named Prompts stored outside these scopes are never delivered automatically or shown in Context unless the Owner explicitly includes their text in the Task prompt. Follow the composition you received rather than assuming a precedence. The Prompt model is owned by [Scoped Prompts and Context — Scoped Prompts](../architecture/context.md#scoped-prompts), and startup composition by [Harness integration — Startup prompt](../architecture/harness-integration.md#startup-prompt).
 
 ## Task continuity and Rounds
 

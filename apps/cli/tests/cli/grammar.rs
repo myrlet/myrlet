@@ -189,6 +189,7 @@ fn every_command_parses_to_its_operation() {
         (&["show", "space:myrlet", "--grants"], "show space grants"),
         (&["show", "prompt:hub"], "show prompt"),
         (&["show", "prompt:space:myrlet"], "show prompt"),
+        (&["show", "prompt:review"], "show prompt"),
         (&["show", "policy"], "show policy"),
         (
             &[
@@ -249,11 +250,16 @@ fn every_command_parses_to_its_operation() {
             "update prompt",
         ),
         (
+            &["update", "prompt:review", "--file", "review.md"],
+            "update prompt",
+        ),
+        (
             &["update", "policy", "--auto-approve", "true"],
             "update policy",
         ),
         (&["delete", "space:ops"], "delete space"),
         (&["delete", "prompt:hub"], "delete prompt"),
+        (&["delete", "prompt:review"], "delete prompt"),
         (&["delete", "capability:docker"], "delete capability"),
         (&["submit", "--title", "T", "--prompt", "P"], "submit"),
         (&["submit", "--file", "def.json"], "submit"),

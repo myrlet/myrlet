@@ -1,11 +1,13 @@
 /**
  * Scoped Prompts modal.
  *
- * There are exactly three Prompt scopes — one Hub Prompt (`myrlet`), one
- * Prompt per Space (`space:<id>`), and one Prompt per Worker (`worker:<id>`) —
- * and each holds at most one Markdown Prompt. The left rail lists every scope
- * with a Configured / Not set state; the right pane previews the selected
- * Prompt and manages it with create, edit, and delete.
+ * There are exactly three automatic Prompt scopes — one Hub Prompt (`myrlet`),
+ * one Prompt per Space (`space:<id>`), and one Prompt per Worker
+ * (`worker:<id>`) — and each holds at most one Markdown Prompt. Independent
+ * named Prompts are managed through the CLI/API and are intentionally not part
+ * of this scoped editor. The left rail lists every scope with a Configured /
+ * Not set state; the right pane previews the selected Prompt and manages it
+ * with create, edit, and delete.
  *
  * The Web UI is Admin-only, so every write is allowed here. The Hub stays the
  * only authority: a save or delete is one request, then the scope's detail is
@@ -160,7 +162,16 @@ export function PromptsModal({
         const response = await client.listPrompts(signal);
         if (signal?.aborted) return;
         const next = new Map<string, PromptSummary>();
-        for (const summary of response.prompts) next.set(summary.id, summary);
+        for (const summary of response.prompts) {
+          // Named Prompts are outside this scoped editor; keep its count and tree scoped.
+          if (
+            summary.id === "hub" ||
+            summary.id.startsWith("space:") ||
+            summary.id.startsWith("worker:")
+          ) {
+            next.set(summary.id, summary);
+          }
+        }
         setSummaries(next);
       } catch (error: unknown) {
         if (isAbortError(error)) return;

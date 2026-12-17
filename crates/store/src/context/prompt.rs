@@ -1,10 +1,10 @@
-//! One optional Prompt per `hub`, `space:<id>`, or `worker:<id>` scope.
+//! One optional Prompt per scope or independent named key.
 
 use rusqlite::{params, Connection, OptionalExtension};
 
 use protocol::{
     is_default_prompt, validate_prompt_text, DeletePromptResponse, Prompt, PromptListResponse,
-    PromptScope, PromptSummary, PutPromptRequest, DEFAULT_HUB_PROMPT,
+    PromptScope, PromptSummary, PutPromptRequest, DEFAULT_HUB_PROMPT, PROMPT_ID_RULE,
 };
 
 use crate::error::StoreError;
@@ -108,15 +108,13 @@ pub(crate) fn remove_space_prompt(
 }
 
 fn parse_scope(id: &str) -> Result<PromptScope, StoreError> {
-    PromptScope::parse(id).ok_or_else(|| {
-        StoreError::invalid("a Prompt ID must be hub, space:<space-id>, or worker:<worker-id>")
-    })
+    PromptScope::parse(id).ok_or_else(|| StoreError::invalid(PROMPT_ID_RULE))
 }
 
 /// A `space:`/`worker:` Prompt requires the referenced Space or Worker to exist.
 fn require_scope_target(conn: &Connection, scope: &PromptScope) -> Result<(), StoreError> {
     let (table, column, id) = match scope {
-        PromptScope::Hub => return Ok(()),
+        PromptScope::Hub | PromptScope::Named(_) => return Ok(()),
         PromptScope::Space(id) => ("spaces", "id", id.as_str()),
         PromptScope::Worker(id) => ("workers", "worker_id", id.as_str()),
     };

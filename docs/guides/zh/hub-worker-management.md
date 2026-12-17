@@ -114,7 +114,7 @@ myrlet --json delete space:release-1
 
 撤销授权不会搁置 Worker 已经领取的任务。参见 [Space — Worker Space 授权](../../architecture/spaces.md#worker-space-grants)。
 
-## 管理作用域 Prompt
+## 管理 Prompt
 
 恰好有三种 Prompt 作用域，每种最多持有一个 Markdown Prompt：
 
@@ -147,13 +147,25 @@ myrlet --json delete prompt:worker:<worker-id>
 ```
 
 - 全新的 Hub 以一个可编辑的 Hub Prompt 启动，标签为 **Myrlet default**。`myrlet show prompt:hub` 打印实际存储的文本；`--json` 报告 `isDefault`。编辑它会将标签改为 **Customized**。重启或升级会保留该编辑。
-- 新的 Space（包括 `general`）和新登记的 Worker 都以空 Prompt 启动。Web 编辑器显示作用域特定的提示，但该提示不会被存储或发送给 Harness。使用 `update prompt:<scope>` 添加第一段文本。
-- 每个作用域只有一个可选槽位，因此没有单独的创建命令；`update prompt:<scope>` 同时完成创建和替换。
-- Space 或 Worker 必须已经存在。格式错误的 Prompt ID 或无效文本会被拒绝；未配置的 Prompt 读取或删除时报告为未找到。
+- 新的 Space（包括 `general`）和新登记的 Worker 都以空 Prompt 启动。Web 编辑器显示作用域特定的提示，但该提示不会被存储或发送给 Harness。使用 `update prompt:<id>` 添加第一段文本。
+- 每个作用域或命名 key 只有一个可选槽位，因此没有单独的创建命令；`update prompt:<id>` 同时完成创建和替换。
+- 带作用域的 ID 要求 Space 或 Worker 已经存在；命名 key 不需要目标资源。保留或格式错误的 Prompt ID 或无效文本会被拒绝；未配置的 Prompt 或 key 读取或删除时报告为未找到。
 - 删除 Hub Prompt 会使其保持为空：重启不会恢复默认值或替换为隐藏文本。现有安装不会与默认值自动合并；它们当前的 Prompt 会保留。
 - Prompt 文本是 UTF-8 Markdown，最大 64 KiB，且不得包含机密；它是 Harness 可读的执行上下文，不是安全边界。这些规则和确切字段边界由[作用域 Prompt 与 Context](../../architecture/context.md#scoped-prompts)定义；本指南不再重述。
 
-首次提交的 claim 会把三个 Prompt 文本与任务定义一起快照并存储在任务上，供该 claim 在全部 Round 之间使用；编辑或删除 Prompt 只影响未来的 claim。claim 随后通过 `myrlet context <task-id>` 返回完整 Context。Hub 不再存储 Skill：请把 Skill（包括随附的 Myrlet Agent Skill）原生安装到每个 Harness 中。参见[作用域 Prompt 与 Context](../../architecture/context.md#removed-catalog-and-skills)。
+### 独立命名 Prompt
+
+对于 Owner 需要显式选择的可复用指令，可以存储独立的 key → Markdown Prompt。键匹配 `[a-z0-9][a-z0-9._-]{0,63}`（最多 64 个字符），不能使用保留字 `hub`、`space` 或 `worker`；格式错误的带作用域 ID 会被拒绝。命名 Prompt 不需要 Space 或 Worker 目标，沿用相同的 Admin 写入与 Owner/Admin 读取权限，以及 `list`、`show`、`update`、`delete`：
+
+```bash
+myrlet update prompt:review --file review.md
+myrlet show prompt:review
+myrlet submit --title 'Review PR #123' --prompt "$(myrlet show prompt:review)"
+```
+
+命名 Prompt 永远不会在 claim 时自动捕获，也不会出现在 `myrlet context` 中；Owner 需要把文本显式写入 Task prompt（或 Append/Inbox 消息）。编辑或删除命名 Prompt 不会改写已提交的 Task、先前的 claim 快照或先前的 Round。Web Prompt 编辑器仍只展示 Hub、Space 和 Worker 作用域。参见[作用域 Prompt 与 Context](../../architecture/context.md#named-prompts)。
+
+首次提交的 claim 会把三个作用域 Prompt 的文本与任务定义一起快照并存储在任务上，供该 claim 在全部 Round 之间使用；编辑或删除 Prompt 只影响未来的 claim。claim 随后通过 `myrlet context <task-id>` 返回完整 Context。Hub 不再存储 Skill：请把 Skill（包括随附的 Myrlet Agent Skill）原生安装到每个 Harness 中。参见[作用域 Prompt 与 Context](../../architecture/context.md#removed-catalog-and-skills)。
 
 ## Worker 配置
 

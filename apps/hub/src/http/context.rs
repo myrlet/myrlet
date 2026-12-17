@@ -1,4 +1,4 @@
-//! Scoped Prompt routes: Owner/Admin reads and Admin-only writes (`context.md`).
+//! Prompt routes: Owner/Admin reads and Admin-only writes (`context.md`).
 
 use axum::body::Body;
 use axum::extract::{Path, State};

@@ -88,7 +88,7 @@ pub fn worker_claimed(
 
 /// Whether the Worker may read `task_id`: its own claim in any state, or `read` access on
 /// the Task's Space. A missing Task is `false`.
-fn can_read_task(
+pub(crate) fn can_read_task(
     conn: &Connection,
     worker_id: &WorkerId,
     task_id: &TaskId,

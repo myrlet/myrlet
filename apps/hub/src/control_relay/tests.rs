@@ -247,6 +247,105 @@ async fn a_timed_out_active_frame_is_never_written_and_promotes_the_next() {
 }
 
 #[tokio::test]
+async fn an_abandoned_written_active_request_does_not_promote_a_waiter() {
+    // Dropping an active request whose frame was written leaves the Worker holding it;
+    // a queued waiter must be rejected without a frame instead of creating a second
+    // outstanding request for the same Task.
+    let drop_relay = relay(5_000);
+    let worker = WorkerId::new(WORKER);
+    let (tx, mut rx) = mpsc::channel(8);
+    let first = request("task_1", "req_1");
+    let second = request("task_1", "req_2");
+    let w1 = submit(&drop_relay, &worker, "conn_a", &tx, &first, "msg_1").unwrap();
+    let w2 = submit(&drop_relay, &worker, "conn_a", &tx, &second, "msg_2").unwrap();
+    next_written(&mut rx);
+    drop(w1);
+    let rejected = w2.wait().await;
+    assert_eq!(
+        (rejected.outcome, rejected.reason),
+        (ControlOutcome::Rejected, Some(ControlReason::ControlBusy))
+    );
+    assert!(
+        rx.try_recv().is_err(),
+        "the waiter must not receive a second outstanding frame"
+    );
+    assert_eq!(drop_relay.pending_for(&worker), 0);
+
+    // The same holds when the active waiter times out after its frame was written.
+    let timed_relay = relay(30);
+    let worker = WorkerId::new(WORKER);
+    let (tx, mut rx) = mpsc::channel(8);
+    let third = request("task_3", "req_3");
+    let fourth = request("task_3", "req_4");
+    let w3 = submit(&timed_relay, &worker, "conn_a", &tx, &third, "msg_3").unwrap();
+    let w4 = submit(&timed_relay, &worker, "conn_a", &tx, &fourth, "msg_4").unwrap();
+    next_written(&mut rx);
+    assert_eq!(w3.wait().await.reason, Some(ControlReason::ReplyTimeout));
+    let rejected = w4.wait().await;
+    assert_eq!(
+        (rejected.outcome, rejected.reason),
+        (ControlOutcome::Rejected, Some(ControlReason::ControlBusy))
+    );
+    assert!(
+        rx.try_recv().is_err(),
+        "a timed-out written request must not promote the next waiter"
+    );
+    assert_eq!(timed_relay.pending_for(&worker), 0);
+}
+
+#[tokio::test]
+async fn abandoning_a_written_active_request_fails_a_queued_interrupts_barrier() {
+    for drop_active in [true, false] {
+        let timeout = if drop_active { 5_000 } else { 30 };
+        let relay = relay(timeout);
+        let worker = WorkerId::new(WORKER);
+        let (tx, mut rx) = mpsc::channel(8);
+        let active = request("task_1", "req_active");
+        let paused = interrupt("task_1", "req_pause");
+        let barrier_append = request("task_1", "req_after_pause");
+        let active_waiter = submit(&relay, &worker, "conn_a", &tx, &active, "msg_active").unwrap();
+        next_written(&mut rx);
+        let pause_waiter = submit(&relay, &worker, "conn_a", &tx, &paused, "msg_pause").unwrap();
+        let append_waiter = submit(
+            &relay,
+            &worker,
+            "conn_a",
+            &tx,
+            &barrier_append,
+            "msg_append",
+        )
+        .unwrap();
+        if drop_active {
+            drop(active_waiter);
+        } else {
+            assert_eq!(
+                active_waiter.wait().await.reason,
+                Some(ControlReason::ReplyTimeout)
+            );
+        }
+        let pause = pause_waiter.wait().await;
+        assert_eq!(
+            (pause.outcome, pause.reason),
+            (ControlOutcome::Rejected, Some(ControlReason::ControlBusy))
+        );
+        let blocked = append_waiter.wait().await;
+        assert_eq!(
+            (blocked.outcome, blocked.reason),
+            (
+                ControlOutcome::Rejected,
+                Some(ControlReason::InterruptFailed)
+            ),
+            "an Append behind the unconfirmed queued Interrupt must fail its barrier"
+        );
+        assert!(
+            rx.try_recv().is_err(),
+            "neither the queued Interrupt nor its barrier Append may get a frame"
+        );
+        assert_eq!(relay.pending_for(&worker), 0);
+    }
+}
+
+#[tokio::test]
 async fn a_cancelled_waiter_is_removed_and_never_delivered_later() {
     let relay = relay(5_000);
     let worker = WorkerId::new(WORKER);

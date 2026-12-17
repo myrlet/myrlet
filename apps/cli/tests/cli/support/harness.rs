@@ -333,9 +333,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                 } else {
                     "Review safely."
                 };
-                let name = id
-                    .split_once(':')
-                    .map_or_else(|| "myrlet".to_owned(), |(_, value)| value.to_owned());
+                let name = prompt_name(&id);
                 let is_default = protocol::is_default_prompt(&id, text);
                 Json(json!({
                     "id": id, "name": name, "text": text,
@@ -346,9 +344,7 @@ pub(crate) fn router(hub: Hub) -> Router {
             .put(
                 |axum::extract::Path(id): axum::extract::Path<String>,
                  Json(body): Json<Value>| async move {
-                    let name = id
-                        .split_once(':')
-                        .map_or_else(|| "myrlet".to_owned(), |(_, value)| value.to_owned());
+                    let name = prompt_name(&id);
                     let is_default = body["text"]
                         .as_str()
                         .is_some_and(|text| protocol::is_default_prompt(&id, text));
@@ -418,7 +414,13 @@ pub(crate) fn router(hub: Hub) -> Router {
                         let request_id = body["requestId"].as_str().unwrap_or_default().to_owned();
                         let operation = body["operation"].as_str().unwrap_or_default().to_owned();
                         let message_text = body["message"].as_str().unwrap_or_default();
-                        for keyword in ["BUSY_ONCE", "OFFLINE_ONCE", "HTTP503_ONCE"] {
+                        for keyword in [
+                            "BUSY_ONCE",
+                            "OFFLINE_ONCE",
+                            "HTTP503_ONCE",
+                            "PROXY503_ONCE",
+                            "EMPTY503_ONCE",
+                        ] {
                             if message_text.contains(keyword) {
                                 let mut failures = control_failures.lock().unwrap();
                                 let remaining = failures.entry(keyword.to_string()).or_insert(1);
@@ -434,6 +436,22 @@ pub(crate) fn router(hub: Hub) -> Router {
                                             &id, &request_id, &operation, "unavailable", Some("workerOffline"),
                                         ))
                                         .into_response(),
+                                        "HTTP503_ONCE" => (
+                                            StatusCode::SERVICE_UNAVAILABLE,
+                                            Json(json!({
+                                                "error": "ServiceUnavailable",
+                                                "message": "hub is not accepting new commands"
+                                            })),
+                                        )
+                                            .into_response(),
+                                        "PROXY503_ONCE" => (
+                                            StatusCode::SERVICE_UNAVAILABLE,
+                                            Json(json!({
+                                                "error": "ProxyUnavailable",
+                                                "message": "the proxy could not confirm forwarding"
+                                            })),
+                                        )
+                                            .into_response(),
                                         _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
                                     };
                                 }
@@ -1131,6 +1149,16 @@ pub(crate) fn router(hub: Hub) -> Router {
 
 fn receipt(status: &str) -> Value {
     json!({"id":"R1DX502S605EFK24","status":status,"ownerWorkerId":"0000000000000000"})
+}
+
+fn prompt_name(id: &str) -> String {
+    if id == "hub" {
+        "myrlet".to_owned()
+    } else if let Some((_, value)) = id.split_once(':') {
+        value.to_owned()
+    } else {
+        id.to_owned()
+    }
 }
 
 pub(crate) async fn start(hub: Hub) -> String {

@@ -24,8 +24,9 @@ pub struct ControlTarget {
 /// Recheck the caller's live-control authority and read the claim facts.
 ///
 /// Admin and any unrevoked `owner`-tier Worker hold coordination authority. A Worker
-/// credential also qualifies when it holds `collaborate` on the Task's Space. A `worker`-tier
-/// credential without collaborate is refused with `NotTaskOwner`, preserving the denial shape.
+/// credential also qualifies when it holds `collaborate` on the Task's Space. A Task outside
+/// the Worker's read visibility is concealed as `NotFound`, matching read APIs; a visible Task
+/// without collaborate is refused with `NotTaskOwner`.
 pub fn control_target(
     conn: &Connection,
     task_id: &TaskId,
@@ -34,14 +35,19 @@ pub fn control_target(
     let verified = credential.verified_worker(conn)?;
     let row = load_task(conn, task_id)?;
     if let Some((worker_id, tier)) = verified {
-        let collaborates = crate::grants::has_access(
-            conn,
-            worker_id,
-            &row.space_id,
-            protocol::SpaceAccessLevel::Collaborate,
-        )?;
-        if !tier.is_global() && !collaborates {
-            return Err(StoreError::NotTaskOwner);
+        if !tier.is_global() {
+            if !crate::scoped::can_read_task(conn, worker_id, task_id)? {
+                return Err(StoreError::NotFound);
+            }
+            let collaborates = crate::grants::has_access(
+                conn,
+                worker_id,
+                &row.space_id,
+                protocol::SpaceAccessLevel::Collaborate,
+            )?;
+            if !collaborates {
+                return Err(StoreError::NotTaskOwner);
+            }
         }
     }
     Ok(ControlTarget {

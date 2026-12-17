@@ -1,4 +1,4 @@
-//! Async `HubStore` facade for the scoped Prompts.
+//! Async `HubStore` facade for Prompt management.
 
 use protocol::{DeletePromptResponse, Prompt, PromptListResponse, PutPromptRequest};
 

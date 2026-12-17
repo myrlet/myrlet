@@ -1,4 +1,4 @@
-//! Scoped Prompts and the claim snapshot (`context.md`).
+//! Prompt management and the scoped claim snapshot (`context.md`).
 //!
 //! There is at most one Prompt per scope: `hub`, `space:<spaceId>`, or
 //! `worker:<workerId>`. An absent row means the scope has no Prompt; the old named

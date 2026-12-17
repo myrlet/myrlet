@@ -134,11 +134,15 @@ async fn prompt_management_enforces_authorization_and_not_found() {
         .await;
     assert_eq!(anonymous_write.0, 401, "{}", anonymous_write.1);
 
-    // A worker-tier principal cannot read or write.
+    // A worker-tier principal cannot read or write, including named Prompts.
     let worker_read = hub
         .request("GET", "/v1/prompts", Some(&credential), None, None)
         .await;
     assert_eq!(worker_read.0, 403, "{}", worker_read.1);
+    let worker_named_read = hub
+        .request("GET", "/v1/prompts/review", Some(&credential), None, None)
+        .await;
+    assert_eq!(worker_named_read.0, 403, "{}", worker_named_read.1);
     let worker_write = hub
         .request(
             "PUT",
@@ -150,17 +154,40 @@ async fn prompt_management_enforces_authorization_and_not_found() {
         .await;
     assert_eq!(worker_write.0, 403);
     assert_eq!(worker_write.1["requiredTier"], "admin");
+    let worker_named_write = hub
+        .request(
+            "PUT",
+            "/v1/prompts/review",
+            Some(&credential),
+            None,
+            Some(r#"{"text":"x"}"#),
+        )
+        .await;
+    assert_eq!(worker_named_write.0, 403);
+    assert_eq!(worker_named_write.1["requiredTier"], "admin");
 
-    // An owner-tier principal may read but never write.
+    // Admin may configure a named Prompt; Owner may read it but never write or delete.
+    assert_eq!(
+        put(&hub, "/v1/prompts/review", r#"{"text":"Review prompt."}"#)
+            .await
+            .0,
+        200
+    );
     hub.set_tier(&worker_id, "owner").await;
     let owner_read = hub
         .request("GET", "/v1/prompts", Some(&credential), None, None)
         .await;
     assert_eq!(owner_read.0, 200, "{}", owner_read.1);
+    assert_eq!(owner_read.1["prompts"][0]["id"], "review");
     let owner_read_one = hub
         .request("GET", "/v1/prompts/hub", Some(&credential), None, None)
         .await;
     assert_eq!(owner_read_one.0, 404, "{}", owner_read_one.1);
+    let owner_named_read = hub
+        .request("GET", "/v1/prompts/review", Some(&credential), None, None)
+        .await;
+    assert_eq!(owner_named_read.0, 200, "{}", owner_named_read.1);
+    assert_eq!(owner_named_read.1["text"], "Review prompt.");
     let owner_write = hub
         .request(
             "PUT",
@@ -172,8 +199,21 @@ async fn prompt_management_enforces_authorization_and_not_found() {
         .await;
     assert_eq!(owner_write.0, 403);
     assert_eq!(owner_write.1["requiredTier"], "admin");
+    let owner_named_write = hub
+        .request(
+            "PUT",
+            "/v1/prompts/review",
+            Some(&credential),
+            None,
+            Some(r#"{"text":"x"}"#),
+        )
+        .await;
+    assert_eq!(owner_named_write.0, 403);
+    assert_eq!(owner_named_write.1["requiredTier"], "admin");
     let owner_delete = delete(&hub, "/v1/prompts/hub", &credential).await;
     assert_eq!(owner_delete.0, 403);
+    let owner_named_delete = delete(&hub, "/v1/prompts/review", &credential).await;
+    assert_eq!(owner_named_delete.0, 403);
 
     // Unconfigured reads and deletes are 404.
     assert_eq!(hub.get_admin("/v1/prompts/hub").await.0, 404);
@@ -356,4 +396,242 @@ async fn an_oversized_claim_stops_wakeups_until_the_context_fits_again() {
         "starting"
     );
     assert!(accepted.1["context"]["workerPrompt"].is_null());
+}
+
+#[tokio::test]
+async fn admin_cruds_named_prompts_with_independent_scoped_collisions() {
+    let hub = start().await;
+    let created_space = hub
+        .post_admin(
+            "/v1/spaces",
+            None,
+            Some(r#"{"id":"review","name":"Review"}"#),
+        )
+        .await;
+    assert_eq!(created_space.0, 201, "{}", created_space.1);
+
+    let text = "# Review checklist\n\n- Exact markdown ✓\n";
+    let created = put(
+        &hub,
+        "/v1/prompts/review",
+        &json!({ "text": text }).to_string(),
+    )
+    .await;
+    assert_eq!(created.0, 200, "{}", created.1);
+    assert_eq!(created.1["id"], "review");
+    assert_eq!(created.1["name"], "review");
+    assert_eq!(created.1["text"], text);
+    assert_eq!(created.1["isDefault"], false);
+    let space_prompt = put(
+        &hub,
+        "/v1/prompts/space:review",
+        r#"{"text":"Space review prompt."}"#,
+    )
+    .await;
+    assert_eq!(space_prompt.0, 200, "{}", space_prompt.1);
+
+    // Same resource name and key coexist as independent Prompt IDs.
+    assert_eq!(hub.get_admin("/v1/prompts/review").await.1["text"], text);
+    assert_eq!(
+        hub.get_admin("/v1/prompts/space:review").await.1["text"],
+        "Space review prompt."
+    );
+
+    let list = hub.get_admin("/v1/prompts").await;
+    assert_eq!(list.0, 200);
+    let prompts = list.1["prompts"].as_array().unwrap();
+    assert_eq!(prompts.len(), 2);
+    assert_eq!(prompts[0]["id"], "review");
+    assert_eq!(prompts[0]["name"], "review");
+    assert_eq!(prompts[0]["byteLength"], text.len());
+    assert_eq!(prompts[0]["isDefault"], false);
+    assert!(prompts[0].get("text").is_none());
+    assert_eq!(prompts[1]["id"], "space:review");
+
+    // Replace keeps the row identity and exact new text.
+    let replaced = put(&hub, "/v1/prompts/review", r#"{"text":"Review v2."}"#).await;
+    assert_eq!(replaced.0, 200, "{}", replaced.1);
+    assert_eq!(replaced.1["text"], "Review v2.");
+    assert_eq!(replaced.1["createdAtMs"], created.1["createdAtMs"]);
+    assert_eq!(
+        hub.get_admin("/v1/prompts/review").await.1["text"],
+        "Review v2."
+    );
+
+    // Reserved and malformed IDs are 400, never silently named keys.
+    let long_key = "k".repeat(protocol::MAX_PROMPT_KEY_CHARS + 1);
+    for id in [
+        "space",
+        "worker",
+        "Review",
+        "-review",
+        "review:extra",
+        "space:",
+        "worker:not-a-worker",
+        long_key.as_str(),
+    ] {
+        let rejected = put(&hub, &format!("/v1/prompts/{id}"), r#"{"text":"x"}"#).await;
+        assert_eq!(rejected.0, 400, "{id}: {}", rejected.1);
+        assert_eq!(rejected.1["error"], "InvalidInput", "{id}");
+    }
+    assert_eq!(
+        put(&hub, "/v1/prompts/review", r#"{"text":"  "}"#).await.0,
+        400
+    );
+    assert_eq!(hub.get_admin("/v1/prompts/missing-key").await.0, 404);
+    assert_eq!(
+        delete(&hub, "/v1/prompts/missing-key", common::ADMIN)
+            .await
+            .0,
+        404
+    );
+
+    // Deleting the named key leaves the colliding Space Prompt untouched.
+    let removed = delete(&hub, "/v1/prompts/review", common::ADMIN).await;
+    assert_eq!(removed.0, 200, "{}", removed.1);
+    assert_eq!(removed.1["id"], "review");
+    assert_eq!(removed.1["removed"], true);
+    assert_eq!(hub.get_admin("/v1/prompts/review").await.0, 404);
+    assert_eq!(
+        hub.get_admin("/v1/prompts/space:review").await.1["text"],
+        "Space review prompt."
+    );
+}
+
+#[tokio::test]
+async fn named_prompts_never_enter_claim_or_replay() {
+    let hub = start().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    assert_eq!(
+        put(&hub, "/v1/prompts/hub", r#"{"text":"Hub scoped text."}"#)
+            .await
+            .0,
+        200
+    );
+    let marker = "NAMED REVIEW MARKER";
+    assert_eq!(
+        put(
+            &hub,
+            "/v1/prompts/review",
+            &json!({ "text": marker }).to_string()
+        )
+        .await
+        .0,
+        200
+    );
+
+    let task = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("named-unrelated"),
+            Some(r#"{"title":"Unrelated","prompt":"goal"}"#),
+        )
+        .await;
+    assert_eq!(task.0, 201, "{}", task.1);
+    let task_id = task.1["task"]["id"].as_str().unwrap().to_string();
+    assert_eq!(read_frame(&mut socket).await["kind"], "hub.wakeup");
+    let claim = json!({ "taskId": task_id, "slotId": "slot-1" }).to_string();
+    let claimed = hub
+        .post_worker("/v1/worker/claim", &credential, &connection, &claim)
+        .await;
+    assert_eq!(claimed.0, 200, "{}", claimed.1);
+    let context = &claimed.1["context"];
+    assert_eq!(context["hubPrompt"], "Hub scoped text.");
+    assert!(context["spacePrompt"].is_null());
+    assert!(context["workerPrompt"].is_null());
+    assert_eq!(claimed.1["task"]["prompt"], "goal");
+    assert!(
+        !context.to_string().contains(marker),
+        "named Prompt leaked into claim context: {context}"
+    );
+
+    // Editing and deleting the named Prompt changes neither replay nor the Task.
+    assert_eq!(
+        put(&hub, "/v1/prompts/review", r#"{"text":"EDITED NAMED"}"#)
+            .await
+            .0,
+        200
+    );
+    let replay = hub
+        .post_worker("/v1/worker/claim", &credential, &connection, &claim)
+        .await;
+    assert_eq!(replay.0, 200, "{}", replay.1);
+    assert_eq!(replay.1["context"], claimed.1["context"]);
+    assert_eq!(replay.1["task"], claimed.1["task"]);
+    assert_eq!(
+        delete(&hub, "/v1/prompts/review", common::ADMIN).await.0,
+        200
+    );
+    let replay = hub
+        .post_worker("/v1/worker/claim", &credential, &connection, &claim)
+        .await;
+    assert_eq!(replay.0, 200, "{}", replay.1);
+    assert_eq!(replay.1["context"], claimed.1["context"]);
+    assert_eq!(replay.1["task"], claimed.1["task"]);
+}
+
+#[tokio::test]
+async fn explicit_named_prompt_use_is_frozen_in_the_submitted_task() {
+    let hub = start().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let explicit_text = "EXPLICIT REVIEW TEXT\n\nCheck every edge.";
+    assert_eq!(
+        put(
+            &hub,
+            "/v1/prompts/review",
+            &json!({ "text": explicit_text }).to_string()
+        )
+        .await
+        .0,
+        200
+    );
+
+    // The Owner explicitly reads the named value and includes it in the Task prompt.
+    let fetched = hub.get_admin("/v1/prompts/review").await;
+    assert_eq!(fetched.0, 200);
+    let fetched_text = fetched.1["text"].as_str().unwrap().to_string();
+    assert_eq!(fetched_text, explicit_text);
+    let task = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("named-explicit"),
+            Some(
+                &json!({
+                    "title": "Explicit use",
+                    "prompt": fetched_text,
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(task.0, 201, "{}", task.1);
+    let task_id = task.1["task"]["id"].as_str().unwrap().to_string();
+    assert_eq!(read_frame(&mut socket).await["kind"], "hub.wakeup");
+    let claim = json!({ "taskId": task_id, "slotId": "slot-1" }).to_string();
+    let claimed = hub
+        .post_worker("/v1/worker/claim", &credential, &connection, &claim)
+        .await;
+    assert_eq!(claimed.0, 200, "{}", claimed.1);
+    assert_eq!(claimed.1["task"]["prompt"], explicit_text);
+    assert!(claimed.1["context"]["hubPrompt"].is_null());
+    assert!(claimed.1["context"]["spacePrompt"].is_null());
+    assert!(claimed.1["context"]["workerPrompt"].is_null());
+
+    // Editing the source named Prompt does not rewrite submitted input or replay.
+    assert_eq!(
+        put(
+            &hub,
+            "/v1/prompts/review",
+            r#"{"text":"CHANGED AFTER SUBMIT"}"#
+        )
+        .await
+        .0,
+        200
+    );
+    let replay = hub
+        .post_worker("/v1/worker/claim", &credential, &connection, &claim)
+        .await;
+    assert_eq!(replay.0, 200, "{}", replay.1);
+    assert_eq!(replay.1["task"], claimed.1["task"]);
+    assert_eq!(replay.1["context"], claimed.1["context"]);
 }

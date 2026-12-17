@@ -96,6 +96,13 @@ async fn prompt_writes_require_admin_and_never_fall_back_to_a_worker() {
             prompt_file.to_str().unwrap(),
         ],
         vec!["delete", "prompt:hub"],
+        vec![
+            "update",
+            "prompt:review",
+            "--file",
+            prompt_file.to_str().unwrap(),
+        ],
+        vec!["delete", "prompt:review"],
     ] {
         let (code, _, err) = run_with_home(&args, &url, None, home.path()).await;
         assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");
@@ -126,4 +133,82 @@ async fn malformed_prompt_files_are_runtime_errors() {
         hub.all().is_empty(),
         "nothing is sent for an unreadable file"
     );
+}
+
+#[tokio::test]
+async fn named_prompt_crud_uses_the_same_routes_and_verbatim_text() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+
+    let (text, _) = ok(&["show", "prompt:review"], &url).await;
+    assert_eq!(text, "Review safely.");
+    assert_eq!(hub.all().pop().unwrap().path, "/v1/prompts/review");
+
+    let (raw, _) = ok(&["--json", "show", "prompt:review"], &url).await;
+    let value: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(value["id"], "review");
+    assert_eq!(value["name"], "review");
+    assert_eq!(value["text"], "Review safely.");
+    assert_eq!(value["isDefault"], false);
+    assert_eq!(hub.all().pop().unwrap().path, "/v1/prompts/review");
+
+    let dir = tempfile::tempdir().unwrap();
+    let prompt_file = dir.path().join("review.md");
+    let updated_text = "# Review\n\nCheck every edge.\n";
+    std::fs::write(&prompt_file, updated_text).unwrap();
+    let (raw, _) = ok(
+        &[
+            "--json",
+            "update",
+            "prompt:review",
+            "--file",
+            prompt_file.to_str().unwrap(),
+        ],
+        &url,
+    )
+    .await;
+    let value: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(value["id"], "review");
+    assert_eq!(value["name"], "review");
+    assert_eq!(value["text"], updated_text);
+    let recorded = hub.all().pop().unwrap();
+    assert_eq!(recorded.method, "PUT");
+    assert_eq!(recorded.path, "/v1/prompts/review");
+    assert_eq!(recorded.body["text"], updated_text);
+    assert_eq!(
+        recorded.authorization.as_deref(),
+        Some("Bearer admin-token")
+    );
+
+    let (raw, _) = ok(&["--json", "delete", "prompt:review"], &url).await;
+    let value: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(value["id"], "review");
+    assert_eq!(value["removed"], true);
+    let recorded = hub.all().pop().unwrap();
+    assert_eq!(recorded.method, "DELETE");
+    assert_eq!(recorded.path, "/v1/prompts/review");
+}
+
+#[tokio::test]
+async fn reserved_and_malformed_prompt_keys_never_reach_the_hub() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let long_key = "k".repeat(protocol::MAX_PROMPT_KEY_CHARS + 1);
+    for target in [
+        "prompt:space".to_string(),
+        "prompt:worker".to_string(),
+        "prompt:Review".to_string(),
+        "prompt:-review".to_string(),
+        "prompt:review:extra".to_string(),
+        "prompt:space:".to_string(),
+        "prompt:worker:foo".to_string(),
+        format!("prompt:{long_key}"),
+    ] {
+        for verb in ["show", "delete"] {
+            let (code, _, err) = ok_err(&[verb, &target], &url).await;
+            assert_eq!(code, ExitCode::from(2u8), "{verb} {target}: {err}");
+            assert!(err.contains("Prompt ID"), "{verb} {target}: {err}");
+        }
+    }
+    assert!(hub.all().is_empty(), "invalid Prompt IDs must not be sent");
 }
