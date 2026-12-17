@@ -636,7 +636,7 @@ jobs:
     name: Publish rolling edge release
     needs: [changes, build-linux-binaries, build-macos-binary]
     if: >-
-      github.event_name == 'push' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref == 'refs/heads/main' &&
       github.repository == 'myrlet/myrlet' &&
       needs.changes.outputs.binary == 'true' &&
