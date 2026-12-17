@@ -229,15 +229,14 @@ mod tests {
         let claude = HarnessKind::Claude.harness().profile;
         assert!(claude.capability_gated && claude.steer_fallback_next_turn);
         assert!(claude.native_steer && claude.native_interrupt);
-        assert!(claude.interrupt_receipt_required && claude.background_tail_turn);
+        assert!(claude.interrupt_receipt_required);
         let codex = HarnessKind::Codex.harness().profile;
         assert!(codex.native_steer && codex.turn_id_required && codex.native_interrupt);
-        assert!(!codex.interrupt_receipt_required && !codex.background_tail_turn);
+        assert!(!codex.interrupt_receipt_required);
         assert!(!codex.steer_fallback_next_turn && !codex.withdraw_queued_before_interrupt);
         let pi = HarnessKind::Pi.harness().profile;
         assert!(pi.native_steer && !pi.turn_id_required && pi.native_interrupt);
         assert!(!pi.interrupt_receipt_required);
         assert!(pi.withdraw_queued_before_interrupt && !pi.steer_fallback_next_turn);
-        assert!(!pi.background_tail_turn);
     }
 }

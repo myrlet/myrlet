@@ -152,6 +152,13 @@ fn ok(op: Op) -> Native {
     }
 }
 
+fn background(pending: usize, notification_turn: bool) -> Native {
+    Native::BackgroundChanged {
+        pending,
+        notification_turn,
+    }
+}
+
 /// A started machine whose startup prompt was written (and acknowledged where native).
 fn started_policy(kind: HarnessKind, policy: CompletionPolicy) -> Machine {
     let mut machine = Machine::new(kind.harness().profile, policy);
@@ -2038,7 +2045,7 @@ fn claude_background_work_keeps_round_open_until_closing_turn_settles() {
     machine.native(Native::TurnStarted);
     assert_eq!(machine.open_round(), Some(1));
 
-    let changed = machine.native(Native::BackgroundChanged(1));
+    let changed = machine.native(background(1, false));
     assert!(settles(&changed).is_empty());
     assert!(
         !changed
@@ -2059,7 +2066,7 @@ fn claude_background_work_keeps_round_open_until_closing_turn_settles() {
     assert!(!machine.is_usable_idle());
 
     // The snapshot clears before the closing notification turn's init/result arrives.
-    let cleared = machine.native(Native::BackgroundChanged(0));
+    let cleared = machine.native(background(0, true));
     assert!(
         settles(&cleared).is_empty(),
         "an empty snapshot alone is not an Idle boundary"
@@ -2101,8 +2108,8 @@ fn background_cleared_during_an_active_turn_settles_once_that_turn_ends() {
         interrupt: true,
     });
     machine.native(Native::TurnStarted);
-    machine.native(Native::BackgroundChanged(1));
-    machine.native(Native::BackgroundChanged(0));
+    machine.native(background(1, false));
+    machine.native(background(0, true));
     assert!(
         settles(&machine.native(Native::TurnStarted)).is_empty(),
         "a repeated turn start is not a new boundary"
@@ -2123,7 +2130,7 @@ fn codex_managed_child_keeps_round_open_after_parent_turn_completes() {
         text: Some("PARENT".into()),
         usage: None,
     });
-    machine.native(Native::BackgroundChanged(1));
+    machine.native(background(1, false));
     let parent_done = machine.native(Native::Settled { interrupted: false });
     assert!(
         settles(&parent_done).is_empty(),
@@ -2133,7 +2140,7 @@ fn codex_managed_child_keeps_round_open_after_parent_turn_completes() {
     assert_eq!(machine.open_round(), Some(1));
     assert!(!machine.is_usable_idle());
 
-    let child_done = machine.native(Native::BackgroundChanged(0));
+    let child_done = machine.native(background(0, false));
     assert_eq!(
         settles(&child_done),
         vec![(1, RoundEndReason::Closed, 0)],
@@ -2158,7 +2165,7 @@ fn close_drains_harness_background_work_before_settling_closed() {
             });
         }
         machine.native(Native::TurnStarted);
-        machine.native(Native::BackgroundChanged(1));
+        machine.native(background(1, false));
         let close_actions = machine.control(1, &close("c"));
         assert_eq!(reply(&close_actions, 1).outcome, ControlOutcome::Accepted);
         assert!(
@@ -2170,7 +2177,7 @@ fn close_drains_harness_background_work_before_settling_closed() {
         assert!(!closes(&initial), "{kind:?}");
 
         if kind == HarnessKind::Claude {
-            let cleared = machine.native(Native::BackgroundChanged(0));
+            let cleared = machine.native(background(0, true));
             assert!(
                 settles(&cleared).is_empty(),
                 "Claude closing turn is still pending"
@@ -2181,7 +2188,7 @@ fn close_drains_harness_background_work_before_settling_closed() {
             assert!(closes(&tail));
             assert!(has_close_grace(&tail));
         } else {
-            let drained = machine.native(Native::BackgroundChanged(0));
+            let drained = machine.native(background(0, false));
             assert_eq!(settles(&drained), vec![(1, RoundEndReason::Closed, 0)]);
             assert!(closes(&drained));
             assert!(has_close_grace(&drained));
@@ -2200,7 +2207,7 @@ fn long_lived_background_work_stays_running_without_timer_or_false_idle() {
             });
         }
         machine.native(Native::TurnStarted);
-        let actions = machine.native(Native::BackgroundChanged(1));
+        let actions = machine.native(background(1, false));
         assert!(!actions
             .iter()
             .any(|action| matches!(action, Action::Arm { .. })));
@@ -2227,7 +2234,7 @@ fn interrupt_is_rejected_while_background_work_is_pending_or_draining() {
             });
         }
         machine.native(Native::TurnStarted);
-        machine.native(Native::BackgroundChanged(1));
+        machine.native(background(1, false));
         let actions = machine.control(1, &interrupt("pause"));
         let answer = reply(&actions, 1);
         assert_eq!(answer.outcome, ControlOutcome::Rejected, "{kind:?}");
@@ -2238,7 +2245,7 @@ fn interrupt_is_rejected_while_background_work_is_pending_or_draining() {
         assert!(machine.control_available());
 
         let _ = machine.native(Native::Settled { interrupted: false });
-        let cleared = machine.native(Native::BackgroundChanged(0));
+        let cleared = machine.native(background(0, kind == HarnessKind::Claude));
         if kind == HarnessKind::Claude {
             // Claude's empty snapshot with a closing turn still pending is not an Idle or
             // pause-success window either.
@@ -2262,14 +2269,14 @@ fn interrupt_race_with_new_background_work_never_settles_interrupted_idle() {
     let pause = drive!(codex, codex.control(1, &interrupt("pause")));
     let (_interrupt_op, command) = commands(&pause)[0].clone();
     assert_eq!(command, Command::Interrupt);
-    codex.native(Native::BackgroundChanged(1));
+    codex.native(background(1, false));
     let aborted = codex.native(Native::Settled { interrupted: true });
     let answer = reply(&aborted, 1);
     assert_eq!(answer.outcome, ControlOutcome::Rejected);
     assert_eq!(answer.reason, Some(ControlReason::ControlBusy));
     assert!(settles(&aborted).is_empty());
     assert_eq!(codex.open_round(), Some(1));
-    let drained = codex.native(Native::BackgroundChanged(0));
+    let drained = codex.native(background(0, false));
     assert_eq!(settles(&drained), vec![(1, RoundEndReason::Idle, 0)]);
     assert!(codex.control_available());
 
@@ -2282,7 +2289,7 @@ fn interrupt_race_with_new_background_work_never_settles_interrupted_idle() {
     claude.native(Native::TurnStarted);
     let pause = drive!(claude, claude.control(1, &interrupt("pause")));
     let (interrupt_op, _) = commands(&pause)[0].clone();
-    claude.native(Native::BackgroundChanged(1));
+    claude.native(background(1, false));
     let aborted = claude.native(Native::Settled { interrupted: true });
     assert!(settles(&aborted).is_empty());
     assert!(
@@ -2299,7 +2306,7 @@ fn interrupt_race_with_new_background_work_never_settles_interrupted_idle() {
     assert_eq!(claude.open_round(), Some(1));
     assert!(!closes(&receipt));
     // The same Round drains normally after the background closing turn completes.
-    claude.native(Native::BackgroundChanged(0));
+    claude.native(background(0, true));
     claude.native(Native::TurnStarted);
     let done = claude.native(Native::Settled { interrupted: false });
     assert_eq!(settles(&done), vec![(1, RoundEndReason::Idle, 0)]);
@@ -2313,7 +2320,7 @@ fn steer_and_idle_append_races_respect_the_background_drain_gate() {
         interrupt: true,
     });
     machine.native(Native::TurnStarted);
-    machine.native(Native::BackgroundChanged(1));
+    machine.native(background(1, false));
     let steer = drive!(
         machine,
         machine.control(1, &follow("f", "steer while child runs"))
@@ -2326,7 +2333,7 @@ fn steer_and_idle_append_races_respect_the_background_drain_gate() {
 
     let initial = machine.native(Native::Settled { interrupted: false });
     assert!(settles(&initial).is_empty());
-    let cleared = machine.native(Native::BackgroundChanged(0));
+    let cleared = machine.native(background(0, true));
     assert!(settles(&cleared).is_empty());
     // Between turns with pending background or its closing tail, Append is not an Idle
     // Append and must not open a new Round.
@@ -2342,4 +2349,24 @@ fn steer_and_idle_append_races_respect_the_background_drain_gate() {
     let done = machine.native(Native::Settled { interrupted: false });
     assert_eq!(settles(&done), vec![(1, RoundEndReason::Idle, 0)]);
     assert_eq!(machine.open_round(), None);
+}
+
+#[test]
+fn claude_terminal_task_updated_without_notification_drains_without_tail_turn() {
+    let mut machine = started_policy(HarnessKind::Claude, CompletionPolicy::Manual);
+    let _ = machine.native(Native::Capabilities {
+        steer: true,
+        interrupt: true,
+    });
+    machine.native(Native::TurnStarted);
+    machine.native(background(1, false));
+    let initial = machine.native(Native::Settled { interrupted: false });
+    assert!(settles(&initial).is_empty());
+
+    // task_updated reported a terminal state, but no task_notification expects a closing
+    // notification turn: the empty snapshot must drain the Round immediately.
+    let drained = machine.native(background(0, false));
+    assert_eq!(settles(&drained), vec![(1, RoundEndReason::Idle, 0)]);
+    assert!(machine.is_usable_idle());
+    assert!(!closes(&drained));
 }

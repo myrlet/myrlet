@@ -959,6 +959,41 @@ async fn codex_managed_child_completion_drains_same_round_without_parent_wake() 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_task_updated_only_completion_settles_without_tail_turn() {
+    let Some((mut fixture, submitted)) = launch_with(
+        HarnessKind::Claude,
+        "BACKGROUND_KILLED task",
+        protocol::CompletionPolicy::Manual,
+    )
+    .await
+    else {
+        return;
+    };
+    let execution_ref = submitted.expect("submit");
+    wait_for("the killed background Round to reach Idle", || {
+        *fixture.idle.borrow() == 1
+    })
+    .await;
+    assert!(events_contain(&fixture.task_dir, "bg-killed"));
+    let close = TaskControlPayload {
+        task_id: TaskId::new("N4B7A84A56W85H5E"),
+        request_id: "close-killed".into(),
+        operation: ControlOperation::Close,
+        message: None,
+        after_round: None,
+    };
+    assert_eq!(
+        fixture
+            .adapter
+            .control(&execution_ref, &close)
+            .await
+            .outcome,
+        ControlOutcome::Accepted
+    );
+    ended(&mut fixture).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn timeout_still_ends_a_background_pending_execution() {
     let Some((mut fixture, submitted)) = launch_with_timeout(
         HarnessKind::Claude,

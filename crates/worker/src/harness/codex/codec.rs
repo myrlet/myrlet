@@ -254,17 +254,26 @@ impl Codec {
         if !ours {
             if matches!(method, "item/started" | "item/completed") {
                 if let Some(pending) = self.track_collab_item(params) {
-                    decoded.events.push(Native::BackgroundChanged(pending));
+                    decoded.events.push(Native::BackgroundChanged {
+                        pending,
+                        notification_turn: false,
+                    });
                 }
             }
             if let Some(pending) = self.track_child_notification(method, params) {
-                decoded.events.push(Native::BackgroundChanged(pending));
+                decoded.events.push(Native::BackgroundChanged {
+                    pending,
+                    notification_turn: false,
+                });
             }
             return;
         }
         if matches!(method, "item/started" | "item/completed") {
             if let Some(pending) = self.track_collab_item(params) {
-                decoded.events.push(Native::BackgroundChanged(pending));
+                decoded.events.push(Native::BackgroundChanged {
+                    pending,
+                    notification_turn: false,
+                });
             }
             if let Some(client_id) = params.get("item").and_then(|item| text(item, "clientId")) {
                 if let Some(op) = self.steer_ids.remove(client_id) {
@@ -1171,7 +1180,10 @@ mod tests {
                 r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c1","type":"collabAgentToolCall","tool":"spawnAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["child1"],"agentsStates":{"child1":{"status":"pendingInit","message":null}}}}}"#
             )
             .events,
-            vec![Native::BackgroundChanged(1)]
+            vec![Native::BackgroundChanged {
+                pending: 1,
+                notification_turn: false,
+            }]
         );
         // Parent ends first while the managed child keeps running.
         assert_eq!(
@@ -1202,7 +1214,10 @@ mod tests {
                 r#"{"method":"turn/completed","params":{"threadId":"child1","turn":{"id":"ct1","status":"completed"}}}"#
             )
             .events,
-            vec![Native::BackgroundChanged(0)]
+            vec![Native::BackgroundChanged {
+                pending: 0,
+                notification_turn: false,
+            }]
         );
     }
 
@@ -1223,7 +1238,10 @@ mod tests {
                 r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c2","type":"collabAgentToolCall","tool":"spawnAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["child2"],"agentsStates":{"child2":{"status":"running","message":null}}}}}"#
             )
             .events,
-            vec![Native::BackgroundChanged(1)]
+            vec![Native::BackgroundChanged {
+                pending: 1,
+                notification_turn: false,
+            }]
         );
         assert_eq!(
             decode(
@@ -1231,7 +1249,10 @@ mod tests {
                 r#"{"method":"turn/completed","params":{"threadId":"child2","turn":{"id":"ct2","status":"failed"}}}"#
             )
             .events,
-            vec![Native::BackgroundChanged(0)]
+            vec![Native::BackgroundChanged {
+                pending: 0,
+                notification_turn: false,
+            }]
         );
         // A terminal agentsStates update is also conclusive.
         assert_eq!(
@@ -1240,7 +1261,10 @@ mod tests {
                 r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c3","type":"collabAgentToolCall","tool":"resumeAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["child3"],"agentsStates":{"child3":{"status":"running","message":null}}}}}"#
             )
             .events,
-            vec![Native::BackgroundChanged(1)]
+            vec![Native::BackgroundChanged {
+                pending: 1,
+                notification_turn: false,
+            }]
         );
         assert_eq!(
             decode(
@@ -1248,7 +1272,10 @@ mod tests {
                 r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c4","type":"collabAgentToolCall","tool":"closeAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["child3"],"agentsStates":{"child3":{"status":"completed","message":null}}}}}"#
             )
             .events,
-            vec![Native::BackgroundChanged(0)]
+            vec![Native::BackgroundChanged {
+                pending: 0,
+                notification_turn: false,
+            }]
         );
     }
 }

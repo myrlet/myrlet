@@ -116,6 +116,19 @@ def claude():
                           "message": msg["message"], "session_id": "fake-claude"})
                 continue
             emit({"type": "user", "message": msg["message"]})
+            if "BACKGROUND_KILLED" in content:
+                emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "STARTED"}]}})
+                emit({"type": "system", "subtype": "background_tasks_changed",
+                      "tasks": [{"task_id": "bg-killed", "task_type": "local_bash",
+                                 "description": "killed task"}]})
+                emit({"type": "system", "subtype": "task_started", "task_id": "bg-killed",
+                      "is_backgrounded": True, "task_type": "local_bash"})
+                emit({"type": "system", "subtype": "task_updated", "task_id": "bg-killed",
+                      "patch": {"status": "killed"}})
+                emit({"type": "system", "subtype": "background_tasks_changed", "tasks": []})
+                emit({"type": "result", "subtype": "success", "is_error": False,
+                      "result": "STARTED"})
+                continue
             if "BACKGROUND_FOREVER" in content:
                 emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "STARTED"}]}})
                 emit({"type": "system", "subtype": "background_tasks_changed",

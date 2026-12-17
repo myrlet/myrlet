@@ -283,7 +283,10 @@ impl Machine {
                 Native::Observed => self.on_observation(),
                 Native::Note { text, usage } => self.note(text, usage),
                 Native::QueueChanged(count) => self.on_queue_changed(count),
-                Native::BackgroundChanged(count) => self.on_background_changed(count),
+                Native::BackgroundChanged {
+                    pending,
+                    notification_turn,
+                } => self.on_background_changed(pending, notification_turn),
             }
         }
         self.take()
