@@ -31,6 +31,9 @@ pub struct CodexParser {
     /// This execution's thread, pinned at its first observation.
     thread_id: Option<String>,
     started: HashMap<String, ActivityEvent>,
+    /// Tool item keys that already reached a terminal observation, so a late start,
+    /// duplicate completion or late progress cannot reopen or downgrade them.
+    terminal: HashSet<String>,
     /// Genuine user-input items seen, to exclude the echoed startup prompt.
     user_messages: u64,
     /// Item ids whose startup-prompt projection is suppressed (start and completion).
@@ -60,6 +63,7 @@ impl CodexParser {
         Self {
             thread_id: None,
             started: HashMap::new(),
+            terminal: HashSet::new(),
             user_messages: 0,
             suppressed_items: HashSet::new(),
             seen_user_items: HashSet::new(),
@@ -269,6 +273,16 @@ impl CodexParser {
                     self.push_item(item, true, out);
                 }
             }
+            "item/mcpToolCall/progress" => {
+                if let Some(params) = params {
+                    if let Some(item_id) = string_field(params, "itemId") {
+                        let message = string_field(params, "message")
+                            .filter(|message| !message.is_empty())
+                            .unwrap_or("progress reported");
+                        self.push_tool_progress(item_id, message, out);
+                    }
+                }
+            }
             // Usage belongs to the Round Result path in the native codec, not Activity.
             "thread/tokenUsage/updated" => {}
             // Live agent-message deltas only refine an item already opened by `item/started`.
@@ -436,7 +450,12 @@ fn classify_turn(turn: &Map<String, Value>) -> Option<RunEndOutcome> {
 fn is_turn_scoped(method: &str) -> bool {
     matches!(
         method,
-        "item/started" | "item/completed" | "item/agentMessage/delta" | "turn/completed" | "error"
+        "item/started"
+            | "item/completed"
+            | "item/mcpToolCall/progress"
+            | "item/agentMessage/delta"
+            | "turn/completed"
+            | "error"
     )
 }
 
@@ -455,7 +474,6 @@ fn is_ignored_notification(method: &str) -> bool {
             | "item/commandExecution/outputDelta"
             | "item/fileChange/outputDelta"
             | "item/fileChange/patchUpdated"
-            | "item/mcpToolCall/progress"
             | "item/plan/delta"
             | "turn/diff/updated"
             | "turn/plan/updated"

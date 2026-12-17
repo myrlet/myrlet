@@ -13,6 +13,8 @@ mod claude;
 mod claude_events;
 #[path = "activity_test/codex.rs"]
 mod codex;
+#[path = "activity_test/codex_tools.rs"]
+mod codex_tools;
 #[path = "activity_test/pi.rs"]
 mod pi;
 #[path = "activity_test/pi_outcome.rs"]

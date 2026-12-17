@@ -8,6 +8,14 @@ use crate::activity::{
     text_content, tool_call_event, ActivityEvent, ActivityStatus,
 };
 
+mod tools;
+use tools::{
+    command_is_error, file_change_input, is_tool_item, mcp_tool_is_error, mcp_tool_name,
+    mcp_tool_output, native_tool_is_error, tool_data,
+};
+
+const MAX_TOOL_PROGRESS_BYTES: usize = 1024;
+
 impl CodexParser {
     pub(super) fn append_agent_delta(
         &mut self,
@@ -41,6 +49,27 @@ impl CodexParser {
         out.push(snapshot);
     }
 
+    pub(super) fn push_tool_progress(
+        &mut self,
+        item_id: &str,
+        message: &str,
+        out: &mut Vec<ActivityEvent>,
+    ) {
+        let key = format!("codex:{item_id}");
+        let Some(event) = self.started.get_mut(&key) else {
+            return;
+        };
+        let p::ActivityData::ToolCall(data) = &mut event.data else {
+            return;
+        };
+        if event.status != Some(ActivityStatus::Running) {
+            return;
+        }
+        data.status = ActivityStatus::Running;
+        data.progress = Some(bounded(message.to_owned(), MAX_TOOL_PROGRESS_BYTES));
+        out.push(event.clone());
+    }
+
     pub(super) fn push_item(
         &mut self,
         item: &Value,
@@ -55,7 +84,15 @@ impl CodexParser {
         };
         let key = format!("codex:{id}");
         let key_for_pending = key.clone();
-        let status = if completed {
+        let is_tool = is_tool_item(kind);
+        if is_tool && self.terminal.contains(&key) {
+            return;
+        }
+        let reported_status = string_field(item, "status");
+        let reported_terminal =
+            matches!(reported_status, Some("completed" | "failed" | "declined"));
+        let terminal = completed || reported_terminal;
+        let status = if terminal {
             ActivityStatus::Completed
         } else {
             ActivityStatus::Running
@@ -80,11 +117,12 @@ impl CodexParser {
             }
         }
 
-        let fallback = if completed {
+        let fallback = if terminal {
             self.started.remove(&key)
         } else {
             None
         };
+        let previous_tool = tool_data(&fallback);
         let event = match kind {
             "userMessage" => {
                 let text = user_message_text(item).or_else(|| message_text(&fallback));
@@ -123,28 +161,40 @@ impl CodexParser {
                     },
                 )
             }
-            "commandExecution" | "fileChange" => {
-                let previous = fallback.as_ref().and_then(|e| match &e.data {
-                    p::ActivityData::ToolCall(data) => Some(data),
-                    _ => None,
-                });
+            "commandExecution" => {
                 let input = item
                     .get("command")
                     .map(|command| serde_json::json!({"command":command}))
-                    .or_else(|| previous.and_then(|p| p.input.clone()));
+                    .or_else(|| previous_tool.and_then(|data| data.input.clone()));
+                let output = string_field(item, "aggregatedOutput")
+                    .map(str::to_owned)
+                    .or_else(|| previous_tool.and_then(|data| data.output.clone()));
                 tool_call_event(
                     Some(key),
                     p::ToolCallData {
                         status,
                         name: kind.into(),
                         input,
-                        output: string_field(item, "aggregatedOutput").map(str::to_owned),
-                        is_error: item
-                            .get("exitCode")
-                            .and_then(Value::as_i64)
-                            .map(|code| code != 0),
+                        output,
+                        is_error: command_is_error(item),
                         duration_ms: item.get("durationMs").and_then(Value::as_u64),
-                        progress: None,
+                        progress: previous_tool.and_then(|data| data.progress.clone()),
+                    },
+                )
+            }
+            "fileChange" => {
+                let input = file_change_input(item)
+                    .or_else(|| previous_tool.and_then(|data| data.input.clone()));
+                tool_call_event(
+                    Some(key),
+                    p::ToolCallData {
+                        status,
+                        name: kind.into(),
+                        input,
+                        output: None,
+                        is_error: native_tool_is_error(item),
+                        duration_ms: item.get("durationMs").and_then(Value::as_u64),
+                        progress: previous_tool.and_then(|data| data.progress.clone()),
                     },
                 )
             }
@@ -155,13 +205,31 @@ impl CodexParser {
                 error_event(text)
             }
             "mcpToolCall" => {
-                let name = first_string(item, &["tool", "name"])
+                let name = mcp_tool_name(item)
+                    .or_else(|| previous_tool.map(|data| data.name.clone()))
                     .unwrap_or_else(|| "mcp_tool_call".to_owned());
-                let name = match string_field(item, "server") {
-                    Some(server) => format!("{server}/{name}"),
-                    None => name,
+                let input = item
+                    .get("arguments")
+                    .or_else(|| item.get("input"))
+                    .and_then(|value| input_value(Some(value)))
+                    .or_else(|| previous_tool.and_then(|data| data.input.clone()));
+                let output = if terminal {
+                    mcp_tool_output(item)
+                } else {
+                    None
                 };
-                generic_tool(Some(key), name, item, status, completed)
+                tool_call_event(
+                    Some(key),
+                    p::ToolCallData {
+                        status,
+                        duration_ms: item.get("durationMs").and_then(Value::as_u64),
+                        is_error: mcp_tool_is_error(item),
+                        progress: previous_tool.and_then(|data| data.progress.clone()),
+                        name,
+                        input,
+                        output,
+                    },
+                )
             }
             "webSearch" => {
                 let name = first_string(item, &["query"])
@@ -171,12 +239,16 @@ impl CodexParser {
             }
             _ => unreachable!("known item kinds are matched"),
         };
-        if !completed {
-            self.started.insert(key_for_pending, event.clone());
-        }
         let mut event = event;
         event.source_type = Some(kind.to_owned());
         event.source_id = Some(id.to_owned());
+        if terminal {
+            if is_tool {
+                self.terminal.insert(key_for_pending);
+            }
+        } else {
+            self.started.insert(key_for_pending, event.clone());
+        }
         out.push(event);
     }
 
