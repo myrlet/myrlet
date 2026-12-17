@@ -697,7 +697,7 @@ export interface WorkerRecord {
   inventory: WorkerInventory | null;
   unknownCapabilities: string[];
   lastSeenAtMs: number | null;
-  /** Latest accepted sample and Hub-computed freshness; history uses its bounded read. */
+  /** Latest accepted sample for this connection and Hub-computed freshness. */
   metrics: WorkerMetricsSummary;
 }
 

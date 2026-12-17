@@ -258,7 +258,7 @@
 .fleet-identity,
 .fleet-telemetry header,
 .worker-tool header,
-.fleet-charts h4,
+.resource-reading h4,
 .execution-meta {
   display: flex;
   align-items: center;
@@ -277,7 +277,7 @@
 .fleet-rail h2,
 .fleet-main h2,
 .fleet-main h3,
-.fleet-charts h4 {
+.resource-reading h4 {
   margin: 0;
   font-weight: 600;
 }
@@ -461,63 +461,6 @@
   letter-spacing: normal;
   text-transform: none;
 }
-.fleet-telemetry {
-  padding-block: 6px 10px;
-}
-.fleet-telemetry header {
-  font-size: 11px;
-  color: var(--text-muted);
-  margin-bottom: 16px;
-}
-.fleet-telemetry .worker-metrics-windows {
-  margin-left: auto;
-}
-.fleet-charts {
-  display: grid;
-  gap: 12px;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-.fleet-charts > section {
-  min-width: 0;
-  gap: 3px;
-  padding: 0;
-  background: transparent;
-}
-.fleet-charts .worker-metric-io { font-size: var(--type-meta); line-height: 14px; flex-wrap: wrap; }
-.fleet-charts .metric-free { margin-left: auto; font-size: var(--type-meta); font-weight: 400; color: var(--text-muted); }
-.metric-legend span { display: inline-flex; gap: var(--space-1); align-items: center; }
-.metric-legend i { width: var(--space-2); height: 2px; border-radius: var(--radius-xs); }
-.fleet-charts h4 {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-.fleet-charts strong {
-  font: 500 clamp(12px, 1.5cqi, 16px)/1.35 var(--font-mono);
-  letter-spacing: -0.03em;
-}
-.spark-scale {
-  margin-top: auto;
-  text-align: right;
-  color: var(--text-muted);
-  font: 10px/1.4 var(--font-mono);
-}
-.fleet-charts .worker-sparkline,
-.trend-skeleton {
-  height: 36px;
-  width: 100%;
-  margin-top: auto;
-  border: 0;
-  background: transparent;
-}
-.trend-skeleton {
-  background: var(--bg-well);
-  animation: trend-loading 1.4s ease-in-out infinite alternate;
-}
-@keyframes trend-loading {
-  to {
-    opacity: 0.45;
-  }
-}
 .fleet-lower {
   display: grid;
   grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
@@ -621,11 +564,6 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-@container fleet (max-width: 690px) {
-  .fleet-charts {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
 @media (max-width: 1030px) {
   .workspace-bar .mode-switch-list .kbd,
   .workspace-bar-action-label {
@@ -719,9 +657,6 @@
   animation-timing-function: var(--ease-out);
 }
 @media (prefers-reduced-motion: reduce) {
-  .trend-skeleton {
-    animation: none;
-  }
   ::view-transition-group(*),
   ::view-transition-old(*),
   ::view-transition-new(*) {
@@ -818,10 +753,6 @@
   .fleet-slot-actions button:hover::before { transform: scaleY(1.5); }
 }
 .fleet-strip {flex-wrap:wrap;gap:6px 12px;}
-.fleet-charts .spark-scale { position: relative; display: grid; row-gap: var(--space-1); }
-.fleet-charts .spark-scale > span { font-size: var(--text-2xs); }
-.fleet-charts .worker-sparkline-cursor {stroke:var(--text-secondary);stroke-width:1;stroke-dasharray:none;vector-effect:non-scaling-stroke;}
-.fleet-charts .worker-sparkline { grid-area: 2 / 1; padding: 0; display: block; margin-top: 0; }
 
 /* Snap direct swipes only. Trackpad momentum otherwise races keyboard jumps. */
 @media (max-width: 760px) and (pointer: coarse) and (prefers-reduced-motion: no-preference) {

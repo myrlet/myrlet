@@ -36,7 +36,7 @@ import { defaultBaseUrl, describeConnectionError } from "./sessionHelpers";
 import { useSecurityTrust } from "./useSecurityTrust";
 import { useSnapshotRefresh } from "./useSnapshotRefresh";
 import type { RefreshOptions } from "./useSnapshotRefresh";
-import { mergeIntent, NO_REFRESH, refreshIntentFor } from "./refreshIntent";
+import { mergeIntent, NO_REFRESH, refreshIntentFor, SNAPSHOT_ONLY } from "./refreshIntent";
 import { useTaskDetail } from "./useTaskDetail";
 import { useWorkerCommands } from "./useWorkerCommands";
 
@@ -285,6 +285,8 @@ export function useHub() {
     },
     [noteActivityHint, scheduleRefresh],
   );
+
+  const refreshSnapshot = useCallback(() => refreshAll(SNAPSHOT_ONLY), [refreshAll]);
 
   const refresh = useCallback(() => {
     if (!clientRef.current || restoreRef.current) return Promise.resolve();
@@ -607,6 +609,7 @@ export function useHub() {
     spaceRevision,
     failSession,
     refresh,
+    refreshSnapshot,
     /** Latest Activity invalidation hint; `null` until the first one arrives. */
     activityHint,
 

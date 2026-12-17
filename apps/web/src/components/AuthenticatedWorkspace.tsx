@@ -48,6 +48,17 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const inbox = useInbox(inboxEnabled ? hub.clientRef.current : null, hub.inboxRevision, inboxOpen, hub.failSession);
   const inboxTriggerRef = useRef<HTMLButtonElement>(null);
   const workersOpen = surface === "workers" || fromWorkers;
+  // Heartbeats have no SSE hint. Any newer Snapshot satisfies this read and
+  // defers the next one by one sampling interval. The Hub handles tab resume.
+  const metricsVisible = surface === "workers" || (!surface && projection === "workers");
+  const { connection, lastSyncedAtMs, refreshSnapshot } = hub;
+  useEffect(() => {
+    if (!metricsVisible || connection !== "connected" || lastSyncedAtMs == null || !workers.some(w => w.online)) return;
+    const timer = window.setTimeout(() => {
+      if (!document.hidden) void refreshSnapshot();
+    }, Math.max(0, 10_000 - (Date.now() - lastSyncedAtMs)));
+    return () => window.clearTimeout(timer);
+  }, [metricsVisible, connection, lastSyncedAtMs, workers, refreshSnapshot]);
   const inspectSpace = useWorkspaceStore(s => s.surface?.kind === "workers" ? s.surface.spaceId : undefined);
   const openOverlay = useWorkspaceStore((s) => s.openOverlay);
   const closeSurface = useWorkspaceStore((s) => s.closeSurface);

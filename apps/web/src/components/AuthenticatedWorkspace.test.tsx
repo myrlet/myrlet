@@ -36,6 +36,8 @@ type WorkspaceHub = ComponentProps<typeof AuthenticatedWorkspace>["hub"];
 function Harness({
   calls,
   client = null,
+  refreshSnapshot,
+  lastSyncedAtMs,
   tasks = [TARGET, OTHER, ENDED],
   settings = { requireWorkerApproval: false },
   settingsError = null,
@@ -46,6 +48,8 @@ function Harness({
 }: {
   readonly calls: (string | null)[];
   readonly client?: HubClient | null;
+  readonly refreshSnapshot?: () => Promise<void>;
+  readonly lastSyncedAtMs?: number;
   readonly tasks?: readonly SnapshotTaskSummary[];
   readonly settings?: { requireWorkerApproval: boolean } | null;
   readonly settingsError?: string | null;
@@ -86,6 +90,8 @@ function Harness({
     retrySelected: async () => undefined,
     clearDetailError: () => undefined,
     refresh: async () => undefined,
+    refreshSnapshot,
+    lastSyncedAtMs,
     disconnect: () => undefined,
     logout,
     logoutError,
@@ -133,6 +139,35 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
   function perspectiveGroup(): HTMLElement {
     return screen.getByRole("group", { name: "Focus perspective" });
   }
+
+  it("only refreshes quiet, visible Worker views and defers after a newer snapshot", async () => {
+    vi.useFakeTimers();
+    const refreshSnapshot = vi.fn(async () => undefined);
+    const view = () => <Harness calls={[]} refreshSnapshot={refreshSnapshot} lastSyncedAtMs={Date.now()} />;
+    const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    try {
+      const { rerender } = render(view());
+      await advance(12_000);
+      expect(refreshSnapshot).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
+      await advance(1);
+      expect(refreshSnapshot).toHaveBeenCalledTimes(1);
+      rerender(view());
+      await advance(6000);
+      rerender(view());
+      await advance(9999);
+      expect(refreshSnapshot).toHaveBeenCalledTimes(1);
+      await advance(1);
+      expect(refreshSnapshot).toHaveBeenCalledTimes(2);
+      rerender(view());
+      fireEvent.click(screen.getByRole("tab", { name: "Topology" }));
+      await advance(10_000);
+      expect(refreshSnapshot).toHaveBeenCalledTimes(2);
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  });
 
   it("keeps the measured grid after switching back from By Worker", async () => {
     vi.useFakeTimers();

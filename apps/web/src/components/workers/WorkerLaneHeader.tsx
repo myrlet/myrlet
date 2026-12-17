@@ -12,8 +12,8 @@ export function WorkerLaneHeader({ worker, claims, onSelect }: {
   claims: readonly SnapshotTaskSummary[];
   onSelect: () => void;
 }) {
-  const { latest, freshness } = worker.metrics;
   const online = isWorkerOnline(worker);
+  const latest = online ? worker.metrics.latest : null;
   const slots = worker.inventory?.slots;
   const occupancy = isWorkerSchedulable(worker) ? `${worker.activeTasks}/${slots ?? "—"} occupied` : workerState(worker);
   const statuses = ["running", "idle", "starting", "closing"].flatMap(status => {
@@ -53,11 +53,11 @@ export function WorkerLaneHeader({ worker, claims, onSelect }: {
         <span className="lane-allocation">
           {statuses && <span className="lane-claims truncate" title={`Tasks in this view · ${statuses}`}>{statuses}</span>}
           {isWorkerSchedulable(worker) && <SlotBar worker={worker} assignments={claims} />}
-          {freshness === "stale" && <span className="lane-stale">Stale</span>}
+          {latest && worker.metrics.freshness === "stale" && <span className="lane-stale">Stale</span>}
           {latest && <span className="lane-scope">{metricScopeLabel(latest.scope)}</span>}
         </span>
         <span className="lane-telemetry tabular" title={metrics}>
-          {!metrics && (latest ? "No usage reported" : "No recent samples")}
+          {online && !metrics && (latest ? "No usage reported" : "No sample yet")}
           {cpu != null && <span><Cpu size={13} aria-hidden />{cpu}</span>}
           {latest?.memory.usedBytes != null && <span><MemoryStick size={13} aria-hidden />{formatBytes(latest.memory.usedBytes)}</span>}
           {latest?.disk.availableBytes != null && <span><HardDrive size={13} aria-hidden />{formatBytes(latest.disk.availableBytes)} free</span>}

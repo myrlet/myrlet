@@ -24,6 +24,7 @@ export type WorkspaceHub = Pick<
   | "retrySelected"
   | "clearDetailError"
   | "refresh"
+  | "refreshSnapshot"
   | "disconnect"
   | "logout"
   | "logoutError"
