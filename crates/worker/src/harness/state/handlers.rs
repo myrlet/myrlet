@@ -275,11 +275,7 @@ impl Machine {
                     if self.profile.interrupt_receipt_required {
                         self.interrupt_receipt_confirmed = true;
                         if self.interrupt_aborted_observed && self.pending_interrupt.is_some() {
-                            if self.background_pending() {
-                                self.reject_interrupt_for_background();
-                            } else {
-                                self.settle_interrupted();
-                            }
+                            self.settle_interrupted();
                         }
                     }
                 }
@@ -387,19 +383,13 @@ impl Machine {
         self.ensure_round();
     }
 
-    /// Harness-observed background work changed. Work started in this Round joins the
-    /// accepted-work drain gate; when Claude Code clears its snapshot between turns and a
-    /// `task_notification` still expects its closing native turn, wait for that turn instead
-    /// of settling on the empty snapshot. A terminal `task_updated`-only completion has no
-    /// notification turn and drains immediately.
-    pub(super) fn on_background_changed(&mut self, pending: usize, notification_turn: bool) {
-        let was = self.pending_background;
-        self.pending_background = pending;
-        if pending > 0 {
-            self.background_tail = false;
-        } else if was > 0 && notification_turn && !self.turn_active && self.open_round.is_some() {
-            self.background_tail = true;
+    /// Explicitly tracked child agents changed. Only an already-open Round is gated; a late
+    /// event after settlement neither opens a Round nor revives the settled one.
+    pub(super) fn on_child_agents_changed(&mut self, active: usize) {
+        if self.open_round.is_none() {
+            return;
         }
+        self.active_children = active;
         self.advance();
     }
 

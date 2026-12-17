@@ -814,7 +814,7 @@ fn events_contain(task_dir: &Path, needle: &str) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn claude_background_task_keeps_one_round_until_closing_turn_settles() {
+async fn claude_local_bash_settles_immediately_and_late_completion_cannot_reopen() {
     let Some((mut fixture, submitted)) = launch_with(
         HarnessKind::Claude,
         "BACKGROUND task",
@@ -833,18 +833,22 @@ async fn claude_background_task_keeps_one_round_until_closing_turn_settles() {
         })
     })
     .await;
+    wait_for(
+        "Round 1 to settle while local_bash is still running",
+        || *fixture.idle.borrow() == 1,
+    )
+    .await;
+    wait_for(
+        "the late local_bash completion turn to appear in native output",
+        || events_contain(&task_dir, "FINAL"),
+    )
+    .await;
     tokio::time::sleep(Duration::from_millis(40)).await;
     assert_eq!(
         *fixture.idle.borrow(),
-        0,
-        "the initial result cannot expose Idle while the background task runs"
+        1,
+        "a late background completion or notification cannot reopen the settled Round"
     );
-    assert!(fixture.exited.try_recv().is_err());
-    wait_for("the background closing turn to settle Round 1", || {
-        *fixture.idle.borrow() == 1
-    })
-    .await;
-    assert!(events_contain(&task_dir, "FINAL"));
     assert!(
         fixture.exited.try_recv().is_err(),
         "a manual Round settlement keeps the Session live"
@@ -868,10 +872,10 @@ async fn claude_background_task_keeps_one_round_until_closing_turn_settles() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn close_drains_claude_background_work_before_settling_closed() {
+async fn claude_agent_child_keeps_round_open_until_terminal() {
     let Some((mut fixture, submitted)) = launch_with(
         HarnessKind::Claude,
-        "BACKGROUND close",
+        "AGENT task",
         protocol::CompletionPolicy::Manual,
     )
     .await
@@ -880,11 +884,63 @@ async fn close_drains_claude_background_work_before_settling_closed() {
     };
     let execution_ref = submitted.expect("submit");
     let task_dir = fixture.task_dir.clone();
-    wait_for("the Claude background snapshot and initial result", || {
+    wait_for(
+        "the explicit Claude child agent snapshot and initial result",
+        || {
+            std::fs::read(task_dir.join("events.jsonl")).is_ok_and(|events| {
+                let events = String::from_utf8_lossy(&events);
+                events.contains("local_agent") && events.contains("STARTED")
+            })
+        },
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert_eq!(
+        *fixture.idle.borrow(),
+        0,
+        "the initial result cannot expose Idle while the explicit child agent runs"
+    );
+    assert!(fixture.exited.try_recv().is_err());
+    wait_for("the child terminal snapshot to settle Round 1", || {
+        *fixture.idle.borrow() == 1
+    })
+    .await;
+    let close = TaskControlPayload {
+        task_id: TaskId::new("N4B7A84A56W85H5E"),
+        request_id: "close-agent".into(),
+        operation: ControlOperation::Close,
+        message: None,
+        after_round: None,
+    };
+    assert_eq!(
+        fixture
+            .adapter
+            .control(&execution_ref, &close)
+            .await
+            .outcome,
+        ControlOutcome::Accepted
+    );
+    ended(&mut fixture).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_long_lived_local_bash_does_not_block_idle_close() {
+    let Some((mut fixture, submitted)) = launch_with(
+        HarnessKind::Claude,
+        "BACKGROUND_FOREVER close",
+        protocol::CompletionPolicy::Manual,
+    )
+    .await
+    else {
+        return;
+    };
+    let execution_ref = submitted.expect("submit");
+    let task_dir = fixture.task_dir.clone();
+    wait_for("the Claude local_bash snapshot and settled Round", || {
         std::fs::read(task_dir.join("events.jsonl")).is_ok_and(|events| {
             let events = String::from_utf8_lossy(&events);
             events.contains("background_tasks_changed") && events.contains("STARTED")
-        })
+        }) && *fixture.idle.borrow() == 1
     })
     .await;
     let close = TaskControlPayload {
@@ -905,10 +961,9 @@ async fn close_drains_claude_background_work_before_settling_closed() {
     ended(&mut fixture).await;
     assert_eq!(
         *fixture.idle.borrow(),
-        0,
-        "Close settles the Round as closed, never as an intermediate Idle"
+        1,
+        "ordinary local_bash did not delay the Round settlement or add an Idle"
     );
-    assert!(events_contain(&task_dir, "FINAL"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -959,7 +1014,7 @@ async fn codex_managed_child_completion_drains_same_round_without_parent_wake() 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn claude_task_updated_only_completion_settles_without_tail_turn() {
+async fn claude_terminal_local_bash_update_needs_no_closing_turn() {
     let Some((mut fixture, submitted)) = launch_with(
         HarnessKind::Claude,
         "BACKGROUND_KILLED task",
@@ -970,7 +1025,7 @@ async fn claude_task_updated_only_completion_settles_without_tail_turn() {
         return;
     };
     let execution_ref = submitted.expect("submit");
-    wait_for("the killed background Round to reach Idle", || {
+    wait_for("the local_bash Round to reach Idle", || {
         *fixture.idle.borrow() == 1
     })
     .await;
@@ -994,10 +1049,10 @@ async fn claude_task_updated_only_completion_settles_without_tail_turn() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn timeout_still_ends_a_background_pending_execution() {
+async fn timeout_still_ends_an_active_child_execution() {
     let Some((mut fixture, submitted)) = launch_with_timeout(
         HarnessKind::Claude,
-        "BACKGROUND_FOREVER task",
+        "AGENT_FOREVER task",
         protocol::CompletionPolicy::Manual,
         Some(1),
     )
@@ -1007,12 +1062,15 @@ async fn timeout_still_ends_a_background_pending_execution() {
     };
     let execution_ref = submitted.expect("submit");
     let task_dir = fixture.task_dir.clone();
-    wait_for("the forever background snapshot and initial result", || {
-        std::fs::read(task_dir.join("events.jsonl")).is_ok_and(|events| {
-            let events = String::from_utf8_lossy(&events);
-            events.contains("bg-forever") && events.contains("STARTED")
-        })
-    })
+    wait_for(
+        "the forever child-agent snapshot and initial result",
+        || {
+            std::fs::read(task_dir.join("events.jsonl")).is_ok_and(|events| {
+                let events = String::from_utf8_lossy(&events);
+                events.contains("a-forever") && events.contains("STARTED")
+            })
+        },
+    )
     .await;
     assert_eq!(*fixture.idle.borrow(), 0);
     let end = ended(&mut fixture).await;

@@ -78,14 +78,18 @@ impl Machine {
             self.start_closing();
             return;
         }
-        if self.background_pending() {
-            // Harness-observed background work started in this Round is accepted work: keep
-            // the same Round open until it drains (including Claude Code's closing turn).
+        if self.close_requested {
+            // Close keeps its independent contract: after the active turn and accepted
+            // Steers/queue drain, it settles closed without waiting for child completion.
+            self.settle_round(protocol::RoundEndReason::Closed);
+            self.start_closing();
             return;
         }
-        if self.close_requested
-            || (self.completion_policy == CompletionPolicy::Auto && !self.interrupted_idle)
-        {
+        if self.children_pending() {
+            // The foreground turn finished, but an explicitly tracked child agent is active.
+            return;
+        }
+        if self.completion_policy == CompletionPolicy::Auto && !self.interrupted_idle {
             self.settle_round(protocol::RoundEndReason::Closed);
             self.start_closing();
         } else {
@@ -111,7 +115,7 @@ impl Machine {
         {
             return false;
         }
-        if self.native_queued > 0 || !self.pending_steers.is_empty() || self.background_pending() {
+        if self.native_queued > 0 || !self.pending_steers.is_empty() || self.children_pending() {
             return false;
         }
         !self

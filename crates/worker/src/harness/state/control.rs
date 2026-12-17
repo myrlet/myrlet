@@ -123,18 +123,6 @@ impl Machine {
             );
             return;
         }
-        if self.background_pending() {
-            // Background work started in this Round is accepted work and native interrupt
-            // does not cancel it; never report a pause success or interrupted Idle while it
-            // remains.
-            self.reply(
-                call,
-                ControlOutcome::Rejected,
-                Some(ControlReason::ControlBusy),
-                running_correlation(self.open_round),
-            );
-            return;
-        }
         if self.pending_interrupt.is_some() {
             self.reply(
                 call,

@@ -209,9 +209,8 @@ myrlet --json retry '<task-id>'    # new Task linked by sourceTaskId
   From actionable Idle, Append starts the next Round in the same native Session. Use `myrlet pause
   <task-id>` for a session-preserving Interrupt where the Harness/version supports it: the active
   Round settles `interrupted`, the Task stays live idle, and a later `append` resumes the same
-  native Session. While Harness-observable background work from the Round is pending or draining,
-  Interrupt is rejected with `controlBusy` and the same Round stays open; Close drains it.
-  Unsupported versions stay explicit. Inspect `uncertain` outcomes before any
+  native Session. Pause/Interrupt and Close keep their independent control contracts; ordinary
+  background work does not expand them into process-drain barriers. Unsupported versions stay explicit. Inspect `uncertain` outcomes before any
   retry. Deduplication covers only the last 128 request IDs of a live execution.
 - **Major course change or continuation**: `cancel` the running Task if needed, read
   `show '<task-id>'` and `activity '<task-id>'` to preserve what was discovered, and

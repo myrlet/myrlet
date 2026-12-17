@@ -40,14 +40,6 @@ impl Machine {
                     return;
                 }
             }
-            if self.background_pending() {
-                // The native turn aborted, but background work from this Round remains.
-                // Pause cannot settle the Round to Idle while later background turns may
-                // arrive; never report success and keep the same Round open.
-                self.reject_interrupt_for_background();
-                self.advance();
-                return;
-            }
             if !self.pending_steers.is_empty() && self.pending_interrupt.is_none() {
                 // The native turn aborted, but its interrupt was not confirmed for the
                 // pending native queue. Never release Idle while that queue may still
@@ -71,11 +63,6 @@ impl Machine {
         }
         self.interrupt_receipt_confirmed = false;
         self.interrupt_aborted_observed = false;
-        if self.pending_background == 0 && self.background_tail {
-            // The closing turn started by a drained Claude Code background snapshot just
-            // settled; its result belongs to this same Round and may now drain it.
-            self.background_tail = false;
-        }
         // An ordinary settlement clears the interruption context; normal completion policy
         // applies to the next subsequent Round.
         if self.profile.steer_fallback_next_turn {
@@ -93,22 +80,6 @@ impl Machine {
             }
         }
         self.advance();
-    }
-
-    /// Resolve a native interrupted turn without accepting Pause while background work
-    /// remains. The Round stays open for the same execution; no false interrupted Idle.
-    pub(super) fn reject_interrupt_for_background(&mut self) {
-        self.interrupt_receipt_confirmed = false;
-        self.interrupt_aborted_observed = false;
-        self.pending_steers.clear();
-        if let Some(call) = self.pending_interrupt.take() {
-            self.reply(
-                call,
-                ControlOutcome::Rejected,
-                Some(ControlReason::ControlBusy),
-                running_correlation(self.open_round),
-            );
-        }
     }
 
     pub(super) fn settle_interrupted(&mut self) {

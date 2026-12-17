@@ -21,52 +21,56 @@ pub struct Codec {
     pending_interrupts: HashMap<String, Op>,
     /// Native steers keyed by the UUID sent on the user message.
     steers: HashMap<String, Op>,
-    /// Harness-reported background tasks for the execution drain gate.
-    background: BackgroundTracker,
+    /// Explicitly identified Agent/Subagent tasks for the settlement gate.
+    children: ChildAgents,
 }
 
-/// Claude Code reports background tasks through an authoritative live-set snapshot plus
-/// per-task start/notification events. Foreground task events are excluded from gating.
+/// Claude Code reports task activity through an authoritative live-set snapshot plus
+/// per-task start/notification events. Only explicit `local_agent` tasks are child agents;
+/// ordinary `local_bash` shells, servers and monitoring tasks never gate settlement.
 #[derive(Debug, Default)]
-struct BackgroundTracker {
-    /// Last `background_tasks_changed` snapshot, authoritative once received. Once a
-    /// snapshot has arrived, per-task edges never mutate or resurrect entries in it.
+struct ChildAgents {
+    /// Last `background_tasks_changed` snapshot of active child-agent ids, authoritative
+    /// once received. Per-task edges never rewrite it after a snapshot has arrived.
     snapshot: Option<BTreeSet<String>>,
-    /// Background tasks seen started before any full snapshot, used only as a fallback.
-    started: BTreeSet<String>,
-    /// Task ids observed as foreground; their notifications never gate settlement.
+    /// Child agents active before any snapshot, used only as pre-snapshot fallback.
+    active: BTreeSet<String>,
+    /// Task ids observed as foreground; their events never gate settlement.
     foreground: HashSet<String>,
-    /// A background `task_notification` was delivered to the Harness, so Claude Code
-    /// can still start its closing task-notification turn after the snapshot drains.
-    notification_turn_expected: bool,
 }
 
-impl BackgroundTracker {
+impl ChildAgents {
     fn pending(&self) -> usize {
         match &self.snapshot {
             Some(snapshot) => snapshot.len(),
-            None => self.started.len(),
+            None => self.active.len(),
         }
     }
 
-    fn changed(&self, before: usize) -> Option<(usize, bool)> {
+    fn changed(&self, before: usize) -> Option<usize> {
         let now = self.pending();
-        (now != before).then_some((now, self.notification_turn_expected))
+        (now != before).then_some(now)
     }
 
-    fn snapshot(&mut self, record: &Value) -> Option<(usize, bool)> {
+    fn is_agent_task(record: &Value) -> bool {
+        text(record, "task_type") == Some("local_agent")
+    }
+
+    fn snapshot(&mut self, record: &Value) -> Option<usize> {
         let before = self.pending();
         let tasks = record.get("tasks")?.as_array()?;
         let ids: BTreeSet<String> = tasks
             .iter()
+            .filter(|task| Self::is_agent_task(task))
             .filter_map(|task| text(task, "task_id").map(str::to_owned))
+            .filter(|id| !self.foreground.contains(id))
             .collect();
-        self.started.clear();
+        self.active.clear();
         self.snapshot = Some(ids);
         self.changed(before)
     }
 
-    fn task_started(&mut self, record: &Value) -> Option<(usize, bool)> {
+    fn task_started(&mut self, record: &Value) -> Option<usize> {
         let before = self.pending();
         let id = text(record, "task_id")?;
         match record.get("is_backgrounded").and_then(Value::as_bool) {
@@ -74,8 +78,8 @@ impl BackgroundTracker {
                 self.foreground.remove(id);
                 // Pre-snapshot fallback only: a delayed edge must not overwrite a newer
                 // authoritative live-set snapshot or resurrect an already-finished task.
-                if self.snapshot.is_none() {
-                    self.started.insert(id.to_owned());
+                if self.snapshot.is_none() && Self::is_agent_task(record) {
+                    self.active.insert(id.to_owned());
                 }
             }
             Some(false) => {
@@ -86,27 +90,19 @@ impl BackgroundTracker {
         self.changed(before)
     }
 
-    fn task_notification(&mut self, record: &Value) -> Option<(usize, bool)> {
+    fn task_notification(&mut self, record: &Value) -> Option<usize> {
         let before = self.pending();
         let id = text(record, "task_id")?;
         if self.foreground.remove(id) {
             return None;
         }
-        let known_background = match &self.snapshot {
-            Some(snapshot) => snapshot.contains(id),
-            None => self.started.contains(id),
-        };
-        if known_background {
-            self.notification_turn_expected = true;
-        }
+        // A generic background-task notification never creates a settlement obligation.
+        // Before a snapshot it may conclude an already tracked child agent; after a snapshot
+        // only the next authoritative snapshot updates membership.
         if self.snapshot.is_none() {
-            self.started.remove(id);
+            self.active.remove(id);
         }
         self.changed(before)
-    }
-
-    fn notification_answered(&mut self) {
-        self.notification_turn_expected = false;
     }
 }
 
@@ -163,30 +159,18 @@ impl Codec {
                     decoded.events.push(Native::TurnStarted);
                 }
                 Some("background_tasks_changed") => {
-                    if let Some((pending, notification_turn)) = self.background.snapshot(record) {
-                        decoded.events.push(Native::BackgroundChanged {
-                            pending,
-                            notification_turn,
-                        });
+                    if let Some(active) = self.children.snapshot(record) {
+                        decoded.events.push(Native::ChildAgentsChanged { active });
                     }
                 }
                 Some("task_started") => {
-                    if let Some((pending, notification_turn)) = self.background.task_started(record)
-                    {
-                        decoded.events.push(Native::BackgroundChanged {
-                            pending,
-                            notification_turn,
-                        });
+                    if let Some(active) = self.children.task_started(record) {
+                        decoded.events.push(Native::ChildAgentsChanged { active });
                     }
                 }
                 Some("task_notification") => {
-                    if let Some((pending, notification_turn)) =
-                        self.background.task_notification(record)
-                    {
-                        decoded.events.push(Native::BackgroundChanged {
-                            pending,
-                            notification_turn,
-                        });
+                    if let Some(active) = self.children.task_notification(record) {
+                        decoded.events.push(Native::ChildAgentsChanged { active });
                     }
                 }
                 _ => {}
@@ -247,16 +231,13 @@ impl Codec {
                 let interrupted = text(record, "terminal_reason")
                     .is_some_and(|reason| reason.starts_with("aborted"));
                 // Batched background-task notifications emit one empty result per queued
-                // completion before the final result that actually carries the turn. Only
-                // the final result ends the native turn.
+                // completion before the final result that actually carries the foreground
+                // turn. The empty result is not a native foreground-turn completion signal.
                 let task_notification_origin =
                     record.get("origin").and_then(|origin| text(origin, "kind"))
                         == Some("task-notification");
                 let num_turns = record.get("num_turns").and_then(Value::as_u64);
                 let empty_notification_result = task_notification_origin && num_turns == Some(0);
-                if task_notification_origin && !empty_notification_result {
-                    self.background.notification_answered();
-                }
                 if !empty_notification_result {
                     decoded.events.push(Native::Settled { interrupted });
                 }
