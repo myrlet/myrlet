@@ -6,6 +6,13 @@ use crate::activity::{
 use protocol::ToolCallData;
 use serde_json::{Map, Value};
 
+/// A started tool retained until its result arrives, with the native start timestamp so a
+/// completion keeps the logical item's original source time.
+pub(super) struct PendingTool {
+    data: ToolCallData,
+    timestamp_ms: Option<i64>,
+}
+
 impl ClaudeParser {
     pub(super) fn start_tool(
         &mut self,
@@ -13,6 +20,7 @@ impl ClaudeParser {
         name: &str,
         input: Option<&Value>,
         parent: Option<&str>,
+        timestamp: Option<i64>,
     ) -> ActivityEvent {
         let data = ToolCallData {
             status: ActivityStatus::Running,
@@ -23,46 +31,80 @@ impl ClaudeParser {
             is_error: None,
             progress: None,
         };
-        self.tools.insert(id.to_owned(), data.clone());
+        self.tools.insert(
+            id.to_owned(),
+            PendingTool {
+                data: data.clone(),
+                timestamp_ms: timestamp,
+            },
+        );
         let mut event = tool_call_event(Some(format!("tool:{id}")), data);
+        event.timestamp_ms = timestamp;
         tag(&mut event, "tool_use", Some(name), Some(id.into()));
         attach_parent(&mut event, parent);
         event
     }
-    pub(super) fn finish_tool(&mut self, block: &Map<String, Value>, out: &mut Vec<ActivityEvent>) {
+
+    pub(super) fn finish_tool(
+        &mut self,
+        block: &Map<String, Value>,
+        timestamp: Option<i64>,
+        out: &mut Vec<ActivityEvent>,
+    ) {
         let Some(id) = string_field(block, "tool_use_id") else {
             return;
         };
-        let mut data = self.tools.remove(id).unwrap_or_else(|| ToolCallData {
-            status: ActivityStatus::Completed,
-            name: first_string(block, &["tool_name", "name"]).unwrap_or_else(|| "unknown".into()),
-            duration_ms: None,
-            is_error: None,
-            input: None,
-            output: None,
-            progress: None,
-        });
+        let pending = self.tools.remove(id);
+        let timestamp_ms = pending
+            .as_ref()
+            .and_then(|pending| pending.timestamp_ms)
+            .or(timestamp);
+        let mut data = pending
+            .map(|pending| pending.data)
+            .unwrap_or_else(|| ToolCallData {
+                status: ActivityStatus::Completed,
+                name: first_string(block, &["tool_name", "name"])
+                    .unwrap_or_else(|| "unknown".into()),
+                duration_ms: None,
+                is_error: None,
+                input: None,
+                output: None,
+                progress: None,
+            });
         data.status = ActivityStatus::Completed;
         data.output = block.get("content").and_then(text_content);
         data.is_error = block.get("is_error").and_then(Value::as_bool);
         let mut event = tool_call_event(Some(format!("tool:{id}")), data);
+        event.timestamp_ms = timestamp_ms;
         tag(&mut event, "user", Some("tool_result"), Some(id.into()));
         out.push(event);
     }
-    pub(super) fn push_progress(&mut self, obj: &Map<String, Value>, out: &mut Vec<ActivityEvent>) {
+
+    pub(super) fn push_progress(
+        &mut self,
+        obj: &Map<String, Value>,
+        timestamp: Option<i64>,
+        out: &mut Vec<ActivityEvent>,
+    ) {
         let Some(id) = string_field(obj, "tool_use_id") else {
             return;
         };
-        let Some(data) = self.tools.get_mut(id) else {
+        let Some(pending) = self.tools.get_mut(id) else {
             return;
         };
-        data.progress = Some(
+        pending.data.progress = Some(
             first_u64(obj, &["elapsed_time_seconds", "elapsedSeconds"]).map_or_else(
                 || "progress reported".into(),
                 |seconds| format!("elapsed {seconds}s"),
             ),
         );
+        if pending.timestamp_ms.is_none() {
+            pending.timestamp_ms = timestamp;
+        }
+        let data = pending.data.clone();
+        let timestamp_ms = pending.timestamp_ms;
         let mut event = tool_call_event(Some(format!("tool:{id}")), data.clone());
+        event.timestamp_ms = timestamp_ms;
         tag(
             &mut event,
             "tool_progress",

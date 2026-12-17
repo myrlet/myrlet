@@ -555,3 +555,85 @@ fn codex_agent_delta_bounds_the_snapshot_but_keeps_the_complete_message() {
     assert_eq!(completed.0.len(), total.len());
     assert_eq!(completed.0, total);
 }
+
+#[test]
+fn codex_native_item_and_notification_timing_map_to_activity() {
+    let (events, _) = parse(execution::HarnessKind::Codex, CODEX);
+
+    let turn_start = events
+        .iter()
+        .find(|event| matches!(
+            &event.data,
+            p::ActivityData::Lifecycle(data)
+                if data.scope == p::LifecycleScope::Turn && data.phase == p::LifecyclePhase::Start
+        ))
+        .expect("turn start");
+    assert_eq!(turn_start.timestamp_ms, Some(1_796_635_024_657));
+
+    let command_events: Vec<_> = events
+        .iter()
+        .filter(|event| matches!(
+            &event.data,
+            p::ActivityData::ToolCall(data)
+                if data.input.as_ref().is_some_and(|input| input["command"].as_str().is_some_and(|command| command.contains("echo hi")))
+        ))
+        .collect();
+    assert_eq!(command_events.len(), 2);
+    assert!(command_events
+        .iter()
+        .all(|event| event.timestamp_ms == Some(1_796_635_032_847)));
+
+    let done = events
+        .iter()
+        .find(|event| {
+            matches!(
+                &event.data,
+                p::ActivityData::Message(data) if data.text == "DONE"
+            )
+        })
+        .expect("DONE message");
+    assert_eq!(done.timestamp_ms, Some(1_796_635_038_963));
+
+    let user = events
+        .iter()
+        .find(|event| {
+            matches!(
+                &event.data,
+                p::ActivityData::Message(data) if data.text.starts_with("Now run")
+            )
+        })
+        .expect("second user message");
+    assert_eq!(user.timestamp_ms, Some(1_796_635_044_974));
+
+    // A completion snapshot without timestamps retains the started item's native time.
+    let stream = [
+        json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}),
+        json!({"method":"item/started","params":{"threadId":"th","turnId":"t1",
+            "item":{"id":"m1","type":"agentMessage","text":"","startedAtMs":100}}}),
+        json!({"method":"item/completed","params":{"threadId":"th","turnId":"t1",
+            "item":{"id":"m1","type":"agentMessage","text":"done"}}}),
+        json!({"method":"item/completed","params":{"threadId":"th","turnId":"t1",
+            "item":{"id":"m2","type":"agentMessage","text":"completion only","completedAtMs":250}}}),
+        json!({"method":"item/started","params":{"threadId":"th","turnId":"t1",
+            "item":{"id":"m3","type":"agentMessage","text":"untimed","startedAtMs":-5}}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Codex, &stream);
+    let timestamp_of = |text: &str| {
+        events
+            .iter()
+            .find(|event| {
+                matches!(
+                    &event.data,
+                    p::ActivityData::Message(data) if data.text == text
+                )
+            })
+            .and_then(|event| event.timestamp_ms)
+    };
+    assert_eq!(timestamp_of("done"), Some(100));
+    assert_eq!(timestamp_of("completion only"), Some(250));
+    assert_eq!(timestamp_of("untimed"), None);
+}

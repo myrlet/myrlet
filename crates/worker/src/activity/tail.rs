@@ -568,6 +568,7 @@ impl ActivityTailer {
             source_id: event.source_id,
             parent_seq,
             timestamp_ms: event.timestamp_ms,
+            received_at_ms: None,
         }
     }
 }

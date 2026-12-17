@@ -5,7 +5,7 @@ use execution::{ActivityEvent, HarnessKind};
 use protocol as p;
 use serde_json::json;
 
-use super::support::{assert_archive_roundtrip, outcome, parse, CLAUDE};
+use super::support::{assert_archive_roundtrip, outcome, parse, stream, CLAUDE};
 
 /// Protocol/control records never surface as `unknown` Activity for any Harness.
 pub(super) fn assert_no_control_activity(events: &[ActivityEvent]) {
@@ -231,4 +231,27 @@ fn codex_an_accepted_turn_without_a_completion_is_unknown() {
         json!({"id":9,"result":{"turn":{"id":"tu","status":"inProgress","items":[]}}}),
     ];
     assert_eq!(outcome(HarnessKind::Codex, &records), None);
+}
+
+#[test]
+fn native_timestamps_are_not_invented_when_the_source_omits_them() {
+    let records = [
+        json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"pi"}]}}),
+    ];
+    let (pi, _) = parse(HarnessKind::Pi, &stream(&records));
+    assert!(pi.iter().all(|event| event.timestamp_ms.is_none()));
+
+    let records = [
+        json!({"type":"assistant","message":{"content":[{"type":"text","text":"claude"}]},"uuid":"u1"}),
+    ];
+    let (claude, _) = parse(HarnessKind::Claude, &stream(&records));
+    assert!(claude.iter().all(|event| event.timestamp_ms.is_none()));
+
+    let records = [
+        json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}),
+        json!({"method":"item/started","params":{"threadId":"th","turnId":"t1",
+            "item":{"id":"m1","type":"agentMessage","text":"codex"}}}),
+    ];
+    let (codex, _) = parse(HarnessKind::Codex, &stream(&records));
+    assert!(codex.iter().all(|event| event.timestamp_ms.is_none()));
 }

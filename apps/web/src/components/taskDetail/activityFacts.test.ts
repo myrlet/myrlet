@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import type { ActivityItem, ReasoningData } from "../../api/types";
-import { activityPreview, matchesSearch, reasoningText, structuredInput } from "./activityFacts";
+import {
+  activityDisplayTime,
+  activityPreview,
+  activityTimeSourceLabel,
+  matchesSearch,
+  reasoningText,
+  structuredInput,
+  validActivityTimeMs,
+} from "./activityFacts";
 
 describe("reasoning previews", () => {
   it("bounds the collapsed preview while the expanded body keeps the full text", () => {
@@ -26,4 +34,20 @@ it("condenses command previews while preserving the original input for search an
   expect(matchesSearch(item, "/repo")).toBe(true);
   expect(structuredInput(input)).toContain("/bin/zsh -c");
   expect(activityPreview({ ...item, data: { ...item.data, input: { count: 2 } } })).toBe('{"count":2}');
+});
+
+describe("activity time source preference", () => {
+  it("prefers valid native source time, then first Hub receipt time, and keeps invalid values unknown", () => {
+    expect(activityDisplayTime({ timestampMs: 100, receivedAtMs: 200 })).toEqual({ ms: 100, source: "source" });
+    expect(activityDisplayTime({ receivedAtMs: 200 })).toEqual({ ms: 200, source: "receipt" });
+    expect(activityDisplayTime({ timestampMs: -1, receivedAtMs: 200 })).toEqual({ ms: 200, source: "receipt" });
+    expect(activityDisplayTime({ timestampMs: Number.NaN, receivedAtMs: 200 })).toEqual({ ms: 200, source: "receipt" });
+    expect(activityDisplayTime({ timestampMs: 100 })).toEqual({ ms: 100, source: "source" });
+    expect(activityDisplayTime({})).toBeNull();
+    expect(validActivityTimeMs(0)).toBe(true);
+    expect(validActivityTimeMs(9_000_000_000_000_000)).toBe(false);
+    expect(activityTimeSourceLabel("source")).toBe("Source time");
+    expect(activityTimeSourceLabel("receipt")).toBe("Hub receipt time");
+    expect(activityTimeSourceLabel(null)).toBe("Sequence order");
+  });
 });

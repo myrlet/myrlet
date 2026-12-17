@@ -539,3 +539,83 @@ fn pi_whitespace_only_interrupted_stream_projects_no_blank_running_row() {
         .iter()
         .all(|event| !matches!(event.data, p::ActivityData::Message(_))));
 }
+
+#[test]
+fn pi_native_message_timestamps_map_to_activity_and_missing_times_stay_absent() {
+    let (events, _) = parse(execution::HarnessKind::Pi, PI);
+
+    let done = events
+        .iter()
+        .find(|event| {
+            matches!(
+                &event.data,
+                p::ActivityData::Message(data) if data.text == "DONE" && data.status == p::ActivityStatus::Completed
+            )
+        })
+        .expect("DONE message");
+    assert_eq!(done.timestamp_ms, Some(1_796_635_334_264));
+
+    let user = events
+        .iter()
+        .find(|event| {
+            matches!(
+                &event.data,
+                p::ActivityData::Message(data) if data.text.starts_with("Now run")
+            )
+        })
+        .expect("second user message");
+    assert_eq!(user.timestamp_ms, Some(1_796_635_335_478));
+
+    // The tool starts from the assistant message timestamp and keeps it through execution
+    // records that carry no timestamp of their own.
+    let tool_events: Vec<_> = events
+        .iter()
+        .filter(|event| matches!(
+            &event.data,
+            p::ActivityData::ToolCall(data) if data.input.as_ref().is_some_and(|input| input["command"] == "echo hi")
+        ))
+        .collect();
+    assert!(!tool_events.is_empty());
+    assert!(tool_events
+        .iter()
+        .all(|event| event.timestamp_ms == Some(1_796_635_331_324)));
+
+    let stream = [
+        json!({"type":"message_start","message":{"role":"assistant","content":[],"timestamp":5_000}}),
+        json!({"type":"message_update","message":{"role":"assistant"},"assistantMessageEvent":{"type":"thinking_start","contentIndex":0}}),
+        json!({"type":"message_update","message":{"role":"assistant"},"assistantMessageEvent":{"type":"text_delta","contentIndex":1,"delta":"streamed"}}),
+        json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking"},{"type":"text","text":"streamed"}],"timestamp":5_000}}),
+        json!({"type":"message_start","message":{"role":"assistant","content":[]}}),
+        json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"untimed"}]}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Pi, &stream);
+    let timed_reasoning = events
+        .iter()
+        .find(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
+        .expect("timed reasoning");
+    assert_eq!(timed_reasoning.timestamp_ms, Some(5_000));
+    let timed_message = events
+        .iter()
+        .find(|event| {
+            matches!(
+                &event.data,
+                p::ActivityData::Message(data) if data.text == "streamed"
+            )
+        })
+        .expect("timed message");
+    assert_eq!(timed_message.timestamp_ms, Some(5_000));
+    let untimed = events
+        .iter()
+        .find(|event| {
+            matches!(
+                &event.data,
+                p::ActivityData::Message(data) if data.text == "untimed"
+            )
+        })
+        .expect("untimed message");
+    assert_eq!(untimed.timestamp_ms, None);
+}

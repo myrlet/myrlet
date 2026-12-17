@@ -148,6 +148,8 @@ There is exactly one permission mode, and it is unrestricted. Myrlet launches ea
 
 Activity is a best-effort display of observations from native stdout. The [wire item](hub-api.md#activity-item) tags its own payload. Keep messages, native session/turn boundaries, bounded reasoning, generic named tool calls and results, native errors, and real (non-Assistant) final `output`. Items remain Task-scoped, with one monotonically allocated `seq` across all Rounds. `parentSeq` stays optional. Round provenance is optional and follows the rules below. Tool progress and completion update an existing identity where the native ID is known. Missing starts, gaps, duplicates and late updates are valid. An incomplete observation carries no verdict. Preserve full stdout separately.
 
+Each item carries an optional native source `timestampMs` only when the Harness reports a reliable event time; missing or invalid values stay absent. The Hub independently assigns the first-receipt `receivedAtMs` on a new `(taskId, seq)`; the Worker never supplies or overrides it. Both observations are mutually independent of `seq` ordering, pagination and `durationMs`.
+
 ### Activity Round provenance
 
 - `roundNumber` is an optional positive Task-local Round number, not a separate identity or lifecycle state. Absence means the source Round is not established, including observations outside a Round.
@@ -159,6 +161,8 @@ Activity is a best-effort display of observations from native stdout. The [wire 
 ### Source mapping
 
 Claude pairs `tool_use`, `tool_progress` and `tool_result` by native ID. Pi pairs `tool_execution_*` and native tool messages. Codex uses item IDs within its thread. All three use `toolCall` including shell commands, reads and edits. Omit file bodies and patch text from structured tool inputs. Keep only emitted non-redacted reasoning and provider-designated summaries. Signatures and encrypted blocks stay in the archive.
+
+Source time is mapped from the native record itself: Pi message timestamps (retained across block updates and tool execution records), Claude Code record `timestamp` or `written_at` RFC 3339 values, and Codex item timing or notification `emittedAtMs`. An absent, malformed or negative value stays unknown rather than falling back to a Worker clock.
 
 ### Run and Round Result sources
 
@@ -222,7 +226,7 @@ cancellation, claim, Slot release, scheduling, retry, or Task-watch behavior.
 
 Keep one observation window of up to 4 MiB of encoded items per active Task and send batches within the HTTP limit. A failed Activity observation may be dropped. Lifecycle transitions are not best-effort: they are persisted to the `task.json` FIFO in order before submission and replayed until ACKed. A restart resumes from the saved local byte offset with run facts, sequence allocation and known open correlation IDs. Never replay an accepted Activity prefix to fill gaps. At handling end make at most four Activity attempts within two seconds, then release the tracker. Round Result and Usage are captured independently at the serialized execution boundary and reported through the Round-owned path. Progress and Task Result proceed independently.
 
-Activity processing is not on the lifecycle path. Parsing, sequence assignment, checkpoint writes, and uploads are observational: their failure or unavailability cannot delay or block a proven `settle` or `finish`, including when no Round Result or Usage is available. A missing or incomplete final read cannot establish a final native outcome and never invents a Round Result. Late Activity follows the [provenance rules](#activity-round-provenance) and never changes settled Round facts.
+Activity processing is not on the lifecycle path. Parsing, sequence assignment, checkpoint writes, and uploads are observational: their failure or unavailability cannot delay or block a proven `settle` or `finish`, including when no Round Result or Usage is available. A missing or incomplete final read cannot establish a final native outcome and never invents a Round Result. Late Activity follows the [provenance rules](#activity-round-provenance) and never changes settled Round facts. The Hub stores `receivedAtMs` only for a newly inserted `(taskId, seq)`; updates, retries, reconnects and restarts preserve it, and an identical replay remains a no-op.
 
 ### Raw Task Archive
 

@@ -537,7 +537,12 @@ function ActivityTimeline({
                       setGroupOpen(!!listRef.current?.querySelector(".activity-reasoning-disclosure[open]"));
                     }}>
                       <summary className="log-line">
-                        <ActivityStamp ms={entry.items[0].timestampMs} seq={entry.items[0].seq} round={entry.items[0].roundNumber} />
+                        <ActivityStamp
+                          timestampMs={entry.items[0].timestampMs}
+                          receivedAtMs={entry.items[0].receivedAtMs}
+                          seq={entry.items[0].seq}
+                          round={entry.items[0].roundNumber}
+                        />
                         <ActivityIcon kind="reasoning" label="Reasoning" />
                         <span className="log-summary">{entry.items.length} empty reasoning steps</span>
                         <ChevronRight size={13} className="log-chevron" aria-hidden />
