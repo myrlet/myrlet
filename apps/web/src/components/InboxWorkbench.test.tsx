@@ -9,7 +9,7 @@ const worker = makeWorker("studio", { name: "Studio" });
 const first: InboxMessage = {
   id: "one", senderWorkerId: worker.workerId, taskId: "linked-task", createdAtMs: 1000, readAtMs: null, markdown: "# Handoff\n\nReview [notes](https://example.org) and ![chart](https://example.org/image)",
 };
-const second = { ...first, id: "two", taskId: null, markdown: "Independent message", readAtMs: 2500 };
+const second = { ...first, id: "two", taskId: "other-task", markdown: "Independent message", readAtMs: 2500 };
 
 function open(hasMore = false) {
   const toggleRead = vi.fn();
@@ -35,7 +35,7 @@ it("reads safe Markdown without changing the marker and only follows an explicit
   fireEvent.click(screen.getByRole("button", { name: "Mark as read" }));
   expect(toggleRead).toHaveBeenCalledWith(first);
   fireEvent.click(screen.getByRole("button", { name: /Independent message/ }));
-  expect(screen.queryByRole("button", { name: /Open task/ })).toBeNull();
+  expect(screen.getByRole("button", { name: "Open task other-task" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Mark as unread" })).toBeTruthy();
 });
 
@@ -98,7 +98,7 @@ it("distinguishes unread filter misses on partial pages from a fully read inbox"
   const { update } = open(true);
   update([second]);
   fireEvent.click(screen.getByRole("button", { name: "Unread" }));
-  expect(screen.getByText("No unread messages on loaded pages")).toBeTruthy();
+  expect(screen.getByText("No unread messages here")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Load older messages" })).toBeTruthy();
   update([second, first]);
   expect(screen.getByRole("button", { name: "Open task Release notes" })).toBeTruthy();
@@ -109,11 +109,39 @@ it("uses the Worker OS glyph and accessible name in the Inbox", () => {
     name: "Linux box",
     inventory: { slots: 2, capabilities: [], executors: [], osFamily: "linux" },
   });
-  const message = { ...first, senderWorkerId: osWorker.workerId, taskId: null };
+  const message = { ...first, senderWorkerId: osWorker.workerId, taskId: "task-id" };
   render(<InboxWorkbench workers={[osWorker]} tasks={[]} connected fallbackRef={{ current: null }}
     onOpenTask={vi.fn()} onClose={vi.fn()}
     inbox={{ messages: [message], loading: false, marker: null, error: null, load: vi.fn(), hasMore: false, toggleRead: vi.fn() }} />);
   const marks = screen.getAllByRole("img", { name: "Linux operating system" });
   expect(marks.length).toBeGreaterThan(0);
   expect(marks.every(mark => mark.getAttribute("data-os") === "linux")).toBe(true);
+});
+
+it("leads with the originating Task and retains the sending Worker even when the title is missing", () => {
+  const { onOpenTask } = open();
+  const rows = within(screen.getByRole("navigation", { name: "Messages" })).getAllByRole("button");
+  expect(rows[0].textContent).toMatch(/^Release notes.*Studio/);
+  expect(rows[1].textContent).toMatch(/^other-task.*Studio/);
+  fireEvent.click(rows[1]);
+  fireEvent.click(screen.getByRole("button", { name: "Open task other-task" }));
+  expect(onOpenTask).toHaveBeenCalledWith("other-task");
+});
+
+it("releases a read message on mobile Back and focuses the next unread row or the filter", () => {
+  const { update } = open();
+  const unread = { ...second, readAtMs: null };
+  update([first, unread]);
+  const filter = screen.getByRole("button", { name: "Unread" });
+  fireEvent.click(filter);
+  fireEvent.click(screen.getByRole("button", { name: /Handoff/ }));
+  update([{ ...first, readAtMs: 3 }, unread]);
+  fireEvent.click(screen.getByRole("button", { name: "Back to messages" }));
+  expect(screen.queryByRole("button", { name: /Handoff/ })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: /Independent message/ }));
+  fireEvent.click(document.activeElement!);
+  update([second]);
+  fireEvent.click(screen.getByRole("button", { name: "Back to messages" }));
+  expect(screen.getByText("No unread messages")).toBeTruthy();
+  expect(document.activeElement).toBe(filter);
 });

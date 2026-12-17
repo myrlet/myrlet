@@ -147,5 +147,42 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
   }
 
   const visible = page?.client === client ? page : null;
-  return { messages: visible?.messages ?? [], hasMore: visible?.nextCursor != null, loading, error, load, marker, toggleRead };
+  const unreadHere = visible?.messages.some(message => message.readAtMs === null) ?? false;
+  const [olderUnread, setOlderUnread] = useState<HubClient | null>(null);
+  // The Hub has no unread count. Probe only until the first unread message,
+  // independently of the visible cursor. Never keep older Markdown or let
+  // a background read block the reader, paging, or a shared marker write.
+  useEffect(() => {
+    if (!client || !visible?.nextCursor || unreadHere) {
+      setOlderUnread(unreadHere ? client : null);
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function check(session: HubClient, cursor: string) {
+      try {
+        while (!signal.aborted) {
+          const next = await session.listInbox(cursor, signal, 50);
+          if (signal.aborted) return;
+          if (next.messages.some(message => message.readAtMs === null)) {
+            setOlderUnread(session);
+            return;
+          }
+          if (!next.nextCursor) {
+            setOlderUnread(null);
+            return;
+          }
+          if (!next.messages.length || next.nextCursor === cursor) return;
+          cursor = next.nextCursor;
+        }
+      } catch (cause) {
+        // Keep the last known marker on a transient read failure.
+        if (!signal.aborted) rejected(cause);
+      }
+    }
+    void check(client, visible.nextCursor);
+    return () => controller.abort();
+  }, [client, visible, unreadHere, rejected]);
+  const hasUnread = unreadHere || (!!visible?.nextCursor && olderUnread === client);
+  return { hasUnread, messages: visible?.messages ?? [], hasMore: visible?.nextCursor != null, loading, error, load, marker, toggleRead };
 }

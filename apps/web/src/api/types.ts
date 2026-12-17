@@ -114,7 +114,7 @@ export type ExecutionCompletionPolicy = "auto" | "manual";
 export interface InboxMessage {
   id: string;
   senderWorkerId: WorkerId;
-  taskId: TaskId | null;
+  taskId: TaskId;
   markdown: string;
   createdAtMs: number;
   readAtMs: number | null;

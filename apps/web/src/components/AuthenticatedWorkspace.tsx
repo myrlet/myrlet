@@ -219,7 +219,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             settingsTriggerRef={settingsTriggerRef}
             listTriggerRef={listTriggerRef}
             inboxTriggerRef={inboxEnabled ? inboxTriggerRef : undefined}
-            hasUnread={inbox.messages.some(message => message.readAtMs === null)}
+            hasUnread={inbox.hasUnread}
             perspective={perspective}
             activeCount={activeCount}
             onSelectPerspective={setPerspective}

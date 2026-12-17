@@ -671,7 +671,7 @@ describe("AuthenticatedWorkspace sign-out guard", () => {
 it("only loads Inbox for a confirmed Admin and immediately discards it after access loss", async () => {
   const client = new HubClient({ baseUrl: "" });
   const list = vi.spyOn(client, "listInbox").mockResolvedValue({
-    messages: [{ id: "sample", senderWorkerId: WORKER.workerId, taskId: null, markdown: "Review handoff",
+    messages: [{ id: "sample", senderWorkerId: WORKER.workerId, taskId: "task-id", markdown: "Review handoff",
       createdAtMs: 1, readAtMs: null }], nextCursor: null,
   });
   const app = (adminAuthorization: "confirmed" | "denied" | "unknown") => (
