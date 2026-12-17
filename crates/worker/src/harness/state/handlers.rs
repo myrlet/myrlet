@@ -1,10 +1,10 @@
 //! Transition rules of [`Machine`] for native records, write results and timers.
 
-use protocol::{AppendDelivery, ControlOutcome, ControlReason};
+use protocol::{ControlOutcome, ControlReason, RoundEndReason};
 
 use super::{
-    Action, InFlight, Machine, NativeReply, Op, Purpose, Timer, Written, RECONCILE_BOUND,
-    RESPONSE_BOUND,
+    running_correlation, Action, Command, InFlight, Machine, NativeReply, Op, Purpose, Timer,
+    Written, RECONCILE_BOUND, RESPONSE_BOUND,
 };
 
 impl Machine {
@@ -29,8 +29,8 @@ impl Machine {
                     self.reply(
                         call,
                         ControlOutcome::Accepted,
-                        Some(AppendDelivery::FollowUp),
                         None,
+                        super::anticipated_correlation(self.open_round.or(Some(self.next_round))),
                     );
                 }
                 _ => self.arm(Timer::Response(op), RESPONSE_BOUND),
@@ -43,20 +43,24 @@ impl Machine {
         // control loss, not a definitive native rejection on an intact pipe, so the execution
         // must enter the existing safe termination path rather than linger as usable idle.
         match purpose {
-            Purpose::Steer { call } if result == Written::NoActiveTurn => {
+            Purpose::Interrupt { call } if result == Written::NoActiveTurn => {
+                self.pending_interrupt = None;
                 self.reply(
                     call,
                     ControlOutcome::Rejected,
-                    None,
                     Some(ControlReason::NoActiveTurn),
+                    running_correlation(self.open_round),
                 );
             }
-            Purpose::Steer { call } | Purpose::FollowUp { call, .. } => {
+            Purpose::Interrupt { call } | Purpose::FollowUp { call } => {
+                if matches!(purpose, Purpose::Interrupt { .. }) {
+                    self.pending_interrupt = None;
+                }
                 self.reply(
                     call,
                     ControlOutcome::Uncertain,
-                    None,
                     Some(ControlReason::NativeDeliveryUnknown),
+                    running_correlation(self.open_round),
                 );
             }
             Purpose::IdleAppend { call, .. } => {
@@ -67,8 +71,19 @@ impl Machine {
                 self.reply(
                     call,
                     ControlOutcome::Uncertain,
-                    None,
                     Some(ControlReason::NativeDeliveryUnknown),
+                    running_correlation(self.open_round),
+                );
+            }
+            Purpose::WithdrawQueue { call } => {
+                // Queue withdrawal failed; the abort is not sent and the interrupt resolves
+                // as uncertain without terminating the Harness.
+                self.pending_interrupt = None;
+                self.reply(
+                    call,
+                    ControlOutcome::Uncertain,
+                    Some(ControlReason::NativeDeliveryUnknown),
+                    running_correlation(self.open_round),
                 );
             }
             Purpose::Prompt => {}
@@ -87,6 +102,30 @@ impl Machine {
             return;
         };
         match purpose {
+            Purpose::WithdrawQueue { call } => {
+                // Only the still-pending interrupt may advance to abort, and only on a
+                // successful, non-timed-out withdrawal response. A late reply after the
+                // interrupt timed out or settled must never abort a later turn.
+                if timed_out || self.pending_interrupt != Some(call) {
+                    return;
+                }
+                match result {
+                    Ok(_) => {
+                        // The native queue withdrawal was acknowledged; only now issue the
+                        // native abort that stops the active turn while preserving the Session.
+                        self.issue(Purpose::Interrupt { call }, Command::Interrupt);
+                    }
+                    Err(_) => {
+                        self.pending_interrupt = None;
+                        self.reply(
+                            call,
+                            ControlOutcome::Rejected,
+                            Some(ControlReason::NativeRejected),
+                            running_correlation(self.open_round),
+                        );
+                    }
+                }
+            }
             Purpose::Prompt => match result {
                 Ok(reply) if !reply.handled => {
                     // A native acceptance of the startup prompt proves the run started, but a
@@ -109,7 +148,7 @@ impl Machine {
                     }
                 }
             },
-            // A prompt from settled manual idle is a new turn, not a settlement. A native
+            // A prompt from settled idle is a new turn, not a settlement. A native
             // acceptance proves a run started, so it is execution evidence and opens the
             // anticipated Round; the request ID was recorded when the Append was accepted, so
             // the Round carries the exact correlation. A rejection that started no turn is
@@ -126,8 +165,8 @@ impl Machine {
                     self.reply(
                         call,
                         ControlOutcome::Accepted,
-                        Some(AppendDelivery::FollowUp),
                         None,
+                        super::anticipated_correlation(self.open_round.or(Some(self.next_round))),
                     );
                     self.advance();
                 }
@@ -141,8 +180,8 @@ impl Machine {
                     self.reply(
                         call,
                         ControlOutcome::Accepted,
-                        Some(AppendDelivery::FollowUp),
                         None,
+                        super::anticipated_correlation(self.open_round.or(Some(self.next_round))),
                     );
                 }
                 Err(error) => {
@@ -152,8 +191,8 @@ impl Machine {
                     self.reply(
                         call,
                         ControlOutcome::Uncertain,
-                        None,
                         Some(ControlReason::NativeRejected),
+                        running_correlation(self.open_round),
                     );
                     // The input never started a run: report the no-start without a Round.
                     self.advance();
@@ -183,35 +222,33 @@ impl Machine {
                     }
                 }
             }
-            Purpose::Steer { call } if !timed_out => match result {
-                Ok(_) => self.reply(
-                    call,
-                    ControlOutcome::Accepted,
-                    Some(AppendDelivery::Steer),
-                    None,
-                ),
-                Err(_) => {
+            // A native interrupt command's response only confirms the command was received;
+            // success is the explicit native interrupted terminal event and durable Round
+            // settlement. A native rejection proves the command did not take effect.
+            Purpose::Interrupt { call } if !timed_out => {
+                if result.is_err() {
+                    self.pending_interrupt = None;
                     self.reply(
                         call,
-                        ControlOutcome::Uncertain,
-                        None,
+                        ControlOutcome::Rejected,
                         Some(ControlReason::NativeRejected),
+                        running_correlation(self.open_round),
                     );
                 }
-            },
-            Purpose::Steer { .. } => {}
+            }
+            Purpose::Interrupt { .. } => {}
             Purpose::FollowUp { call } => match result {
                 Ok(_) if !timed_out => self.reply(
                     call,
                     ControlOutcome::Accepted,
-                    Some(AppendDelivery::FollowUp),
                     None,
+                    running_correlation(self.open_round),
                 ),
                 Err(_) if !timed_out => self.reply(
                     call,
                     ControlOutcome::Rejected,
-                    None,
                     Some(ControlReason::NativeRejected),
+                    running_correlation(self.open_round),
                 ),
                 _ => {}
             },
@@ -238,7 +275,7 @@ impl Machine {
         self.ensure_round();
     }
 
-    pub(super) fn on_settled(&mut self) {
+    pub(super) fn on_settled(&mut self, interrupted: bool) {
         // The settling record can itself be the first evidence of the Round (a turn that
         // started and ended between observations). Open it before it is settled.
         self.ensure_round();
@@ -246,10 +283,53 @@ impl Machine {
         self.turn_ready = false;
         // Settlement is authoritative for the turn it ends, including an optimistic one.
         self.optimistic_prompt = None;
-        // Only the turn-starting prompt is cleared here. An idle Append's prompt stays until
-        // its own answer arrives, so settlement can never look like an acknowledged append.
-        self.inflight
-            .retain(|_, flight| !matches!(flight.purpose, Purpose::Prompt));
+        // Only the turn-starting prompt and source interrupt are cleared here. An idle
+        // Append's prompt stays until its own answer arrives, so settlement can never look
+        // like an acknowledged append.
+        self.inflight.retain(|_, flight| {
+            !matches!(
+                flight.purpose,
+                Purpose::Prompt | Purpose::Interrupt { .. } | Purpose::WithdrawQueue { .. }
+            )
+        });
+        if interrupted {
+            // An explicit native interruption ends the active Round and leaves the live
+            // execution idle, regardless of completion policy: it never enters the Auto
+            // Graceful Close path or releases the Slot/Session.
+            let closed = self.open_round;
+            self.interrupted_idle = true;
+            self.settle_round(RoundEndReason::Interrupted);
+            if let Some(call) = self.pending_interrupt.take() {
+                if let Some(pending) = self.calls.get_mut(&call) {
+                    pending.correlation = running_correlation(closed);
+                }
+                self.reply(
+                    call,
+                    ControlOutcome::Accepted,
+                    None,
+                    running_correlation(closed),
+                );
+            }
+            // An explicit Close accepted while the interrupted turn was still finishing
+            // must now enter the close path instead of leaving the execution stranded.
+            if self.close_requested || self.closing {
+                self.start_closing();
+                self.advance();
+            }
+            return;
+        }
+        // The turn finished normally before any interrupt was observed: record its actual
+        // ending and resolve the racing interrupt as non-success, never relabel it.
+        if let Some(call) = self.pending_interrupt.take() {
+            self.reply(
+                call,
+                ControlOutcome::Rejected,
+                Some(ControlReason::NoActiveTurn),
+                running_correlation(self.open_round),
+            );
+        }
+        // An ordinary settlement clears the interruption context; normal completion policy
+        // applies to the next subsequent Round.
         self.advance();
     }
 
@@ -289,12 +369,24 @@ impl Machine {
         }
         flight.timed_out = true;
         match flight.purpose.clone() {
-            Purpose::Steer { call } | Purpose::FollowUp { call, .. } => {
+            Purpose::Interrupt { call } | Purpose::FollowUp { call } => {
+                if matches!(flight.purpose, Purpose::Interrupt { .. }) {
+                    self.pending_interrupt = None;
+                }
                 self.reply(
                     call,
                     ControlOutcome::Uncertain,
-                    None,
                     Some(ControlReason::NativeDeliveryUnknown),
+                    running_correlation(self.open_round),
+                );
+            }
+            Purpose::WithdrawQueue { call } => {
+                self.pending_interrupt = None;
+                self.reply(
+                    call,
+                    ControlOutcome::Uncertain,
+                    Some(ControlReason::NativeDeliveryUnknown),
+                    running_correlation(self.open_round),
                 );
             }
             Purpose::IdleAppend { call, .. } => {
@@ -308,8 +400,8 @@ impl Machine {
                 self.reply(
                     call,
                     ControlOutcome::Uncertain,
-                    None,
                     Some(ControlReason::NativeDeliveryUnknown),
+                    running_correlation(self.open_round),
                 );
             }
             Purpose::Prompt => {

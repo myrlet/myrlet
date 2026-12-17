@@ -73,8 +73,7 @@ type Fence = Arc<AsyncMutex<()>>;
 #[derive(Clone)]
 pub struct HubState {
     pub store: Arc<HubStore>,
-    /// The concrete origin this Hub is reached at, used to build Device Authorization
-    /// verification URLs. Never secret.
+    /// The concrete origin this Hub is reached at. Never secret.
     pub public_origin: String,
     /// Slow subscribers reconnect and refresh after overflowing this bounded ring.
     pub events_tx: tokio::sync::broadcast::Sender<HubEventEnvelope>,
@@ -100,6 +99,8 @@ pub struct HubState {
     pub(crate) wakeup_notify: Arc<Notify>,
     /// Outstanding live control requests; in memory only, never persisted.
     pub control: Arc<ControlRelay>,
+    /// Latest in-memory resource-metric snapshot per connected Worker; never persisted.
+    pub metrics: Arc<store::metrics::MetricSnapshots>,
     /// Latest connection-local set of Task IDs the Worker still holds a usable interactive
     /// execution for, bounded and kept as reported; never persisted, cleared when the
     /// connection is replaced or lost. This is freshness data only: it proves a live control
@@ -137,6 +138,7 @@ impl HubState {
                 CONTROL_REPLY_TIMEOUT_MS,
             ))),
             live_presence: Arc::default(),
+            metrics: Arc::default(),
         }
     }
 
@@ -324,6 +326,7 @@ impl HubState {
             self.control
                 .connection_ended(&worker_id, &replaced.connection_id);
             self.set_live_presence(&worker_id, &replaced.connection_id, None);
+            self.metrics.forget(&worker_id);
         }
         // Presence changed only when this Worker went from offline to online; a replacement
         // keeps it online, so it does not flood a presence invalidation.
@@ -391,6 +394,7 @@ impl HubState {
         drop(removed);
         self.control.connection_ended(worker_id, connection_id);
         self.set_live_presence(worker_id, connection_id, None);
+        self.metrics.forget(worker_id);
         self.publish_presence(worker_id, false);
     }
 
@@ -407,6 +411,7 @@ impl HubState {
             self.control
                 .connection_ended(worker_id, &removed.connection_id);
             self.set_live_presence(worker_id, &removed.connection_id, None);
+            self.metrics.forget(worker_id);
             self.publish_presence(worker_id, false);
         }
     }
@@ -450,6 +455,7 @@ impl HubState {
             self.control
                 .connection_ended(worker_id, &removed.connection_id);
             self.set_live_presence(worker_id, &removed.connection_id, None);
+            self.metrics.forget(worker_id);
             self.publish_presence(worker_id, false);
         }
         false
@@ -476,18 +482,14 @@ impl HubState {
         let Some(live) = guard.get(worker_id) else {
             return Err(offline());
         };
-        let (control, waiter) =
-            self.control
-                .begin(worker_id, &live.connection_id, request, message_id)?;
-        let outbound = Outbound {
+        self.control.submit(
+            worker_id,
+            &live.connection_id,
+            live.tx.clone(),
+            request,
+            message_id,
             frame,
-            control: Some(control),
-        };
-        if live.tx.try_send(outbound).is_err() {
-            drop(waiter); // removes the entry
-            return Err(offline());
-        }
-        Ok(waiter)
+        )
     }
 
     /// Begin the shutdown drain: refuse new mutations and end open SSE streams.
@@ -651,20 +653,18 @@ mod tests {
         assert!(state.send_or_reconnect(&worker_id, "queued".into()));
         assert!(state.is_online(&worker_id));
 
-        let (_guard, waiter) = state
-            .control
-            .begin(
+        let waiter = state
+            .queue_control(
                 &worker_id,
-                "conn_live",
                 &TaskControlPayload {
                     task_id: TaskId::new("task_1"),
                     request_id: "req_1".to_string(),
                     operation: ControlOperation::Append,
                     message: Some("more".into()),
-                    delivery: None,
                     after_round: None,
                 },
                 "msg_control",
+                "control".into(),
             )
             .unwrap();
 

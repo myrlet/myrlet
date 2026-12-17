@@ -17,8 +17,7 @@ macro_rules! task_columns {
     ($($extra:literal),* $(,)?) => {
         concat!(
             "t.id, t.parent_task_id, t.root_task_id, t.depth, t.source_task_id, t.space_id, \
-             t.title, t.status, t.trigger_at_ms, t.repeat_every_seconds, t.owner_worker_id, \
-             t.cancel_state, t.cancel_reason, t.deliverable_result_sha256, \
+             t.title, t.status, t.owner_worker_id, t.created_by_worker_id, t.cancel_state, t.cancel_reason, t.deliverable_result_sha256, \
              t.deliverable_result_observed_at_ms, t.deliverable_result_recorded_at_ms, \
              t.created_at_ms, t.updated_at_ms, \
              t.finished_at_ms, t.terminal_at_ms, t.archived_at_ms"
@@ -85,12 +84,12 @@ pub struct TaskRow {
     pub source_task_id: Option<TaskId>,
     pub space_id: SpaceId,
     pub title: String,
-    pub trigger_at_ms: Option<i64>,
-    pub repeat_every_seconds: Option<i64>,
     pub definition_json: Option<String>,
     /// NULL denotes the coordination kind. Its display state only exists on reads.
     pub status: Option<TaskStatus>,
     pub owner_worker_id: Option<WorkerId>,
+    /// Immutable audit provenance: the Worker that created the Task, or `None` for Admin.
+    pub created_by_worker_id: Option<WorkerId>,
     pub claim: Option<ClaimRow>,
     pub cancel_state: Option<CancelState>,
     pub cancel_reason: Option<String>,
@@ -200,8 +199,6 @@ fn read_row(row: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<TaskRow> {
             .map(TaskId::new),
         space_id: SpaceId::new(row.get::<_, String>("space_id")?),
         title: row.get("title")?,
-        trigger_at_ms: row.get("trigger_at_ms")?,
-        repeat_every_seconds: row.get("repeat_every_seconds")?,
         definition_json: if full {
             row.get("definition_json")?
         } else {
@@ -210,6 +207,9 @@ fn read_row(row: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<TaskRow> {
         status,
         owner_worker_id: row
             .get::<_, Option<String>>("owner_worker_id")?
+            .map(WorkerId::new),
+        created_by_worker_id: row
+            .get::<_, Option<String>>("created_by_worker_id")?
             .map(WorkerId::new),
         claim,
         cancel_state,

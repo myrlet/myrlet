@@ -1,16 +1,15 @@
 //! Task commands: submission, pending edits, draft creation and manual trigger,
 //! cancellation, and ownership takeover.
 //!
-//! Every coordination write first authenticates the writer's Task authority: the Admin
-//! principal or the effective owner of the Task or one of its ancestors. There is
-//! no version fence; the single writer checks the unclaimed precondition in the transaction.
+//! Every coordination write first authenticates the writer's tier: the Admin principal or an
+//! unrevoked `owner`-tier Worker. Task Owner assignment and Task Tree ancestry are
+//! coordination metadata, not authorization boundaries. There is no version fence; the
+//! single writer checks the unclaimed precondition in the transaction.
 //!
 //! The implementations live beside this module, grouped by responsibility: `editing`
-//! (creation and pending edits), `drafts` (draft creation and the shared release used by the
-//! manual and scheduled trigger), `scheduling` (the bounded due scan and the automatic
-//! release recheck), `control` (the write-authority read of a live control request),
-//! `lifecycle` (cancel, dependent promotion), and `ownership` (takeover). This module is the
-//! one public surface.
+//! (creation and pending edits), `drafts` (draft creation and the manual trigger), `control`
+//! (the authority read of a live control request), `lifecycle` (cancel, dependent promotion),
+//! and `ownership` (takeover). This module is the one public surface.
 
 use std::collections::HashSet;
 
@@ -32,14 +31,12 @@ mod drafts;
 mod editing;
 mod lifecycle;
 mod ownership;
-pub(crate) mod scheduling;
 
 pub use control::{control_target, ControlTarget};
 pub use drafts::{create_draft, trigger_task};
 pub use editing::{create_task, update_task};
 pub use lifecycle::{cancel_task, promote_siblings};
 pub use ownership::take_ownership;
-pub use scheduling::{due_draft_ids, trigger_due_draft, DueDraftCursor, DueDraftPage};
 
 /// Emit the `task.created` event shared by Task submission and Bundle import.
 pub(crate) fn created_event(row: &TaskRow, now_ms: i64) -> HubEventEnvelope {
@@ -70,11 +67,13 @@ pub(crate) fn queue_event(task_id: &TaskId, now_ms: i64) -> HubEventEnvelope {
 
 /// Validate a new Task, place it in the tree, insert it with `status`, and load its row.
 ///
-/// Submission and draft creation share these rules and differ only in the status they store.
-fn insert_new_task(
+/// Submission, draft creation, and Schedule occurrence creation share these rules and differ
+/// only in the status they store. `owner_worker_id` is coordination metadata and the
+/// immutable audit provenance `createdByWorkerId`.
+pub(crate) fn insert_new_task(
     tx: &Transaction<'_>,
     def: &TaskDefinition,
-    owner_worker_id: &crate::access::Coordinator,
+    credential: &crate::access::Coordinator,
     status: TaskStatus,
     now_ms: i64,
 ) -> Result<TaskRow, StoreError> {
@@ -82,14 +81,15 @@ fn insert_new_task(
     validate_source_task(tx, def)?;
     validate_capabilities(tx, def)?;
     crate::space::require_space(tx, def)?;
-    let (root_task_id, depth) = place_new_task(tx, def, &id, owner_worker_id)?;
+    let (root_task_id, depth) = place_new_task(tx, def, &id)?;
     insert_task_with_status(
         tx,
         &NewTask {
             id: &id,
             root_task_id: &root_task_id,
             depth,
-            owner_worker_id: owner_worker_id.owner(),
+            owner_worker_id: credential.owner(),
+            created_by_worker_id: credential.owner(),
         },
         def,
         status,

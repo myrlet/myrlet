@@ -28,15 +28,16 @@ pub const EMITTED_EVENT_KINDS: &[&str] = &[
     crate::workers::EVENT_WORKER_UPDATED,
     crate::workers::EVENT_WORKER_INVENTORY_REPORTED,
     crate::workers::EVENT_WORKER_PRESENCE,
-    crate::metrics::EVENT_WORKER_METRICS_REPORTED,
     crate::space::EVENT_SPACE_CHANGED,
     crate::settings::EVENT_SECURITY_TRUST_UPDATED,
     crate::archive::EVENT_ARCHIVE,
     crate::reports::EVENT_CANCEL_REPORTED,
+    crate::admin::EVENT_ADMIN_CREDENTIAL_ISSUED,
     crate::admin::EVENT_ADMIN_CREDENTIAL_REVOKED,
     crate::admin::EVENT_ADMIN_WEB_TOKEN_CHANGED,
     crate::capability::EVENT_CAPABILITY_CHANGED,
     crate::inbox::EVENT_INBOX_CHANGED,
+    crate::schedules::EVENT_SCHEDULE_CHANGED,
 ];
 
 pub(crate) fn invalidation(kind: &str, payload: Value, created_at_ms: i64) -> HubEventEnvelope {

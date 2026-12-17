@@ -345,32 +345,16 @@ async fn write_chunk(socket: &mut tokio::net::TcpStream, body: &[u8]) {
 async fn an_unaffected_stream_keeps_receiving_while_another_is_revoked() {
     let hub = start().await;
     let (revoked_id, revoked_token) = {
-        let issued = hub
-            .request("POST", "/v1/auth/device-requests", None, None, None)
-            .await;
-        assert_eq!(issued.0, 201, "{}", issued.1);
-        let request_id = issued.1["requestId"].as_str().unwrap().to_string();
-        hub.store()
+        let (reply, _) = hub
+            .store()
             .run_local_admin(
-                protocol::LocalAdminCommand::DeviceRequestApprove { request_id },
+                protocol::LocalAdminCommand::CredentialIssue,
                 protocol::now_ms(),
             )
             .await
             .unwrap();
-        let polled = reqwest::Client::new()
-            .post(format!("{}/v1/auth/device-token", hub.base))
-            .header(
-                "Authorization",
-                format!("Device {}", issued.1["deviceCode"].as_str().unwrap()),
-            )
-            .send()
-            .await
-            .unwrap();
-        let body: Value = polled.json().await.unwrap();
-        (
-            body["credentialId"].as_str().unwrap().to_string(),
-            body["credential"].as_str().unwrap().to_string(),
-        )
+        let issued = reply.admin_credential.expect("issued credential");
+        (issued.credential_id, issued.credential)
     };
     let mut revoked_stream = open_events(&hub, &revoked_token).await;
     let mut other_stream = open_events(&hub, common::ADMIN).await;

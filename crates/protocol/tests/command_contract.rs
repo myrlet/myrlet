@@ -1,9 +1,9 @@
 //! Canonical command payloads are validated independently of browser read projections.
 use protocol::{
-    AppendDelivery, CancelTaskRequest, ControlOperation, ControlOutcome, ControlReason,
-    ErrorResponse, PendingTaskUpdate, SubmitTaskResponse, TaskBundleImportRequest,
-    TaskBundleImportResponse, TaskControlReply, TaskControlRequest, TaskDefinition, TaskId,
-    TaskKind, TaskReceipt, TaskStatus, TaskValidationError, TriggerTaskResponse,
+    CancelTaskRequest, ControlOperation, ControlOutcome, ControlReason, ErrorResponse,
+    PendingTaskUpdate, SubmitTaskResponse, TaskBundleImportRequest, TaskBundleImportResponse,
+    TaskControlReply, TaskControlRequest, TaskDefinition, TaskId, TaskKind, TaskReceipt,
+    TaskStatus, TaskValidationError, TriggerTaskResponse,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
@@ -134,26 +134,42 @@ fn request_examples_decode_and_validate() {
     let controls: Vec<TaskControlRequest> = round_trip("control", part("control"));
     assert_eq!(controls[0].operation, ControlOperation::Append);
     assert_eq!(controls[0].after_round, Some(2));
-    assert_eq!(controls[1].operation, ControlOperation::Close);
+    assert_eq!(controls[1].operation, ControlOperation::Interrupt);
+    assert_eq!(controls[2].operation, ControlOperation::Close);
     for control in &controls {
         assert_eq!(control.validate(), Ok(()));
     }
+    let pause: TaskControlRequest =
+        serde_json::from_str(r#"{"requestId":"req_p","operation":"interrupt"}"#).unwrap();
+    assert_eq!(pause.validate(), Ok(()));
+    // No delivery-mode field remains on the wire.
+    assert!(serde_json::from_str::<TaskControlRequest>(
+        r#"{"requestId":"req_d","operation":"append","message":"x","delivery":"followUp"}"#
+    )
+    .is_err());
 }
 
 #[test]
 fn control_replies_use_the_current_vocabulary() {
     let replies: Vec<TaskControlReply> = load("control-replies.json");
-    let mut follow_up_accepted = false;
+    let mut accepted_seen = false;
     for reply in &replies {
         if reply.outcome == ControlOutcome::Accepted {
             assert_eq!(reply.reason, None);
-            follow_up_accepted |= reply.delivery == Some(AppendDelivery::FollowUp);
+            accepted_seen = true;
         } else {
             assert!(reply.reason.is_some());
-            assert_eq!(reply.delivery, None);
         }
     }
-    assert!(follow_up_accepted);
+    assert!(accepted_seen);
+    assert!(replies
+        .iter()
+        .any(|reply| reply.operation == ControlOperation::Interrupt
+            && reply.outcome == ControlOutcome::Accepted));
+    // `supersededByInterrupt` is a non-retryable non-delivery proof on the wire.
+    assert!(replies
+        .iter()
+        .any(|reply| reply.reason == Some(ControlReason::SupersededByInterrupt)));
     assert_eq!(replies[0].reason, Some(ControlReason::NotSupported));
     // An accepted idle input anticipates a new Round keyed by its exact request ID.
     let idle_start = replies

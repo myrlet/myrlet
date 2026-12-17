@@ -6,16 +6,16 @@
 
 ## 以 Admin 身份认证
 
-在操作者机器上，一次性获取每设备 Admin CLI 凭据：
+在操作者机器上，保存一次性签发的每设备 Admin CLI 凭据（由 Web Admin 对话框、现有 Admin 的 `POST /v1/admin/credentials`，或首个 Admin 在 Hub 主机执行 `sudo env MYRLET_HOME=/var/lib/myrlet myrlet create credential --local` 签发）：
 
 ```bash
 export MYRLET_HUB_URL='https://hub.example.com'
-export MYRLET_HOME="$HOME/.local/share/myrlet"   # 可信操作者根；login 会写入这里
+export MYRLET_HOME="$HOME/.local/share/myrlet"
 install -d -m 0700 "$MYRLET_HOME"
-myrlet login
+printf '%s\n' '<issued-secret>' | myrlet login --credential-id <credential-id>
 ```
 
-`myrlet login` 需要 `MYRLET_HOME`，因为它要写入 `$MYRLET_HOME/credentials.json`（`0600`）；没有它，命令会以用法错误退出。绝不要把该根指向 Worker 或 Harness 环境。请从现有 Admin CLI、Web UI，或（对于首个 Admin）在 Hub 主机上用 `sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local` 批准打印出的请求。凭据绑定到 Hub 的来源。要吊销丢失的设备，请从另一个 Admin 列出并吊销它：`myrlet list devices` 和 `myrlet revoke credential:<credential-id>`。
+`myrlet login` 需要 `MYRLET_HOME`，因为它要写入 `$MYRLET_HOME/credentials.json`（`0600`）；没有它，命令会以用法错误退出。绝不要把该根指向 Worker 或 Harness 环境，也不要把 secret 放进命令参数。凭据会先针对 Hub 验证并绑定其来源。要吊销丢失的设备，请从另一个 Admin 执行：`myrlet list credentials` 和 `myrlet revoke credential:<credential-id>`。
 
 ## 配对、批准并检查 Worker
 
@@ -110,14 +110,7 @@ myrlet --json delete space:release-1
 
 `general` 始终存在且不可删除。被任何任务（包括终态任务）引用的 Space 不可删除。任务用 `--space` 选择一个 Space；未知 id 会被拒绝。删除 Space 会同时删除其显式授权和 Space Prompt。
 
-`general` 向每个已批准的 Worker 授予 `collaborate`。其他 Space 默认受限，直到 Admin 授予 Worker `read`（发现并读取任务）、`execute`（还可领取并运行排队任务）或 `collaborate`（还可对同一 Space 中另一个实时任务执行 Append/Close）。授权不是 Worker 亲和性。
-
-```bash
-myrlet --json update space:release-1 --grant-worker <worker-id> --access execute
-myrlet --json update space:release-1 --grant-worker <worker-id> --access collaborate
-myrlet --json show space:release-1 --grants
-myrlet --json update space:release-1 --revoke-worker <worker-id>
-```
+`general` 向每个已批准的 Worker 授予 `collaborate`。其他 Space 默认受限，直到 Admin 授予 Worker `read`（仅发现并读取任务）或 `collaborate`（还可领取并运行排队任务，以及对同一 Space 中另一个实时任务执行 Append/Interrupt/Close）。``
 
 撤销授权不会搁置 Worker 已经领取的任务。参见 [Space — Worker Space 授权](../../architecture/spaces.md#worker-space-grants)。
 

@@ -68,9 +68,6 @@ pub(super) async fn update<W: Write>(
         prompt,
         routing,
         completion_policy,
-        trigger_at_ms,
-        repeat_every_seconds,
-        repeat,
         file,
     } = command
     else {
@@ -112,9 +109,6 @@ pub(super) async fn update<W: Write>(
             patch.preferred_executor_kind = routing.preferred_executor_kind;
         }
     }
-    update.trigger_at_ms = trigger_at_ms.or(update.trigger_at_ms);
-    update.repeat_every_seconds = repeat_every_seconds.or(update.repeat_every_seconds);
-    update.repeat = repeat.or(update.repeat);
     if completion_policy.is_some() {
         update.execution.get_or_insert_default().completion_policy = completion_policy;
     }
@@ -128,9 +122,7 @@ pub(super) async fn update<W: Write>(
     })
 }
 
-/// `create task --title <t> [--prompt <p>] [--space <id>] [--repeat]`: save a draft Task.
-///
-/// Only the direct effective Owner may arm an automatic trigger.
+/// `create task --title <t> [--prompt <p>] [--space <id>]`: save a draft Task.
 pub(super) async fn create_draft<W: Write>(
     client: &Client,
     command: CreateCommand,
@@ -142,9 +134,6 @@ pub(super) async fn create_draft<W: Write>(
         title,
         prompt,
         space_id,
-        repeat,
-        trigger_at_ms,
-        repeat_every_seconds,
     } = command
     else {
         return Err(CliError::Runtime(
@@ -166,9 +155,6 @@ pub(super) async fn create_draft<W: Write>(
         external_references: Vec::new(),
         routing: Default::default(),
         execution: Default::default(),
-        trigger_at_ms,
-        repeat_every_seconds,
-        repeat,
         metadata: serde_json::Map::new(),
     };
     let key = idempotency_key.unwrap_or_else(new_key);
@@ -342,7 +328,7 @@ pub(super) async fn coordinate<W: Write>(
             timeout_seconds,
         } => {
             let task_id = TaskId::new(id);
-            let reply = match client.control_task(&task_id, &request).await {
+            let reply = match super::control_retry::send_append(client, &task_id, &request).await {
                 Ok(reply) => reply,
                 // With --wait an ambiguous control failure is a machine-readable
                 // `uncertain` outcome: the message may or may not have been applied.
@@ -371,6 +357,18 @@ pub(super) async fn coordinate<W: Write>(
                 output::task_control(out, &reply)
             })?;
             control_exit(&reply, request.after_round, &task_id)
+        }
+        TasksCommand::Pause { id, request } => {
+            let task_id = TaskId::new(id);
+            let reply = client
+                .control_task(&task_id, &request)
+                .await
+                .map_err(runtime)?;
+            validate_control_reply(&reply, &task_id, &request)?;
+            render(stdout, &reply, json, |out| {
+                output::task_control(out, &reply)
+            })?;
+            control_exit(&reply, None, &task_id)
         }
         TasksCommand::Close { id, request } => {
             let task_id = TaskId::new(id);

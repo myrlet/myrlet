@@ -9,7 +9,7 @@
 
 import type {
   AdminCredentialListResponse,
-  AdminDeviceRequestListResponse,
+  IssueAdminCredentialResponse,
   CapabilityListResponse,
   CreateCapabilityRequest,
   CreateCapabilityResponse,
@@ -33,8 +33,6 @@ import type {
   UpdatePromptRequest,
   UpdateSecurityTrustRequest,
   WorkerDetail,
-  WorkerMetricsHistoryQuery,
-  WorkerMetricsHistoryResponse,
   WorkerUpdateRequest,
   WorkerUpdateResponse,
 } from "./types";
@@ -264,27 +262,6 @@ export class HubClient {
     );
   }
 
-  /** Bounded, `sampleSeq`-ordered raw resource-metric history for one Worker. */
-  async getWorkerMetricsHistory(
-    workerId: string,
-    query?: WorkerMetricsHistoryQuery,
-    signal?: AbortSignal,
-  ): Promise<WorkerMetricsHistoryResponse> {
-    return this.request<WorkerMetricsHistoryResponse>(
-      "GET",
-      `/v1/workers/${encodeURIComponent(workerId)}/metrics/history`,
-      {
-        query: {
-          fromMs: query?.fromMs,
-          toMs: query?.toMs,
-          afterSeq: query?.afterSeq,
-          limit: query?.limit,
-        },
-        signal,
-      },
-    );
-  }
-
   /** Update a Worker's permission tier, display name, or roles (Admin only). */
   async updateWorker(
     workerId: string,
@@ -369,25 +346,9 @@ export class HubClient {
 
   /* --------------------------- Admin onboarding ------------------------ */
 
-  /** Pending Admin CLI Device Authorization requests (never device codes). */
-  async listAdminDeviceRequests(): Promise<AdminDeviceRequestListResponse> {
-    return this.request<AdminDeviceRequestListResponse>("GET", "/v1/admin/device-requests");
-  }
-
-  /** Approve one pending CLI Device Authorization request. */
-  async approveAdminDeviceRequest(requestId: string): Promise<void> {
-    await this.request<void>(
-      "POST",
-      `/v1/admin/device-requests/${encodeURIComponent(requestId)}/approve`,
-    );
-  }
-
-  /** Deny one pending CLI Device Authorization request. */
-  async denyAdminDeviceRequest(requestId: string): Promise<void> {
-    await this.request<void>(
-      "POST",
-      `/v1/admin/device-requests/${encodeURIComponent(requestId)}/deny`,
-    );
+  /** Issue one per-device Admin CLI credential; the secret is returned once. */
+  async issueAdminCredential(): Promise<IssueAdminCredentialResponse> {
+    return this.request<IssueAdminCredentialResponse>("POST", "/v1/admin/credentials");
   }
 
   /** Issued Admin CLI credentials (never token material). */

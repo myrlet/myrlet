@@ -1,14 +1,14 @@
-//! Device Authorization login, credential status/logout, and the Hub-local Root runner.
+//! Admin credential storage (`login`), credential status/logout, and the Hub-local Root runner.
 //!
 //! The local family connects only to `$MYRLET_HOME/hub/admin.sock`, ignores
 //! `MYRLET_HUB_URL` and `MYRLET_ADMIN_TOKEN`, and never falls back to HTTP.
 
 use std::io::Write;
 
-use client::{poll_device_token, start_device_authorization};
+use client::HubAdmin;
 use protocol::{
     clear_admin_credentials, load_admin_credentials, save_admin_credentials, send_local_admin,
-    AdminCredentials, DeviceTokenResponse, LocalAdminCommand, MyrletHome,
+    AdminCredentials, LocalAdminCommand, MyrletHome,
 };
 
 use super::credential::{configured_origin, resolve_home};
@@ -22,11 +22,14 @@ pub(super) async fn execute<W: Write, E: Write>(
     env: &Env<'_>,
     command: AuthCommand,
     json: bool,
+    stdin_line: Option<&str>,
     stdout: &mut W,
-    stderr: &mut E,
+    _stderr: &mut E,
 ) -> Result<(), CliError> {
     match command {
-        AuthCommand::Login => login(env, json, stdout, stderr).await,
+        AuthCommand::Login { credential_id } => {
+            login(env, credential_id, stdin_line, json, stdout).await
+        }
         AuthCommand::Whoami => whoami(env, json, stdout),
         AuthCommand::Logout => logout(env, json, stdout),
         _ => Err(CliError::Runtime(
@@ -35,75 +38,67 @@ pub(super) async fn execute<W: Write, E: Write>(
     }
 }
 
-/// `login`: Device Authorization, then persist the one-time credential.
+/// `login`: store a per-device Admin CLI credential at `$MYRLET_HOME/credentials.json`.
 ///
-/// The device code stays in process memory only. The approval instructions are progress, not
-/// a result: under `--json` they go to `stderr`, which also carries the later structured
-/// error object, so `stdout` holds exactly one JSON object on success and nothing on failure.
-async fn login<W: Write, E: Write>(
+/// The credential comes from standard input (one line; never a command argument, so the
+/// secret cannot appear in shell history or `ps`, and terminal echo is disabled on a TTY),
+/// or a Hub-local Root issuance with `--local`. It is validated against the configured Hub
+/// before being persisted `0600` bound to that origin. The secret is never printed.
+async fn login<W: Write>(
     env: &Env<'_>,
+    credential_id: Option<String>,
+    stdin_line: Option<&str>,
     json: bool,
     stdout: &mut W,
-    stderr: &mut E,
 ) -> Result<(), CliError> {
-    // A JSON-mode failure is reported on `stderr`, so the human instruction to run `login`
-    // again must not land in the middle of a machine-readable stream either.
-    let progress: &mut dyn Write = if json { stderr } else { stdout };
     let origin = configured_origin(env.hub_url)?;
     let ca = env.hub_ca_file.map(std::path::Path::new);
-    if env.admin_token.is_some() {
-        return Err(CliError::Usage(
-            "MYRLET_ADMIN_TOKEN is already an Admin credential; unset it to run `myrlet login`"
-                .to_string(),
-        ));
-    }
     let home = myrlet_home(env)?;
-    let request = start_device_authorization(&origin, ca)
-        .await
-        .map_err(runtime)?;
-
-    // Only the non-secret request ID, user code and verification URL are shown, so an
-    // operator can approve the request elsewhere.
-    render_result(output::login_started(
-        progress,
-        &origin,
-        &request.request_id,
-        &request.user_code,
-        &request.verification_url,
-    ))?;
-
-    let mut interval = std::time::Duration::from_secs(request.poll_interval_seconds.max(1));
-    loop {
-        tokio::time::sleep(interval).await;
-        match poll_device_token(&origin, ca, &request.device_code)
-            .await
-            .map_err(runtime)?
-        {
-            DeviceTokenResponse::Pending {
-                poll_interval_seconds,
-            } => {
-                interval = std::time::Duration::from_secs(poll_interval_seconds.max(1));
-            }
-            DeviceTokenResponse::Approved {
-                credential_id,
-                credential,
-            } => {
-                let stored = AdminCredentials {
-                    hub_origin: origin.clone(),
-                    credential_id: credential_id.clone(),
-                    token: credential,
-                };
-                save_admin_credentials(&home.admin_credentials(), &stored)
-                    .map_err(|error| CliError::Runtime(error.to_string()))?;
-                return render_result(output::login_complete(
-                    stdout,
-                    &origin,
-                    &credential_id,
-                    json,
+    let secret = match stdin_line {
+        Some(line) => {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                return Err(CliError::Runtime(
+                    "no credential was provided on standard input".to_string(),
                 ));
             }
+            trimmed.to_string()
         }
-    }
+        None => read_stdin_token()?,
+    };
+    // Validate the credential against the configured Hub before storing it. The
+    // authenticated list response names the credential ID the bearer itself represents, so
+    // --credential-id is optional.
+    let admin = HubAdmin::new(&origin, secret.clone(), ca).map_err(runtime)?;
+    let listed = admin.list_credentials().await.map_err(runtime)?;
+    let credential_id = credential_id
+        .or(listed.current_credential_id)
+        .ok_or_else(|| {
+            CliError::Runtime(
+                "the Hub did not identify this credential; pass --credential-id <id>".to_string(),
+            )
+        })?;
+    let (credential_id, secret) = (credential_id, secret);
+    let stored = AdminCredentials {
+        hub_origin: origin.clone(),
+        credential_id: credential_id.clone(),
+        token: secret,
+    };
+    save_admin_credentials(&home.admin_credentials(), &stored)
+        .map_err(|error| CliError::Runtime(error.to_string()))?;
+    render_result(output::login_complete(
+        stdout,
+        &origin,
+        &credential_id,
+        json,
+    ))
+}
+
+/// Read one Admin CLI credential from standard input (one line, trimmed). On a terminal
+/// the read disables echo so the secret is not displayed; it is never accepted as a flag.
+fn read_stdin_token() -> Result<String, CliError> {
+    super::password::read_secret_line("Admin credential (input hidden): ")
+        .map_err(CliError::Runtime)
 }
 
 /// `whoami`: report the credential that would be selected, without sending it.
@@ -169,7 +164,7 @@ pub(super) fn run_web_password<W: Write>(
     // Resolve the Hub data root and check the existing credential before prompting, so an
     // invalid create/rotate fails without asking for a secret that cannot be used.
     let home = local_admin_home(env)?;
-    let status = request_local(&home, &LocalAdminCommand::DevicesList)?;
+    let status = request_local(&home, &LocalAdminCommand::CredentialsList)?;
     if create_only && status.web_credential_exists {
         return Err(CliError::Runtime(
             "a Web login credential already exists; use `myrlet rotate password --local` to \

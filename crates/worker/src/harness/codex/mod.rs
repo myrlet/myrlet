@@ -9,10 +9,11 @@ pub(super) fn harness() -> Harness {
     Harness {
         launch: &LAUNCH,
         profile: super::state::Profile {
-            steer: true,
             acks_prompt: true,
             native_follow_up: false,
             turn_id_required: true,
+            // `turn/interrupt` stops the active turn while preserving the thread/Session.
+            native_interrupt: true,
         },
         codec: || super::codec::Codec::Codex(codec::Codec::default()),
     }

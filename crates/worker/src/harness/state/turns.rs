@@ -76,11 +76,14 @@ impl Machine {
             self.start_closing();
             return;
         }
-        if self.close_requested || self.completion_policy == CompletionPolicy::Auto {
+        if self.close_requested
+            || (self.completion_policy == CompletionPolicy::Auto && !self.interrupted_idle)
+        {
             self.settle_round(protocol::RoundEndReason::Closed);
             self.start_closing();
         } else {
-            // Manual and not closed: settle the Round to a genuine actionable Idle.
+            // Manual and not closed, or an Auto Task still in post-Interrupt idle: settle the
+            // Round to a genuine actionable Idle and stay live for the next explicit input.
             self.settle_round(protocol::RoundEndReason::Idle);
         }
     }

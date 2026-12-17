@@ -145,7 +145,7 @@ async fn web_detail_observation(kind: &'static str) {
     // Append is still an ordinary Hub operation with request-ID dedupe, not a Web control UI.
     let request = json!({
         "requestId": "web-append-1", "operation": "append",
-        "message": "Also include WEB-OK in your final reply.", "delivery": "followUp"
+        "message": "Also include WEB-OK in your final reply."
     });
     let append = web.append(&id, request.clone()).await;
     assert!(

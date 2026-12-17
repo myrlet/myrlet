@@ -53,13 +53,6 @@ const SELECTED_RANK: Readonly<Record<SelectedRefresh, number>> = {
 
 /** The view context a hint is mapped against. */
 export interface RefreshContext {
-  /**
-   * Whether a mounted view renders latest Worker metrics. A metrics-only hint
-   * changes nothing else, so a closed Workers surface can skip the Snapshot
-   * read. Defaults to `true` so an
-   * unknown caller keeps the conservative refresh.
-   */
-  readonly metricsVisible?: boolean;
   /** The Task named by a record-scoped hint, when its payload carries one. */
   readonly taskId?: string | null;
   /** The selected Task, or `null` when no detail view is open. */
@@ -92,10 +85,9 @@ export function refreshIntentFor(
     case "task.updated":
     case "task.owner_changed":
       return { selected: "full", settings: false, snapshot: true };
-    case "worker.metrics_reported":
-      return context.metricsVisible === false ? NO_REFRESH : SNAPSHOT_ONLY;
     case "capability.changed":
     case "space.changed":
+    case "schedule.changed":
     case "worker.paired":
     case "worker.rotated":
     case "worker.revoked":
@@ -108,6 +100,7 @@ export function refreshIntentFor(
       return SNAPSHOT_ONLY;
     case "admin.web_token_changed":
       return SNAPSHOT_ONLY;
+    case "admin.credential_issued":
     case "admin.credential_revoked":
       return NO_REFRESH;
     default:

@@ -15,12 +15,14 @@ use crate::CliError;
 
 mod admin;
 mod auth;
+mod control_retry;
 mod credential;
 mod download;
 mod inbox;
 mod local;
 mod password;
 mod prompts;
+mod schedules;
 mod setup;
 mod spaces;
 mod tasks;
@@ -53,12 +55,24 @@ impl Env<'_> {
 ///
 /// `stderr` carries human progress and diagnostics. Under `--json`, most commands write a
 /// single JSON result object to `stdout` (and a structured error object to `stderr` on
-/// failure); `watch` streams NDJSON lines instead, and `login` keeps its progress on
-/// `stderr`.
+/// failure); `watch` streams NDJSON lines instead.
 pub async fn execute<W: Write, E: Write>(
     env: &Env<'_>,
     command: Command,
     json: bool,
+    stdout: &mut W,
+    stderr: &mut E,
+) -> Result<(), CliError> {
+    execute_with_stdin(env, command, json, None, stdout, stderr).await
+}
+
+/// Execute one command with an optional injected standard-input line (tests only; the
+/// binary always passes `None` and reads the process stdin).
+pub async fn execute_with_stdin<W: Write, E: Write>(
+    env: &Env<'_>,
+    command: Command,
+    json: bool,
+    stdin_line: Option<&str>,
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<(), CliError> {
@@ -79,13 +93,13 @@ pub async fn execute<W: Write, E: Write>(
         }
         Command::Local(command) => local::execute(env, command, json, stdout),
         Command::Auth(command) => match command {
-            AuthCommand::Login | AuthCommand::Logout | AuthCommand::Whoami => {
-                auth::execute(env, command, json, stdout, stderr).await
+            AuthCommand::Login { .. } | AuthCommand::Logout | AuthCommand::Whoami => {
+                auth::execute(env, command, json, stdin_line, stdout, stderr).await
             }
             other => admin::execute(env, other, json, stdout).await,
         },
-        Command::List(ListCommand::Devices { local: false }) => {
-            admin::devices_list(env, json, stdout).await
+        Command::List(ListCommand::Credentials { local: false }) => {
+            admin::credentials_list(env, json, stdout).await
         }
         operation => {
             let client = authorize(env, operation.requires_admin()).await?;
@@ -163,6 +177,19 @@ async fn run_hub<W: Write>(
         Command::List(ListCommand::Prompts) => prompts::list(client, json, stdout).await,
         Command::List(ListCommand::Capabilities) => {
             setup::capabilities_list(client, json, stdout).await
+        }
+        Command::List(ListCommand::Schedules) => schedules::list(client, json, stdout).await,
+        Command::Show(ShowCommand::Schedule { id }) => {
+            schedules::show(client, id, json, stdout).await
+        }
+        Command::Create(create @ CreateCommand::Schedule { .. }) => {
+            schedules::create(client, create, json, stdout).await
+        }
+        Command::Update(update @ UpdateCommand::Schedule { .. }) => {
+            schedules::update(client, update, json, stdout).await
+        }
+        Command::Delete(DeleteCommand::Schedule { id }) => {
+            schedules::delete(client, id, json, stdout).await
         }
         Command::Show(ShowCommand::Task { id }) => tasks::show(client, id, json, stdout).await,
         Command::Show(ShowCommand::Round { id, number }) => {

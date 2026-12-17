@@ -1,28 +1,16 @@
-//! Worker resource metric samples: the Worker-to-Hub sample envelope, the stored read
-//! record, the Snapshot freshness projection, and the fixed cadence/retention bounds
+//! Worker resource metric samples: the Worker-to-Hub heartbeat-carried sample envelope, the
+//! latest in-memory Snapshot projection, and the fixed cadence/freshness bounds
 //! (`worker-protocol.md#worker-resource-metrics`).
 //!
-//! A sample is one independent historical observation, never a replaceable latest value.
-//! Every measurement is optional: an unknown, unsupported, unbounded, or un-attributable
-//! value is `None` (wire `null`), while an observed zero stays `Some(0.0)` / `Some(0)`.
+//! The Hub keeps only the latest in-memory sample per connected Worker; there is no
+//! historical sample store. Every measurement is optional: an unknown, unsupported,
+//! unbounded, or un-attributable value is `None` (wire `null`), while an observed zero
+//! stays `Some(0.0)` / `Some(0)`.
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::WorkerId;
-
 /// Freshness budget measured from the Hub acceptance stamp.
 pub const METRIC_FRESHNESS_MS: i64 = 30_000;
-/// Full-resolution raw-history retention: 30 days.
-pub const METRIC_RAW_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
-/// Maximum samples the Worker may include in one report request, and the Hub accepts.
-pub const MAX_METRIC_BATCH_SAMPLES: usize = 240;
-/// Default and maximum page sizes for a bounded history read.
-pub const DEFAULT_METRIC_HISTORY_LIMIT: usize = 200;
-pub const MAX_METRIC_HISTORY_LIMIT: usize = 1_000;
-/// Maximum time span one history query may cover.
-pub const MAX_METRIC_HISTORY_RANGE_MS: i64 = METRIC_RAW_RETENTION_MS;
-/// Default history window when the caller omits `fromMs`: one hour.
-pub const DEFAULT_METRIC_HISTORY_RANGE_MS: i64 = 60 * 60 * 1_000;
 /// Maximum accepted `intervalMs`; a longer measurement window is not a credible sample.
 pub const MAX_METRIC_INTERVAL_MS: u64 = 60 * 60 * 1_000;
 
@@ -163,7 +151,8 @@ impl MetricsFreshness {
 
 /// The latest sample projection carried by the Global Snapshot and Worker Detail.
 ///
-/// It never embeds raw history; callers that need trends read the bounded history route.
+/// The Hub holds only this latest in-memory sample per connected Worker; there is no
+/// persisted history to read.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkerMetricsSummary {
@@ -180,59 +169,6 @@ impl WorkerMetricsSummary {
             MetricsFreshness::derive(latest.as_ref().map(|record| record.accepted_at_ms), now_ms);
         Self { latest, freshness }
     }
-}
-
-/// `POST /v1/worker/metrics` request: a bounded batch in ascending report order.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WorkerMetricsReportRequest {
-    pub samples: Vec<WorkerMetricSample>,
-}
-
-impl WorkerMetricsReportRequest {
-    /// Enforce the non-empty batch bound and every sample envelope.
-    pub fn validate(&self) -> Result<(), MetricValidationError> {
-        if self.samples.is_empty() {
-            return Err(MetricValidationError::EmptyBatch);
-        }
-        if self.samples.len() > MAX_METRIC_BATCH_SAMPLES {
-            return Err(MetricValidationError::BatchTooLarge {
-                reported: self.samples.len(),
-            });
-        }
-        for sample in &self.samples {
-            sample.validate()?;
-        }
-        Ok(())
-    }
-}
-
-/// `POST /v1/worker/metrics` receipt. A `conflict` sequence reused an existing sequence
-/// with different content and was rejected; every other sample in the batch is durable.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkerMetricsReportReceipt {
-    /// Newly inserted samples.
-    pub accepted: u64,
-    /// Identical retries already stored, counted as idempotent.
-    pub duplicates: u64,
-    /// Sequence numbers rejected because their stored content differs.
-    #[serde(default)]
-    pub conflicts: Vec<u64>,
-    /// Highest accepted sample sequence for this Worker after the batch.
-    pub latest_sample_seq: Option<u64>,
-}
-
-/// `GET /v1/workers/{id}/metrics/history` response: one bounded page in `sampleSeq` order.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkerMetricsHistoryResponse {
-    pub worker_id: WorkerId,
-    pub from_ms: i64,
-    pub to_ms: i64,
-    pub samples: Vec<WorkerMetricSampleRecord>,
-    /// Continue strictly after this sequence; `null` when this page is the last.
-    pub next_after_seq: Option<u64>,
 }
 
 fn validate_ratio(field: &'static str, value: Option<f64>) -> Result<(), MetricValidationError> {
@@ -256,10 +192,6 @@ fn validate_bytes(field: &'static str, value: Option<u64>) -> Result<(), MetricV
 
 #[derive(Debug, thiserror::Error)]
 pub enum MetricValidationError {
-    #[error("a metric batch must contain at least one sample")]
-    EmptyBatch,
-    #[error("a metric batch reports {reported} samples, maximum is {MAX_METRIC_BATCH_SAMPLES}")]
-    BatchTooLarge { reported: usize },
     #[error("sampledAtMs must be nonnegative")]
     NegativeSampledAtMs,
     #[error("intervalMs must be between 1 and {MAX_METRIC_INTERVAL_MS}, got {interval_ms}")]
@@ -397,25 +329,6 @@ mod tests {
         invalid.memory.used_bytes = Some(u64::MAX);
         assert!(invalid.validate().is_err());
         assert!(sample().validate().is_ok());
-    }
-
-    #[test]
-    fn batch_bounds_are_enforced() {
-        let empty = WorkerMetricsReportRequest {
-            samples: Vec::new(),
-        };
-        assert!(empty.validate().is_err());
-        let too_many = WorkerMetricsReportRequest {
-            samples: vec![sample(); MAX_METRIC_BATCH_SAMPLES + 1],
-        };
-        assert!(too_many.validate().is_err());
-        let mut invalid = sample();
-        invalid.interval_ms = 0;
-        assert!(WorkerMetricsReportRequest {
-            samples: vec![invalid]
-        }
-        .validate()
-        .is_err());
     }
 
     #[test]

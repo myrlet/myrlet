@@ -19,7 +19,6 @@ pub const MAX_SPACE_NAME_CHARS: usize = 128;
 #[serde(rename_all = "snake_case")]
 pub enum SpaceAccessLevel {
     Read,
-    Execute,
     Collaborate,
 }
 
@@ -33,7 +32,6 @@ impl SpaceAccessLevel {
 wire_tokens! {
     SpaceAccessLevel {
         Read => "read",
-        Execute => "execute",
         Collaborate => "collaborate",
     }
 }

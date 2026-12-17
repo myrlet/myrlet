@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use protocol::{AppendDelivery, ControlAnswer, ControlOperation};
+use protocol::{ControlAnswer, ControlOperation};
 
 /// Request IDs remembered per execution.
 pub const RECENT_REQUESTS: usize = 128;
@@ -14,7 +14,6 @@ pub struct Fingerprint {
     pub operation: ControlOperation,
     /// The append message. Required for the only live operation.
     pub message: String,
-    pub delivery: Option<AppendDelivery>,
     /// The compare-and-act Round guard, part of the request identity so a repeated ID with a
     /// different guard is a different request.
     pub after_round: Option<u32>,
@@ -91,7 +90,6 @@ mod tests {
         Fingerprint {
             operation: ControlOperation::Append,
             message: message.to_owned(),
-            delivery: None,
             after_round: None,
         }
     }
@@ -111,17 +109,17 @@ mod tests {
     }
 
     #[test]
-    fn a_changed_delivery_or_after_round_is_a_reused_id() {
+    fn a_changed_message_or_after_round_is_a_reused_id() {
         let mut recent = Recent::default();
-        let mut steer = print("x");
-        steer.delivery = Some(AppendDelivery::Steer);
-        let mut follow = print("x");
-        follow.delivery = Some(AppendDelivery::FollowUp);
-        assert_eq!(recent.register("a", steer), Registered::Fresh);
+        let mut first = print("x");
+        let mut second = print("x");
+        first.message = "a".into();
+        second.message = "b".into();
+        assert_eq!(recent.register("a", first), Registered::Fresh);
         assert_eq!(
-            recent.register("a", follow),
+            recent.register("a", second),
             Registered::Reused,
-            "the same ID with another delivery is a different request"
+            "the same ID with another message is a different request"
         );
         let mut guarded = print("x");
         guarded.after_round = Some(2);

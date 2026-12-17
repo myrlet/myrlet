@@ -1,4 +1,4 @@
-//! Admin credential onboarding on the wire: Device Authorization, Web login/cookie
+//! Admin credential onboarding on the wire: authenticated per-device credential issuance, Web login/cookie
 //! behavior, Admin management routes, and Admin SSE invalidation.
 //!
 //! These cases assert HTTP status, cookie attributes, same-origin enforcement, and the
@@ -12,40 +12,6 @@ use axum::http::header::{COOKIE, LOCATION, ORIGIN, SET_COOKIE};
 
 use crate::common::{self, *};
 
-/// Start one Device Authorization request and return its response body.
-async fn start_device(hub: &Hub) -> Value {
-    let (status, body) = hub
-        .request("POST", "/v1/auth/device-requests", None, None, None)
-        .await;
-    assert_eq!(status, 201, "{body}");
-    body
-}
-
-/// Approve a request over the Hub-local Root path, as the operator would.
-async fn approve_locally(hub: &Hub, request_id: &str) {
-    hub.store()
-        .run_local_admin(
-            protocol::LocalAdminCommand::DeviceRequestApprove {
-                request_id: request_id.to_string(),
-            },
-            protocol::now_ms(),
-        )
-        .await
-        .unwrap();
-}
-
-/// Poll a device code with its `Device` authorization scheme.
-async fn poll(hub: &Hub, device_code: &str) -> (u16, Value) {
-    let response = reqwest::Client::new()
-        .post(format!("{}/v1/auth/device-token", hub.base))
-        .header("Authorization", format!("Device {device_code}"))
-        .send()
-        .await
-        .unwrap();
-    let status = response.status().as_u16();
-    (status, response.json().await.unwrap_or(Value::Null))
-}
-
 #[tokio::test]
 async fn health_is_public_and_reports_liveness() {
     let hub = start().await;
@@ -53,123 +19,6 @@ async fn health_is_public_and_reports_liveness() {
     assert_eq!(status, 200);
     assert_eq!(body["status"], "ok");
     assert!(body.get("hubId").is_none());
-}
-
-#[tokio::test]
-async fn the_first_remote_admin_can_be_bootstrapped_with_the_web_ui_disabled() {
-    let hub = start_with_ui(false).await;
-    let issued = start_device(&hub).await;
-    assert_eq!(issued["pollIntervalSeconds"], 5);
-    assert!(issued["verificationUrl"].as_str().is_some());
-    assert!(issued["deviceCode"].as_str().unwrap().len() >= 64);
-    assert_eq!(issued["userCode"].as_str().unwrap().len(), 8);
-
-    // The CLI polls before approval and is told to wait.
-    let (status, pending) = poll(&hub, issued["deviceCode"].as_str().unwrap()).await;
-    assert_eq!(status, 202, "{pending}");
-    assert_eq!(pending["status"], "pending");
-
-    let request_id = issued["requestId"].as_str().unwrap().to_string();
-    approve_locally(&hub, &request_id).await;
-
-    let (status, approved) = poll(&hub, issued["deviceCode"].as_str().unwrap()).await;
-    assert_eq!(status, 200, "{approved}");
-    assert_eq!(approved["status"], "approved");
-    assert!(approved.get("hubId").is_none());
-    let credential = approved["credential"].as_str().unwrap().to_string();
-
-    // The new credential authenticates as Admin, and works without the Web UI.
-    let snapshot = hub
-        .request("GET", "/v1/snapshot", Some(&credential), None, None)
-        .await;
-    assert_eq!(snapshot.0, 200, "{}", snapshot.1);
-
-    // Redeeming the same code again is refused and mints nothing.
-    let (status, again) = poll(&hub, issued["deviceCode"].as_str().unwrap()).await;
-    assert_eq!(status, 410, "{again}");
-    assert_eq!(again["error"], "DeviceAuthorizationConsumed");
-}
-
-#[tokio::test]
-async fn device_authorization_terminal_responses_are_stable() {
-    let hub = start().await;
-    let denied = start_device(&hub).await;
-    hub.store()
-        .run_local_admin(
-            protocol::LocalAdminCommand::DeviceRequestDeny {
-                request_id: denied["requestId"].as_str().unwrap().to_string(),
-            },
-            protocol::now_ms(),
-        )
-        .await
-        .unwrap();
-    let (status, body) = poll(&hub, denied["deviceCode"].as_str().unwrap()).await;
-    assert_eq!(status, 403, "{body}");
-    assert_eq!(body["error"], "DeviceAuthorizationDenied");
-
-    let (status, unknown) = poll(&hub, "an-unknown-device-code").await;
-    assert_eq!(status, 401, "{unknown}");
-    assert_eq!(unknown["error"], "Unauthorized");
-}
-
-#[tokio::test]
-async fn device_creation_is_rate_limited() {
-    let hub = start().await;
-    for _ in 0..protocol::DEVICE_CREATION_RATE_PER_MINUTE {
-        start_device(&hub).await;
-    }
-    let (status, body) = hub
-        .request("POST", "/v1/auth/device-requests", None, None, None)
-        .await;
-    assert_eq!(status, 429, "{body}");
-    assert_eq!(body["error"], "DeviceAuthorizationRateLimited");
-}
-
-#[tokio::test]
-async fn admin_lists_and_approves_pending_requests() {
-    let hub = start().await;
-    let issued = start_device(&hub).await;
-    let request_id = issued["requestId"].as_str().unwrap().to_string();
-
-    let (status, listed) = hub.get_admin("/v1/admin/device-requests").await;
-    assert_eq!(status, 200, "{listed}");
-    assert_eq!(listed["requests"][0]["requestId"], request_id);
-    assert_eq!(listed["requests"][0]["userCode"], issued["userCode"]);
-    // The device code is never returned by a management read.
-    assert!(!listed
-        .to_string()
-        .contains(issued["deviceCode"].as_str().unwrap()));
-
-    let approved = hub
-        .post_admin(
-            &format!("/v1/admin/device-requests/{request_id}/approve"),
-            None,
-            None,
-        )
-        .await;
-    assert_eq!(approved.0, 204, "{}", approved.1);
-    let (status, pending) = poll(&hub, issued["deviceCode"].as_str().unwrap()).await;
-    assert_eq!(status, 200, "{pending}");
-}
-
-#[tokio::test]
-async fn a_pending_request_cannot_approve_itself() {
-    let hub = start().await;
-    let issued = start_device(&hub).await;
-    // The device code is only a Device-scheme polling credential; it cannot approve.
-    let denied = hub
-        .request(
-            "POST",
-            &format!(
-                "/v1/admin/device-requests/{}/approve",
-                issued["requestId"].as_str().unwrap()
-            ),
-            Some(issued["deviceCode"].as_str().unwrap()),
-            None,
-            None,
-        )
-        .await;
-    assert_eq!(denied.0, 401, "{}", denied.1);
 }
 
 #[tokio::test]
@@ -214,8 +63,8 @@ async fn a_worker_credential_cannot_use_admin_credential_routes() {
     let hub = start().await;
     let (_worker, credential) = hub.pair().await;
     for (method, path) in [
-        ("GET", "/v1/admin/device-requests"),
         ("GET", "/v1/admin/credentials"),
+        ("POST", "/v1/admin/credentials"),
         ("POST", "/v1/admin/web-token/rotate"),
     ] {
         let (status, body) = hub
@@ -834,12 +683,11 @@ async fn post_login_with_existing_cookie(
     (status, cookie, location)
 }
 
-/// Issue one independent Admin CLI credential through the real Device Authorization path.
+/// Issue one independent per-device Admin CLI credential through the authenticated Web Admin
+/// operation (`POST /v1/admin/credentials`).
 async fn issue_device_credential(hub: &Hub) -> (String, String) {
-    let issued = start_device(hub).await;
-    approve_locally(hub, issued["requestId"].as_str().unwrap()).await;
-    let (status, approved) = poll(hub, issued["deviceCode"].as_str().unwrap()).await;
-    assert_eq!(status, 200, "{approved}");
+    let (status, approved) = hub.post_admin("/v1/admin/credentials", None, None).await;
+    assert_eq!(status, 201, "{approved}");
     (
         approved["credentialId"].as_str().unwrap().to_string(),
         approved["credential"].as_str().unwrap().to_string(),
@@ -897,7 +745,10 @@ async fn disabling_the_ui_rejects_web_login_and_an_existing_cookie() {
     assert_eq!(hub.get_admin("/v1/snapshot").await.0, 200);
     let (reply, _) = hub
         .store()
-        .run_local_admin(protocol::LocalAdminCommand::DevicesList, protocol::now_ms())
+        .run_local_admin(
+            protocol::LocalAdminCommand::CredentialsList,
+            protocol::now_ms(),
+        )
         .await
         .unwrap();
     assert!(reply.ok);
@@ -965,6 +816,66 @@ async fn a_stale_cookie_does_not_block_a_fresh_login() {
     assert_ne!(cookie, stale);
     assert_eq!(
         hub.request_with_cookie("GET", "/v1/snapshot", &cookie)
+            .await
+            .0,
+        200
+    );
+}
+
+#[tokio::test]
+async fn the_first_remote_admin_can_be_issued_through_web_admin_with_the_ui_disabled() {
+    let hub = start_with_ui(false).await;
+    // Without a remote credential or Web UI, Local Root issues one per-device CLI credential.
+    let (reply, _) = hub
+        .store()
+        .run_local_admin(
+            protocol::LocalAdminCommand::CredentialIssue,
+            protocol::now_ms(),
+        )
+        .await
+        .unwrap();
+    assert!(reply.ok, "{reply:?}");
+    let issued = reply.admin_credential.clone().expect("issued credential");
+    let snapshot = hub
+        .request("GET", "/v1/snapshot", Some(&issued.credential), None, None)
+        .await;
+    assert_eq!(snapshot.0, 200, "{}", snapshot.1);
+    // The secret is returned once and never listed.
+    let (status, listed) = hub.get_admin("/v1/admin/credentials").await;
+    assert_eq!(status, 200, "{listed}");
+    assert!(!listed.to_string().contains(&issued.credential));
+    // An authenticated Admin can issue another independent per-device credential.
+    let (status, issued_again) = hub.post_admin("/v1/admin/credentials", None, None).await;
+    assert_eq!(status, 201, "{issued_again}");
+    let second = issued_again["credential"].as_str().unwrap();
+    assert_ne!(second, issued.credential);
+    // Rotating the shared Web credential is a distinct operation that issues no CLI credential.
+    hub.store()
+        .run_local_admin(
+            protocol::LocalAdminCommand::WebTokenCreate,
+            protocol::now_ms(),
+        )
+        .await
+        .unwrap();
+    let rotated = hub
+        .post_admin("/v1/admin/web-token/rotate", None, None)
+        .await;
+    assert_eq!(rotated.0, 200, "{}", rotated.1);
+    assert!(rotated.1.get("credential").is_none());
+    assert!(rotated.1.get("webAdminToken").is_some());
+    // Per-device revocation leaves the other credential valid; Local Root recovery remains.
+    let revoked = hub
+        .delete_admin(&format!("/v1/admin/credentials/{}", issued.credential_id))
+        .await;
+    assert_eq!(revoked.0, 204, "{}", revoked.1);
+    assert_eq!(
+        hub.request("GET", "/v1/snapshot", Some(&issued.credential), None, None)
+            .await
+            .0,
+        401
+    );
+    assert_eq!(
+        hub.request("GET", "/v1/snapshot", Some(second), None, None)
             .await
             .0,
         200

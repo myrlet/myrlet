@@ -132,8 +132,6 @@ pub struct TriggerTaskResponse {
     pub task_id: TaskId,
     /// `queued` when readiness was satisfied, otherwise `held`.
     pub status: TaskStatus,
-    /// The one successor draft created for a repeat draft; `null` for an ordinary draft.
-    pub next_draft_id: Option<TaskId>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,21 +215,6 @@ pub struct PendingTaskUpdate {
     pub routing: Option<TaskRoutingUpdate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution: Option<TaskExecutionUpdate>,
-    /// Draft repeat setting; an absent field leaves the stored value unchanged.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repeat: Option<bool>,
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub trigger_at_ms: Option<Option<i64>>,
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub repeat_every_seconds: Option<Option<i64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<serde_json::Map<String, serde_json::Value>>,
 }

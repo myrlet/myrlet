@@ -15,7 +15,6 @@ use crate::error::ApiError;
 use crate::state::HubState;
 
 const BEARER_PREFIX: &str = "Bearer ";
-const DEVICE_PREFIX: &str = "Device ";
 
 /// One authenticated caller and the authority the Hub grants it.
 ///
@@ -104,25 +103,6 @@ pub fn extract_bearer(headers: &HeaderMap) -> Option<&str> {
         return None;
     }
     Some(token)
-}
-
-/// Read the `Authorization: Device <deviceCode>` header of a Device Authorization poll.
-///
-/// The device code is never a bearer credential and is accepted on no other route.
-pub fn extract_device(headers: &HeaderMap) -> Result<&str, ApiError> {
-    let value = headers
-        .get(AUTHORIZATION)
-        .ok_or_else(ApiError::missing_authorization)?;
-    let value = value
-        .to_str()
-        .map_err(|_| ApiError::malformed_authorization())?;
-    let token = value
-        .strip_prefix(DEVICE_PREFIX)
-        .ok_or_else(ApiError::malformed_authorization)?;
-    if token.is_empty() || token.contains(char::is_whitespace) {
-        return Err(ApiError::malformed_authorization());
-    }
-    Ok(token)
 }
 
 /// Read the bearer token, distinguishing a missing header, a malformed scheme, and an

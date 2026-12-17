@@ -18,9 +18,7 @@ use crate::commands::{created_event, queue_event};
 use crate::error::StoreError;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
-use crate::tasks::{
-    allocate_task_id, insert_task, recompute_readiness, require_authority, NewTask,
-};
+use crate::tasks::{allocate_task_id, insert_task, recompute_readiness, NewTask};
 use crate::BundleOutcome;
 
 const OP_BUNDLE: &str = "task-bundles.import";
@@ -111,8 +109,6 @@ pub fn import_bundle(
                         }
                     }
                     None => {
-                        // Importing under an existing Task requires authority on it.
-                        require_authority(&tx, parent_id, credential)?;
                         let parent = load_task(&tx, parent_id)?;
                         raw_depths[index] = Some(parent.depth + 1);
                         raw_roots[index] = Some(parent.root_task_id);
@@ -188,6 +184,7 @@ pub fn import_bundle(
                 root_task_id: root,
                 depth: *depth,
                 owner_worker_id,
+                created_by_worker_id: owner_worker_id,
             },
             &resolved[index],
             now_ms,

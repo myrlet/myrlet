@@ -6,7 +6,7 @@
 //! or conflicting report is refused. Rounds open only on actual execution evidence, settle
 //! only through an explicit `Settle`, and Finish is the only proof that releases the claim.
 
-use rusqlite::{params, Connection, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use protocol::{
     HubEventEnvelope, LifecycleEvent, LifecycleReceipt, LifecycleReport, RoundEndReason, TaskId,
@@ -157,8 +157,32 @@ fn apply(
                     _ => return Err(StoreError::InvalidTransition),
                 }
             } else {
+                // A normal automatic Task moves to Closing when its Round settles and never
+                // starts another Round. Interrupted is the exception: a session-preserving
+                // Interrupt leaves an Auto Task live idle, and a later Append may resume it.
+                // Manual Tasks and Closing/Cancelled Tasks resume through their own rules.
+                let auto_resume_after_interrupt = if manual()? {
+                    false
+                } else {
+                    let previous_reason: Option<String> = tx
+                        .query_row(
+                            "SELECT reason FROM task_rounds WHERE task_id = ?1 AND number = ?2",
+                            params![task.id.as_str(), latest],
+                            |row| row.get(0),
+                        )
+                        .optional()?
+                        .flatten();
+                    task.status == Some(TaskStatus::Idle)
+                        && previous_reason.as_deref().and_then(|raw| match raw {
+                            "interrupted" => Some(RoundEndReason::Interrupted),
+                            _ => None,
+                        }) == Some(RoundEndReason::Interrupted)
+                };
                 if request_id.is_none()
-                    || !manual()? && task.status != Some(TaskStatus::Closing) && !cancelled(task)
+                    || (!auto_resume_after_interrupt
+                        && !manual()?
+                        && task.status != Some(TaskStatus::Closing)
+                        && !cancelled(task))
                 {
                     return Err(StoreError::InvalidTransition);
                 }
@@ -188,8 +212,7 @@ fn apply(
         }
         LifecycleEvent::Rejected { request_id } => {
             let startup = task.status == Some(TaskStatus::Starting) && request_id.is_none();
-            let idle_input =
-                task.status == Some(TaskStatus::Idle) && request_id.is_some() && manual()?;
+            let idle_input = task.status == Some(TaskStatus::Idle) && request_id.is_some();
             if !startup && !idle_input && !cancelled(task) {
                 return Err(StoreError::InvalidTransition);
             }
@@ -252,7 +275,7 @@ fn apply(
                 return Err(StoreError::InvalidTransition);
             }
             let next = match effective {
-                RoundEndReason::Idle => TaskStatus::Idle,
+                RoundEndReason::Idle | RoundEndReason::Interrupted => TaskStatus::Idle,
                 RoundEndReason::Closed
                 | RoundEndReason::Terminated
                 | RoundEndReason::Cancelled

@@ -11,20 +11,21 @@ pub(crate) mod auth;
 mod control;
 mod download;
 mod prompts;
+mod schedules;
 mod setup;
 mod tasks;
 mod watch;
 mod workers;
 
 pub use self::auth::{
-    approved_device, denied_device, local_admin_reply, login_complete, login_started, logout,
-    revoked_credential, rotated_web_token, status,
+    local_admin_reply, login_complete, logout, revoked_credential, rotated_web_token, status,
 };
 pub use self::control::{
     append_wait, control_outcome, task_control, AppendOutcome, AppendWaitReceipt,
 };
 pub use self::download::{download_receipt, DownloadReceipt};
 pub use self::prompts::{prompt_list, prompt_removed, prompt_saved};
+pub use self::schedules::{schedule_list, schedule_record, schedule_removed};
 pub use self::setup::{
     capability_added, capability_list, capability_removed, policy, space_grant, space_grant_list,
     space_grant_removed, space_list, space_record, space_removed, stats,

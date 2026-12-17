@@ -32,12 +32,34 @@ pub async fn run_with_io<W: Write, E: Write, F: Fn(&str) -> Option<String>>(
     stdout: &mut W,
     stderr: &mut E,
 ) -> ExitCode {
+    run_with_io_inner(args, &env, None, stdout, stderr).await
+}
+
+/// Like [`run_with_io`], with an explicit standard-input line for tests that must not read
+/// the shared test process stdin.
+pub async fn run_with_io_with_stdin<W: Write, E: Write, F: Fn(&str) -> Option<String>>(
+    args: &[String],
+    env: F,
+    stdin: &str,
+    stdout: &mut W,
+    stderr: &mut E,
+) -> ExitCode {
+    run_with_io_inner(args, &env, Some(stdin.to_string()), stdout, stderr).await
+}
+
+async fn run_with_io_inner<W: Write, E: Write, F: Fn(&str) -> Option<String>>(
+    args: &[String],
+    env: &F,
+    stdin: Option<String>,
+    stdout: &mut W,
+    stderr: &mut E,
+) -> ExitCode {
     let parsed = match args::parse_args(args) {
         Ok(parsed) => parsed,
         Err(failure) => return report(failure.error, failure.json, stderr),
     };
     let json = parsed.json;
-    match dispatch(parsed, &env, stdout, stderr).await {
+    match dispatch(parsed, env, stdin, stdout, stderr).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => report(error, json, stderr),
     }
@@ -85,6 +107,7 @@ fn report<E: Write>(error: CliError, json: bool, stderr: &mut E) -> ExitCode {
 async fn dispatch<W: Write, E: Write, F: Fn(&str) -> Option<String>>(
     parsed: args::ParsedCli,
     env: &F,
+    stdin: Option<String>,
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<(), CliError> {
@@ -105,5 +128,13 @@ async fn dispatch<W: Write, E: Write, F: Fn(&str) -> Option<String>>(
         admin_token: admin_token.as_deref(),
         home: home.as_deref(),
     };
-    commands::execute(&environment, parsed.command, parsed.json, stdout, stderr).await
+    commands::execute_with_stdin(
+        &environment,
+        parsed.command,
+        parsed.json,
+        stdin.as_deref(),
+        stdout,
+        stderr,
+    )
+    .await
 }

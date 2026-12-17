@@ -1,10 +1,10 @@
 //! Translate the parsed grammar into an operation after cross-field validation.
 
+use super::Target;
 use super::{
     resource, task, usage, AuthCommand, CheckTarget, CliError, Command, DownloadCommand,
     ImportWorker, LocalTarget, TaskKey, TasksCommand, Verb,
 };
-use super::{Target, UpdateCommand};
 use protocol::{LocalCommand, TaskId};
 
 impl Verb {
@@ -100,45 +100,49 @@ impl Verb {
             Self::Append {
                 target,
                 message,
-                steer,
                 request_id,
-                idempotency_key,
                 after_round,
                 wait,
                 timeout,
             } => match target {
-                Target::Task(id) if idempotency_key.is_none() => task::control(
+                Target::Task(id) => task::control(
                     id,
                     request_id,
+                    protocol::ControlOperation::Append,
                     Some(message),
-                    steer,
                     after_round,
                     wait,
                     timeout,
                 ),
-                Target::Task(_) => Err(usage("use --request-id for a live Task append")),
-                Target::Message(id)
-                    if !steer
-                        && request_id.is_none()
-                        && after_round.is_none()
-                        && !wait
-                        && timeout.is_none() =>
-                {
-                    Ok(Command::Update(UpdateCommand::Message {
-                        id,
-                        idempotency_key,
-                        request: protocol::UpdateMessageRequest::Append(message),
-                    }))
-                }
                 Target::Message(_) => Err(usage(
-                    "--request-id, --steer, --after-round and --wait apply only to live Tasks",
+                    "Inbox content is immutable; append applies only to live Tasks",
                 )),
-                _ => Err(usage("append requires a bare Task ID or message:<id>")),
+                _ => Err(usage("append requires a bare Task ID")),
             },
             Self::Close {
                 task_id,
                 request_id,
-            } => task::control(task_id, request_id, None, false, None, false, None),
+            } => task::control(
+                task_id,
+                request_id,
+                protocol::ControlOperation::Close,
+                None,
+                None,
+                false,
+                None,
+            ),
+            Self::Pause {
+                task_id,
+                request_id,
+            } => task::control(
+                task_id,
+                request_id,
+                protocol::ControlOperation::Interrupt,
+                None,
+                None,
+                false,
+                None,
+            ),
             Self::Watch {
                 task_ids,
                 limit,
@@ -201,7 +205,7 @@ impl Verb {
             Self::Done(task) => local(LocalCommand::Done {
                 task_id: TaskId::new(task.task_id),
             }),
-            Self::Login => auth(AuthCommand::Login),
+            Self::Login { credential_id } => auth(AuthCommand::Login { credential_id }),
             Self::Logout => auth(AuthCommand::Logout),
             Self::Whoami => auth(AuthCommand::Whoami),
             Self::Enroll {
@@ -213,9 +217,6 @@ impl Verb {
             }),
             Self::Approve(LocalTarget { target, local }) => {
                 resource::approve(target, local).map(Command::Auth)
-            }
-            Self::Deny(LocalTarget { target, local }) => {
-                resource::deny(target, local).map(Command::Auth)
             }
             Self::Rotate(LocalTarget { target, local }) => {
                 resource::rotate(target, local).map(Command::Auth)

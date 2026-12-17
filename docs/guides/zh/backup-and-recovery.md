@@ -58,7 +58,11 @@ install -m 0600 /var/lib/myrlet-worker/worker/credentials.json /path/to/worker-c
 
 ## Schema 变更
 
-SQLite 不再携带格式或 schema 版本标记（`PRAGMA user_version` 保持未设置）。当前 schema 覆盖 Round 模型以及结构化依赖条件和按 Space 的 Worker 授权：`task_claims`、`task_rounds`、`task_activity`、带 `condition` 的 `task_dependencies` 和 `space_worker_grants` 是彼此独立的表，Task 级 Progress、Usage 和 Summary 不再存储。初始化只为空数据库创建 schema；已有数据库按原样打开，不迁移也不校验。不兼容的切换前数据库会在首次使用时失败，必须由操作者导出并重新创建；旧数据库既不会被重写，也不会被删除。请从新数据库启动新 Hub，并在验证升级前保留旧文件。策略由 [Schema 切换](../../architecture/storage.md#schema-cutover)定义。
+SQLite 不再携带格式或 schema 版本标记（`PRAGMA user_version` 保持未设置）。当前 schema 覆盖 Round 模型、结构化依赖条件、按 Space 的 Worker 授权（`read`/`collaborate`）、不可变的 `created_by_worker_id` 来源记录、独立的 `schedules` / `schedule_occurrences`、不含 `updated_at_ms` 且内容不可变的 Inbox、认证签发的 Admin CLI 凭据（不再有 `admin_device_requests`），并且没有 `worker_metric_samples` 表。初始化只为空数据库创建 schema；已有数据库按原样打开，不迁移也不校验。不兼容的切换前数据库会在首次使用时失败，必须由操作者导出并重新创建；旧数据库既不会被重写，也不会被删除。请从新数据库启动新 Hub，并在验证升级前保留旧文件。策略由 [Schema 切换](../../architecture/storage.md#schema-cutover)定义。
+
+### 破坏性变更：Task 控制、Schedule、指标与认证合并
+
+本版本移除了 Device Authorization 与 `admin_device_requests`（改用已认证的 `create credential` / `POST /v1/admin/credentials`）、Space 的 `execute` 授权（改用 `read` 或 `collaborate`）、把 Task 调度迁移到独立的 `schedules` 和 `schedule_occurrences`、移除 `triggerAtMs`/`repeatEverySeconds`/`repeat` 与后继草稿链、移除 `worker_metric_samples` 和 HTTP 指标历史路由（最新指标随 `worker.heartbeat` 上报）、移除 Append 的 delivery/steer 字段（使用 `pause`/`interrupt` 进行会话保留的中断），并让 Inbox 内容不可变且不再包含 `updated_at_ms`。TaskDefinition 与 Worker 协议会拒绝已移除的字段；已有数据库必须导出并重新创建。
 
 ### 破坏性变更：Task/Round 模型
 
@@ -68,7 +72,7 @@ SQLite 不再携带格式或 schema 版本标记（`PRAGMA user_version` 保持�
 2. 按[升级与回滚](#升级与回滚)中的要求排空、停止并备份。验证备份可读，旧数据根保持不动。
 3. 同步升级 Hub、Worker、CLI、SDK 客户端和 Web 资源。在单独的新数据根启动 Hub，首次启动时初始化当前 schema。
 4. 为每台 Worker 使用新的私有数据根。保留旧的 `worker/tasks/` 供原版本恢复，切勿混入新记录。
-5. 全新数据库没有凭据：通过 Local Root 重新创建首个 Admin（`myrlet create password --local` 或 `myrlet create webtoken --local`，然后 `myrlet login` 并通过批准），并重新登记和重新批准每个 Worker。
+5. 全新数据库没有凭据：通过 Local Root 重新创建首个 Admin（`myrlet create password --local` 或 `myrlet create webtoken --local`；再用 `myrlet create credential --local` 签发 CLI 凭据并通过标准输入把 secret 交给 `myrlet login --credential-id <id>` 保存），并重新登记和重新批准每个 Worker。
 6. 用 `myrlet create space:<id> --name <name>` 重新创建你需要的每个 Space，并用 `myrlet update prompt:<scope> --file <path>` 重新发布每个作用域 Prompt。
 7. 确认握手成功，用一个小型自动任务验证开轮、结算、`finished` 和槽位释放。仅重新提交已核实需要继续的工作。恢复的旧 Task 不能作为实时执行继续；只沿用已导出的持久结果文本和 Artifact。
 

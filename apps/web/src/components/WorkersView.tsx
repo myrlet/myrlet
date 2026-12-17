@@ -13,7 +13,6 @@ import type {
 } from "../api/types";
 import { WorkerRow } from "./workers/WorkerCard";
 import { WorkerDetailCanvas } from "./workers/WorkerSummary";
-import type { FetchWorkerMetricsHistory } from "./workers/useWorkerMetricsHistory";
 import { compareSlotOrder } from "../model/taskRouting";
 import { holdsClaim } from "../model/taskState";
 import {
@@ -41,8 +40,7 @@ export interface WorkersViewProps {
   readonly onRevokeWorker: (workerId: string) => Promise<void>;
   readonly onUpdateWorker: (workerId: string, request: WorkerUpdateRequest) => Promise<WorkerUpdateResponse>;
   readonly onFetchWorkerDetail: (workerId: string) => Promise<WorkerDetail>;
-  readonly onFetchWorkerMetricsHistory?: FetchWorkerMetricsHistory;
-  /** `WorkspaceHub.refreshRevision`: reloads the open Worker detail and metrics history. */
+  /** `WorkspaceHub.refreshRevision`: reloads the open Worker detail. */
   readonly refreshRevision?: number;
   /** `WorkspaceHub.workerRevision`: reloads the open Worker detail. */
   readonly workerRevision?: number;
@@ -63,7 +61,6 @@ export function WorkersView(props: WorkersViewProps) {
     onRevokeWorker,
     onUpdateWorker,
     onFetchWorkerDetail,
-    onFetchWorkerMetricsHistory,
     refreshRevision,
     workerRevision,
     onFocusWorker,
@@ -212,7 +209,6 @@ export function WorkersView(props: WorkersViewProps) {
             onRevokeWorker={onRevokeWorker}
             onUpdateWorker={onUpdateWorker}
             onFetchWorkerDetail={onFetchWorkerDetail}
-            onFetchWorkerMetricsHistory={onFetchWorkerMetricsHistory}
             refreshRevision={refreshRevision}
             workerRevision={workerRevision}
             onSelectTask={(id) =>

@@ -153,29 +153,23 @@ async fn only_admin_marks_and_only_the_sender_edits() {
     assert_eq!(admin_mark.0, 200, "{}", admin_mark.1);
     assert!(admin_mark.1["readAtMs"].is_i64(), "{}", admin_mark.1);
 
-    let admin_edit = hub
-        .request(
-            "PATCH",
-            &format!("/v1/inbox/{id}"),
-            Some(common::ADMIN),
-            Some("admin-edit"),
-            Some(r#"{"markdown":"no"}"#),
-        )
-        .await;
-    assert_eq!(admin_edit.0, 403, "{}", admin_edit.1);
-
-    let edited = hub
-        .request(
-            "PATCH",
-            &format!("/v1/inbox/{id}"),
-            Some(&credential),
-            Some("edit"),
-            Some(r#"{"markdown":"note v2"}"#),
-        )
-        .await;
-    assert_eq!(edited.0, 200, "{}", edited.1);
-    assert_eq!(edited.1["markdown"], "note v2");
-    assert!(edited.1["readAtMs"].is_null(), "content clears the marker");
+    // Inbox content is immutable after creation: replace and append are rejected.
+    for body in [r#"{"markdown":"note v2"}"#, r#"{"append":"more"}"#] {
+        let edited = hub
+            .request(
+                "PATCH",
+                &format!("/v1/inbox/{id}"),
+                Some(&credential),
+                Some("edit"),
+                Some(body),
+            )
+            .await;
+        assert_eq!(edited.0, 400, "{body}: {}", edited.1);
+    }
+    let unchanged = hub.get_admin(&format!("/v1/inbox/{id}")).await;
+    assert_eq!(unchanged.1["markdown"], "note");
+    assert!(unchanged.1["readAtMs"].is_i64());
+    assert!(unchanged.1.get("updatedAtMs").is_none());
 
     // Exactly one member is required and unknown fields are rejected.
     let both = hub
@@ -184,7 +178,7 @@ async fn only_admin_marks_and_only_the_sender_edits() {
             &format!("/v1/inbox/{id}"),
             Some(&credential),
             Some("bad"),
-            Some(r#"{"markdown":"a","read":false}"#),
+            Some(r#"{"read":false,"markdown":"a"}"#),
         )
         .await;
     assert_eq!(both.0, 400, "{}", both.1);

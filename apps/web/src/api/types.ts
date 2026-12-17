@@ -135,10 +135,6 @@ export interface TaskDefinition {
   externalReferences: string[];
   routing: TaskRoutingHints;
   execution: TaskExecutionHints;
-  /** Each authorized release creates one successor when true. */
-  repeat?: boolean;
-  triggerAtMs?: number;
-  repeatEverySeconds?: number;
   metadata: Record<string, unknown>;
 }
 
@@ -175,7 +171,7 @@ export interface ProgressStep {
 /* --------------------------------------------------------------------- */
 
 /** Why a Round ended; never a Task success or quality verdict. */
-export type RoundEndReason = "idle" | "closed" | "terminated" | "cancelled" | "timeout";
+export type RoundEndReason = "idle" | "closed" | "interrupted" | "terminated" | "cancelled" | "timeout";
 
 /**
  * Bounded Round statistics projected onto every Task read: derived by the Hub
@@ -440,8 +436,10 @@ export interface TaskRecordFields {
   id: TaskId;
   rootTaskId: TaskId;
   depth: number;
-  /** Stored owner; authority follows [Authorization — Task ownership]. */
+  /** Stored coordination owner metadata; never an authorization boundary. */
   ownerWorkerId: WorkerId | null;
+  /** Immutable creator provenance recorded at submission. */
+  createdByWorkerId: WorkerId | null;
   createdAtMs: number;
   updatedAtMs: number;
   /**
@@ -490,8 +488,6 @@ export type SnapshotTaskSummary = SnapshotTaskSummaryFields & TaskState;
 
 /** Every Snapshot Task summary member except the flattened `kind` and `status` pair. */
 export interface SnapshotTaskSummaryFields {
-  triggerAtMs?: number;
-  repeatEverySeconds?: number;
   id: TaskId;
   parentTaskId: TaskId | null;
   rootTaskId: TaskId;
@@ -663,23 +659,6 @@ export interface WorkerMetricsSummary {
   freshness: MetricsFreshness;
 }
 
-/** Query bounds for `GET /v1/workers/{id}/metrics/history`. */
-export interface WorkerMetricsHistoryQuery {
-  fromMs?: number;
-  toMs?: number;
-  afterSeq?: number;
-  limit?: number;
-}
-
-/** One bounded, `sampleSeq`-ordered history page from `GET /v1/workers/{id}/metrics/history`. */
-export interface WorkerMetricsHistoryResponse {
-  workerId: WorkerId;
-  fromMs: number;
-  toMs: number;
-  samples: WorkerMetricSampleRecord[];
-  nextAfterSeq: number | null;
-}
-
 /**
  * One enrolled Worker: connectivity, approval, server-controlled tier, Hub-stored
  * display attributes, and the latest reported scheduling inventory.
@@ -829,9 +808,10 @@ export type HubEventKind =
   | "worker.updated"
   | "worker.inventory_reported"
   | "worker.presence"
-  | "worker.metrics_reported"
   | "settings.security_trust"
+  | "admin.credential_issued"
   | "admin.credential_revoked"
+  | "schedule.changed"
   | "admin.web_token_changed"
   | "inbox.changed";
 
@@ -941,16 +921,10 @@ export interface ErrorResponse {
   currentTier?: PermissionTier | "admin";
 }
 
-/** One pending Admin CLI Device Authorization request. */
-export interface AdminDeviceRequestSummary {
-  requestId: string;
-  userCode: string;
-  createdAtMs: number;
-  expiresAtMs: number;
-}
-
-export interface AdminDeviceRequestListResponse {
-  requests: AdminDeviceRequestSummary[];
+/** One newly issued per-device Admin CLI credential; the secret is returned once. */
+export interface IssueAdminCredentialResponse {
+  credentialId: string;
+  credential: string;
 }
 
 /** One issued Admin CLI credential; never carries token material. */
@@ -961,4 +935,5 @@ export interface AdminCredentialSummary {
 
 export interface AdminCredentialListResponse {
   credentials: AdminCredentialSummary[];
+  currentCredentialId?: string | null;
 }

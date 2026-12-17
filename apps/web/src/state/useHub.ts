@@ -36,7 +36,7 @@ import { defaultBaseUrl, describeConnectionError } from "./sessionHelpers";
 import { useSecurityTrust } from "./useSecurityTrust";
 import { useSnapshotRefresh } from "./useSnapshotRefresh";
 import type { RefreshOptions } from "./useSnapshotRefresh";
-import { mergeIntent, NO_REFRESH, refreshIntentFor, SNAPSHOT_ONLY } from "./refreshIntent";
+import { mergeIntent, NO_REFRESH, refreshIntentFor } from "./refreshIntent";
 import { useTaskDetail } from "./useTaskDetail";
 import { useWorkerCommands } from "./useWorkerCommands";
 
@@ -115,8 +115,6 @@ export function useHub() {
   const logoutInFlightRef = useRef<Promise<void> | null>(null);
   /** Accumulated invalidation scope for the debounced Snapshot refresh. */
   const refreshIntentRef = useRef<Required<RefreshOptions>>(NO_REFRESH);
-  /** Whether a mounted view currently renders latest Worker metrics. */
-  const metricsVisibleRef = useRef(false);
   /** Whether the SSE stream is open, so a recovered read can restore `connected`. */
   const streamOpenRef = useRef(false);
   /** Unmount fences the SSE loop, whose `finally` runs after cleanup refs clear. */
@@ -135,7 +133,6 @@ export function useHub() {
     cancelRefreshRetryRef.current();
     streamOpenRef.current = false;
     refreshIntentRef.current = NO_REFRESH;
-    metricsVisibleRef.current = false;
     setSnapshot(null);
     setLastSyncedAtMs(null);
     clearSettingsRef.current();
@@ -251,32 +248,12 @@ export function useHub() {
     }, REFRESH_DEBOUNCE_MS);
   }, [refreshAll]);
 
-  /**
-   * Tell `useHub` whether a mounted view renders latest Worker metrics.
-   * Opening one reads the Snapshot immediately because metrics-only hints were
-   * settled without a read while it was closed.
-   */
-  const setMetricsVisible = useCallback(
-    (visible: boolean) => {
-      if (metricsVisibleRef.current === visible) {
-        return;
-      }
-      metricsVisibleRef.current = visible;
-      if (!visible) {
-        return;
-      }
-      refreshIntentRef.current = mergeIntent(refreshIntentRef.current, SNAPSHOT_ONLY);
-      scheduleRefresh();
-    },
-    [scheduleRefresh],
-  );
-
   const handleEvent = useCallback(
     (envelope: HubEventEnvelope) => {
-      if (envelope.kind.startsWith("worker.") && envelope.kind !== "worker.metrics_reported") {
+      if (envelope.kind.startsWith("worker.")) {
         setWorkerRevision((value) => value + 1);
       }
-      if (envelope.kind === "admin.credential_revoked") {
+      if (envelope.kind === "admin.credential_issued" || envelope.kind === "admin.credential_revoked") {
         setAccessRevision((value) => value + 1);
       }
       if (envelope.kind === "capability.changed") {
@@ -295,7 +272,6 @@ export function useHub() {
       refreshIntentRef.current = mergeIntent(
         refreshIntentRef.current,
         refreshIntentFor(envelope.kind, {
-          metricsVisible: metricsVisibleRef.current,
           taskId: eventTaskId(envelope),
           selectedTaskId: selectedIdRef.current,
         }),
@@ -533,7 +509,6 @@ export function useHub() {
     approveWorker,
     updateWorker,
     fetchWorkerDetail,
-    fetchWorkerMetricsHistory,
     enrollmentCode,
     issuingCode,
   } = useWorkerCommands({
@@ -624,9 +599,6 @@ export function useHub() {
     archiveRevision,
     accessRevision: accessRevision + refreshRevision,
     refresh,
-    /** Whether a mounted view renders latest Worker metrics; opening one reads the Snapshot. */
-    setMetricsVisible,
-
     /** Latest Activity invalidation hint; `null` until the first one arrives. */
     activityHint,
 
@@ -640,7 +612,6 @@ export function useHub() {
     approveWorker,
     updateWorker,
     fetchWorkerDetail,
-    fetchWorkerMetricsHistory,
     capabilities,
     spaces: spaceState.spaces,
     spacesError: spaceState.error,

@@ -1,8 +1,9 @@
 //! Authority read for a live Task control request (`hub-api.md#live-task-control`).
 //!
 //! A control request writes nothing: no event, no Task column, no idempotency record. It
-//! still needs the same Task write authority as cancel, rechecked against the presented
-//! credential, plus the claim facts the Hub relays on.
+//! rechecks the presented credential's tier (Admin or an unrevoked `owner`-tier Worker) or a
+//! Space `collaborate` grant on the Task's Space, and reads the claim facts the Hub relays
+//! on. Task Owner assignment is not an authorization boundary.
 
 use rusqlite::Connection;
 
@@ -22,26 +23,24 @@ pub struct ControlTarget {
 
 /// Recheck the caller's live-control authority and read the claim facts.
 ///
-/// Admin and a Task's effective owner keep their existing Task write authority. A Worker
-/// credential also qualifies when it holds `collaborate` on the Task's Space. A `worker`
-/// tier credential without collaborate (for example read-only or execute-only) is refused
-/// with `NotTaskOwner`, preserving the existing denial shape.
+/// Admin and any unrevoked `owner`-tier Worker hold coordination authority. A Worker
+/// credential also qualifies when it holds `collaborate` on the Task's Space. A `worker`-tier
+/// credential without collaborate is refused with `NotTaskOwner`, preserving the denial shape.
 pub fn control_target(
     conn: &Connection,
     task_id: &TaskId,
     credential: &Coordinator,
 ) -> Result<ControlTarget, StoreError> {
-    credential.verified_worker(conn)?;
+    let verified = credential.verified_worker(conn)?;
     let row = load_task(conn, task_id)?;
-    if let Some(worker_id) = credential.owner() {
-        let owns = crate::tasks::effective_owner(conn, task_id, worker_id)?;
+    if let Some((worker_id, tier)) = verified {
         let collaborates = crate::grants::has_access(
             conn,
             worker_id,
             &row.space_id,
             protocol::SpaceAccessLevel::Collaborate,
         )?;
-        if !owns && !collaborates {
+        if !tier.is_global() && !collaborates {
             return Err(StoreError::NotTaskOwner);
         }
     }

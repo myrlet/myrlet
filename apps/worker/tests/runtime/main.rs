@@ -12,7 +12,6 @@ mod worker_daemon;
 mod worker_deliverable_commands;
 mod worker_fresh_session;
 mod worker_manual_completion;
-mod worker_metrics_stall;
 mod worker_progress;
 mod worker_recovery;
 mod worker_result_intent;

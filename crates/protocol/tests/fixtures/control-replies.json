@@ -12,7 +12,6 @@
     "requestId": "req_idle_1",
     "operation": "append",
     "outcome": "accepted",
-    "delivery": "followUp",
     "roundNumber": 2,
     "startsRound": true
   },
@@ -22,6 +21,22 @@
     "operation": "append",
     "outcome": "rejected",
     "reason": "controlBusy",
+    "startsRound": false
+  },
+  {
+    "taskId": "ABCDEFGHJKMNPQ02",
+    "requestId": "req_pause_1",
+    "operation": "interrupt",
+    "outcome": "accepted",
+    "roundNumber": 1,
+    "startsRound": false
+  },
+  {
+    "taskId": "ABCDEFGHJKMNPQ02",
+    "requestId": "req_superseded_1",
+    "operation": "append",
+    "outcome": "rejected",
+    "reason": "supersededByInterrupt",
     "startsRound": false
   },
   {

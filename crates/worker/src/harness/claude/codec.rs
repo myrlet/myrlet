@@ -11,7 +11,8 @@ use crate::harness::state::{Command, Native, Op};
 pub struct Codec;
 
 impl Codec {
-    /// Claude has no native steering or queue withdrawal; the machine never asks for them.
+    /// Claude supports neither an active-turn follow-up nor a verified native interruption;
+    /// the machine never asks for them.
     pub fn encode(&mut self, _op: Op, command: &Command) -> Option<Vec<u8>> {
         match command {
             Command::Prompt(message) => Some(line(&json!({
@@ -19,7 +20,7 @@ impl Codec {
                 "message": {"role": "user", "content": message},
                 "parent_tool_use_id": null,
             }))),
-            Command::Steer(_) | Command::FollowUp(_) => None,
+            Command::FollowUp(_) | Command::Interrupt | Command::ClearQueue => None,
         }
     }
 
@@ -36,7 +37,7 @@ impl Codec {
                         usage: Some(usage),
                     });
                 }
-                decoded.events.push(Native::Settled);
+                decoded.events.push(Native::Settled { interrupted: false });
             }
             // An assistant record is the first real execution evidence when the Harness
             // produces output before any other native boundary; it opens the Round.
@@ -118,7 +119,7 @@ mod tests {
                 .unwrap();
         assert_eq!(user["type"], "user");
         assert_eq!(user["message"], json!({"role":"user","content":"go"}));
-        assert!(codec.encode(3, &Command::Steer("x".into())).is_none());
+        assert!(codec.encode(3, &Command::Interrupt).is_none());
         assert!(codec.encode(3, &Command::FollowUp("x".into())).is_none());
     }
 
@@ -127,7 +128,7 @@ mod tests {
         let mut codec = Codec;
         assert_eq!(
             decode(&mut codec, r#"{"type":"result","subtype":"success"}"#).events,
-            vec![Native::Settled]
+            vec![Native::Settled { interrupted: false }]
         );
         assert_eq!(
             decode(&mut codec, r#"{"type":"assistant","message":{}}"#).events,
@@ -168,7 +169,7 @@ mod tests {
                         reasoning_tokens: None,
                     }),
                 },
-                Native::Settled
+                Native::Settled { interrupted: false }
             ]
         );
     }

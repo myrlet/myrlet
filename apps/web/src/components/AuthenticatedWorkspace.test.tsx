@@ -34,7 +34,6 @@ type WorkspaceHub = ComponentProps<typeof AuthenticatedWorkspace>["hub"];
 
 function Harness({
   calls,
-  setMetricsVisible,
   tasks = [TARGET, OTHER, ENDED],
   settings = { requireWorkerApproval: false },
   settingsError = null,
@@ -44,7 +43,6 @@ function Harness({
   logout = () => undefined,
 }: {
   readonly calls: (string | null)[];
-  readonly setMetricsVisible?: (visible: boolean) => void;
   readonly tasks?: readonly SnapshotTaskSummary[];
   readonly settings?: { requireWorkerApproval: boolean } | null;
   readonly settingsError?: string | null;
@@ -64,7 +62,6 @@ function Harness({
 
   const selection = tasks.find((task) => task.id === selectedTaskId);
   const hub = {
-    setMetricsVisible,
     connection: "connected",
     session: { baseUrl: "" },
     refreshRevision: 0,
@@ -133,16 +130,6 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
   function perspectiveGroup(): HTMLElement {
     return screen.getByRole("group", { name: "Focus perspective" });
   }
-
-  it("subscribes to latest resource hints only while viewing By Worker or inventory", () => {
-    const visible = vi.fn();
-    render(<Harness calls={[]} setMetricsVisible={visible} />);
-    expect(visible).toHaveBeenLastCalledWith(false);
-    fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
-    expect(visible).toHaveBeenLastCalledWith(true);
-    fireEvent.click(screen.getByRole("tab", { name: "Topology" }));
-    expect(visible).toHaveBeenLastCalledWith(false);
-  });
 
   it("keeps the measured grid after switching back from By Worker", async () => {
     vi.useFakeTimers();

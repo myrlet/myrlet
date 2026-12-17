@@ -9,6 +9,7 @@ use protocol::{
     MAX_TREE_DEPTH,
 };
 
+pub use crate::capability::validate_required_capabilities as validate_capabilities;
 use crate::error::StoreError;
 use crate::reads;
 use crate::task_row::{load_task, TaskRow};
@@ -66,19 +67,16 @@ fn task_exists(conn: &Connection, id: &TaskId) -> Result<bool, StoreError> {
 
 /// Resolve a new Task's tree position and validate its dependency siblings.
 ///
-/// A child requires authority on its parent and may not exceed the tree depth; a root
-/// requires an unrevoked owner-tier coordinator in this transaction. Every declared
-/// dependency must belong to the same parent.
+/// A child must name an existing parent and may not exceed the tree depth. Task Tree
+/// ancestry is organizational structure, not an authorization inheritance mechanism.
+/// Every declared dependency must belong to the same parent.
 pub fn place_new_task(
     tx: &Transaction<'_>,
     def: &TaskDefinition,
     id: &TaskId,
-    owner_worker_id: &crate::access::Coordinator,
 ) -> Result<(TaskId, u8), StoreError> {
     let (root_task_id, depth) = match &def.parent_task_id {
         Some(parent_id) => {
-            // Creating a child requires authority on the parent.
-            require_authority(tx, parent_id, owner_worker_id)?;
             let parent = load_task(tx, parent_id)?;
             if parent.depth >= MAX_TREE_DEPTH {
                 return Err(StoreError::invalid(format!(
@@ -111,6 +109,8 @@ pub struct NewTask<'a> {
     pub root_task_id: &'a TaskId,
     pub depth: u8,
     pub owner_worker_id: Option<&'a WorkerId>,
+    /// Immutable audit provenance: the Worker that created the Task, or `None` for Admin.
+    pub created_by_worker_id: Option<&'a WorkerId>,
 }
 
 /// Insert one Task as `held` with the given owner and sibling dependencies.
@@ -134,12 +134,17 @@ pub fn insert_task_with_status(
     status: TaskStatus,
     now_ms: i64,
 ) -> Result<(), StoreError> {
-    let (id, root_task_id, depth, owner_worker_id) =
-        (new.id, new.root_task_id, new.depth, new.owner_worker_id);
+    let (id, root_task_id, depth, owner_worker_id, created_by_worker_id) = (
+        new.id,
+        new.root_task_id,
+        new.depth,
+        new.owner_worker_id,
+        new.created_by_worker_id,
+    );
     tx.execute(
         "INSERT INTO tasks (id, parent_task_id, root_task_id, depth, source_task_id, space_id, \
-         title, definition_json, status, owner_worker_id, created_at_ms, updated_at_ms, \
-         finished_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, json_remove(?8,'$.dependencies'), ?9, ?10, ?11, ?11, NULL)",
+         title, definition_json, status, owner_worker_id, created_by_worker_id, created_at_ms, \
+         updated_at_ms, finished_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, json_remove(?8,'$.dependencies'), ?9, ?10, ?11, ?12, ?12, NULL)",
         params![
             id.as_str(),
             def.parent_task_id.as_ref().map(TaskId::as_str),
@@ -151,6 +156,7 @@ pub fn insert_task_with_status(
             serde_json::to_string(def)?,
             (def.kind == protocol::TaskKind::Execution).then(|| status.as_str()),
             owner_worker_id.map(WorkerId::as_str),
+            created_by_worker_id.map(WorkerId::as_str),
             now_ms
         ],
     )?;
@@ -351,47 +357,6 @@ pub fn validate_source_task(conn: &Connection, def: &TaskDefinition) -> Result<(
             }
             other => other,
         })
-}
-
-/// The Worker's effective ownership of `task_id`: it owns the Task itself or any ancestor.
-///
-/// Authority inherits down the tree; a claim grants none. Only an unrevoked, `owner`-tier
-/// Worker is an effective owner, so a revoked or demoted Worker keeps the stored
-/// `ownerWorkerId` but never matches here. The Admin principal is handled by the caller.
-pub fn effective_owner(
-    conn: &Connection,
-    task_id: &TaskId,
-    worker_id: &WorkerId,
-) -> Result<bool, StoreError> {
-    let owned: i64 = conn.query_row(
-        "WITH RECURSIVE ancestors(id, parent_task_id, owner_worker_id) AS ( \
-             SELECT id, parent_task_id, owner_worker_id FROM tasks WHERE id = ?1 \
-             UNION ALL \
-             SELECT t.id, t.parent_task_id, t.owner_worker_id \
-             FROM tasks t JOIN ancestors a ON t.id = a.parent_task_id \
-         ) \
-         SELECT COUNT(*) FROM ancestors a \
-         JOIN workers w ON w.worker_id = a.owner_worker_id \
-         WHERE a.owner_worker_id = ?2 AND w.revoked = 0 AND w.permission_tier = 'owner'",
-        params![task_id.as_str(), worker_id.as_str()],
-        |row| row.get(0),
-    )?;
-    Ok(owned > 0)
-}
-
-/// Enforce Task authority for one coordination action.
-pub fn require_authority(
-    conn: &Connection,
-    task_id: &TaskId,
-    caller: &crate::access::Coordinator,
-) -> Result<(), StoreError> {
-    let Some(worker_id) = caller.owner() else {
-        return Ok(());
-    };
-    if effective_owner(conn, task_id, worker_id)? {
-        return Ok(());
-    }
-    Err(StoreError::NotTaskOwner)
 }
 
 #[cfg(test)]

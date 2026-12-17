@@ -241,6 +241,13 @@ async fn heartbeat(
         );
         return Dispatched::ProtocolError("worker.heartbeat carries too many liveTaskIds");
     }
+    if let Some(sample) = &payload.metrics {
+        if let Err(error) = sample.validate() {
+            tracing::warn!(%worker_id, %error, "worker.heartbeat carries an invalid metric sample");
+            return Dispatched::ProtocolError("worker.heartbeat carries an invalid metric sample");
+        }
+    }
+    let metrics = payload.metrics.clone();
     let persist = liveness.persist_due(now);
     let worker = worker_id.clone();
     let recorded = state
@@ -251,6 +258,11 @@ async fn heartbeat(
             // Every heartbeat replaces the sample, so a Task the Worker stopped reporting is
             // cleared rather than left as a stale actionable `idle`.
             state.set_live_presence(worker_id, connection_id, Some(live_task_ids));
+            // Record under the same fence so a superseded session can never write its sample
+            // after a replacement connection forgot the snapshot.
+            if let Some(sample) = metrics {
+                state.metrics.record(worker_id.clone(), sample, now);
+            }
             Ok::<_, StoreError>(())
         })
         .await;

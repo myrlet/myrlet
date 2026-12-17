@@ -1,31 +1,12 @@
 //! Async `HubStore` facade for Admin credentials and Hub-local Root operations.
 
-use protocol::{
-    DeviceAuthorizationResponse, DeviceTokenResponse, HubEventEnvelope, LocalAdminCommand,
-    LocalAdminReply,
-};
+use protocol::{HubEventEnvelope, LocalAdminCommand, LocalAdminReply};
 
 use crate::admin::{self, AuthenticatedAdmin};
 use crate::error::StoreError;
 
 store_facade! {
     conn,
-    /// Create one rate-limited pending Device Authorization request.
-    create_device_request(verification_url: String, now_ms: i64)
-        -> DeviceAuthorizationResponse
-    {
-        admin::create_device_request(conn, &verification_url, now_ms)
-    }
-    /// Poll or redeem one Device Authorization device code.
-    redeem_device_code(device_code: String, now_ms: i64)
-        -> DeviceTokenResponse
-    {
-        admin::redeem_device_code(conn, &device_code, now_ms)
-    }
-    /// Pending, unexpired Device Authorization requests.
-    list_pending_device_requests(now_ms: i64) -> Vec<protocol::AdminDeviceRequestSummary> {
-        admin::list_pending_device_requests(conn, now_ms)
-    }
     /// Issued Admin CLI credentials.
     list_admin_credentials() -> Vec<protocol::AdminCredentialSummary> {
         admin::list_admin_credentials(conn)
@@ -57,20 +38,13 @@ store_facade! {
 }
 
 impl crate::HubStore {
-    /// Approve or deny one pending request; emits no event of its own.
-    pub async fn decide_device_request(
+    /// Issue one new per-device Admin CLI credential; the secret is returned once.
+    pub async fn issue_admin_credential(
         &self,
-        request_id: String,
-        approve: bool,
         now_ms: i64,
-    ) -> Result<(), StoreError> {
+    ) -> Result<(protocol::IssueAdminCredentialResponse, HubEventEnvelope), StoreError> {
         self.db
-            .call(move |conn| {
-                let tx = conn.transaction()?;
-                admin::decide_device_request(&tx, &request_id, approve, now_ms)?;
-                tx.commit()?;
-                Ok(())
-            })
+            .call(move |conn| admin::issue_admin_credential(conn, now_ms))
             .await
     }
 
@@ -146,17 +120,6 @@ impl crate::HubStore {
                 )?;
                 Ok(())
             })
-            .await
-    }
-
-    /// Sweep terminal Device Authorization requests past their retention deadline.
-    pub async fn prune_device_requests(
-        &self,
-        now_ms: i64,
-        retention_ms: i64,
-    ) -> Result<usize, StoreError> {
-        self.db
-            .call(move |conn| admin::prune_device_requests(conn, now_ms, retention_ms))
             .await
     }
 }

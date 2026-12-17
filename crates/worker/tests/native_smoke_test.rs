@@ -25,9 +25,8 @@ use std::time::{Duration, Instant};
 
 use execution::{ExecutorAdapter, HandlingEnded, HarnessCliAdapter, HarnessKind, SubmitRequest};
 use protocol::{
-    ActivityData, AppendDelivery, CompletionPolicy, ControlOperation, ControlOutcome,
-    LifecyclePhase, LifecycleScope, MessageRole, RunEndOutcome, TaskControlPayload, TaskDefinition,
-    TaskId,
+    ActivityData, CompletionPolicy, ControlOperation, ControlOutcome, LifecyclePhase,
+    LifecycleScope, MessageRole, RunEndOutcome, TaskControlPayload, TaskDefinition, TaskId,
 };
 use tokio::sync::mpsc;
 
@@ -42,7 +41,6 @@ fn append(id: &str, message: &str) -> TaskControlPayload {
         request_id: id.to_owned(),
         operation: ControlOperation::Append,
         message: Some(message.to_owned()),
-        delivery: Some(AppendDelivery::FollowUp),
         after_round: None,
     }
 }
@@ -161,7 +159,6 @@ fn manual_append(id: &str, message: &str) -> TaskControlPayload {
         request_id: id.to_owned(),
         operation: ControlOperation::Append,
         message: Some(message.to_owned()),
-        delivery: Some(AppendDelivery::FollowUp),
         after_round: None,
     }
 }
@@ -172,7 +169,6 @@ fn close(task_id: &TaskId) -> TaskControlPayload {
         request_id: "smoke-close".to_owned(),
         operation: ControlOperation::Close,
         message: None,
-        delivery: None,
         after_round: None,
     }
 }

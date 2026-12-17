@@ -12,9 +12,6 @@ use super::{truncate_message, ApiError, INTERNAL, UNAUTHORIZED};
 impl From<StoreError> for ApiError {
     fn from(error: StoreError) -> Self {
         let error = match error {
-            StoreError::ScheduleOwnerRequired => {
-                return Self::new(StatusCode::FORBIDDEN, "Forbidden", error.to_string());
-            }
             StoreError::InvalidInput(message) => {
                 return Self::new(
                     StatusCode::BAD_REQUEST,
@@ -93,12 +90,12 @@ impl From<StoreError> for ApiError {
             StoreError::NotTaskOwner => (
                 StatusCode::FORBIDDEN,
                 "NotTaskOwner",
-                "the worker is not the owner of this task or one of its ancestors",
+                "the worker does not hold collaborate access to this task's Space",
             ),
             StoreError::SpaceAccessDenied => (
                 StatusCode::FORBIDDEN,
                 "Forbidden",
-                "the worker is not granted execute access to this task's Space",
+                "the worker is not granted collaborate access to this task's Space",
             ),
             StoreError::ContextSnapshotTooLarge { size, limit } => {
                 return Self::new(
@@ -154,7 +151,7 @@ impl From<StoreError> for ApiError {
                 "LinkLimitExceeded",
                 "the Task already has the maximum number of Links",
             ),
-            StoreError::InvalidInput(_) | StoreError::ScheduleOwnerRequired => {
+            StoreError::InvalidInput(_) => {
                 unreachable!("handled before the fixed-message match")
             }
             StoreError::Unauthorized => (StatusCode::UNAUTHORIZED, "Unauthorized", UNAUTHORIZED),
@@ -162,26 +159,6 @@ impl From<StoreError> for ApiError {
                 StatusCode::FORBIDDEN,
                 "Forbidden",
                 "this operation is not available to the authenticated principal",
-            ),
-            StoreError::DeviceDenied => (
-                StatusCode::FORBIDDEN,
-                "DeviceAuthorizationDenied",
-                "the device authorization request was denied",
-            ),
-            StoreError::DeviceExpired => (
-                StatusCode::GONE,
-                "DeviceAuthorizationExpired",
-                "the device authorization request expired",
-            ),
-            StoreError::DeviceConsumed => (
-                StatusCode::GONE,
-                "DeviceAuthorizationConsumed",
-                "the device authorization request was already redeemed",
-            ),
-            StoreError::RateLimited => (
-                StatusCode::TOO_MANY_REQUESTS,
-                "DeviceAuthorizationRateLimited",
-                "too many device authorization requests; retry in a minute",
             ),
             StoreError::CannotRevokeOwnCredential => (
                 StatusCode::FORBIDDEN,

@@ -161,6 +161,16 @@ impl Hub {
         (status, response.json().await.unwrap_or(Value::Null))
     }
 
+    /// Force a Task's stored status directly for control-route state tests.
+    pub async fn set_task_status(&self, task_id: &str, status: &str) {
+        self.store()
+            .execute_test_sql(format!(
+                "UPDATE tasks SET status = '{status}' WHERE id = '{task_id}'"
+            ))
+            .await
+            .unwrap();
+    }
+
     pub async fn get_admin(&self, path: &str) -> (u16, Value) {
         self.request("GET", path, Some(ADMIN), None, None).await
     }

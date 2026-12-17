@@ -1,6 +1,6 @@
 //! Async `HubStore` facade for Task, bundle, claim, read, and event operations.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[cfg(any(test, feature = "test-support"))]
 use protocol::EligibilityDiagnostics;
@@ -12,6 +12,7 @@ use protocol::{
     RoundResultReceipt, RoundResultReport, StatsResponse, TaskBundleImportRequest, TaskCursor,
     TaskDefinition, TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskReadResponse,
     TaskRecord, TaskTreeDirection, TaskTreeResponse, TriggerTaskRequest, WorkerId,
+    WorkerMetricSampleRecord,
 };
 
 use crate::access::Coordinator;
@@ -30,8 +31,6 @@ pub struct RetentionSweep {
     /// Terminal Tasks marked Archived by this sweep.
     pub archived_tasks: usize,
     pub artifacts: usize,
-    /// Raw Worker metric samples older than the retention boundary.
-    pub metric_samples: usize,
 }
 
 store_facade! {
@@ -51,12 +50,6 @@ store_facade! {
         -> TriggerOutcome
     {
         commands::trigger_task(conn, &idempotency_key, &task_id, &request, &caller, now_ms)
-    }
-    due_draft_ids(now_ms: i64, after: Option<commands::DueDraftCursor>) -> commands::DueDraftPage {
-        commands::due_draft_ids(conn, now_ms, after.as_ref())
-    }
-    trigger_due_draft(task_id: TaskId, now_ms: i64) -> Vec<HubEventEnvelope> {
-        commands::trigger_due_draft(conn, &task_id, now_ms)
     }
     update_task(idempotency_key: String, task_id: TaskId, request: PendingTaskUpdate, caller: Coordinator, now_ms: i64)
         -> TaskMutation
@@ -97,10 +90,10 @@ store_facade! {
     {
         reads::list_tasks_for_worker(conn, &query, Some(&worker_id))
     }
-    list_snapshot(online_map: HashSet<WorkerId>, max_tasks: usize, now_ms: i64)
+    list_snapshot(online_map: HashSet<WorkerId>, latest_metrics: HashMap<WorkerId, WorkerMetricSampleRecord>, max_tasks: usize, now_ms: i64)
         -> GlobalSnapshot
     {
-        reads::list_snapshot(conn, &online_map, max_tasks, now_ms)
+        reads::list_snapshot(conn, &online_map, &latest_metrics, max_tasks, now_ms)
     }
     stats(online_map: HashSet<WorkerId>, now_ms: i64) -> StatsResponse {
         crate::stats::stats(conn, &online_map, now_ms)
@@ -314,25 +307,17 @@ impl HubStore {
                     idempotency_retention_ms,
                 )?;
                 let archived_tasks = crate::tasks::archive_terminal_tasks(conn, now_ms)?;
-                let metric_samples =
-                    crate::metrics::prune_samples(conn, now_ms, protocol::METRIC_RAW_RETENTION_MS)?;
                 let artifacts = deliverable::prune_artifacts(
                     conn,
                     &artifacts_root,
                     now_ms,
                     artifact_retention_ms,
                 )?;
-                crate::admin::prune_device_requests(
-                    conn,
-                    now_ms,
-                    protocol::DEVICE_TERMINAL_RETENTION_MS,
-                )?;
                 Ok(RetentionSweep {
                     pairing_codes,
                     idempotency_keys,
                     archived_tasks,
                     artifacts,
-                    metric_samples,
                 })
             })
             .await
@@ -413,7 +398,12 @@ impl HubStore {
     ) -> Result<Vec<TaskId>, StoreError> {
         self.db
             .call(move |conn| {
-                let worker = crate::inventory::get_worker(conn, &worker_id, &online_map)?;
+                let worker = crate::inventory::get_worker(
+                    conn,
+                    &worker_id,
+                    &online_map,
+                    &Default::default(),
+                )?;
                 if !worker.is_schedulable() {
                     return Ok(Vec::new());
                 }

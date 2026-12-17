@@ -58,7 +58,6 @@ pub(super) fn message<W: Write>(
         writeln!(out, "Sender: {}", item.sender_worker_id)?;
         writeln!(out, "Task: {}", optional(item.task_id.as_ref()))?;
         writeln!(out, "CreatedAtMs: {}", item.created_at_ms)?;
-        writeln!(out, "UpdatedAtMs: {}", item.updated_at_ms)?;
         writeln!(out, "ReadAtMs: {}", optional(item.read_at_ms.as_ref()))?;
         writeln!(out, "\n{}", sanitize_terminal(&item.markdown))
     })

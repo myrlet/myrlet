@@ -44,15 +44,14 @@ Hub 启动时没有 Admin 凭据；它不读取 `MYRLET_ADMIN_TOKEN`。Hub 在�
 Hub Local Root 是首个 Admin 的路径，也是恢复路径。它只对 Hub 主机上的操作系统管理员开放，通过本地套接字提供，绝不通过 HTTP：
 
 ```bash
-# 在另一台可信操作者机器上，设置 Hub URL 以及将保存
-# 新凭据的数据根，然后启动 Device Authorization 登录并记下 Request ID：
-export MYRLET_HOME="$HOME/.local/share/myrlet"     # 可信操作者路径，不是 Worker 根
+# 在 Hub 主机上通过 Local Root 签发一次性每设备 Admin CLI 凭据，记下凭据 ID 与 secret：
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet --json create credential --local
+
+# 在另一台可信操作者机器上设置 Hub URL 和保存凭据的数据根，然后从标准输入保存 secret：
+export MYRLET_HOME="$HOME/.local/share/myrlet"
 export MYRLET_HUB_URL='https://hub.example.invalid'
 install -d -m 0700 "$MYRLET_HOME"
-myrlet login
-
-# 在 Hub 主机上，通过 Local Root 批准该请求：
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local
+printf '%s\n' '<secret>' | myrlet login --credential-id '<credential-id>'
 ```
 
 `myrlet login` 需要 `MYRLET_HOME`，因为它要把每设备凭据写到那里（`$MYRLET_HOME/credentials.json`，`0600`）；未设置时，命令以用法错误退出。绝不要把该根指向 Worker 或 Harness 环境。操作者机器随后接收并保存自己的凭据，该凭据绑定到 Hub 的来源。需要浏览器访问时，在 Hub 主机上创建唯一的共享 Web 登录凭据——passphrase（输入两次，回显关闭）或随机 token（只打印一次）：
@@ -63,7 +62,7 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet create password --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create webtoken --local
 ```
 
-其他 CLI 设备运行 `myrlet login`，并由现有 Admin 或 Web UI 通过 `myrlet approve device:<request-id>` 批准。用 `myrlet revoke credential:<credential-id>` 吊销丢失的设备；只有 Local Root 可以 `revoke --all --local`。在容器中，请在 Hub 容器内以 UID 0 运行这些命令，例如 `docker exec --user 0 --env MYRLET_HOME=/var/lib/myrlet <hub-container> myrlet approve device:<request-id> --local`。
+现有 Admin 可通过 `POST /v1/admin/credentials`（或 Web UI 的 Admin access 对话框）签发更多每设备凭据；在目标机器上通过标准输入执行 `myrlet login --credential-id <id>` 保存。用 `myrlet revoke credential:<credential-id>` 吊销丢失的设备；只有 Local Root 可以 `revoke --all --local`。在容器中，请在 Hub 容器内以 UID 0 运行这些命令，例如 `docker exec --user 0 --env MYRLET_HOME=/var/lib/myrlet <hub-container> myrlet create credential --local`。
 
 Hub 默认监听 `127.0.0.1:4140`，并从同一来源提供 Web UI。配置只存在于 `$MYRLET_HOME/hub/hub.yaml`；环境变量绝不覆盖它。要只提供 API 而不提供 Web UI，请在那里设置 `uiEnabled: false`。可用键见 [`hub.yaml`](../../architecture/storage.md#hubyaml)，边界见[固定常量](../../architecture/storage.md#fixed-constants)。对任何非回环网络，请在 Hub 前放置 TLS 反向代理。
 

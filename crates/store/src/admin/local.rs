@@ -8,10 +8,9 @@ use crate::error::StoreError;
 
 use super::auth::web_credential_verifier;
 use super::credentials::{
-    delete_credential, list_admin_credentials, revoke_all_admin_credentials,
-    set_web_admin_password, set_web_admin_token,
+    delete_credential, issue_admin_credential, list_admin_credentials,
+    revoke_all_admin_credentials, set_web_admin_password, set_web_admin_token,
 };
-use super::device::{decide_device_request, list_pending_device_requests};
 
 /// Execute one Hub-local Root operation. The caller has already verified the peer identity.
 pub fn run_local_admin(
@@ -22,29 +21,17 @@ pub fn run_local_admin(
     let mut events = Vec::new();
     let mut reply = LocalAdminReply::ok(command, "");
     match command {
-        LocalAdminCommand::DeviceRequestsList | LocalAdminCommand::DevicesList => {
-            reply.requests = list_pending_device_requests(conn, now_ms)?;
-            reply.web_credential_exists = web_credential_verifier(conn)?.is_some();
-            if matches!(command, LocalAdminCommand::DevicesList) {
-                reply.credentials = list_admin_credentials(conn)?;
-            }
-            reply.message = "device requests".to_string();
-        }
-        LocalAdminCommand::DeviceRequestApprove { request_id } => {
-            let tx = conn.transaction()?;
-            decide_device_request(&tx, request_id, true, now_ms)?;
-            tx.commit()?;
-            reply.message = "approved".to_string();
-        }
-        LocalAdminCommand::DeviceRequestDeny { request_id } => {
-            let tx = conn.transaction()?;
-            decide_device_request(&tx, request_id, false, now_ms)?;
-            tx.commit()?;
-            reply.message = "denied".to_string();
-        }
         LocalAdminCommand::CredentialsList => {
             reply.credentials = list_admin_credentials(conn)?;
+            reply.web_credential_exists = web_credential_verifier(conn)?.is_some();
             reply.message = "admin credentials".to_string();
+        }
+        LocalAdminCommand::CredentialIssue => {
+            let (issued, event) = issue_admin_credential(conn, now_ms)?;
+            events.push(event);
+            reply.admin_credential = Some(issued);
+            reply.message =
+                "Admin CLI credential issued; store it now, it is not shown again".into();
         }
         LocalAdminCommand::CredentialRevoke { credential_id } => {
             let tx = conn.transaction()?;

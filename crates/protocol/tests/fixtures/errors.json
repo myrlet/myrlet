@@ -20,11 +20,11 @@
     }
   },
   {
-    "request": "POST /v1/tasks with kind coordination and dependencies, routing, execution or repeat; POST /v1/tasks/drafts with kind coordination",
+    "request": "POST /v1/tasks with kind coordination and dependencies, routing or execution; POST /v1/tasks/drafts with kind coordination",
     "status": 400,
     "body": {
       "error": "InvalidInput",
-      "message": "coordination tasks cannot be drafts or specify dependencies, routing, execution or repeat"
+      "message": "coordination tasks cannot specify dependencies, routing, or execution"
     }
   },
   {

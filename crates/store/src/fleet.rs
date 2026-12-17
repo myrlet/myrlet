@@ -64,7 +64,6 @@ pub fn revoke_worker(
     }
     // Revocation clears every standing grant the Worker armed; the committed event refreshes
     // the fleet, and each affected draft keeps its schedule-free editable definition.
-    crate::commands::scheduling::clear_owned_schedules(&tx, worker_id, now_ms)?;
     let event = invalidation(
         EVENT_WORKER_REVOKED,
         serde_json::json!({ "workerId": worker_id.as_str() }),

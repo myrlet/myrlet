@@ -3,14 +3,17 @@
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
-use protocol::{sha256_hex, AdminCredentialSummary, HubEventEnvelope};
+use protocol::{
+    sha256_hex, AdminCredentialSummary, HubEventEnvelope, IssueAdminCredentialResponse,
+};
 
 use crate::error::StoreError;
 use crate::events::invalidation;
 use crate::workers::random_hex;
 
-use super::device::invalidate_outstanding;
-use super::{EVENT_ADMIN_CREDENTIAL_REVOKED, EVENT_ADMIN_WEB_TOKEN_CHANGED};
+use super::{
+    EVENT_ADMIN_CREDENTIAL_ISSUED, EVENT_ADMIN_CREDENTIAL_REVOKED, EVENT_ADMIN_WEB_TOKEN_CHANGED,
+};
 
 pub fn list_admin_credentials(
     conn: &Connection,
@@ -84,6 +87,36 @@ fn current_web_verifier(conn: &Connection) -> Result<Option<String>, StoreError>
         )
         .optional()?;
     Ok(stored.flatten())
+}
+
+/// Issue one new per-device Admin CLI credential. The secret is generated once and returned
+/// once; only its SHA-256 verifier is stored. Issuance is an authenticated Admin operation
+/// distinct from rotating the shared Web login credential.
+pub fn issue_admin_credential(
+    conn: &mut Connection,
+    now_ms: i64,
+) -> Result<(IssueAdminCredentialResponse, HubEventEnvelope), StoreError> {
+    let credential_id = protocol::random_credential_id();
+    let credential = random_hex(super::CREDENTIAL_BYTES);
+    let tx = conn.transaction()?;
+    tx.execute(
+        "INSERT INTO admin_credentials (credential_id, token_sha256, created_at_ms) \
+         VALUES (?1, ?2, ?3)",
+        params![credential_id, sha256_hex(credential.as_bytes()), now_ms],
+    )?;
+    let event = invalidation(
+        EVENT_ADMIN_CREDENTIAL_ISSUED,
+        serde_json::json!({ "credentialId": credential_id }),
+        now_ms,
+    );
+    tx.commit()?;
+    Ok((
+        IssueAdminCredentialResponse {
+            credential_id,
+            credential,
+        },
+        event,
+    ))
 }
 
 /// Revoke one Admin CLI credential by ID, refusing to revoke the caller's own.
@@ -220,8 +253,7 @@ pub fn delete_web_admin_session(
 
 /// Revoke every remote Admin CLI credential and clear the Web Admin Token.
 ///
-/// Pending Device Authorization requests are invalidated too, so a previously approved but
-/// unredeemed request cannot restore access. Worker credentials and Local Root are untouched.
+/// Worker credentials and Local Root are untouched.
 pub fn revoke_all_admin_credentials(
     conn: &mut Connection,
     now_ms: i64,
@@ -233,9 +265,6 @@ pub fn revoke_all_admin_credentials(
         rows.collect::<Result<_, _>>()?
     };
     tx.execute("DELETE FROM admin_credentials", [])?;
-    // An approved-but-unredeemed request is still a way back in, so it is invalidated
-    // with the pending ones. Denied and consumed rows already grant nothing.
-    invalidate_outstanding(&tx)?;
     let mut events = Vec::new();
     for credential_id in credential_ids {
         events.push(invalidation(

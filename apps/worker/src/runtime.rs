@@ -100,6 +100,8 @@ pub(super) struct RuntimeCore {
     pub(super) on_exit_rx: Mutex<Option<mpsc::Receiver<HandlingEnded>>>,
     /// Registered Tasks whose launch is still running off the session loop.
     pub(super) admitting: AtomicUsize,
+    /// The latest metric sample awaiting the next heartbeat; never persisted.
+    pub(super) latest_metrics: metrics::PendingMetrics,
 }
 
 impl WorkerRuntime {
@@ -146,6 +148,7 @@ impl WorkerRuntime {
                 on_exit,
                 on_exit_rx: Mutex::new(Some(on_exit_rx)),
                 admitting: AtomicUsize::new(0),
+                latest_metrics: metrics::PendingMetrics::default(),
             }),
         })
     }

@@ -96,9 +96,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     title                  TEXT NOT NULL,
     definition_json        TEXT NOT NULL,
     status                 TEXT,
-    trigger_at_ms          INTEGER AS (CASE WHEN status='draft' THEN json_extract(definition_json, '$.triggerAtMs') END),
-    repeat_every_seconds   INTEGER AS (CASE WHEN status='draft' THEN json_extract(definition_json, '$.repeatEverySeconds') END),
     owner_worker_id        TEXT,
+    created_by_worker_id   TEXT,
     cancel_state           TEXT,
     cancel_reason          TEXT,
     deliverable_result_markdown TEXT,
@@ -155,7 +154,7 @@ CREATE TABLE IF NOT EXISTS task_dependencies (
 CREATE TABLE IF NOT EXISTS space_worker_grants (
     space_id       TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
     worker_id      TEXT NOT NULL REFERENCES workers(worker_id) ON DELETE CASCADE,
-    access_level   TEXT NOT NULL CHECK (access_level IN ('read', 'execute', 'collaborate')),
+    access_level   TEXT NOT NULL CHECK (access_level IN ('read', 'collaborate')),
     created_at_ms  INTEGER NOT NULL,
     updated_at_ms  INTEGER NOT NULL,
     PRIMARY KEY (space_id, worker_id)
@@ -253,39 +252,10 @@ CREATE TABLE inbox_messages (
     task_id          TEXT REFERENCES tasks(id),
     markdown         TEXT NOT NULL,
     created_at_ms    INTEGER NOT NULL,
-    updated_at_ms    INTEGER NOT NULL,
     read_at_ms       INTEGER
 );
 CREATE INDEX idx_inbox_created ON inbox_messages(created_at_ms, id);
 CREATE INDEX idx_inbox_sender ON inbox_messages(sender_worker_id, created_at_ms, id);
-CREATE INDEX idx_tasks_due ON tasks(trigger_at_ms, id) WHERE trigger_at_ms IS NOT NULL;
-
--- Append-only Worker resource history. Every accepted sample is its own row; the latest
--- projection is `MAX(sample_seq)` per Worker and never overwrites an older sample.
-CREATE TABLE IF NOT EXISTS worker_metric_samples (
-    worker_id                   TEXT NOT NULL,
-    sample_seq                  INTEGER NOT NULL,
-    sampled_at_ms               INTEGER NOT NULL,
-    interval_ms                 INTEGER NOT NULL,
-    scope                       TEXT NOT NULL,
-    cpu_usage_cores             REAL,
-    cpu_capacity_cores          REAL,
-    memory_used_bytes           INTEGER,
-    memory_capacity_bytes       INTEGER,
-    disk_total_bytes            INTEGER,
-    disk_available_bytes        INTEGER,
-    disk_read_bytes_per_second  REAL,
-    disk_write_bytes_per_second REAL,
-    accepted_at_ms              INTEGER NOT NULL,
-    PRIMARY KEY (worker_id, sample_seq)
-);
-
--- The time-range history read filters one Worker by its observation window.
-CREATE INDEX IF NOT EXISTS idx_worker_metric_samples_time
-    ON worker_metric_samples(worker_id, sampled_at_ms);
--- The retention sweep deletes only samples older than the raw retention window.
-CREATE INDEX IF NOT EXISTS idx_worker_metric_samples_retention
-    ON worker_metric_samples(accepted_at_ms);
 
 CREATE TABLE IF NOT EXISTS capabilities (
     name          TEXT PRIMARY KEY NOT NULL,
@@ -321,24 +291,6 @@ CREATE TABLE IF NOT EXISTS admin_credentials (
     created_at_ms INTEGER NOT NULL
 );
 
--- Short-lived one-time Device Authorization requests. The polling device code is stored
--- only as a SHA-256 verifier; the user code is a non-secret display identifier the
--- approving operator matches. `status` distinguishes pending, approved, denied, and
--- consumed requests.
-CREATE TABLE IF NOT EXISTS admin_device_requests (
-    request_id       TEXT PRIMARY KEY NOT NULL,
-    device_code_hash TEXT NOT NULL,
-    user_code        TEXT NOT NULL,
-    status           TEXT NOT NULL,
-    created_at_ms    INTEGER NOT NULL,
-    expires_at_ms    INTEGER NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_admin_device_requests_created
-    ON admin_device_requests(created_at_ms);
-CREATE INDEX IF NOT EXISTS idx_admin_device_requests_expiry
-    ON admin_device_requests(expires_at_ms);
-
 CREATE TABLE IF NOT EXISTS enrollment_codes (
     code_sha256         TEXT PRIMARY KEY NOT NULL,
     suggested_worker_id TEXT,
@@ -373,6 +325,34 @@ CREATE INDEX IF NOT EXISTS idx_tasks_archive_sweep ON tasks(terminal_at_ms)
 CREATE INDEX IF NOT EXISTS idx_task_dependencies_depends_on ON task_dependencies(depends_on_task_id);
 -- The retention sweep deletes idempotency keys by age.
 CREATE INDEX IF NOT EXISTS idx_idempotency_keys_created ON idempotency_keys(created_at_ms);
+-- Standalone Schedules: a Task Definition template with a next trigger time and optional
+-- repeat interval. Due firing creates a normal Task transactionally with a durable
+-- per-occurrence identity (`schedule_occurrences`), preventing duplicate Tasks for one
+-- occurrence across restart or concurrent due scans.
+CREATE TABLE IF NOT EXISTS schedules (
+    id                    TEXT PRIMARY KEY NOT NULL,
+    name                  TEXT NOT NULL,
+    definition_json       TEXT NOT NULL,
+    next_trigger_at_ms    INTEGER,
+    repeat_every_seconds  INTEGER,
+    enabled               INTEGER NOT NULL DEFAULT 1,
+    created_by_worker_id  TEXT,
+    created_at_ms         INTEGER NOT NULL,
+    updated_at_ms         INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_schedules_due
+    ON schedules(next_trigger_at_ms, id)
+    WHERE enabled = 1 AND next_trigger_at_ms IS NOT NULL;
+
+-- Durable per-occurrence identity: one Schedule occurrence instant can create at most one
+-- Task. The Task ID and occurrence are written in the same transaction as the Task.
+CREATE TABLE IF NOT EXISTS schedule_occurrences (
+    schedule_id       TEXT NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+    occurrence_at_ms  INTEGER NOT NULL,
+    task_id           TEXT NOT NULL REFERENCES tasks(id),
+    created_at_ms     INTEGER NOT NULL,
+    PRIMARY KEY (schedule_id, occurrence_at_ms)
+);
 -- The retention sweep deletes only abandoned receiving Artifacts, by age.
 CREATE INDEX IF NOT EXISTS idx_task_artifacts_receiving ON task_artifacts(created_at_ms)
     WHERE confirmed_at_ms IS NULL;
@@ -437,5 +417,55 @@ mod tests {
             )
             .unwrap();
         assert_eq!(general, 1);
+        let names = table_names(&conn);
+        for expected in [
+            "schedules",
+            "schedule_occurrences",
+            "tasks",
+            "task_rounds",
+            "task_claims",
+            "inbox_messages",
+            "admin_credentials",
+        ] {
+            assert!(
+                names.contains(&expected.to_string()),
+                "missing {expected}: {names:?}"
+            );
+        }
+        for removed in ["admin_device_requests", "worker_metric_samples"] {
+            assert!(
+                !names.contains(&removed.to_string()),
+                "removed table {removed} remains: {names:?}"
+            );
+        }
+        let task_columns: Vec<String> = conn
+            .prepare("SELECT name FROM pragma_table_info('tasks') ORDER BY name")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        for removed in ["trigger_at_ms", "repeat_every_seconds"] {
+            assert!(!task_columns.contains(&removed.to_string()), "{removed}");
+        }
+        assert!(task_columns.contains(&"created_by_worker_id".to_string()));
+        let inbox_columns: Vec<String> = conn
+            .prepare("SELECT name FROM pragma_table_info('inbox_messages') ORDER BY name")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert!(!inbox_columns.contains(&"updated_at_ms".to_string()));
+        assert!(inbox_columns.contains(&"read_at_ms".to_string()));
+        let grants_sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'space_worker_grants'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(grants_sql.contains("'read'") && grants_sql.contains("'collaborate'"));
+        assert!(!grants_sql.contains("'execute'"), "{grants_sql}");
     }
 }

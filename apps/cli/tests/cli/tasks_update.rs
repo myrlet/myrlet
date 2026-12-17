@@ -172,34 +172,19 @@ async fn update_body(hub: &Hub, url: &str, args: &[&str]) -> Value {
 }
 
 #[tokio::test]
-async fn schedule_edits_keep_omitted_and_cleared_fields_distinct() {
+async fn removed_task_schedule_flags_are_usage_errors() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
-    let patch = update_body(
-        &hub,
-        &url,
-        &[
-            "--trigger-at-ms",
-            "8000",
-            "--repeat",
-            "true",
-            "--repeat-every-seconds",
-            "60",
-        ],
-    )
-    .await;
-    assert_eq!(
-        patch,
-        json!({"triggerAtMs":8000,"repeat":true,"repeatEverySeconds":60})
-    );
-    assert_eq!(
-        update_body(&hub, &url, &["--clear-interval"]).await,
-        json!({"repeatEverySeconds":null})
-    );
-    assert_eq!(
-        update_body(&hub, &url, &["--clear-trigger"]).await,
-        json!({"triggerAtMs":null,"repeatEverySeconds":null})
-    );
+    for args in [
+        vec!["update", "R1DX502S605EFK24", "--trigger-at-ms", "8000"],
+        vec!["update", "R1DX502S605EFK24", "--repeat", "true"],
+        vec!["update", "R1DX502S605EFK24", "--clear-trigger"],
+        vec!["create", "task", "--title", "T", "--repeat"],
+    ] {
+        let (code, _, _) = ok_err(&args, &url).await;
+        assert_eq!(code, ExitCode::from(2u8), "{args:?}");
+    }
+    assert!(hub.all().is_empty());
 }
 
 #[tokio::test]
@@ -209,7 +194,7 @@ async fn message_and_task_flags_never_cross_operation_boundaries() {
     let message = "message:msg_0123456789abcdef0123456789abcdef";
     let task = "VDEF9MW1430B91M0";
     for args in [
-        vec!["append", message, "--message", "more", "--steer"],
+        vec!["append", message, "--message", "more"],
         vec![
             "append",
             message,
@@ -238,6 +223,7 @@ async fn message_and_task_flags_never_cross_operation_boundaries() {
         vec!["update", message, "--read", "--message", "hi"],
         vec!["update", message, "--read", "--unread"],
         vec!["update", task, "--read"],
+        vec!["append", message, "--message", "more", "--wait"],
         vec!["update", task, "--trigger-at-ms", "42", "--clear-trigger"],
         vec!["show", "message:../tasks"],
         vec!["list", "messages", "--limit", "51"],

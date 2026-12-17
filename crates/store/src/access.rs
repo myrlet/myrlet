@@ -61,12 +61,17 @@ impl Coordinator {
             digest: protocol::sha256_hex(bearer.as_bytes()),
         })
     }
+
+    /// The Worker identity of a Worker principal, or `None` for Admin.
     pub(crate) fn owner(&self) -> Option<&WorkerId> {
         match self {
             Self::Admin => None,
             Self::Worker(proof) => Some(&proof.worker_id),
         }
     }
+
+    /// Require Admin or an unrevoked `owner`-tier Worker. Task Owner assignment is not an
+    /// authorization boundary; coordination authority comes from this tier alone.
     pub(crate) fn authenticate(&self, conn: &Connection) -> Result<(), StoreError> {
         if self
             .verified_worker(conn)?

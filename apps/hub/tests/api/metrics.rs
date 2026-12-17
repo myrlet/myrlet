@@ -1,9 +1,8 @@
-//! Worker resource metric HTTP contract: connection fencing, idempotent retries, bounded
-//! history reads, and latest/freshness projections that never call the Worker.
+//! Worker resource metric HTTP contract: the latest sample rides in the existing heartbeat,
+//! the Hub keeps only an in-memory latest snapshot per connected Worker, freshness is derived
+//! from the Hub acceptance stamp, and there is no history route.
 
-#![allow(unused_imports)]
-
-use crate::common::{self, *};
+use crate::common::*;
 use serde_json::json;
 
 fn sample(seq: u64, sampled_at_ms: i64) -> serde_json::Value {
@@ -23,227 +22,122 @@ fn sample(seq: u64, sampled_at_ms: i64) -> serde_json::Value {
     })
 }
 
-fn body(samples: Vec<serde_json::Value>) -> String {
-    json!({ "samples": samples }).to_string()
+fn heartbeat_with(worker_id: &str, metrics: Option<serde_json::Value>) -> serde_json::Value {
+    let mut payload = json!({});
+    if let Some(metrics) = metrics {
+        payload["metrics"] = metrics;
+    }
+    json!({
+        "kind": "worker.heartbeat",
+        "messageId": "msg_hb_metrics",
+        "workerId": worker_id,
+        "sentAtMs": 1,
+        "payload": payload,
+    })
 }
 
 #[tokio::test]
-async fn metrics_writes_require_the_worker_credential_and_current_connection() {
+async fn metrics_report_route_is_gone_and_the_heartbeat_is_the_only_report_path() {
     let hub = start().await;
-    let (worker_id, credential, _socket, connection) = hub.enrolled().await;
+    let (worker_id, credential, mut socket, _connection) = hub.enrolled().await;
 
-    // The Admin principal is not accepted on Worker reporting routes.
+    // The old append-only history route and its write route are gone.
     let admin = hub
         .post_admin(
             "/v1/worker/metrics",
             None,
-            Some(&body(vec![sample(1, 1_000)])),
+            Some(&json!({ "samples": [sample(1, 1_000)] }).to_string()),
         )
         .await;
-    assert!(
-        admin.0 == 401 || admin.0 == 403,
-        "Admin is not a Worker principal: {}",
-        admin.1
+    assert_eq!(admin.0, 404, "{}", admin.1);
+    let history = hub
+        .get_admin(&format!("/v1/workers/{worker_id}/metrics/history"))
+        .await;
+    assert_eq!(history.0, 404, "{}", history.1);
+    let worker_write = hub
+        .post_worker(
+            "/v1/worker/metrics",
+            &credential,
+            "conn",
+            &json!({ "samples": [sample(1, 1_000)] }).to_string(),
+        )
+        .await;
+    assert_eq!(worker_write.0, 404, "{}", worker_write.1);
+
+    // The heartbeat carries the latest sample; it never changes a business status.
+    send_json(
+        &mut socket,
+        heartbeat_with(&worker_id, Some(sample(4, 1_000))),
+    )
+    .await;
+    let listed = hub.get_admin("/v1/workers").await;
+    let entry = &listed.1["workers"][0];
+    assert_eq!(entry["metrics"]["latest"]["sampleSeq"], 4);
+    assert_eq!(entry["metrics"]["freshness"], "fresh");
+    // Unknown stays null while an observed zero stays zero.
+    assert!(entry["metrics"]["latest"]["disk"]["readBytesPerSecond"].is_number());
+}
+
+#[tokio::test]
+async fn a_delayed_older_sample_never_moves_the_latest_snapshot_backwards() {
+    let hub = start().await;
+    let (worker_id, _credential, mut socket, _connection) = hub.enrolled().await;
+    send_json(
+        &mut socket,
+        heartbeat_with(&worker_id, Some(sample(10, 1_000))),
+    )
+    .await;
+    send_json(
+        &mut socket,
+        heartbeat_with(&worker_id, Some(sample(5, 500))),
+    )
+    .await;
+    let listed = hub.get_admin("/v1/workers").await;
+    assert_eq!(listed.1["workers"][0]["metrics"]["latest"]["sampleSeq"], 10);
+    // An invalid sample is a protocol error that closes the session.
+    send_json(
+        &mut socket,
+        heartbeat_with(
+            &worker_id,
+            Some(json!({
+                "sampleSeq": 11, "sampledAtMs": 1, "intervalMs": 0, "scope": "container",
+                "cpu": {}, "memory": {}, "disk": {}
+            })),
+        ),
+    )
+    .await;
+    assert!(is_closed(&mut socket).await);
+}
+
+#[tokio::test]
+async fn the_latest_snapshot_is_in_memory_and_cleared_when_the_connection_ends() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, _connection) = hub.enrolled().await;
+    send_json(
+        &mut socket,
+        heartbeat_with(&worker_id, Some(sample(1, 1_000))),
+    )
+    .await;
+    assert_eq!(
+        hub.get_admin(&format!("/v1/workers/{worker_id}")).await.1["worker"]["metrics"]
+            ["freshness"],
+        "fresh"
     );
-
-    // A superseded or fabricated connection token is fenced before the body mutates state.
-    let stale = hub
-        .post_worker(
-            "/v1/worker/metrics",
-            &credential,
-            "conn_not_current",
-            &body(vec![sample(1, 1_000)]),
-        )
-        .await;
-    assert_eq!(stale.0, 409, "{}", stale.1);
-    assert_eq!(stale.1["error"], "StaleWrite");
-
-    let accepted = hub
-        .post_worker(
-            "/v1/worker/metrics",
-            &credential,
-            &connection,
-            &body(vec![sample(1, 1_000)]),
-        )
-        .await;
-    assert_eq!(accepted.0, 200, "{}", accepted.1);
-    assert_eq!(accepted.1["accepted"], 1);
-    assert_eq!(accepted.1["duplicates"], 0);
-    assert_eq!(accepted.1["latestSampleSeq"], 1);
-    assert!(accepted.1["conflicts"].as_array().unwrap().is_empty());
-
-    // A replacement connection supersedes the old token.
-    let (_new_socket, new_connection) = hub.connect(&worker_id, &credential).await;
-    let superseded = hub
-        .post_worker(
-            "/v1/worker/metrics",
-            &credential,
-            &connection,
-            &body(vec![sample(2, 2_000)]),
-        )
-        .await;
-    assert_eq!(superseded.0, 409, "{}", superseded.1);
-    let accepted = hub
-        .post_worker(
-            "/v1/worker/metrics",
-            &credential,
-            &new_connection,
-            &body(vec![sample(2, 2_000)]),
-        )
-        .await;
-    assert_eq!(accepted.0, 200, "{}", accepted.1);
-}
-
-#[tokio::test]
-async fn identical_retries_are_idempotent_and_conflicts_are_reported() {
-    let hub = start().await;
-    let (_worker_id, credential, _socket, connection) = hub.enrolled().await;
-    let first = vec![sample(1, 1_000), sample(2, 2_000)];
-    let accepted = hub
-        .post_worker(
-            "/v1/worker/metrics",
-            &credential,
-            &connection,
-            &body(first.clone()),
-        )
-        .await;
-    assert_eq!(accepted.0, 200, "{}", accepted.1);
-    assert_eq!(accepted.1["accepted"], 2);
-
-    let replay = hub
-        .post_worker("/v1/worker/metrics", &credential, &connection, &body(first))
-        .await;
-    assert_eq!(replay.0, 200, "{}", replay.1);
-    assert_eq!(replay.1["accepted"], 0);
-    assert_eq!(replay.1["duplicates"], 2);
-
-    let mut conflicting = sample(2, 2_000);
-    conflicting["cpu"]["usageCores"] = json!(99.0);
-    let conflict = hub
-        .post_worker(
-            "/v1/worker/metrics",
-            &credential,
-            &connection,
-            &body(vec![sample(3, 3_000), conflicting]),
-        )
-        .await;
-    assert_eq!(conflict.0, 200, "{}", conflict.1);
-    assert_eq!(conflict.1["accepted"], 1);
-    assert_eq!(conflict.1["conflicts"], json!([2]));
-
-    let invalid = hub
-        .post_worker(
-            "/v1/worker/metrics",
-            &credential,
-            &connection,
-            &body(Vec::new()),
-        )
-        .await;
-    assert_eq!(invalid.0, 400, "{}", invalid.1);
-}
-
-#[tokio::test]
-async fn history_reads_are_bounded_paginated_and_served_while_the_worker_is_offline() {
-    let hub = start().await;
-    let (worker_id, credential, socket, connection) = hub.enrolled().await;
-    let samples = (1..=4).map(|seq| sample(seq, 1_000 + seq as i64)).collect();
-    let accepted = hub
-        .post_worker(
-            "/v1/worker/metrics",
-            &credential,
-            &connection,
-            &body(samples),
-        )
-        .await;
-    assert_eq!(accepted.0, 200, "{}", accepted.1);
-
-    // Drop the Worker connection: the Hub still serves every read locally.
+    let still_connected = hub.get_admin("/v1/snapshot").await;
+    assert_eq!(
+        still_connected.1["workers"][0]["metrics"]["latest"]["sampleSeq"],
+        1
+    );
+    // Ending the connection drops the snapshot: the next connection has none until it
+    // reports a heartbeat, and nothing is reconstructed or replayed.
     drop(socket);
-
-    let first = hub
-        .get_admin(&format!(
-            "/v1/workers/{worker_id}/metrics/history?fromMs=0&toMs=10000&limit=2"
-        ))
-        .await;
-    assert_eq!(first.0, 200, "{}", first.1);
-    assert_eq!(first.1["samples"].as_array().unwrap().len(), 2);
-    assert_eq!(first.1["samples"][0]["sampleSeq"], 1);
-    assert!(first.1["samples"][0]["acceptedAtMs"].is_i64());
-    assert_eq!(first.1["nextAfterSeq"], 2);
-
-    let second = hub
-        .get_admin(&format!(
-            "/v1/workers/{worker_id}/metrics/history?fromMs=0&toMs=10000&limit=2&afterSeq=2"
-        ))
-        .await;
-    assert_eq!(second.0, 200, "{}", second.1);
-    assert_eq!(second.1["samples"][0]["sampleSeq"], 3);
-    assert_eq!(second.1["nextAfterSeq"], serde_json::Value::Null);
-
-    for bad in [
-        "?fromMs=10&toMs=1",
-        "?fromMs=0&toMs=10&limit=0",
-        "?fromMs=0&toMs=10&limit=1001",
-        "?fromMs=0&toMs=10&unknown=1",
-        "?fromMs=-1",
-        "?fromMs=0&toMs=99999999999999",
-    ] {
-        let response = hub
-            .get_admin(&format!("/v1/workers/{worker_id}/metrics/history{bad}"))
-            .await;
-        assert_eq!(response.0, 400, "{bad}: {}", response.1);
+    let worker = WorkerId::new(&worker_id);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while hub.state().is_online(&worker) && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
-
-    // The history route is Owner/Admin only; a Worker credential is refused.
-    let worker_read = hub
-        .request(
-            "GET",
-            &format!("/v1/workers/{worker_id}/metrics/history"),
-            Some(&credential),
-            None,
-            None,
-        )
-        .await;
-    assert_eq!(worker_read.0, 403, "{}", worker_read.1);
-
-    let unknown = hub
-        .get_admin("/v1/workers/9999999999990000/metrics/history")
-        .await;
-    assert_eq!(unknown.0, 404, "{}", unknown.1);
-}
-
-#[tokio::test]
-async fn snapshot_and_worker_detail_expose_only_the_latest_sample_and_freshness() {
-    let hub = start().await;
-    let (worker_id, credential, _socket, connection) = hub.enrolled().await;
-    let accepted = hub
-        .post_worker(
-            "/v1/worker/metrics",
-            &credential,
-            &connection,
-            &body(vec![sample(1, 1_000), sample(7, 7_000), sample(3, 3_000)]),
-        )
-        .await;
-    assert_eq!(accepted.0, 200, "{}", accepted.1);
-
-    let snapshot = hub.get_admin("/v1/snapshot").await;
-    assert_eq!(snapshot.0, 200, "{}", snapshot.1);
-    let worker = snapshot.1["workers"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|worker| worker["workerId"] == worker_id)
-        .expect("the Worker is projected");
-    assert_eq!(worker["metrics"]["latest"]["sampleSeq"], 7);
-    assert_eq!(worker["metrics"]["latest"]["scope"], "container");
-    assert_eq!(worker["metrics"]["freshness"], "fresh");
-    assert!(
-        worker["metrics"]["samples"].is_null(),
-        "the Snapshot never embeds history"
-    );
-
-    let detail = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
-    assert_eq!(detail.0, 200, "{}", detail.1);
-    assert_eq!(detail.1["worker"]["metrics"]["latest"]["sampleSeq"], 7);
-    assert_eq!(detail.1["worker"]["metrics"]["freshness"], "fresh");
+    let after = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
+    assert_eq!(after.1["worker"]["metrics"]["freshness"], "neverReported");
+    assert!(after.1["worker"]["metrics"]["latest"].is_null());
+    let _ = credential;
 }

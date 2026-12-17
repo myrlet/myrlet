@@ -53,11 +53,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     },
     [setProjection],
   );
-  // Both inventory surfaces observe the same latest sample and SSE invalidations.
-  const setMetricsVisible = hub.setMetricsVisible;
-  useEffect(() => {
-    setMetricsVisible?.(workersOpen || projection === "workers");
-  }, [setMetricsVisible, workersOpen, projection]);
   /** Chrome joins the inert background while the workbench is modal. */
   const atlasRef = useRef<TaskGraphControls | null>(null);
   const settingsTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -159,7 +154,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       refreshRevision={hub.refreshRevision}
       workerRevision={hub.workerRevision}
       onFetchWorkerDetail={hub.fetchWorkerDetail}
-      onFetchWorkerMetricsHistory={hub.fetchWorkerMetricsHistory}
       onSelectTask={(id, order) => navigation.open(id, "Workers", order)}
       onFocusWorker={focusWorkerTasks}
       onCopyText={copyText}

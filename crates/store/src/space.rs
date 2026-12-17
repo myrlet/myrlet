@@ -171,7 +171,9 @@ fn load_space(conn: &Connection, id: &SpaceId) -> Result<Option<Space>, StoreErr
 /// Whether any Task, terminal included, still references `id`.
 fn space_in_use(conn: &Connection, id: &SpaceId) -> Result<bool, StoreError> {
     let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM tasks WHERE space_id = ?1",
+        "SELECT (SELECT COUNT(*) FROM tasks WHERE space_id = ?1) \
+              + (SELECT COUNT(*) FROM schedules \
+                 WHERE json_extract(definition_json, '$.spaceId') = ?1)",
         params![id.as_str()],
         |row| row.get(0),
     )?;

@@ -182,36 +182,6 @@ mod tests {
     }
 
     #[test]
-    fn device_state_410_keeps_the_server_code() {
-        for code in ["DeviceAuthorizationExpired", "DeviceAuthorizationConsumed"] {
-            let body = format!(r#"{{"error":"{code}","message":"terminal device state"}}"#);
-            let error = ClientError::from_http_response(410, body.as_bytes());
-            let ClientError::Http {
-                status,
-                code: actual,
-                ..
-            } = &error
-            else {
-                panic!("expected an HTTP error for {code}: {error:?}");
-            };
-            assert_eq!(*status, 410);
-            assert_eq!(actual, code);
-        }
-
-        let error = ClientError::from_http_response(410, b"not json");
-        let ClientError::Http {
-            status,
-            code: fallback,
-            ..
-        } = &error
-        else {
-            panic!("expected an ordinary HTTP error for a body-less 410: {error:?}");
-        };
-        assert_eq!(*status, 410);
-        assert_eq!(fallback, "Gone");
-    }
-
-    #[test]
     fn structured_error_fields_are_parsed() {
         let error = ClientError::from_http_response(
             400,

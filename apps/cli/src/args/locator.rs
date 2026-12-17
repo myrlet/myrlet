@@ -15,7 +15,8 @@ pub enum Target {
     Space(String),
     Prompt(String),
     Capability(String),
-    Device(String),
+    Schedule(String),
+    CredentialIssue,
     Credential(String),
     Policy,
     WebToken,
@@ -34,9 +35,11 @@ impl Target {
             Some(("space", id)) => space_id(id).map(Self::Space),
             Some(("prompt", id)) => prompt_id(id).map(Self::Prompt),
             Some(("capability", name)) => capability_name(name).map(Self::Capability),
-            Some(("device", id)) => short_token("device request ID", id).map(Self::Device),
+            Some(("schedule", id)) => schedule_id(id).map(Self::Schedule),
             Some(("credential", id)) => short_token("credential ID", id).map(Self::Credential),
             _ => Ok(match raw {
+                "schedule" => Self::Schedule("schedule".to_string()),
+                "credential" => Self::CredentialIssue,
                 "policy" => Self::Policy,
                 "webtoken" => Self::WebToken,
                 "password" => Self::Password,
@@ -53,7 +56,8 @@ impl Target {
             Self::Space(_) => "Space",
             Self::Prompt(_) => "Prompt",
             Self::Capability(_) => "capability",
-            Self::Device(_) => "device",
+            Self::Schedule(_) => "schedule",
+            Self::CredentialIssue => "credential",
             Self::Credential(_) => "credential",
             Self::Policy => "policy",
             Self::WebToken => "webtoken",
@@ -93,6 +97,17 @@ fn space_id(raw: &str) -> Result<String, String> {
     Ok(raw.to_string())
 }
 
+/// A canonical Schedule ID (16 Crockford Base32 characters).
+fn schedule_id(raw: &str) -> Result<String, String> {
+    let id = protocol::ScheduleId::new(raw);
+    if !id.is_canonical() {
+        return Err(format!(
+            "a Schedule ID must be 16 Crockford Base32 characters, got {raw:?}"
+        ));
+    }
+    Ok(id.as_str().to_string())
+}
+
 /// A Prompt ID in its canonical form.
 fn prompt_id(raw: &str) -> Result<String, String> {
     protocol::PromptScope::parse(raw)
@@ -112,7 +127,7 @@ pub(super) fn capability_name(raw: &str) -> Result<String, String> {
     Ok(raw.to_string())
 }
 
-/// A short ASCII token (a device request ID or credential ID).
+/// A short ASCII token (for example a credential ID).
 fn short_token(kind: &str, raw: &str) -> Result<String, String> {
     if raw.is_empty()
         || raw.len() > 128

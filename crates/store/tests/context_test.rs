@@ -246,7 +246,7 @@ async fn claim_captures_the_three_prompts_and_replay_is_immutable() {
             SpaceId::new("release-1"),
             worker.clone(),
             PutSpaceGrantRequest {
-                level: SpaceAccessLevel::Execute,
+                level: SpaceAccessLevel::Collaborate,
             },
             T0,
         )

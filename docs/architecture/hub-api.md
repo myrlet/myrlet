@@ -28,7 +28,7 @@ Every error body may also carry these optional, omitted-when-absent fields:
 
 A `400 InvalidInput` names the offending `param` or `field` where the Hub can identify it (malformed path identifiers, out-of-range query bounds, duplicate or unknown query parameters); a `400 BadRequest` covers a structurally invalid JSON body and reports the serde message (bounded) so the client can see which field or type was wrong. A malformed identifier in the path is `400 InvalidInput`; a syntactically valid identifier that is simply outside the caller's visibility boundary still follows its route's concealment rule (`404 NotFound`). Query bounds such as `limit` and `maxDepth` are rejected when out of range and never silently clamped.
 
-`401 Unauthorized` means the credential is missing, unknown, revoked, or otherwise invalid; it never names a tier. For bearer-authenticated CLI and Worker requests, it distinguishes a missing `Authorization` header, a header that is not `Bearer <token>`, and an unknown token in its `message`. Browser requests authenticate with the Web Admin cookie and receive `401` when that cookie is missing, invalid, or revoked. `403 Forbidden` means the credential authenticated but its authority is insufficient. A tier denial carries `requiredTier` / `currentTier`; an owner-tier Worker without authority on the Task receives `403 NotTaskOwner` with no tier fields. Claim admission without the Task Space's `execute` grant returns `403 Forbidden`; live control without Task write authority or a Space `collaborate` grant returns `403 NotTaskOwner`. `404 NotFound` may conceal a Task or Space outside a Worker's visibility boundary. A `405 MethodNotAllowed` carries an `Allow` header listing the methods the matched route accepts.
+`401 Unauthorized` means the credential is missing, unknown, revoked, or otherwise invalid; it never names a tier. For bearer-authenticated CLI and Worker requests, it distinguishes a missing `Authorization` header, a header that is not `Bearer <token>`, and an unknown token in its `message`. Browser requests authenticate with the Web Admin cookie and receive `401` when that cookie is missing, invalid, or revoked. `403 Forbidden` means the credential authenticated but its authority is insufficient. A tier denial carries `requiredTier` / `currentTier`; a Worker-tier credential without `collaborate` on the Task's Space receives `403 NotTaskOwner` for live control with no tier fields. Claim admission requires the Task Space's `collaborate` grant (a denial is `403 Forbidden`); a Worker-tier credential on a coordination write receives a tier denial. `404 NotFound` may conceal a Task or Space outside a Worker's visibility boundary. A `405 MethodNotAllowed` carries an `Allow` header listing the methods the matched route accepts.
 
 Space catalog failures use `409 SpaceExists`, `409 SpaceProtected`, and `409 SpaceInUse`, or `400 InvalidInput` for invalid fields. A Task referencing an unknown `spaceId` is `400 InvalidInput`. A first claim whose Context snapshot exceeds the fixed budget leaves the Task `queued` and returns `409 ContextSnapshotTooLarge`, naming the measured size and limit in its message. Deliverable and Artifact validation, size, and integrity errors are defined in [Deliverable Artifact and Link reporting](#deliverable-artifact-and-link-reporting).
 
@@ -38,15 +38,15 @@ Capability management returns `409 CapabilityExists` when the name is already li
 
 The Hub authenticates either the Admin principal or a Worker principal. A Worker principal has a server-controlled `permissionTier` of `worker` or `owner`; both tiers use the same Worker credential and `workerId`.
 
-- **Worker-tier credential:** Worker-bound claim/report operations; full read of Tasks claimed by that Worker and Tasks in Spaces where it holds `read`, `execute`, or `collaborate`; one-hop limited summaries only for direct relatives in readable Spaces; claim admission only with Space `execute`; live Append/Close only with Space `collaborate` on the Task's Space.
+- **Worker-tier credential:** Worker-bound claim/report operations; full read of Tasks claimed by that Worker and Tasks in Spaces where it holds `read` or `collaborate`, in full, including Rounds, Activity, Result, Artifacts, the raw archive, and related summaries. `general` grants this to every approved Worker.
 - **Owner-tier Worker credential:** all Worker operations plus global Task reads, Task coordination writes under the Task ownership rules, and read-only Worker operational and reported Task runtime observability. Owner global reads are not restricted by Space grants.
 - **Admin credential:** a per-device CLI bearer credential or the single Web Admin cookie; either authorizes global reads, all Task coordination writes, and Worker/system administration. Admin cannot impersonate a Worker for WSS, claims, Lifecycle, Progress, Result, Activity, or cancellation acknowledgements. Hub Local Root is not an HTTP credential and is not accepted by any route.
 
 Worker read authorization is established by the Task's claim (`claimedWorkerId`) or by the Worker's current grant on the Task's [Space](spaces.md#worker-space-grants), never by `preferredWorkerId` or by a parent, child, related-Task, dependency, or Task-ID relation. A claim keeps its own Task readable and reportable even after a Space grant is revoked. Related entries attached to a full read are limited to the direct parent, children, dependencies, and dependents whose own Space the Worker may read; edges never widen the Space boundary, and visibility does not expand recursively.
 
-Task writes require **authority on the Task**: a Worker may manage a Task only if it is the effective owner of that Task or of an ancestor (see [Authorization — Task ownership](authorization.md#task-ownership)). Live Append/Close control additionally accepts a Worker with `collaborate` on the Task's Space. The Worker executing a Task gains no Task-management authority from its claim.
+Task writes require coordination authority: an Owner-tier Worker or the Admin may edit, cancel, take ownership of, and manually trigger any Task regardless of `ownerWorkerId`. Task owner assignment is coordination metadata, not an authorization boundary, and creator provenance (`createdByWorkerId`) is immutable. Live Task control additionally accepts a Worker with `collaborate` on the Task's Space; `read` alone cannot claim or control. A Worker-tier credential is refused coordination writes with a tier denial.
 
-Global fleet reads and streams remain Owner/Admin-only. A Worker credential can list and read Tasks only in readable Spaces, and can list only Spaces it may read. A valid credential that lacks the required tier receives `403 Forbidden`; a Worker without Task authority receives `403 NotTaskOwner`; a Space `execute` denial returns `403 Forbidden`; a Task or Space outside the Worker's visibility boundary returns `404 NotFound`. For Worker submission or bundle import under a missing parent, the authority check returns `403 NotTaskOwner` before revealing existence. Invalid or missing credentials return `401 Unauthorized`.
+Global fleet reads and streams remain Owner/Admin-only. A Worker credential can list and read Tasks only in readable Spaces, and can list only Spaces it may read. A valid credential that lacks the required tier receives `403 Forbidden`; a Worker without Task authority receives `403 NotTaskOwner`; a Space `collaborate` denial returns `403 Forbidden` on claim admission or `403 NotTaskOwner` on live control; a Task or Space outside the Worker's visibility boundary returns `404 NotFound`. For Worker submission or bundle import under a missing parent, the authority check returns `403 NotTaskOwner` before revealing existence. Invalid or missing credentials return `401 Unauthorized`.
 
 Admin CLI bearer credentials and the Web Admin cookie authenticate the same distinct Admin principal. The Admin CLI verifier is checked before the Worker verifier, so an Admin token collision can never authenticate as a Worker. Admin CLI bearers are never accepted on Worker-only paths (WSS, claims, Lifecycle, Progress, Result, Activity, Deliverable writes). The Web Admin cookie is accepted only for same-origin browser requests. Hub Local Root is available only through the local operating-system control path and is never accepted over HTTP. The full tier and credential lifecycle rules live in [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers) and [Authorization — Admin credential lifecycle](authorization.md#admin-credential-lifecycle).
 
@@ -169,14 +169,10 @@ Rounds are durable Task-local children read only through bounded routes; there i
 
 | Method & Path | Authorization and contract |
 | --- | --- |
-| `POST /v1/auth/device-requests` | Public Device Authorization start; no request body. Returns `201 { requestId, deviceCode, userCode, verificationUrl, expiresAtMs, pollIntervalSeconds }`. `deviceCode` is a high-entropy secret held only in CLI process memory; `userCode` and `requestId` are short-lived approval identifiers. Creation uses the [fixed Device Authorization lifetime, polling interval, and Hub-wide creation rate](storage.md#fixed-constants); over-limit creation returns `429 DeviceAuthorizationRateLimited`. |
-| `POST /v1/auth/device-token` | Device Authorization poll/redeem; no request body, requires `Authorization: Device <deviceCode>`. Returns `202 { status: "pending", pollIntervalSeconds }` while awaiting approval, or `200 { status: "approved", credentialId, credential }` exactly once after approval. While the request row is retained, denied or consumed requests return `403 DeviceAuthorizationDenied` or `410 DeviceAuthorizationConsumed` respectively, even after expiry; an expired pending or approved request returns `410 DeviceAuthorizationExpired`. Unknown codes, including codes whose rows have been swept, return `401 Unauthorized`. The CLI stops on a terminal response and respects the returned polling interval. The device code is never logged and is not accepted on any other route. |
 | `POST /v1/auth/web/login` | Public same-origin login using `Content-Type: application/x-www-form-urlencoded` with one `password` field carrying the shared Web login credential (random Web Admin Token or chosen passphrase). This native-form endpoint is the sole exception to authentication-before-body-parsing: it enforces the global request-body bound (8 KiB for the form) and same-origin `Origin` check, reads and verifies the credential, then returns `303 See Other` to `/` with the `myrlet_admin` cookie set to a **new opaque browser session**, never to the submitted credential. Passphrase verification is salted, costed, and bounded to four concurrent derivations; the bounded form is read before a derivation slot is taken. The request body is never logged. An invalid or absent credential returns `303 See Other` to the fixed `/?sign-in=failed` marker with no cookie, so the browser stays on the login form and the generic message never includes the submitted credential. |
 | `POST /v1/auth/web/logout` | Public same-origin logout; no body required. Enforces the same same-origin `Origin` check as login (a missing or mismatched `Origin` is refused). Ends the presented browser session server-side and clears this browser's `myrlet_admin` cookie with an expired value, returning `204`; it does not rotate or revoke the shared Web login credential. |
-| `GET /v1/admin/device-requests` | Admin CLI bearer or Web Admin cookie. Lists pending requests as `{ requests: [{ requestId, userCode, createdAtMs, expiresAtMs }] }`; never returns device codes. |
-| `POST /v1/admin/device-requests/{requestId}/approve` | Admin CLI bearer or Web Admin cookie. Approves one pending request and returns `204`. Local Root uses the local socket, not this HTTP route. |
-| `POST /v1/admin/device-requests/{requestId}/deny` | Admin CLI bearer or Web Admin cookie. Denies one pending request and returns `204`. |
-| `GET /v1/admin/credentials` | Admin CLI bearer or Web Admin cookie. Lists `{ credentials: [{ credentialId, createdAtMs }] }`; never returns token material. |
+| `GET /v1/admin/credentials` | Admin CLI bearer or Web Admin cookie. Lists issued per-device CLI credentials as `{ credentials: [{ credentialId, createdAtMs }], currentCredentialId? }`; `currentCredentialId` names the Admin CLI bearer when the request authenticated with one and is omitted for a Web session; never returns token material. |
+| `POST /v1/admin/credentials` | Admin CLI bearer or Web Admin cookie. Issues one new per-device Admin CLI credential, generates the secret once, returns `201 { credentialId, credential }` once, and persists only its SHA-256 verifier. This authenticated Admin operation replaces Device Authorization; there is no unauthenticated request, polling, or approval endpoint. |
 | `DELETE /v1/admin/credentials/{credentialId}` | Admin CLI bearer or Web Admin cookie. Revokes another CLI credential and returns `204`; attempting to revoke the credential authenticating the request returns `403 CannotRevokeOwnCredential`. |
 | `POST /v1/admin/web-token/rotate` | Admin CLI bearer only; Web browser session is not accepted for this route so the shared credential is never returned to frontend JavaScript. Replaces the shared credential with a fresh random Web Admin Token, deletes every browser session, and returns `{ webAdminToken }` once; the CLI displays it once to the terminal and never persists or logs it. Returns `409 WebAdminTokenNotProvisioned` if no shared credential exists; Local Root creates the initial credential (token or passphrase) and may create or rotate either mode through the local socket. |
 
@@ -199,44 +195,55 @@ Local Root has no HTTP route. `myrlet --local ...` connects to `$MYRLET_HOME/hub
 | `GET /v1/events` | Owner/Admin. [Live invalidation](#live-invalidation) only. |
 | `GET /v1/workers` | Owner/Admin. The shared operational list view. Each entry is `SnapshotWorker`: connectivity and approval status, scheduling-relevant inventory (`slots`, `capabilities`, ordered `executors` with their advisory `models`), the derived `unknownCapabilities` list, the latest resource-metric sample with freshness, `permissionTier`, and the Worker `name` and `roles`. The list omits the three detail-only fields — `claimableTaskIds`, `createdAtMs`, and `rotatedAtMs` — which appear only on `GET /v1/workers/{id}`. For an Owner, `claimableTaskIds` is an empty list and both timestamps are absent; Admin additionally receives the credential lifecycle times. |
 | `GET /v1/workers/{id}` | Owner/Admin. Returns `WorkerDetailView`: `worker` is the same `SnapshotWorker` entry as the list, including the latest resource-metric sample and freshness, and `claimableTaskIds` is always present — an empty `[]` for an Owner. Admin additionally receives the credential lifecycle times: `createdAtMs` is always present in the Admin view, while `rotatedAtMs` is omitted (not `null`) until a rotation timestamp exists, and `claimableTaskIds` carries the bounded list of that Worker's claimable Task IDs (empty when it may not claim), using the same configured eligibility predicate as wakeup, claim admission and `onlineEligibleWorkerCount` (plus queued/dependency readiness), including completion-policy Executor compatibility. See [Wakeup and claim](worker-protocol.md#wakeup-and-claim). |
-| `GET /v1/workers/{id}/metrics/history` | Owner/Admin. Bounded, paginated raw resource-metric history over a requested observation-time range, ordered by `sampleSeq`. Served entirely from Hub storage; the Hub never contacts the Worker. |
 | `GET /v1/settings/security-trust` | Admin only. Read the Hub-wide trust policy `requireWorkerApproval`. Its semantics are owned by [Authorization — Worker trust and approval](authorization.md#worker-trust-and-approval). |
 | `GET /v1/capabilities` | Any authenticated tier. Returns `[{ name, description }]`. See [Authorization — Capability list](authorization.md#capability-list). |
 | `GET /v1/spaces` | Owner/Admin receive the whole Space catalog, id-ordered. A Worker receives only Spaces where it holds `read` or higher. See [Spaces](spaces.md). |
 | `GET /v1/spaces/{id}` | Owner/Admin read any Space; a Worker with `read` reads one Space, otherwise `404 NotFound`. |
 | `GET /v1/spaces/{id}/grants` | Owner/Admin. Explicit per-Worker grants for one Space, Worker-ID ordered. |
-| `PUT /v1/spaces/{id}/grants/{workerId}` | Admin only. Create or change one explicit grant `{ level: "read" | "execute" | "collaborate" }`. `general` is immutable by default; same level is idempotent; emits `space.changed`. |
+| `PUT /v1/spaces/{id}/grants/{workerId}` | Admin only. Create or change one explicit grant `{ level: "read" \| "collaborate" }`. `general` is immutable by default; same level is idempotent; emits `space.changed`. |
 | `DELETE /v1/spaces/{id}/grants/{workerId}` | Admin only. Revoke one explicit grant; absent grant is `404`; emits `space.changed`. |
 | `GET /v1/prompts` | Owner/Admin. Configured scoped Prompts as `{ id, name, byteLength, isDefault, createdAtMs, updatedAtMs }`, id-ordered. `isDefault` is derived from the shipped Hub template and the effective Hub text. See [Scoped Prompts and Context](context.md#management). |
 | `GET /v1/prompts/{id}` | Owner/Admin. One Prompt including its `text` and derived `isDefault`; a `space:` or `worker:` scope whose Space or Worker does not exist, and an unconfigured Prompt, are `404 NotFound`. |
 | `GET /v1/stats` | Owner/Admin. Lightweight read-only Hub operations overview: online/offline Worker counts, Task counts per status, and queued-wait counts. See [Hub operations statistics](#hub-operations-statistics). |
 
-### Task Coordination (Owner-tier Worker credential or Admin, subject to Task ownership)
+### Task Coordination (Owner-tier Worker credential or Admin, and standalone Schedules)
 
 `TaskReceipt` carries `{ id, status, ownerWorkerId }` at commit. `status` is null for coordination groups. Read current state by ID after a write. Draft creation, edits, cancellation and takeover return this receipt directly. Submission nests it as `task` alongside `eligible`. Import returns receipts in input order as `tasks`, plus `eligibleTaskIds` and `clientRefToTaskId`. Replaying a key returns the original outcome even after later state changes. Detail, list and related reads expose `kind` and `status` together as defined in the [Task model](task-model.md#coordination-only-parents).
 
 | Method & Path | Purpose |
 | --- | --- |
 | `POST /v1/tasks` | Submit one Task, authorizing execution (`Idempotency-Key` required). Returns `SubmitTaskResponse { task, eligible }`. Readiness rules are owned by [Task model — Submission and readiness](task-model.md#submission-and-readiness). |
-| `POST /v1/tasks/drafts` | Create one Task as `draft` without authorizing execution (`Idempotency-Key` required). The body is a `TaskDefinition` in which `title` is required and `prompt` may be blank only for an unscheduled draft. Returns `201` with a `TaskReceipt`. See [Task model — Draft Capture, Trigger, and Repeat](task-model.md#draft-capture-trigger-and-repeat). |
-| `POST /v1/tasks/{id}/trigger` | Manually release an existing `draft` Task under its existing ID (`Idempotency-Key` required). Validates the executable definition and applies the ordinary dependency-readiness rule. Returns `TriggerTaskResponse { taskId, status, nextDraftId }`; `nextDraftId` names the one successor draft created by a repeat draft and is `null` for an ordinary draft. A non-draft, terminal, or already released Task is `409 InvalidTransition`; an incomplete definition is `400 InvalidInput`. |
+| `POST /v1/tasks/drafts` | Create one Task as `draft` without authorizing execution (`Idempotency-Key` required). The body is a `TaskDefinition` in which `title` is required and `prompt` may be blank while the Task remains a manual draft. Returns `201` with a `TaskReceipt`. See [Task model — Draft Capture and Manual Trigger](task-model.md#draft-capture-and-manual-trigger). |
+| `POST /v1/tasks/{id}/trigger` | Manually release an existing `draft` Task under its existing ID (`Idempotency-Key` required). Validates the executable definition and applies the ordinary dependency-readiness rule. Returns `TriggerTaskResponse { taskId, status }`; no successor Draft is created. See [Task model — Draft Capture and Manual Trigger](task-model.md#draft-capture-and-manual-trigger). |
 | `PATCH /v1/tasks/{id}` | Partial pending edit of mutable `TaskDefinition` fields or `dependencies` on an unclaimed Task (`Idempotency-Key` required), merged inside the Hub transaction; returns a `TaskReceipt`. `kind`, `parentTaskId`, `sourceTaskId`, and `clientRef` are immutable. See [Task model — Edits to an unclaimed Task](task-model.md#edits-to-an-unclaimed-task). |
 | `POST /v1/tasks/{id}/cancel` | Cancel any non-terminal execution Task (`Idempotency-Key` required); a coordination Task is `409 InvalidTransition`. The optional `reason` is at most 4 KiB; a longer value is `400 InvalidInput`. |
 | `POST /v1/tasks/{id}/control` | Relay live `append`, `interrupt` (CLI: `pause`), or graceful `close` control to the claiming Worker's live native execution. See [Live Task control](#live-task-control). |
 | `POST /v1/tasks/{id}/owner` | Take ownership of a Task (`Idempotency-Key` required); emits `task.owner_changed`. See [Authorization — Task ownership](authorization.md#task-ownership). |
 | `POST /v1/task-bundles/import` | Atomically submit up to 100 Tasks with local `clientRef` resolution (`Idempotency-Key`). See [Task model — Task Bundle Import](task-model.md#task-bundle-import). |
 
-This tier exposes the Task coordination operations already defined by the [Task model](task-model.md). It does not introduce a separate dispatch or assignment API; Workers still claim queued Tasks, and `preferredWorkerId` remains a soft preference. Draft creation, editing, cancellation, and manual trigger use the same Task write authority and caller-scoped idempotency as the other coordination writes.
-
-Draft creation and PATCH accept `triggerAtMs` and `repeatEverySeconds` under the [Task model](task-model.md#draft-capture-trigger-and-repeat). Read the schedule on the Task definition and Task summaries. Only the [direct effective owner](authorization.md#standing-draft-authority) may arm it. An Admin or ancestor attempting to arm it receives `403 Forbidden`.
+This tier exposes the Task coordination operations already defined by the [Task model](task-model.md). It does not introduce a separate dispatch or assignment API; Workers still claim queued Tasks, and `preferredWorkerId` remains a soft preference. Draft creation, editing, cancellation, manual trigger, and standalone Schedule management use Owner-tier or Admin coordination authority and caller-scoped idempotency as the other coordination writes.
 
 A manual trigger returns:
 
 ```json
-{ "taskId": "ABCDEFGHJKMNPQRS", "status": "queued", "nextDraftId": "ABCDEFGHJKMNPQRT" }
+{ "taskId": "ABCDEFGHJKMNPQRS", "status": "queued" }
 ```
 
-`status` is `queued` when every declared dependency condition is already satisfied, otherwise `held`. `nextDraftId` is the one successor draft for a repeat draft and `null` otherwise.
+`status` is `queued` when every declared dependency condition is already satisfied, otherwise `held`. No successor Draft is created. Task scheduling fields (`repeat`, `triggerAtMs`, `repeatEverySeconds`) were removed; automatic release lives only in standalone Schedules.
+
+### Standalone Schedules
+
+Schedules are standalone records, not Tasks or Drafts. They require Owner-tier Worker or Admin coordination authority; a Worker-tier credential receives a tier denial. `Schedule` carries `{ id, name, enabled, nextTriggerAtMs, repeatEverySeconds, createdByWorkerId, createdAtMs, updatedAtMs, definition }`, where `nextTriggerAtMs` and `repeatEverySeconds` are nullable.
+
+| Method & Path | Purpose |
+| --- | --- |
+| `GET /v1/schedules` | Owner-tier/Admin only; a Worker-tier credential receives a tier denial. Ordered list of Schedules. |
+| `GET /v1/schedules/{id}` | Owner-tier/Admin only; a Worker-tier credential receives a tier denial. A malformed ID is `400 InvalidInput`, missing `404 NotFound`. |
+| `POST /v1/schedules` | Create one Schedule with `{ name, definition, nextTriggerAtMs, repeatEverySeconds?, enabled? }` (`Idempotency-Key` required). Emits `schedule.changed`; a replay returns the original Schedule. |
+| `PATCH /v1/schedules/{id}` | Edit `name`, `definition`, retime `nextTriggerAtMs` (number or null; retiming onto an already-recorded occurrence is `400 InvalidInput`), set/clear `repeatEverySeconds` (number or null), or pause/resume via `enabled` (`Idempotency-Key` required). Emits `schedule.changed`. |
+| `DELETE /v1/schedules/{id}` | Remove the Schedule record and return `{ id, removed: true }` (`Idempotency-Key` required); created Tasks remain ordinary Tasks. Emits `schedule.changed`. |
+
+Firing a due Schedule runs in one SQLite transaction that creates the Task (no Task owner assignment; creator provenance from the Schedule creator), records occurrence identity `(scheduleId, occurrenceAtMs)`, and advances or clears `nextTriggerAtMs`; a duplicate trigger recovery creates no second Task. A Schedule with an invalid template fails the transaction and creates no Task. A repeating Schedule advances to the first whole interval strictly after the firing time. A disabled Schedule is never due. See [Task model — Standalone Schedules](task-model.md#standalone-schedules).
 
 ### Admin Control Plane (`Authorization: Bearer <admin-token>`)
 
@@ -262,7 +269,6 @@ A manual trigger returns:
 | --- | --- |
 | `GET /v1/worker/connect` | Authenticated Worker WSS upgrade endpoint. |
 | `POST /v1/worker/claim` | Explicitly claim one `queued` Task for one Slot. |
-| `POST /v1/worker/metrics` | Append a bounded batch of Worker resource-metric samples for the authenticated Worker. |
 | `POST /v1/worker/tasks/{taskId}/lifecycle` | Submit one ordered `LifecycleReport` (Begin, Rejected, Closing, Settle, Finish) for a Task claimed by this Worker; returns a `LifecycleReceipt` with `duplicate`. |
 | `POST /v1/worker/tasks/{taskId}/progress` | Report the latest Harness-authored Progress for one Round of a Task claimed by this Worker. |
 | `POST /v1/worker/tasks/{taskId}/result` | Reconcile the Task-wide Markdown Result, or clear it, for a Task claimed by this Worker. |
@@ -278,7 +284,7 @@ The Admin principal is not accepted on Worker Control & Reporting routes.
 
 ## Live Task control
 
-`POST /v1/tasks/{id}/control` (Task write authority as for cancel, or a `collaborate` grant on the Task's Space; no `Idempotency-Key` — `requestId` is the end-to-end idempotency key). `read` and `execute` grants alone cannot control another live Task. The tagged `TaskControlRequest` carries one live operation:
+`POST /v1/tasks/{id}/control` (Owner-tier/Admin coordination authority, or a Worker with `collaborate` on the Task's Space; no `Idempotency-Key` — `requestId` is the end-to-end idempotency key). `read` alone cannot control another live Task. The tagged body carries `operation: append` with required `message` and optional `afterRound`, `operation: interrupt` with only `requestId` and `operation`, or `operation: close` with only `requestId` and `operation`. An Interrupt on an already-`idle` Task is an idempotent local `accepted` without Worker relay; other unsupported states return `409 InvalidTransition`.
 
 ```json
 { "requestId": "req_7f3c", "operation": "append", "message": "Also update the changelog.", "afterRound": 2 }
@@ -296,11 +302,11 @@ The Admin principal is not accepted on Worker Control & Reporting routes.
 - Returns `200 TaskControlReply`:
 
 ```json
-{ "taskId": "ABCDEFGHJKMNPQRS", "requestId": "req_7f3c", "operation": "append", "outcome": "accepted", "delivery": "followUp", "startsRound": true, "roundNumber": 3 }
+{ "taskId": "ABCDEFGHJKMNPQRS", "requestId": "req_7f3c", "operation": "append", "outcome": "accepted", "startsRound": true, "roundNumber": 3 }
 ```
 
 The optional `roundNumber` is the actual running Round or the expected next Round; `startsRound` is `true` when an Append from Idle must open a new Round with an exact `requestId` match, and `false` when a Round is already open. A client correlates an idle-start request through `Round.requestId` and the durable claim `lastRejectedRequestId`; it never infers a new Round from a previous idle. An accepted Interrupt reply includes the interrupted Round number; an idempotent Interrupt on an already-Idle Task may omit it. Interrupt is accepted only for `running` (after native interruption and durable settlement) or `idle` (idempotent no-op); `starting`, `draft`, `queued`, `held`, `closing`, `finished`, and `cancelled` return `409 InvalidTransition`. A confirmed Interrupt returns the Task to `idle` while retaining the claim, Slot and Session, regardless of completion policy. Close `accepted` acknowledges the graceful drain request, never Finish; Close applies to live executions under either policy. Cancel requests immediate termination and stays a separate operation.
-- A Task that has no live claim answers `rejected` (`taskNotLive`); an Append whose `afterRound` no longer matches at the serialized boundary answers `rejected` (`roundMismatch`); a `process` Executor answers `unsupported` (`notInteractive`); an adapter without safe native interruption answers `unsupported` (`notSupported`); an offline claiming Worker answers `unavailable` (`workerOffline`). Interrupt timeout or a lost reply after possible native delivery is `uncertain`; it is never converted into success by a command-write ACK. The full outcome and `ControlReason` vocabulary is owned by [Worker protocol — Live Harness Control](worker-protocol.md#live-harness-control).
+- A Task that has no live claim answers `rejected` (`taskNotLive`); an Append whose `afterRound` no longer matches at the serialized boundary answers `rejected` (`roundMismatch`); a `process` Executor answers `unsupported` (`notInteractive`); an adapter without safe native interruption answers `unsupported` (`notSupported`); an offline claiming Worker answers `unavailable` (`workerOffline`). Interrupt timeout or a lost reply after possible native delivery is `uncertain`; it is never converted into success by a command-write ACK. An Append queued behind an unconfirmed Interrupt answers `rejected` (`interruptFailed`) without being relayed. The full outcome and `ControlReason` vocabulary is owned by [Worker protocol — Live Harness Control](worker-protocol.md#live-harness-control).
 - There is no paused Task status, offline control queue, or separate resume operation. `myrlet pause` is the CLI name for `operation: "interrupt"`; the existing `myrlet append` resumes an interrupted live execution. Worker-reported transitions emit `task.lifecycle` and retain input correlation. `workerOnline` and `controlAvailable` are separate freshness observations and never encode a control replay. Appended messages appear in the Task's Activity timeline once emitted by the Harness. All operations act only on the same live Task execution; none restores or reuses another Task's native Session. An Append accepted while idle moves the Task to `starting`; the next Round begins only on actual execution evidence, never speculatively from Append acceptance.
 
 ## Claiming a Task
@@ -312,7 +318,7 @@ The optional `roundNumber` is the actual running Round or the expected next Roun
 ```
 
 - The Worker credential identifies the claimant, and the request must carry the current connection token (`Myrlet-Connection-Id`); a missing or superseded token returns `409 StaleWrite`. See [Worker protocol — Current Connection](worker-protocol.md#current-connection).
-- The Hub also requires Worker approval and the Task Space's `execute` grant. In the same transaction it rechecks: Task `queued` with every dependency condition satisfied, no existing claim for the Task, `slotId` within `slot-1`…`slot-N` (from the latest reported inventory), every `requiredCapabilities` entry present in the Worker's reported capabilities, and any requested `executorKind` configured on the Worker (from the latest reported inventory) and compatible with the completion policy. A pending Worker is refused as `409 InvalidTransition`; an approved Worker without `execute` is refused as `403 Forbidden` even when capabilities match.
+- The Hub also requires Worker approval and the Task Space's `collaborate` grant. In the same transaction it rechecks: Task `queued` with every dependency condition satisfied, no existing claim for the Task, `slotId` within `slot-1`…`slot-N` (from the latest reported inventory), and no blocked Capability. Re-claiming an already claimed Task is `409 AlreadyClaimed`.
 - If `executorKind` is omitted the Hub resolves the Task's `preferredExecutorKind` when configured and compatible, else the Worker's first compatible configured kind; a preference never blocks a claim. A Process claim for manual completion or absence of a compatible kind is `409 InvalidTransition`, without committing the claim.
 - The claim commits the `task_claims` row, moves the Task to `starting`, and reserves the Slot. The single-writer transaction lets one racing claim win. A losing claimant receives `409 InvalidTransition` / `409 AlreadyClaimed`.
 - Replaying the claim for a Task still `starting` and claimed by the same Worker and Slot returns the same claim response, even after a Space-grant revocation. Terminal Tasks return `409 AlreadyClaimed`. A different Worker or Slot cannot recover that claim.
@@ -410,62 +416,13 @@ Returns `WorkerResultView { taskId, text, recordedAtMs, resultSha256 }` for the 
 
 `ActivityItem` carries `seq`, a tagged `kind` and its `data`, and optional `roundNumber`, `parentSeq`, `sourceId`, `sourceType`, `sourceSubtype` and `timestampMs`. Omitted or null `roundNumber` means unknown. The [Rust enum](../../crates/protocol/src/activity.rs) defines `lifecycle`, `message`, `reasoning`, `toolCall`, `backgroundTask`, `notification`, `error`, `output`, `unknown` and `omitted`. A tool carries native `name`, `status`, optional `input`, `output`, `isError`, `durationMs` and `progress`. The `output` kind carries a real (non-Assistant) final output as `data.text`, bounded by the Activity text limit; it is not a Round Result reference. The `omitted` payload reports `omittedBytes`. Read original output via the [raw archive](#raw-task-archive).
 
-### Worker resource metric reporting
+### Worker resource metrics
 
-`POST /v1/worker/metrics` appends resource samples for the authenticated Worker. The body is
-`{ "samples": [sample, …] }` with 1–240 samples ([fixed bounds](storage.md#fixed-constants));
-every sample carries the envelope from
-[Worker protocol — Worker resource metrics](worker-protocol.md#worker-resource-metrics).
+The Worker heartbeat carries an optional `metrics` field with one bounded sample envelope ([Worker protocol — Worker resource metrics](worker-protocol.md#worker-resource-metrics)). The Hub keeps only the latest accepted sample per connected Worker in memory, stamped with `acceptedAtMs` on ingestion; it never trusts the Worker for that stamp. A delayed older `sampleSeq` never moves the latest snapshot backwards, and an invalid sample is a protocol error.
 
-```json
-{
-  "sampleSeq": 42,
-  "sampledAtMs": 1796730000000,
-  "intervalMs": 10000,
-  "scope": "container",
-  "cpu": { "usageCores": 1.25, "capacityCores": 2.0 },
-  "memory": { "usedBytes": 1073741824, "capacityBytes": 4294967296 },
-  "disk": { "totalBytes": 107374182400, "availableBytes": 53687091200, "readBytesPerSecond": 102400, "writeBytesPerSecond": 204800 }
-}
-```
-
-The receipt reports the batch outcome:
-
-```json
-{ "accepted": 1, "duplicates": 0, "conflicts": [], "latestSampleSeq": 42 }
-```
-
-- **Append-only**: every accepted sample is stored independently; a new sample never
-  overwrites or erases an older one. The Hub adds `acceptedAtMs` on ingestion and never trusts
-  the Worker for that stamp.
-- **Idempotent retry**: `(workerId, sampleSeq)` is unique. A retry with identical content is
-  counted as a duplicate and changes nothing. Reusing a sequence with different content is
-  rejected for that sequence (`conflicts`), while the rest of the batch commits.
-- **Latest projection**: `latestSampleSeq` and every latest read use the highest accepted
-  `sampleSeq`; an out-of-order or late sample is retained but cannot move the latest view
-  backwards. Ordering never uses `sampledAtMs`.
-- **Fencing**: the write requires the Worker credential and the current
-  `Myrlet-Connection-Id`; a superseded connection receives `409 StaleWrite` and commits
-  nothing.
-- **Bounded batch**: sample count and request body are checked against the
-  [fixed bounds](storage.md#fixed-constants). A batch that inserts at least one sample emits one
-  `worker.metrics_reported { workerId, sampleSeq, accepted }` invalidation event; the Hub never fans
-  a full Snapshot out per sample.
-- **Freshness**: reads project `fresh`, `stale`, or `neverReported` from `acceptedAtMs` and the fixed
-  freshness budget, independently of whether the Worker is connected. See
-  [Worker protocol — Worker resource metrics](worker-protocol.md#worker-resource-metrics).
-
-`GET /v1/workers/{id}/metrics/history` returns one bounded page over a requested observation
-range. `fromMs` and `toMs` are nonnegative Unix-millisecond bounds (`toMs` defaults to now,
-`fromMs` to one hour earlier, and the span may not exceed 30 days); `afterSeq` continues
-strictly after a sequence; `limit` is 1–1000 (default 200). Samples are ordered by
-`sampleSeq` ascending. The response is
-`{ workerId, fromMs, toMs, samples: [sample + acceptedAtMs], nextAfterSeq }`, where
-`nextAfterSeq` is `null` on the last page. Unknown, repeated, reversed, or out-of-range query
-parameters are `400 InvalidInput`. Worker Detail and the Global Snapshot expose only the
-latest sample and freshness; the full history is this route's response.
-
-For `0.1.0` the public guides do not cover this API; add guide coverage when a client displays it.
+- **No HTTP metrics route and no history**: there is no `POST /v1/worker/metrics` write route, no `GET /v1/workers/{id}/metrics/history`, no `worker_metric_samples` table, no retention sweep, and no `worker.metrics_reported` event.
+- **Connection-scoped snapshot**: Worker list, Worker Detail, and the Global Snapshot expose only the latest sample record and freshness. Connection loss, replacement, or Hub restart forgets the snapshot so the next read is `neverReported` until the Worker reports another heartbeat sample. Collection continues with no browser or client connected.
+- **Freshness**: reads project `fresh`, `stale`, or `neverReported` from `acceptedAtMs` and the fixed freshness budget. See [Worker protocol — Worker resource metrics](worker-protocol.md#worker-resource-metrics).
 
 ### Deliverable Artifact and Link reporting
 
@@ -545,13 +502,13 @@ Snapshot is purely observational and never reserves capacity.
 
 ## Operator Inbox
 
-[Inbox authority](authorization.md#inbox-authority) applies to all routes. `POST /v1/inbox` accepts `{ markdown, taskId? }`. `PATCH /v1/inbox/{id}` takes exactly one of `{ markdown }` (replace), `{ append }` (concatenate verbatim), or `{ read }` (boolean). Each write requires `Idempotency-Key` and returns the committed message. Replaying an authorized write returns its original response without changing content or the marker. New content clears `readAtMs`. Content and the combined append result must be nonblank and at most 64 KiB UTF-8.
+[Inbox authority](authorization.md#inbox-authority) applies to all routes. `POST /v1/inbox` accepts `{ markdown, taskId? }` and requires `Idempotency-Key`. `PATCH /v1/inbox/{id}` accepts only `{ read }` (boolean), the Admin-only shared read marker, and requires `Idempotency-Key`. Inbox messages are immutable after creation: replacing or appending Markdown is removed and unknown PATCH fields are rejected. Each write returns the committed message; replaying an authorized write returns its original response without changing anything. Content must be nonblank and at most 64 KiB UTF-8.
 
-`GET /v1/inbox/{id}` returns `{ id, senderWorkerId, taskId, markdown, createdAtMs, updatedAtMs, readAtMs }`. `taskId` and `readAtMs` are nullable. `GET /v1/inbox` accepts `limit` (1–50, default 20) and opaque `cursor`, returning `{ messages, nextCursor }` in descending `(createdAtMs, id)` order with a null final cursor. The [encoded page bound](storage.md#fixed-constants) can shorten a page. Reads do not mark messages. Re-fetch visible pages on connection or Admin-only `inbox.changed` with empty payload after commit. The Snapshot contains no messages. Render Markdown as untrusted input and resolve Task references with separate authorized reads.
+`GET /v1/inbox/{id}` returns `{ id, senderWorkerId, taskId, markdown, createdAtMs, readAtMs }`. `taskId` and `readAtMs` are nullable; there is no `updatedAtMs`. `GET /v1/inbox` accepts `limit` (1–50, default 20) and opaque `cursor`, returning `{ messages, nextCursor }` in descending `(createdAtMs, id)` order with a null final cursor. The [encoded page bound](storage.md#fixed-constants) can shorten a page. Reads do not mark messages. Re-fetch visible pages on connection or Admin-only `inbox.changed` with empty payload after commit. The Snapshot contains no messages. Render Markdown as untrusted input and resolve Task references with separate authorized reads.
 
 ## Live invalidation
 
-`GET /v1/events` opens an authenticated live SSE subscription. On every open, including reconnect, fetch `GET /v1/snapshot` and refresh visible detail, Activity and metric queries. Coalesce hints by resource and repeat a read if a change arrived during it. Never apply payloads as authoritative patches. Refresh on visibility recovery and on explicit reload. A failed authentication requires a new login or an authorized credential.
+`GET /v1/events` opens an authenticated live SSE subscription. On every open, including reconnect, fetch `GET /v1/snapshot` and refresh visible detail and Activity queries. Coalesce hints by resource and repeat a read if a change arrived during it; the full contract lives below.
 
 The event name is `kind`. JSON data contains `kind`, `createdAtMs` and `payload`. Store mutations return invalidations to the caller for publication after commit. An unsuccessful transaction publishes nothing. There is no durable log, sequence, replay, gap detection or delivery guarantee. Query parameters and `Last-Event-ID` are rejected. The Hub retains a shared ring of 128 live signals. A lagging subscriber disconnects and recovers with HTTP. See [stream authorization](authorization.md#principals-and-permission-tiers).
 
@@ -559,6 +516,6 @@ The [Store kind list](../../crates/store/src/events.rs) identifies the wire kind
 
 ## Ingress Bounds and Shutdown
 
-- Authenticated routes verify the bearer token or browser session cookie **before** reading/parsing request bodies (`401` on invalid credentials). `POST /v1/auth/web/login` is the sole bounded-body exception because the submitted Web login credential is the secret being verified; it requires same-origin `Origin`, enforces the 8 KiB form limit, reads that body outside the global command pool before taking a four-slot KDF permit, keeps the permit with the blocking derivation, and never logs the body. Device polling authenticates `Authorization: Device <deviceCode>` before reading a body and has no body.
+- Authenticated routes verify the bearer token or browser session cookie **before** reading/parsing request bodies (`401` on invalid credentials). `POST /v1/auth/web/login` is the sole bounded-body exception because the submitted Web login credential is the secret being verified; it requires same-origin `Origin`, enforces the 8 KiB form limit, reads that body outside the global command pool before taking a four-slot KDF permit, keeps the permit with the blocking derivation, and never logs the body. There is no Device polling route.
 - Command requests enforce the fixed [ingress bounds](storage.md#fixed-constants) for body size, request timeout, and concurrency. The raw archive and Artifact download routes use a separate fixed download pool because each may buffer up to the fixed byte bound; their timeout bounds response preparation only, while the streamed body is bounded by holding the download permit for its lifetime. `/v1/health`, SSE, and WSS are excluded from request timeout and concurrency permits.
 - On `SIGTERM` / `SIGINT`, Hub stops admitting new mutations, drains in-flight requests up to `shutdownTimeoutMs` in `hub.yaml` (default 30 s per [Overridable defaults](storage.md#overridable-defaults)), and closes connections. The deadline covers the HTTP server, including streams. The process can exit while synchronous work is still running. A timeout proves neither rollback nor completion.

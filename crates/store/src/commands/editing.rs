@@ -10,9 +10,7 @@ use crate::capability::validate_required_capabilities as validate_capabilities;
 use crate::error::StoreError;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
-use crate::tasks::{
-    recompute_readiness, require_authority, validate_definition, validate_draft_definition,
-};
+use crate::tasks::{recompute_readiness, validate_definition, validate_draft_definition};
 use crate::TaskMutation;
 
 const OP_CREATE: &str = "tasks.submit";
@@ -88,7 +86,6 @@ pub fn update_task(
         let record: TaskReceipt = serde_json::from_str(&hit.response_json)?;
         return Ok((record, Vec::new(), true));
     }
-    require_authority(&tx, task_id, credential)?;
     let row = load_task(&tx, task_id)?;
     // A claimed or terminal Task keeps the execution context it was claimed with, so an
     // edit that races a claim fails here.
@@ -99,6 +96,7 @@ pub fn update_task(
         return Err(StoreError::InvalidTransition);
     }
     let mut def = row.definition()?;
+    apply_pending_update(&mut def, request);
     let edges_changed = if let Some(next) = &request.dependencies {
         let current = crate::reads::dependencies(&tx, task_id)?;
         let mut proposed = next.clone();
@@ -107,30 +105,10 @@ pub fn update_task(
     } else {
         false
     };
-    let schedule_patch = request.trigger_at_ms.is_some() || request.repeat_every_seconds.is_some();
-    if schedule_patch && row.status != Some(TaskStatus::Draft) {
-        return Err(StoreError::invalid("only a draft can have a schedule"));
-    }
-    // authenticate() already verified the current tier, credential and revocation.
-    let direct = caller.is_some() && caller == row.owner_worker_id.as_ref();
-    if !direct
-        && (request.trigger_at_ms.flatten().is_some()
-            || request.repeat_every_seconds.flatten().is_some())
-    {
-        return Err(StoreError::ScheduleOwnerRequired);
-    }
-    apply_pending_update(&mut def, request);
-    if !direct {
-        def.trigger_at_ms = None;
-        def.repeat_every_seconds = None;
-    } else if request.trigger_at_ms == Some(None) && request.repeat_every_seconds.is_none() {
-        def.repeat_every_seconds = None;
-    }
     if row.status == Some(TaskStatus::Draft) {
-        // A draft has not been authorized yet, so an unscheduled one may lack its prompt.
+        // A draft has not been authorized yet, so it may still lack its prompt.
         validate_draft_definition(&def)?;
     } else {
-        // Only a draft may carry a schedule; an unclaimed non-draft keeps none.
         validate_definition(&def)?;
     }
     validate_capabilities(&tx, &def)?;
@@ -240,15 +218,6 @@ fn apply_pending_update(def: &mut TaskDefinition, update: &PendingTaskUpdate) {
         if let Some(params) = value.parameters {
             def.execution.parameters = params;
         }
-    }
-    if let Some(value) = update.repeat {
-        def.repeat = value;
-    }
-    if let Some(value) = update.trigger_at_ms {
-        def.trigger_at_ms = value;
-    }
-    if let Some(value) = update.repeat_every_seconds {
-        def.repeat_every_seconds = value;
     }
     if let Some(value) = update.metadata {
         def.metadata = value;

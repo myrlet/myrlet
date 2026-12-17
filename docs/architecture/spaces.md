@@ -21,8 +21,8 @@ Each Space has a persistent per-Worker access grant with ordered levels:
 | Level | Authority in the Space |
 | --- | --- |
 | `read` | Discover Tasks and read their full records, including Rounds, Activity, Result, and Artifacts and the raw archive. |
-| `execute` | `read`, plus claim and run `queued` Tasks in the Space. |
-| `collaborate` | `execute`, plus Append to and gracefully Close another live Task in the same Space through the existing live control route. Close stays graceful and never finishes the Task. |
+
+| `collaborate` | `read`, plus claim and run `queued` Tasks in the Space and live Append/Interrupt/Close control of another live Task in the same Space through the existing live control route. Close stays graceful and never finishes the Task. |
 
 - `general` grants `collaborate` to every approved, unrevoked Worker; no explicit row is needed and its grant cannot be overridden or revoked through the API.
 - Every other Space is restricted by default. An Admin writes one explicit grant row keyed by `(spaceId, workerId)` with one of the three levels. Raising or lowering the level replaces the row; revoking deletes it.
@@ -53,7 +53,7 @@ The Space catalog is Hub data, not Worker inventory. A Worker credential sees on
 | `PATCH /v1/spaces/{id}` | Admin only | Update a present `name`. |
 | `DELETE /v1/spaces/{id}` | Admin only | Delete an unreferenced Space and its grants and Space Prompt. `general` returns `409 SpaceProtected`; a referenced Space returns `409 SpaceInUse`. |
 | `GET /v1/spaces/{id}/grants` | Owner/Admin | Explicit grants for the Space, Worker-ID ordered, as `{ spaceId, grants: [{ spaceId, workerId, level, createdAtMs, updatedAtMs }] }`. `general` has no explicit grants. |
-| `PUT /v1/spaces/{id}/grants/{workerId}` | Admin only | Create or change one explicit grant with `{ level: "read" \| "execute" \| "collaborate" }`. The same level is an idempotent read; an unknown Space or Worker is `404`; `general` is `400 InvalidInput`. |
+| `PUT /v1/spaces/{id}/grants/{workerId}` | Admin only | Create or change one explicit grant with `{ level: "read" \| "collaborate" }`. The same level is an idempotent read; an unknown or revoked Worker is `404 NotFound`; a `general` grant is `400 InvalidInput`; changing a level emits `space.changed`. |
 | `DELETE /v1/spaces/{id}/grants/{workerId}` | Admin only | Revoke one explicit grant and return `{ spaceId, workerId, removed: true }`. An absent grant is `404`; `general` is `400 InvalidInput`. |
 
 Every catalog change appends one `space.changed { id, removed }` event; unused Space Prompt rows are removed with the Space. Request validation is enforced at the storage interface, so no direct store caller can bypass the id, name, or grant rules.

@@ -121,7 +121,7 @@ async fn a_duplicate_cancellation_report_is_recorded_without_a_second_event() {
     // The Snapshot summary carries the cancellation answer, so an uncertain
     // cancellation stays visible without a second full Task read.
     let snapshot = store
-        .list_snapshot(HashSet::new(), 10, T0 + 3)
+        .list_snapshot(HashSet::new(), Default::default(), 10, T0 + 3)
         .await
         .unwrap();
     let summary = snapshot

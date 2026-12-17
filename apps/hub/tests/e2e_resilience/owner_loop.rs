@@ -54,14 +54,16 @@ async fn owner_continues_an_idle_manual_task_after_hub_restart() {
         "Review",
         "--prompt",
         "Review it",
-        "--repeat",
     ]);
     let id = draft["id"].as_str().unwrap();
     cli.run(&["--json", "update", id, "--completion-policy", "manual"]);
     let trigger = ["--json", "trigger", id, "--idempotency-key", "release"];
     let receipt = cli.run(&trigger);
     assert_eq!(receipt["taskId"], id);
-    let next = receipt["nextDraftId"].as_str().unwrap();
+    assert!(receipt.get("nextDraftId").is_none());
+    let listed = cli.run(&["--json", "list", "tasks"]);
+    assert_eq!(listed["totalTasks"], 1);
+    assert_eq!(listed["tasks"][0]["id"], id);
     let wait_idle = || {
         poll("idle status", Duration::from_secs(25), || {
             let detail = show(&cli, id);
@@ -75,8 +77,6 @@ async fn owner_continues_an_idle_manual_task_after_hub_restart() {
     // from a heartbeat sample.
     wait_idle();
     assert_eq!(cli.run(&trigger), receipt);
-    assert_eq!(show_status(&show(&cli, next)), "draft");
-    cli.run(&["--json", "cancel", next]);
 
     let wait = cli.try_run(&["--json", "watch", id, "--timeout", "1"]);
     assert_eq!(wait.status.code(), Some(8));

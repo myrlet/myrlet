@@ -1,7 +1,7 @@
 //! Shared cross-process harness: real binaries, spawned daemons, a loopback Hub, and a
 //! `myrlet` CLI bound to one disposable home.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -318,12 +318,12 @@ pub(crate) fn prepare_seeded_home(home: &Path, hub_url: &str) {
 
 /// Seed one Admin CLI credential into a fresh Hub data root before the Hub starts.
 ///
-/// The production bootstrap is `myrlet login` plus Local Root approval over
+/// The production bootstrap is `myrlet create credential --local` plus `myrlet login` over
 /// `hub/admin.sock`; Local Root accepts only UID 0, and the cross-process suite runs as an
 /// ordinary user. This precondition therefore inserts an ordinary revocable credential row
-/// of exactly the kind Device Authorization issues. The full Device Authorization and Local
-/// Root round trips are covered by the store, API, and CLI suites. The row is inserted with
-/// plain SQL so this synchronous helper never has to drive the store's async facade.
+/// of exactly the kind an authenticated Admin issuance creates. The full Local Root and
+/// issuance round trips are covered by the store, API, and CLI suites. The row is inserted
+/// with plain SQL so this synchronous helper never has to drive the store's async facade.
 fn seed_admin_credential(home: &Path) {
     use protocol::MyrletHome;
     let resolved = MyrletHome::resolve(Some(home)).expect("resolve home");
@@ -336,43 +336,46 @@ fn seed_admin_credential(home: &Path) {
 }
 
 /// Bootstrap one Admin CLI credential for an operator home over the Hub's local Root
-/// socket, exactly as a remote operator would: `login` plus `approve device:… --local`.
+/// socket: `create credential --local` issues it once and `login` stores it from stdin.
 #[allow(dead_code)]
 pub(crate) fn bootstrap_operator_credential(operator_home: &Path, hub_home: &Path, hub_url: &str) {
     let cli = binaries_myrlet();
-    let mut login = Command::new(&cli)
-        .args(["login"])
+    let issued = Command::new(&cli)
+        .args(["--json", "create", "credential", "--local"])
+        .env("MYRLET_HOME", hub_home)
+        .env("MYRLET_HUB_URL", hub_url)
+        .stdin(Stdio::null())
+        .output()
+        .expect("create local credential");
+    assert!(
+        issued.status.success(),
+        "Local Root credential issuance failed: {}",
+        String::from_utf8_lossy(&issued.stderr)
+    );
+    let receipt: serde_json::Value =
+        serde_json::from_slice(&issued.stdout).expect("credential json");
+    let credential_id = receipt["adminCredential"]["credentialId"]
+        .as_str()
+        .expect("credential id");
+    let credential = receipt["adminCredential"]["credential"]
+        .as_str()
+        .expect("credential");
+    let mut child = Command::new(&cli)
+        .args(["login", "--credential-id", credential_id])
         .env("MYRLET_HOME", operator_home)
         .env("MYRLET_HUB_URL", hub_url)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .expect("start auth login");
-    // Read the request ID line from the login CLI's stdout without blocking forever.
-    let stdout = login.stdout.take().expect("login stdout");
-    let reader = BufReader::new(stdout);
-    let mut request_id = None;
-    for line in reader.lines().map_while(Result::ok) {
-        if let Some(rest) = line.strip_prefix("  Request ID:  ") {
-            request_id = Some(rest.trim().to_string());
-            break;
-        }
-    }
-    let Some(request_id) = request_id else {
-        let _ = login.kill();
-        let _ = login.wait();
-        panic!("auth login did not print a request ID");
-    };
-    let approved = Command::new(&cli)
-        .args(["approve", &format!("device:{request_id}"), "--local"])
-        .env("MYRLET_HOME", hub_home)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .expect("approve device request");
-    assert!(approved.success(), "Local Root approval failed");
-    let status = login.wait().expect("login exit");
-    assert!(status.success(), "auth login did not complete");
+    writeln!(child.stdin.take().expect("login stdin"), "{credential}").expect("write secret");
+    let output = child.wait_with_output().expect("login exit");
+    assert!(
+        output.status.success(),
+        "auth login did not complete: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 /// The `myrlet` CLI next to the test's `hub` binary.

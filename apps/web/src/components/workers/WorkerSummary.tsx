@@ -27,7 +27,6 @@ import { HarnessGlyph, harnessName } from "./WorkerInventory";
 import { WorkerEditForm } from "./WorkerEditForm";
 import { Enrollment, WorkerFacts } from "./WorkerFacts";
 import { WorkerMetricsSection } from "./WorkerMetricsSection";
-import type { FetchWorkerMetricsHistory } from "./useWorkerMetricsHistory";
 import { useWorkerActions } from "./useWorkerActions";
 import { useWorkerDetail } from "./useWorkerDetail";
 
@@ -68,7 +67,6 @@ export interface WorkerDetailCanvasProps {
   readonly onRevokeWorker: (workerId: string) => Promise<void>;
   readonly onUpdateWorker: (workerId: string, request: WorkerUpdateRequest) => Promise<WorkerUpdateResponse>;
   readonly onFetchWorkerDetail: (workerId: string) => Promise<WorkerDetail>;
-  readonly onFetchWorkerMetricsHistory?: FetchWorkerMetricsHistory;
   /** Changes when the live stream (re)opens, on manual refresh and on visibility recovery. */
   readonly refreshRevision?: number;
   /** Changes when a Worker change hint arrives. */
@@ -89,7 +87,6 @@ export function WorkerDetailCanvas({
   onRevokeWorker,
   onUpdateWorker,
   onFetchWorkerDetail,
-  onFetchWorkerMetricsHistory,
   refreshRevision = 0,
   workerRevision = 0,
   onSelectTask,
@@ -352,12 +349,7 @@ export function WorkerDetailCanvas({
             : `${capacity} slots last reported`}
         <SlotBar worker={worker} assignments={assignments} onSelectTask={onSelectTask} />
       </section>
-      <WorkerMetricsSection
-        worker={worker}
-        online={online}
-        onFetchMetricsHistory={onFetchWorkerMetricsHistory}
-        refreshRevision={refreshRevision}
-      />
+      <WorkerMetricsSection worker={worker} online={online} />
 
       <div className="fleet-lower grid gap-5">
         <section className="fleet-executions" aria-label="Occupied slots">

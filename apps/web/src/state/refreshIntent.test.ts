@@ -72,20 +72,12 @@ describe("refreshIntentFor", () => {
     }
   });
 
-  it("reads the Snapshot for metrics when a view renders them", () => {
-    expect(refreshIntentFor("worker.metrics_reported")).toEqual(SNAPSHOT_ONLY);
-    expect(
-      refreshIntentFor("worker.metrics_reported", { metricsVisible: true }),
-    ).toEqual(SNAPSHOT_ONLY);
-  });
-
-  it("skips a metrics-only Snapshot read when no view renders metrics", () => {
-    expect(
-      refreshIntentFor("worker.metrics_reported", { metricsVisible: false }),
-    ).toEqual(NO_REFRESH);
+  it("reads the Snapshot for standalone Schedule changes", () => {
+    expect(refreshIntentFor("schedule.changed")).toEqual(SNAPSHOT_ONLY);
   });
 
   it("rechecks the browser session only on Web credential changes", () => {
+    expect(refreshIntentFor("admin.credential_issued")).toEqual(NO_REFRESH);
     expect(refreshIntentFor("admin.credential_revoked")).toEqual(NO_REFRESH);
     expect(refreshIntentFor("admin.web_token_changed")).toEqual(SNAPSHOT_ONLY);
   });
@@ -116,11 +108,11 @@ describe("mergeIntent", () => {
     ).toEqual({ selected: "full", settings: false, snapshot: true });
   });
 
-  it("keeps the Snapshot read when a skipped metrics hint coalesces with a Task hint", () => {
-    const metrics = refreshIntentFor("worker.metrics_reported", { metricsVisible: false });
+  it("keeps a neutral hint from inventing a read when merged with a Task hint", () => {
+    const neutral = refreshIntentFor("admin.credential_revoked");
     const task = refreshIntentFor("task.finished");
-    expect(mergeIntent(metrics, task)).toEqual({ selected: "full", settings: false, snapshot: true });
-    expect(mergeIntent(task, metrics)).toEqual({ selected: "full", settings: false, snapshot: true });
+    expect(mergeIntent(neutral, task)).toEqual({ selected: "full", settings: false, snapshot: true });
+    expect(mergeIntent(task, neutral)).toEqual({ selected: "full", settings: false, snapshot: true });
   });
 
   it("never invents a read from two neutral hints", () => {

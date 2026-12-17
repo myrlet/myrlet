@@ -3,7 +3,7 @@
 
 use protocol::{
     CreateMessageRequest, HubEventEnvelope, InboxCursor, InboxMessage, InboxPage, PermissionTier,
-    TaskId, UpdateMessageRequest, WorkerId, MAX_INBOX_LIMIT, MAX_INBOX_MARKDOWN_BYTES,
+    TaskId, UpdateMessageRequest, WorkerId, MAX_INBOX_LIMIT,
 };
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
 
@@ -16,7 +16,7 @@ use crate::StoreError;
 pub const EVENT_INBOX_CHANGED: &str = "inbox.changed";
 
 const SELECT: &str = "SELECT id, sender_worker_id, task_id, markdown, created_at_ms, \
-                      updated_at_ms, read_at_ms FROM inbox_messages m";
+                      read_at_ms FROM inbox_messages m";
 
 fn map_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<InboxMessage> {
     Ok(InboxMessage {
@@ -25,8 +25,7 @@ fn map_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<InboxMessage> {
         task_id: row.get::<_, Option<String>>(2)?.map(TaskId::new),
         markdown: row.get(3)?,
         created_at_ms: row.get(4)?,
-        updated_at_ms: row.get(5)?,
-        read_at_ms: row.get(6)?,
+        read_at_ms: row.get(5)?,
     })
 }
 
@@ -161,12 +160,11 @@ pub(crate) fn create_message(
         task_id: request.task_id.clone(),
         markdown: request.markdown.clone(),
         created_at_ms: now_ms,
-        updated_at_ms: now_ms,
         read_at_ms: None,
     };
     tx.execute(
         "INSERT INTO inbox_messages (id, sender_worker_id, task_id, markdown, \
-         created_at_ms, updated_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+         created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![
             message.id,
             sender.as_str(),
@@ -218,23 +216,6 @@ pub(crate) fn update_message(
                 )?;
             }
             changed
-        }
-        UpdateMessageRequest::Markdown(text) | UpdateMessageRequest::Append(text) => {
-            if matches!(request, UpdateMessageRequest::Append(_)) {
-                message.markdown.push_str(text);
-            } else {
-                message.markdown.clone_from(text);
-            }
-            if message.markdown.len() > MAX_INBOX_MARKDOWN_BYTES {
-                return Err(StoreError::invalid("combined message exceeds 64 KiB"));
-            }
-            message.read_at_ms = None;
-            message.updated_at_ms = now_ms;
-            tx.execute(
-                "UPDATE inbox_messages SET markdown=?1, updated_at_ms=?2, read_at_ms=NULL WHERE id=?3",
-                params![message.markdown, now_ms, id],
-            )?;
-            true
         }
     };
     record_idempotency(

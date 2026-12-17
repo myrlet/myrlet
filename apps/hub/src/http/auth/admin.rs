@@ -1,11 +1,11 @@
-//! Admin credential management routes (device requests, credentials, Web token rotation).
+//! Admin credential management routes (credentials, Web token rotation).
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use protocol::{
-    AdminCredentialListResponse, AdminDeviceRequestListResponse, RotateWebAdminTokenResponse,
+    AdminCredentialListResponse, IssueAdminCredentialResponse, RotateWebAdminTokenResponse,
 };
 
 use crate::auth::{self, AdminCredential};
@@ -13,46 +13,22 @@ use crate::error::ApiError;
 use crate::http::run_bounded;
 use crate::state::{now_ms, HubState};
 
-/// `GET /v1/admin/device-requests`: pending requests, never device codes.
-pub async fn list_device_requests(
+/// `POST /v1/admin/credentials`: issue one new per-device Admin CLI credential.
+///
+/// The secret is generated once, returned once, and stored only as its verifier.
+pub async fn issue_credential(
     State(state): State<HubState>,
     headers: HeaderMap,
-) -> Result<Response, ApiError> {
-    auth::require_admin(&state, &headers).await?;
-    let requests = state.store.list_pending_device_requests(now_ms()).await?;
-    Ok(Json(AdminDeviceRequestListResponse { requests }).into_response())
-}
-
-/// `POST /v1/admin/device-requests/{requestId}/approve`.
-pub async fn approve_device_request(
-    State(state): State<HubState>,
-    headers: HeaderMap,
-    Path(request_id): Path<String>,
 ) -> Result<Response, ApiError> {
     auth::require_admin(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        state
-            .store
-            .decide_device_request(request_id, true, now_ms())
-            .await?;
-        Ok(StatusCode::NO_CONTENT.into_response())
-    })
-    .await
-}
-
-/// `POST /v1/admin/device-requests/{requestId}/deny`.
-pub async fn deny_device_request(
-    State(state): State<HubState>,
-    headers: HeaderMap,
-    Path(request_id): Path<String>,
-) -> Result<Response, ApiError> {
-    auth::require_admin(&state, &headers).await?;
-    run_bounded(state.clone(), async move {
-        state
-            .store
-            .decide_device_request(request_id, false, now_ms())
-            .await?;
-        Ok(StatusCode::NO_CONTENT.into_response())
+        let (issued, event) = state.store.issue_admin_credential(now_ms()).await?;
+        state.publish_event(Some(event));
+        Ok((
+            StatusCode::CREATED,
+            Json::<IssueAdminCredentialResponse>(issued),
+        )
+            .into_response())
     })
     .await
 }
@@ -62,9 +38,17 @@ pub async fn list_credentials(
     State(state): State<HubState>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    auth::require_admin(&state, &headers).await?;
+    let caller = auth::require_admin(&state, &headers).await?;
     let credentials = state.store.list_admin_credentials().await?;
-    Ok(Json(AdminCredentialListResponse { credentials }).into_response())
+    let current_credential_id = caller
+        .admin_credential()
+        .and_then(AdminCredential::credential_id)
+        .map(str::to_owned);
+    Ok(Json(AdminCredentialListResponse {
+        credentials,
+        current_credential_id,
+    })
+    .into_response())
 }
 
 /// `DELETE /v1/admin/credentials/{credentialId}`: revoke another CLI credential.

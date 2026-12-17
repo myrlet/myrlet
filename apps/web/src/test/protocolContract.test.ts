@@ -107,10 +107,11 @@ const HUB_EVENT_KIND_COVERAGE: Record<HubEventKind, true> = {
   "worker.updated": true,
   "worker.inventory_reported": true,
   "worker.presence": true,
-  "worker.metrics_reported": true,
   "settings.security_trust": true,
+  "admin.credential_issued": true,
   "admin.credential_revoked": true,
   "admin.web_token_changed": true,
+  "schedule.changed": true,
   "inbox.changed": true,
 };
 
@@ -177,6 +178,7 @@ const METRICS_FRESHNESS: Record<MetricsFreshness, true> = {
 const ROUND_END_REASONS: Record<RoundEndReason, true> = {
   idle: true,
   closed: true,
+  interrupted: true,
   terminated: true,
   cancelled: true,
   timeout: true,
@@ -216,6 +218,7 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "claimedWorkerId",
       "controlAvailable",
       "createdAtMs",
+      "createdByWorkerId",
       "deliverable",
       "depth",
       "executorKind",

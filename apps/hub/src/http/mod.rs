@@ -25,6 +25,7 @@ pub mod inbox;
 pub mod query;
 pub mod reports;
 mod routes;
+pub mod schedules;
 pub mod settings;
 pub mod spaces;
 pub mod stats;

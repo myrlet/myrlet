@@ -55,7 +55,7 @@ The Hub starts with no Admin credential. `MYRLET_ADMIN_TOKEN` is not required (o
 
 **Goal:** a revocable Admin CLI credential in the operator root and a shared Web login credential (passphrase or Web Admin Token) for browser access.
 
-Open a second terminal (terminal 2) as the operator who will hold the Admin credential, a third terminal (terminal 3) for the Hub host administrator, and later a fourth terminal (terminal 4) for the Worker. `myrlet login` polls until its request is approved, so the approval has to run in a different terminal.
+Open a second terminal (terminal 2) as the operator who will hold the Admin credential, a third terminal (terminal 3) for the Hub host administrator, and later a fourth terminal (terminal 4) for the Worker. The Hub host administrator provisions the shared Web login credential on the Hub host; the operator then stores a per-device Admin CLI credential issued by an authenticated Admin operation.
 
 Check liveness in terminal 2:
 
@@ -63,7 +63,7 @@ Check liveness in terminal 2:
 curl --fail-with-body http://127.0.0.1:4140/v1/health
 ```
 
-In terminal 2, set the operator root and the Hub URL, then start Device Authorization. It prints a Request ID and keeps polling; leave it running.
+In terminal 2, set the operator root and the Hub URL.
 
 ```bash
 export REPO="$HOME/path/to/myrlet"                        # same repository path as step 1
@@ -71,18 +71,13 @@ export MYRLET_HOME="$HOME/.local/share/myrlet-operator"   # separate from the Hu
 export MYRLET_HUB_URL='http://127.0.0.1:4140'             # keep exported for later commands
 export HUB_HOME="$HOME/.local/share/myrlet"               # the Hub/Worker root from step 2
 install -d -m 0700 "$MYRLET_HOME"                         # login fails if the root is absent
-
-"$REPO/target/release/myrlet" login
 ```
 
-In terminal 3, approve that request over Local Root. Local Root is a local OS capability over the **Hub's** `$MYRLET_HOME/hub/admin.sock`; it accepts only the OS administrator identity (UID 0 on macOS/Linux), so run it as root against the Hub root, not the operator root:
+In terminal 3, create the shared Web login credential over Local Root. Local Root is a local OS capability over the **Hub's** `$MYRLET_HOME/hub/admin.sock`; it accepts only the OS administrator identity (UID 0 on macOS/Linux), so run it as root against the Hub root, not the operator root. Choose one:
 
 ```bash
 export REPO="$HOME/path/to/myrlet"     # same repository path as step 1
 export HUB_HOME="$HOME/.local/share/myrlet"
-
-sudo env MYRLET_HOME="$HUB_HOME" \
-  "$REPO/target/release/myrlet" approve device:<request-id> --local
 
 # Create the Web login credential for browser access. Choose one:
 #  - a passphrase you enter twice (echo is disabled, nothing is printed):
@@ -93,9 +88,13 @@ sudo env MYRLET_HOME="$HUB_HOME" \
   "$REPO/target/release/myrlet" create webtoken --local
 ```
 
-Terminal 2 stops polling and stores the new credential at `$HOME/.local/share/myrlet-operator/credentials.json` (`0600`), bound to the Hub's origin. If `sudo` cannot execute the repository path, copy the three binaries to a root-readable directory and use that path instead.
+Open `http://127.0.0.1:4140` for the built-in Web UI and sign in with that passphrase or Web Admin Token. Open the Admin access dialog and click **Issue credential** to mint a one-time per-device Admin CLI credential; copy the secret immediately. On the operator machine (terminal 2), store it bound to the Hub origin:
 
-Open `http://127.0.0.1:4140` for the built-in Web UI and sign in with that passphrase or Web Admin Token. The Web UI is a read-only Task monitor plus operator console (Workers, capabilities, scoped Prompts, Security & Trust, and device approvals); Task submission and coordination stay on `myrlet`. The Hub verifies the credential and keeps only a separate HttpOnly browser-session cookie; the credential is never stored by the browser. To grant another machine Admin access later, run `myrlet login` there and approve its request with `myrlet approve device:<request-id>`.
+```bash
+printf '%s\n' '<secret>' | "$REPO/target/release/myrlet" login --credential-id '<credential-id>'
+```
+
+Each CLI device gets its own independently revocable credential the same way; the secret is always read from stdin, never a command argument. `myrlet login` writes `$MYRLET_HOME/credentials.json` (`0600`); if `sudo` cannot execute the repository path, copy the binaries to a root-readable directory and use that path instead. The Web UI is a Task monitor plus operator console (Workers, capabilities, scoped Prompts, Security & Trust, and Admin CLI credential issuance); Task submission and coordination stay on `myrlet`. The Hub keeps only a separate HttpOnly browser-session cookie; the credential is never stored by the browser.
 
 ## 4. Pair and start a Worker (terminals 2 and 4)
 
@@ -163,7 +162,7 @@ export MYRLET_HUB_URL='http://127.0.0.1:4140'
 "$REPO/target/release/myrlet" watch
 ```
 
-Submission authorizes execution. With no earlier prerequisites the Task becomes `queued`, the Hub wakes an eligible Worker, and that Worker claims it for a free Slot: the claim moves it to `starting`, actual execution opens Round 1 and moves it to `running`, and a settled Round can leave it `idle` or close it to `finished`. A `draft` is the exception: `myrlet create task --title …` captures it without authorizing execution, and `myrlet trigger <task-id>` or an [authorized schedule](tasks.md#schedule-a-draft) releases it. The lifecycle and readiness rules are owned by the [Task model](../architecture/task-model.md#lifecycle). `finished` means handling ended; it is not a success or failure verdict.
+Submission authorizes execution. With no earlier prerequisites the Task becomes `queued`, the Hub wakes an eligible Worker, and that Worker claims it for a free Slot: the claim moves it to `starting`, actual execution opens Round 1 and moves it to `running`, and a settled Round can leave it `idle` or close it to `finished`. A `draft` is the exception: `myrlet create task --title …` captures it without authorizing execution, and `myrlet trigger <task-id>` releases it manually, and a standalone [Schedule](tasks.md#schedule-work-with-standalone-schedules) creates ordinary Tasks when due. The lifecycle and readiness rules are owned by the [Task model](../architecture/task-model.md#lifecycle). `finished` means handling ended; it is not a success or failure verdict.
 
 A Harness can publish per-Round execution steps to `rounds/<number>/progress.json` and a Task-wide Markdown report to `result.md` in the Task directory. The Worker reconciles both to the Hub, and `myrlet show <task-id>`, `myrlet rounds <task-id>`, and `myrlet show <task-id> --round <number>` show the Rounds, Round results, and Task Result even if the Worker later disconnects. The exact file rules are owned by [Harness integration — Progress and Result files](../architecture/harness-integration.md#progress-and-result-files).
 

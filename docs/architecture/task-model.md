@@ -2,7 +2,7 @@
 
 A **Task** is the durable unit of work owned by Hub, and the single identity of a Hub-to-Worker handoff. A Subtask is an ordinary Task with `parentTaskId` set.
 A Task is claimed at most once; the claim records the executing Worker and Slot in the Task's `task_claims` association and retains it across Rounds and Idle. `preferredWorkerId` is a soft routing preference and never grants assignment, execution authority, or read visibility.
-A `draft` Task captures reusable work without authorizing execution. It has a stable Task ID from creation, is visible and editable like any unclaimed Task, and is released by an authorized manual or scheduled trigger. Drafts are never claimed implicitly.
+A `draft` Task captures reusable work without authorizing execution. It has a stable Task ID from creation, is visible and editable like any unclaimed Task, and is released only by an authorized manual trigger. Drafts are never claimed implicitly; automatic release belongs to standalone Schedules, not to a Task or Draft.
 Harness Sessions and Harness-managed Workspaces are private to the Harness and are not Task fields or Myrlet identities. A Task's [Space](spaces.md) is a Myrlet logical grouping with at most one optional [Space Prompt](context.md#scoped-prompts), never a Harness Workspace or filesystem workspace.
 
 ## Task Tree and Dependencies
@@ -21,7 +21,7 @@ Harness Sessions and Harness-managed Workspaces are private to the Harness and a
 
 ## Ownership
 
-A Task records its owner as `ownerWorkerId`. Ownership authority, inheritance, takeover, stored vs effective owner, and denial are owned by [Authorization — Task ownership](authorization.md#task-ownership).
+A Task records `ownerWorkerId` as coordination metadata and `createdByWorkerId` as immutable creator provenance. Ownership is not an authorization boundary; takeover, coordination authority, and denial are owned by [Authorization — Task ownership](authorization.md#task-ownership).
 
 ## Submission and Readiness
 
@@ -38,47 +38,29 @@ There is **no separate dispatch step**: `submit` authorizes a Task for execution
 
 ### Edits to an unclaimed Task
 
-While a Task is `draft`, `held`, or `queued` (unclaimed), any `TaskDefinition` field or `dependencies` may be edited (`PATCH /v1/tasks/{id}`) by a principal with authority on the Task, except `kind`, `parentTaskId`, `sourceTaskId`, and `clientRef`, which are immutable. The Hub merges supplied fields inside the transaction, including individual `routing` and `execution` fields. Omission preserves the stored value. Null clears `input`, `expectedOutput`, optional preferences or `timeoutSeconds`. Arrays and opaque maps replace their entire field. Only a changed dependency set triggers sibling, same-Space, and cycle checks, edge replacement and readiness recomputation. A `draft` is the one exception to the executable-definition requirement: its `prompt` may stay blank, and no edit releases it from `draft`. There is no version fence: the single SQLite writer checks the Task is still unclaimed inside the transaction, and among authorized writers the last write wins. An edit that races a claim fails with `409 InvalidTransition`, so a claimed Task keeps the execution context it was claimed with.
+While a Task is `draft`, `held`, or `queued` (unclaimed), any `TaskDefinition` field or `dependencies` may be edited (`PATCH /v1/tasks/{id}`) by an Owner-tier Worker or the Admin, except `kind`, `parentTaskId`, `sourceTaskId`, and `clientRef`, which are immutable. A Worker-tier credential is refused with a tier denial; Task owner assignment is coordination metadata and never gates an edit.
 
-## Draft Capture, Trigger, and Repeat
+## Draft Capture and Manual Trigger
 
-A `draft` is a normal Task row with a stable Task ID and the stored `draft` status. It uses the ordinary Task ownership, read visibility, edit, and cancellation rules. Draft creation and editing validate every `TaskDefinition` bound except that an unscheduled draft may have a blank `prompt`. Arming and triggering require a complete definition.
+A `draft` is a normal Task row with a stable Task ID and the stored `draft` status. It uses the ordinary Task read visibility, edit, and cancellation rules, and any Owner-tier Worker or the Admin may edit or trigger it. Draft creation and editing validate every `TaskDefinition` bound except that a blank `prompt` is allowed while it remains a draft. The draft is not executable until an edit supplies a complete definition and it is triggered.
 
-- **Visibility and counts**: a draft appears in the Space, `GET /v1/tasks` (including `?status=draft`), Task detail and tree reads, the Snapshot, and `GET /v1/stats` as its own `tasks.draft` count. It is excluded from the active/queued backlog, `queued.count`, `dependencyReady`, wakeup selection, and claim candidates.
-- **No implicit release**: available Workers, free Slots and satisfied dependencies never release a draft. An unscheduled draft waits for manual trigger.
-- **Trigger**: `POST /v1/tasks/{id}/trigger` requires `Idempotency-Key` and the same Task write authority as an edit. It validates the complete executable definition, the listed required capabilities, the referenced Space, and dependency validity before writing. It then applies the ordinary [readiness rule](#submission-and-readiness) at that moment: every declared dependency condition already satisfied gives `queued`, otherwise `held`. The existing Task ID never changes; a Worker claim then moves it to `starting` as usual.
-- **Eligible statuses**: only a `draft` can be triggered. A `held`, `queued`, `starting`, `running`, `idle`, `closing`, `finished`, or `cancelled` Task returns `409 InvalidTransition`; a cancelled draft is terminal. An incomplete definition is `400 InvalidInput` and leaves the Task `draft`.
-- **Repeat**: a draft may set `repeat` (default `false`). A repeat draft's successful trigger releases the original ID and creates **exactly one** successor draft in the same SQLite transaction. The response returns `{ taskId, status, nextDraftId }`; for an ordinary draft `nextDraftId` is `null`. The successor is immediately visible, independently editable, and may stay a draft indefinitely. Triggering it later releases it and creates the next draft. Finishing, cancelling, or failing the released Task never triggers the successor.
-- **Atomicity and replay**: definition validation, the draft transition, and successor creation commit or roll back together. An invalid definition or failed successor insert leaves the original `draft` with no extra Task. Idempotency is caller-scoped: a retry with the same key returns the original receipt including the same `nextDraftId`; two concurrent requests with different keys can perform the draft transition at most once, and the loser receives `409 InvalidTransition`.
-- **Scheduled trigger**: `triggerAtMs` is a nonnegative UTC Unix millisecond instant. `repeatEverySeconds` requires both `repeat` and an instant. It is a positive whole number of seconds. All timestamps and interval arithmetic must fit signed 64-bit milliseconds. Reject schedules on submit, import and non-draft edits. On a draft patch, omission preserves a field, `null` clears it, and clearing the instant clears both. See [standing authority](authorization.md#task-ownership).
-- **Due work**: on startup and once per second until shutdown, the Hub checks at most 32 due drafts in `(triggerAtMs, id)` order. The single writer rechecks status, time, authority and executable validity before using the manual release transaction. The first committed edit, cancellation or release determines the state seen by the next operation. Disarm an invalid grant or definition, log the reason without content and invalidate the editable draft. Storage failures roll back and can be retried. Only committed changes publish hints and wake Workers.
-- **Recurrence**: both trigger paths consume the scheduled occurrence, even when triggered early. With an interval, advance from the scheduled instant by at least one whole interval to the first occurrence strictly after release, coalescing downtime into one release. Without an interval the successor is manual. Releases can overlap earlier executions. Cancel the remaining draft to stop recurrence.
+- **Visibility and counts**: a draft appears in the Space, `GET /v1/tasks` (including `?status=draft`), Task detail and tree reads, the Snapshot, and `GET /v1/stats` as its own `tasks.draft` count. It is excluded from the active/queued backlog, `queued.count`, claim admission, and eligibility claimability.
+- **No implicit release**: available Workers, free Slots, and satisfied dependencies never release a draft. A draft waits for an explicit manual trigger.
+- **Trigger**: `POST /v1/tasks/{id}/trigger` requires `Idempotency-Key` and Owner-tier or Admin coordination authority. It validates the complete executable definition, the listed required capabilities, the referenced Space, and dependency validity before writing. The trigger releases the existing Task ID: it sets `queued` when every dependency condition is already satisfied, otherwise `held`, and returns `{ taskId, status }`. No copy or successor Task is created.
+- **Eligible statuses**: only a `draft` can be triggered. A `held`, `queued`, `starting`, `running`, `idle`, `closing`, `finished`, or `cancelled` Task returns `409 InvalidTransition`; a cancelled draft is terminal. An incomplete definition is `400 InvalidInput` and leaves the draft unchanged.
+- **Replay**: a duplicate `Idempotency-Key` returns the original committed response. A different key against an already released draft is a conflict. Safety comes from the single SQLite writer checking status and preconditions inside the transaction.
 
-### Successor field-copy rules
+## Standalone Schedules
 
-The successor is a new Task. Its exact field treatment is:
+A **Schedule** is a standalone record that creates ordinary Tasks on a due instant. It is not a Task, not a Draft, and has no successor-Draft chain. The TaskDefinition used as the Schedule template is stored on the Schedule row, and each released occurrence creates a normal `queued` (or `held` per dependency readiness) Task with its own immutable creator provenance.
 
-| Field group | Rule |
-| --- | --- |
-| `id` | Fresh Hub-generated Task ID. |
-| `createdAtMs`, `updatedAtMs` | Fresh timestamps from the trigger transaction. |
-| `status` | `draft`. |
-| `ownerWorkerId` | Copied from the released draft. An Admin-created draft keeps `null`. |
-| `rootTaskId`, `depth` | A child successor keeps the released draft's `rootTaskId` and `depth`. A root successor is its own tree root, so its `rootTaskId` is the new ID and its `depth` is `1`. The successor is a sibling copy, not a child. |
-| `parentTaskId`, `sourceTaskId`, `dependencies` | Copied verbatim, preserving normal tree, sibling, and dependency validity. |
-| `spaceId` | Copied verbatim. |
-| `tags`, `title`, `prompt`, `input`, `expectedOutput`, `externalReferences`, `metadata` | Copied verbatim. |
-| `routing` | Copied verbatim, including hard `requiredCapabilities` and soft preferences. |
-| `execution` | Copied verbatim. |
-| `triggerAtMs`, `repeatEverySeconds` | Clear on release or cancellation. Apply the recurrence rule above to the successor. |
-| `repeat` | Copied verbatim, so a repeat chain can continue. |
-| `clientRef` | Cleared to `null`; it is a bundle-local correlation of the original submission and is not reused by a new Task. |
-| `blockedBy`, `subtree` | Derived from stored rows; never copied. |
-| Claim and Slot (`claimedWorkerId`, `slotId`, `executorKind`, `claimedAtMs`, claim context snapshot) | Never copied. |
-| Runtime and evidence (`cancelState`, `cancelReason`, `finishedAtMs`, `terminalAtMs`, `archivedAtMs`, Rounds, Progress, Task Result, Artifacts/Links, Activity count and items, run record, raw archive) | Never copied. |
-| Idempotency keys | Never copied; the trigger keeps its own caller-scoped key. |
-
-An edit to the successor affects only the successor and the drafts copied from it later; the released Task's definition and evidence are untouched.
+- **Record**: each Schedule has a canonical 16-character `id`, a required `name` (at most 256 characters), an enabled flag, optional UTC Unix millisecond `nextTriggerAtMs`, optional positive whole-second `repeatEverySeconds` (at most 365 days), a TaskDefinition template, and creation/update timestamps. Create, read, list, update, and delete are exposed under `/v1/schedules` and require Owner-tier Worker or Admin coordination authority.
+- **Pause and resume**: `enabled: false` pauses a Schedule without deleting it or touching any Task or Draft; `enabled: true` resumes it. Retiming sets or clears `nextTriggerAtMs`; clearing `repeatEverySeconds` makes a Schedule one-shot. A disabled Schedule is never due.
+- **Occurrences and dedup**: firing a Schedule is one SQLite transaction that inserts the Task, inserts a `schedule_occurrences` row keyed by `(schedule_id, occurrence_at_ms)`, and advances or clears `nextTriggerAtMs` on the Schedule. The occurrence identity is unique, so a retried, restarted, or concurrent due scan cannot create a second Task for one occurrence. A replay or stale trigger for an already recorded occurrence creates nothing and emits no duplicate event.
+- **Recurrence**: a one-shot Schedule clears `nextTriggerAtMs` after firing. A repeating Schedule advances from the scheduled instant by whole intervals to the first occurrence strictly after the firing time, coalescing downtime into one release rather than replaying missed occurrences.
+- **Authority and provenance**: schedules are not owned by a Worker as an authorization boundary; creator provenance is recorded on the schedule. Firing creates an ordinary Task with no Task owner assignment (`ownerWorkerId: null`); immutable creator provenance comes from the Schedule creator record.
+- **Due work**: on startup and once per second until shutdown, the Hub checks at most 32 due enabled Schedules in `(nextTriggerAtMs, id)` order. Reading due work and firing are serialized by the single SQLite writer; each fired occurrence emits `task.queued` for the wakeup path and `schedule.changed` when the Schedule record advances.
+- **Removal**: `DELETE /v1/schedules/{id}` removes the Schedule record; already-created Tasks remain ordinary Tasks. The TaskDefinition schema no longer carries `repeat`, `triggerAtMs`, or `repeatEverySeconds`, and unknown wire fields for them are rejected.
 
 ## Lifecycle
 
@@ -100,7 +82,7 @@ The claim spans every Round and Idle boundary. Capacity follows unreleased claim
 
 ### Legal Transitions
 
-- `draft -> queued` or `draft -> held` (an authorized manual or scheduled trigger) or `draft -> cancelled`.
+- `draft -> queued` or `draft -> held` (an authorized manual trigger) or `draft -> cancelled`.
 - `held -> queued` (a dependency condition became satisfied through Finish or a durable idle Round, or an edit made the Task ready), `queued -> held` (an edit added or reactivated an unsatisfied dependency), or `held -> cancelled`.
 - `queued -> starting` (a Worker's committed claim) or `queued -> cancelled`.
 - `starting -> running` when actual execution begins and a Round opens; `starting -> idle` when input was conclusively rejected and no Round opened but native control remains usable; `starting -> finished` on a definite no-launch, or once the Worker has proven the claimed execution gone.
@@ -138,6 +120,7 @@ Archived is a lifecycle attribute, not a tenth status; the nine `status` values 
 - The Hub never physically deletes Task data through this lifecycle; the archive attribute is exposed through the ordinary Task read, the Snapshot summary, and the `archived` filter on `GET /v1/tasks` (see [Hub API — Task list filters and pagination](hub-api.md#task-list-filters-and-pagination)).
 - A Worker may remove its own `worker/tasks/<taskId>/` runtime directory only after the fixed [Worker retention period](storage.md#fixed-constants) from the Hub's `archivedAtMs`, under the safety conditions in [Storage — Worker Task-directory retention](storage.md#worker-task-directory-retention).
 
+
 ## Task Definition
 
 Client-supplied fields may be changed only by the pending edits above. `kind`, `parentTaskId`, `sourceTaskId`, and `clientRef` are always immutable.
@@ -148,7 +131,7 @@ Client-supplied fields may be changed only by the pending edits above. `kind`, `
 - **Instruction**: `title`, `prompt`, optional `input`, `expectedOutput`, `externalReferences`, `metadata`.
 - **Routing**: `requiredCapabilities` (each must name a Hub-listed capability, see [Authorization — Capability list](authorization.md#capability-list)) and Slot choice are **hard** constraints; `preferredWorkerId`, `preferredRole`, `preferredExecutorKind` are **soft** preferences the Hub never uses to block a claim.
 - **Execution**: optional `preferredModel` (soft pass-through only; omitted when unset, and passed as the Harness's native model flag when that Harness supports one), optional `timeoutSeconds`, optional `completionPolicy` (`auto` or `manual`, default `auto`), opaque `parameters`. A Worker's reported Executor `models` lists are advisory submitter choices; the Hub neither validates `preferredModel` against them nor uses it for routing.
-- **Drafting**: `repeat` (default `false`) controls [successor creation](#draft-capture-trigger-and-repeat). The Hub consults it only while the Task is a `draft`; `submit` and `import` carry the field but never act on it.
+
 
 Hub generates and owns: `id`, `rootTaskId`, `depth`, `status`, `ownerWorkerId`, `createdAtMs`, `updatedAtMs`, `finishedAtMs`, the lifecycle stamps `terminalAtMs` and `archivedAtMs`, the claim fields (`claimedWorkerId`, `slotId`, `executorKind`, `claimedAtMs`, `claimReleasedAtMs`, `lastRejectedRequestId`, `cancelState`, `cancelReason`), `blockedBy`, the Rounds and their derived aggregates, the Task Result, `activityCount`, the run record, and derived subtree counts. The Task Result and Deliverable projection are owned by [Deliverables](deliverables.md); the run record and its fields by [Harness integration — Run record and execution outcome](harness-integration.md#run-record-and-execution-outcome). There is no Task `version`, no stored Task-level Progress or usage aggregate, and no Round count column.
 
@@ -168,7 +151,7 @@ Task mutations (draft creation, submit, edit, manual trigger, cancel) accept an 
 ### Execution completion policy
 
 - `auto` (including omission in existing definitions) closes the Task automatically when the Round settles. `manual` retains the claim, Slot and usable live native control after settlement, exposing `idle`, for further explicit input until graceful Close or an existing termination condition. Idle is availability for input, not evidence of completed work.
-- The policy is a TaskDefinition execution field, accepted through the existing creation/import paths, editable only while unclaimed, and copied with the definition on retry/repeat. Unknown values are invalid input. No runtime policy switching or Web creation form.
+- The policy is a TaskDefinition execution field, accepted through the existing creation/import paths, editable only while unclaimed, and copied with the definition on retry. Unknown values are invalid input. No runtime policy switching or Web creation form.
 - Manual completion requires `claude`, `codex` or `pi`; Process-only Workers are ineligible. Filter configured Executor kinds for compatibility before applying the existing soft preference/order. A Task with no compatible online Worker remains queued; an incompatible explicit claim cannot commit. See [Wakeup and claim](worker-protocol.md#wakeup-and-claim).
 - `timeoutSeconds` remains a whole-execution wall-clock bound from execution start, including every Round, idle period and graceful drain. Append, settlement and Close never pause or reset it. On expiry reject new work, end any open Round with reason `timeout`, and terminate through the existing ProcessRunner safety path, even during drain. Without a configured timeout a usable manual execution may wait indefinitely until authorized Close or an existing termination condition; no idle TTL, inactivity detection, automatic close heuristic or new timer.
 - Graceful Close is distinct from Cancel. Only the claiming Worker reports handling ended after existing process-group safety checks. See [Interactive execution](harness-integration.md#interactive-execution) and [Live Task control](hub-api.md#live-task-control).
@@ -183,7 +166,7 @@ A business retry creates a new `held`/`queued` Task linked via `sourceTaskId` an
 
 ## Coordination-only Parents
 
-Submit or import a Task with immutable `kind: "coordination"` and a title. `kind` defaults to `execution`. Either kind can be a root or child under the same ownership rules. The shell has no claim, Slot, Worker report, terminal stamp, draft, repeat, cancellation, routing, execution options or manual Finish. It may hold descriptive fields including an optional prompt. Its owner may edit those fields at any time.
+Submit or import a Task with immutable `kind: "coordination"` and a title. `kind` defaults to `execution`. Either kind can be a root or child under the same ownership and coordination rules. The shell has no claim, Slot, Worker report, terminal stamp, draft, cancellation, routing, execution options, or manual Finish. It may hold descriptive fields including an optional prompt. Any Owner-tier Worker or the Admin may edit those fields at any time.
 
 Read `kind` and `status` together. A nonempty group whose children are all terminal displays `finished`. A child in `starting`, `running`, `idle` or `closing`, or an active nested group, makes it `active`. All other groups, including empty ones, display `pending`. A cancelled child counts as terminal and stays visible in subtree counts. Follow only coordination children recursively. An execution child contributes its own state even if it has children. New unfinished children change the projection immediately. No parent writes or scheduling occur.
 

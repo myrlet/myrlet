@@ -79,3 +79,16 @@ fn deliverable_id(raw: String, param: &'static str) -> Result<String, ApiError> 
         "ids are 1-64 lowercase letters, digits, '_' or '-', starting with a letter",
     ))
 }
+
+/// Bound one path segment to a canonical Schedule identifier before it reaches the store.
+pub fn schedule_id(raw: String) -> Result<protocol::ScheduleId, ApiError> {
+    let id = protocol::ScheduleId::new(raw);
+    if id.is_canonical() {
+        return Ok(id);
+    }
+    Err(ApiError::invalid_param(
+        "scheduleId",
+        "scheduleId is not a canonical schedule identifier",
+        "schedule ids are 16 uppercase Crockford Base32 characters",
+    ))
+}

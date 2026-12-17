@@ -14,7 +14,6 @@ async fn create_draft_and_trigger_it_manually() {
             "Center the empty canvas",
             "--space",
             "ops",
-            "--repeat",
             "--idempotency-key",
             "draft-1",
         ],
@@ -28,7 +27,11 @@ async fn create_draft_and_trigger_it_manually() {
     assert_eq!(create.key.as_deref(), Some("draft-1"));
     assert_eq!(create.body["title"], "Center the empty canvas");
     assert_eq!(create.body["spaceId"], "ops");
-    assert_eq!(create.body["repeat"], true);
+    assert_eq!(create.body["prompt"], "");
+    assert!(
+        create.body.get("repeat").is_none(),
+        "scheduling fields are separate Schedules"
+    );
     assert_eq!(create.body["prompt"], "");
 
     let (human, _) = ok(
@@ -42,7 +45,7 @@ async fn create_draft_and_trigger_it_manually() {
     )
     .await;
     assert!(human.contains("Status: queued"), "{human}");
-    assert!(human.contains("NextDraft: none"), "{human}");
+    assert!(!human.contains("NextDraft"), "{human}");
     let trigger = hub.all().pop().unwrap();
     assert_eq!(trigger.method, "POST");
     assert_eq!(trigger.path, "/v1/tasks/R1DX502S605EFK24/trigger");

@@ -210,6 +210,7 @@ pub fn get_task_tree(
 pub fn list_snapshot(
     conn: &Connection,
     online_map: &HashSet<WorkerId>,
+    latest_metrics: &std::collections::HashMap<WorkerId, protocol::WorkerMetricSampleRecord>,
     max_tasks: usize,
     now_ms: i64,
 ) -> Result<GlobalSnapshot, StoreError> {
@@ -223,7 +224,7 @@ pub fn list_snapshot(
         generated_at_ms: now_ms,
         tasks_truncated: total_tasks > tasks.len() as u64,
         total_tasks,
-        workers: inventory::list_workers(conn, online_map)?,
+        workers: inventory::list_workers(conn, online_map, latest_metrics)?,
         tasks,
     })
 }
@@ -351,7 +352,7 @@ pub fn claimable_for_worker(
                         conn,
                         worker_id,
                         &definition.space_id,
-                        SpaceAccessLevel::Execute,
+                        SpaceAccessLevel::Collaborate,
                     )?;
                     accessible.insert(definition.space_id.clone(), allowed);
                     allowed

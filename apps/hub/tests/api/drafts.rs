@@ -54,7 +54,7 @@ async fn a_title_only_draft_is_visible_but_never_claimable() {
 }
 
 #[tokio::test]
-async fn an_incomplete_draft_stays_a_draft_after_a_rejected_trigger() {
+async fn a_title_only_draft_can_be_edited_and_then_triggered() {
     let hub = start().await;
     let created = hub
         .post_admin(
@@ -64,20 +64,42 @@ async fn an_incomplete_draft_stays_a_draft_after_a_rejected_trigger() {
         )
         .await;
     let task_id = created.1["id"].as_str().unwrap().to_string();
-    let refused = hub
+    // A draft with a blank prompt is saved; an edit supplies the executable prompt.
+    let edited = hub
+        .request_with(
+            "PATCH",
+            &format!("/v1/tasks/{task_id}"),
+            Some(ADMIN),
+            Some("fill"),
+            Some(&json!({ "prompt": "do it now" }).to_string()),
+            None,
+        )
+        .await;
+    assert_eq!(edited.0, 200, "{}", edited.1);
+    let released = hub
         .post_admin(
             &format!("/v1/tasks/{task_id}/trigger"),
             Some("release-1"),
             Some("{}"),
         )
         .await;
+    assert_eq!(released.0, 200, "{}", released.1);
+    assert_eq!(released.1["status"], "queued");
+    // Scheduling fields were removed from TaskDefinition and are refused on a draft too.
+    let schedule_body = json!({
+        "title": "scheduled", "prompt": "p", "triggerAtMs": protocol::now_ms() + 60_000
+    })
+    .to_string();
+    let refused = hub
+        .post_admin("/v1/tasks/drafts", Some("sched"), Some(&schedule_body))
+        .await;
     assert_eq!(refused.0, 400, "{}", refused.1);
-    let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
-    assert_eq!(shown.1["task"]["status"], "draft");
-    let listed = hub.get_admin("/v1/tasks").await;
-    assert_eq!(listed.1["totalTasks"], 1);
+    let repeat_body = json!({ "title": "repeat", "prompt": "p", "repeat": true }).to_string();
+    let refused = hub
+        .post_admin("/v1/tasks/drafts", Some("rep"), Some(&repeat_body))
+        .await;
+    assert_eq!(refused.0, 400, "{}", refused.1);
 }
-
 #[tokio::test]
 async fn an_ordinary_trigger_releases_the_same_id_and_creates_no_copy() {
     let hub = start().await;
@@ -99,7 +121,7 @@ async fn an_ordinary_trigger_releases_the_same_id_and_creates_no_copy() {
     assert_eq!(released.0, 200, "{}", released.1);
     assert_eq!(released.1["taskId"], task_id);
     assert_eq!(released.1["status"], "queued");
-    assert!(released.1["nextDraftId"].is_null());
+    assert!(released.1.get("nextDraftId").is_none());
     let listed = hub.get_admin("/v1/tasks").await;
     assert_eq!(listed.1["totalTasks"], 1);
 
@@ -115,74 +137,46 @@ async fn an_ordinary_trigger_releases_the_same_id_and_creates_no_copy() {
 }
 
 #[tokio::test]
-async fn a_repeat_trigger_creates_one_successor_and_replays_its_receipt() {
+async fn an_owner_tier_worker_can_trigger_any_draft_and_a_worker_tier_cannot() {
     let hub = start().await;
     let created = hub
         .post_admin(
             "/v1/tasks/drafts",
             Some("draft"),
-            Some(&json!({ "title": "Repeat", "prompt": "p", "repeat": true }).to_string()),
+            Some(&json!({ "title": "Owner trigger", "prompt": "p" }).to_string()),
         )
         .await;
-    assert_eq!(created.0, 201, "{}", created.1);
     let task_id = created.1["id"].as_str().unwrap().to_string();
-    assert_eq!(
-        hub.get_admin(&format!("/v1/tasks/{task_id}")).await.1["task"]["task"]["repeat"],
-        true
+    let (owner_id, owner_token, _socket, _conn) = hub.enrolled().await;
+    hub.set_tier(&owner_id, "owner").await;
+    // Task Owner assignment is not an authorization boundary; the owner tier coordinates
+    // the draft regardless of who submitted it.
+    let edited = hub
+        .request(
+            "PATCH",
+            &format!("/v1/tasks/{task_id}"),
+            Some(&owner_token),
+            Some("owner-edit"),
+            Some(&json!({ "prompt": "updated" }).to_string()),
+        )
+        .await;
+    assert_eq!(edited.0, 200, "{}", edited.1);
+    let triggered = hub
+        .request(
+            "POST",
+            &format!("/v1/tasks/{task_id}/trigger"),
+            Some(&owner_token),
+            Some("owner-trigger"),
+            Some("{}"),
+        )
+        .await;
+    assert_eq!(triggered.0, 200, "{}", triggered.1);
+    assert_eq!(triggered.1["taskId"], task_id);
+    assert!(
+        triggered.1.get("nextDraftId").is_none(),
+        "no successor draft exists"
     );
-
-    let released = hub
-        .post_admin(
-            &format!("/v1/tasks/{task_id}/trigger"),
-            Some("release-A"),
-            Some("{}"),
-        )
-        .await;
-    assert_eq!(released.0, 200, "{}", released.1);
-    let successor = released.1["nextDraftId"]
-        .as_str()
-        .expect("a successor")
-        .to_string();
-    assert_ne!(successor, task_id);
-
-    // The successor is visible immediately as an editable draft with no runtime state.
-    let shown = hub.get_admin(&format!("/v1/tasks/{successor}")).await;
-    assert_eq!(shown.1["task"]["status"], "draft");
-    assert_eq!(shown.1["task"]["task"]["prompt"], "p");
-    assert_eq!(shown.1["task"]["task"]["repeat"], true);
-    // The released draft was a root, so the successor is a new root.
-    assert_eq!(shown.1["task"]["rootTaskId"], successor);
-    assert_eq!(shown.1["task"]["depth"], 1);
-    assert!(shown.1["task"]["claimedWorkerId"].is_null());
-    assert_eq!(
-        shown.1["task"]["rounds"]["current"],
-        serde_json::Value::Null
-    );
-    assert_eq!(shown.1["task"]["rounds"]["observed"], 0);
-
-    // A duplicate key replays the same receipt, successor included.
-    let replay = hub
-        .post_admin(
-            &format!("/v1/tasks/{task_id}/trigger"),
-            Some("release-A"),
-            Some("{}"),
-        )
-        .await;
-    assert_eq!(replay.0, 200, "{}", replay.1);
-    assert_eq!(replay.1, released.1);
-    // A different key cannot transition the already released draft again.
-    let other = hub
-        .post_admin(
-            &format!("/v1/tasks/{task_id}/trigger"),
-            Some("release-B"),
-            Some("{}"),
-        )
-        .await;
-    assert_eq!(other.0, 409, "{}", other.1);
-    let listed = hub.get_admin("/v1/tasks").await;
-    assert_eq!(listed.1["totalTasks"], 2);
 }
-
 #[tokio::test]
 async fn a_worker_tier_caller_cannot_edit_or_trigger_a_draft() {
     let hub = start().await;
@@ -252,39 +246,148 @@ async fn direct_submit_keeps_authorizing_execution() {
 }
 
 #[tokio::test]
-async fn admin_can_trigger_but_cannot_grant_a_schedule() {
+async fn schedules_are_created_and_edited_over_http_with_owner_or_admin_authority() {
     let hub = start().await;
-    let body =
-        json!({"title":"audit", "prompt":"report", "triggerAtMs":protocol::now_ms() + 60_000})
-            .to_string();
-    let (status, error) = hub
-        .post_admin("/v1/tasks/drafts", Some("admin"), Some(&body))
-        .await;
-    assert_eq!(status, 403);
-    assert!(error["message"]
-        .as_str()
-        .unwrap()
-        .contains("direct effective Owner"));
-    let (id, token) = hub.pair().await;
-    hub.set_tier(&id, "owner").await;
-    let (status, receipt) = hub
+    let (owner_id, owner_token, _socket, _conn) = hub.enrolled().await;
+    hub.set_tier(&owner_id, "owner").await;
+    let (worker_id, worker_token) = hub.pair().await;
+    hub.approve(&worker_id).await;
+    let body = json!({
+        "name": "hourly",
+        "definition": { "title": "Scheduled work", "prompt": "do it" },
+        "nextTriggerAtMs": protocol::now_ms() + 60_000,
+        "repeatEverySeconds": 3600,
+    })
+    .to_string();
+    // A Worker-tier credential cannot write a Schedule.
+    let denied = hub
         .request(
             "POST",
-            "/v1/tasks/drafts",
-            Some(&token),
-            Some("owner"),
+            "/v1/schedules",
+            Some(&worker_token),
+            None,
             Some(&body),
         )
         .await;
-    assert_eq!(status, 201, "{receipt}");
-    let task = receipt["id"].as_str().unwrap();
-    let (status, response) = hub
+    assert_eq!(denied.0, 403, "{}", denied.1);
+    // An owner-tier Worker creates one; no Task or draft is created.
+    let created = hub
+        .request(
+            "POST",
+            "/v1/schedules",
+            Some(&owner_token),
+            Some("schedule-create"),
+            Some(&body),
+        )
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    let schedule_id = created.1["id"].as_str().unwrap().to_string();
+    assert_eq!(created.1["name"], "hourly");
+    assert_eq!(created.1["enabled"], true);
+    assert_eq!(hub.get_admin("/v1/tasks").await.1["totalTasks"], 0);
+    // Pause, resume, retime, and delete operate on the Schedule record.
+    let paused = hub
+        .request(
+            "PATCH",
+            &format!("/v1/schedules/{schedule_id}"),
+            Some(&owner_token),
+            Some("schedule-pause"),
+            Some(r#"{"enabled":false}"#),
+        )
+        .await;
+    assert_eq!(paused.0, 200, "{}", paused.1);
+    assert_eq!(paused.1["enabled"], false);
+    let listed = hub
+        .request("GET", "/v1/schedules", Some(&owner_token), None, None)
+        .await;
+    assert_eq!(listed.0, 200, "{}", listed.1);
+    assert_eq!(listed.1["schedules"].as_array().unwrap().len(), 1);
+    let deleted = hub
+        .request(
+            "DELETE",
+            &format!("/v1/schedules/{schedule_id}"),
+            Some(&owner_token),
+            Some("schedule-delete"),
+            None,
+        )
+        .await;
+    assert_eq!(deleted.0, 200, "{}", deleted.1);
+    assert_eq!(deleted.1["removed"], true);
+    // A malformed Schedule id is InvalidInput before lookup.
+    let bad = hub.get_admin("/v1/schedules/not-an-id").await;
+    assert_eq!(bad.0, 400, "{}", bad.1);
+}
+
+#[tokio::test]
+async fn schedule_reads_require_owner_tier_and_idempotent_create_replays() {
+    let hub = start().await;
+    let (worker_id, worker_token) = hub.pair().await;
+    hub.approve(&worker_id).await;
+    let body = json!({
+        "name": "tier",
+        "definition": { "title": "T", "prompt": "p" },
+        "nextTriggerAtMs": protocol::now_ms() + 60_000,
+    })
+    .to_string();
+    // Worker tier cannot create or read Schedules, even in general.
+    let denied = hub
+        .request(
+            "POST",
+            "/v1/schedules",
+            Some(&worker_token),
+            Some("w"),
+            Some(&body),
+        )
+        .await;
+    assert_eq!(denied.0, 403, "{}", denied.1);
+    let created = hub
+        .post_admin("/v1/schedules", Some("idem"), Some(&body))
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    let schedule_id = created.1["id"].as_str().unwrap();
+    let replay = hub
+        .post_admin("/v1/schedules", Some("idem"), Some(&body))
+        .await;
+    assert_eq!(replay.0, 201, "{}", replay.1);
+    assert_eq!(replay.1["id"], schedule_id);
+    let list_denied = hub
+        .request("GET", "/v1/schedules", Some(&worker_token), None, None)
+        .await;
+    assert_eq!(list_denied.0, 403, "{}", list_denied.1);
+    let get_denied = hub
+        .request(
+            "GET",
+            &format!("/v1/schedules/{schedule_id}"),
+            Some(&worker_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(get_denied.0, 403, "{}", get_denied.1);
+}
+
+#[tokio::test]
+async fn triggering_an_incomplete_draft_rejects_invalid_input_and_preserves_it() {
+    let hub = start().await;
+    let created = hub
         .post_admin(
-            &format!("/v1/tasks/{task}/trigger"),
-            Some("manual"),
+            "/v1/tasks/drafts",
+            Some("draft-incomplete"),
+            Some(&json!({ "title": "Blank", "prompt": "" }).to_string()),
+        )
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    let task_id = created.1["id"].as_str().unwrap().to_string();
+    let refused = hub
+        .post_admin(
+            &format!("/v1/tasks/{task_id}/trigger"),
+            Some("release-blank"),
             Some("{}"),
         )
         .await;
-    assert_eq!(status, 200, "{response}");
-    assert_eq!(response["taskId"], task);
+    assert_eq!(refused.0, 400, "{}", refused.1);
+    assert_eq!(refused.1["error"], "InvalidInput", "{}", refused.1);
+    let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(shown.1["task"]["status"], "draft");
+    assert_eq!(hub.get_admin("/v1/tasks").await.1["totalTasks"], 1);
 }

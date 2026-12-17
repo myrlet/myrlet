@@ -21,14 +21,17 @@ async fn append_sends_one_request_with_a_generated_or_explicit_request_id() {
     )
     .await;
     assert!(human.contains("Outcome: accepted"), "{human}");
-    assert!(human.contains("Delivery: followUp"), "{human}");
+    assert!(!human.contains("Delivery:"), "{human}");
     let request = last(&hub);
     assert_eq!(request.method, "POST");
     assert_eq!(request.path, "/v1/tasks/R1DX502S605EFK24/control");
     assert_eq!(request.key, None, "requestId is the idempotency key");
     assert_eq!(request.body["operation"], "append");
     assert_eq!(request.body["message"], "Also the changelog.");
-    assert_eq!(request.body["delivery"], "followUp");
+    assert!(
+        request.body.get("delivery").is_none(),
+        "append carries no delivery mode"
+    );
     let generated = request.body["requestId"].as_str().unwrap().to_owned();
     assert!(
         generated.starts_with("cli_") && generated.len() <= 64,
@@ -42,7 +45,6 @@ async fn append_sends_one_request_with_a_generated_or_explicit_request_id() {
             "R1DX502S605EFK24",
             "--message",
             "now",
-            "--steer",
             "--request-id",
             "req_again",
         ],
@@ -54,7 +56,8 @@ async fn append_sends_one_request_with_a_generated_or_explicit_request_id() {
     assert_eq!(reply["outcome"], "accepted");
     let request = last(&hub);
     assert_eq!(request.body["requestId"], "req_again");
-    assert_eq!(request.body["delivery"], "steer");
+    assert_eq!(request.body["operation"], "append");
+    assert!(request.body.get("delivery").is_none());
 }
 
 #[tokio::test]
@@ -90,8 +93,8 @@ async fn malformed_append_arguments_are_usage_errors_and_send_nothing() {
             "has space",
         ],
         vec!["append"],
-        // Removed commands are unknown, never sent.
-        vec!["pause", "R1DX502S605EFK24"],
+        // Removed commands and the removed steering flag are usage errors, never sent.
+        vec!["append", "R1DX502S605EFK24", "--message", "x", "--steer"],
         vec!["resume", "R1DX502S605EFK24", "--message", "go on"],
         vec!["control", "R1DX502S605EFK24"],
     ] {
@@ -165,6 +168,117 @@ async fn malformed_close_arguments_are_usage_errors_and_send_nothing() {
         assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");
     }
     assert!(hub.all().is_empty(), "no request reaches the Hub");
+}
+
+#[tokio::test]
+async fn pause_sends_one_interrupt_request_and_reports_idle_idempotence() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let (human, _) = ok(&["pause", "R1DX502S605EFK24"], &url).await;
+    assert!(human.contains("Operation: interrupt"), "{human}");
+    assert!(human.contains("Outcome: accepted"), "{human}");
+    let request = last(&hub);
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.path, "/v1/tasks/R1DX502S605EFK24/control");
+    assert_eq!(request.body["operation"], "interrupt");
+    assert!(request.body.get("message").is_none());
+    assert!(request.body.get("afterRound").is_none());
+    let generated = request.body["requestId"].as_str().unwrap().to_owned();
+    assert!(generated.starts_with("cli_"), "{generated}");
+}
+
+#[tokio::test]
+async fn append_retries_proven_non_delivery_with_the_same_request_id() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let (_, _, _) = ok_err(
+        &[
+            "append",
+            "R1DX502S605EFK24",
+            "--message",
+            "REJECT",
+            "--request-id",
+            "req_no_retry",
+        ],
+        &url,
+    )
+    .await;
+    // A permanent rejection (closing) is sent exactly once and never retried.
+    let attempts: Vec<_> = hub
+        .all()
+        .into_iter()
+        .filter(|request| request.body["requestId"] == "req_no_retry")
+        .collect();
+    assert_eq!(attempts.len(), 1, "permanent outcomes are not retried");
+}
+
+#[tokio::test]
+async fn append_retries_busy_offline_and_503_with_the_same_request_id_and_body() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    for keyword in ["BUSY_ONCE", "OFFLINE_ONCE", "HTTP503_ONCE"] {
+        let request_id = format!("req_{keyword}");
+        let message = format!("hello {keyword}");
+        let (human, _) = ok(
+            &[
+                "append",
+                "R1DX502S605EFK24",
+                "--message",
+                &message,
+                "--request-id",
+                &request_id,
+            ],
+            &url,
+        )
+        .await;
+        assert!(human.contains("Outcome: accepted"), "{keyword}: {human}");
+        let attempts: Vec<_> = hub
+            .all()
+            .into_iter()
+            .filter(|request| request.body["requestId"] == request_id.as_str())
+            .collect();
+        assert_eq!(attempts.len(), 2, "{keyword}: retried once then accepted");
+        assert_eq!(
+            attempts[0].body, attempts[1].body,
+            "{keyword}: the retry reuses the exact same request body and requestId"
+        );
+    }
+}
+
+#[tokio::test]
+async fn append_never_retries_uncertain_or_permanent_outcomes() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    // supersededByInterrupt proves non-delivery but marks the Append preempted by a pause;
+    // it must never be retried automatically. uncertain and permanent rejections also send
+    // exactly once.
+    for (message, request_id, expected) in [
+        ("SUPERSEDED", "req_superseded", "supersededByInterrupt"),
+        ("UNCERTAIN", "req_uncertain", "replyTimeout"),
+        ("REJECT", "req_permanent", "closing"),
+    ] {
+        let (code, out, err) = ok_err(
+            &[
+                "append",
+                "R1DX502S605EFK24",
+                "--message",
+                message,
+                "--request-id",
+                request_id,
+            ],
+            &url,
+        )
+        .await;
+        assert_eq!(code, ExitCode::from(1u8), "{message}: {err}");
+        assert!(out.contains("Outcome:"), "{message}: {out}");
+        assert!(err.contains(expected), "{message}: {err}");
+        let attempts = hub
+            .all()
+            .into_iter()
+            .filter(|request| request.body["requestId"] == request_id)
+            .count();
+        assert_eq!(attempts, 1, "{message} is never automatically retried");
+    }
 }
 
 #[tokio::test]

@@ -202,10 +202,10 @@ hub_pid=$!
 # Bootstrap this entrypoint's own Admin CLI credential.
 #
 # The Hub starts with no Admin credential at all. The entrypoint holds Hub Local
-# Root by being the OS administrator on this host: it starts a Device
-# Authorization login, approves that request over hub/admin.sock, and stores the
-# resulting per-device credential. Hub and Worker (UID 10001) cannot read it, and
-# no Admin credential is ever passed through the environment.
+# Root by being the OS administrator on this host: it asks Local Root to issue one
+# per-device Admin CLI credential, prints it once, and stores it in the root-only
+# Admin home. Hub and Worker (UID 10001) cannot read that file, and no Admin
+# credential is ever passed through the environment.
 login_log="${MYRLET_ADMIN_HOME}/.entrypoint-login.log"
 
 # Whether the Hub answers an unauthenticated HTTP request on its loopback port.
@@ -225,36 +225,27 @@ hub_is_answering() {
     *) return 1 ;;
   esac
 }
-# Attempt one full Device Authorization login. Returns non-zero (and leaves no
-# credential behind) until the Hub is accepting requests, so the caller retries.
+
+# Issue one per-device Admin CLI credential over Local Root and store it in the
+# root-only Admin home. The secret never appears on a command line or in the
+# entrypoint log; the CLI writes `credentials.json` atomically at mode 0600.
 bootstrap_admin() {
-  local login_pid request_id
-  rm -f "$login_log" "${MYRLET_ADMIN_HOME}/credentials.json"
-  MYRLET_HOME="$MYRLET_ADMIN_HOME" MYRLET_HUB_URL="$local_hub_url" \
-    "$CLI_BIN" login >"$login_log" 2>&1 &
-  login_pid=$!
-  request_id=""
-  for _ in $(seq 1 5); do
-    if ! kill -0 "$login_pid" 2>/dev/null; then
-      break
-    fi
-    request_id="$(sed -n 's/^  Request ID:  //p' "$login_log" | head -n 1)"
-    [ -n "$request_id" ] && break
-    sleep 1
-  done
-  if [ -z "$request_id" ]; then
-    kill "$login_pid" 2>/dev/null || true
-    wait "$login_pid" 2>/dev/null || true
+  rm -f "${MYRLET_ADMIN_HOME}/credentials.json"
+  local output
+  if ! output="$(MYRLET_HOME="$MYRLET_HOME" MYRLET_HUB_URL="$local_hub_url" \
+    "$CLI_BIN" --json create credential --local 2>"$login_log")"; then
+    return 1
+  fi
+  local credential_id credential
+  credential_id="$(printf '%s' "$output" | sed -n 's/.*"credentialId"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+  credential="$(printf '%s' "$output" | sed -n 's/.*"credential"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+  if [ -z "$credential_id" ] || [ -z "$credential" ]; then
     rm -f "$login_log"
     return 1
   fi
-  if ! MYRLET_HOME="$MYRLET_HOME" "$CLI_BIN" approve "device:$request_id" --local >/dev/null; then
-    kill "$login_pid" 2>/dev/null || true
-    wait "$login_pid" 2>/dev/null || true
-    rm -f "$login_log"
-    return 1
-  fi
-  if ! wait "$login_pid"; then
+  if ! printf '%s\n' "$credential" | \
+    MYRLET_HOME="$MYRLET_ADMIN_HOME" MYRLET_HUB_URL="$local_hub_url" \
+    "$CLI_BIN" login --credential-id "$credential_id" >/dev/null 2>&1; then
     rm -f "$login_log"
     return 1
   fi
@@ -276,8 +267,8 @@ while [ "$waited" -lt "$READY_TIMEOUT_SECONDS" ]; do
     die "the hub exited during startup with status ${hub_status}."
   fi
   # Configuration exists (the fixture preseeded it, or a previous boot stored it) and the
-  # Hub answers HTTP, so no new device credential is required on this start. Otherwise
-  # Device Authorization bootstraps the first Admin credential over Local Root.
+  # Hub answers HTTP, so no new credential is required on this start. Otherwise Local
+  # Root issues and stores the first Admin CLI credential.
   if hub_is_answering \
     && { [ -f "${MYRLET_ADMIN_HOME}/credentials.json" ] || bootstrap_admin; }; then
     ready=1

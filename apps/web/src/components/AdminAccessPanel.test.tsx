@@ -1,4 +1,4 @@
-/** Admin access management: pending CLI devices and issued credentials. */
+/** Admin access management: one-time per-device CLI credential issuance and revocation. */
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -8,42 +8,46 @@ import { AdminAccessPanel } from "./AdminAccessPanel";
 afterEach(cleanup);
 
 interface PanelClient {
-  listAdminDeviceRequests: ReturnType<typeof vi.fn>;
+  issueAdminCredential: ReturnType<typeof vi.fn>;
   listAdminCredentials: ReturnType<typeof vi.fn>;
-  approveAdminDeviceRequest: ReturnType<typeof vi.fn>;
-  denyAdminDeviceRequest: ReturnType<typeof vi.fn>;
   revokeAdminCredential: ReturnType<typeof vi.fn>;
 }
 
 function client(overrides: Partial<PanelClient> = {}): PanelClient {
   const base: PanelClient = {
-    listAdminDeviceRequests: vi.fn().mockResolvedValue({
-      requests: [
-        {
-          requestId: "req_1",
-          userCode: "7K3M9QZX",
-          createdAtMs: 1,
-          expiresAtMs: 2,
-        },
-      ],
+    issueAdminCredential: vi.fn().mockResolvedValue({
+      credentialId: "adm_issued",
+      credential: "secret-shown-once",
     }),
     listAdminCredentials: vi.fn().mockResolvedValue({
       credentials: [{ credentialId: "adm_1", createdAtMs: 1 }],
     }),
-    approveAdminDeviceRequest: vi.fn().mockResolvedValue(undefined),
-    denyAdminDeviceRequest: vi.fn().mockResolvedValue(undefined),
     revokeAdminCredential: vi.fn().mockResolvedValue(undefined),
   };
   return { ...base, ...overrides };
 }
 
 describe("AdminAccessPanel", () => {
-  it("lists pending requests and issued credentials and never a token", async () => {
+  it("lists issued credentials and the device-authorization request UI is gone", async () => {
     render(<AdminAccessPanel open onClose={() => {}} client={client() as never} />);
-    expect(await screen.findByText("7K3M9QZX")).toBeTruthy();
-    expect(screen.getByText("req_1")).toBeTruthy();
-    expect(screen.getByText("adm_1")).toBeTruthy();
+    expect(await screen.findByText("adm_1")).toBeTruthy();
+    expect(screen.queryByText(/pending CLI devices/i)).toBeNull();
+    expect(screen.queryByText(/approve/i)).toBeNull();
     expect(document.body.textContent).not.toContain("Bearer");
+    expect(document.body.textContent).not.toContain("secret-shown-once");
+  });
+
+  it("issues one credential and displays the secret once", async () => {
+    const hub = client();
+    render(<AdminAccessPanel open onClose={() => {}} client={hub as never} />);
+    await screen.findByText("adm_1");
+    fireEvent.click(screen.getByRole("button", { name: /issue credential/i }));
+    await waitFor(() => expect(hub.issueAdminCredential).toHaveBeenCalledTimes(1));
+    expect(await screen.findByTestId("issued-admin-credential")).toBeTruthy();
+    expect(screen.getByText("secret-shown-once")).toBeTruthy();
+    expect(screen.getByText(/adm_issued/)).toBeTruthy();
+    // The old approve/deny client methods are not part of the panel.
+    expect((hub as unknown as Record<string, unknown>).approveAdminDeviceRequest).toBeUndefined();
   });
 
   it("refreshes issued credentials when another administrator revokes one", async () => {
@@ -56,16 +60,6 @@ describe("AdminAccessPanel", () => {
     await waitFor(() => expect(screen.queryByText("adm_1")).toBeNull());
     expect(hub.listAdminCredentials).toHaveBeenCalledTimes(2);
     view.unmount();
-  });
-
-  it("approves a pending request", async () => {
-    const hub = client();
-    render(<AdminAccessPanel open onClose={() => {}} client={hub as never} />);
-    await screen.findByText("7K3M9QZX");
-    fireEvent.click(screen.getByRole("button", { name: /approve/i }));
-    await waitFor(() =>
-      expect(hub.approveAdminDeviceRequest).toHaveBeenCalledWith("req_1"),
-    );
   });
 
   it("revokes one credential after inline confirmation", async () => {

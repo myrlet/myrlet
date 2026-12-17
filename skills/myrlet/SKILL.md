@@ -25,9 +25,11 @@ export MYRLET_HOME='<data-root>'   # credentials.json (Admin) and worker/credent
 
 A Worker or Owner Agent uses its Worker credential at `$MYRLET_HOME/worker/credentials.json`
 and inherits the Hub-assigned `worker` or `owner` tier; there is no separate Agent credential.
-Admin commands need a per-device Admin credential from `myrlet login`, approved by an existing
-Admin, the Web UI, or on the Hub host with `myrlet approve device:<request-id> --local`. Never
-place tokens in arguments, committed files, Task prompts, or logs.
+Admin commands need a per-device Admin CLI credential issued once by an authenticated Admin
+operation (`POST /v1/admin/credentials`, the Web Admin dialog, or `myrlet create credential --local`
+on the Hub host) and stored by piping the secret on stdin to `myrlet login --credential-id <id>`
+(the credential ID is optional when the Hub reports it). Never place tokens in arguments, committed
+files, Task prompts, or logs.
 
 ## Start every Task with the context read
 
@@ -50,7 +52,7 @@ they claimed. An Owner may omit `--task-id`.
 
 ```bash
 myrlet --json create message --task-id '<task-id>' --message 'Review is blocked on access.' --idempotency-key '<unique-key>'
-myrlet --json append 'message:<id>' --message ' Access was restored.' --idempotency-key '<another-key>'
+# Inbox content is immutable; send a new message for additional information.
 ```
 
 Keep the same key and body when retrying an uncertain write. A read marker conveys no
@@ -85,9 +87,11 @@ myrlet --json activity '<task-id>'
 myrlet --json show worker:<worker-id>
 ```
 
-A draft keeps its ID when released manually or on schedule. Only its direct effective Owner
-can arm a complete draft with `--trigger-at-ms`. Use `--repeat --repeat-every-seconds <n>`
-for fixed intervals. Runs can overlap. Cancel the remaining draft to stop future releases. `show` includes `blockedBy`, the claim, derived `rounds` aggregates (current/observed/settled Round, completed/known steps, active time, optional usage), the one `deliverable`
+A draft keeps its ID when released manually. Automatic release uses standalone Schedules
+(`create schedule --name <name> --file task.json --next-trigger-at-ms <ms> [--repeat-every-seconds <n>]`,
+`update schedule:<id>`, `delete schedule:<id>`). Any Owner-tier Worker or Admin coordinates a
+Task; Task owner assignment is metadata only. Runs can overlap; disable or delete the Schedule
+to stop future releases. `show` includes `blockedBy`, the claim, derived `rounds` aggregates (current/observed/settled Round, completed/known steps, active time, optional usage), the one `deliverable`
 object, the run record (an absent `endOutcome` means unknown), `workerOnline`, `controlAvailable`, and `activityCount`. Read Round history with `rounds`, one Round (Progress and Round Result) with `show --round <n>`, and the Task Activity timeline with `activity` (Activity is not filtered by Round). Download a
 confirmed Artifact with `download`; it verifies the confirmed byte count and SHA-256 and never
 overwrites an existing file. Round Progress is an observation, not a countdown; a settled Round does not imply all steps are done or correct, and `finished` is never a success verdict. Delivery outputs are registered with `attach` and `link`.
@@ -130,7 +134,7 @@ myrlet --json update '<task-id>' --depends-on '<other-id>'
 myrlet --json update '<task-id>' --depends-on-idle '<prereq-id>'  # satisfied by a durable idle Round or Finish
 myrlet --json update '<task-id>' --capability gpu --capability docker
 myrlet --json append '<task-id>' --message 'Skip e2e benchmarks; run unit tests only.'
-myrlet --json append '<task-id>' --message 'Stop editing tests and revert them.' --steer
+myrlet --json pause '<task-id>'   # session-preserving Interrupt; resume with append
 myrlet --json append '<task-id>' --message 'Fix the findings' --after-round 2
 myrlet --json append '<task-id>' --message 'Fix the findings' --after-round 2 --wait --timeout 600
 myrlet --json cancel '<task-id>'
@@ -151,10 +155,11 @@ myrlet --json retry '<task-id>'    # new Task linked by sourceTaskId
   A running append waits for the exact returned active Round to settle. The bounded wait prints
   one object and exits 0 only on `settled`, 8 on `timeout`, 1 otherwise.
 - **Minor in-flight adjustment** (`running`/`idle` Task): send one message with `append`
-  (next-turn follow-up by default, or `--steer` where the Harness supports active-turn
-  steering). During an active turn only Pi supports native follow-up; Claude and Codex require
-  actionable idle for the next prompt. Inspect `uncertain` outcomes before any retry. Deduplication covers only the last 128 request IDs of a live execution.
-  A Task either keeps running or is cancelled; never synthesize a pause/resume loop.
+  (Harness-native FollowUp; there is no steering mode). During an active turn only Pi supports
+  native follow-up; Claude and Codex require actionable idle for the next prompt. Use `myrlet pause
+  <task-id>` for a session-preserving Interrupt: the active Round settles `interrupted`, the Task
+  stays live idle, and a later `append` resumes the same native Session. Inspect `uncertain`
+  outcomes before any retry. Deduplication covers only the last 128 request IDs of a live execution.
 - **Major course change or continuation**: `cancel` the running Task if needed, read
   `show '<task-id>'` and `activity '<task-id>'` to preserve what was discovered, and
   `submit --source-task-id '<task-id>'` a clean Task naming concrete findings, repository/branch
@@ -174,7 +179,7 @@ myrlet --json approve worker:<worker-id>
 myrlet --json update worker:<worker-id> --permission-tier owner --name 'Builder' --role coding
 myrlet --json list capabilities
 myrlet --json list spaces
-myrlet --json update space:release-1 --grant-worker '<worker-id>' --access execute
+myrlet --json update space:release-1 --grant-worker '<worker-id>' --access collaborate
 myrlet --json show space:release-1 --grants
 myrlet --json update space:release-1 --revoke-worker '<worker-id>'
 myrlet --json update prompt:hub --file prompts/myrlet.md

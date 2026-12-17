@@ -105,7 +105,10 @@ async fn executor_model_lists_round_trip_through_worker_reads() {
     .unwrap();
     connect(&store, reported).await;
 
-    let snapshot = store.list_workers(HashSet::new()).await.unwrap();
+    let snapshot = store
+        .list_workers(HashSet::new(), Default::default())
+        .await
+        .unwrap();
     let inventory = snapshot[0].inventory.as_ref().unwrap();
     assert_eq!(inventory.executors[0].kind.as_str(), "claude");
     assert_eq!(
@@ -119,6 +122,7 @@ async fn executor_model_lists_round_trip_through_worker_reads() {
         .worker_detail(
             worker(),
             HashSet::new(),
+            Default::default(),
             store::access::WorkerView::Admin,
             10,
         )
@@ -145,12 +149,18 @@ async fn unknown_reported_capabilities_are_derived_and_never_stored() {
     }))
     .unwrap();
     connect(&store, reported).await;
-    let snapshot = store.list_workers(HashSet::new()).await.unwrap();
+    let snapshot = store
+        .list_workers(HashSet::new(), Default::default())
+        .await
+        .unwrap();
     assert_eq!(snapshot[0].unknown_capabilities, vec!["gone".to_string()]);
 
     // Removing the listed name does not edit the stored report; it just moves to unknown.
     store.remove_capability("shell".into(), T0).await.unwrap();
-    let snapshot = store.list_workers(HashSet::new()).await.unwrap();
+    let snapshot = store
+        .list_workers(HashSet::new(), Default::default())
+        .await
+        .unwrap();
     // Preserve the reported order rather than reordering the derived list.
     assert_eq!(
         snapshot[0].unknown_capabilities,

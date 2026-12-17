@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::admin::{AdminCredentialSummary, AdminDeviceRequestSummary};
+use crate::admin::{AdminCredentialSummary, IssueAdminCredentialResponse};
 
 /// Bound on one local Root reply, matching the fixed command request bound.
 pub const MAX_LOCAL_ADMIN_REPLY_BYTES: usize = 1024 * 1024;
@@ -31,14 +31,8 @@ pub const LOCAL_ADMIN_TIMEOUT: Duration = Duration::from_secs(30);
     rename_all_fields = "camelCase"
 )]
 pub enum LocalAdminCommand {
-    /// Pending Device Authorization requests.
-    DeviceRequestsList,
-    /// Both pending requests and issued credentials, for `list devices --local`.
-    DevicesList,
-    /// Approve one pending request so the CLI may redeem it once.
-    DeviceRequestApprove { request_id: String },
-    /// Deny one pending request.
-    DeviceRequestDeny { request_id: String },
+    /// Issue one new per-device Admin CLI credential; the secret is returned once.
+    CredentialIssue,
     /// Revoke one Admin CLI credential.
     CredentialRevoke { credential_id: String },
     /// Revoke every remote Admin credential and clear the Web Admin Token.
@@ -69,10 +63,7 @@ impl LocalAdminCommand {
     /// Stable operation label used in replies and `--json` output.
     pub fn kind(&self) -> &'static str {
         match self {
-            Self::DeviceRequestsList => "device_requests_list",
-            Self::DevicesList => "devices_list",
-            Self::DeviceRequestApprove { .. } => "device_request_approve",
-            Self::DeviceRequestDeny { .. } => "device_request_deny",
+            Self::CredentialIssue => "credential_issue",
             Self::CredentialRevoke { .. } => "credential_revoke",
             Self::RevokeAll => "revoke_all",
             Self::CredentialsList => "credentials_list",
@@ -102,18 +93,19 @@ pub struct LocalAdminReply {
     pub operation: String,
     pub ok: bool,
     pub message: String,
-    /// Whether a shared Web login credential is provisioned. `list devices --local`
+    /// Whether a shared Web login credential is provisioned. `list credentials --local`
     /// carries this so the CLI can refuse an invalid password create/rotate before
     /// reading a passphrase.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub web_credential_exists: bool,
     #[serde(default)]
-    pub requests: Vec<AdminDeviceRequestSummary>,
-    #[serde(default)]
     pub credentials: Vec<AdminCredentialSummary>,
     /// A newly created or rotated Web Admin Token, present once and never persisted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_admin_token: Option<String>,
+    /// A newly issued per-device Admin CLI credential, present once and never persisted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_credential: Option<IssueAdminCredentialResponse>,
 }
 
 impl LocalAdminReply {
@@ -124,9 +116,9 @@ impl LocalAdminReply {
             ok: true,
             message: message.into(),
             web_credential_exists: false,
-            requests: Vec::new(),
             credentials: Vec::new(),
             web_admin_token: None,
+            admin_credential: None,
         }
     }
 
@@ -152,11 +144,14 @@ impl std::fmt::Debug for LocalAdminReply {
             .field("ok", &self.ok)
             .field("message", &self.message)
             .field("web_credential_exists", &self.web_credential_exists)
-            .field("requests", &self.requests.len())
             .field("credentials", &self.credentials.len())
             .field(
                 "web_admin_token",
                 &self.web_admin_token.as_ref().map(|_| "<redacted>"),
+            )
+            .field(
+                "admin_credential",
+                &self.admin_credential.as_ref().map(|_| "<redacted>"),
             )
             .finish_non_exhaustive()
     }
@@ -266,13 +261,13 @@ mod tests {
     #[test]
     fn commands_and_replies_use_canonical_camel_case() {
         assert_eq!(
-            serde_json::to_value(LocalAdminCommand::DeviceRequestApprove {
-                request_id: "req_1".into()
+            serde_json::to_value(LocalAdminCommand::CredentialRevoke {
+                credential_id: "adm_1".into()
             })
             .unwrap(),
             serde_json::json!({
-                "operation": "device_request_approve",
-                "requestId": "req_1",
+                "operation": "credential_revoke",
+                "credentialId": "adm_1",
             })
         );
         let reply = LocalAdminReply {
@@ -333,14 +328,11 @@ mod tests {
         // redaction marker only appears where a verifier actually exists.
         let non_secret = format!(
             "{:?}",
-            LocalAdminCommand::DeviceRequestApprove {
-                request_id: "req_1".into()
+            LocalAdminCommand::CredentialRevoke {
+                credential_id: "adm_1".into()
             }
         );
-        assert!(
-            non_secret.contains("device_request_approve"),
-            "{non_secret}"
-        );
+        assert!(non_secret.contains("credential_revoke"), "{non_secret}");
         assert!(!non_secret.contains("<redacted>"), "{non_secret}");
 
         let reply = LocalAdminReply {

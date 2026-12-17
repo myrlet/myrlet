@@ -1,8 +1,8 @@
-//! The Owner and operator use separate credentials, including after a Hub restart.
+//! Standalone Schedules and the immutable operator Inbox survive a Hub restart.
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::fixtures::{show, show_status};
 use crate::harness::{
@@ -11,7 +11,7 @@ use crate::harness::{
 };
 
 #[tokio::test]
-async fn overdue_draft_and_operator_marker_survive_restart() {
+async fn overdue_schedule_and_operator_marker_survive_restart() {
     let (hub, worker, myrlet) = binaries();
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("hub-home");
@@ -25,8 +25,8 @@ async fn overdue_draft_and_operator_marker_survive_restart() {
     let worker_id = worker_json(&admin)["workerId"].as_str().unwrap().to_owned();
     let locator = format!("worker:{worker_id}");
     admin.run(&["--json", "update", &locator, "--permission-tier", "owner"]);
-    let owner = |args: &[&str]| -> Value {
-        let output = Command::new(&myrlet)
+    let owner_run = |args: &[&str]| -> std::process::Output {
+        Command::new(&myrlet)
             .arg("--json")
             .args(args)
             .env_remove("MYRLET_ADMIN_TOKEN")
@@ -34,7 +34,10 @@ async fn overdue_draft_and_operator_marker_survive_restart() {
             .env("MYRLET_HUB_URL", &url)
             .stdin(Stdio::null())
             .output()
-            .unwrap();
+            .unwrap()
+    };
+    let owner = |args: &[&str]| -> Value {
+        let output = owner_run(args);
         assert!(
             output.status.success(),
             "{args:?}: {}",
@@ -43,74 +46,73 @@ async fn overdue_draft_and_operator_marker_survive_restart() {
         serde_json::from_slice(&output.stdout).unwrap()
     };
 
-    // Pairing grants a durable identity. No live Worker is required to own a schedule.
+    // A standalone Schedule does not need a draft or a live Worker to own it.
+    let template = dir.path().join("template.json");
+    std::fs::write(&template, r#"{"title":"Audit","prompt":"Check changes"}"#).unwrap();
     let later = (protocol::now_ms() + 3_600_000).to_string();
-    let draft = owner(&[
+    let schedule = owner(&[
         "create",
-        "task",
-        "--title",
+        "schedule",
+        "--name",
         "Audit",
-        "--prompt",
-        "Check changes",
-        "--repeat",
-        "--trigger-at-ms",
+        "--file",
+        template.to_str().unwrap(),
+        "--next-trigger-at-ms",
         &later,
         "--repeat-every-seconds",
         "3600",
+        "--idempotency-key",
+        "schedule-1",
     ]);
-    let id = draft["id"].as_str().unwrap();
-    assert_eq!(draft["ownerWorkerId"], worker_id);
-    let message = owner(&["create", "message", "--task-id", id, "--message", "Audit"]);
+    let schedule_id = schedule["id"].as_str().unwrap().to_owned();
+    assert!(schedule["ownerWorkerId"].is_null());
+
+    // The Inbox is immutable: content is set at creation and only the Admin read marker changes.
+    let message = owner(&["create", "message", "--message", "Audit"]);
     assert_eq!(message["senderWorkerId"], worker_id);
     let target = format!("message:{}", message["id"].as_str().unwrap());
-    let append = [
-        "append",
-        &target,
-        "--message",
-        " scheduled",
-        "--idempotency-key",
-        "notice",
-    ];
-    let appended = owner(&append);
-    assert_eq!(appended["markdown"], "Audit scheduled");
     let read = admin.run(&["--json", "update", &target, "--read"]);
     assert!(read["readAtMs"].is_number());
+    assert!(read.get("updatedAtMs").is_none());
+    let refused = owner_run(&["--json", "update", &target, "--message", "Audit queued"]);
+    assert!(!refused.status.success());
 
     let at = protocol::now_ms() + 3000;
-    owner(&["update", id, "--trigger-at-ms", &at.to_string()]);
-    assert_eq!(show(&admin, id)["task"]["task"]["triggerAtMs"], at);
+    owner(&[
+        "update",
+        &format!("schedule:{schedule_id}"),
+        "--next-trigger-at-ms",
+        &at.to_string(),
+    ]);
     shutdown(&mut server.0, "hub");
     let downtime = (at - protocol::now_ms()).max(0) as u64;
     tokio::time::sleep(Duration::from_millis(downtime + 50)).await;
     let mut restarted = start_hub_on_port(&hub, &home, port).await;
-    poll("overdue draft release", Duration::from_secs(10), || {
-        (show_status(&show(&admin, id)) == "queued").then_some(())
+    let task_id = poll("overdue schedule release", Duration::from_secs(10), || {
+        let tasks = admin.run(&["--json", "list", "tasks"]);
+        tasks["tasks"]
+            .as_array()?
+            .iter()
+            .find(|task| task["title"] == "Audit" && task["status"] == "queued")
+            .and_then(|task| task["id"].as_str())
+            .map(str::to_owned)
     });
-    let page = owner(&["list", "tasks", "--status", "draft"]);
-    let drafts = page["tasks"].as_array().unwrap();
-    assert_eq!(drafts.len(), 1);
-    assert_eq!(drafts[0]["triggerAtMs"], at + 3_600_000);
-    let next = drafts[0]["id"].as_str().unwrap();
-    assert_ne!(next, id);
-    owner(&["cancel", next]);
-    assert_eq!(show_status(&show(&admin, next)), "cancelled");
+    let released = show(&admin, &task_id);
+    assert!(released["task"]["ownerWorkerId"].is_null());
+    let after = owner(&["list", "schedules"]);
+    let schedules = after["schedules"].as_array().unwrap();
+    assert_eq!(schedules.len(), 1);
+    assert_eq!(schedules[0]["id"], schedule_id.as_str());
+    assert_eq!(schedules[0]["nextTriggerAtMs"], at + 3_600_000);
+    admin.run(&["--json", "cancel", &task_id]);
+    assert_eq!(show_status(&show(&admin, &task_id)), "cancelled");
 
-    // Replaying a content change cannot undo a subsequent operator action.
-    assert_eq!(owner(&append), appended);
-    assert_eq!(admin.run(&["--json", "show", &target]), read);
-    assert_eq!(
-        owner(&["list", "messages", "--limit", "1"])["messages"],
-        json!([read])
-    );
-    let edited = owner(&["update", &target, "--message", "Audit queued"]);
-    assert_eq!(edited["markdown"], "Audit queued");
-    assert!(edited["readAtMs"].is_null());
-    admin.run(&["--json", "update", &target, "--read"]);
+    // The operator read marker survives the restart and only Admin may change it.
     let unread = admin.run(&["--json", "update", &target, "--unread"]);
     assert!(unread["readAtMs"].is_null());
     assert_eq!(
         admin.run(&["--json", "list", "messages"])["messages"],
-        json!([unread])
+        serde_json::json!([unread])
     );
     shutdown(&mut restarted.0, "hub");
 }

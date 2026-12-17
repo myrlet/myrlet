@@ -11,8 +11,8 @@ use execution::{
     SubmitRequest,
 };
 use protocol::{
-    AppendDelivery, CancelState, ControlOperation, ControlOutcome, ControlReason, ExecutionRef,
-    TaskControlPayload, TaskDefinition, TaskId,
+    CancelState, ControlOperation, ControlOutcome, ControlReason, ExecutionRef, TaskControlPayload,
+    TaskDefinition, TaskId,
 };
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -132,13 +132,22 @@ async fn launch_with(
     Some((fixture, submitted))
 }
 
-fn append(id: &str, message: &str, delivery: AppendDelivery) -> TaskControlPayload {
+fn append(id: &str, message: &str) -> TaskControlPayload {
     TaskControlPayload {
         task_id: TaskId::new("N4B7A84A56W85H5E"),
         request_id: id.to_owned(),
         operation: ControlOperation::Append,
         message: Some(message.to_owned()),
-        delivery: Some(delivery),
+        after_round: None,
+    }
+}
+
+fn interrupt(id: &str) -> TaskControlPayload {
+    TaskControlPayload {
+        task_id: TaskId::new("N4B7A84A56W85H5E"),
+        request_id: id.to_owned(),
+        operation: ControlOperation::Interrupt,
+        message: None,
         after_round: None,
     }
 }
@@ -211,10 +220,7 @@ async fn assert_native_launch(kind: HarnessKind, prompt_field: impl Fn(&Value) -
     );
     let answer = fixture
         .adapter
-        .control(
-            &execution_ref,
-            &append("after", "late", AppendDelivery::FollowUp),
-        )
+        .control(&execution_ref, &append("after", "late"))
         .await;
     assert_eq!(answer.outcome, ControlOutcome::Unavailable);
     assert_eq!(answer.reason, Some(ControlReason::NoLiveExecution));
@@ -251,41 +257,22 @@ async fn codex_opens_a_thread_then_runs_one_turn() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn pi_steers_and_queues_follow_ups_over_rpc() {
+async fn pi_queues_follow_ups_over_rpc() {
     let Some((mut fixture, submitted)) = launch(HarnessKind::Pi, "WAIT for me").await else {
         return;
     };
     let execution_ref = submitted.expect("submit");
     let adapter = &fixture.adapter;
-    let steer = adapter
-        .control(
-            &execution_ref,
-            &append("s1", "steer now", AppendDelivery::Steer),
-        )
-        .await;
-    assert_eq!(
-        (steer.outcome, steer.delivery),
-        (ControlOutcome::Accepted, Some(AppendDelivery::Steer))
-    );
     let follow = adapter
-        .control(
-            &execution_ref,
-            &append("f1", "later", AppendDelivery::FollowUp),
-        )
+        .control(&execution_ref, &append("f1", "later"))
         .await;
-    assert_eq!(
-        (follow.outcome, follow.delivery),
-        (ControlOutcome::Accepted, Some(AppendDelivery::FollowUp))
-    );
+    assert_eq!(follow.outcome, ControlOutcome::Accepted);
     let repeat = adapter
-        .control(
-            &execution_ref,
-            &append("s1", "steer now", AppendDelivery::Steer),
-        )
+        .control(&execution_ref, &append("f1", "later"))
         .await;
     assert_eq!(
-        (repeat.outcome, repeat.reason, repeat.delivery),
-        (steer.outcome, steer.reason, steer.delivery),
+        (repeat.outcome, repeat.reason),
+        (follow.outcome, follow.reason),
         "a repeated request ID returns the recorded outcome"
     );
     assert_eq!(adapter.cancel(&execution_ref).await, CancelState::Confirmed);
@@ -304,34 +291,102 @@ async fn pi_steers_and_queues_follow_ups_over_rpc() {
         .filter(|record| record["type"] != "extension_ui_response")
         .map(|record| record["type"].as_str().unwrap())
         .collect();
-    assert_eq!(kinds, ["get_state", "prompt", "steer", "follow_up"]);
+    assert_eq!(kinds, ["get_state", "prompt", "follow_up"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn claude_declines_steering_and_declines_active_follow_ups() {
+async fn pi_withdraws_its_queue_then_aborts_without_ending_the_execution() {
+    let Some((mut fixture, submitted)) = launch_with(
+        HarnessKind::Pi,
+        "WAIT for me",
+        protocol::CompletionPolicy::Auto,
+    )
+    .await
+    else {
+        return;
+    };
+    let execution_ref = submitted.expect("submit");
+    let adapter = &fixture.adapter;
+    let task_dir = fixture.task_dir.clone();
+    wait_for("the prompt", || {
+        stdin_records(&task_dir)
+            .iter()
+            .any(|record| record["type"] == "prompt")
+    })
+    .await;
+    // The prompt may reach stdin before the adapter observes `agent_start` and opens
+    // Round 1; an Interrupt during that brief starting window is rejected without writing.
+    let mut paused = None;
+    for attempt in 0..50 {
+        let answer = adapter
+            .control(&execution_ref, &interrupt(&format!("pause-{attempt}")))
+            .await;
+        if answer.outcome == ControlOutcome::Accepted {
+            paused = Some(answer);
+            break;
+        }
+        assert_eq!(
+            (answer.outcome, answer.reason),
+            (ControlOutcome::Rejected, Some(ControlReason::NoActiveTurn)),
+            "interrupt before the Round opens is a clean no-write rejection: {answer:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let answer = paused.expect("interrupt accepted once the Round is open");
+    assert_eq!(answer.round_number, Some(1));
+    // The live execution remains usable: no close/exit; a later Append starts a new turn.
+    let records = stdin_records(&task_dir);
+    let kinds: Vec<&str> = records
+        .iter()
+        .map(|record| record["type"].as_str().unwrap())
+        .collect();
+    let clear = kinds
+        .iter()
+        .position(|kind| *kind == "clear_queue")
+        .expect("clear_queue issued");
+    let abort = kinds
+        .iter()
+        .position(|kind| *kind == "abort")
+        .expect("abort issued");
+    assert!(
+        clear < abort,
+        "withdraw the pending queue before aborting: {kinds:?}"
+    );
+    assert!(fixture.exited.try_recv().is_err(), "the Session stays live");
+    let appended = adapter
+        .control(&execution_ref, &append("next", "continue"))
+        .await;
+    assert_eq!(appended.outcome, ControlOutcome::Accepted, "{appended:?}");
+    assert!(appended.starts_round);
+    wait_for("the continuation prompt", || {
+        stdin_records(&task_dir)
+            .iter()
+            .filter(|record| record["type"] == "prompt")
+            .count()
+            >= 2
+    })
+    .await;
+    assert_eq!(adapter.cancel(&execution_ref).await, CancelState::Confirmed);
+    ended(&mut fixture).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_declines_active_follow_ups_and_interrupt() {
     let Some((mut fixture, submitted)) = launch(HarnessKind::Claude, "WAIT here").await else {
         return;
     };
     let execution_ref = submitted.expect("submit");
     let adapter = &fixture.adapter;
-    let steer = adapter
-        .control(&execution_ref, &append("s", "x", AppendDelivery::Steer))
-        .await;
-    assert_eq!(steer.outcome, ControlOutcome::Unsupported);
-    assert_eq!(steer.reason, Some(ControlReason::NotSupported));
+    let paused = adapter.control(&execution_ref, &interrupt("p")).await;
+    assert_eq!(paused.outcome, ControlOutcome::Unsupported);
+    assert_eq!(paused.reason, Some(ControlReason::NotSupported));
     let follow = adapter
-        .control(
-            &execution_ref,
-            &append("f", "next time", AppendDelivery::FollowUp),
-        )
+        .control(&execution_ref, &append("f", "next time"))
         .await;
     assert_eq!(follow.outcome, ControlOutcome::Unsupported);
     assert_eq!(follow.reason, Some(ControlReason::NotSupported));
     let repeat = adapter
-        .control(
-            &execution_ref,
-            &append("f", "next time", AppendDelivery::FollowUp),
-        )
+        .control(&execution_ref, &append("f", "next time"))
         .await;
     assert_eq!(
         (repeat.outcome, repeat.reason),
@@ -361,7 +416,7 @@ async fn claude_declines_steering_and_declines_active_follow_ups() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn codex_steers_the_active_turn_and_rejects_active_follow_ups() {
+async fn codex_interrupts_the_active_turn_and_rejects_active_follow_ups() {
     let Some((mut fixture, submitted)) = launch(HarnessKind::Codex, "WAIT now").await else {
         return;
     };
@@ -375,29 +430,34 @@ async fn codex_steers_the_active_turn_and_rejects_active_follow_ups() {
     })
     .await;
     // The turn id arrives with the turn/start response.
-    let mut steer = None;
+    wait_for("the turn id", || {
+        stdin_records(&task_dir)
+            .iter()
+            .any(|record| record["method"] == "turn/start")
+    })
+    .await;
+    let follow = adapter.control(&execution_ref, &append("f", "next")).await;
+    assert_eq!(follow.outcome, ControlOutcome::Unsupported);
+    assert_eq!(follow.reason, Some(ControlReason::NotSupported));
+    let mut paused = None;
     for attempt in 0..50 {
         let answer = adapter
-            .control(
-                &execution_ref,
-                &append(&format!("s{attempt}"), "focus", AppendDelivery::Steer),
-            )
+            .control(&execution_ref, &interrupt(&format!("p{attempt}")))
             .await;
         if answer.outcome == ControlOutcome::Accepted {
-            steer = Some(answer);
+            paused = Some(answer);
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert_eq!(steer.unwrap().delivery, Some(AppendDelivery::Steer));
-    let follow = adapter
-        .control(
-            &execution_ref,
-            &append("f", "next", AppendDelivery::FollowUp),
-        )
-        .await;
-    assert_eq!(follow.outcome, ControlOutcome::Unsupported);
-    assert_eq!(follow.reason, Some(ControlReason::NotSupported));
+    assert_eq!(paused.expect("interrupt accepted").round_number, Some(1));
+    assert!(
+        stdin_records(&task_dir)
+            .iter()
+            .any(|record| record["method"] == "turn/interrupt"),
+        "native turn/interrupt is used"
+    );
+    assert!(fixture.exited.try_recv().is_err(), "the Session stays live");
     assert_eq!(adapter.cancel(&execution_ref).await, CancelState::Confirmed);
     ended(&mut fixture).await;
     let records = stdin_records(&fixture.task_dir);
@@ -477,7 +537,7 @@ async fn append_when_idle(
     .await
     .expect("idle boundary")
     .unwrap();
-    let mut request = append(&format!("idle-{prior}"), message, AppendDelivery::FollowUp);
+    let mut request = append(&format!("idle-{prior}"), message);
     request.after_round = Some(prior);
     fixture.adapter.control(execution_ref, &request).await
 }
@@ -554,7 +614,6 @@ async fn assert_idle_append_then_close(
         request_id: "close-1".into(),
         operation: ControlOperation::Close,
         message: None,
-        delivery: None,
         after_round: None,
     };
     let closed = adapter.control(&execution_ref, &close).await;
@@ -563,15 +622,11 @@ async fn assert_idle_append_then_close(
         ControlOutcome::Accepted,
         "{kind:?}: {closed:?}"
     );
-    assert_eq!(closed.delivery, None);
     ended(&mut fixture).await;
     // A settled-and-closed execution accepts no further Append.
     let late = fixture
         .adapter
-        .control(
-            &execution_ref,
-            &append("late", "x", AppendDelivery::FollowUp),
-        )
+        .control(&execution_ref, &append("late", "x"))
         .await;
     assert_eq!(late.outcome, ControlOutcome::Unavailable, "{kind:?}");
 }

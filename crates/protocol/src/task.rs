@@ -362,19 +362,8 @@ pub struct TaskDefinition {
     pub routing: TaskRouting,
     #[serde(default)]
     pub execution: TaskExecution,
-    /// A successful manual or scheduled release creates one successor when true.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub repeat: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub trigger_at_ms: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repeat_every_seconds: Option<i64>,
     #[serde(default)]
     pub metadata: serde_json::Map<String, serde_json::Value>,
-}
-
-fn is_false(value: &bool) -> bool {
-    !*value
 }
 
 impl TaskDefinition {
@@ -382,17 +371,10 @@ impl TaskDefinition {
     pub fn validate(&self) -> Result<(), TaskValidationError> {
         if self.kind == TaskKind::Coordination
             && (!self.dependencies.is_empty()
-                || self.repeat
-                || self.trigger_at_ms.is_some()
-                || self.repeat_every_seconds.is_some()
                 || self.execution != TaskExecution::default()
                 || self.routing != TaskRouting::default())
         {
             return Err(TaskValidationError::InvalidCoordination);
-        }
-        // A schedule is a draft-only grant: submission and import authorize immediately.
-        if self.trigger_at_ms.is_some() || self.repeat_every_seconds.is_some() {
-            return Err(TaskValidationError::ScheduleNotAllowed);
         }
         self.validate_common(self.kind == TaskKind::Execution)
     }
@@ -408,42 +390,13 @@ impl TaskDefinition {
                 .is_supported_by(inventory, self.execution.completion_policy)
     }
 
-    /// Validate a draft definition: every bound applies, but only an unscheduled draft may
-    /// keep a blank prompt. An armed schedule requires the complete executable definition.
+    /// Validate a draft definition: every bound applies, but a draft may keep a blank prompt
+    /// until it is triggered. A triggered draft requires the complete executable definition.
     pub fn validate_draft(&self) -> Result<(), TaskValidationError> {
         if self.kind == TaskKind::Coordination {
             return Err(TaskValidationError::InvalidCoordination);
         }
-        let scheduled = self.validate_schedule()?;
-        self.validate_common(scheduled)
-    }
-
-    /// Validate the optional `triggerAtMs` / `repeatEverySeconds` grant, reporting whether
-    /// an instant is armed. The interval is a positive whole number of seconds present only
-    /// with `repeat` and an instant; the instant is a nonnegative UTC Unix millisecond value.
-    pub fn validate_schedule(&self) -> Result<bool, TaskValidationError> {
-        let Some(at) = self.trigger_at_ms else {
-            if self.repeat_every_seconds.is_some() {
-                return Err(TaskValidationError::InvalidSchedule);
-            }
-            return Ok(false);
-        };
-        if at < 0 {
-            return Err(TaskValidationError::InvalidSchedule);
-        }
-        if let Some(seconds) = self.repeat_every_seconds {
-            if !self.repeat || seconds <= 0 {
-                return Err(TaskValidationError::InvalidSchedule);
-            }
-            // The first interval after the instant must be representable: arming rejects an
-            // overflow instead of leaving a schedule that can never release.
-            let interval_ms = seconds
-                .checked_mul(1_000)
-                .ok_or(TaskValidationError::InvalidSchedule)?;
-            at.checked_add(interval_ms)
-                .ok_or(TaskValidationError::InvalidSchedule)?;
-        }
-        Ok(true)
+        self.validate_common(false)
     }
 
     fn validate_common(&self, require_prompt: bool) -> Result<(), TaskValidationError> {
@@ -532,9 +485,7 @@ pub fn default_space_id() -> SpaceId {
 /// Rejection reasons for an invalid [`TaskDefinition`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum TaskValidationError {
-    #[error(
-        "coordination tasks cannot be drafts or specify dependencies, routing, execution or repeat"
-    )]
+    #[error("coordination tasks cannot specify dependencies, routing, or execution")]
     InvalidCoordination,
     #[error("title must not be empty")]
     EmptyTitle,
@@ -570,13 +521,6 @@ pub enum TaskValidationError {
     InvalidPreferredWorkerId,
     #[error("execution.preferredModel exceeds the maximum size")]
     PreferredModelTooLong,
-    #[error("a trigger schedule is draft-only and cannot be submitted or imported")]
-    ScheduleNotAllowed,
-    #[error(
-        "triggerAtMs must be a nonnegative UTC Unix millisecond instant and \
-         repeatEverySeconds a positive whole number of seconds present only with repeat"
-    )]
-    InvalidSchedule,
 }
 
 /// Derived per-status counts for a Task subtree; never changes the Parent's status.
@@ -620,6 +564,9 @@ pub struct TaskRecord {
     pub state: TaskState,
     /// Stored owner; `null` for a Task submitted by the Admin.
     pub owner_worker_id: Option<WorkerId>,
+    /// Immutable audit provenance: the Worker that created the Task, or `null` for Admin.
+    #[serde(default)]
+    pub created_by_worker_id: Option<WorkerId>,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
     /// When the Hub first observed this Task terminal (`finished` or `cancelled`).
@@ -755,9 +702,6 @@ mod tests {
             external_references: Vec::new(),
             routing: TaskRouting::default(),
             execution: TaskExecution::default(),
-            trigger_at_ms: None,
-            repeat_every_seconds: None,
-            repeat: true,
             metadata: serde_json::Map::new(),
         };
         assert!(draft.validate_draft().is_ok());
@@ -767,7 +711,6 @@ mod tests {
         let decoded: TaskDefinition =
             serde_json::from_str(r#"{"title":"Center the empty canvas","prompt":""}"#).unwrap();
         assert_eq!(decoded.prompt, "");
-        assert!(!decoded.repeat);
         assert!(decoded.validate_draft().is_ok());
         let blank = TaskDefinition {
             title: "  ".into(),
@@ -777,68 +720,17 @@ mod tests {
     }
 
     #[test]
-    fn schedules_are_draft_only_and_checked_at_arming() {
-        let mut draft = definition();
-        // A schedule on a submitted definition is refused outright.
-        draft.trigger_at_ms = Some(1_000);
-        assert_eq!(
-            draft.validate(),
-            Err(TaskValidationError::ScheduleNotAllowed)
-        );
-        assert!(draft.validate_draft().is_ok());
-
-        // An interval requires an instant, `repeat` and a positive whole number.
-        let mut interval_only = definition();
-        interval_only.repeat = true;
-        interval_only.repeat_every_seconds = Some(60);
-        assert_eq!(
-            interval_only.validate_schedule(),
-            Err(TaskValidationError::InvalidSchedule)
-        );
-        interval_only.trigger_at_ms = Some(1_000);
-        assert_eq!(interval_only.validate_schedule(), Ok(true));
-        interval_only.repeat = false;
-        assert_eq!(
-            interval_only.validate_schedule(),
-            Err(TaskValidationError::InvalidSchedule)
-        );
-
-        // Arithmetic is checked at arming; there is no silent downgrade.
-        let mut overflow = definition();
-        overflow.trigger_at_ms = Some(i64::MAX - 1);
-        overflow.repeat_every_seconds = Some(1_000_000);
-        assert_eq!(
-            overflow.validate_schedule(),
-            Err(TaskValidationError::InvalidSchedule)
-        );
-        let mut negative = definition();
-        negative.trigger_at_ms = Some(-1);
-        assert_eq!(
-            negative.validate_schedule(),
-            Err(TaskValidationError::InvalidSchedule)
-        );
-
-        // Clearing the instant must clear the interval (an interval alone is invalid).
-        let mut cleared = interval_only.clone();
-        cleared.trigger_at_ms = None;
-        cleared.repeat = true;
-        assert_eq!(
-            cleared.validate_schedule(),
-            Err(TaskValidationError::InvalidSchedule)
-        );
-    }
-
-    #[test]
-    fn repeat_is_omitted_from_the_wire_when_false() {
-        let task = definition();
-        let value = serde_json::to_value(&task).unwrap();
-        assert!(value.get("repeat").is_none());
-        let mut repeated = task;
-        repeated.repeat = true;
-        assert_eq!(
-            serde_json::to_value(&repeated).unwrap()["repeat"],
-            serde_json::Value::Bool(true)
-        );
+    fn retired_schedule_fields_are_rejected_on_the_wire() {
+        for raw in [
+            r#"{"title":"t","prompt":"p","triggerAtMs":1000}"#,
+            r#"{"title":"t","prompt":"p","repeatEverySeconds":60}"#,
+            r#"{"title":"t","prompt":"p","repeat":true}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<TaskDefinition>(raw).is_err(),
+                "{raw}"
+            );
+        }
     }
 
     #[test]

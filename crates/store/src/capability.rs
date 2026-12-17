@@ -107,6 +107,12 @@ fn capability_in_use(conn: &Connection, name: &str) -> Result<bool, StoreError> 
                  SELECT 1 FROM json_each(tasks.definition_json, '$.routing.requiredCapabilities') \
                  WHERE json_each.value = ?1 \
              ) \
+         ) OR EXISTS ( \
+             SELECT 1 FROM schedules \
+             WHERE EXISTS ( \
+                 SELECT 1 FROM json_each(schedules.definition_json, '$.routing.requiredCapabilities') \
+                 WHERE json_each.value = ?1 \
+             ) \
          )",
         params![name],
         |row| row.get(0),

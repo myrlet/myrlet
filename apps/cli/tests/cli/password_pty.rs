@@ -224,7 +224,7 @@ fn sigint_during_a_hidden_read_restores_terminal_echo() {
     let preflight = serve_one_local_admin_request(
         home.path(),
         serde_json::json!({
-            "operation": "devices_list",
+            "operation": "credentials_list",
             "ok": true,
             "message": "ok",
             "webCredentialExists": false,
@@ -257,7 +257,7 @@ fn sigint_during_a_hidden_read_restores_terminal_echo() {
         "SIGINT left the terminal with ECHO disabled"
     );
     let request: serde_json::Value = serde_json::from_str(&preflight.join().unwrap()).unwrap();
-    assert_eq!(request["operation"], "devices_list");
+    assert_eq!(request["operation"], "credentials_list");
 }
 
 /// An invalid create/rotate must fail from the preflight and never read a passphrase.
@@ -280,7 +280,7 @@ fn invalid_password_operations_fail_before_prompting() {
         let server = serve_one_local_admin_request(
             home.path(),
             serde_json::json!({
-                "operation": "devices_list",
+                "operation": "credentials_list",
                 "ok": true,
                 "message": "ok",
                 "webCredentialExists": web_credential_exists,
@@ -303,7 +303,7 @@ fn invalid_password_operations_fail_before_prompting() {
         );
 
         let request: serde_json::Value = serde_json::from_str(&server.join().unwrap()).unwrap();
-        assert_eq!(request["operation"], "devices_list", "{args:?}");
+        assert_eq!(request["operation"], "credentials_list", "{args:?}");
     }
 }
 
@@ -318,7 +318,7 @@ fn sigint_during_cleanup_restores_terminal_echo() {
     let preflight = serve_one_local_admin_request(
         home.path(),
         serde_json::json!({
-            "operation": "devices_list",
+            "operation": "credentials_list",
             "ok": true,
             "message": "ok",
             "webCredentialExists": false,
@@ -365,5 +365,5 @@ fn sigint_during_cleanup_restores_terminal_echo() {
         "SIGINT during cleanup left the terminal with ECHO disabled"
     );
     let request: serde_json::Value = serde_json::from_str(&preflight.join().unwrap()).unwrap();
-    assert_eq!(request["operation"], "devices_list");
+    assert_eq!(request["operation"], "credentials_list");
 }

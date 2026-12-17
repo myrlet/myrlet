@@ -43,14 +43,14 @@ Task and Round changes publish a `task.lifecycle` invalidation hint. Treat it as
 Admin credentials are per-device and revocable. If the last Admin CLI credential is lost, or the shared Web login credential is lost or compromised, recover on the Hub host with Hub Local Root over `$MYRLET_HOME/hub/admin.sock` (accepted only from the OS administrator; UID 0 on supported hosts):
 
 ```bash
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet list devices --local
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet list credentials --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet create credential --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet rotate webtoken --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet rotate password --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 ```
 
-`revoke --all --local` removes every remote Admin CLI credential, clears the shared Web login credential and every browser session, and invalidates pending Device Authorization requests; it does not touch Worker credentials. `rotate password --local` reads a new passphrase twice with echo disabled and may replace either a token or a passphrase. Re-provision remote Admin access afterwards by running `myrlet login` and approving over Local Root. In a container, run the same commands as UID 0 inside the Hub container, for example `docker exec --user 0 --env MYRLET_HOME=/var/lib/myrlet <hub-container> myrlet revoke --all --local`. In the all-in-one image the entrypoint's own Admin credential is kept in the root-only `MYRLET_ADMIN_HOME` (`/var/lib/myrlet-operator`), not in the shared data root.
+`revoke --all --local` removes every remote Admin CLI credential, clears the shared Web login credential, and ends every browser session.
 
 ## Where the data lives
 
@@ -91,7 +91,7 @@ Hub and Worker log to `stdout`/`stderr` for the supervisor (`systemd`, `launchd`
 | Hub fails to start | Another process holds `hub/hub.lock`. The error names its PID. Do not delete a live lock; stop the other process. An incompatible or foreign database fails at first use on missing tables or columns; export it and start a fresh database as described in [Backup and recovery](backup-and-recovery.md#schema-changes). |
 | Worker fails to start | Another process holds `worker/worker.lock`; `worker.yaml` is invalid (run `myrlet check config`); `worker/credentials.json` is bound to a different Hub origin than `worker.yaml` (pair or import again); a pre-cutover `task.json` was found; or `MYRLET_HOME`/`worker.yaml` failed a path, symlink, or permission check. Myrlet fails closed rather than changing operator files. |
 | `SECURITY ERROR: Co-located Hub detected` | The Worker's `MYRLET_HOME` also holds Hub state. Run the Worker on its own data root, or set `MYRLET_WORKER_EXECUTION_BOUNDARY=shared` to accept the shared-host risk; see [Security operations — Keep Hub and Workers on separate data roots](security.md#keep-hub-and-workers-on-separate-data-roots). |
-| `403 NotTaskOwner` | The Worker is not the effective owner of the Task or an ancestor. Take ownership or act as Admin; see [Task ownership](../architecture/authorization.md#task-ownership). |
+| `403 NotTaskOwner` | The Worker is a Worker-tier credential without coordination authority on the Task, or lacks `collaborate` for live control. Take ownership or act as Admin; see [Task ownership](../architecture/authorization.md#task-ownership). |
 | `myrlet append` answers `unavailable`, `rejected`, `TaskNotLive`, or `RoundMismatch` | Live `append` reaches only a `running` or `idle` interactive Harness execution whose claiming Worker still holds a usable native control channel. `TaskNotLive` means the current connection cannot prove that; `RoundMismatch` means the guarded `--after-round` did not match. After a Worker restart or once the Task is `closing`, `append` is refused; inspect `show` / `activity` and submit a follow-up Task if needed. |
 
 ### A Task stays claimed after the Harness exits

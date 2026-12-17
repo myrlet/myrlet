@@ -47,16 +47,20 @@ impl Command {
     /// Whether this command needs an Admin credential (never a Worker fallback).
     pub(crate) fn requires_admin(&self) -> bool {
         match self {
-            Self::List(ListCommand::Devices { local: false }) => true,
+            Self::List(ListCommand::Credentials { local: false }) => true,
             Self::List(_)
             | Self::Show(_)
             | Self::Download(_)
             | Self::Stats
             | Self::Watch { .. } => false,
-            Self::Create(CreateCommand::Task { .. } | CreateCommand::Message { .. }) => false,
-            Self::Create(CreateCommand::Password) => false,
+            Self::Create(
+                CreateCommand::Task { .. }
+                | CreateCommand::Message { .. }
+                | CreateCommand::Schedule { .. },
+            ) => false,
+            Self::Create(CreateCommand::Password | CreateCommand::Credential) => false,
             Self::Create(_) => true,
-            Self::Update(UpdateCommand::Task { .. }) => false,
+            Self::Update(UpdateCommand::Task { .. } | UpdateCommand::Schedule { .. }) => false,
             Self::Update(UpdateCommand::Message { request, .. }) => {
                 matches!(request, protocol::UpdateMessageRequest::Read(_))
             }
@@ -75,10 +79,11 @@ impl Command {
     /// through [`Command::web_password`], because the verifier must be derived first.
     pub(crate) fn local_admin(&self) -> Option<LocalAdminCommand> {
         match self {
-            Self::List(ListCommand::Devices { local: true }) => {
-                Some(LocalAdminCommand::DevicesList)
+            Self::List(ListCommand::Credentials { local: true }) => {
+                Some(LocalAdminCommand::CredentialsList)
             }
             Self::Create(CreateCommand::WebToken) => Some(LocalAdminCommand::WebTokenCreate),
+            Self::Create(CreateCommand::Credential) => Some(LocalAdminCommand::CredentialIssue),
             Self::Auth(command) => command.local_admin(),
             _ => None,
         }
@@ -147,14 +152,18 @@ pub enum ListCommand {
     ///
     /// Credential: any authenticated tier.
     Capabilities,
-    /// Pending Device Authorization requests and issued Admin CLI credentials
+    /// Issued Admin CLI credentials
     ///
     /// Credential: Admin, or Local Root with --local.
-    Devices {
+    Credentials {
         /// Run as Hub-local Root over hub/admin.sock
         #[arg(long)]
         local: bool,
     },
+    /// Standalone Schedules
+    ///
+    /// Credential: Worker, Owner, or Admin.
+    Schedules,
 }
 
 /// `show <target>`.
@@ -183,6 +192,9 @@ pub enum ShowCommand {
     Prompt {
         id: String,
     },
+    Schedule {
+        id: String,
+    },
     Policy,
 }
 
@@ -199,16 +211,20 @@ pub enum CreateCommand {
         request: protocol::CreateMessageRequest,
         idempotency_key: Option<String>,
     },
-    /// An unscheduled draft needs only a title.
+    /// A draft needs only a title.
     Task {
         idempotency_key: Option<String>,
         title: String,
         prompt: Option<String>,
         space_id: Option<protocol::SpaceId>,
-        repeat: bool,
-        trigger_at_ms: Option<i64>,
-        repeat_every_seconds: Option<i64>,
     },
+    /// One standalone Schedule with a Task Definition template.
+    Schedule {
+        idempotency_key: Option<String>,
+        request: Box<protocol::CreateScheduleRequest>,
+    },
+    /// A new per-device Admin CLI credential; always Hub-local Root, printed once.
+    Credential,
     Space {
         id: String,
         name: String,
@@ -240,10 +256,12 @@ pub enum UpdateCommand {
         prompt: Option<String>,
         routing: Box<TaskRoutingUpdate>,
         completion_policy: Option<protocol::CompletionPolicy>,
-        trigger_at_ms: Option<Option<i64>>,
-        repeat_every_seconds: Option<Option<i64>>,
-        repeat: Option<bool>,
         file: Option<String>,
+    },
+    Schedule {
+        id: String,
+        idempotency_key: Option<String>,
+        request: Box<protocol::UpdateScheduleRequest>,
     },
     Worker {
         id: String,
@@ -280,6 +298,7 @@ pub enum DeleteCommand {
     Space { id: String },
     Prompt { id: String },
     Capability { name: String },
+    Schedule { id: String },
 }
 
 /// Task coordination operations (`submit` … `eligibility`).
@@ -340,6 +359,11 @@ pub enum TasksCommand {
         /// Bound the `--wait` correlation in seconds.
         timeout_seconds: Option<u64>,
     },
+    /// Session-preserving Interrupt of a live Task.
+    Pause {
+        id: String,
+        request: protocol::TaskControlRequest,
+    },
     /// Graceful close of a live Task.
     Close {
         id: String,
@@ -349,7 +373,9 @@ pub enum TasksCommand {
 
 /// Administration and credential lifecycle commands.
 pub enum AuthCommand {
-    Login,
+    Login {
+        credential_id: Option<String>,
+    },
     Logout,
     Whoami,
     Enroll {
@@ -358,14 +384,6 @@ pub enum AuthCommand {
     },
     ApproveWorker {
         id: String,
-    },
-    ApproveDevice {
-        request_id: String,
-        local: bool,
-    },
-    DenyDevice {
-        request_id: String,
-        local: bool,
     },
     RotateWorker {
         id: String,
@@ -389,19 +407,15 @@ pub enum AuthCommand {
 impl AuthCommand {
     pub(crate) fn requires_admin(&self) -> bool {
         match self {
-            Self::Login
+            Self::Login { .. }
             | Self::Logout
             | Self::Whoami
-            | Self::ApproveDevice { local: true, .. }
-            | Self::DenyDevice { local: true, .. }
             | Self::RotateWebToken { local: true }
             | Self::RotateWebPassword
             | Self::RevokeCredential { local: true, .. }
             | Self::RevokeAll => false,
             Self::Enroll { .. }
             | Self::ApproveWorker { .. }
-            | Self::ApproveDevice { local: false, .. }
-            | Self::DenyDevice { local: false, .. }
             | Self::RotateWorker { .. }
             | Self::RotateWebToken { local: false }
             | Self::RevokeWorker { .. }
@@ -411,18 +425,6 @@ impl AuthCommand {
 
     fn local_admin(&self) -> Option<LocalAdminCommand> {
         match self {
-            Self::ApproveDevice {
-                request_id,
-                local: true,
-            } => Some(LocalAdminCommand::DeviceRequestApprove {
-                request_id: request_id.clone(),
-            }),
-            Self::DenyDevice {
-                request_id,
-                local: true,
-            } => Some(LocalAdminCommand::DeviceRequestDeny {
-                request_id: request_id.clone(),
-            }),
             Self::RotateWebToken { local: true } => Some(LocalAdminCommand::WebTokenRotate),
             Self::RevokeCredential {
                 credential_id,

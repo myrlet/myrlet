@@ -24,8 +24,12 @@ pub struct Span {
 pub enum Command {
     /// Start a turn with this user input.
     Prompt(String),
-    Steer(String),
+    /// Hand a message to the Harness as its native follow-up.
     FollowUp(String),
+    /// Ask the Harness to stop the active turn while preserving the Session.
+    Interrupt,
+    /// Withdraw the Harness's pending native queue (Pi) before an Interrupt.
+    ClearQueue,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,7 +89,8 @@ pub enum Native {
     /// A native turn is running (and, for Codex, its turn id is known).
     TurnStarted,
     /// The turn settled: Pi `agent_settled`, Claude `result`, Codex `turn/completed`.
-    Settled,
+    /// `interrupted` is true only when native evidence proves an explicit interruption.
+    Settled { interrupted: bool },
     /// Pi's complete native queue length changed.
     QueueChanged(u32),
 }
@@ -109,14 +114,14 @@ pub enum Written {
 /// The per-Harness behavior the machine needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Profile {
-    /// Native active-turn steering is supported.
-    pub steer: bool,
     /// Prompts receive a native response (Pi, Codex); Claude user messages do not.
     pub acks_prompt: bool,
     /// Follow-ups go natively while a turn is active (Pi).
     pub native_follow_up: bool,
-    /// Interrupt and steer need the native turn id (Codex).
+    /// Interrupt and turn-scoped commands need the native turn id (Codex).
     pub turn_id_required: bool,
+    /// A verified, session-preserving native interruption path exists.
+    pub native_interrupt: bool,
 }
 
 /// How one control answer correlates with a Round.

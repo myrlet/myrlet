@@ -102,7 +102,10 @@ async fn pairing_rotation_and_revocation_fence_credentials() {
     );
     let revoked = store.authenticate_worker(rotated.credential).await;
     assert!(matches!(revoked, Err(StoreError::Unauthorized)));
-    let workers = store.list_workers(HashSet::new()).await.unwrap();
+    let workers = store
+        .list_workers(HashSet::new(), Default::default())
+        .await
+        .unwrap();
     assert!(workers[0].revoked && !workers[0].online);
 }
 
@@ -128,7 +131,7 @@ async fn a_worker_reads_only_a_result_for_a_task_it_claimed() {
 }
 
 #[tokio::test]
-async fn a_worker_submission_is_owned_and_an_admin_submission_is_not() {
+async fn a_worker_submission_records_owner_and_creator_provenance() {
     let store = HubStore::open_in_memory().unwrap();
     let (_, token) = enrolled(&store).await;
     store
@@ -155,20 +158,12 @@ async fn a_worker_submission_is_owned_and_an_admin_submission_is_not() {
 }
 
 #[tokio::test]
-async fn ownership_authority_inherits_down_the_tree() {
+async fn task_owner_assignment_is_coordination_metadata_not_authorization() {
     let store = HubStore::open_in_memory().unwrap();
     let (_, token) = enrolled(&store).await;
-    store
-        .update_worker_attributes(
-            worker(),
-            protocol::WorkerUpdateRequest {
-                permission_tier: Some(PermissionTier::Owner),
-                ..Default::default()
-            },
-            T0,
-        )
-        .await
-        .unwrap();
+    let (_, other_token) = enrolled_other(&store).await;
+    promote(&store, worker()).await;
+    promote(&store, other()).await;
     let root = submit_as(
         &store,
         "root",
@@ -176,16 +171,21 @@ async fn ownership_authority_inherits_down_the_tree() {
         Coordinator::worker(worker(), &token),
     )
     .await;
-    // A child created by the owner under its own root inherits authority.
     let child_record = submit_as(
         &store,
         "child",
         child("child", &root.id),
-        Coordinator::worker(worker(), &token),
+        Coordinator::worker(other(), &other_token),
     )
     .await;
+    // Provenance records the creator independently of the mutable owner assignment.
+    let stored = store.get_task(child_record.id.clone()).await.unwrap();
+    assert_eq!(stored.created_by_worker_id, Some(other()));
+    assert_eq!(stored.owner_worker_id, Some(other()));
 
-    // The owner may edit and cancel the child it owns through its ancestor.
+    // Owner-tier authority is global coordination authority: the other owner-tier Worker can
+    // edit and cancel a Task owned by a different Worker; owner assignment grants nothing
+    // extra and removes nothing.
     store
         .update_task(
             "edit".into(),
@@ -206,10 +206,52 @@ async fn ownership_authority_inherits_down_the_tree() {
         )
         .await
         .unwrap();
-}
 
+    // Changing the Task owner never grants access: a demoted Worker keeps the stored owner
+    // field but has no coordination authority, and a Worker-tier credential is refused.
+    let owned = submit_as(
+        &store,
+        "owned",
+        definition("owned"),
+        Coordinator::worker(other(), &other_token),
+    )
+    .await;
+    store
+        .take_ownership(
+            "take".into(),
+            owned.id.clone(),
+            Coordinator::worker(worker(), &token),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    store
+        .update_worker_attributes(
+            worker(),
+            protocol::WorkerUpdateRequest {
+                permission_tier: Some(PermissionTier::Worker),
+                ..Default::default()
+            },
+            T0 + 2,
+        )
+        .await
+        .unwrap();
+    let demoted = store
+        .cancel_task(
+            "demoted".into(),
+            owned.id.clone(),
+            cancel_request(),
+            Coordinator::worker(worker(), &token),
+            T0 + 3,
+        )
+        .await;
+    assert!(
+        matches!(demoted, Err(StoreError::OwnerTierRequired)),
+        "{demoted:?}"
+    );
+}
 #[tokio::test]
-async fn a_worker_without_authority_is_denied_with_not_task_owner() {
+async fn task_tree_ancestry_does_not_inherit_authorization() {
     let store = HubStore::open_in_memory().unwrap();
     let (_, token) = enrolled(&store).await;
     store
@@ -223,46 +265,40 @@ async fn a_worker_without_authority_is_denied_with_not_task_owner() {
         )
         .await
         .unwrap();
-    // An Admin-submitted Task has no owner, so an owner-tier Worker cannot edit it.
-    let task = submit(&store, "unowned", definition("unowned")).await;
-    for outcome in [
-        store
-            .update_task(
-                "u".into(),
-                task.id.clone(),
-                update_request(Vec::new()),
-                Coordinator::worker(worker(), &token),
-                T0,
-            )
-            .await
-            .map(|_| ()),
-        store
-            .cancel_task(
-                "c".into(),
-                task.id.clone(),
-                cancel_request(),
-                Coordinator::worker(worker(), &token),
-                T0,
-            )
-            .await
-            .map(|_| ()),
-        store
-            .create_task(
-                "child".into(),
-                child("child", &task.id),
-                Coordinator::worker(worker(), &token),
-                T0,
-            )
-            .await
-            .map(|_| ()),
-    ] {
-        assert!(matches!(outcome, Err(StoreError::NotTaskOwner)));
-    }
-    // The Admin may still act on the unowned Task.
+    // Create an Admin-submitted parent and a child under it; owner-tier coordination
+    // authority is global and does not depend on owning the parent or any ancestor.
+    let parent = submit(&store, "unowned", definition("unowned")).await;
+    let child_task = submit(&store, "child", child("child", &parent.id)).await;
+    store
+        .update_task(
+            "u".into(),
+            child_task.id.clone(),
+            update_request(Vec::new()),
+            Coordinator::worker(worker(), &token),
+            T0,
+        )
+        .await
+        .unwrap();
+    // A Worker-tier credential is refused with OwnerTierRequired, whatever it owns.
+    let (_, worker_token) = enrolled_other(&store).await;
+    let denied = store
+        .cancel_task(
+            "c".into(),
+            child_task.id,
+            cancel_request(),
+            Coordinator::worker(other(), &worker_token),
+            T0,
+        )
+        .await;
+    assert!(
+        matches!(denied, Err(StoreError::OwnerTierRequired)),
+        "{denied:?}"
+    );
+    // The Admin may still act on any Task.
     store
         .cancel_task(
             "admin".into(),
-            task.id,
+            parent.id,
             cancel_request(),
             store::access::Coordinator::Admin,
             T0,
@@ -270,7 +306,6 @@ async fn a_worker_without_authority_is_denied_with_not_task_owner() {
         .await
         .unwrap();
 }
-
 #[tokio::test]
 async fn takeover_is_unconditional_and_emits_owner_changed() {
     let store = HubStore::open_in_memory().unwrap();
@@ -362,4 +397,40 @@ async fn capabilities_add_remove_and_guard_live_tasks() {
         .unwrap()
         .capabilities
         .is_empty());
+}
+
+#[tokio::test]
+async fn task_owner_transfer_is_metadata_only() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (_, token) = enrolled(&store).await;
+    let (_, other_token) = enrolled_other(&store).await;
+    promote(&store, worker()).await;
+    promote(&store, other()).await;
+    let task = submit_as(
+        &store,
+        "meta",
+        definition("meta"),
+        Coordinator::worker(worker(), &token),
+    )
+    .await;
+    let before = store.get_task(task.id.clone()).await.unwrap();
+    assert_eq!(before.owner_worker_id, Some(worker()));
+    assert_eq!(before.created_by_worker_id, Some(worker()));
+    let (receipt, _, _) = store
+        .take_ownership(
+            "transfer".into(),
+            task.id.clone(),
+            Coordinator::worker(other(), &other_token),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    assert_eq!(receipt.owner_worker_id, Some(other()));
+    let after = store.get_task(task.id.clone()).await.unwrap();
+    assert_eq!(after.owner_worker_id, Some(other()));
+    assert_eq!(
+        after.created_by_worker_id,
+        Some(worker()),
+        "creator provenance is immutable across ownership transfer"
+    );
 }

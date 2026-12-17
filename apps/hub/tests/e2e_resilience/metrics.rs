@@ -1,6 +1,7 @@
 //! Cross-process Worker resource metric acceptance: the real Worker samples its execution
-//! boundary under controlled load, reports through its current connection, and the Hub
-//! keeps serving the accepted history locally while the Worker or the Hub restarts.
+//! boundary under controlled load, carries the latest sample in its heartbeat, and the Hub
+//! keeps only an in-memory latest snapshot per connected Worker that is cleared on
+//! disconnect and restart.
 //!
 //! The fixed 10-second cadence makes this scenario deliberately slower than the Task
 //! scenarios; every wait is bounded and observes a real process.
@@ -42,27 +43,6 @@ fn spawn_cpu_load() -> ChildGuard {
 
 fn latest_sample(cli: &Cli<'_>) -> Value {
     worker_json(cli)["metrics"]["latest"].clone()
-}
-
-/// Read one Worker's bounded Hub-local metric history over the last hour.
-async fn history(hub_url: &str, worker_id: &str) -> Value {
-    let now = protocol::now_ms();
-    let response = reqwest::Client::new()
-        .get(format!(
-            "{hub_url}/v1/workers/{worker_id}/metrics/history?fromMs={}&toMs={}&limit=1000",
-            now - 60 * 60 * 1_000,
-            now + 1_000
-        ))
-        .bearer_auth(ADMIN_TOKEN)
-        .send()
-        .await
-        .expect("read Hub-local metric history");
-    assert!(
-        response.status().is_success(),
-        "history status {}",
-        response.status()
-    );
-    response.json().await.expect("history json")
 }
 
 #[tokio::test]
@@ -137,37 +117,33 @@ async fn a_real_worker_samples_under_load_and_resumes_across_restarts() {
         "the sample names its execution boundary: {loaded}"
     );
 
-    // 3. Stop the Worker. The Hub still serves the accepted latest sample and history from
-    //    its own database, with no Worker connection and no UI client.
+    // 3. Stop the Worker. There is no durable metric store: connection loss forgets the
+    //    in-memory snapshot and the Worker's metrics become unavailable until a fresh
+    //    heartbeat after reconnect. There is no HTTP history route.
     shutdown(&mut worker.0, "worker");
     let offline = worker_json(&admin);
     assert_eq!(offline["online"], json!(false));
-    let offline_seq = offline["metrics"]["latest"]["sampleSeq"]
-        .as_u64()
-        .expect("retained sampleSeq");
-    assert!(offline_seq >= seq_under_load);
-    assert_eq!(offline["metrics"]["freshness"], json!("fresh"));
+    assert_eq!(offline["metrics"]["freshness"], json!("neverReported"));
+    assert!(offline["metrics"]["latest"].is_null());
+    let history = reqwest::Client::new()
+        .get(format!("{url}/v1/workers/{worker_id}/metrics/history"))
+        .bearer_auth(ADMIN_TOKEN)
+        .send()
+        .await
+        .expect("metrics history route");
+    assert_eq!(history.status().as_u16(), 404);
+    let offline_seq = seq_under_load;
 
-    let stored = history(&url, &worker_id).await;
-    let samples = stored["samples"].as_array().expect("history samples");
-    assert!(samples.len() >= 2, "history: {stored}");
-    assert_eq!(
-        samples
-            .iter()
-            .filter_map(|sample| sample["sampleSeq"].as_u64())
-            .max(),
-        Some(offline_seq)
-    );
-
-    // 4. Restart the Hub on the same data root: the retained sample survives.
+    // 4. Restart the Hub on the same data root: the sample is forgotten, never reconstructed.
     shutdown(&mut hub.0, "hub");
     hub = start_hub_on_port(&hub_bin, &home, port).await;
     let after_hub_restart = worker_json(&admin);
     assert_eq!(after_hub_restart["online"], json!(false));
     assert_eq!(
-        after_hub_restart["metrics"]["latest"]["sampleSeq"],
-        json!(offline_seq)
+        after_hub_restart["metrics"]["freshness"],
+        json!("neverReported")
     );
+    assert!(after_hub_restart["metrics"]["latest"].is_null());
 
     // 5. Restart the Worker: fresh samples use later keys.
     worker = spawn_daemon(&worker_bin, &[("MYRLET_HOME", home_env), SHARED_BOUNDARY]);
@@ -200,16 +176,14 @@ async fn a_real_worker_samples_under_load_and_resumes_across_restarts() {
     );
     assert!(resumed > seq_after_worker_restart);
 
-    // 7. A final Hub restart with the Worker stopped still serves the resumed history.
+    // 7. A final Hub restart with the Worker stopped forgets the in-memory snapshot again;
+    //    the sequence resume above was observed live, not reconstructed after restart.
+    let _ = resumed;
     shutdown(&mut worker.0, "worker");
     shutdown(&mut hub.0, "hub");
     let _final_hub = start_hub_on_port(&hub_bin, &home, port).await;
     let retained = worker_json(&admin);
     assert_eq!(retained["online"], json!(false));
-    assert!(
-        retained["metrics"]["latest"]["sampleSeq"]
-            .as_u64()
-            .unwrap_or(0)
-            >= resumed
-    );
+    assert_eq!(retained["metrics"]["freshness"], json!("neverReported"));
+    assert!(retained["metrics"]["latest"].is_null());
 }
