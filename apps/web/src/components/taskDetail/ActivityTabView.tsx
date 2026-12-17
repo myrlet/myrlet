@@ -16,20 +16,17 @@ import { ActivitySpark } from "./ActivitySpark";
 import {
   ACTIVITY_FILTERS,
   isMessagePlaceholder,
+  isMetadataOnlyReasoning,
   matchesFilter,
   matchesSearch,
-  reasoningSummary,
-  reasoningText,
+  reasoningGroupMeta,
   reportedError,
 } from "./activityFacts";
 
-/** A reasoning block with neither provider summary nor emitted text. */
-function isEmptyReasoning(item: ActivityItem): boolean {
-  return (
-    item.kind === "reasoning" &&
-    reasoningSummary(item.data) === null &&
-    reasoningText(item.data) === null
-  );
+function reasoningGroupSummary(items: readonly ActivityItem[]): string {
+  const meta = reasoningGroupMeta(items);
+  const summary = `${items.length} reasoning steps · no summary supplied`;
+  return meta.length > 0 ? `${summary} · ${meta.join(" · ")}` : summary;
 }
 
 export interface ActivityTabViewProps {
@@ -262,9 +259,9 @@ function ActivityTimeline({
     };
   }, [activity.items, focusSeq]);
 
-  /* Collapse only consecutive Reasoning rows that have neither a provider
-     summary nor emitted text. Nonempty reasoning keeps its own row, and an
-     intervening action, message, or nonempty block ends the group. */
+  /* Collapse only consecutive metadata-only reasoning rows. Nonempty reasoning
+     keeps its own row, and an intervening action, message, or nonempty block
+     ends the group. */
   const timelineEntries = useMemo(() => {
     type Entry =
       | { readonly kind: "single"; readonly item: ActivityItem }
@@ -273,13 +270,13 @@ function ActivityTimeline({
     for (const [index, item] of shownItems.entries()) {
       const previous = shownItems[index - 1];
       const sourceChanged = index > 0 && (previous.roundNumber ?? null) !== (item.roundNumber ?? null);
-      if (!sourceChanged && isEmptyReasoning(item)) {
+      if (!sourceChanged && isMetadataOnlyReasoning(item)) {
         const last = out[out.length - 1];
         if (last?.kind === "reasoningGroup") {
           last.items.push(item);
           continue;
         }
-        if (last?.kind === "single" && isEmptyReasoning(last.item)) {
+        if (last?.kind === "single" && isMetadataOnlyReasoning(last.item)) {
           out[out.length - 1] = { kind: "reasoningGroup", items: [last.item, item], sourceChanged: last.sourceChanged };
           continue;
         }
@@ -544,7 +541,7 @@ function ActivityTimeline({
                           round={entry.items[0].roundNumber}
                         />
                         <ActivityIcon kind="reasoning" label="Reasoning" />
-                        <span className="log-summary">{entry.items.length} empty reasoning steps</span>
+                        <span className="log-summary">{reasoningGroupSummary(entry.items)}</span>
                         <ChevronRight size={13} className="log-chevron" aria-hidden />
                       </summary>
                       <ul className="activity-reasoning-children">
