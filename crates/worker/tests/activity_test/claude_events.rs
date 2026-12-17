@@ -314,3 +314,295 @@ fn claude_control_exchanges_never_become_activity() {
     assert!(events.is_empty(), "no Activity from protocol records");
     assert_eq!(facts, execution::RunFacts::default());
 }
+
+fn background_events(events: &[execution::ActivityEvent]) -> Vec<&execution::ActivityEvent> {
+    events
+        .iter()
+        .filter(|event| matches!(event.data, p::ActivityData::BackgroundTask(_)))
+        .collect()
+}
+
+fn background_last<'a>(
+    events: &'a [execution::ActivityEvent],
+    key: &str,
+) -> &'a execution::ActivityEvent {
+    events
+        .iter()
+        .rev()
+        .find(|event| {
+            event.key.as_deref() == Some(key)
+                && matches!(event.data, p::ActivityData::BackgroundTask(_))
+        })
+        .expect("a background task event")
+}
+
+#[test]
+fn foreground_bash_task_lifecycle_is_excluded_without_dropping_the_tool_call() {
+    let stream = [
+        json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+        json!({"type":"assistant","uuid":"a1","message":{"content":[
+            {"type":"text","text":"Running a foreground command"},
+            {"type":"tool_use","id":"toolu_fg","name":"Bash","input":{"command":"echo fg"}}
+        ]}}),
+        json!({"type":"system","subtype":"task_started","task_id":"toolu_fg",
+               "task_type":"local_bash","is_backgrounded":false,"description":"Run foreground bash"}),
+        json!({"type":"system","subtype":"task_progress","task_id":"toolu_fg",
+               "summary":"still running"}),
+        json!({"type":"system","subtype":"task_updated","task_id":"toolu_fg",
+               "patch":{"status":"completed"}}),
+        json!({"type":"system","subtype":"task_notification","task_id":"toolu_fg",
+               "status":"completed","summary":"done","duration_ms":12}),
+        json!({"type":"user","uuid":"u1","message":{"content":[
+            {"type":"tool_result","tool_use_id":"toolu_fg","content":"fg","is_error":false}
+        ]}}),
+        json!({"type":"result","subtype":"success","is_error":false}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Claude, &stream);
+
+    assert!(
+        background_events(&events).is_empty(),
+        "explicit foreground task records must not become background Activity"
+    );
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event.data, p::ActivityData::Unknown(_))));
+    let tools: Vec<_> = events
+        .iter()
+        .filter(|event| matches!(event.data, p::ActivityData::ToolCall(_)))
+        .collect();
+    assert_eq!(tools.len(), 2, "the real Bash tool start and result remain");
+    assert!(tools
+        .iter()
+        .all(|event| event.key.as_deref() == Some("tool:toolu_fg")));
+    assert_eq!(tools[0].status, Some(p::ActivityStatus::Running));
+    assert_eq!(tools[1].status, Some(p::ActivityStatus::Completed));
+    assert!(events.iter().any(|event| matches!(
+        &event.data,
+        p::ActivityData::Message(data)
+            if data.text == "Running a foreground command"
+    )));
+}
+
+#[test]
+fn true_background_start_progress_update_and_notification_share_one_item() {
+    let stream = [
+        json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+        json!({"type":"system","subtype":"task_started","task_id":"bg1",
+               "is_backgrounded":true,"description":"run build"}),
+        json!({"type":"system","subtype":"task_progress","task_id":"bg1","summary":"half way"}),
+        json!({"type":"system","subtype":"task_updated","task_id":"bg1",
+               "patch":{"status":"completed"}}),
+        json!({"type":"system","subtype":"task_notification","task_id":"bg1",
+               "status":"completed","summary":"built","duration_ms":1200}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Claude, &stream);
+    let background = background_events(&events);
+    let keys: std::collections::BTreeSet<_> =
+        background.iter().map(|event| event.key.clone()).collect();
+    assert_eq!(
+        keys.len(),
+        1,
+        "progress and terminal updates never duplicate rows"
+    );
+    assert_eq!(background[0].key.as_deref(), Some("bg:bg1"));
+    assert_eq!(background[0].status, Some(p::ActivityStatus::Running));
+    assert!(background.iter().any(|event| matches!(
+        &event.data,
+        p::ActivityData::BackgroundTask(data)
+            if data.status == p::ActivityStatus::Running
+                && data.summary.as_deref() == Some("half way")
+    )));
+    let terminal_update = background
+        .iter()
+        .find(|event| event.source_subtype.as_deref() == Some("task_updated"))
+        .expect("terminal update");
+    assert!(matches!(
+        &terminal_update.data,
+        p::ActivityData::BackgroundTask(data)
+            if data.status == p::ActivityStatus::Completed
+                && data.reported_status.as_deref() == Some("completed")
+                && data.description.as_deref() == Some("run build")
+    ));
+    let last = background.last().expect("notification");
+    assert!(matches!(
+        &last.data,
+        p::ActivityData::BackgroundTask(data)
+            if data.status == p::ActivityStatus::Completed
+                && data.summary.as_deref() == Some("built")
+                && data.duration_ms == Some(1200)
+    ));
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event.data, p::ActivityData::Unknown(_))));
+}
+
+#[test]
+fn terminal_only_update_closes_or_stays_uncertain_without_guessing_success() {
+    let stream = [
+        json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+        json!({"type":"system","subtype":"task_updated","task_id":"orphan",
+               "patch":{"status":"killed"}}),
+        json!({"type":"system","subtype":"task_updated","task_id":"meta",
+               "patch":{"description":"metadata only"}}),
+        json!({"type":"system","subtype":"task_updated","task_id":"failed",
+               "patch":{"status":"failed"}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Claude, &stream);
+
+    let orphan = background_last(&events, "bg:orphan");
+    assert!(matches!(
+        &orphan.data,
+        p::ActivityData::BackgroundTask(data)
+            if data.status == p::ActivityStatus::Completed
+                && data.reported_status.as_deref() == Some("killed")
+    ));
+    let meta = background_last(&events, "bg:meta");
+    assert!(matches!(
+        &meta.data,
+        p::ActivityData::BackgroundTask(data)
+            if data.status == p::ActivityStatus::Running
+                && data.reported_status.is_none()
+    ));
+    let failed = background_last(&events, "bg:failed");
+    assert!(matches!(
+        &failed.data,
+        p::ActivityData::BackgroundTask(data)
+            if data.status == p::ActivityStatus::Completed
+                && data.reported_status.as_deref() == Some("failed")
+    ));
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event.data, p::ActivityData::Unknown(_))));
+}
+
+#[test]
+fn snapshot_reconciles_background_tasks_without_reviving_terminal_rows() {
+    let stream = [
+        json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+        json!({"type":"system","subtype":"background_tasks_changed","tasks":[
+            {"task_id":"bg1","task_type":"local_bash","description":"one","status":"running"},
+            {"task_id":"bg2","task_type":"local_bash","description":"two"}
+        ]}),
+        json!({"type":"system","subtype":"task_started","task_id":"bg1",
+               "is_backgrounded":true,"description":"one"}),
+        json!({"type":"system","subtype":"task_notification","task_id":"bg1",
+               "status":"completed","summary":"done"}),
+        json!({"type":"system","subtype":"background_tasks_changed","tasks":[
+            {"task_id":"bg2","task_type":"local_bash","description":"two"}
+        ]}),
+        json!({"type":"system","subtype":"task_started","task_id":"bg1",
+               "is_backgrounded":true,"description":"one"}),
+        json!({"type":"system","subtype":"task_progress","task_id":"bg1",
+               "summary":"late progress"}),
+        json!({"type":"system","subtype":"background_tasks_changed","tasks":[]}),
+        json!({"type":"system","subtype":"task_started","task_id":"bg3",
+               "is_backgrounded":true,"description":"late unseen edge"}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Claude, &stream);
+    let background = background_events(&events);
+    let keys: std::collections::BTreeSet<_> =
+        background.iter().map(|event| event.key.clone()).collect();
+    assert_eq!(
+        keys.len(),
+        2,
+        "the snapshot never creates duplicate or revived task rows"
+    );
+    assert!(!background
+        .iter()
+        .any(|event| event.key.as_deref() == Some("bg:bg3")));
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event.data, p::ActivityData::Unknown(_))));
+
+    let bg1 = background_last(&events, "bg:bg1");
+    assert!(matches!(
+        &bg1.data,
+        p::ActivityData::BackgroundTask(data)
+            if data.status == p::ActivityStatus::Completed
+                && data.summary.as_deref() == Some("done")
+                && data.reported_status.as_deref() == Some("completed")
+    ));
+    let bg2 = background_last(&events, "bg:bg2");
+    assert!(matches!(
+        &bg2.data,
+        p::ActivityData::BackgroundTask(data)
+            if data.status == p::ActivityStatus::Incomplete
+    ));
+    assert!(
+        !background.iter().any(|event| matches!(
+            &event.data,
+            p::ActivityData::BackgroundTask(data)
+                if data.task_id == "bg1" && data.summary.as_deref() == Some("late progress")
+        )),
+        "late progress must not revive or rewrite a terminal row"
+    );
+}
+
+#[test]
+fn legacy_task_events_without_flags_and_missing_ids_stay_honest() {
+    let stream = [
+        json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+        json!({"type":"system","subtype":"task_started","task_id":"legacy",
+               "description":"old background task"}),
+        json!({"type":"system","subtype":"task_notification","task_id":"legacy",
+               "summary":"finished without status"}),
+        json!({"type":"system","subtype":"task_started","description":"missing one"}),
+        json!({"type":"system","subtype":"task_started","description":"missing two"}),
+        json!({"type":"system","subtype":"task_started","is_backgrounded":false,
+               "description":"foreground without id"}),
+        json!({"type":"system","subtype":"task_notification","summary":"missing notice"}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Claude, &stream);
+
+    let legacy = background_last(&events, "bg:legacy");
+    assert!(matches!(
+        &legacy.data,
+        p::ActivityData::BackgroundTask(data)
+            if data.status == p::ActivityStatus::Completed
+                && data.reported_status.is_none()
+                && data.summary.as_deref() == Some("finished without status")
+    ));
+    let missing: Vec<_> = background_events(&events)
+        .into_iter()
+        .filter(|event| event.key.is_none())
+        .collect();
+    assert_eq!(
+        missing.len(),
+        3,
+        "missing-ID records remain independent; the explicit foreground record is excluded"
+    );
+    assert!(missing.iter().any(|event| matches!(
+        &event.data,
+        p::ActivityData::BackgroundTask(data) if data.description.as_deref() == Some("missing one")
+    )));
+    assert!(missing.iter().any(|event| matches!(
+        &event.data,
+        p::ActivityData::BackgroundTask(data) if data.description.as_deref() == Some("missing two")
+    )));
+    assert!(background_events(&events)
+        .iter()
+        .all(|event| event.key.as_deref() != Some("bg:unknown")));
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event.data, p::ActivityData::Unknown(_))));
+}

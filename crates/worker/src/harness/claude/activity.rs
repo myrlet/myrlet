@@ -2,7 +2,9 @@
 //!
 //! `system/init` supplies the session and model once per turn; the first one opens the session.
 //! Assistant text, thinking and tool-use blocks each seed their own item. `tool_use`,
-//! `tool_result` and `tool_progress` pair by tool ID. Tool names are native. Background task starts and completions pair by task ID, and
+//! `tool_result` and `tool_progress` pair by tool ID. Tool names are native. Background task
+//! starts, progress, updates, notifications and live-set snapshots reconcile by task ID, while
+//! explicitly foreground task lifecycle records are excluded from Activity, and
 //! `system/code_change_published` is a standalone notification. Each `result` closes one turn
 //! (so a multi-turn process has several). Its `result` text is not Activity: the Round Result
 //! is the real observed assistant message. An error `result` emits an error item.
@@ -24,11 +26,12 @@ use serde_json::{Map, Value};
 use protocol as p;
 
 use crate::activity::{
-    background_task_event, bool_field, bounded, error_event, first_string, first_u64,
-    lifecycle_event, message_event, notification_event, reasoning_event, string_field,
-    ActivityEvent, ActivityStatus, Pending, RunEndOutcome, RunFacts,
+    bool_field, bounded, error_event, first_string, first_u64, lifecycle_event, message_event,
+    notification_event, reasoning_event, string_field, ActivityEvent, ActivityStatus, Pending,
+    RunEndOutcome, RunFacts,
 };
 
+mod background;
 mod tools;
 
 /// Top-level event types that are known but never produce an Activity item.
@@ -62,6 +65,7 @@ pub struct ClaudeParser {
     session_started: bool,
     /// A native turn is open (a Turn Start was emitted and its Turn End not yet).
     turn_open: bool,
+    background: background::BackgroundActivity,
 }
 
 impl ClaudeParser {
@@ -148,42 +152,11 @@ impl ClaudeParser {
                     ));
                 }
             }
-            "task_started" => {
-                let task_id = first_string(obj, &["task_id", "taskId"])
-                    .unwrap_or_else(|| "unknown".to_owned());
-                let mut event = background_task_event(
-                    Some(format!("bg:{task_id}")),
-                    p::BackgroundTaskData {
-                        task_id: task_id.clone(),
-                        status: ActivityStatus::Running,
-                        description: first_string(obj, &["description"]),
-                        reported_status: first_string(obj, &["status"]),
-                        summary: None,
-                        duration_ms: None,
-                    },
-                );
-                tag(&mut event, "system", Some("task_started"), Some(task_id));
-                attach_parent(&mut event, parent);
-                out.push(event);
-            }
-            "task_notification" => {
-                let task_id = first_string(obj, &["task_id", "taskId"]);
-                let key = task_id.as_ref().map(|id| format!("bg:{id}"));
-                let mut event = background_task_event(
-                    key,
-                    p::BackgroundTaskData {
-                        task_id: task_id.clone().unwrap_or_else(|| "unknown".to_owned()),
-                        status: ActivityStatus::Completed,
-                        description: first_string(obj, &["description"]),
-                        reported_status: first_string(obj, &["status"]),
-                        summary: first_string(obj, &["summary"]),
-                        duration_ms: first_u64(obj, &["duration_ms", "durationMs"]),
-                    },
-                );
-                tag(&mut event, "system", Some("task_notification"), task_id);
-                attach_parent(&mut event, parent);
-                out.push(event);
-            }
+            "task_started" => self.background.task_started(obj, parent, out),
+            "task_progress" => self.background.task_progress(obj, parent, out),
+            "task_updated" => self.background.task_updated(obj, parent, out),
+            "task_notification" => self.background.task_notification(obj, parent, out),
+            "background_tasks_changed" => self.background.snapshot(obj, parent, out),
             "code_change_published" => {
                 let provider = first_string(obj, &["provider"]);
                 let identifier = first_string(obj, &["identifier", "change_id", "id"]);
