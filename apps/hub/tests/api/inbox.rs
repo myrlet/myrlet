@@ -117,7 +117,7 @@ async fn owner_inbox_listing_and_wait_visibility_stay_sender_scoped() {
             "/v1/inbox",
             Some(&worker_credential),
             Some("kw"),
-            Some(json!({ "markdown": "from worker", "taskId": task_id }).to_string()),
+            Some(&json!({ "markdown": "from worker", "taskId": task_id }).to_string()),
         )
         .await;
     assert_eq!(worker_message.0, 201, "{}", worker_message.1);
