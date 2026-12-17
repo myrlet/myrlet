@@ -25,7 +25,6 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAMESPACE: myrlet
   BINARIES: hub worker myrlet
 
 jobs:
@@ -51,7 +50,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF_TYPE" == "tag" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
             {
               echo "web=false"
               echo "rust=false"
@@ -192,7 +191,7 @@ jobs:
 
   docs:
     name: Docs
-    if: github.event_name != 'push' || github.ref_type != 'tag'
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -224,11 +223,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(
-          github.event_name == 'pull_request' &&
-          '[{"platform":"linux-amd64","target":"x86_64-unknown-linux-gnu","runner":"ubuntu-latest"}]' ||
-          '[{"platform":"linux-amd64","target":"x86_64-unknown-linux-gnu","runner":"ubuntu-latest"},{"platform":"linux-arm64","target":"aarch64-unknown-linux-gnu","runner":"ubuntu-24.04-arm"}]'
-        ) }}
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"platform":"linux-amd64","target":"x86_64-unknown-linux-gnu","runner":"ubuntu-latest"}]' || '[{"platform":"linux-amd64","target":"x86_64-unknown-linux-gnu","runner":"ubuntu-latest"},{"platform":"linux-arm64","target":"aarch64-unknown-linux-gnu","runner":"ubuntu-24.04-arm"}]') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -278,8 +273,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # macOS is built natively because GitHub-hosted macOS runners do not support
-  # Linux-style job containers.
+  # Build macOS natively; Linux binaries above use the Debian Bookworm container
+  # to match the Docker runtime ABI.
   build-macos-binary:
     name: Build macOS ARM64 binary
     needs: [changes, build-web]
@@ -354,11 +349,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(
-          github.event_name == 'pull_request' &&
-          '[{"platform":"linux/amd64","runner":"ubuntu-latest","tag_suffix":"amd64","artifact":"linux-amd64"}]' ||
-          '[{"platform":"linux/amd64","runner":"ubuntu-latest","tag_suffix":"amd64","artifact":"linux-amd64"},{"platform":"linux/arm64","runner":"ubuntu-24.04-arm","tag_suffix":"arm64","artifact":"linux-arm64"}]'
-        ) }}
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"platform":"linux/amd64","runner":"ubuntu-latest","tag_suffix":"amd64","artifact":"linux-amd64"}]' || '[{"platform":"linux/amd64","runner":"ubuntu-latest","tag_suffix":"amd64","artifact":"linux-amd64"},{"platform":"linux/arm64","runner":"ubuntu-24.04-arm","tag_suffix":"arm64","artifact":"linux-arm64"}]') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -636,7 +627,7 @@ jobs:
           done < <(jq -r '.tags[]' <<< "$METADATA_JSON")
           refs=()
           for digest in "${digest_files[@]}"; do
-            refs+=("ghcr.io/myrlet/${{ matrix.target }}sha256:$digest")
+            refs+=("ghcr.io/myrlet/${{ matrix.target }}@sha256:$digest")
           done
           docker buildx imagetools create "${tag_args[@]}" "${refs[@]}"
 
