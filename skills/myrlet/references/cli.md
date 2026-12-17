@@ -19,7 +19,7 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 | `message:<id>` | One Inbox message (`msg_` and 32 lowercase hexadecimal digits). |
 | `worker:<worker-id>` | A Worker (`16-character ID`). |
 | `space:<space-id>` | A [Space](https://github.com/myrlet/myrlet/blob/main/docs/architecture/spaces.md). |
-| `prompt:hub`, `prompt:space:<space-id>`, `prompt:worker:<worker-id>` | The one optional [scoped Prompt](https://github.com/myrlet/myrlet/blob/main/docs/architecture/context.md#scoped-prompts) of a scope; the part after `prompt:` is the Prompt ID. |
+| `prompt:hub`, `prompt:space:<space-id>`, `prompt:worker:<worker-id>`, `prompt:<key>` | A [scoped Prompt](https://github.com/myrlet/myrlet/blob/main/docs/architecture/context.md#scoped-prompts) or an independent named Prompt; the part after `prompt:` is the Prompt ID. Named keys match `[a-z0-9][a-z0-9._-]{0,63}`, exclude `hub`, `space`, and `worker`, and are never captured automatically. |
 | `capability:<name>` | One entry of the Hub capability list. |
 | `schedule:<id>` | One standalone Schedule (`16-character ID`). |
 | `credential:<credential-id>` | One issued Admin CLI credential (`adm_…`). |
@@ -41,7 +41,7 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 | `myrlet list tasks [--status <s>] [--parent-task-id <id>] [--space <id>] [--claimed-worker-id <worker-id>] [--owner-worker-id <worker-id>] [--limit <n>] [--cursor <c>]` | Worker, Owner, or Admin | Task summaries, newest-first. Owner/Admin see every Task; a Worker sees only Tasks in Spaces it may read. Filters combine with `AND`, `--cursor` continues from a prior page's `nextCursor`. `--status` takes one of the nine execution statuses (`draft`, `held`, `queued`, `starting`, `running`, `idle`, `closing`, `finished`, `cancelled`), so a filtered list never contains a coordination Task |
 | `myrlet list workers` | Owner or Admin | Enrolled Workers, tier, approval, and scheduling inventory |
 | `myrlet list spaces` | Worker, Owner, or Admin | The Space catalog, id-ordered. Owner/Admin see every Space; a Worker sees only Spaces where it holds `read` or higher (`general` for an approved Worker) |
-| `myrlet list prompts` | Owner or Admin | Configured scoped Prompts: `id`, `name`, byte length, `isDefault`, timestamps. A fresh Hub starts with an editable default Hub Prompt; new Spaces and Workers are empty |
+| `myrlet list prompts` | Owner or Admin | Configured scoped and named Prompts: `id`, `name`, byte length, `isDefault`, timestamps. A fresh Hub starts with an editable default Hub Prompt; new Spaces and Workers are empty, and named keys have no resource target |
 | `myrlet list capabilities` | Any authenticated tier | The Hub's Admin-managed capability list |
 | `myrlet list credentials [--local]` | Admin, or Local Root with `--local` | Issued per-device Admin CLI credentials; token material is never shown |
 | `myrlet list schedules` | Owner or Admin | Standalone Schedules: `id`, `name`, `enabled`, next trigger, repeat interval, and creator provenance. A Worker-tier credential receives a tier denial |
@@ -50,7 +50,7 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 | `myrlet show worker:<id>` | Owner or Admin | One Worker, tier, approval, scheduling inventory (including display-only `osFamily`, with derived `unknownCapabilities`), and, for Admin, claimable Task IDs |
 | `myrlet show space:<id>` | Worker, Owner, or Admin | One Space. A Worker needs `read` on the Space; otherwise `404` |
 | `myrlet show space:<id> --grants` | Owner or Admin | Explicit Worker grants for one Space, Worker-ID ordered: `spaceId`, `workerId`, `level`, timestamps |
-| `myrlet show prompt:<scope>` | Owner or Admin | One Prompt; prints its Markdown text, or the full record including `isDefault` with `--json` |
+| `myrlet show prompt:<id>` | Owner or Admin | One scoped or named Prompt; prints its Markdown text, or the full record including `isDefault` with `--json` |
 | `myrlet show policy` | Owner or Admin | The Worker approval policy |
 | `myrlet list messages [--limit <n>] [--cursor <c>]` | Worker, Owner or Admin | Newest first. Default 20, maximum 50. The 2 MiB page bound can return fewer messages. Follow `nextCursor` until null. Admin sees all, senders see only their currently authorized messages. Human output leads with each originating Task title and ID, then the sending Worker name or short ID; an unavailable title falls back to the Task ID. |
 | `myrlet show message:<id>` | Sender or Admin | Read one message without changing the shared marker. Human output leads with the originating Task title and ID, then the sending Worker name or short ID; an unavailable title falls back to the Task ID. |
@@ -69,14 +69,26 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 | `myrlet update space:<id> --name <name>` | Admin | Rename a Space |
 | `myrlet update space:<id> --grant-worker <worker-id> --access read\|collaborate` | Admin | Create or change one explicit Worker grant on a non-`general` Space; the same level is an idempotent read. `general` cannot be overridden |
 | `myrlet update space:<id> --revoke-worker <worker-id>` | Admin | Revoke one explicit Worker grant on a non-`general` Space; an absent grant is `404` |
-| `myrlet update prompt:<scope> --file <path>` | Admin | Create or replace the scope's one Prompt from a UTF-8 Markdown file; the Space or Worker must exist |
+| `myrlet update prompt:<id> --file <path>` | Admin | Create or replace a scoped Prompt or named key from a UTF-8 Markdown file; a Space or Worker target must exist for scoped IDs, while a named key needs no target resource |
 | `myrlet update policy --auto-approve <bool>` | Admin | Enable or disable automatic Worker approval |
 | `myrlet delete space:<id>` | Admin | Delete an unreferenced Space, its grants, and its Prompt; `general` and referenced Spaces are protected |
-| `myrlet delete prompt:<scope>` | Admin | Delete the scope's Prompt; an unconfigured Prompt is `404` |
+| `myrlet delete prompt:<id>` | Admin | Delete a scoped or named Prompt; an unconfigured Prompt or key is `404` |
 | `myrlet delete capability:<name>` | Admin | Remove a capability name; fails while a non-terminal Task still requires it |
 | `myrlet delete schedule:<id>` | Owner-tier Worker or Admin | Remove one standalone Schedule |
 
-`create` applies only to resources that are created with their own identity. A scope's Prompt slot already exists with the scope, so `update prompt:…` both creates and replaces it, and `create prompt:…` is a usage error.
+`create` applies only to resources that are created with their own identity. A scope's Prompt slot already exists with the scope and a named Prompt is created on its first write, so `update prompt:…` both creates and replaces it, and `create prompt:…` is a usage error.
+
+### Named Prompt example
+
+Named Prompts are independent key → Markdown values. They are never captured at claim or delivered automatically; the Owner chooses explicit use:
+
+```bash
+myrlet update prompt:review --file review.md
+myrlet show prompt:review
+myrlet submit --title 'Review PR #123' --prompt "$(myrlet show prompt:review)"
+```
+
+Reserved or malformed IDs such as `prompt:space` or `prompt:space:` are usage errors. `prompt:hub`, `prompt:space:<id>`, and `prompt:worker:<id>` remain the three scoped IDs.
 
 ## Task coordination
 

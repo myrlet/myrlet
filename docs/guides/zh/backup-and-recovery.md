@@ -73,7 +73,7 @@ install -m 0600 /var/lib/myrlet-worker/worker/credentials.json /path/to/worker-c
 3. 同步升级 Hub、Worker、CLI、SDK 客户端和 Web 资源。在单独的新数据根启动 Hub，首次启动时初始化当前 schema。
 4. 为每台 Worker 使用新的私有数据根。保留旧的 `worker/tasks/` 供原版本恢复，切勿混入新记录。
 5. 全新数据库没有凭据：通过 Local Root 重新创建首个 Admin（`myrlet create password --local` 或 `myrlet create webtoken --local`；再用 `myrlet create credential --local` 签发 CLI 凭据并通过标准输入把 secret 交给 `myrlet login --credential-id <id>` 保存），并重新登记和重新批准每个 Worker。
-6. 用 `myrlet create space:<id> --name <name>` 重新创建你需要的每个 Space，并用 `myrlet update prompt:<scope> --file <path>` 重新发布每个作用域 Prompt。
+6. 用 `myrlet create space:<id> --name <name>` 重新创建你需要的每个 Space，并用 `myrlet update prompt:<id> --file <path>` 重新发布每个作用域或命名 Prompt。
 7. 确认握手成功，用一个小型自动任务验证开轮、结算、`finished` 和槽位释放。仅重新提交已核实需要继续的工作。恢复的旧 Task 不能作为实时执行继续；只沿用已导出的持久结果文本和 Artifact。
 
 绝不要为了强制切换而删除操作者拥有的数据库、Worker 目录或凭据文件。把它们移到一旁，验证新部署，然后在确认满意后再有意删除。

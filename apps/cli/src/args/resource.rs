@@ -36,7 +36,7 @@ pub(super) fn show(
             return Err(unsupported(
                 "show",
                 &other,
-                "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<scope>, schedule:<id>, or policy",
+                "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<id>, schedule:<id>, or policy",
             ))
         }
     })
@@ -52,7 +52,7 @@ pub(super) fn delete(target: Target) -> Result<DeleteCommand, CliError> {
             return Err(unsupported(
                 "delete",
                 &other,
-                "space:<id>, prompt:<scope>, capability:<name>, or schedule:<id>",
+                "space:<id>, prompt:<id>, capability:<name>, or schedule:<id>",
             ))
         }
     })
@@ -228,8 +228,7 @@ impl CreateArgs {
                 })
             }
             Target::Prompt(_) => Err(usage(
-                "a scope's Prompt slot already exists with the scope; use `update prompt:<scope> \
-                 --file <path>` to create or replace it",
+                "Prompts are created or replaced with `update prompt:<id> --file <path>`",
             )),
             other => Err(unsupported(
                 "create",
@@ -243,7 +242,7 @@ impl CreateArgs {
 /// `update <target>`; each target accepts only its own flags.
 #[derive(Args)]
 pub(super) struct UpdateArgs {
-    /// <task-id>, message:<id>, worker:<id>, space:<id>, prompt:<scope>, schedule:<id>, or policy
+    /// <task-id>, message:<id>, worker:<id>, space:<id>, prompt:<id>, schedule:<id>, or policy
     #[arg(value_parser = Target::parse)]
     target: Target,
     #[command(flatten, next_help_heading = "Task")]
@@ -364,7 +363,7 @@ impl UpdateArgs {
                     vec![key, file, tier, roles, auto_approve],
                 ),
                 Target::Prompt(_) => (
-                    "update prompt:<scope>",
+                    "update prompt:<id>",
                     vec![
                         key,
                         name,
@@ -396,7 +395,7 @@ impl UpdateArgs {
                 other => return Err(unsupported(
                     "update",
                     other,
-                    "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<scope>, schedule:<id>, or policy",
+                    "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<id>, schedule:<id>, or policy",
                 )),
             };
         if !matches!(self.target, Target::Task(_)) {

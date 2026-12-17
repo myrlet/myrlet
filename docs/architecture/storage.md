@@ -59,7 +59,7 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 | --- | --- |
 | `spaces` | Logical Space catalog (`id`, `name`, `created_at_ms`, `updated_at_ms`). The `general` row always exists. Owned by [Spaces](spaces.md). |
 | `space_worker_grants` | Explicit per-Space Worker grant (`space_id`, `worker_id`, `access_level` in `read`/`collaborate`, `created_at_ms`, `updated_at_ms`), keyed by `(space_id, worker_id)`. `general` grants implicitly to every approved Worker. Owned by [Spaces](spaces.md). |
-| `prompts` | At most one Markdown Prompt per scope (`id`, `text`, `created_at_ms`, `updated_at_ms`), where `id` is `hub`, `space:<spaceId>`, or `worker:<workerId>`. An absent row means the scope has no Prompt. Owned by [Scoped Prompts and Context](context.md). |
+| `prompts` | At most one Markdown Prompt per scope or independent named key (`id`, `text`, `created_at_ms`, `updated_at_ms`), where `id` is `hub`, `space:<spaceId>`, `worker:<workerId>`, or a named key. An absent row means that scope or key has no Prompt. Only the three scoped IDs enter a claim snapshot. Owned by [Scoped Prompts and Context](context.md). |
 | `tasks` | One Task row: stored `definition_json` (client-supplied fields except dependency edges, including the execution `completionPolicy`; scheduling fields were removed), `space_id`, nullable execution status (`NULL` identifies coordination), `owner_worker_id` coordination metadata, `created_by_worker_id` immutable creator provenance, title, timestamps, terminal/archive stamps. Owned by [Task model](task-model.md). |
 | `inbox_messages` | [Operator Inbox](hub-api.md#operator-inbox) immutable content, ID, authenticated sender Worker attribution, required originating Task sender verified by the sender's claim, creation timestamp, and shared read timestamp (`read_at_ms`). There is no content update or `updated_at_ms`. Retained indefinitely with no delete operation. |
 | `task_dependencies` | Sibling dependency edge (`task_id`, `depends_on_task_id`, `condition` `finished` or `idle`). Same-Space, acyclic, and satisfied only by a `finished` prerequisite or, for `idle`, also a durable Round settled with reason `idle`. |
@@ -192,7 +192,8 @@ These bounds are fixed and are not configurable.
 | Task Tree depth | 5 levels including the Root (`depth` 1..=5) | Maximum hierarchy depth. |
 | Space id | ASCII token, ≤ 64 chars | Stable identifier: ASCII alphanumerics and `.`, `_`, `:`, `+`, `-`; `.` and `..` are rejected; default `general`. |
 | Space name | 128 chars | Nonblank display name. |
-| Prompt text | 64 KiB UTF-8 | Maximum one scoped Markdown Prompt; measured against the claim budget below. |
+| Prompt text | 64 KiB UTF-8 | Maximum one scoped or named Markdown Prompt; only the three scoped Prompts are measured against the claim budget below. |
+| Named Prompt key | `[a-z0-9][a-z0-9._-]{0,63}`, ≤ 64 chars | Independent named Prompt ID; `hub`, `space`, and `worker` are reserved. |
 | Claim context snapshot | 192 KiB serialized JSON | Serialized snapshot (`hubPrompt`, `spacePrompt`, `workerPrompt`) plus serialized `TaskDefinition`, measured before the first claim commits; a larger Context returns `409 ContextSnapshotTooLarge`. |
 | Local reply | 256 KiB serialized JSON | Maximum complete `LocalReply` line, including the operation envelope, JSON escaping, and the complete `myrlet context` reply. |
 | Capability name | `[a-z0-9][a-z0-9-]*`, ≤ 32 chars | Capability name format. |

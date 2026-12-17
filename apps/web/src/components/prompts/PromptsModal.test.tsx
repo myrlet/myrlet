@@ -153,6 +153,22 @@ describe("PromptsModal", () => {
     expect(hub.getPrompt).toHaveBeenCalledWith("hub", expect.anything());
   });
 
+  it("ignores independent named Prompts in the scoped editor count", async () => {
+    const hub = client({
+      listPrompts: vi.fn().mockResolvedValue({
+        prompts: [
+          summary("hub", "myrlet", 16, true),
+          summary("review", "review", 22),
+        ],
+      }),
+    });
+    renderModal(hub);
+
+    expect(await screen.findByRole("button", { name: /Hub Configured/ })).toBeTruthy();
+    expect(screen.getByText("1", { selector: ".prompts-modal-count" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /review/ })).toBeNull();
+  });
+
   it("shows the normal empty state for an unset scope and creates a Prompt", async () => {
     const hub = client();
     renderModal(hub);

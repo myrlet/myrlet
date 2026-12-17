@@ -330,9 +330,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                 } else {
                     "Review safely."
                 };
-                let name = id
-                    .split_once(':')
-                    .map_or_else(|| "myrlet".to_owned(), |(_, value)| value.to_owned());
+                let name = prompt_name(&id);
                 let is_default = protocol::is_default_prompt(&id, text);
                 Json(json!({
                     "id": id, "name": name, "text": text,
@@ -343,9 +341,7 @@ pub(crate) fn router(hub: Hub) -> Router {
             .put(
                 |axum::extract::Path(id): axum::extract::Path<String>,
                  Json(body): Json<Value>| async move {
-                    let name = id
-                        .split_once(':')
-                        .map_or_else(|| "myrlet".to_owned(), |(_, value)| value.to_owned());
+                    let name = prompt_name(&id);
                     let is_default = body["text"]
                         .as_str()
                         .is_some_and(|text| protocol::is_default_prompt(&id, text));
@@ -1077,6 +1073,16 @@ pub(crate) fn router(hub: Hub) -> Router {
 
 fn receipt(status: &str) -> Value {
     json!({"id":"R1DX502S605EFK24","status":status,"ownerWorkerId":"0000000000000000"})
+}
+
+fn prompt_name(id: &str) -> String {
+    if id == "hub" {
+        "myrlet".to_owned()
+    } else if let Some((_, value)) = id.split_once(':') {
+        value.to_owned()
+    } else {
+        id.to_owned()
+    }
 }
 
 pub(crate) async fn start(hub: Hub) -> String {
