@@ -21,8 +21,11 @@ fn inventory_line(inventory: Option<&WorkerInventory>) -> String {
     match inventory {
         None => "none".to_string(),
         Some(inventory) => format!(
-            "slots={} capabilities={} executors={}",
+            "slots={} osFamily={} capabilities={} executors={}",
             inventory.slots,
+            inventory
+                .os_family
+                .map_or("unknown", protocol::OsFamily::as_str),
             list(&inventory.capabilities),
             inventory
                 .executors

@@ -53,6 +53,7 @@
 .blocker-link:hover { border-color: var(--border-strong); background: var(--bg-surface); }
 .blocker-main { display: grid; flex: 1; gap: 4px; min-width: 0; justify-items: start; }
 .blocker-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; }
+.blocker-condition { font-size: var(--type-fact); color: var(--text-secondary); }
 .blocker-progress, .blocker-id { color: var(--text-muted); font-size: var(--text-xs); }
 .blocker-id { overflow: hidden; text-overflow: ellipsis; max-width: 34%; }
 
@@ -83,10 +84,21 @@
 .bench-reader .blocker-progress { font-size: var(--type-fact); }
 @container reader (min-width: 500px) {
   .bench-reader .blocker-main { grid-template-columns: 96px minmax(0, 1fr); align-items: baseline; }
-  .bench-reader .blocker-main .status-badge { grid-row: 1 / 3; }
-  .bench-reader .blocker-progress { grid-column: 2; }
+  .bench-reader .blocker-main .status-badge { grid-row: 1; }
+  .bench-reader :is(.blocker-progress, .blocker-condition) { grid-column: 2; }
 }
 @container reader (max-width: 395px) {
   .bench-reader .blocker-link { position: relative; }
   .bench-reader .blocker-id { position: absolute; right: var(--space-2); top: var(--space-3); }
 }
+
+.queue-diagnostic { padding-block: var(--space-3); overflow-wrap: anywhere; font-size: var(--type-body); }
+.queue-diagnostic header, .queue-scope { display: flex; align-items: center; gap: var(--space-2); }
+.queue-diagnostic h3 { margin: 0; font-size: var(--type-panel-title); font-weight: 600; }
+.queue-diagnostic header svg { flex: none; color: var(--text-secondary); }
+.queue-scope { flex-wrap: wrap; margin-top: var(--space-2); color: var(--text-muted); font-size: var(--type-fact); }
+.queue-scope > span + span::before { content: "·"; margin-inline-end: var(--space-2); }
+.queue-diagnostic p { color: var(--text-secondary); margin: var(--space-5) 0 var(--space-3); line-height: 1.6; }
+.queue-diagnostic .context-values { margin-bottom: var(--space-3); }
+.queue-diagnostic .context-values div { flex-wrap: wrap; }
+.queue-diagnostic .context-values dt { min-width: 0; max-width: 100%; }

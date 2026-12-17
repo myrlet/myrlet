@@ -4,21 +4,36 @@
 //! YAML only: environment variables never override it. `hub`, `hubCaFile`,
 //! `shutdownTimeoutMs`, and Executor `path` / `args` stay local and are never
 //! reported; only the derived inventory (`slots`, `capabilities`, ordered `executors` with
-//! their advisory model lists) leaves the Worker.
+//! their advisory model lists, and the bounded display-only `osFamily`) leaves the Worker.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use protocol::open_private_read;
 use protocol::{
-    is_capability_name, ExecutorInventory, ExecutorKind, InventoryValidationError, WorkerInventory,
-    MAX_EXECUTOR_KINDS, MAX_WORKER_CAPABILITIES,
+    is_capability_name, ExecutorInventory, ExecutorKind, InventoryValidationError, OsFamily,
+    WorkerInventory, MAX_EXECUTOR_KINDS, MAX_WORKER_CAPABILITIES,
 };
 use protocol::{SlotId, MAX_SLOTS};
 use serde::Deserialize;
 use url::Url;
 
 const DEFAULT_SHUTDOWN_TIMEOUT_MS: u64 = 30_000;
+
+/// The OS family of the environment running this Worker process.
+///
+/// Derived from the Rust target OS, never host probing; an unknown target returns `None`
+/// so detection failure leaves registration and scheduling behavior intact.
+pub fn detect_os_family() -> Option<OsFamily> {
+    match std::env::consts::OS {
+        "linux" => Some(OsFamily::Linux),
+        "macos" => Some(OsFamily::Macos),
+        "windows" => Some(OsFamily::Windows),
+        "android" => Some(OsFamily::Android),
+        "ios" => Some(OsFamily::Ios),
+        _ => None,
+    }
+}
 
 /// Flat Worker configuration; unknown keys are rejected.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -177,6 +192,7 @@ impl WorkerConfig {
                     models: executor.models.clone(),
                 })
                 .collect(),
+            os_family: detect_os_family(),
         }
     }
 

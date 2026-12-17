@@ -1,4 +1,4 @@
-import type { RoundStats, TaskState } from "../api/types";
+import type { DependencyCondition, RoundStats, TaskState } from "../api/types";
 import { taskDisplayTitle } from "./taskDisplay";
 import { taskParentId, type TaskTreeSource } from "./taskIndex";
 import { shortId } from "./shortId";
@@ -11,6 +11,8 @@ export type TaskGraphRow = {
   readonly title: string;
 } & TaskState;
 
+export type DependencyRow = TaskGraphRow & { readonly condition: DependencyCondition };
+
 /**
  * Bidirectional index over the loaded Snapshot (plus any bounded tree rows).
  * A related Task outside the loaded set is simply absent from `byId`; callers
@@ -20,7 +22,7 @@ export interface TaskRelationIndex {
   readonly byId: ReadonlyMap<string, TaskGraphRow>;
   readonly childrenByParent: ReadonlyMap<string, readonly TaskGraphRow[]>;
   /** Downstream: Tasks whose declared dependencies include this id. */
-  readonly dependedOnBy: ReadonlyMap<string, readonly TaskGraphRow[]>;
+  readonly dependedOnBy: ReadonlyMap<string, readonly DependencyRow[]>;
   /** Upstream: declared dependencies, in record order. */
   readonly dependenciesById: ReadonlyMap<string, readonly string[]>;
   readonly parentOf: ReadonlyMap<string, string | null>;
@@ -31,11 +33,6 @@ export interface TaskRelationIndex {
 
 export function sourceTitle(task: TaskTreeSource): string {
   return taskDisplayTitle("task" in task ? { id: task.id, title: task.task.title } : task);
-}
-
-function sourceDependencies(task: TaskTreeSource): readonly string[] {
-  const dependencies = "task" in task ? task.task.dependencies : task.dependencies;
-  return dependencies.map((dependency) => dependency.taskId);
 }
 
 function sourceSourceTaskId(task: TaskTreeSource): string | null {
@@ -56,7 +53,7 @@ export function buildTaskRelationIndex(
 ): TaskRelationIndex {
   const byId = new Map<string, TaskGraphRow>();
   const childrenByParent = new Map<string, TaskGraphRow[]>();
-  const dependedOnBy = new Map<string, TaskGraphRow[]>();
+  const dependedOnBy = new Map<string, DependencyRow[]>();
   const dependenciesById = new Map<string, readonly string[]>();
   const parentOf = new Map<string, string | null>();
   const sourceOf = new Map<string, string | null>();
@@ -80,11 +77,11 @@ export function buildTaskRelationIndex(
       siblings.push(row);
       childrenByParent.set(parentId, siblings);
     }
-    const dependencies = sourceDependencies(task);
-    dependenciesById.set(task.id, dependencies);
-    for (const dependencyId of dependencies) {
+    const dependencies = "task" in task ? task.task.dependencies : task.dependencies;
+    dependenciesById.set(task.id, dependencies.map(dependency => dependency.taskId));
+    for (const { taskId: dependencyId, condition } of dependencies) {
       const dependents = dependedOnBy.get(dependencyId) ?? [];
-      dependents.push(row);
+      dependents.push({ ...row, condition });
       dependedOnBy.set(dependencyId, dependents);
     }
     const sourceId = sourceSourceTaskId(task);
@@ -129,9 +126,9 @@ export function relatedTaskIds(index: TaskRelationIndex, selectedTaskId: string 
 }
 
 /** Only the Hub's blockedBy list establishes which dependencies still block. */
-export function blockingTasksOf(task: TaskTreeSource, graph?: TaskRelationIndex): TaskGraphRow[] {
-  return task.blockedBy.map(({ taskId: id, status }) => {
+export function blockingTasksOf(task: TaskTreeSource, graph?: TaskRelationIndex): DependencyRow[] {
+  return task.blockedBy.map(({ taskId: id, status, condition }) => {
     const row = graph?.byId.get(id);
-    return { id, title: row?.title ?? shortId(id), kind: "execution", status, rounds: row?.rounds };
+    return { id, title: row?.title ?? shortId(id), kind: "execution", status, condition, rounds: row?.rounds };
   });
 }

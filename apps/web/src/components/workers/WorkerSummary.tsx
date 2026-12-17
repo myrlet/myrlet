@@ -1,3 +1,4 @@
+import { SpaceAccess, type SpaceAccessProps } from "./SpaceAccess";
 import { ModelGlyph } from "./ModelGlyph";
 import { WorkerMark } from "./WorkerMark";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
@@ -16,7 +17,7 @@ import type {
 } from "../../api/types";
 import { formatRelativeTime, formatRoundStepCounts, formatTimestamp, slotLabel, taskStateMeta, type TaskStatusMeta } from "../../format";
 import { shortId } from "../../model/shortId";
-import { workerSlots } from "../../model/workerInventory";
+import { workerOsFamily, workerSlots } from "../../model/workerInventory";
 import { workerLabel, isWorkerOnline } from "../../model/workerPresence";
 import { SlotBar } from "./SlotBar";
 import { JsonViewer } from "../../shared/ui/JsonViewer";
@@ -56,6 +57,7 @@ function tierLabel(tier: PermissionTier): string {
 }
 
 export interface WorkerDetailCanvasProps {
+  readonly access?: SpaceAccessProps;
   readonly worker: WorkerRecord;
   /** Every loaded Snapshot Task summary; the drawer counts this Worker's claims. */
   readonly tasks: readonly SnapshotTaskSummary[];
@@ -78,6 +80,7 @@ export interface WorkerDetailCanvasProps {
 }
 
 export function WorkerDetailCanvas({
+  access,
   worker,
   tasks,
   assignments,
@@ -153,7 +156,7 @@ export function WorkerDetailCanvas({
       <header className="fleet-identity flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="fleet-name">
-            <WorkerMark id={worker.workerId} label={workerLabel(worker)} />
+            <WorkerMark id={worker.workerId} label={workerLabel(worker)} osFamily={workerOsFamily(worker)} />
             <h2>{workerLabel(worker)}</h2>
             <WorkerStatusBadge online={worker.online} revoked={worker.revoked} approval={worker.approval} />
             <span className="lane-scope">
@@ -453,6 +456,7 @@ export function WorkerDetailCanvas({
 
         <section className="fleet-runtime">
           <h3>Runtime &amp; access</h3>
+          {access && <SpaceAccess access={access} worker={worker} />}
           <WorkerFacts worker={worker}/>
         </section>
       </div>

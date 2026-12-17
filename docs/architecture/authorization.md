@@ -126,7 +126,7 @@ Task owner assignment is coordination metadata, not an authorization boundary. P
 
 ## Inbox authority
 
-A Worker credential supplies the immutable sender Worker ID. Only that sender may create a message with initial content; Inbox messages are immutable after creation — no route can replace or append content. Ordinary Workers require a Task they claimed. Owner-tier senders may omit the reference or name any fully readable Task. Check current identity, tier and Task visibility on every read and write, including replay. Hide inaccessible records as missing. A message gives no Task access. Admin alone reads the entire Inbox, receives its invalidations and sets or clears the single shared read marker (`read_at_ms`); Admin cannot send or change message content. These are ordinary authenticated client operations, independent of execution reports.
+A Worker credential supplies the immutable sender Worker ID, and the originating Task is the sender of every message. On creation the Hub requires a canonical `taskId` that the authenticated sending Worker claimed; the same restriction applies to `worker` and `owner` tiers, so an Owner cannot send a standalone message or for a Task it merely can read. Neither `taskId` nor `senderWorkerId` can be changed after creation, and a caller cannot supply a Worker identity. Inbox messages are immutable after creation — no route can replace or append content. Check current identity, tier and Task visibility on every read and write, including replay. Hide inaccessible records as missing. A message gives no Task access. Admin alone reads the entire Inbox, receives its invalidations and sets or clears the single shared read marker (`read_at_ms`); Admin cannot send or change message content. These are ordinary authenticated client operations, independent of execution reports.
 
 ## Task Read Visibility
 
@@ -147,8 +147,9 @@ Owner and Admin may read all Task records and their full supported coordination/
 
 ## Worker and Agent Observability
 
-Owner and Admin may read Worker status, scheduling inventory, the latest accepted resource-metric
-sample with its freshness, bounded metric history, and the server-assigned `permissionTier`
+Owner and Admin may read Worker status, scheduling inventory (including the self-reported
+display-only `osFamily`), the latest accepted resource-metric sample with its freshness, bounded
+metric history, and the server-assigned `permissionTier`
 (observational information, not a credential). Metric reads are served from Hub storage and never
 contact the Worker. The current protocol defines no separate Agent or Session runtime-state frame or
 read field, so no such observations are exposed; richer Agent telemetry requires its own approved
@@ -182,7 +183,7 @@ A settings write takes effect for subsequent decisions and leaves existing decis
 
 - A pending Worker can connect, send heartbeats, report its inventory, and perform ordinary reads, but it **claims nothing**. Admin may approve or revoke it.
 - **Inventory is latest-only**: the Hub stores only the Worker's latest reported inventory from `worker.hello`. A `worker.yaml` change takes effect when the operator restarts the Worker and it reports the startup inventory; the Hub schedules against that latest report. The Worker `name` and `roles` are Hub-stored attributes set by Admin through `PATCH /v1/workers/{id}` and are never sent to the Worker. `name` is an optional display name (at most 64 characters, not unique) and is never used for identity, authorization, or routing; readers show `workerId` when it is absent. An Admin can set or change `name`, but omitting it preserves the stored value and there is no way to clear it back to absent. `roles` feeds only the soft `preferredRole` match.
-- **Scheduling**: the Hub offers new work, and accepts a claim, only when the Worker is approved. It reads the Worker's `capabilities`, `slots`, and Executor kinds (with each Executor's advisory model list, never used for routing) from the latest reported inventory, and `roles` from the Hub-stored Worker attribute.
+- **Scheduling**: the Hub offers new work, and accepts a claim, only when the Worker is approved. It reads the Worker's `capabilities`, `slots`, and Executor kinds (with each Executor's advisory model list, never used for routing) from the latest reported inventory, and `roles` from the Hub-stored Worker attribute. The inventory's optional `osFamily` is self-reported display metadata only: missing, unknown, or different values never affect eligibility, claims, capabilities, permissions, or trust.
 - **Re-pairing** a revoked Worker ID clears its stored inventory.
 - Configuration changes arrive only by reconnect. There is no separate inventory frame or exchange, no pause-until-ack, and no revision number.
 

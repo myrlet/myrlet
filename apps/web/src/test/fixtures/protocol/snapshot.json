@@ -1,5 +1,4 @@
 {
-  "schemaVersion": "myrlet.snapshot/v1",
   "generatedAtMs": 1797120600000,
   "tasksTruncated": false,
   "totalTasks": 4,
@@ -18,7 +17,8 @@
         "executors": [
           { "kind": "claude", "models": ["claude-sonnet-5-5"] },
           { "kind": "codex", "models": [] }
-        ]
+        ],
+        "osFamily": "linux"
       },
       "unknownCapabilities": [],
       "name": "builder",

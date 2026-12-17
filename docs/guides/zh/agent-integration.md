@@ -23,7 +23,7 @@ Worker 或 Owner Agent 使用位于 `$MYRLET_HOME/worker/credentials.json` 的 W
 
 ## 向操作员报告
 
-发送消息使用 Worker 凭据。如果 CLI 选中了 Admin 凭据，请使用目标 Worker 的数据目录，并检查是否设置了 Admin 覆盖凭据。普通 Worker 必须关联自己领取的任务，Owner 可以省略 `--task-id`。关联不会增加任务访问权限。
+发送消息使用 Worker 凭据。如果 CLI 选中了 Admin 凭据，请使用目标 Worker 的数据目录，并检查是否设置了 Admin 覆盖凭据。包括 Owner 在内的每个发送者都必须引用本 Worker 领取的任务；Owner 不能省略 `--task-id`，也不能替仅可读的无关任务发送消息。关联不会增加任务访问权限。
 
 ```bash
 myrlet --json create message --task-id '<任务 ID>' --message '评审因权限不足暂停。' --idempotency-key '<唯一键>'
@@ -32,7 +32,9 @@ myrlet --json create message --task-id '<任务 ID>' --message '评审因权限�
 
 保存返回的消息 ID。Inbox 消息创建后不可变，不能替换或追加 Markdown。若回执丢失，使用同一个键重试原请求。重放会返回最初的回执，需用 `show` 查看当前状态。
 
-在把观察到的产品缺陷说成“已记录”之前，先写进自己的记录；只有维护者要求时才创建 issue。操作员可用 Admin 凭据查看共享收件箱，Hub 重启后消息仍在。
+在把观察到的产品缺陷说成“已记录”之前，先写进自己的记录；只有维护者要求时才创建 issue。
+
+以 Admin 身份登录 Web 界面，从工具栏打开 **Inbox**。选择消息可以阅读正文、打开关联任务，或用 **Mark as read** 和 **Mark as unread** 更改所有操作员共享的已读状态。Hub 重启后消息仍在，也可以用 CLI 查看。
 
 ```bash
 myrlet --json list messages --limit 20
@@ -41,7 +43,7 @@ myrlet update 'message:<消息 ID>' --read
 myrlet update 'message:<消息 ID>' --unread
 ```
 
-查看消息不会自动标为已读。Inbox 内容不可变；Admin 可设置或清除共享已读标记。已读不代表批准。可在后台 Owner 的提示词中加入“将已核实的结果和需要我决定的事项发到收件箱。继续观察其他任务，受阻的工作等待我明确答复。”
+查看消息不会自动标为已读。Inbox 内容不可变；Admin 可设置或清除共享已读标记。已读不代表批准。`list messages` 与 `show message:<id>` 的人类可读输出先显示来源任务的标题和 ID，再显示发送 Worker 的名称或短 ID；当授权任务读取无法提供标题时显示任务 ID。可在后台 Owner 的提示词中加入“将已核实的结果和需要我决定的事项发到收件箱。继续观察其他任务，受阻的工作等待我明确答复。”
 
 ## 标准循环
 

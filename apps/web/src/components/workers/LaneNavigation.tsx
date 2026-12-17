@@ -2,6 +2,7 @@ import { WorkerMark } from "./WorkerMark";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { workerLabel } from "../../model/workerPresence";
+import { workerOsFamily } from "../../model/workerInventory";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { TaskStatusIcon } from "../StatusBadge";
 
@@ -125,7 +126,7 @@ export function LaneNavigation({ columns, lanes, waiting }: {
         return (
           <button type="button" key={worker.workerId} aria-label={label} title={label}
             aria-current={current === index + 1 || undefined} onClick={e => jump(index + 1, !e.detail)}>
-            <WorkerMark id={worker.workerId} label={workerLabel(worker)} />
+            <WorkerMark id={worker.workerId} label={workerLabel(worker)} osFamily={workerOsFamily(worker)} />
             <span className="truncate">{workerLabel(worker)}</span>
             {running > 0 && <span data-status="running"><TaskStatusIcon status="running" />{running}</span>}
             {idle > 0 && <span data-status="idle"><TaskStatusIcon status="idle" />{idle}</span>}

@@ -991,6 +991,7 @@ mod tests {
             slots: 1,
             capabilities: vec!["shell".into()],
             executors: vec![ExecutorKind::Claude.into()],
+            os_family: None,
         };
         assert!(!routing.is_supported_by(&inventory, CompletionPolicy::Auto));
         inventory.capabilities.push("gpu".into());
@@ -1053,16 +1054,19 @@ mod tests {
             slots: 2,
             capabilities: Vec::new(),
             executors: vec![ExecutorKind::Process.into()],
+            os_family: None,
         };
         let mixed = WorkerInventory {
             slots: 2,
             capabilities: Vec::new(),
             executors: vec![ExecutorKind::Process.into(), ExecutorKind::Pi.into()],
+            os_family: None,
         };
         let codex = WorkerInventory {
             slots: 1,
             capabilities: Vec::new(),
             executors: vec![ExecutorKind::Codex.into()],
+            os_family: None,
         };
         let definition = |policy| {
             serde_json::from_value::<TaskDefinition>(serde_json::json!({

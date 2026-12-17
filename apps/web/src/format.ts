@@ -12,6 +12,7 @@ import type {
   ActivityStatus,
   CancelState,
   CoordinationState,
+  DependencyCondition,
   ExecutorKind,
   RoundEndReason,
   RoundStats,
@@ -19,6 +20,12 @@ import type {
   TaskState,
   TaskStatus,
 } from "./api/types";
+
+/** Labels describe the edge, separately from the upstream Task's current state. */
+export const DEPENDENCY_LABELS: Record<DependencyCondition, string> = {
+  idle: "Idle round or finish",
+  finished: "Finish",
+};
 
 /* --------------------------------------------------------------------- */
 /* Task status                                                            */
@@ -254,13 +261,13 @@ export function formatTimestamp(ms: number | null | undefined): string {
  * Compact local timestamp for one-line context: `HH:mm` today, `MM-DD HH:mm`
  * this year, otherwise `YYYY-MM-DD HH:mm`.
  */
-export function formatCompactDateTime(ms: number): string {
+export function formatCompactDateTime(ms: number, precision: "minute" | "second" = "minute"): string {
   const date = new Date(ms);
   const now = new Date();
   if (Number.isNaN(date.getTime())) {
     return "Unknown time";
   }
-  const time = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+  const time = `${pad2(date.getHours())}:${pad2(date.getMinutes())}${precision === "second" ? `:${pad2(date.getSeconds())}` : ""}`;
   if (
     date.getFullYear() === now.getFullYear() &&
     date.getMonth() === now.getMonth() &&

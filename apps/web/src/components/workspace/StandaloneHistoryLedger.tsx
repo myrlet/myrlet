@@ -174,7 +174,7 @@ export function StandaloneHistoryLedger({
         <span className="history-ledger-worker" title={task.claimedWorkerId ?? undefined}>
           {task.executorKind && <span className="slot-harness-glyph" role="img" title={harnessName(task.executorKind)}
             aria-label={harnessName(task.executorKind)}><HarnessGlyph kind={task.executorKind} /></span>}
-          {task.claimedWorkerId && <WorkerMark id={task.claimedWorkerId} label={model.worker.label} />}
+          {task.claimedWorkerId && <WorkerMark id={task.claimedWorkerId} label={model.worker.label} osFamily={model.worker.osFamily} />}
           <span className="truncate">{model.worker.kind === "preferred" ? `Pref ${model.worker.label}` : workerName(task)}</span>
         </span>
         <span className="history-ledger-meta history-steps" title="Steps across rounds">

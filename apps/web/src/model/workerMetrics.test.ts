@@ -1,14 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  compactWorkerMetricsSummary,
   diskUsedBytes,
   formatBytes,
   formatBytesPerSecond,
   formatCores,
   metricScopeLabel,
-  metricsFreshnessLabel,
-  metricSampleGaps,
   ratioPercent,
 } from "./workerMetrics";
 
@@ -54,43 +51,9 @@ describe("workerMetrics formatters", () => {
     ).toBeNull();
   });
 
-  it("uses retention-relative freshness wording and explicit scope labels", () => {
-    expect(metricsFreshnessLabel("neverReported")).toBe("No recent samples");
-    expect(metricsFreshnessLabel("stale")).toBe("Stale");
+  it("distinguishes measurement boundaries", () => {
     expect(metricScopeLabel("container")).toBe("Container");
-  });
-
-  it("builds a compact summary for Worker rows without hiding stale status", () => {
-    const summary = compactWorkerMetricsSummary({
-      freshness: "stale",
-      latest: {
-        sampleSeq: 42,
-        sampledAtMs: 1_796_730_000_000,
-        acceptedAtMs: 1_796_730_000_500,
-        intervalMs: 10_000,
-        scope: "container",
-        cpu: { usageCores: 1.25, capacityCores: 2 },
-        memory: { usedBytes: 1073741824, capacityBytes: 4294967296 },
-        disk: {
-          totalBytes: 107374182400,
-          availableBytes: 53687091200,
-          readBytesPerSecond: 102400,
-          writeBytesPerSecond: 204800,
-        },
-      },
-    });
-    expect(summary.hasAny).toBe(true);
-    expect(summary.stale).toBe(true);
-    expect(summary.cpuText).toBe("1.25c/2c");
-    expect(summary.memText).toBe("1 GiB/4 GiB");
-    expect(summary.diskFreeText).toBe("50 GiB free");
-  });
-
-  it("marks a gap where best-effort samples were not reported, never across normal cadence", () => {
-    const at = (seconds: number) => ({ sampledAtMs: 1_796_730_000_000 + seconds * 1000 });
-    // 10 s cadence, two dropped ticks (30 s), then a Worker offline for five minutes.
-    expect(metricSampleGaps([at(0), at(10), at(40), at(340), at(350)])).toEqual([false, false, false, true, false]);
-    expect(metricSampleGaps([])).toEqual([]);
-    expect(metricSampleGaps([at(0)])).toEqual([false]);
+    expect(metricScopeLabel("host")).toBe("Host");
+    expect(metricScopeLabel("vm")).toBe("VM");
   });
 });

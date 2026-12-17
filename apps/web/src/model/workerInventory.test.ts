@@ -3,7 +3,13 @@
 import { describe, expect, it } from "vitest";
 
 import { makeWorker } from "../test/fixtures";
-import { workerExecutorKinds, workerExecutors, workerSlots } from "./workerInventory";
+import {
+  normalizeOsFamily,
+  workerExecutorKinds,
+  workerExecutors,
+  workerOsFamily,
+  workerSlots,
+} from "./workerInventory";
 
 describe("worker inventory executors", () => {
   it("keeps each Executor's declared models associated with its kind", () => {
@@ -38,5 +44,29 @@ describe("worker inventory executors", () => {
     expect(workerSlots(worker)).toBe(0);
     expect(workerExecutors(worker)).toEqual([]);
     expect(workerExecutorKinds(worker)).toEqual([]);
+  });
+});
+
+describe("worker OS family", () => {
+  it("keeps only bounded canonical OS families and treats missing or unrecognized as unknown", () => {
+    expect(normalizeOsFamily("linux")).toBe("linux");
+    expect(normalizeOsFamily("macos")).toBe("macos");
+    expect(normalizeOsFamily("windows")).toBe("windows");
+    expect(normalizeOsFamily("android")).toBe("android");
+    expect(normalizeOsFamily("ios")).toBe("ios");
+    for (const value of [undefined, null, "", "solaris", "Linux", 1]) {
+      expect(normalizeOsFamily(value)).toBeNull();
+    }
+    expect(
+      workerOsFamily(makeWorker("w1", {
+        inventory: { slots: 2, capabilities: [], executors: [], osFamily: "linux" },
+      })),
+    ).toBe("linux");
+    expect(workerOsFamily(makeWorker("w1"))).toBeNull();
+    expect(
+      workerOsFamily(makeWorker("w1", {
+        inventory: { slots: 2, capabilities: [], executors: [], osFamily: "solaris" as never },
+      })),
+    ).toBeNull();
   });
 });

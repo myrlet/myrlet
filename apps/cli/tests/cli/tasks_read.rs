@@ -47,7 +47,7 @@ async fn list_import_workers_show_and_watch() {
     assert!(detail.contains("UnknownCapabilities: gone"), "{detail}");
     assert!(
         detail.contains(
-            "Inventory: slots=4 capabilities=docker executors=claude(models: claude-sonnet-5-5); codex(default)"
+            "Inventory: slots=4 osFamily=linux capabilities=docker executors=claude(models: claude-sonnet-5-5); codex(default)"
         ),
         "{detail}"
     );

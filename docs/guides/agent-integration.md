@@ -23,7 +23,7 @@ A Worker or Owner Agent uses its Worker's credential at `$MYRLET_HOME/worker/cre
 
 ## Report to the operator
 
-Use the Worker credential for sending. If the CLI selects an Admin credential, use the intended Worker home without an Admin override. A regular Worker must reference its own claimed Task. An Owner can omit `--task-id`. The reference never expands Task access.
+Use the Worker credential for sending. If the CLI selects an Admin credential, use the intended Worker home without an Admin override. Every sender, including an Owner, must reference a Task its own Worker claimed; an Owner cannot omit `--task-id` or send for an unrelated readable Task. The reference never expands Task access.
 
 ```bash
 myrlet --json create message --task-id '<task-id>' --message 'Review blocked on missing access.' --idempotency-key '<unique-key>'
@@ -32,7 +32,9 @@ myrlet --json create message --task-id '<task-id>' --message 'Review blocked on 
 
 Keep the returned message ID. Append adds the exact text, including any leading space or newline you supply. For a lost reply retry the same request with the same key. Fetch current state with `show` because a replay returns the original response.
 
-Record an observed product defect in your own notes before saying it is recorded, and open an issue only when the maintainer asks. An operator with Admin credentials can use the shared Inbox after a restart.
+Record an observed product defect in your own notes before saying it is recorded, and open an issue only when the maintainer asks.
+
+As an Admin, open **Inbox** in the Web toolbar. Select a message to read it, open its linked task, or choose **Mark as read** or **Mark as unread** for everyone. The shared Inbox survives Hub restarts. You can also use the CLI.
 
 ```bash
 myrlet --json list messages --limit 20
@@ -41,7 +43,7 @@ myrlet update 'message:<id>' --read
 myrlet update 'message:<id>' --unread
 ```
 
-Inbox content is immutable after creation: replacing or appending Markdown is removed. Admin alone sets or clears the shared read marker with `update message:<id> --read` / `--unread`; a read marker does not authorize an action. A useful instruction for an unattended Owner is “Send verified outcomes and requests for my input to the Inbox. Keep watching unrelated Tasks. Wait for my explicit decision on the blocked work.”
+Inbox content is immutable after creation: replacing or appending Markdown is removed. Admin alone sets or clears the shared read marker with `update message:<id> --read` / `--unread`; a read marker does not authorize an action. Human `list messages` and `show message:<id>` output leads with the originating Task title and ID, then the sending Worker name or short ID; when an authorized Task read cannot provide a title, the Task ID is shown instead. A useful instruction for an unattended Owner is “Send verified outcomes and requests for my input to the Inbox. Keep watching unrelated Tasks. Wait for my explicit decision on the blocked work.”
 
 ## Standard loop
 

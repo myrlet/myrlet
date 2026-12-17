@@ -1,18 +1,21 @@
 import { WorkerMark } from "./WorkerMark";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { workerLabel, isWorkerOnline } from "../../model/workerPresence";
+import { workerOsFamily } from "../../model/workerInventory";
 import { WorkerStatusBadge } from "../StatusBadge";
 import { HarnessGlyph, harnessName } from "./WorkerInventory";
 import { SlotBar } from "./SlotBar";
 
 export function WorkerRow({
   worker,
+  grant,
   assignments,
   selected,
   tabIndex,
   onSelect,
 }: {
   worker: WorkerRecord;
+  grant?: string | null;
   assignments: readonly SnapshotTaskSummary[];
   selected: boolean;
   tabIndex: number;
@@ -30,7 +33,7 @@ export function WorkerRow({
       onClick={() => onSelect(worker.workerId)}
     >
       <span>
-        <WorkerMark id={worker.workerId} label={name} />
+        <WorkerMark id={worker.workerId} label={name} osFamily={workerOsFamily(worker)} />
         <strong className="truncate" title={name}>
           {name}
         </strong>
@@ -46,6 +49,7 @@ export function WorkerRow({
             <HarnessGlyph kind={kind} /><span className="visually-hidden">{harnessName(kind)}</span>
           </span>
         )) : "—"}
+        {grant && <span className="worker-grant-level">{grant}</span>}
         {!!worker.unknownCapabilities.length && <small>{worker.unknownCapabilities.length} unknown</small>}
       </span>
     </button>

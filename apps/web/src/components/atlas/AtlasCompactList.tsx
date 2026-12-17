@@ -89,7 +89,7 @@ function CompactRow({
         )}
         <span className="atlas-compact-meta tabular">
           <CardRuntime model={presentation} />
-          {worker.kind === "assigned" && worker.workerId && <WorkerMark id={worker.workerId} label={worker.label} />}
+          {worker.kind === "assigned" && worker.workerId && <WorkerMark id={worker.workerId} label={worker.label} osFamily={worker.osFamily} />}
           {!routingPending && <span className="truncate">
             {worker.kind === "preferred" && !presentation.executorPreferred ? `Pref ${worker.label}` : worker.label}
           </span>}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, Check, ChevronRight, GitBranch, TriangleAlert, X } from "lucide-react";
 import type { SnapshotTaskSummary, TaskRecord, TaskTreeResponse, WorkerRecord } from "../../api/types";
-import { formatDuration, formatRelativeTime, formatRoundStepCounts, slotLabel } from "../../format";
+import { DEPENDENCY_LABELS, formatDuration, formatRelativeTime, formatRoundStepCounts, slotLabel } from "../../format";
 import { cancelAnswer } from "../../model/taskPresentation";
 import { shortId } from "../../model/shortId";
 import { matchCapabilities } from "../../model/taskRouting";
@@ -55,20 +55,20 @@ export function BlockerDiagnostic({ task, tree, snapshots, labels, onSelect, con
     const timer = window.setInterval(() => setNow(Date.now()), 10000);
     return () => window.clearInterval(timer);
   }, [connected]);
-  const blockers = task.blockedBy.filter(dep => dep.status !== "finished");
+  const blockers = task.blockedBy;
   if (!blockers.length) return null;
   const title = `Blocked by ${blockers.length} upstream ${blockers.length === 1 ? "task" : "tasks"}`;
+  const shared = blockers.every(dep => dep.condition === blockers[0].condition) ? blockers[0].condition : null;
   const summaries = new Map(snapshots.map(t => [t.id, t]));
   const records = new Map(tree?.tasks.map(t => [t.id, t]));
   return (
     <section className="task-diagnostic" aria-label={title}>
       <h3><GitBranch size={14} aria-hidden="true" />{title}</h3>
-      <p>{blockers.some(dep => dep.status === "cancelled")
-        ? "A cancelled prerequisite still blocks this task. All prerequisites must reach Finished."
-        : blockers.some(dep => dep.status === "idle")
-          ? "Idle tasks still hold their slots. All prerequisites must reach Finished."
-          : "All prerequisites must reach Finished before this task can queue."}</p>
-      {blockers.map(({ taskId: id, status }) => {
+      {blockers.some(dep => dep.status === "cancelled") && <p>A cancelled prerequisite still blocks this task.</p>}
+      {shared && <p>{shared === "idle"
+        ? "Each upstream task must finish or have a round settle as Idle."
+        : blockers.length === 1 ? "The upstream task must finish." : "Each upstream task must finish."}</p>}
+      {blockers.map(({ taskId: id, status, condition }) => {
         const record = records.get(id);
         const snapshot = summaries.get(id);
         const latest = record && (!snapshot || record.updatedAtMs > snapshot.updatedAtMs) ? record : snapshot;
@@ -95,6 +95,7 @@ export function BlockerDiagnostic({ task, tree, snapshots, labels, onSelect, con
           <span className="blocker-main">
             <TaskStatusBadge state={{ kind: "execution", status }} compact />
             <span className="blocker-name">{name || shortId(id)}</span>
+            {!shared && <span className="blocker-condition">Requires {DEPENDENCY_LABELS[condition]}</span>}
             {(progress || latest?.executorKind) && <span className="blocker-progress tabular">
               {latest?.executorKind && <span className="worker-harness-pill-icon" role="img"
                 aria-label={harnessName(latest.executorKind)} title={harnessName(latest.executorKind)}>

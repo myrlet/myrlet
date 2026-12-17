@@ -104,6 +104,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     expect(screen.queryByText(/No Activity captured|No claim or run/)).toBeNull();
     view.rerender(timeline(state));
     expect(screen.getByRole("status").textContent).toBe("No Activity captured yet.");
+    expect(screen.queryByRole("button", { name: "Search Activity" })).toBeNull();
     view.rerender(timeline({ ...state, error: "Timeline read failed" }));
     expect(screen.getByRole("alert").textContent).toContain("Timeline read failed");
     expect(screen.queryByRole("status")).toBeNull();
@@ -773,4 +774,17 @@ it("keeps empty reasoning groups within one reported source", () => {
   const entries = [...view.container.querySelectorAll<HTMLElement>(".activity-list > li")];
   expect(entries.map(row => row.dataset.sourceRound)).toEqual(["1", "2", undefined, "2"]);
   expect(entries.map(row => row.querySelectorAll("li").length)).toEqual([2, 2, 0, 0]);
+});
+
+it("keeps a terminal empty timeline quiet and reveals controls on the first late event", () => {
+  const task = makeTaskRecord("ended", { status: "finished", activityCount: 0 });
+  const timeline = (items: ActivityItem[]) => (
+    <ActivityTabView task={task} activity={makeActivityState(items)} onCopyText={vi.fn()} />
+  );
+  const view = render(timeline([]));
+  expect(screen.getByRole("status").textContent).toBe("No Activity captured.");
+  expect(screen.queryByRole("group", { name: "Filter Activity" })).toBeNull();
+  view.rerender(timeline([allKinds[0]]));
+  expect(screen.getByRole("group", { name: "Filter Activity" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Search Activity" })).toBeTruthy();
 });

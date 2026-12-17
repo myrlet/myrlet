@@ -1,3 +1,9 @@
+/* Codex includes extra whitespace inside the SVG viewBox. Match the ink
+   without shifting the shared center or changing the surrounding layout. */
+.worker-brand-mark, .worker-harness-mark { display: block; flex: none; }
+.worker-brand-mark[data-kind="codex"] { scale: 1.16; }
+.model-glyph > svg { width: 100%; height: 100%; }
+
 /* The monochrome silhouette takes its ink from the active theme. */
 .pi-brand-mark {
   display: block;
@@ -328,8 +334,8 @@
 
 .slot-harness-glyph .worker-brand-mark,
 .slot-harness-glyph .worker-harness-mark {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
 }
 
 .worker-capability-chips {
@@ -351,13 +357,15 @@
   border-radius: 28%;
   background: color-mix(in srgb, currentColor 12%, transparent);
 }
-.worker-mark::before {
+.worker-mark[data-initials]::before {
   content: attr(data-initials);
   font: 650 9px/1 var(--font-sans);
   letter-spacing: -.04em;
 }
-.fleet-name .worker-mark::before, .context-identity > .worker-mark::before { font-size: 11px; }
-.lane-heading .worker-mark::before { font-size: 10px; }
+.worker-mark svg { display: block; width: 13px; height: 13px; }
+.fleet-name .worker-mark[data-initials]::before, .context-identity > .worker-mark[data-initials]::before { font-size: 11px; }
+.lane-heading .worker-mark[data-initials]::before { font-size: 10px; }
+.fleet-name .worker-mark svg, .context-identity > .worker-mark svg { width: 16px; height: 16px; }
 .worker-mark[data-ink="0"] { color: light-dark(#495abe, #a4b2ff); }
 .worker-mark[data-ink="1"] { color: light-dark(#16736c, #7bcfc0); }
 .worker-mark[data-ink="2"] { color: light-dark(#8854a4, #cba4eb); }
@@ -391,6 +399,5 @@
   .model-glyph[data-family] { forced-color-adjust: none; background: CanvasText; }
 }
 .backend-model { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
-.context-engine .model-glyph, .backend-model .model-glyph,
-.claim-model .model-glyph { display: block; width: 14px; height: 14px; flex: none; }
+.context-engine .model-glyph, .claim-model .model-glyph { width: 14px; height: 14px; }
 .claim-model { min-width: 0; max-width: 100%; }

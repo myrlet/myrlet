@@ -1,6 +1,7 @@
-import type { WorkerRecord } from "../api/types";
+import type { OsFamily, WorkerRecord } from "../api/types";
 import type { TaskTreeSource } from "./taskIndex";
 import { shortId } from "./shortId";
+import { normalizeOsFamily } from "./workerInventory";
 import { isWorkerOnline, isWorkerSchedulable, workerLabel } from "./workerPresence";
 
 /**
@@ -48,6 +49,8 @@ export interface TaskWorkerPresentation {
   readonly kind: TaskWorkerKind;
   readonly workerId: string | null;
   readonly label: string;
+  /** Display-only OS family of the assigned/preferred Worker record; `null` when unknown. */
+  readonly osFamily: OsFamily | null;
   /** `null` when no Worker record is loaded; never optimistically `true`. */
   readonly online: boolean | null;
   readonly slotId: string | null;
@@ -68,6 +71,7 @@ export function workerPresentation(
       kind: "none",
       workerId: null,
       label: "",
+      osFamily: null,
       online: null,
       slotId: null,
       title: "Coordination group; it is never claimed by a Worker",
@@ -78,11 +82,13 @@ export function workerPresentation(
     const record = workerById.get(claimedWorkerId);
     const online = record === undefined ? null : isWorkerOnline(record);
     const label = record === undefined ? shortId(claimedWorkerId) : workerLabel(record);
+    const osFamily = normalizeOsFamily(record?.inventory?.osFamily);
     const status = online === null ? "presence unknown" : online ? "online" : "offline";
     return {
       kind: "assigned",
       workerId: claimedWorkerId,
       label,
+      osFamily,
       online,
       slotId,
       title: `Worker ${label} — ${status}${slotId === null ? "" : ` · ${slotId}`}`,
@@ -93,10 +99,12 @@ export function workerPresentation(
     const record = workerById.get(preferredWorkerId);
     const online = record === undefined ? null : isWorkerOnline(record);
     const label = record === undefined ? shortId(preferredWorkerId) : workerLabel(record);
+    const osFamily = normalizeOsFamily(record?.inventory?.osFamily);
     return {
       kind: "preferred",
       workerId: preferredWorkerId,
       label,
+      osFamily,
       online,
       slotId: null,
       title: `Preferred Worker ${label} — not assigned`,
@@ -107,11 +115,12 @@ export function workerPresentation(
     kind: "unclaimed",
     workerId: null,
     label: "Unclaimed",
+    osFamily: null,
     online: null,
     slotId,
     title:
       task.status === "draft"
-        ? "Captured draft; trigger it to release it for execution"
+        ? "Captured draft awaiting release"
         : "No Worker has claimed this Task",
   };
 }

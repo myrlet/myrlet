@@ -373,7 +373,6 @@ describe("protocol fixtures match the Web wire interfaces", () => {
   it("GlobalSnapshot carries the worker and bounded Task read models", () => {
     expect(keysOf(snapshot)).toEqual([
       "generatedAtMs",
-      "schemaVersion",
       "tasks",
       "tasksTruncated",
       "totalTasks",
@@ -421,6 +420,7 @@ describe("protocol fixtures match the Web wire interfaces", () => {
     expect(keysOf(snapshot.workers[0].inventory!)).toEqual([
       "capabilities",
       "executors",
+      "osFamily",
       "slots",
     ]);
     expect(keysOf(snapshot.tasks[0])).toEqual(keysOf(snapshotTaskSummary));
@@ -476,6 +476,7 @@ describe("protocol fixtures match the Web wire interfaces", () => {
     expect(keysOf(workerInventory)).toEqual([
       "capabilities",
       "executors",
+      "osFamily",
       "slots",
     ]);
     expect(keysOf(workerInventory.executors[0])).toEqual(["kind", "models"]);

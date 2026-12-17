@@ -126,7 +126,7 @@ enum Verb {
     /// Create a draft Task, Inbox message, space:<id>, capability:<name>, schedule, credential, webtoken, or password
     ///
     /// create task --title <t> saves a draft for manual release.
-    /// create message --message <text> sends to the Inbox with a Worker credential.
+    /// create message --task-id <id> --message <text> sends to the Inbox with a Worker credential.
     /// create space:<id> --name <name>; create
     /// capability:<name> --description <text>; create schedule --name <n> --file <path>
     /// --next-trigger-at-ms <ms>; create credential --local; create webtoken --local; create

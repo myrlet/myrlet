@@ -32,33 +32,51 @@ describe("WorkerMetricsSection", () => {
     render(<WorkerMetricsSection worker={worker} online />);
 
     expect(screen.getByText("Container")).toBeTruthy();
-    expect(screen.getByText("1.25c / 2c (63%)")).toBeTruthy();
-    expect(screen.getByText("1 GiB / 4 GiB (25%)")).toBeTruthy();
+    expect(screen.getByText("1.25c").parentElement?.textContent).toBe("1.25c / 2c");
+    expect(screen.getByText("63%")).toBeTruthy();
+    expect(screen.getByText("1 GiB").parentElement?.textContent).toBe("1 GiB / 4 GiB");
     expect(screen.getByText("50 GiB free")).toBeTruthy();
-    expect(screen.getByText("50 GiB / 100 GiB (50%)")).toBeTruthy();
+    expect(screen.getByText("50 GiB").parentElement?.textContent).toBe("50 GiB / 100 GiB");
     expect(screen.getByText("Read 0 B/s")).toBeTruthy();
-    expect(screen.getByText("Write —")).toBeTruthy();
-    // The history query and sparkline charts were removed.
-    expect(screen.queryByRole("slider", { name: "CPU usage trend" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "6h" })).toBeNull();
+    expect(screen.queryByText(/Write/)).toBeNull();
+    expect(screen.queryByRole("slider")).toBeNull();
   });
 
-  it("shows neverReported wording when no heartbeat sample has arrived", () => {
-    const worker = makeWorker("worker-empty", {
-      metrics: { latest: null, freshness: "neverReported" },
-    });
-    render(<WorkerMetricsSection worker={worker} online />);
-    expect(screen.getByText("No recent samples")).toBeTruthy();
-    expect(screen.getByText(/next heartbeat/)).toBeTruthy();
-  });
-
-  it("labels stale offline text honestly", () => {
-    const worker = makeWorker("worker-offline", {
-      online: false,
-      metrics: { latest: SAMPLE, freshness: "stale" },
-    });
-    render(<WorkerMetricsSection worker={worker} online={false} />);
+  it("replaces the reading on refresh and drops it after a disconnect", () => {
+    const worker = makeWorker("offline", { metrics: { latest: SAMPLE, freshness: "stale" } });
+    const view = render(<WorkerMetricsSection worker={worker} online />);
     expect(screen.getByText("Stale")).toBeTruthy();
-    expect(screen.getByText(/Worker offline · showing the last sample/)).toBeTruthy();
+    view.rerender(<WorkerMetricsSection worker={worker} online={false} />);
+    expect(screen.getByText("Unavailable while offline")).toBeTruthy();
+    expect(screen.queryByText("1.25c")).toBeNull();
+    view.rerender(<WorkerMetricsSection worker={makeWorker("new")} online />);
+    expect(screen.getByText("No sample yet")).toBeTruthy();
+    expect(screen.queryByText("CPU")).toBeNull();
+  });
+
+  it("shows partial readings without inventing usage, capacity or rates", () => {
+    const latest = { ...SAMPLE, cpu: { usageCores: 0, capacityCores: null },
+      memory: { usedBytes: null, capacityBytes: 1024 },
+      disk: { totalBytes: null, availableBytes: 0, readBytesPerSecond: null, writeBytesPerSecond: null } };
+    const worker = makeWorker("partial", { metrics: { latest, freshness: "fresh" } });
+    const { container } = render(<WorkerMetricsSection worker={worker} online />);
+    expect(screen.getByText("0c")).toBeTruthy();
+    expect(screen.getByText("1 KiB capacity")).toBeTruthy();
+    expect(screen.getByText("0 B free")).toBeTruthy();
+    expect(container.querySelector(".worker-metric-bar, .worker-metric-io")).toBeNull();
+  });
+
+  it("distinguishes a sample without measurements from disk throughput alone", () => {
+    const latest = { ...SAMPLE, cpu: { usageCores: null, capacityCores: null },
+      memory: { usedBytes: null, capacityBytes: null },
+      disk: { totalBytes: null, availableBytes: null, readBytesPerSecond: null, writeBytesPerSecond: null } };
+    const worker = makeWorker("empty", { metrics: { latest, freshness: "fresh" } });
+    const view = render(<WorkerMetricsSection worker={worker} online />);
+    expect(screen.getByText("No measurements reported")).toBeTruthy();
+    const next = { ...latest, disk: { ...latest.disk, writeBytesPerSecond: 0 } };
+    view.rerender(<WorkerMetricsSection worker={{ ...worker, metrics: { latest: next, freshness: "fresh" } }} online />);
+    expect(screen.queryByText("No measurements reported")).toBeNull();
+    expect(screen.getByText("Disk I/O")).toBeTruthy();
+    expect(screen.getByText("Write 0 B/s")).toBeTruthy();
   });
 });
