@@ -11,7 +11,7 @@ use futures::StreamExt;
 use protocol::{InboxMessage, TaskId, TaskReadResponse, WorkerId};
 
 use super::{render, runtime};
-use crate::output::{optional, sanitize_terminal};
+use crate::output::{control_outcome, optional, sanitize_terminal};
 use crate::CliError;
 
 const MAX_TITLE_LOOKUPS: usize = 8;
@@ -129,6 +129,35 @@ pub(super) async fn list<W: Write>(
     })
 }
 
+pub(super) async fn summary<W: Write>(
+    client: &Client,
+    limit: Option<u8>,
+    cursor: Option<String>,
+    json: bool,
+    stdout: &mut W,
+) -> Result<(), CliError> {
+    let page = client
+        .list_inbox_summary(limit, cursor.as_deref())
+        .await
+        .map_err(runtime)?;
+    if json {
+        return render(stdout, &page, true, |_| Ok(()));
+    }
+    render(stdout, &page, false, |out| {
+        for item in &page.tasks {
+            writeln!(
+                out,
+                "{}  PendingDecisions: {}  UnreadNotices: {}",
+                item.task_id, item.pending_decision_count, item.unread_notice_count
+            )?;
+        }
+        if let Some(cursor) = &page.next_cursor {
+            writeln!(out, "NextCursor: {}", sanitize_terminal(cursor))?;
+        }
+        Ok(())
+    })
+}
+
 pub(super) async fn message<W: Write>(
     client: &Client,
     out: &mut W,
@@ -151,6 +180,58 @@ pub(super) async fn message<W: Write>(
         writeln!(out, "Message: message:{}", sanitize_terminal(&item.id))?;
         writeln!(out, "CreatedAtMs: {}", item.created_at_ms)?;
         writeln!(out, "ReadAtMs: {}", optional(item.read_at_ms.as_ref()))?;
+        match &item.decision {
+            None => {
+                writeln!(out, "Intent: notice")?;
+            }
+            Some(decision) => {
+                let state = if item.answer.is_some() {
+                    "answered"
+                } else if item.withdrawn_at_ms.is_some() {
+                    "withdrawn"
+                } else {
+                    "pending"
+                };
+                writeln!(out, "Intent: decision ({state})")?;
+                if decision.choices.is_empty() {
+                    writeln!(out, "Choices: none (free text)")?;
+                } else {
+                    for choice in &decision.choices {
+                        writeln!(
+                            out,
+                            "Choice: {} - {}",
+                            sanitize_terminal(&choice.id),
+                            sanitize_terminal(&choice.label)
+                        )?;
+                    }
+                }
+            }
+        }
+        if let Some(answer) = &item.answer {
+            let response = match (&answer.choice_id, &answer.text) {
+                (Some(choice), None) => format!("choice {choice}"),
+                (None, Some(text)) => text.clone(),
+                _ => String::new(),
+            };
+            writeln!(out, "Answer: {}", sanitize_terminal(&response))?;
+            match &answer.answered_by {
+                protocol::InboxResponder::Admin => {
+                    writeln!(out, "AnsweredBy: Admin")?;
+                }
+                protocol::InboxResponder::Worker { worker_id } => {
+                    writeln!(out, "AnsweredBy: Worker {worker_id}")?;
+                }
+            }
+            writeln!(out, "AnsweredAtMs: {}", answer.answered_at_ms)?;
+            writeln!(
+                out,
+                "AppendOutcome: {}",
+                sanitize_terminal(&control_outcome(&answer.append_result))
+            )?;
+        }
+        if let Some(withdrawn) = item.withdrawn_at_ms {
+            writeln!(out, "WithdrawnAtMs: {withdrawn}")?;
+        }
         writeln!(out, "\n{}", sanitize_terminal(&item.markdown))
     })
 }

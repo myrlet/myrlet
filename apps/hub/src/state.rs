@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 
 use protocol::{
     ControlAnswer, ControlOutcome, ControlReason, TaskControlPayload, TaskId, WorkerId,
@@ -81,6 +81,9 @@ pub struct HubState {
     /// One fence per Worker, created on first use and retained for the process lifetime so
     /// a frame and a concurrent `register_connection` always contend on the same lock.
     fences: Arc<Mutex<HashMap<WorkerId, Fence>>>,
+    /// Per-Inbox-message serialization for the one durable answer and withdrawal race;
+    /// weak entries are pruned so the map stays bounded by active mutations.
+    inbox_gates: Arc<Mutex<HashMap<String, Weak<AsyncMutex<()>>>>>,
     /// Only currently transferring Artifact IDs. DELETE defers while an earlier
     /// publication is unresolved, even when the caller abandoned its response.
     pub(crate) uploads: Arc<Mutex<HashSet<(TaskId, String)>>>,
@@ -125,6 +128,7 @@ impl HubState {
             events_tx,
             connections: Arc::default(),
             fences: Arc::default(),
+            inbox_gates: Arc::default(),
             uploads: Arc::default(),
             command_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
             read_permits: Arc::new(Semaphore::new(8)),
@@ -231,6 +235,26 @@ impl HubState {
     pub fn is_current_connection(&self, worker_id: &WorkerId, connection_id: &str) -> bool {
         self.current_connection(worker_id)
             .is_some_and(|current| current == connection_id)
+    }
+
+    /// Serialize answer and withdrawal mutations for one Inbox message without holding a
+    /// global lock across a relay wait. Dead weak entries are pruned on each call.
+    pub(crate) async fn inbox_gate(&self, message_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let gate = {
+            let mut gates = self
+                .inbox_gates
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            gates.retain(|_, gate| gate.strong_count() > 0);
+            if let Some(gate) = gates.get(message_id).and_then(Weak::upgrade) {
+                gate
+            } else {
+                let gate = Arc::new(AsyncMutex::new(()));
+                gates.insert(message_id.to_owned(), Arc::downgrade(&gate));
+                gate
+            }
+        };
+        gate.lock_owned().await
     }
 
     /// The per-Worker serialization fence. The returned guard must enclose both the

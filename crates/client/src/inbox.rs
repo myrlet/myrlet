@@ -1,5 +1,8 @@
 //! Persistent messages for the shared operator Inbox.
-use protocol::{CreateMessageRequest, InboxMessage, InboxPage, UpdateMessageRequest};
+use protocol::{
+    AnswerMessageRequest, CreateMessageRequest, InboxMessage, InboxPage, InboxSummaryPage,
+    UpdateMessageRequest,
+};
 
 use crate::ops::{decode_direct, invalid_id, Client};
 use crate::wire::encode_json;
@@ -27,6 +30,28 @@ impl Client {
         }
         let query = query.finish();
         let mut path = String::from("/v1/inbox");
+        if !query.is_empty() {
+            path.push('?');
+            path.push_str(&query);
+        }
+        decode_direct(&self.get(&path).await?)
+    }
+
+    /// Bounded per-Task pending-decision and unread-notice summary (`GET /v1/inbox/summary`).
+    pub async fn list_inbox_summary(
+        &self,
+        limit: Option<u8>,
+        cursor: Option<&str>,
+    ) -> Result<InboxSummaryPage, ClientError> {
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        if let Some(limit) = limit {
+            query.append_pair("limit", &limit.to_string());
+        }
+        if let Some(cursor) = cursor {
+            query.append_pair("cursor", cursor);
+        }
+        let query = query.finish();
+        let mut path = String::from("/v1/inbox/summary");
         if !query.is_empty() {
             path.push('?');
             path.push_str(&query);
@@ -67,5 +92,16 @@ impl Client {
                 )
                 .await?,
         )
+    }
+
+    /// Record one answer to a decision request and forward it to the originating Task.
+    pub async fn answer_message(
+        &self,
+        key: &str,
+        id: &str,
+        request: &AnswerMessageRequest,
+    ) -> Result<InboxMessage, ClientError> {
+        let path = format!("{}/answer", message_path(id)?);
+        decode_direct(&self.post(&path, Some(key), encode_json(request)).await?)
     }
 }

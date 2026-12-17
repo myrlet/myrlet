@@ -4,8 +4,8 @@
 //! cannot bypass the rules the HTTP layer relies on.
 
 use protocol::{
-    CreateMessageRequest, HubEventEnvelope, InboxCursor, InboxMessage, InboxPage,
-    UpdateMessageRequest,
+    AnswerMessageRequest, CreateMessageRequest, HubEventEnvelope, InboxCursor, InboxMessage,
+    InboxPage, InboxSummaryCursor, InboxSummaryPage, TaskControlReply, UpdateMessageRequest,
 };
 
 use crate::{access::Coordinator, inbox};
@@ -19,6 +19,13 @@ store_facade! {
     }
     inbox_list(caller: Coordinator, limit: usize, cursor: Option<InboxCursor>) -> InboxPage {
         inbox::list_messages(conn, &caller, limit, cursor)
+    }
+    inbox_summary(
+        caller: Coordinator,
+        limit: usize,
+        cursor: Option<InboxSummaryCursor>,
+    ) -> InboxSummaryPage {
+        inbox::summary(conn, &caller, limit, cursor)
     }
     inbox_create(
         key: String,
@@ -36,5 +43,23 @@ store_facade! {
         now_ms: i64,
     ) -> InboxMutation {
         inbox::update_message(conn, &key, &caller, &id, &request, now_ms)
+    }
+    inbox_answer_preflight(
+        key: String,
+        caller: Coordinator,
+        id: String,
+        request: AnswerMessageRequest,
+    ) -> inbox::AnswerPreparation {
+        inbox::answer_preflight(conn, &key, &caller, &id, &request)
+    }
+    inbox_answer_record(
+        key: String,
+        caller: Coordinator,
+        id: String,
+        request: AnswerMessageRequest,
+        append_reply: TaskControlReply,
+        now_ms: i64,
+    ) -> InboxMutation {
+        inbox::answer_record(conn, &key, &caller, &id, &request, append_reply, now_ms)
     }
 }

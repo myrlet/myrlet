@@ -1,17 +1,19 @@
 //! Shared operator Inbox routes (`hub-api.md#operator-inbox`,
 //! `authorization.md#inbox-authority`).
 //!
-//! The credential authenticates before any body is read. A Worker caller's identity always
-//! comes from its authenticated credential; only Admin may manage the one shared read
-//! marker, and only a Worker sender may write content.
+//! The credential authenticates before any body is read. Admin and Owner-tier Workers read
+//! the shared Inbox; only Admin manages the shared read marker; an authenticated sending
+//! Worker may withdraw its own unanswered decision request; and an Authorized Admin/Owner
+//! may submit one answer that is forwarded through the existing Task Append control path.
 
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use protocol::{CreateMessageRequest, UpdateMessageRequest};
+use protocol::{AnswerMessageRequest, CreateMessageRequest, InboxMessage, UpdateMessageRequest};
 use store::access::Coordinator;
+use store::inbox::AnswerPreparation;
 
 use crate::auth;
 use crate::config::MAX_BODY_BYTES;
@@ -24,16 +26,46 @@ async fn authorize(state: &HubState, headers: &HeaderMap) -> Result<Coordinator,
     super::caller_proof(auth::authenticate(state, headers).await?, headers)
 }
 
+/// Require Admin or Owner-tier Worker and return both the stored coordinator and the
+/// authenticated responder label used in the forwarded Append text.
+async fn authorize_shared(
+    state: &HubState,
+    headers: &HeaderMap,
+) -> Result<(Coordinator, String), ApiError> {
+    let caller = auth::require_global_reader(state, headers).await?;
+    let responder = match &caller {
+        auth::Caller::Admin(_) => "Admin".to_owned(),
+        auth::Caller::Worker { worker_id, .. } => format!("Worker {worker_id}"),
+    };
+    let credential = super::caller_proof(caller, headers)?;
+    Ok((credential, responder))
+}
+
 /// `GET /v1/inbox`: messages visible to the caller, newest first.
 pub async fn list_messages(
     State(state): State<HubState>,
     headers: HeaderMap,
     Query(query): Query<Vec<(String, String)>>,
 ) -> Result<Response, ApiError> {
-    let caller = authorize(&state, &headers).await?;
+    let (caller, _) = authorize_shared(&state, &headers).await?;
     let (limit, cursor) = query::inbox_list(query)?;
     crate::http::read_page(&state, async {
         let page = state.store.inbox_list(caller, limit, cursor).await?;
+        Ok(Json(page).into_response())
+    })
+    .await
+}
+
+/// `GET /v1/inbox/summary`: bounded per-Task pending-decision and unread-notice counts.
+pub async fn summary(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Query(query): Query<Vec<(String, String)>>,
+) -> Result<Response, ApiError> {
+    let (caller, _) = authorize_shared(&state, &headers).await?;
+    let (limit, cursor) = query::inbox_summary(query)?;
+    crate::http::read_page(&state, async {
+        let page = state.store.inbox_summary(caller, limit, cursor).await?;
         Ok(Json(page).into_response())
     })
     .await
@@ -45,7 +77,7 @@ pub async fn get_message(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    let caller = authorize(&state, &headers).await?;
+    let (caller, _) = authorize_shared(&state, &headers).await?;
     crate::http::read_page(&state, async {
         let id = ids::message_id(id)?;
         let message = state.store.inbox_get(caller, id).await?;
@@ -54,7 +86,7 @@ pub async fn get_message(
     .await
 }
 
-/// `POST /v1/inbox`: create one message as the authenticated Worker sender.
+/// `POST /v1/inbox`: create one notice or decision request as the authenticated Worker.
 pub async fn create_message(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -78,7 +110,7 @@ pub async fn create_message(
     .await
 }
 
-/// `PATCH /v1/inbox/{id}`: replace, append, or manage the Admin-only read marker.
+/// `PATCH /v1/inbox/{id}`: Admin-only shared read marker or originating-sender withdrawal.
 pub async fn update_message(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -93,9 +125,90 @@ pub async fn update_message(
         MAX_BODY_BYTES,
         move |request: UpdateMessageRequest| async move {
             let id = ids::message_id(id)?;
+            let withdraw = matches!(&request, UpdateMessageRequest::Withdraw(_));
+            let _gate = if withdraw {
+                Some(state.inbox_gate(&id).await)
+            } else {
+                None
+            };
             let (message, event, _) = state
                 .store
                 .inbox_update(key, caller, id, request, now_ms())
+                .await?;
+            state.publish_event(event);
+            Ok(Json(message).into_response())
+        },
+    )
+    .await
+}
+
+/// The plain-text Append message for one validated Inbox answer.
+fn answer_append_text(
+    message: &InboxMessage,
+    request: &AnswerMessageRequest,
+    responder: &str,
+) -> String {
+    let prefix = format!("Inbox response to {} from {responder}: ", message.id);
+    match (&request.choice_id, &request.text) {
+        (Some(choice_id), None) => {
+            let label = message
+                .decision
+                .as_ref()
+                .and_then(|decision| {
+                    decision
+                        .choices
+                        .iter()
+                        .find(|choice| &choice.id == choice_id)
+                })
+                .map(|choice| choice.label.as_str())
+                .unwrap_or_default();
+            format!("{prefix}choice {choice_id} ({label})")
+        }
+        (None, Some(text)) => format!("{prefix}{text}"),
+        _ => unreachable!("answer shape is validated before forwarding"),
+    }
+}
+
+/// `POST /v1/inbox/{id}/answer`: record one answer and forward it once to the originating
+/// Task through the existing live Task Append control operation.
+pub async fn answer_message(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Body,
+) -> Result<Response, ApiError> {
+    let (caller, responder) = authorize_shared(&state, &headers).await?;
+    let key = idempotency_key(&headers)?;
+    run_command(
+        state.clone(),
+        body,
+        MAX_BODY_BYTES,
+        move |request: AnswerMessageRequest| async move {
+            let id = ids::message_id(id)?;
+            let _gate = state.inbox_gate(&id).await;
+            let message = match state
+                .store
+                .inbox_answer_preflight(key.clone(), caller.clone(), id.clone(), request.clone())
+                .await?
+            {
+                AnswerPreparation::Replay(message) => {
+                    return Ok(Json(message).into_response());
+                }
+                AnswerPreparation::Ready(message) => message,
+            };
+            let append_text = answer_append_text(&message, &request, &responder);
+            let request_id = protocol::inbox_answer_request_id(&id);
+            let append_result = crate::http::control::append_for_inbox(
+                &state,
+                message.task_id.clone(),
+                caller.clone(),
+                request_id,
+                append_text,
+            )
+            .await?;
+            let (message, event, _) = state
+                .store
+                .inbox_answer_record(key, caller, id, request, append_result, now_ms())
                 .await?;
             state.publish_event(event);
             Ok(Json(message).into_response())

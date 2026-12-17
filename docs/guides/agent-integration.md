@@ -27,20 +27,27 @@ Use the Worker credential for sending. If the CLI selects an Admin credential, u
 
 ```bash
 myrlet --json create message --task-id '<task-id>' --message 'Review blocked on missing access.' --idempotency-key '<unique-key>'
-# Inbox messages are immutable after creation; send a new message instead of appending.
+# A notice needs no answer. To request an explicit decision:
+myrlet --json create message --task-id '<task-id>' --message 'How should we proceed?' \
+  --intent decision --choice publish='Publish now' --choice wait='Wait until tomorrow' \
+  --idempotency-key '<unique-key>'
+# Inbox messages are immutable after creation; answer an open request as Owner-tier or Admin:
+myrlet --json answer 'message:<id>' --choice-id publish --idempotency-key '<unique-key>'
 ```
 
-Keep the returned message ID. Append adds the exact text, including any leading space or newline you supply. For a lost reply retry the same request with the same key. Fetch current state with `show` because a replay returns the original response.
+Keep the returned message ID. An answer records one choice ID or nonblank free text with attribution and forwards it once to the immutable originating Task through the existing Append control path; inspect `appendResult` because a recorded answer never proves the requested work happened, and a closed Task surfaces its existing control outcome. For a lost reply retry the same request with the same key. Fetch current state with `show` because a replay returns the original response.
 
 Record an observed product defect in your own notes before saying it is recorded, and open an issue only when the maintainer asks.
 
-As an Admin, open **Inbox** in the Web toolbar. Select a message to read it, open its linked task, or choose **Mark as read** or **Mark as unread** for everyone. The shared Inbox survives Hub restarts. You can also use the CLI and wait for new messages without polling:
+An Owner-tier Worker or Admin reads the shared Inbox; ordinary Worker-tier credentials receive `403`. In the Web UI, an Admin session can open **Inbox** to read messages, open their linked task, or choose **Mark as read** or **Mark as unread** for everyone. The shared Inbox survives Hub restarts. You can also use the CLI and wait for new messages without polling:
 
 ```bash
 myrlet --json list messages --limit 20
+myrlet --json list messages --summary
 myrlet --json show 'message:<id>'
 myrlet update 'message:<id>' --read
 myrlet update 'message:<id>' --unread
+myrlet update 'message:<id>' --withdraw
 
 # Wait for a new visible Inbox message; pass the previous inboxCursor with --after.
 myrlet --json watch --until inbox --timeout 600
@@ -48,7 +55,7 @@ myrlet --json watch --until inbox --timeout 600
 myrlet --json watch --until any --timeout 600
 ```
 
-Inbox content is immutable after creation: replacing or appending Markdown is removed. Admin alone sets or clears the shared read marker with `update message:<id> --read` / `--unread`; a read marker does not authorize an action. Human `list messages` and `show message:<id>` output leads with the originating Task title and ID, then the sending Worker name or short ID; when an authorized Task read cannot provide a title, the Task ID is shown instead. Message creation publishes `inbox.changed` on Admin event streams after commit, and the blocking waits read the authoritative Inbox page so a missed SSE hint cannot lose the wake-up. A watch decision carries `messages` metadata when messages matched and `inboxCursor` whenever a cursor is known; read the full message with `show`, then pass that cursor to the next `--after`. Without `--after`, the wait uses the newest message on its first successful read as the baseline. The full operator Inbox requires Admin credentials: per [Inbox authority](../architecture/authorization.md#inbox-authority), Admin alone reads the entire Inbox and receives `inbox.changed`, while an Owner-tier Worker credential only sees messages it sent itself. These Inbox waits are therefore an Admin/operator capability; with an Owner-tier credential, the wait can observe a newly self-sent message but cannot wake on Worker-originated Inbox messages and receives no `inbox.changed`. Satisfying the Owner Inbox wake scope recorded on #326 remains partial pending an approved Architecture Change. A useful instruction for an unattended Owner is “Send verified outcomes and requests for my input to the Inbox. Keep watching unrelated Tasks. Wait for my explicit decision on the blocked work.”
+Inbox content is immutable after creation: replacing or appending Markdown is removed. Admin alone sets or clears the shared read marker with `update message:<id> --read` / `--unread`; reading or marking unread does not resolve a decision. A decision request remains pending until an Admin or Owner-tier Worker submits one answer or its originating sending Worker withdraws it with `--withdraw`. An answer accepts a supported choice ID or nonblank free text (`Other` is never required) and is forwarded once to the originating Task through existing Append; the recorded `appendResult` is the ordinary control outcome and never proves the work happened. Human `list messages` and `show message:<id>` output leads with the originating Task title and ID, then the sending Worker name or short ID; when an authorized Task read cannot provide a title, the Task ID is shown instead. `list messages --summary` reports bounded per-Task `pendingDecisionCount` and `unreadNoticeCount` aggregated across all Inbox pages, so a pending decision is visible even when its message is beyond the first page. Message creation, answers, and withdrawals publish `inbox.changed` on Admin and Owner-tier event streams after commit, and the blocking waits read authoritative Inbox state so a missed SSE hint cannot lose the wake-up. A watch decision carries `messages` metadata when messages matched and `inboxCursor` whenever a cursor is known; read the full message with `show`, then pass that cursor to the next `--after`. Without `--after`, the wait uses the newest message on its first successful read as the baseline. A useful instruction for an unattended Owner is “Send verified outcomes and requests for my input to the Inbox. Keep watching unrelated Tasks. Wait for my explicit decision on the blocked work.”
 
 ## Standard loop
 
@@ -111,7 +118,7 @@ myrlet --json watch --until inbox --after '<inboxCursor>' --timeout 600
 myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
 ```
 
-`--until idle` uses only current-connection freshness data (`liveTaskIds`), never a stored execution state or a prior idle sample. `--round <n>` wakes only after that exact Round settles; `--until settled` establishes the visible fleet's settled-Round baseline on its first successful read and wakes only when a newer Round settles. `--until inbox` establishes or resumes from the visible Inbox cursor and returns outcome `inbox` with `messages` metadata and the newest `inboxCursor`; `--until any` combines the fleet settlement baseline with the Inbox cursor and returns outcome `any` with `terminal` Round entries, `messages`, or both. Omit `--after` to start from the newest visible message on the first successful read. Every wait prints one decision object and exits, re-reads candidate Tasks authoritatively before returning, and does not depend on SSE delivery. A fleet or Inbox wait has no fixed target list, so its `remaining` is `[]`; inspect `terminal` and `messages`, then read the full Task state, Round output, or message by ID. The Inbox side requires Admin/operator Inbox visibility; an Owner-tier Worker credential only observes messages it sent itself (so a newly self-sent message can wake it) and receives no `inbox.changed`, so the Owner Inbox requirement remains partial pending an approved Architecture Change.
+`--until idle` uses only current-connection freshness data (`liveTaskIds`), never a stored execution state or a prior idle sample. `--round <n>` wakes only after that exact Round settles; `--until settled` establishes the visible fleet's settled-Round baseline on its first successful read and wakes only when a newer Round settles. `--until inbox` establishes or resumes from the visible Inbox cursor and returns outcome `inbox` with `messages` metadata and the newest `inboxCursor`; `--until any` combines the fleet settlement baseline with the Inbox cursor and returns outcome `any` with `terminal` Round entries, `messages`, or both. Omit `--after` to start from the newest visible message on the first successful read. Every wait prints one decision object and exits, re-reads candidate Tasks authoritatively before returning, and does not depend on SSE delivery. A fleet or Inbox wait has no fixed target list, so its `remaining` is `[]`; inspect `terminal` and `messages`, then read the full Task state, Round output, or message by ID. Admin and Owner-tier Worker credentials share Inbox visibility and receive `inbox.changed`; ordinary Worker-tier credentials cannot read the Inbox.
 
 Exit `8` is a timeout, not completion. On timeout or after any wake, recheck authoritative state, other tracked Tasks, and the Inbox you are authorized to read for work that arrived while you were busy, then handle ready work and wait again. After reconnect or resume, reread tracked Tasks and handle any unhandled Rounds before waiting. End your turn only when the work is complete, the user stops you, or every remaining item truly waits on an external decision; state the pending items. Once only an idle standing review Task remains, you do not need to keep waiting.
 

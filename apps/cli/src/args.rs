@@ -19,8 +19,8 @@ mod resource;
 mod task;
 
 pub use command::{
-    AuthCommand, Command, CreateCommand, DeleteCommand, DownloadCommand, ListCommand, ShowCommand,
-    TasksCommand, UpdateCommand,
+    AnswerCommand, AuthCommand, Command, CreateCommand, DeleteCommand, DownloadCommand,
+    ListCommand, ShowCommand, TasksCommand, UpdateCommand,
 };
 use locator::{task_target, tokens, Target};
 
@@ -97,7 +97,7 @@ enum Verb {
     /// `--round <n>` prints that Round's summary, latest Progress, and Result.
     /// `space:<id> --grants` lists that Space's explicit Worker grants for Owner/Admin.
     ///
-    /// Credential: Worker, Owner, or Admin for a Task or Inbox message; Owner or Admin otherwise.
+    /// Credential: Worker, Owner, or Admin for a Task; Owner or Admin for an Inbox message; Owner or Admin otherwise.
     Show {
         /// <task-id>, worker:<id>, message:<id>, space:<id>, prompt:<scope>, schedule:<id>, or policy
         #[arg(value_parser = Target::parse)]
@@ -127,7 +127,8 @@ enum Verb {
     /// Create a draft Task, Inbox message, space:<id>, capability:<name>, schedule, credential, webtoken, or password
     ///
     /// create task --title <t> saves a draft for manual release.
-    /// create message --task-id <id> --message <text> sends to the Inbox with a Worker credential.
+    /// create message --task-id <id> --message <text> [--intent notice|decision] [--choice <id>=<label>]...
+    /// sends a notice (default) or an immutable decision request with up to 16 choices.
     /// create space:<id> --name <name>; create
     /// capability:<name> --description <text>; create schedule --name <n> --file <path>
     /// --next-trigger-at-ms <ms>; create credential --local; create webtoken --local; create
@@ -144,10 +145,43 @@ enum Verb {
     /// update space:<id> sets --name, --grant-worker <id> --access read|collaborate,
     /// or --revoke-worker <id>; update prompt:<scope> --file <path> creates or replaces the
     /// scope's Prompt; update schedule:<id> edits the Schedule record; update policy
-    /// --auto-approve <bool>.
+    /// --auto-approve <bool>. update message:<id> sets the Admin-only shared read marker or
+    /// withdraws the sending Worker's own unanswered decision request.
     ///
-    /// Credential: Owner or Admin for a Task; Admin for read state, administration, or non-Task targets.
+    /// Credential: Owner or Admin for a Task; Admin for read state and non-Task targets; the originating sending Worker for Inbox withdrawal.
     Update(Box<resource::UpdateArgs>),
+    /// Answer one Inbox decision request and forward the response to the originating Task
+    ///
+    /// Records one durable answer (a supported choice ID or nonblank free text) and forwards
+    /// it once through the existing Task append control path. Exit 0 means the answer was
+    /// recorded; inspect appendResult for the Task Append outcome, which never proves the
+    /// requested work happened.
+    ///
+    /// Credential: Owner-tier Worker or Admin.
+    Answer {
+        /// message:<id>
+        #[arg(value_parser = Target::parse)]
+        target: Target,
+        /// Choice ID offered by the decision request
+        #[arg(
+            long,
+            allow_hyphen_values = true,
+            help_heading = "Answer",
+            conflicts_with = "text"
+        )]
+        choice_id: Option<String>,
+        /// Nonblank free-text answer up to 60 KiB
+        #[arg(
+            long,
+            allow_hyphen_values = true,
+            help_heading = "Answer",
+            conflicts_with = "choice_id"
+        )]
+        text: Option<String>,
+        /// Key that makes a retried answer safe; generated when omitted
+        #[arg(long)]
+        idempotency_key: Option<String>,
+    },
     /// Delete space:<id>, prompt:<scope>, capability:<name>, or schedule:<id>
     ///
     /// Credential: Admin, or Owner-tier for schedule:<id>.
@@ -326,7 +360,7 @@ enum Verb {
     /// new Round settles, or with --round <n> until that Round is durably settled. With no
     /// Task IDs, --until idle, --until settled, --until inbox, --until any, or --round <n>
     /// waits on the visible fleet or Inbox; --after supplies the Inbox cursor for inbox/any
-    /// (Inbox waits require Admin/operator visibility; Owner-tier sees only sent messages).
+    /// (Admin and Owner-tier Worker credentials share Inbox visibility).
     /// --timeout bounds the whole wait and reaching it exits 8.
     ///
     /// Credential: Owner or Admin.

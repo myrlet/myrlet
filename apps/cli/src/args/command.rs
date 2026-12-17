@@ -25,6 +25,7 @@ pub enum Command {
     Download(DownloadCommand),
     Create(CreateCommand),
     Update(UpdateCommand),
+    Answer(AnswerCommand),
     Delete(DeleteCommand),
     Tasks(TasksCommand),
     Stats,
@@ -73,6 +74,7 @@ impl Command {
             Self::Update(UpdateCommand::Message { request, .. }) => {
                 matches!(request, protocol::UpdateMessageRequest::Read(_))
             }
+            Self::Answer(_) => false,
             Self::Update(_) | Self::Delete(_) => true,
             Self::Tasks(_) => false,
             Self::Auth(command) => command.requires_admin(),
@@ -136,14 +138,20 @@ pub enum ListCommand {
         #[arg(long)]
         cursor: Option<String>,
     },
-    /// Shared operator Inbox or your own visible messages
+    /// Shared operator Inbox messages or per-Task pending/unread summary, newest first
     ///
-    /// Credential: Worker or Owner for sent messages, Admin for all messages.
+    /// With --summary, returns bounded per-Task pending decision and unread notice counts
+    /// aggregated across all Inbox pages instead of message bodies.
+    ///
+    /// Credential: Owner or Admin.
     Messages {
-        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(1..=50))]
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(1..=100))]
         limit: Option<u8>,
         #[arg(long)]
         cursor: Option<String>,
+        /// Return the bounded per-Task Inbox summary projection
+        #[arg(long)]
+        summary: bool,
     },
     /// Enrolled Workers, tier, approval, and scheduling inventory
     ///
@@ -212,6 +220,13 @@ pub struct DownloadCommand {
     pub task_id: String,
     pub artifact_id: String,
     pub output: String,
+}
+
+/// `answer message:<id> --choice-id <id> | --text <text>`.
+pub struct AnswerCommand {
+    pub id: String,
+    pub request: protocol::AnswerMessageRequest,
+    pub idempotency_key: Option<String>,
 }
 
 /// `create <target>`.

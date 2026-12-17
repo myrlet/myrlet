@@ -6,8 +6,9 @@
 use std::collections::HashSet;
 
 use protocol::{
-    InboxCursor, TaskArchiveFilter, TaskCursor, TaskListQuery, TaskStatus, TaskTreeDirection,
-    DEFAULT_INBOX_LIMIT, DEFAULT_ROUNDS_LIMIT, MAX_INBOX_LIMIT, MAX_ROUNDS_LIMIT, MAX_TREE_DEPTH,
+    InboxCursor, InboxSummaryCursor, TaskArchiveFilter, TaskCursor, TaskListQuery, TaskStatus,
+    TaskTreeDirection, DEFAULT_INBOX_LIMIT, DEFAULT_INBOX_SUMMARY_LIMIT, DEFAULT_ROUNDS_LIMIT,
+    MAX_INBOX_LIMIT, MAX_INBOX_SUMMARY_LIMIT, MAX_ROUNDS_LIMIT, MAX_TREE_DEPTH,
 };
 
 use crate::error::ApiError;
@@ -181,6 +182,30 @@ pub(crate) fn round_number(raw: &str) -> Result<u32, ApiError> {
             "pass a Round number starting at 1",
         )),
     }
+}
+
+/// Parse `limit` and `cursor` for `GET /v1/inbox/summary`.
+pub(crate) fn inbox_summary(
+    query: Vec<(String, String)>,
+) -> Result<(usize, Option<InboxSummaryCursor>), ApiError> {
+    let mut limit = DEFAULT_INBOX_SUMMARY_LIMIT;
+    let mut cursor = None;
+    for (name, value) in unique_pairs(query)? {
+        match name.as_str() {
+            "limit" => limit = bounded_in_range(&value, "limit", 1, MAX_INBOX_SUMMARY_LIMIT)?,
+            "cursor" => {
+                cursor = Some(InboxSummaryCursor::decode(&value).ok_or_else(|| {
+                    ApiError::invalid_param(
+                        "cursor",
+                        "cursor is not a cursor this Hub issued",
+                        "pass the opaque nextCursor from a previous Inbox summary page",
+                    )
+                })?)
+            }
+            _ => return Err(unknown_query_parameter(&name)),
+        }
+    }
+    Ok((limit, cursor))
 }
 
 /// Parse `limit` and `cursor` for `GET /v1/inbox`.

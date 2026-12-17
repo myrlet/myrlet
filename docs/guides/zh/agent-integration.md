@@ -27,20 +27,27 @@ Worker 或 Owner Agent 使用位于 `$MYRLET_HOME/worker/credentials.json` 的 W
 
 ```bash
 myrlet --json create message --task-id '<任务 ID>' --message '评审因权限不足暂停。' --idempotency-key '<唯一键>'
-# Inbox 消息创建后不可变；如需补充信息请创建新消息。
+# 通知无需回答。需要明确决定时声明 decision 意图：
+myrlet --json create message --task-id '<任务 ID>' --message '我们该如何继续？' \
+  --intent decision --choice publish='立即发布' --choice wait='等到明天' \
+  --idempotency-key '<唯一键>'
+# Inbox 消息创建后不可变；Owner 层级或 Admin 可回答待决定请求：
+myrlet --json answer 'message:<消息 ID>' --choice-id publish --idempotency-key '<唯一键>'
 ```
 
-保存返回的消息 ID。Inbox 消息创建后不可变，不能替换或追加 Markdown。若回执丢失，使用同一个键重试原请求。重放会返回最初的回执，需用 `show` 查看当前状态。
+保存返回的消息 ID。回答会记录一个选项 ID 或非空自由文本及其归属，并通过现有 Append 控制路径一次性转发到不可变的来源任务；请检查 `appendResult`，因为记录回答并不证明请求的工作已发生，已关闭任务会返回现有控制结果。若回执丢失，使用同一个键重试原请求。重放会返回最初的回执，需用 `show` 查看当前状态。
 
 在把观察到的产品缺陷说成“已记录”之前，先写进自己的记录；只有维护者要求时才创建 issue。
 
-以 Admin 身份登录 Web 界面，从工具栏打开 **Inbox**。选择消息可以阅读正文、打开关联任务，或用 **Mark as read** 和 **Mark as unread** 更改所有操作员共享的已读状态。Hub 重启后消息仍在，也可以用 CLI 查看并阻塞等待新消息而无需轮询：
+Owner 层级 Worker 或 Admin 可读共享 Inbox；普通 Worker 层级凭据返回 `403`。Admin 会话可在 Web 界面打开 **Inbox** 阅读消息、打开关联任务，或用 **Mark as read** 和 **Mark as unread** 更改所有操作员共享的已读状态。Hub 重启后消息仍在，也可以用 CLI 查看并阻塞等待新消息而无需轮询：
 
 ```bash
 myrlet --json list messages --limit 20
+myrlet --json list messages --summary
 myrlet --json show 'message:<消息 ID>'
 myrlet update 'message:<消息 ID>' --read
 myrlet update 'message:<消息 ID>' --unread
+myrlet update 'message:<消息 ID>' --withdraw
 
 # 等待新的可见 Inbox 消息；用 --after 传入上次的 inboxCursor。
 myrlet --json watch --until inbox --timeout 600
@@ -48,7 +55,7 @@ myrlet --json watch --until inbox --timeout 600
 myrlet --json watch --until any --timeout 600
 ```
 
-查看消息不会自动标为已读。Inbox 内容不可变；Admin 可设置或清除共享已读标记。`list messages` 与 `show message:<id>` 的人类可读输出先显示来源任务的标题和 ID，再显示发送 Worker 的名称或短 ID；当授权任务读取无法提供标题时显示任务 ID。消息创建会在提交后向 Admin 事件流发布 `inbox.changed`；阻塞等待读取权威收件箱页，因此即使 SSE 提示丢失也不会漏掉唤醒。watch 决策在匹配到消息时包含 `messages` 元数据，并在已知 cursor 时包含 `inboxCursor`；用 `show` 读取完整消息，再把该 cursor 传给下一次 `--after`。不传 `--after` 时，等待会在第一次成功读取时把最新消息作为基线。完整操作员收件箱需要 Admin 凭据：根据[收件箱权限](../../architecture/authorization.md#inbox-authority)，只有 Admin 读取整个收件箱并接收 `inbox.changed`，而 Owner 层级 Worker 凭据只能看到自己发送的消息。因此这些收件箱等待属于 Admin/操作员能力；使用 Owner 层级凭据时，等待仍可能被新发送的自发消息唤醒（因为 `GET /v1/inbox` 返回该 Worker 自己发送的消息），但无法观察其他 Worker 发来的收件箱消息，也不会收到 `inbox.changed`。因此 #326 中的 Owner 收件箱唤醒要求仍需等待已批准的架构变更，当前仅部分满足。已读不代表批准。可在后台 Owner 的提示词中加入“将已核实的结果和需要我决定的事项发到收件箱。继续观察其他任务，受阻的工作等待我明确答复。”
+查看消息不会自动标为已读。Inbox 内容不可变；Admin 可设置或清除共享已读标记，查看或标为未读都不会解决决定请求。决定请求会一直保持待处理，直到 Admin 或 Owner 层级 Worker 提交一次回答，或原发送 Worker 用 `--withdraw` 撤回。回答接受受支持的选项 ID 或非空自由文本（无需提交字面词 `Other`），并通过现有 Append 一次性转发到来源任务；记录的 `appendResult` 是普通控制结果，不证明请求的工作已发生。`list messages` 与 `show message:<id>` 的人类可读输出先显示来源任务的标题和 ID，再显示发送 Worker 的名称或短 ID；当授权任务读取无法提供标题时显示任务 ID。`list messages --summary` 跨全部 Inbox 页返回有界的按任务 `pendingDecisionCount` 与 `unreadNoticeCount`，因此请求消息即使不在第一页也能看到待决定状态。消息创建、回答和撤回都在提交后向 Admin 与 Owner 层级事件流发布 `inbox.changed`；阻塞等待读取权威收件箱状态，因此即使 SSE 提示丢失也不会漏掉唤醒。watch 决策在匹配到消息时包含 `messages` 元数据，并在已知 cursor 时包含 `inboxCursor`；用 `show` 读取完整消息，再把该 cursor 传给下一次 `--after`。不传 `--after` 时，等待会在第一次成功读取时把最新消息作为基线。可在后台 Owner 的提示词中加入“将已核实的结果和需要我决定的事项发到收件箱。继续观察其他任务，受阻的工作等待我明确答复。”
 
 ## 标准循环
 
@@ -111,7 +118,7 @@ myrlet --json watch --until inbox --after '<inboxCursor>' --timeout 600
 myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
 ```
 
-`--until idle` 只使用当前连接的新鲜度数据（`liveTaskIds`），绝不使用存储的执行状态或之前的 idle 采样。`--round <n>` 只在该精确 Round 结算后唤醒；`--until settled` 在第一次成功读取时建立可见任务集合已结算 Round 的基线，只在更新的 Round 结算后唤醒。`--until inbox` 建立或从可见收件箱 cursor 继续，返回 `outcome: "inbox"`，带有 `messages` 元数据和最新 `inboxCursor`；`--until any` 组合任务集合结算基线与收件箱 cursor，返回 `outcome: "any"`，带有 `terminal` Round 条目、`messages` 或两者。省略 `--after` 时，从第一次成功读取时的最新可见消息开始等待。每次等待都会打印一个决策对象后退出，在返回前重新权威读取候选任务，并且不依赖 SSE 送达。集合或收件箱等待没有固定目标列表，因此其 `remaining` 为 `[]`；查看 `terminal` 和 `messages`，再按 ID 读取完整任务状态、Round 输出或消息。收件箱一侧需要 Admin/操作员收件箱可见性；Owner 层级 Worker 凭据只能看到自己发送的消息（因此新发送的自发消息仍可唤醒它），且不会收到 `inbox.changed`，所以 Owner 收件箱要求仍需已批准的架构变更，当前仅部分满足。
+`--until idle` 只使用当前连接的新鲜度数据（`liveTaskIds`），绝不使用存储的执行状态或之前的 idle 采样。`--round <n>` 只在该精确 Round 结算后唤醒；`--until settled` 在第一次成功读取时建立可见任务集合已结算 Round 的基线，只在更新的 Round 结算后唤醒。`--until inbox` 建立或从可见收件箱 cursor 继续，返回 `outcome: "inbox"`，带有 `messages` 元数据和最新 `inboxCursor`；`--until any` 组合任务集合结算基线与收件箱 cursor，返回 `outcome: "any"`，带有 `terminal` Round 条目、`messages` 或两者。省略 `--after` 时，从第一次成功读取时的最新可见消息开始等待。每次等待都会打印一个决策对象后退出，在返回前重新权威读取候选任务，并且不依赖 SSE 送达。集合或收件箱等待没有固定目标列表，因此其 `remaining` 为 `[]`；查看 `terminal` 和 `messages`，再按 ID 读取完整任务状态、Round 输出或消息。Admin 与 Owner 层级 Worker 凭据共享收件箱可见性并接收 `inbox.changed`；普通 Worker 层级凭据不能读取收件箱。
 
 退出码 `8` 表示超时，不是完成。超时或任何唤醒后，都要重新核对权威状态、其他关注的任务，以及你有权读取的 Inbox 中在处理期间发生的事项，处理已就绪工作后继续等待。重连或恢复后先重读关注的任务，并处理所有未处理的 Round 再等待。只有工作已完成、用户叫停，或剩余事项确实都在等待外部决定时，才结束当前回合并交代待办；如果只剩空闲的常驻审查任务，就无需继续等待。
 
