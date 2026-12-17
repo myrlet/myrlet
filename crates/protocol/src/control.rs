@@ -35,7 +35,8 @@ pub const MAX_TASK_CONTROL_WAITERS: usize = 5;
 
 /// The live operations of the shared control envelope.
 ///
-/// `append` hands one message to the live execution as a Harness-native FollowUp;
+/// `append` hands one message to the live execution as a Harness-native Steer while a
+/// turn is active, or starts the next native turn from Idle;
 /// `interrupt` asks the active native turn to stop while preserving the live execution and
 /// Session; `close` latches a graceful drain so the Worker finishes accepted work and then
 /// closes. Pause is an operation, not a Task status, and there is no separate resume
@@ -62,8 +63,8 @@ impl ControlOperation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ControlOutcome {
-    /// The Harness accepted input, an Interrupt was confirmed and durably settled, or the
-    /// Worker latched graceful Close.
+    /// The Harness accepted input as a native Steer (acceptance is not consumption), an
+    /// Interrupt was confirmed and durably settled, or the Worker latched graceful Close.
     Accepted,
     /// Invalid for the current condition; nothing was sent natively.
     Rejected,
@@ -90,7 +91,7 @@ pub enum ControlReason {
     ControlChannelLost,
     /// The Executor kind has no interactive interface (`process`).
     NotInteractive,
-    /// The Harness does not offer this operation.
+    /// The Harness or installed version does not offer this operation.
     NotSupported,
     /// Final handling started and no new input is accepted.
     Closing,

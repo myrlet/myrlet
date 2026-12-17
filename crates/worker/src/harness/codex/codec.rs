@@ -34,6 +34,8 @@ pub struct Codec {
     /// Native turns that already settled, newest last. A repeated lifecycle notification must
     /// never make one active again.
     settled: VecDeque<String>,
+    /// Client message IDs of accepted steers awaiting their user-message item.
+    steer_ids: HashMap<String, Op>,
 }
 
 /// One outstanding request: the [`Op`] it answers and its monotone turn sequence.
@@ -101,7 +103,22 @@ impl Codec {
                     self.adopted_seq.unwrap_or(0),
                 )
             }
-            Command::FollowUp(_) | Command::ClearQueue => return None,
+            Command::Steer(message) => {
+                let turn = self.turn_id.clone()?;
+                let client_id = format!("myrlet-steer-{op}");
+                self.steer_ids.insert(client_id.clone(), op);
+                (
+                    "turn/steer",
+                    json!({
+                        "threadId": thread,
+                        "expectedTurnId": turn,
+                        "clientUserMessageId": client_id,
+                        "input": input(message),
+                    }),
+                    self.adopted_seq.unwrap_or(0),
+                )
+            }
+            Command::ClearQueue => return None,
         };
         let (id, bytes) = self.request(method, params);
         self.pending.insert(id, Pending { op, seq });
@@ -232,6 +249,13 @@ impl Codec {
         if !ours {
             return;
         }
+        if matches!(method, "item/started" | "item/completed") {
+            if let Some(client_id) = params.get("item").and_then(|item| text(item, "clientId")) {
+                if let Some(op) = self.steer_ids.remove(client_id) {
+                    decoded.events.push(Native::SteerConsumed { op });
+                }
+            }
+        }
         match method {
             "item/completed" => {
                 if self.is_active_turn(params) {
@@ -288,6 +312,7 @@ impl Codec {
                     }
                     self.turn_id = None;
                     self.adopted_seq = None;
+                    self.steer_ids.clear();
                     decoded.events.push(Native::Settled { interrupted });
                 } else if completed.is_none() && self.turn_id.is_none() {
                     // A completion without a turn id settles an execution whose turn was
@@ -382,6 +407,50 @@ mod tests {
     }
 
     #[test]
+    fn steer_consumption_pairs_by_client_message_id() {
+        let mut codec = opened();
+        let start: Value =
+            serde_json::from_slice(&codec.encode(1, &Command::Prompt("go".into())).unwrap())
+                .unwrap();
+        let start_id = start["id"].as_i64().unwrap();
+        let _ = decode(
+            &mut codec,
+            &format!(
+                r#"{{"id":{start_id},"result":{{"turn":{{"id":"tu1","status":"inProgress","items":[]}}}}}}"#
+            ),
+        );
+        let steer: Value =
+            serde_json::from_slice(&codec.encode(2, &Command::Steer("more".into())).unwrap())
+                .unwrap();
+        let steer_id = steer["id"].as_i64().unwrap();
+        let client_id = steer["params"]["clientUserMessageId"].as_str().unwrap();
+        let response = decode(
+            &mut codec,
+            &format!(r#"{{"id":{steer_id},"result":{{"turnId":"tu1"}}}}"#),
+        );
+        assert_eq!(
+            response.events,
+            vec![Native::Response {
+                op: 2,
+                result: Ok(NativeReply::default())
+            }]
+        );
+        let item = format!(
+            r#"{{"method":"item/started","params":{{"threadId":"th1","turnId":"tu1","item":{{"id":"u1","type":"userMessage","clientId":"{client_id}","content":[]}}}}}}"#
+        );
+        assert_eq!(
+            decode(&mut codec, &item).events,
+            vec![Native::SteerConsumed { op: 2 }]
+        );
+        // A completion of the same item is not a second consumption.
+        assert!(
+            decode(&mut codec, &item.replace("item/started", "item/completed"))
+                .events
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn session_open_uses_the_unrestricted_policy_in_the_task_directory() {
         let (method, params) = Codec::open_params(Path::new("/t/task_1"), Some("m"));
         assert_eq!(method, "thread/start");
@@ -434,10 +503,15 @@ mod tests {
             interrupt["params"],
             json!({"threadId":"th1","turnId":"tu1"})
         );
-        assert!(
-            codec.encode(4, &Command::FollowUp("x".into())).is_none(),
-            "active follow-up is unsupported"
+        let steer: Value =
+            serde_json::from_slice(&codec.encode(4, &Command::Steer("x".into())).unwrap()).unwrap();
+        assert_eq!(steer["method"], "turn/steer");
+        assert_eq!(steer["params"]["expectedTurnId"], "tu1");
+        assert_eq!(
+            steer["params"]["input"],
+            json!([{"type":"text","text":"x"}])
         );
+        assert_eq!(steer["params"]["clientUserMessageId"], "myrlet-steer-4");
     }
 
     #[test]

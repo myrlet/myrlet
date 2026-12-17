@@ -97,15 +97,15 @@ A committed claim moves the Task to `starting`; actual execution opens a Round a
 
 ### 6. Steer in flight, or start the next Round
 
-While a Task is `running` or `idle` on a Harness Executor, `append` is always Harness-native FollowUp; there is no steering mode. Active-turn support and `pause` differ by Harness Executor; exact flags and replies are in the [CLI reference](../../skills/myrlet/references/cli.md#task-coordination):
+While a Task is `running` on a Harness Executor, `append` always uses the Harness-native Steer; there is no mode choice, Worker message buffer, automatic replay, or silent fallback to a later turn. From `idle`, `append` starts the next Round in the same live Session. Acceptance means the Harness accepted the Steer, not that the turn consumed it. Exact flags and replies are in the [CLI reference](../../skills/myrlet/references/cli.md#task-coordination):
 
 | Harness Executor | `append` while a turn is active | `pause` |
 | --- | --- | --- |
-| Pi | FollowUp | supported |
-| Codex | input only when idle | supported (`turn/interrupt`) |
-| Claude Code | input only when idle | unsupported |
+| Pi | native `steer` | supported |
+| Codex | `turn/steer` with `expectedTurnId` | supported (`turn/interrupt`) |
+| Claude Code | stream-json `user` with `priority: "next"` and UUID | supported with native capabilities (receipt + cancel queued) |
 
-When active FollowUp is available, use `append`; otherwise queue the change and append once the Task reaches actionable Idle. `myrlet pause` is the session-preserving Interrupt: it stops the active native turn where supported, settles the Round as `interrupted`, keeps the claim, Slot, and Session live in Idle, and a later `append` resumes the same Session. Do not cancel and resubmit for a rule or wording change.
+If the installed Harness version reports `unsupported` (for example an older Claude Code without the required capabilities), wait for actionable Idle or keep the unsupported outcome explicit; do not silently downgrade a running Steer to a later turn. `myrlet pause` is the session-preserving Interrupt: it stops the active native turn where supported, settles the Round as `interrupted`, keeps the claim, Slot, and Session live in Idle, and a later `append` resumes the same Session. Do not cancel and resubmit for a rule or wording change.
 
 - **Minor course correction**: send one in-flight message with `myrlet --json append '<task-id>' --message '...'`. Repeat an `uncertain` request with the same `--request-id`.
 - **Next interaction after idle**: again `append`; accepted idle input moves the Task to `starting`, and actual work opens the next Round in the same native Session.
@@ -192,4 +192,4 @@ An idle Task holds its Slot and stays controllable only while the current connec
 - Close a development Task once its pull request is approved with green CI, or merged; close superseded Tasks and keep exactly one standing review Task on the review Worker so Slots stay free. Check free Slots before submitting.
 - Treat Progress and Activity as observations. Consumers never predict remaining time from step estimates or prior durations, and never infer a Task-wide completion percentage from unknown future work.
 - Keep decisions about dependency changes, cancellation, retries, and Round boundaries in the Agent, not in the Hub.
-- If the maintainer asks for something the CLI cannot do (for example `pause` on Claude Code while a turn is active), say so before choosing a substitute.
+- If the maintainer asks for something the CLI cannot do (for example `pause` on an unsupported Executor or an older Claude Code version without the required capabilities), say so before choosing a substitute.

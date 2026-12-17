@@ -62,7 +62,7 @@ SQLite 不再携带格式或 schema 版本标记（`PRAGMA user_version` 保持�
 
 ### 破坏性变更：Task 控制、Schedule、指标与认证合并
 
-本版本移除了 Device Authorization 与 `admin_device_requests`（改用已认证的 `create credential` / `POST /v1/admin/credentials`）、Space 的 `execute` 授权（改用 `read` 或 `collaborate`）、把 Task 调度迁移到独立的 `schedules` 和 `schedule_occurrences`、移除 `triggerAtMs`/`repeatEverySeconds`/`repeat` 与后继草稿链、移除 `worker_metric_samples` 和 HTTP 指标历史路由（最新指标随 `worker.heartbeat` 上报）、移除 Append 的 delivery/steer 字段（使用 `pause`/`interrupt` 进行会话保留的中断），并让 Inbox 内容不可变且不再包含 `updated_at_ms`。TaskDefinition 与 Worker 协议会拒绝已移除的字段；已有数据库必须导出并重新创建。
+本版本移除了 Device Authorization 与 `admin_device_requests`（改用已认证的 `create credential` / `POST /v1/admin/credentials`）、Space 的 `execute` 授权（改用 `read` 或 `collaborate`）、把 Task 调度迁移到独立的 `schedules` 和 `schedule_occurrences`、移除 `triggerAtMs`/`repeatEverySeconds`/`repeat` 与后继草稿链、移除 `worker_metric_samples` 和 HTTP 指标历史路由（最新指标随 `worker.heartbeat` 上报）、移除 Append 的 delivery 模式字段（运行中的 Append 使用 Harness 原生 Steer；使用 `pause`/`interrupt` 进行会话保留的中断），并让 Inbox 内容不可变且不再包含 `updated_at_ms`。TaskDefinition 与 Worker 协议会拒绝已移除的字段；已有数据库必须导出并重新创建。
 
 ### 破坏性变更：Task/Round 模型
 

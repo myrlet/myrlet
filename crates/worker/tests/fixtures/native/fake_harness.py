@@ -9,6 +9,7 @@ turn active until interrupted; any other prompt completes its turn at once.
 import json
 import os
 import sys
+import uuid
 
 ARGS = sys.argv[1:]
 MODE = "pi" if "--mode" in ARGS else "claude" if "-p" in ARGS else "codex"
@@ -31,7 +32,6 @@ def emit(record=None, raw=None):
 
 def pi():
     active = False
-    emit({"type": "extension_ui_request", "id": "ui-1", "method": "confirm", "title": "ok?"})
     for line in sys.stdin.buffer:
         LOG.write(line)
         LOG.flush()
@@ -60,44 +60,85 @@ def pi():
             # and correlates the reply by that same id.
             emit({"id": rid, "type": "response", "command": "clear_queue", "success": True,
                   "data": {"steering": [], "followUp": []}})
-        elif kind in ("steer", "follow_up"):
-            emit({"id": rid, "type": "response", "command": kind, "success": True,
+        elif kind == "steer":
+            message = cmd["message"]
+            emit({"id": rid, "type": "response", "command": "steer", "success": True,
+                  "data": {"disposition": "queued"}})
+            emit({"type": "queue_update", "steering": [message], "followUp": []})
+            if "NO_CONSUME" not in message:
+                emit({"type": "message_start",
+                      "message": {"role": "user", "content": [{"type": "text", "text": message}]}})
+                emit({"type": "queue_update", "steering": [], "followUp": []})
+        elif kind == "follow_up":
+            emit({"id": rid, "type": "response", "command": "follow_up", "success": True,
                   "data": {"disposition": "queued"}})
 
 
 def claude():
     active = False
-    resume = ARGS[ARGS.index("--resume") + 1] if "--resume" in ARGS else None
-    if resume == "gone":
-        sys.stderr.write("No conversation found with session ID: gone\n")
-        sys.exit(1)
     initialized = False
+    quiet = False
+    queued = set()
     emit({"type": "control_request", "request_id": "cli-1",
           "request": {"subtype": "can_use_tool", "tool_name": "Bash"}})
     for line in sys.stdin.buffer:
         LOG.write(line)
         LOG.flush()
         msg = json.loads(line)
-        if resume == "refused":
-            # Reads the prompt, then refuses the restore before starting.
-            sys.stderr.write("No conversation found with session ID: refused\n")
-            sys.exit(1)
         if msg.get("type") == "user":
+            content = msg["message"]["content"]
             if not initialized:
                 initialized = True
-                emit({"type": "system", "subtype": "init", "session_id": resume or "fake-claude"})
+                quiet = "NO_CAPS" in content
+                init = {"type": "system", "subtype": "init", "session_id": "fake-claude"}
+                if not quiet:
+                    init["capabilities"] = [
+                        "msg_lifecycle_v1",
+                        "interrupt_receipt_v1",
+                        "interrupt_cancel_queued_v1",
+                    ]
+                emit(init)
+            if msg.get("priority") == "next" and msg.get("uuid"):
+                command_uuid = msg["uuid"]
+                queued.add(command_uuid)
+                emit({"type": "command_lifecycle", "command_uuid": command_uuid,
+                      "state": "queued"})
+                if "NO_CONSUME" not in content:
+                    queued.discard(command_uuid)
+                    emit({"type": "command_lifecycle", "command_uuid": command_uuid,
+                          "state": "started"})
+                    emit({"type": "user", "uuid": command_uuid, "isReplay": True,
+                          "message": msg["message"], "session_id": "fake-claude"})
+                continue
             emit({"type": "user", "message": msg["message"]})
-            if "WAIT" in msg["message"]["content"]:
+            if "WAIT" in content:
                 active = True
             else:
                 emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "ok"}]}})
                 emit({"type": "result", "subtype": "success", "is_error": False})
         elif msg.get("type") == "control_request":
-            emit({"type": "control_response", "response": {
-                "subtype": "success", "request_id": msg["request_id"], "response": {}}})
-            if active:
-                active = False
-                emit({"type": "result", "subtype": "error_during_execution", "is_error": True})
+            request = msg.get("request", {})
+            if request.get("subtype") == "interrupt":
+                cancelled = sorted(queued) if request.get("cancel_queued") else []
+                if not request.get("cancel_queued"):
+                    cancelled = []
+                else:
+                    queued.clear()
+                emit({"type": "control_response", "response": {
+                    "subtype": "success",
+                    "request_id": msg["request_id"],
+                    "response": {"still_queued": [],
+                                 "cancelled": cancelled}}})
+                if active:
+                    active = False
+                    emit({"type": "result", "subtype": "error_during_execution",
+                          "is_error": True, "terminal_reason": "aborted_streaming"})
+                for command_uuid in cancelled:
+                    emit({"type": "command_lifecycle", "command_uuid": command_uuid,
+                          "state": "cancelled"})
+            else:
+                emit({"type": "control_response", "response": {
+                    "subtype": "success", "request_id": msg["request_id"], "response": {}}})
 
 
 def codex():
@@ -129,7 +170,23 @@ def codex():
                 emit({"method": "turn/completed", "params": {
                     "threadId": thread, "turn": {"id": turn, "status": "completed", "items": []}}})
         elif method == "turn/steer":
-            emit({"id": rid, "result": {"turnId": params["expectedTurnId"]}})
+            if active is None:
+                emit({"id": rid, "error": {"code": -32600, "message": "no active turn"}})
+                continue
+            thread, turn = active
+            if params.get("expectedTurnId") != turn or params.get("threadId") != thread:
+                emit({"id": rid, "error": {"code": -32600, "message": "no active turn"}})
+                continue
+            emit({"id": rid, "result": {"turnId": turn}})
+            text = params["input"][0]["text"]
+            if "NO_CONSUME" not in text:
+                item = {"id": "user-steer-%s" % rid, "type": "userMessage",
+                        "clientId": params["clientUserMessageId"],
+                        "content": [{"type": "text", "text": text}]}
+                emit({"method": "item/started", "params": {
+                    "threadId": thread, "turnId": turn, "item": item}})
+                emit({"method": "item/completed", "params": {
+                    "threadId": thread, "turnId": turn, "item": item}})
         elif method == "turn/interrupt":
             emit({"id": rid, "result": {}})
             if active:

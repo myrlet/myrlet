@@ -119,8 +119,8 @@ counts only when the Hub proves a usable live control channel (`controlAvailable
 A `manual` execution can become `idle` and hold its Slot after a Round settles. Heartbeat
 samples never wake either watch. `--until idle` is the supported wait; `controlAvailable` is
 freshness data, not a Task status. After an actionable Idle, review the latest Round Activity
-and Task Result before an authorized `append` or `close`. Because follow-ups either continue the
-same live execution or start the next Round, name a concrete goal. For independent follow-ups,
+and Task Result before an authorized `append` or `close`. Because an append steers the
+active turn or starts the next Round, name a concrete goal. For independent follow-ups,
 use `submit --source-task-id` with a stable idempotency key and track the new ID. Report blockers
 and uncertain outcomes to the user within the agreed scope.
 
@@ -154,12 +154,15 @@ myrlet --json retry '<task-id>'    # new Task linked by sourceTaskId
   that never settled it is a distinct nonzero outcome (`rejected`/`terminal`/`uncertain`), never a success.
   A running append waits for the exact returned active Round to settle. The bounded wait prints
   one object and exits 0 only on `settled`, 8 on `timeout`, 1 otherwise.
-- **Minor in-flight adjustment** (`running`/`idle` Task): send one message with `append`
-  (Harness-native FollowUp; there is no steering mode). During an active turn only Pi supports
-  native follow-up; Claude and Codex require actionable idle for the next prompt. Use `myrlet pause
-  <task-id>` for a session-preserving Interrupt: the active Round settles `interrupted`, the Task
-  stays live idle, and a later `append` resumes the same native Session. Inspect `uncertain`
-  outcomes before any retry. Deduplication covers only the last 128 request IDs of a live execution.
+- **Minor in-flight adjustment** (`running`/`idle` Task): send one message with `append`.
+  While a turn is active, Append always uses the Harness-native Steer on Pi, Claude Code, and
+  Codex; there is no mode choice, Worker message buffer, automatic replay, or silent fallback to a
+  later turn. Acceptance means the Harness accepted the Steer, not that the turn consumed it.
+  From actionable Idle, Append starts the next Round in the same native Session. Use `myrlet pause
+  <task-id>` for a session-preserving Interrupt where the Harness/version supports it: the active
+  Round settles `interrupted`, the Task stays live idle, and a later `append` resumes the same
+  native Session. Unsupported versions stay explicit. Inspect `uncertain` outcomes before any
+  retry. Deduplication covers only the last 128 request IDs of a live execution.
 - **Major course change or continuation**: `cancel` the running Task if needed, read
   `show '<task-id>'` and `activity '<task-id>'` to preserve what was discovered, and
   `submit --source-task-id '<task-id>'` a clean Task naming concrete findings, repository/branch

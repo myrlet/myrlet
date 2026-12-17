@@ -298,7 +298,7 @@ The Admin principal is not accepted on Worker Control & Reporting routes.
 { "requestId": "req_close_1", "operation": "close" }
 ```
 
-- For `operation: "append"`, `message` is required, nonblank, and at most 64 KiB. Append always means Harness-native FollowUp; there is no delivery field or steering mode. `afterRound` is an optional compare-and-act guard enforced at the serialized Worker boundary: the append is accepted only when the open Round while running, or the most recently settled Round while idle, has that number. For `operation: "interrupt"` and `operation: "close"`, the request contains only `requestId` and `operation`; `message` and `afterRound` are not allowed. An undecodable body, an invalid `requestId`, or a blank/oversized `message` is `400` (`InvalidInput` for a shape the DTO accepts but validation rejects).
+- For `operation: "append"`, `message` is required, nonblank, and at most 64 KiB. Append while a turn is active always means the Harness-native Steer, and from Idle it starts the next native turn; there is no delivery field or mode choice, Worker message buffer, automatic replay, or silent fallback to a later turn. `afterRound` is an optional compare-and-act guard enforced at the serialized Worker boundary: the append is accepted only when the open Round while running, or the most recently settled Round while idle, has that number. For `operation: "interrupt"` and `operation: "close"`, the request contains only `requestId` and `operation`; `message` and `afterRound` are not allowed. An undecodable body, an invalid `requestId`, or a blank/oversized `message` is `400` (`InvalidInput` for a shape the DTO accepts but validation rejects).
 - Returns `200 TaskControlReply`:
 
 ```json

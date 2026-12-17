@@ -10,7 +10,7 @@
 //! the first evidence still opens — and immediately settles — its Round, so an interrupted
 //! turn leaves no invented boundary.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use protocol::{
@@ -51,7 +51,7 @@ enum Purpose {
         call: Call,
         request_id: String,
     },
-    FollowUp {
+    Steer {
         call: Call,
     },
     /// A native session-preserving interrupt awaiting the resolved terminal observation.
@@ -67,7 +67,7 @@ enum Purpose {
 impl Purpose {
     /// Whether settlement must wait for this operation's answer before closing.
     fn may_add_work(&self) -> bool {
-        matches!(self, Self::FollowUp { .. })
+        matches!(self, Self::Steer { .. })
     }
 }
 
@@ -76,6 +76,14 @@ struct InFlight {
     purpose: Purpose,
     /// Answered `uncertain` on timeout; a late response still updates the state.
     timed_out: bool,
+    /// Native consumption evidence arrived before this operation's acceptance response.
+    consumed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RuntimeCapabilities {
+    steer: bool,
+    interrupt: bool,
 }
 
 /// What one outstanding call answers, and how its answer correlates with a Round.
@@ -89,6 +97,8 @@ pub(super) struct PendingAnswer {
 #[derive(Debug)]
 pub struct Machine {
     profile: Profile,
+    /// Capabilities advertised by the live Harness (Claude `system/init`).
+    runtime_capabilities: Option<RuntimeCapabilities>,
     /// The immutable Task completion policy captured at claim time.
     completion_policy: CompletionPolicy,
     started: bool,
@@ -116,6 +126,8 @@ pub struct Machine {
     /// termination condition; ordinary Auto settlement-to-Close does not apply.
     interrupted_idle: bool,
     inflight: HashMap<Op, InFlight>,
+    /// Accepted native steers that have not yet been observed consumed or cancelled.
+    pending_steers: HashSet<Op>,
     next_op: Op,
     /// Outstanding calls and what each answers.
     calls: HashMap<Call, PendingAnswer>,
@@ -144,6 +156,7 @@ impl Machine {
     pub fn new(profile: Profile, completion_policy: CompletionPolicy) -> Self {
         Self {
             profile,
+            runtime_capabilities: None,
             completion_policy,
             started: false,
             turn_active: false,
@@ -157,6 +170,7 @@ impl Machine {
             pending_interrupt: None,
             interrupted_idle: false,
             inflight: HashMap::new(),
+            pending_steers: HashSet::new(),
             next_op: 0,
             calls: HashMap::new(),
             recent: Recent::default(),
@@ -242,7 +256,12 @@ impl Machine {
         if !self.ended {
             match event {
                 Native::Response { op, result } => self.on_response(op, result),
+                Native::Capabilities { steer, interrupt } => {
+                    self.runtime_capabilities = Some(RuntimeCapabilities { steer, interrupt });
+                }
                 Native::TurnStarted => self.on_turn_started(),
+                Native::SteerConsumed { op } => self.on_steer_consumed(op),
+                Native::SteerCancelled { op } => self.on_steer_cancelled(op),
                 Native::Settled { interrupted } => self.on_settled(interrupted),
                 Native::Observed => self.on_observation(),
                 Native::Note { text, usage } => self.note(text, usage),
@@ -324,6 +343,68 @@ impl Machine {
         std::mem::take(&mut self.out)
     }
 
+    pub(crate) fn steer_supported(&self) -> bool {
+        if self.profile.capability_gated {
+            self.runtime_capabilities.is_some_and(|cap| cap.steer)
+        } else {
+            self.profile.native_steer
+        }
+    }
+
+    pub(crate) fn interrupt_supported(&self) -> bool {
+        if self.profile.capability_gated {
+            self.runtime_capabilities.is_some_and(|cap| cap.interrupt)
+        } else {
+            self.profile.native_interrupt
+        }
+    }
+
+    fn on_steer_consumed(&mut self, op: Op) {
+        if self.pending_steers.remove(&op) {
+            // Consumption may arrive just before the next native turn's start record
+            // (Claude Code emits command_lifecycle before system/init). Never settle the
+            // Round from consumption alone while the turn is not active.
+            return;
+        }
+        if let Some(flight) = self.inflight.get_mut(&op) {
+            if matches!(flight.purpose, Purpose::Steer { .. }) {
+                flight.consumed = true;
+            }
+        }
+    }
+
+    fn on_steer_cancelled(&mut self, op: Op) {
+        self.pending_steers.remove(&op);
+        let call = match self.inflight.get_mut(&op) {
+            Some(flight) if matches!(flight.purpose, Purpose::Steer { .. }) => {
+                let call = match &flight.purpose {
+                    Purpose::Steer { call } => *call,
+                    _ => unreachable!(),
+                };
+                flight.timed_out = true;
+                Some(call)
+            }
+            _ => None,
+        };
+        if let Some(call) = call {
+            self.inflight.remove(&op);
+            self.reply(
+                call,
+                ControlOutcome::Rejected,
+                Some(ControlReason::NoActiveTurn),
+                running_correlation(self.open_round),
+            );
+        }
+        self.advance();
+    }
+
+    /// Issue a protocol command whose response is not tracked (stale-queue cleanup).
+    pub(super) fn issue_untracked(&mut self, command: Command) {
+        self.next_op += 1;
+        let op = self.next_op;
+        self.out.push(Action::Native { op, command });
+    }
+
     /// Whether the driver still holds a usable live native control channel.
     ///
     /// This is the one observation the heartbeat samples for actionable idle: a live,
@@ -372,6 +453,7 @@ impl Machine {
             InFlight {
                 purpose,
                 timed_out: false,
+                consumed: false,
             },
         );
         self.out.push(Action::Native { op, command });

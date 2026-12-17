@@ -10,7 +10,10 @@ pub(super) fn harness() -> Harness {
         launch: &LAUNCH,
         profile: super::state::Profile {
             acks_prompt: true,
-            native_follow_up: false,
+            native_steer: true,
+            capability_gated: false,
+            steer_fallback_next_turn: false,
+            withdraw_queued_before_interrupt: false,
             turn_id_required: true,
             // `turn/interrupt` stops the active turn while preserving the thread/Session.
             native_interrupt: true,

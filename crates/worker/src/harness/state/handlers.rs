@@ -43,8 +43,12 @@ impl Machine {
         // control loss, not a definitive native rejection on an intact pipe, so the execution
         // must enter the existing safe termination path rather than linger as usable idle.
         match purpose {
-            Purpose::Interrupt { call } if result == Written::NoActiveTurn => {
-                self.pending_interrupt = None;
+            Purpose::Interrupt { call } | Purpose::Steer { call }
+                if result == Written::NoActiveTurn =>
+            {
+                if matches!(purpose, Purpose::Interrupt { .. }) {
+                    self.pending_interrupt = None;
+                }
                 self.reply(
                     call,
                     ControlOutcome::Rejected,
@@ -52,7 +56,7 @@ impl Machine {
                     running_correlation(self.open_round),
                 );
             }
-            Purpose::Interrupt { call } | Purpose::FollowUp { call } => {
+            Purpose::Interrupt { call } | Purpose::Steer { call } => {
                 if matches!(purpose, Purpose::Interrupt { .. }) {
                     self.pending_interrupt = None;
                 }
@@ -98,7 +102,12 @@ impl Machine {
     }
 
     pub(super) fn on_response(&mut self, op: Op, result: Result<NativeReply, String>) {
-        let Some(InFlight { purpose, timed_out }) = self.inflight.remove(&op) else {
+        let Some(InFlight {
+            purpose,
+            timed_out,
+            consumed,
+        }) = self.inflight.remove(&op)
+        else {
             return;
         };
         match purpose {
@@ -111,8 +120,11 @@ impl Machine {
                 }
                 match result {
                     Ok(_) => {
-                        // The native queue withdrawal was acknowledged; only now issue the
-                        // native abort that stops the active turn while preserving the Session.
+                        // The native queue withdrawal was acknowledged; queued steers were
+                        // withdrawn, so they no longer block settlement.
+                        self.pending_steers.clear();
+                        // Only now issue the native abort that stops the active turn while
+                        // preserving the Session.
                         self.issue(Purpose::Interrupt { call }, Command::Interrupt);
                     }
                     Err(_) => {
@@ -237,20 +249,78 @@ impl Machine {
                 }
             }
             Purpose::Interrupt { .. } => {}
-            Purpose::FollowUp { call } => match result {
-                Ok(_) if !timed_out => self.reply(
-                    call,
-                    ControlOutcome::Accepted,
-                    None,
-                    running_correlation(self.open_round),
-                ),
-                Err(_) if !timed_out => self.reply(
-                    call,
-                    ControlOutcome::Rejected,
-                    Some(ControlReason::NativeRejected),
-                    running_correlation(self.open_round),
-                ),
-                _ => {}
+            Purpose::Steer { call } => match result {
+                Ok(reply) if reply.handled => {
+                    if !timed_out {
+                        self.reply(
+                            call,
+                            ControlOutcome::Rejected,
+                            Some(ControlReason::NativeRejected),
+                            running_correlation(self.open_round),
+                        );
+                    }
+                }
+                Ok(_) => {
+                    if consumed {
+                        // Consumption was observed before the acceptance response.
+                        if !timed_out {
+                            self.reply(
+                                call,
+                                ControlOutcome::Accepted,
+                                None,
+                                running_correlation(self.open_round),
+                            );
+                        }
+                    } else if self.turn_active
+                        || (self.profile.steer_fallback_next_turn
+                            && !self.ended
+                            && !self.interrupted_idle)
+                    {
+                        // The Harness accepted the native Steer. Acceptance is not
+                        // consumption; the steer stays pending until consumption evidence
+                        // or (for Claude Code) the next native turn in the same Round.
+                        if !timed_out {
+                            self.reply(
+                                call,
+                                ControlOutcome::Accepted,
+                                None,
+                                running_correlation(self.open_round),
+                            );
+                        }
+                        self.pending_steers.insert(op);
+                    } else if self.profile.withdraw_queued_before_interrupt {
+                        // Pi accepted a queued steer after the target turn ended. Withdraw
+                        // the stale native queue entry; nothing was injected into that turn.
+                        self.issue_untracked(Command::ClearQueue);
+                        if !timed_out {
+                            self.reply(
+                                call,
+                                ControlOutcome::Rejected,
+                                Some(ControlReason::NoActiveTurn),
+                                running_correlation(self.open_round),
+                            );
+                        }
+                    } else if !timed_out {
+                        // Codex accepted the steer command, but the targeted turn ended
+                        // before consumption was observed. It is not a successful injection.
+                        self.reply(
+                            call,
+                            ControlOutcome::Uncertain,
+                            Some(ControlReason::NativeDeliveryUnknown),
+                            running_correlation(self.open_round),
+                        );
+                    }
+                }
+                Err(_) => {
+                    if !timed_out {
+                        self.reply(
+                            call,
+                            ControlOutcome::Rejected,
+                            Some(ControlReason::NativeRejected),
+                            running_correlation(self.open_round),
+                        );
+                    }
+                }
             },
         }
         self.advance();
@@ -293,6 +363,9 @@ impl Machine {
             )
         });
         if interrupted {
+            // Interrupt withdraws/cancels pending accepted steers; none may block the
+            // interrupted settlement.
+            self.pending_steers.clear();
             // An explicit native interruption ends the active Round and leaves the live
             // execution idle, regardless of completion policy: it never enters the Auto
             // Graceful Close path or releases the Slot/Session.
@@ -330,6 +403,20 @@ impl Machine {
         }
         // An ordinary settlement clears the interruption context; normal completion policy
         // applies to the next subsequent Round.
+        if self.profile.steer_fallback_next_turn {
+            // Claude Code queues a steer that missed its active turn and starts the next
+            // native turn in the same Session. Keep the Round open so that turn is not
+            // orphaned and remains attributed to this Round.
+        } else {
+            if !self.pending_steers.is_empty() {
+                if self.profile.withdraw_queued_before_interrupt {
+                    // Pi: withdraw a stale steering queue entry so a later prompt cannot
+                    // consume it as an unintended next turn.
+                    self.issue_untracked(Command::ClearQueue);
+                }
+                self.pending_steers.clear();
+            }
+        }
         self.advance();
     }
 
@@ -369,7 +456,7 @@ impl Machine {
         }
         flight.timed_out = true;
         match flight.purpose.clone() {
-            Purpose::Interrupt { call } | Purpose::FollowUp { call } => {
+            Purpose::Interrupt { call } | Purpose::Steer { call } => {
                 if matches!(flight.purpose, Purpose::Interrupt { .. }) {
                     self.pending_interrupt = None;
                 }

@@ -358,7 +358,7 @@ fn an_accepted_running_append_correlates_the_current_round() {
     machine.native(Native::TurnStarted);
     let actions = drive!(machine, machine.control(1, &follow("s", "turn left")));
     let (op, command) = commands(&actions)[0].clone();
-    assert_eq!(command, Command::FollowUp("turn left".into()));
+    assert_eq!(command, Command::Steer("turn left".into()));
     let answered = machine.native(ok(op));
     let answer = reply(&answered, 1);
     assert_eq!(answer.round_number, Some(1));
@@ -640,16 +640,222 @@ fn several_idle_append_cycles_open_distinct_rounds() {
 }
 
 #[test]
-fn unsupported_active_appends_are_never_buffered() {
-    for kind in [HarnessKind::Claude, HarnessKind::Codex] {
+fn running_appends_use_native_steer_for_all_harnesses() {
+    for kind in [HarnessKind::Pi, HarnessKind::Claude, HarnessKind::Codex] {
         let mut machine = started(kind);
-        let actions = machine.control(1, &follow("f", "later"));
-        assert_eq!(reply(&actions, 1).outcome, ControlOutcome::Unsupported);
-        assert!(commands(&actions).is_empty());
+        if kind == HarnessKind::Claude {
+            let _ = machine.native(Native::Capabilities {
+                steer: true,
+                interrupt: true,
+            });
+        }
+        if machine.open_round().is_none() {
+            machine.native(Native::TurnStarted);
+        }
+        assert_eq!(machine.open_round(), Some(1), "{kind:?}");
+        let actions = drive!(machine, machine.control(1, &follow("f", "turn left")));
+        let (op, command) = commands(&actions)[0].clone();
+        assert_eq!(command, Command::Steer("turn left".into()), "{kind:?}");
+        let answered = machine.native(ok(op));
+        let answer = reply(&answered, 1);
+        assert_eq!(answer.outcome, ControlOutcome::Accepted, "{kind:?}");
+        assert_eq!(answer.round_number, Some(1), "{kind:?}");
+        assert!(
+            !answer.starts_round,
+            "{kind:?}: a running steer starts no new Round"
+        );
+        assert!(
+            machine.pending_steers.contains(&op),
+            "{kind:?}: accepted but unconsumed"
+        );
+        let consumed = machine.native(Native::SteerConsumed { op });
+        assert!(
+            !machine.pending_steers.contains(&op),
+            "{kind:?}: consumption is distinct from acceptance"
+        );
+        assert!(settles(&consumed).is_empty());
         let settled = machine.native(Native::Settled { interrupted: false });
-        assert!(closes(&settled));
-        assert!(commands(&settled).is_empty());
+        assert_eq!(
+            settles(&settled),
+            vec![(1, RoundEndReason::Closed, 0)],
+            "{kind:?}: after consumption the ordinary completion policy applies"
+        );
     }
+}
+
+#[test]
+fn claude_steer_is_capability_gated() {
+    let mut machine = started(HarnessKind::Claude);
+    let missing = machine.control(1, &follow("f", "x"));
+    assert_eq!(reply(&missing, 1).outcome, ControlOutcome::Unsupported);
+    assert_eq!(reply(&missing, 1).reason, Some(ControlReason::NotSupported));
+    assert!(
+        commands(&missing).is_empty(),
+        "nothing reaches the unsupported CLI"
+    );
+    let _ = machine.native(Native::Capabilities {
+        steer: false,
+        interrupt: true,
+    });
+    let old = machine.control(2, &follow("f2", "x"));
+    assert_eq!(reply(&old, 2).outcome, ControlOutcome::Unsupported);
+    assert!(commands(&old).is_empty());
+}
+
+#[test]
+fn codex_steer_response_after_turn_end_is_not_accepted() {
+    let mut machine = started(HarnessKind::Codex);
+    machine.native(Native::TurnStarted);
+    let actions = drive!(machine, machine.control(1, &follow("c", "x")));
+    let (op, command) = commands(&actions)[0].clone();
+    assert_eq!(command, Command::Steer("x".into()));
+    let before = machine.native(Native::Settled { interrupted: false });
+    assert!(
+        settles(&before).is_empty(),
+        "an in-flight steer defers settlement until its answer"
+    );
+    let late = machine.native(ok(op));
+    let answer = reply(&late, 1);
+    assert_eq!(answer.outcome, ControlOutcome::Uncertain);
+    assert_eq!(answer.reason, Some(ControlReason::NativeDeliveryUnknown));
+    assert!(!machine.pending_steers.contains(&op));
+    assert_eq!(
+        settles(&late).len(),
+        1,
+        "the late uncertainty resolves settlement"
+    );
+}
+
+#[test]
+fn pi_steer_response_after_turn_end_is_withdrawn_and_rejected() {
+    let mut machine = started(HarnessKind::Pi);
+    machine.native(Native::TurnStarted);
+    let actions = drive!(machine, machine.control(1, &follow("c", "x")));
+    let (op, command) = commands(&actions)[0].clone();
+    assert_eq!(command, Command::Steer("x".into()));
+    let before = machine.native(Native::Settled { interrupted: false });
+    assert!(
+        settles(&before).is_empty(),
+        "an in-flight steer defers settlement"
+    );
+    let late = machine.native(ok(op));
+    let answer = reply(&late, 1);
+    assert_eq!(answer.outcome, ControlOutcome::Rejected);
+    assert_eq!(answer.reason, Some(ControlReason::NoActiveTurn));
+    assert!(!machine.pending_steers.contains(&op));
+    assert!(
+        commands(&late)
+            .iter()
+            .any(|(_, command)| matches!(command, Command::ClearQueue)),
+        "a stale Pi steering entry is withdrawn before any later prompt"
+    );
+    assert_eq!(settles(&late).len(), 1);
+}
+
+#[test]
+fn a_claude_steer_crossing_turn_end_keeps_the_same_round() {
+    let mut machine = started_policy(HarnessKind::Claude, CompletionPolicy::Manual);
+    let _ = machine.native(Native::Capabilities {
+        steer: true,
+        interrupt: true,
+    });
+    machine.native(Native::TurnStarted);
+    let actions = drive!(machine, machine.control(1, &follow("f", "late")));
+    let (op, command) = commands(&actions)[0].clone();
+    assert_eq!(command, Command::Steer("late".into()));
+    let accepted = machine.native(ok(op));
+    assert_eq!(reply(&accepted, 1).outcome, ControlOutcome::Accepted);
+    assert!(machine.pending_steers.contains(&op));
+    // The active turn ends before the queued message was consumed: do not settle and do
+    // not mark the ended turn as a successful injection.
+    let settled = machine.native(Native::Settled { interrupted: false });
+    assert!(settles(&settled).is_empty());
+    assert_eq!(machine.open_round(), Some(1));
+    assert!(machine.pending_steers.contains(&op));
+    // Claude can emit command_lifecycle started just before the next init/TurnStarted.
+    let consumed = machine.native(Native::SteerConsumed { op });
+    assert!(!machine.pending_steers.contains(&op));
+    assert!(
+        settles(&consumed).is_empty(),
+        "consumption alone must not settle before the next turn settles"
+    );
+    let next = machine.native(Native::TurnStarted);
+    assert!(settles(&next).is_empty());
+    assert_eq!(machine.open_round(), Some(1));
+    let done = machine.native(Native::Settled { interrupted: false });
+    assert_eq!(
+        settles(&done),
+        vec![(1, RoundEndReason::Idle, 0)],
+        "the Round settles only after the steered turn drains"
+    );
+}
+
+#[test]
+fn a_claude_queued_acceptance_after_result_stays_in_the_same_round() {
+    let mut machine = started_policy(HarnessKind::Claude, CompletionPolicy::Auto);
+    let _ = machine.native(Native::Capabilities {
+        steer: true,
+        interrupt: true,
+    });
+    machine.native(Native::TurnStarted);
+    let actions = drive!(machine, machine.control(1, &follow("f", "late")));
+    let (op, _) = commands(&actions)[0].clone();
+    let before = machine.native(Native::Settled { interrupted: false });
+    assert!(
+        settles(&before).is_empty(),
+        "in-flight steer defers settlement"
+    );
+    let accepted = machine.native(ok(op));
+    assert_eq!(reply(&accepted, 1).outcome, ControlOutcome::Accepted);
+    assert!(settles(&accepted).is_empty());
+    assert!(machine.pending_steers.contains(&op));
+    assert_eq!(machine.open_round(), Some(1));
+    machine.native(Native::TurnStarted);
+    machine.native(Native::SteerConsumed { op });
+    let done = machine.native(Native::Settled { interrupted: false });
+    assert_eq!(
+        settles(&done),
+        vec![(1, RoundEndReason::Closed, 0)],
+        "auto completion applies after the steered turn drains"
+    );
+}
+
+#[test]
+fn steer_rejection_and_timeout_are_explicit_and_never_replayed() {
+    let mut codex = started(HarnessKind::Codex);
+    codex.native(Native::TurnStarted);
+    let actions = drive!(codex, codex.control(1, &follow("r", "x")));
+    let (op, _) = commands(&actions)[0].clone();
+    let rejected = codex.native(Native::Response {
+        op,
+        result: Err("no active turn".into()),
+    });
+    let answer = reply(&rejected, 1);
+    assert_eq!(answer.outcome, ControlOutcome::Rejected);
+    assert_eq!(answer.reason, Some(ControlReason::NativeRejected));
+    assert!(!codex.pending_steers.contains(&op));
+    assert!(settles(&rejected).is_empty());
+    let settled = codex.native(Native::Settled { interrupted: false });
+    assert_eq!(settles(&settled).len(), 1);
+
+    let mut pi = started(HarnessKind::Pi);
+    pi.native(Native::TurnStarted);
+    let actions = drive!(pi, pi.control(2, &follow("t", "x")));
+    let (op, _) = commands(&actions)[0].clone();
+    let timed = pi.timer(Timer::Response(op));
+    let answer = reply(&timed, 2);
+    assert_eq!(answer.outcome, ControlOutcome::Uncertain);
+    assert_eq!(answer.reason, Some(ControlReason::NativeDeliveryUnknown));
+    let late = pi.native(ok(op));
+    assert!(
+        !late
+            .iter()
+            .any(|action| matches!(action, Action::Reply { call: 2, .. })),
+        "a late response never replays an already-answered timeout"
+    );
+    assert!(pi.pending_steers.contains(&op));
+    let _ = pi.native(Native::SteerConsumed { op });
+    assert!(!pi.pending_steers.contains(&op));
 }
 
 #[test]
@@ -657,7 +863,7 @@ fn a_pi_follow_up_is_answered_from_the_harness_response() {
     let mut machine = started(HarnessKind::Pi);
     let actions = drive!(machine, machine.control(1, &follow("f", "turn left")));
     let (op, command) = commands(&actions)[0].clone();
-    assert_eq!(command, Command::FollowUp("turn left".into()));
+    assert_eq!(command, Command::Steer("turn left".into()));
     let answer = reply(&machine.native(ok(op)), 1);
     assert_eq!(answer.outcome, ControlOutcome::Accepted);
     let actions = drive!(machine, machine.control(2, &follow("f2", "again")));
@@ -678,7 +884,7 @@ fn native_refusal_does_not_start_a_synthetic_turn() {
     let mut machine = started(HarnessKind::Pi);
     let actions = drive!(machine, machine.control(1, &follow("f", "more")));
     let (op, command) = commands(&actions)[0].clone();
-    assert_eq!(command, Command::FollowUp("more".into()));
+    assert_eq!(command, Command::Steer("more".into()));
     let settled = machine.native(Native::Settled { interrupted: false });
     assert!(!closes(&settled), "an in-flight follow-up defers closing");
     let refused = drive!(
@@ -784,13 +990,72 @@ fn an_interrupt_waits_for_the_native_terminal_observation() {
 }
 
 #[test]
-fn interrupt_is_unsupported_for_claude_and_never_signals() {
+fn claude_interrupt_is_capability_gated_and_session_preserving() {
     let mut machine = started(HarnessKind::Claude);
-    let actions = machine.control(1, &interrupt("pause"));
-    assert_eq!(reply(&actions, 1).outcome, ControlOutcome::Unsupported);
-    assert_eq!(reply(&actions, 1).reason, Some(ControlReason::NotSupported));
-    assert!(commands(&actions).is_empty());
+    let missing = machine.control(1, &interrupt("p0"));
+    assert_eq!(reply(&missing, 1).outcome, ControlOutcome::Unsupported);
+    assert_eq!(reply(&missing, 1).reason, Some(ControlReason::NotSupported));
+    assert!(commands(&missing).is_empty());
+    assert!(!missing.contains(&Action::Terminate));
+
+    let _ = machine.native(Native::Capabilities {
+        steer: true,
+        interrupt: true,
+    });
+    machine.native(Native::TurnStarted);
+    let actions = drive!(machine, machine.control(2, &interrupt("pause")));
+    assert_eq!(commands(&actions)[0].1, Command::Interrupt);
     assert!(!actions.contains(&Action::Terminate));
+    // The receipt acknowledges the command, not the interrupted terminal state.
+    let op = commands(&actions)[0].0;
+    let receipt = machine.native(ok(op));
+    assert!(!receipt
+        .iter()
+        .any(|action| matches!(action, Action::Reply { call: 2, .. })));
+    assert!(settles(&receipt).is_empty());
+    let settled = machine.native(Native::Settled { interrupted: true });
+    let answer = reply(&settled, 2);
+    assert_eq!(answer.outcome, ControlOutcome::Accepted);
+    assert_eq!(answer.round_number, Some(1));
+    assert_eq!(settles(&settled), vec![(1, RoundEndReason::Interrupted, 0)]);
+    assert!(!closes(&settled));
+    assert!(machine.control_available(), "the live session stays idle");
+    // A later Idle Append starts the next Round in the same Session.
+    let next = drive!(machine, machine.control(3, &follow("next", "continue")));
+    assert!(commands(&next)
+        .iter()
+        .any(|(_, command)| matches!(command, Command::Prompt(_))));
+}
+
+#[test]
+fn claude_interrupt_receipt_cancels_queued_steers() {
+    let mut machine = started(HarnessKind::Claude);
+    let _ = machine.native(Native::Capabilities {
+        steer: true,
+        interrupt: true,
+    });
+    machine.native(Native::TurnStarted);
+    let actions = drive!(machine, machine.control(1, &follow("f", "queued")));
+    let (steer_op, _) = commands(&actions)[0].clone();
+    let accepted = machine.native(ok(steer_op));
+    assert_eq!(reply(&accepted, 1).outcome, ControlOutcome::Accepted);
+    assert!(machine.pending_steers.contains(&steer_op));
+    let pause = drive!(machine, machine.control(2, &interrupt("pause")));
+    let (interrupt_op, _) = commands(&pause)[0].clone();
+    let receipt = machine.native(Native::Response {
+        op: interrupt_op,
+        result: Ok(NativeReply::default()),
+    });
+    assert!(!receipt
+        .iter()
+        .any(|action| matches!(action, Action::Reply { call: 2, .. })));
+    assert!(machine.pending_steers.contains(&steer_op));
+    let cancelled = machine.native(Native::SteerCancelled { op: steer_op });
+    assert!(!machine.pending_steers.contains(&steer_op));
+    assert!(settles(&cancelled).is_empty());
+    let settled = machine.native(Native::Settled { interrupted: true });
+    assert_eq!(reply(&settled, 2).outcome, ControlOutcome::Accepted);
+    assert_eq!(settles(&settled), vec![(1, RoundEndReason::Interrupted, 0)]);
 }
 
 #[test]
@@ -1087,10 +1352,13 @@ fn a_start_before_the_ack_timeout_keeps_the_running_turn() {
     let timed_out = machine.timer(Timer::Response(op));
     assert_eq!(reply(&timed_out, 1).outcome, ControlOutcome::Uncertain);
     assert_eq!(machine.open_round(), Some(2));
-    // A new active follow-up cannot be delivered by Codex.
-    let later = machine.control(2, &follow("b", "more"));
-    assert_eq!(reply(&later, 2).reason, Some(ControlReason::NotSupported));
-    assert!(commands(&later).is_empty(), "no concurrent native prompt");
+    // Codex steers the active turn through turn/steer with the active turn id.
+    let later = drive!(machine, machine.control(2, &follow("b", "more")));
+    let (steer_op, command) = commands(&later)[0].clone();
+    assert_eq!(command, Command::Steer("more".into()));
+    let accepted = machine.native(ok(steer_op));
+    assert_eq!(reply(&accepted, 2).outcome, ControlOutcome::Accepted);
+    let _ = machine.native(Native::SteerConsumed { op: steer_op });
     let closed = machine.control(3, &close("c"));
     assert!(!closes(&closed));
     assert!(closes(

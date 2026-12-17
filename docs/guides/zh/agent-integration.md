@@ -97,15 +97,15 @@ myrlet --json watch '<task-id>' --round 2 --timeout 600
 
 ### 6. 飞行中调整，或开启下一个 Round
 
-当任务在 Harness Executor 上处于 `running` 或 `idle` 时，`append` 始终是 Harness 原生 FollowUp；没有转向模式。活动轮次的支持情况和 `pause` 因 Harness Executor 而异；准确参数和回执见 [CLI 参考](../../../skills/myrlet/references/cli.md#task-coordination)：
+当任务在 Harness Executor 上处于 `running` 时，`append` 始终使用 Harness 原生 Steer；没有模式选择、Worker 消息缓存、自动重放或静默降级为下一轮次。任务处于 `idle` 时，`append` 会在同一实时 Session 中开启下一个 Round。受理表示 Harness 已接受该 Steer（受理），并不表示当前轮次已经消费。准确参数和回执见 [CLI 参考](../../../skills/myrlet/references/cli.md#task-coordination)：
 
 | Harness Executor | 活动轮次中的 `append` | `pause` |
 | --- | --- | --- |
-| Pi | FollowUp | 支持 |
-| Codex | 仅在 idle 时接受输入 | 支持（`turn/interrupt`） |
-| Claude Code | 仅在 idle 时接受输入 | 不支持 |
+| Pi | 原生 `steer` | 支持 |
+| Codex | 带 `expectedTurnId` 的 `turn/steer` | 支持（`turn/interrupt`） |
+| Claude Code | 带 `priority: "next"` 和 UUID 的 stream-json `user` 消息 | 具备原生能力时支持（回执 + 撤回排队输入） |
 
-支持活动 FollowUp 时使用 `append`；否则先把变更排队，等任务进入可操作的 idle 后再 append。`myrlet pause` 是保留 session 的中断：在支持时停止当前原生轮次，将该 Round 结算为 `interrupted`，保留 claim、Slot 和 Session 并保持 idle，之后的 `append` 会在同一 Session 中恢复。不要为规则或措辞变更而取消并重新提交。
+如果已安装的 Harness 版本返回 `unsupported`（例如旧版 Claude Code 缺少所需能力），请等待可操作的 idle 或明确保留 unsupported 结果；不要把运行中的 Steer 静默降级到之后的轮次。`myrlet pause` 是保留 session 的中断：在支持时停止当前原生轮次，将该 Round 结算为 `interrupted`，保留 claim、Slot 和 Session 并保持 idle，之后的 `append` 会在同一 Session 中恢复。不要为规则或措辞变更而取消并重新提交。
 
 - **小幅纠偏**：用 `myrlet --json append '<task-id>' --message '...'` 发送一条飞行中消息。用相同的 `--request-id` 重复 `uncertain` 请求。
 - **空闲后的下一次交互**：再次 `append`；已接受的 idle 输入会把任务移到 `starting`，实际工作在同一原生 Session 中打开下一个 Round。
@@ -188,4 +188,4 @@ myrlet --json close <修复 ID> 和 myrlet --json close <评审 ID>，继续等�
 - 开发任务的 PR 获得批准且 CI 通过，或 PR 已合并后，关闭开发任务；关闭被取代的任务，并在审查 Worker 上只保留恰好一个常驻审查任务，以释放 Slot。提交前检查空闲 Slot。
 - 把 Progress 和 Activity 当作观测。消费者绝不根据步骤预估或先前耗时预测剩余时间，也绝不从未知的未来工作推断整个任务的完成百分比。
 - 把依赖变更、取消、重试和 Round 边界的决策留在 Agent 中，而不是 Hub 中。
-- 如果维护者要求 CLI 无法完成的操作（例如在轮次活动时对 Claude Code 执行 `pause`），先说明，再选择替代方案。
+- 如果维护者要求 CLI 无法完成的操作（例如在不支持的 Executor 或缺少所需能力的旧版 Claude Code 上执行 `pause`），先说明，再选择替代方案。

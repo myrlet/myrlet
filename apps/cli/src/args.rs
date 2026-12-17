@@ -261,10 +261,13 @@ enum Verb {
         #[arg(value_parser = task_target)]
         task_id: String,
     },
-    /// Send input to a live Task
+    /// Steer the active native turn of a live Task, or start the next Round from idle
     ///
-    /// Accepted never means consumed; an idle manual Task accepts the input as the next
-    /// Round. Exits 1 unless accepted; repeat an uncertain request with the same --request-id.
+    /// Running input always uses the Harness-native Steer; there is no mode choice, message
+    /// buffer, replay, or silent fallback to a later turn. Accepted means the Harness accepted
+    /// the Steer, never that the turn consumed it. An idle manual Task accepts the input as
+    /// the next Round. Exits 1 unless accepted; repeat an uncertain request with the same
+    /// --request-id.
     ///
     /// Credential: Owner, Admin, or Worker with collaborate on the Task's Space.
     Append {
