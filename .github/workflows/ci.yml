@@ -398,7 +398,7 @@ jobs:
             type=semver,pattern={{version}}
 
       - name: Log in to GHCR
-        if: github.event_name != 'pull_request' && github.repository == 'myrlet/myrlet'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && github.repository == 'myrlet/myrlet'
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
@@ -407,7 +407,7 @@ jobs:
 
       # Hub: build/load for PR smoke tests, or push this architecture by digest.
       - name: Build Hub image (no push)
-        if: github.event_name == 'pull_request' || github.repository != 'myrlet/myrlet'
+        if: github.event_name == 'pull_request' || github.repository != 'myrlet/myrlet' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
         uses: docker/build-push-action@v6
         with:
           builder: ${{ steps.buildx.outputs.name }}
@@ -424,14 +424,14 @@ jobs:
           provenance: true
 
       - name: Smoke-test Hub image
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
         env:
           IMAGE: myrlet/hub:pr-${{ github.run_id }}
         run: bash .github/scripts/docker-smoke-test.sh hub
 
       - name: Build and push Hub image by digest
         id: push-hub
-        if: github.event_name != 'pull_request' && github.repository == 'myrlet/myrlet'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && github.repository == 'myrlet/myrlet'
         uses: docker/build-push-action@v6
         with:
           builder: ${{ steps.buildx.outputs.name }}
@@ -447,7 +447,7 @@ jobs:
 
       # Worker
       - name: Build Worker image (no push)
-        if: github.event_name == 'pull_request' || github.repository != 'myrlet/myrlet'
+        if: github.event_name == 'pull_request' || github.repository != 'myrlet/myrlet' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
         uses: docker/build-push-action@v6
         with:
           builder: ${{ steps.buildx.outputs.name }}
@@ -464,14 +464,14 @@ jobs:
           provenance: true
 
       - name: Smoke-test Worker image
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
         env:
           IMAGE: myrlet/worker:pr-${{ github.run_id }}
         run: bash .github/scripts/docker-smoke-test.sh worker
 
       - name: Build and push Worker image by digest
         id: push-worker
-        if: github.event_name != 'pull_request' && github.repository == 'myrlet/myrlet'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && github.repository == 'myrlet/myrlet'
         uses: docker/build-push-action@v6
         with:
           builder: ${{ steps.buildx.outputs.name }}
@@ -487,7 +487,7 @@ jobs:
 
       # All-in-One
       - name: Build Myrlet image (no push)
-        if: github.event_name == 'pull_request' || github.repository != 'myrlet/myrlet'
+        if: github.event_name == 'pull_request' || github.repository != 'myrlet/myrlet' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
         uses: docker/build-push-action@v6
         with:
           builder: ${{ steps.buildx.outputs.name }}
@@ -504,14 +504,14 @@ jobs:
           provenance: true
 
       - name: Smoke-test Myrlet image
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
         env:
           IMAGE: myrlet/myrlet:pr-${{ github.run_id }}
         run: bash .github/scripts/docker-smoke-test.sh myrlet
 
       - name: Build and push Myrlet image by digest
         id: push-myrlet
-        if: github.event_name != 'pull_request' && github.repository == 'myrlet/myrlet'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && github.repository == 'myrlet/myrlet'
         uses: docker/build-push-action@v6
         with:
           builder: ${{ steps.buildx.outputs.name }}
@@ -526,7 +526,7 @@ jobs:
           provenance: true
 
       - name: Export image digests
-        if: github.event_name != 'pull_request' && github.repository == 'myrlet/myrlet'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && github.repository == 'myrlet/myrlet'
         env:
           HUB_DIGEST: ${{ steps.push-hub.outputs.digest }}
           WORKER_DIGEST: ${{ steps.push-worker.outputs.digest }}
@@ -543,7 +543,7 @@ jobs:
           touch "/tmp/digests/myrlet/${MYRLET_DIGEST#sha256:}"
 
       - name: Upload image digests
-        if: github.event_name != 'pull_request' && github.repository == 'myrlet/myrlet'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && github.repository == 'myrlet/myrlet'
         uses: actions/upload-artifact@v4
         with:
           name: digests-${{ matrix.tag_suffix }}
@@ -557,7 +557,7 @@ jobs:
     needs: [changes, docker-build]
     if: >-
       always() &&
-      github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/main' || github.ref_type == 'tag') &&
       github.repository == 'myrlet/myrlet' &&
       needs.changes.result == 'success' &&
       needs.changes.outputs.docker == 'true' &&
