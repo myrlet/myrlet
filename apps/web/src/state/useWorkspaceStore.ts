@@ -8,7 +8,7 @@ export interface ReadingSession {
   readonly stack: readonly string[];
 }
 
-type Overlay = "inbox" | "list" | "prompts" | "capabilities" | "adminAccess" | "shortcuts";
+type Overlay = "inbox" | "list" | "prompts" | "capabilities" | "spaces" | "adminAccess" | "shortcuts";
 type Surface =
   { kind: Overlay } | { kind: "task"; reading: ReadingSession } | { kind: "workers"; workerId: string | null; spaceId?: string };
 

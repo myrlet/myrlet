@@ -281,6 +281,7 @@ export function WorkspaceChrome({
             disconnectPending={disconnectPending}
             onOpenShortcuts={() => openOverlay("shortcuts")}
             onOpenWorkers={onToggleWorkers}
+            onOpenSpaces={() => openOverlay("spaces")}
             onOpenPrompts={() => openOverlay("prompts")}
             onOpenCapabilities={() => openOverlay("capabilities")}
             onOpenAdminAccess={() => openOverlay("adminAccess")}

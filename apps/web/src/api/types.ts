@@ -747,16 +747,29 @@ export interface TaskEligibility {
   };
 }
 
-export type SpaceAccessLevel = "read" | "execute" | "collaborate";
+export type SpaceAccessLevel = "read" | "collaborate";
+
+export interface SpaceGrant {
+  spaceId: SpaceId;
+  workerId: WorkerId;
+  level: SpaceAccessLevel;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
 export interface SpaceGrantList {
   spaceId: SpaceId;
-  grants: {
-    spaceId: SpaceId;
-    workerId: WorkerId;
-    level: SpaceAccessLevel;
-    createdAtMs: number;
-    updatedAtMs: number;
-  }[];
+  grants: SpaceGrant[];
+}
+
+export interface PutSpaceGrantRequest {
+  level: SpaceAccessLevel;
+}
+
+export interface DeleteSpaceGrantResponse {
+  spaceId: SpaceId;
+  workerId: WorkerId;
+  removed: boolean;
 }
 
 /** One persistent logical Space grouping Tasks. */
@@ -772,6 +785,23 @@ export interface Space {
 /** `GET /v1/spaces` response: the whole catalog, id-ordered by the Hub. */
 export interface SpaceListResponse {
   spaces: Space[];
+}
+
+/** `POST /v1/spaces` request. */
+export interface CreateSpaceRequest {
+  id: SpaceId;
+  name: string;
+}
+
+/** `PATCH /v1/spaces/{id}` request. */
+export interface UpdateSpaceRequest {
+  name: string;
+}
+
+/** `DELETE /v1/spaces/{id}` response. */
+export interface DeleteSpaceResponse {
+  id: SpaceId;
+  removed: boolean;
 }
 
 /** One Admin-managed capability name that names an environment constraint. */

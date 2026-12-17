@@ -10,6 +10,7 @@ import { useWorkspaceShortcuts } from "../state/useWorkspaceShortcuts";
 import { useWorkspaceNavigation } from "../state/useWorkspaceNavigation";
 import { AdminAccessPanel } from "./AdminAccessPanel";
 import { CapabilitiesPanel } from "./CapabilitiesPanel";
+import { SpacesPanel } from "./SpacesPanel";
 import { useInbox } from "../state/useInbox";
 import { InboxWorkbench } from "./InboxWorkbench";
 import { TaskWorkbench } from "./TaskWorkbench";
@@ -315,6 +316,16 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             onClose={closeSurface}
             capabilities={hub.capabilities}
             canManage={hub.adminAuthorization === "confirmed"}
+            returnFocusRef={settingsTriggerRef}
+          />
+
+          <SpacesPanel
+            revision={hub.spaceRevision}
+            open={surface === "spaces"}
+            onClose={closeSurface}
+            client={hub.clientRef.current}
+            canManage={hub.adminAuthorization === "confirmed"}
+            onMutated={() => void hub.refreshSnapshot()}
             returnFocusRef={settingsTriggerRef}
           />
 
