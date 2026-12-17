@@ -363,12 +363,18 @@ impl Codec {
         }
         let receivers = item.get("receiverThreadIds")?.as_array()?;
         let states = item.get("agentsStates");
+        let fresh_resume = text(item, "tool") == Some("resumeAgent");
         let before = self.pending_children.len();
         for receiver in receivers.iter().filter_map(Value::as_str) {
             if self.thread_id.as_deref() == Some(receiver) {
                 continue;
             }
             self.managed_children.insert(receiver.to_owned());
+            if fresh_resume {
+                // An explicit resume of the same child thread starts new activity; it is not
+                // a stale running snapshot of the already-terminal child.
+                self.terminal_children.remove(receiver);
+            }
             let status = states
                 .and_then(|states| states.get(receiver))
                 .and_then(|state| text(state, "status"));
@@ -396,9 +402,10 @@ impl Codec {
         let before = self.pending_children.len();
         match method {
             "turn/started" => {
-                if !self.terminal_children.contains(thread) {
-                    self.pending_children.insert(thread.to_owned());
-                }
+                // A new native child turn is fresh activity on the managed child, including
+                // a resumed thread; stale running snapshots are guarded in track_collab_item.
+                self.terminal_children.remove(thread);
+                self.pending_children.insert(thread.to_owned());
             }
             "turn/completed" | "thread/closed" | "thread/deleted" => {
                 self.terminal_children.insert(thread.to_owned());
@@ -1280,8 +1287,7 @@ mod tests {
             vec![Native::ChildAgentsChanged { active: 0 }]
         );
         for stale in [
-            r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c2","type":"collabAgentToolCall","tool":"resumeAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["child1"],"agentsStates":{"child1":{"status":"running","message":null}}}}}"#,
-            r#"{"method":"turn/started","params":{"threadId":"child1","turn":{"id":"ct2","status":"inProgress"}}}"#,
+            r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c2","type":"collabAgentToolCall","tool":"spawnAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["child1"],"agentsStates":{"child1":{"status":"running","message":null}}}}}"#,
             r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c3","type":"collabAgentToolCall","tool":"closeAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["child1"],"agentsStates":{"child1":{"status":"running","message":null}}}}}"#,
         ] {
             assert!(
@@ -1298,5 +1304,97 @@ mod tests {
             .events,
             vec![Native::ChildAgentsChanged { active: 1 }]
         );
+    }
+
+    #[test]
+    fn resumed_child_reopens_terminal_state_and_blocks_parent_settlement() {
+        use crate::harness::state::{Action, Machine};
+        use crate::harness::HarnessKind;
+        use protocol::{CompletionPolicy, LifecycleEvent};
+
+        let mut codec = opened();
+        let mut machine = Machine::new(
+            HarnessKind::Codex.harness().profile,
+            CompletionPolicy::Manual,
+        );
+        let _ = machine.start("startup".into());
+
+        // Parent turn starts, spawns an explicit managed child, and the child finishes while
+        // the parent turn is still active.
+        for raw in [
+            r#"{"method":"turn/started","params":{"threadId":"th1","turn":{"id":"tu1","status":"inProgress"}}}"#,
+            r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c1","type":"collabAgentToolCall","tool":"spawnAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["child1"],"agentsStates":{"child1":{"status":"running","message":null}}}}}"#,
+            r#"{"method":"turn/completed","params":{"threadId":"child1","turn":{"id":"ct1","status":"completed"}}}"#,
+        ] {
+            let events = decode(&mut codec, raw).events;
+            for event in events {
+                let _ = machine.native(event);
+            }
+        }
+        assert_eq!(machine.open_round(), Some(1));
+
+        // The parent explicitly resumes the same managed child thread through resumeAgent.
+        let resumed = decode(
+            &mut codec,
+            r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c2","type":"collabAgentToolCall","tool":"resumeAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["child1"],"agentsStates":{"child1":{"status":"running","message":null}}}}}"#,
+        );
+        assert_eq!(
+            resumed.events,
+            vec![Native::ChildAgentsChanged { active: 1 }],
+            "a fresh resumeAgent item reopens the child instead of being suppressed as stale"
+        );
+        for event in resumed.events {
+            let _ = machine.native(event);
+        }
+
+        // The parent foreground turn finishes before the resumed child. The Round must stay
+        // open until the resumed child reaches terminal state.
+        let parent_done = decode(
+            &mut codec,
+            r#"{"method":"turn/completed","params":{"threadId":"th1","turn":{"id":"tu1","status":"completed"}}}"#,
+        );
+        assert_eq!(
+            parent_done.events,
+            vec![Native::Settled { interrupted: false }]
+        );
+        let mut settled = false;
+        for event in parent_done.events {
+            for action in machine.native(event) {
+                if matches!(
+                    action,
+                    Action::Lifecycle {
+                        event: LifecycleEvent::Settle { .. },
+                        ..
+                    }
+                ) {
+                    settled = true;
+                }
+            }
+        }
+        assert!(!settled, "resumed child must keep the parent Round open");
+        assert_eq!(machine.open_round(), Some(1));
+
+        // The resumed child starts and later completes its fresh turn.
+        for event in decode(
+            &mut codec,
+            r#"{"method":"turn/started","params":{"threadId":"child1","turn":{"id":"ct2","status":"inProgress"}}}"#,
+        )
+        .events
+        {
+            let _ = machine.native(event);
+        }
+        let child_done = decode(
+            &mut codec,
+            r#"{"method":"turn/completed","params":{"threadId":"child1","turn":{"id":"ct2","status":"completed"}}}"#,
+        );
+        assert_eq!(
+            child_done.events,
+            vec![Native::ChildAgentsChanged { active: 0 }]
+        );
+        for event in child_done.events {
+            let _ = machine.native(event);
+        }
+        assert_eq!(machine.open_round(), None);
+        assert!(machine.control_available());
     }
 }

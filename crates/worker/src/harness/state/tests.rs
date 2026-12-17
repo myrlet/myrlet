@@ -2199,6 +2199,62 @@ fn settled_round_is_final_and_late_child_events_cannot_mutate_it() {
 }
 
 #[test]
+fn close_keeps_its_independent_contract_while_a_child_is_active() {
+    for kind in [HarnessKind::Claude, HarnessKind::Codex] {
+        // An active foreground turn still drains before Close settles closed, but the
+        // tracked child does not hold the execution open.
+        let mut active = started_policy(kind, CompletionPolicy::Manual);
+        if kind == HarnessKind::Claude {
+            let _ = active.native(Native::Capabilities {
+                steer: true,
+                interrupt: true,
+            });
+        }
+        active.native(Native::TurnStarted);
+        active.native(children(1));
+        let close_actions = active.control(1, &close("close-active"));
+        assert_eq!(reply(&close_actions, 1).outcome, ControlOutcome::Accepted);
+        assert!(
+            !closes(&close_actions),
+            "{kind:?}: active turn still drains"
+        );
+        let settled = active.native(Native::Settled { interrupted: false });
+        assert_eq!(
+            settles(&settled),
+            vec![(1, RoundEndReason::Closed, 0)],
+            "{kind:?}: Close settles closed without waiting for the active child"
+        );
+        assert!(closes(&settled));
+        assert!(has_close_grace(&settled));
+        assert_eq!(active.open_round(), None);
+
+        // With the foreground turn already complete, a latched Close settles closed
+        // immediately even though the explicit child is still active.
+        let mut idle = started_policy(kind, CompletionPolicy::Manual);
+        if kind == HarnessKind::Claude {
+            let _ = idle.native(Native::Capabilities {
+                steer: true,
+                interrupt: true,
+            });
+        }
+        idle.native(Native::TurnStarted);
+        idle.native(children(1));
+        let parent_done = idle.native(Native::Settled { interrupted: false });
+        assert!(settles(&parent_done).is_empty());
+        let close_actions = idle.control(1, &close("close-idle"));
+        assert_eq!(reply(&close_actions, 1).outcome, ControlOutcome::Accepted);
+        assert_eq!(
+            settles(&close_actions),
+            vec![(1, RoundEndReason::Closed, 0)],
+            "{kind:?}: Close does not become a child-drain barrier"
+        );
+        assert!(closes(&close_actions));
+        assert!(has_close_grace(&close_actions));
+        assert_eq!(idle.open_round(), None);
+    }
+}
+
+#[test]
 fn interrupt_keeps_its_existing_contract_while_a_child_is_active() {
     let mut machine = started_policy(HarnessKind::Codex, CompletionPolicy::Manual);
     machine.native(Native::TurnStarted);

@@ -78,13 +78,18 @@ impl Machine {
             self.start_closing();
             return;
         }
+        if self.close_requested {
+            // Close keeps its independent contract: after the active turn and accepted
+            // Steers/queue drain, it settles closed without waiting for child completion.
+            self.settle_round(protocol::RoundEndReason::Closed);
+            self.start_closing();
+            return;
+        }
         if self.children_pending() {
             // The foreground turn finished, but an explicitly tracked child agent is active.
             return;
         }
-        if self.close_requested
-            || (self.completion_policy == CompletionPolicy::Auto && !self.interrupted_idle)
-        {
+        if self.completion_policy == CompletionPolicy::Auto && !self.interrupted_idle {
             self.settle_round(protocol::RoundEndReason::Closed);
             self.start_closing();
         } else {
