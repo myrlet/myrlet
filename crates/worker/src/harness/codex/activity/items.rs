@@ -84,6 +84,10 @@ impl CodexParser {
         };
         let key = format!("codex:{id}");
         let key_for_pending = key.clone();
+        let previous_timestamp = self.started.get(&key).and_then(|event| event.timestamp_ms);
+        let timestamp_ms = crate::activity::time::field_ms(item, "startedAtMs")
+            .or(previous_timestamp)
+            .or_else(|| crate::activity::time::field_ms(item, "completedAtMs"));
         let is_tool = is_tool_item(kind);
         if is_tool && self.terminal.contains(&key) {
             return;
@@ -99,7 +103,7 @@ impl CodexParser {
         };
 
         if !is_known_item(kind) {
-            self.unknown_item(kind, id, status, out);
+            self.unknown_item(kind, id, status, timestamp_ms, out);
             return;
         }
 
@@ -240,6 +244,7 @@ impl CodexParser {
             _ => unreachable!("known item kinds are matched"),
         };
         let mut event = event;
+        event.timestamp_ms = timestamp_ms;
         event.source_type = Some(kind.to_owned());
         event.source_id = Some(id.to_owned());
         if terminal {
@@ -257,6 +262,7 @@ impl CodexParser {
         kind: &str,
         id: &str,
         status: ActivityStatus,
+        timestamp_ms: Option<i64>,
         out: &mut Vec<ActivityEvent>,
     ) {
         let seen_key = format!("{kind}:{id}");
@@ -269,6 +275,7 @@ impl CodexParser {
         };
         let mut event = ActivityEvent::new(p::ActivityData::Unknown(p::UnknownData { count }));
         event.key = Some(format!("unk:{kind}:{id}"));
+        event.timestamp_ms = timestamp_ms;
         event.source_type = Some(kind.to_owned());
         event.source_id = Some(id.to_owned());
         // An unknown item that is still in flight stays open until its completion.

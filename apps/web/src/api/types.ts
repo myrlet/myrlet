@@ -357,6 +357,8 @@ export interface ActivityEnvelope {
   parentSeq?: number | null;
   /** Source time in Unix milliseconds; absent when the source provides none. */
   timestampMs?: number | null;
+  /** First Hub receipt time in Unix milliseconds; Hub-assigned and immutable after insert. */
+  receivedAtMs?: number | null;
   sourceType?: string | null;
   sourceSubtype?: string | null;
   sourceId?: string | null;

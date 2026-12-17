@@ -108,6 +108,35 @@ fn activity_items_carry_optional_round_provenance() {
 }
 
 #[test]
+fn activity_items_expose_source_and_hub_receipt_time_independently() {
+    let mut item = ActivityItem::new(
+        0,
+        ActivityData::Message(MessageData {
+            role: MessageRole::Assistant,
+            status: ActivityStatus::Completed,
+            text: "hello".into(),
+            is_synthetic: None,
+        }),
+    );
+    let unknown = serde_json::to_value(&item).unwrap();
+    assert!(unknown.get("timestampMs").is_none());
+    assert!(unknown.get("receivedAtMs").is_none());
+
+    item.timestamp_ms = Some(1_797_120_311_000);
+    item.received_at_ms = Some(1_797_120_311_500);
+    let value = serde_json::to_value(&item).unwrap();
+    assert_eq!(value["timestampMs"], 1_797_120_311_000i64);
+    assert_eq!(value["receivedAtMs"], 1_797_120_311_500i64);
+    assert_eq!(serde_json::from_value::<ActivityItem>(value).unwrap(), item);
+
+    // Workers may not supply the Hub-assigned receipt; the store rejects it at upload.
+    assert!(item.validate_received_at_ms().is_err());
+    item.received_at_ms = None;
+    assert!(item.validate_received_at_ms().is_ok());
+    assert!(item.timestamp_ms.is_some());
+}
+
+#[test]
 fn output_is_the_canonical_final_output_kind() {
     let output = ActivityItem::new(
         8,

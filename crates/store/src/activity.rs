@@ -3,9 +3,11 @@
 //! `POST /v1/worker/tasks/{taskId}/activity` upserts every item by `(task_id, seq)`, so a
 //! replay is never duplicated and an item first uploaded `running` is replaced when it ends.
 //! The Hub stores the canonical wire JSON verbatim and never interprets any Harness format.
-//! The run record merges field by field on the Task's claim row. Activity is Task-scoped:
-//! its optional Round provenance is immutable attribution metadata, never a foreign key or
-//! a dependency on Round arrival.
+//! The first successful insert assigns the Hub receipt time; later updates, retries and
+//! replays preserve it, and historical rows with no receipt stay unknown. The run record
+//! merges field by field on the Task's claim row. Activity is Task-scoped: its optional
+//! Round provenance is immutable attribution metadata, never a foreign key or a dependency on
+//! Round arrival.
 
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -27,7 +29,8 @@ fn stored_i64(value: u64, field: &str) -> Result<i64, StoreError> {
         .map_err(|_| StoreError::invalid(format!("activity {field} is out of range")))
 }
 
-/// The canonical stored form of one item.
+/// The canonical stored form of one item. `receivedAtMs` is a Hub-owned column, never part
+/// of the stored payload.
 fn payload_json(item: &ActivityItem) -> Result<String, StoreError> {
     serde_json::to_string(item)
         .map_err(|error| StoreError::corrupt(format!("activity item could not be stored: {error}")))
@@ -35,15 +38,20 @@ fn payload_json(item: &ActivityItem) -> Result<String, StoreError> {
 
 /// Upsert one item by `(task_id, seq)`; returns whether the stored row changed.
 ///
-/// Attribution is bound at first observation and immutable on upsert. A replay with the same
-/// optional attribution replaces the payload; a different optional attribution is refused
-/// without overwriting the stored item.
+/// Attribution is bound at first observation and immutable on upsert. The first insert also
+/// records the Hub receipt time; a conflict update never rewrites it, so an update, retry,
+/// replay, reconnection or restart sees the original receipt, and a historical NULL stays
+/// NULL. A replay with the same optional attribution replaces the payload; a different
+/// optional attribution or a Worker-supplied receipt is refused without overwriting.
 pub(crate) fn upsert_item(
     conn: &Connection,
     task_id: &TaskId,
     item: &ActivityItem,
+    received_at_ms: i64,
 ) -> Result<bool, StoreError> {
     item.validate_round_number().map_err(StoreError::invalid)?;
+    item.validate_received_at_ms()
+        .map_err(StoreError::invalid)?;
     let seq = stored_i64(item.seq, "sequence")?;
     if let Some(existing) = conn
         .query_row(
@@ -64,8 +72,8 @@ pub(crate) fn upsert_item(
     }
     let payload = payload_json(item)?;
     let changed = conn.execute(
-        "INSERT INTO task_activity (task_id, seq, parent_seq, payload_json) \
-         VALUES (?1, ?2, ?3, ?4) \
+        "INSERT INTO task_activity (task_id, seq, parent_seq, payload_json, received_at_ms) \
+         VALUES (?1, ?2, ?3, ?4, ?5) \
          ON CONFLICT(task_id, seq) DO UPDATE SET \
          parent_seq = excluded.parent_seq, \
          payload_json = excluded.payload_json \
@@ -77,7 +85,8 @@ pub(crate) fn upsert_item(
             item.parent_seq
                 .map(|parent| stored_i64(parent, "parent sequence"))
                 .transpose()?,
-            payload
+            payload,
+            received_at_ms
         ],
     )?;
     Ok(changed > 0)
@@ -112,7 +121,9 @@ fn merge_run(
 /// Store one Activity upload for a Task this Worker claimed.
 ///
 /// Activity never changes Task status; the event is emitted only when something changed.
-/// Accepted results and other draining reports remain writable after a Task is cancelled.
+/// Every new row in this batch shares the Hub commit time as its first receipt; updates and
+/// no-op replays keep the stored receipt. Accepted results and other draining reports remain
+/// writable after a Task is cancelled.
 pub fn record_activity(
     conn: &mut Connection,
     worker_id: &WorkerId,
@@ -125,7 +136,7 @@ pub fn record_activity(
     crate::access::require_claimant(&tx, &task, worker_id)?;
     let mut activity_changed = false;
     for item in &request.items {
-        activity_changed |= upsert_item(&tx, task_id, item)?;
+        activity_changed |= upsert_item(&tx, task_id, item, now_ms)?;
     }
     let mut run_changed = false;
     if let Some(run) = &request.run {
@@ -155,7 +166,9 @@ pub fn record_activity(
 /// Read a `seq`-ordered activity page after `after`, bounded by `limit`.
 ///
 /// `after` is exclusive; `None` starts before the first item (sequence `0`).
-/// The page is the whole Task. Activity is not filtered by Round.
+/// The page is the whole Task. Activity is not filtered by Round. Both the native source
+/// time and the first Hub receipt time remain independent optional values; neither affects
+/// ordering or pagination.
 pub fn read_activity(
     conn: &Connection,
     task_id: &TaskId,
@@ -170,7 +183,7 @@ pub fn read_activity(
         .transpose()?
         .unwrap_or(-1);
     let mut stmt = conn.prepare(
-        "SELECT seq, payload_json FROM task_activity \
+        "SELECT seq, received_at_ms, payload_json FROM task_activity \
          WHERE task_id = ?1 AND seq > ?2 \
          ORDER BY seq ASC LIMIT ?3",
     )?;
@@ -180,21 +193,22 @@ pub fn read_activity(
             lower,
             i64::try_from(fetch).unwrap_or(i64::MAX)
         ],
-        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+        |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Option<i64>>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        },
     )?;
     let mut items = Vec::new();
     let mut bytes = 0;
     let mut truncated = false;
     for row in rows {
-        let (seq, payload) = row?;
-        bytes += payload.len() + 1;
-        if items.len() >= limit || (!items.is_empty() && bytes > protocol::MAX_REQUEST_BODY_BYTES) {
-            truncated = true;
-            break;
-        }
+        let (seq, received_at_ms, payload) = row?;
         let expected_seq = u64::try_from(seq)
             .map_err(|_| StoreError::corrupt("stored activity sequence is negative"))?;
-        let item: ActivityItem = serde_json::from_str(&payload).map_err(|error| {
+        let mut item: ActivityItem = serde_json::from_str(&payload).map_err(|error| {
             StoreError::corrupt(format!("stored activity item is unreadable: {error}"))
         })?;
         // The stored discriminator and the full payload must agree with the row.
@@ -202,6 +216,19 @@ pub fn read_activity(
             return Err(StoreError::corrupt(format!(
                 "stored activity row {expected_seq} does not match its payload"
             )));
+        }
+        // The receipt lives in its own immutable column, never in the stored payload.
+        item.received_at_ms = received_at_ms;
+        let encoded_len = serde_json::to_string(&item)
+            .map_err(|error| {
+                StoreError::corrupt(format!("stored activity item is unreadable: {error}"))
+            })?
+            .len()
+            + 1;
+        bytes += encoded_len;
+        if items.len() >= limit || (!items.is_empty() && bytes > protocol::MAX_REQUEST_BODY_BYTES) {
+            truncated = true;
+            break;
         }
         items.push(item);
     }

@@ -106,6 +106,8 @@ struct MessageState {
     /// The echoed startup prompt is not an Activity item.
     suppressed: bool,
     blocks: Vec<BlockState>,
+    /// The message's native timestamp, retained for block updates and tool calls.
+    timestamp_ms: Option<i64>,
 }
 
 enum BlockState {
@@ -127,6 +129,8 @@ struct ToolState {
     name: String,
     input: Option<Value>,
     progress: Option<String>,
+    /// Native start time retained across tool execution updates and completion.
+    timestamp_ms: Option<i64>,
 }
 
 impl PiParser {
@@ -139,6 +143,8 @@ impl PiParser {
         let Some(obj) = value.as_object() else {
             return;
         };
+        let timestamp = Self::native_timestamp_ms(obj);
+        let before = out.len();
         match string_field(obj, "type") {
             Some("session") => {
                 if let Some(id) = string_field(obj, "id") {
@@ -216,6 +222,18 @@ impl PiParser {
             Some(other) => self.unknown_type(other, string_field(obj, "subtype"), out),
             None => {}
         }
+        for event in &mut out[before..] {
+            if event.timestamp_ms.is_none() {
+                event.timestamp_ms = timestamp;
+            }
+        }
+    }
+
+    /// A native top-level timestamp from a Pi RPC record, when present.
+    pub(super) fn native_timestamp_ms(obj: &Map<String, Value>) -> Option<i64> {
+        ["timestamp", "timestampMs", "startedAtMs"]
+            .iter()
+            .find_map(|key| crate::activity::time::field_ms(obj, key))
     }
 
     fn start_session(&mut self, out: &mut Vec<ActivityEvent>) {

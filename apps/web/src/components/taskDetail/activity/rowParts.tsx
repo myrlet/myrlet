@@ -6,6 +6,10 @@ import {
   MessageSquare, Milestone, Terminal, Search, File, Wrench, type LucideIcon,
 } from "lucide-react";
 import type { ActivityKind } from "../../../api/types";
+import {
+  activityDisplayTime,
+  activityTimeSourceLabel,
+} from "../activityFacts";
 
 const icons: Record<ActivityKind, LucideIcon> = {
   lifecycle: Milestone,
@@ -47,23 +51,52 @@ const clock = new Intl.DateTimeFormat(undefined, {
   second: "2-digit",
 });
 
-export function ActivityTime({ ms, source }: { ms?: number | null; source?: string }) {
+export function ActivityTime({
+  ms,
+  source,
+  timeSource,
+}: {
+  ms?: number | null;
+  source?: string;
+  timeSource?: "source" | "receipt";
+}) {
   if (ms == null) return null;
   const date = new Date(ms);
   if (!Number.isFinite(date.getTime())) return null;
+  const timeLabel = timeSource ? activityTimeSourceLabel(timeSource) : null;
+  const readable = [clock.format(date), timeLabel, source].filter(Boolean).join(" · ");
   return (
-    <time className="activity-clock tabular" dateTime={date.toISOString()} title={[date.toLocaleString(), source].filter(Boolean).join(" · ")}>
+    <time
+      className="activity-clock tabular"
+      dateTime={date.toISOString()}
+      title={[date.toLocaleString(), timeLabel, source].filter(Boolean).join(" · ")}
+      aria-label={readable}
+      data-time-source={timeSource}
+    >
       {clock.format(date)}
     </time>
   );
 }
 
-export function ActivityStamp({ ms, seq, round }: { ms?: number | null; seq: number; round?: number | null }) {
+export function ActivityStamp({
+  timestampMs,
+  receivedAtMs,
+  seq,
+  round,
+}: {
+  timestampMs?: number | null;
+  receivedAtMs?: number | null;
+  seq: number;
+  round?: number | null;
+}) {
   const sequence = `#${String(seq).padStart(3, "0")}`;
   const source = round == null ? sequence : `${sequence} · Round ${round}`;
+  const time = activityDisplayTime({ timestampMs, receivedAtMs });
+  const timeSource = time?.source ?? "sequence";
+  const title = time == null ? source : `${activityTimeSourceLabel(time.source)} · ${source}`;
   return (
-    <span className="log-time" title={source}>
-      {ms == null ? sequence : <ActivityTime ms={ms} source={source} />}
+    <span className="log-time" title={title} data-time-source={timeSource}>
+      {time == null ? sequence : <ActivityTime ms={time.ms} source={source} timeSource={time.source} />}
       {round != null && <span className="log-source">{round < 100 ? `Round ${round}` : `R${round}`}</span>}
     </span>
   );
@@ -71,6 +104,7 @@ export function ActivityStamp({ ms, seq, round }: { ms?: number | null; seq: num
 
 interface RowHeaderProps {
   readonly timestampMs?: number | null;
+  readonly receivedAtMs?: number | null;
   readonly seq: number;
   readonly label: string;
   readonly preview: string | null;
@@ -90,6 +124,7 @@ interface RowHeaderProps {
 export function RowHeader({
   seq,
   timestampMs,
+  receivedAtMs,
   label,
   preview,
   statusLabel,
@@ -110,7 +145,12 @@ export function RowHeader({
   const compactCommand = glyph === Terminal && !!preview;
   const content = (
     <>
-      <ActivityStamp ms={timestampMs} seq={seq} round={roundNumber} />
+      <ActivityStamp
+        timestampMs={timestampMs}
+        receivedAtMs={receivedAtMs}
+        seq={seq}
+        round={roundNumber}
+      />
       <ActivityIcon kind={errorKind ? "error" : kind} label={error ?? label} glyph={glyph} />
       {kind === "toolCall" && preview && !compactCommand && <span className="log-tool" title={label}>{label}</span>}
       <span className="log-summary" title={preview ?? label}>

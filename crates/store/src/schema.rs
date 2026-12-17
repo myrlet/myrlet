@@ -192,10 +192,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_task_rounds_open
 -- Task-global Activity sequence. The canonical payload carries optional Round provenance;
 -- the row has no Round foreign-key dependency.
 CREATE TABLE IF NOT EXISTS task_activity (
-    task_id      TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-    seq          INTEGER NOT NULL,
-    parent_seq   INTEGER,
-    payload_json TEXT NOT NULL,
+    task_id        TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    seq            INTEGER NOT NULL,
+    parent_seq     INTEGER,
+    payload_json   TEXT NOT NULL,
+    -- Hub-assigned first-successful-insert receipt time. Immutable on upsert; historical
+    -- rows with unknown receipt stay NULL and are never backfilled.
+    received_at_ms INTEGER,
     PRIMARY KEY (task_id, seq)
 );
 

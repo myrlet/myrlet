@@ -1,19 +1,28 @@
 import { isPlainKey } from "../../shared/ui/isPlainKey";
 import { useMemo, useRef, useState, type PointerEvent, type RefObject } from "react";
 import type { ActivityItem } from "../../api/types";
-import { activityLabel, activityPreview, logKind, reportedError } from "./activityFacts";
+import {
+  activityDisplayTime,
+  activityLabel,
+  activityPreview,
+  logKind,
+  reportedError,
+} from "./activityFacts";
 import { useActivityViewport } from "./useActivityViewport";
 import { ActivityTime } from "./activity/rowParts";
 
 // Use time when the full range is timed. Otherwise preserve source order, including untimed events.
 function density(ordered: readonly ActivityItem[], width: number) {
-  const timed = ordered.every((item, i) => item.timestampMs != null && (!i || item.timestampMs >= ordered[i - 1].timestampMs!));
-  const start = ordered[0]?.timestampMs ?? 0;
-  const span = (ordered.at(-1)?.timestampMs ?? start) - start;
+  const times = ordered.map((item) => activityDisplayTime(item)?.ms ?? null);
+  const timed = times.every(
+    (ms, i): ms is number => ms != null && (!i || ms >= times[i - 1]!),
+  );
+  const start = times[0] ?? 0;
+  const span = (times.at(-1) ?? start) - start;
   const slots = Math.max(1, Math.min(144, width ? Math.floor(width / 4) : 144, ordered.length));
   const bins = Array.from({ length: slots }, () => ({ count: 0, error: -1, message: -1 }));
   const positions = ordered.map((item, i) => {
-    const x = timed && span > 0 ? (item.timestampMs! - start) / span : i / Math.max(1, ordered.length - 1);
+    const x = timed && span > 0 ? (times[i]! - start) / span : i / Math.max(1, ordered.length - 1);
     const bin = bins[Math.round(x * (slots - 1))];
     // Without timestamps, equal-sized sequence buckets have no time density.
     // Measure substantive events and leave lifecycle boundaries on the baseline.
@@ -140,21 +149,24 @@ export function ActivitySpark({
           right: `${(1 - positions[end]) * 100}%`,
         }} />
       )}
-      {active && hover != null && (
+      {active && hover != null && (() => {
+        const activeTime = activityDisplayTime(active);
+        return (
         <span
           className="spark-preview"
           data-above={hover <= first + 1 || undefined}
           style={{ left: `${positions[hover] * 100}%`, transform: `translateX(-${positions[hover] * 100}%)` }}
         >
           #{active.seq} ·{" "}
-          {active.timestampMs != null && (
+          {activeTime != null && (
             <>
-              <ActivityTime ms={active.timestampMs} /> ·{" "}
+              <ActivityTime ms={activeTime.ms} timeSource={activeTime.source} /> ·{" "}
             </>
           )}
           {logKind(active)} · {activityPreview(active)?.slice(0, 100) || activityLabel(active)}
         </span>
-      )}
+        );
+      })()}
     </div>
   );
 }

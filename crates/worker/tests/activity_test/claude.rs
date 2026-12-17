@@ -141,3 +141,99 @@ fn claude_stream_projects_native_tool_calls_and_turns() {
         "the first init fixes the run session; later records do not move it"
     );
 }
+
+#[test]
+fn claude_native_timestamps_map_from_written_at_and_timestamp() {
+    use serde_json::json;
+
+    let stream = [
+        json!({"type":"system","subtype":"init","model":"m","session_id":"s",
+               "written_at":"2026-12-17T10:00:00.250Z"}),
+        json!({"type":"assistant","uuid":"a1","written_at":"2026-12-17T10:00:01.000Z",
+        "message":{"content":[
+            {"type":"text","text":"working"},
+            {"type":"tool_use","id":"t1","name":"Bash","input":{"command":"true"}}
+        ]}}),
+        json!({"type":"user","uuid":"u1","written_at":"2026-12-17T10:00:02.500Z",
+        "message":{"content":[
+            {"type":"tool_result","tool_use_id":"t1","content":"ok","is_error":false}
+        ]}}),
+        json!({"type":"assistant","uuid":"a2",
+               "timestamp":"2026-12-17T10:00:03.000Z",
+               "written_at":"1970-01-01T00:00:00.000Z",
+               "message":{"content":[{"type":"text","text":"DONE"}]}}),
+        json!({"type":"assistant","uuid":"unused",
+               "message":{"content":[{"type":"text","text":"untimed"}]}}),
+        json!({"type":"assistant","uuid":"invalid",
+               "written_at":"not-a-timestamp",
+               "message":{"content":[{"type":"text","text":"invalid time"}]}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Claude, &stream);
+
+    let init = events
+        .iter()
+        .find(|event| matches!(
+            &event.data,
+            p::ActivityData::Lifecycle(data)
+                if data.scope == p::LifecycleScope::Session && data.phase == p::LifecyclePhase::Start
+        ))
+        .expect("session start");
+    assert_eq!(init.timestamp_ms, Some(1_797_501_600_250));
+
+    let working = events
+        .iter()
+        .find(|event| {
+            matches!(
+                &event.data,
+                p::ActivityData::Message(data) if data.text == "working"
+            )
+        })
+        .expect("assistant text");
+    assert_eq!(working.timestamp_ms, Some(1_797_501_601_000));
+
+    let tool_events: Vec<_> = events
+        .iter()
+        .filter(
+            |event| matches!(&event.data, p::ActivityData::ToolCall(data) if data.name == "Bash"),
+        )
+        .collect();
+    assert_eq!(tool_events.len(), 2);
+    assert_eq!(tool_events[0].timestamp_ms, Some(1_797_501_601_000));
+    assert_eq!(
+        tool_events[1].timestamp_ms,
+        Some(1_797_501_601_000),
+        "completion keeps the logical tool item's native start time"
+    );
+
+    let done = events
+        .iter()
+        .find(|event| {
+            matches!(
+                &event.data,
+                p::ActivityData::Message(data) if data.text == "DONE"
+            )
+        })
+        .expect("DONE message");
+    assert_eq!(
+        done.timestamp_ms,
+        Some(1_797_501_603_000),
+        "native timestamp wins over written_at"
+    );
+
+    for text in ["untimed", "invalid time"] {
+        let event = events
+            .iter()
+            .find(|event| {
+                matches!(
+                    &event.data,
+                    p::ActivityData::Message(data) if data.text == text
+                )
+            })
+            .expect("message");
+        assert_eq!(event.timestamp_ms, None, "{text}");
+    }
+}

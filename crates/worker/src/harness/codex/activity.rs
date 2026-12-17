@@ -172,6 +172,7 @@ impl CodexParser {
             return;
         };
         let params = obj.get("params").and_then(Value::as_object);
+        let emitted_at_ms = crate::activity::time::field_ms(obj, "emittedAtMs");
         let addressed = params.and_then(|params| string_field(params, "threadId"));
         if addressed.is_some_and(|thread| !self.is_own(thread)) {
             return; // another thread's turn or item
@@ -313,6 +314,9 @@ impl CodexParser {
             other => self.unknown_type(other, None, out),
         }
         for event in &mut out[before..] {
+            if event.timestamp_ms.is_none() {
+                event.timestamp_ms = emitted_at_ms;
+            }
             if let p::ActivityData::Lifecycle(lifecycle) = &event.data {
                 event.source_type = Some(method.to_owned());
                 event.source_id = match lifecycle.scope {

@@ -27,9 +27,20 @@ impl PiParser {
         let output = msg.get("content").and_then(text_content);
         let is_error = msg.get("isError").and_then(Value::as_bool);
         let duration = first_u64(msg, &["durationMs", "duration_ms"]);
-        if let Some(event) =
-            self.tool_event(id, ActivityStatus::Completed, output, is_error, duration)
-        {
+        let timestamp = super::messages::timestamp_of(msg);
+        if let Some(state) = self.tools.get_mut(id) {
+            if state.timestamp_ms.is_none() {
+                state.timestamp_ms = timestamp;
+            }
+        }
+        if let Some(event) = self.tool_event(
+            id,
+            ActivityStatus::Completed,
+            output,
+            is_error,
+            duration,
+            timestamp,
+        ) {
             self.completed_tools.insert(id.to_owned());
             out.push(event);
         }
@@ -47,7 +58,8 @@ impl PiParser {
             .or_else(|| obj.get("arguments"))
             .cloned()
             .unwrap_or(Value::Null);
-        self.upsert_tool(id, name, &args, ActivityStatus::Running, out);
+        let timestamp = super::messages::timestamp_of(obj);
+        self.upsert_tool(id, name, &args, ActivityStatus::Running, timestamp, out);
     }
 
     pub(super) fn tool_update(&mut self, obj: &Map<String, Value>, out: &mut Vec<ActivityEvent>) {
@@ -62,10 +74,16 @@ impl PiParser {
             .or_else(|| first_string(obj, &["progress"]))
             .map(|text| bounded(text, 1024))
             .unwrap_or_else(|| "progress reported".to_owned());
+        let timestamp = super::messages::timestamp_of(obj);
         if let Some(state) = self.tools.get_mut(id) {
             state.progress = Some(progress);
+            if state.timestamp_ms.is_none() {
+                state.timestamp_ms = timestamp;
+            }
         }
-        if let Some(event) = self.tool_event(id, ActivityStatus::Running, None, None, None) {
+        if let Some(event) =
+            self.tool_event(id, ActivityStatus::Running, None, None, None, timestamp)
+        {
             out.push(event);
         }
     }
@@ -76,6 +94,7 @@ impl PiParser {
         };
         // A completion-only observation still renders its specialized kind when the source
         // supplies the tool name and arguments.
+        let timestamp = super::messages::timestamp_of(obj);
         if !self.tools.contains_key(id) {
             if let Some(name) = string_field(obj, "toolName").or_else(|| string_field(obj, "name"))
             {
@@ -84,7 +103,13 @@ impl PiParser {
                     .or_else(|| obj.get("arguments"))
                     .cloned()
                     .unwrap_or(Value::Null);
-                self.tools.insert(id.to_owned(), tool_state(name, &args));
+                self.tools
+                    .insert(id.to_owned(), tool_state(name, &args, timestamp));
+            }
+        }
+        if let Some(state) = self.tools.get_mut(id) {
+            if state.timestamp_ms.is_none() {
+                state.timestamp_ms = timestamp;
             }
         }
         let is_error = obj.get("isError").and_then(Value::as_bool);
@@ -94,9 +119,14 @@ impl PiParser {
             .and_then(|result| result.get("content"))
             .and_then(text_content)
             .or_else(|| obj.get("result").and_then(text_content));
-        if let Some(event) =
-            self.tool_event(id, ActivityStatus::Completed, output, is_error, duration)
-        {
+        if let Some(event) = self.tool_event(
+            id,
+            ActivityStatus::Completed,
+            output,
+            is_error,
+            duration,
+            timestamp,
+        ) {
             self.completed_tools.insert(id.to_owned());
             out.push(event);
         }
@@ -109,12 +139,18 @@ impl PiParser {
         name: &str,
         args: &Value,
         status: ActivityStatus,
+        timestamp: Option<i64>,
         out: &mut Vec<ActivityEvent>,
     ) {
         if !self.tools.contains_key(id) {
-            self.tools.insert(id.to_owned(), tool_state(name, args));
+            self.tools
+                .insert(id.to_owned(), tool_state(name, args, timestamp));
+        } else if let Some(state) = self.tools.get_mut(id) {
+            if state.timestamp_ms.is_none() {
+                state.timestamp_ms = timestamp;
+            }
         }
-        if let Some(event) = self.tool_event(id, status, None, None, None) {
+        if let Some(event) = self.tool_event(id, status, None, None, None, timestamp) {
             out.push(event);
         }
     }
@@ -127,15 +163,18 @@ impl PiParser {
         output: Option<String>,
         is_error: Option<bool>,
         duration: Option<u64>,
+        timestamp: Option<i64>,
     ) -> Option<ActivityEvent> {
         let key = Some(format!("pi-tool:{id}"));
         let source = Some(id.to_owned());
         let state = self.tools.get(id);
+        let retained_timestamp = state.and_then(|state| state.timestamp_ms);
         let mut event = match state {
             Some(ToolState {
                 name,
                 input,
                 progress,
+                timestamp_ms: _,
             }) => tool_call_event(
                 key,
                 p::ToolCallData {
@@ -167,6 +206,7 @@ impl PiParser {
                 )
             }
         };
+        event.timestamp_ms = retained_timestamp.or(timestamp);
         event.source_type = Some("tool_execution".to_owned());
         event.source_id = source;
         Some(event)
@@ -213,9 +253,20 @@ impl PiParser {
                 }
                 let output = block.get("content").and_then(text_content);
                 let is_error = block.get("isError").and_then(Value::as_bool);
-                if let Some(event) =
-                    self.tool_event(id, ActivityStatus::Completed, output, is_error, None)
-                {
+                let timestamp = super::messages::timestamp_of(message);
+                if let Some(state) = self.tools.get_mut(id) {
+                    if state.timestamp_ms.is_none() {
+                        state.timestamp_ms = timestamp;
+                    }
+                }
+                if let Some(event) = self.tool_event(
+                    id,
+                    ActivityStatus::Completed,
+                    output,
+                    is_error,
+                    None,
+                    timestamp,
+                ) {
                     self.completed_tools.insert(id.to_owned());
                     out.push(event);
                 }
@@ -224,10 +275,11 @@ impl PiParser {
     }
 }
 
-fn tool_state(name: &str, args: &Value) -> ToolState {
+fn tool_state(name: &str, args: &Value, timestamp_ms: Option<i64>) -> ToolState {
     ToolState {
         name: name.into(),
         input: input_value(Some(args)),
         progress: None,
+        timestamp_ms,
     }
 }
