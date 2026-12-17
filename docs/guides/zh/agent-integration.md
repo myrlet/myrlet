@@ -137,13 +137,13 @@ myrlet --json watch '<task-id>' --round 2 --timeout 600
 
 ### 9. 运行开发与审查循环
 
-对于可重复的开发流程，保留一个常驻审查任务，并为每个变更保留一个开发任务。通过 `myrlet --json list workers` 找到持有审查账号 capability 的审查 Worker；不要把 Worker ID 写死在常驻规则里。常驻审查任务是该 Worker 上带已知标签（例如 `review`）的活动任务，使用 `manual` 结束策略，其提示词要求它在给定 head 审查追加的 PR，在结束轮次前等待所有后台工作，对阻塞性问题请求修改，否则不合并直接批准，把非阻塞发现和评论发到所引用的 issue，并让 Result 只保留审查表。只在存在 PR 时发送审查请求；把 spike 和调查交回维护者。保持恰好一个活动审查任务。
+对于可重复的开发流程，保留一个常驻审查任务，并为每个变更保留一个开发任务。通过 `myrlet --json list workers` 找到持有审查账号 capability 的审查 Worker；不要把 Worker ID 写死在常驻规则里。常驻审查任务是该 Worker 上带已知标签（例如 `review`）的活动任务，使用 `manual` 结束策略，其提示词要求它在给定 head 审查追加的 PR，在结束轮次前等待所有后台工作，仅对确实阻塞的意见请求修改，否则不合并直接批准，在引用的 issue 上评论，把值得保留的非阻塞项记录到项目既有的集中跟踪 issue（例如 `<tracking-issue>`），并让 Result 只保留审查表。只在存在 PR 时发送审查请求；把 spike 和调查交回维护者。保持恰好一个活动审查任务。
 
 1. 用 `--completion-policy manual` 提交开发任务，写明 issue 和常驻审查任务 ID。开发任务在自己的分支上打开一个 PR，并把审查请求追加到审查任务。
 2. 在当前回合用有界的定向 `myrlet --json watch <dev-id> --round <n> --timeout 600` 等待开发 Round。未指定目标的全局 `watch` 流不会自行退出；不要把它当作后台完成触发器。
 3. 开发 Round 结算后，确认其 Task Result 包含 PR URL 和 head SHA，并说明已追加审查请求。若没有，自行追加请求。
 4. 等待该 PR 在确切 head 上的审查，而不仅是等待审查任务的 Round 结算：Round 可能先结算，审查结果随后才发布。轮询 PR 审查，找到 `commit_id` 等于该 head 的审查（例如 `gh api repos/<owner>/<repo>/pulls/<n>/reviews`）。
-5. 若要求修改，用 `--after-round <n>` 把审查 URL 追加到开发任务。它会修复同一个 PR 并追加新的审查请求；回到步骤 2。
+5. 若审查因确实阻塞的意见要求修改，用 `--after-round <n>` 把审查 URL 追加到开发任务。它会修复同一个 PR 并追加新的审查请求；回到步骤 2。非阻塞建议不应单独触发返工。
 6. 若已批准，检查该 head 上的 CI 是否通过（例如 `gh pr checks <n>` 和 `gh run watch <id> --exit-status`）。若 CI 失败，把失败追加到开发任务并回到步骤 2。
 7. 批准且 CI 通过后，在 issue 上评论 PR 已准备好由维护者处理，关闭开发任务以释放其 Slot，并报告。绝不合并。
 
