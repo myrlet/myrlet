@@ -17,7 +17,7 @@
 //! soon as complete lines are seen; that offset is only a candidate checkpoint. Persist it only
 //! after all read entries have been accepted, so a failed upload is retried from the same place.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -161,6 +161,11 @@ pub struct ActivityCheckpoint {
     /// Logical items started but not yet completed, with the seq, payload and optional Round
     /// attribution they already hold.
     pub pending: Vec<PendingCorrelation>,
+    /// Minimal tombstones for terminal correlation keys with a native `sourceId`: only the
+    /// key and assigned `seq`, so late duplicates after restart cannot allocate another row or
+    /// rewrite the terminal one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub terminal: Vec<TerminalCorrelation>,
     /// Run facts observed so far (model, session). Usage is not an Activity concern.
     pub facts: RunFacts,
     /// Immutable Round collectors persisted with their observed byte intervals.
@@ -177,6 +182,14 @@ pub struct PendingCorrelation {
     pub item: ActivityItem,
 }
 
+/// One completed or interrupted correlation key retained after its item is terminal.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalCorrelation {
+    pub key: String,
+    pub seq: u64,
+}
+
 impl ActivityCheckpoint {
     /// The checkpoint of a Task that has not uploaded anything yet.
     pub fn fresh() -> Self {
@@ -184,6 +197,7 @@ impl ActivityCheckpoint {
             offset: 0,
             next_seq: 0,
             pending: Vec::new(),
+            terminal: Vec::new(),
             facts: RunFacts::default(),
             rounds: Vec::new(),
         }
@@ -206,6 +220,8 @@ pub struct ActivityTailer {
     seq_by_key: HashMap<String, ItemIdentity>,
     /// Logical items started but not yet completed, keyed by their correlation key.
     open: HashMap<String, OpenItem>,
+    /// Correlation keys whose item already reached a terminal state (completed or incomplete).
+    terminal: HashSet<String>,
     /// Immutable Round collectors from the execution boundary, persisted in the checkpoint.
     round_collectors: Vec<ActivityRoundCollector>,
     /// The Task this tailer belongs to, when bound; collectors for another Task are ignored.
@@ -224,6 +240,7 @@ impl ActivityTailer {
         let restored = checkpoint.offset > 0
             || checkpoint.next_seq > 0
             || !checkpoint.pending.is_empty()
+            || !checkpoint.terminal.is_empty()
             || checkpoint.facts != RunFacts::default();
         let mut seq_by_key = HashMap::new();
         let mut open = HashMap::new();
@@ -235,6 +252,20 @@ impl ActivityTailer {
             seq_by_key.insert(pending.key.clone(), identity);
             open.insert(pending.key, OpenItem { item: pending.item });
         }
+        let mut terminal = HashSet::new();
+        for tombstone in checkpoint.terminal {
+            if open.contains_key(&tombstone.key) {
+                continue;
+            }
+            seq_by_key.insert(
+                tombstone.key.clone(),
+                ItemIdentity {
+                    seq: tombstone.seq,
+                    round_number: None,
+                },
+            );
+            terminal.insert(tombstone.key);
+        }
         let parser = if restored {
             ActivityParser::restored(kind, checkpoint.facts)
         } else {
@@ -244,6 +275,7 @@ impl ActivityTailer {
             parser,
             seq_by_key,
             open,
+            terminal,
             round_collectors: checkpoint.rounds,
             task_id: None,
             shared_boundaries: None,
@@ -357,10 +389,24 @@ impl ActivityTailer {
             })
             .collect();
         pending.sort_by_key(|entry| entry.item.seq);
+        let mut terminal: Vec<_> = self
+            .terminal
+            .iter()
+            .filter_map(|key| {
+                self.seq_by_key
+                    .get(key)
+                    .map(|identity| TerminalCorrelation {
+                        key: key.clone(),
+                        seq: identity.seq,
+                    })
+            })
+            .collect();
+        terminal.sort_by_key(|entry| entry.seq);
         ActivityCheckpoint {
             offset: self.offset,
             next_seq: self.next_seq,
             pending,
+            terminal,
             facts: self.parser.facts().clone(),
             rounds: self.round_collectors.clone(),
         }
@@ -447,7 +493,13 @@ impl ActivityTailer {
     /// attribution and order. Restored open items carry the checkpointed payload, so this is
     /// the same finalization a non-restarted tailer produces.
     fn finalize_open(&mut self, batch: &mut ActivityBatch) {
-        let mut open: Vec<ActivityItem> = self.open.drain().map(|(_, open)| open.item).collect();
+        let mut open = Vec::with_capacity(self.open.len());
+        for (key, item) in std::mem::take(&mut self.open) {
+            if item.item.source_id.is_some() && self.seq_by_key.contains_key(&key) {
+                self.terminal.insert(key);
+            }
+            open.push(item.item);
+        }
         open.sort_by_key(|item| item.seq);
         for mut item in open {
             mark_incomplete(&mut item);
@@ -466,8 +518,12 @@ impl ActivityTailer {
         let mut positions: HashMap<u64, usize> = HashMap::new();
         for (mut event, offset) in events {
             if let Some(key) = event.key.as_deref() {
-                // A late progress/start observation must never reopen a key that already
-                // reached a terminal state (completed or incomplete).
+                // A late progress/start/completion observation must never reopen, duplicate,
+                // or overwrite a key that already reached a terminal state (completed or
+                // incomplete), including after a checkpoint restore.
+                if self.terminal.contains(key) {
+                    continue;
+                }
                 if event.status == Some(ActivityStatus::Running)
                     && self.seq_by_key.contains_key(key)
                     && !self.open.contains_key(key)
@@ -535,6 +591,11 @@ impl ActivityTailer {
             }
             Some(ActivityStatus::Completed) | Some(ActivityStatus::Incomplete) => {
                 self.open.remove(&key);
+                // Only native-ID correlations are stable across restarts. Positional fallback
+                // keys (such as Pi messages without a native id) can legitimately repeat.
+                if item.source_id.is_some() && self.seq_by_key.contains_key(&key) {
+                    self.terminal.insert(key);
+                }
             }
             None => {}
         }

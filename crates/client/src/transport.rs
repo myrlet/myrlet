@@ -6,7 +6,7 @@ use crate::error::ClientError;
 use crate::stream::{self, EventStream};
 
 /// Connect bound for every command request; it also bounds establishing the SSE stream.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Fixed command request bound (`storage.md` fixed constants: Request timeout 30 s).
 ///
 /// It covers the request after the connection is established; the long-lived SSE stream has

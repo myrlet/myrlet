@@ -359,6 +359,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
                 received_at_ms: None,
             },
         }],
+        terminal: Vec::new(),
         facts: RunFacts {
             turn_id: None,
             model: Some("model-a".to_owned()),

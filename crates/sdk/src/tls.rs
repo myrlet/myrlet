@@ -19,8 +19,8 @@ pub const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 pub enum TlsError {
     #[error("TLS configuration failed: {0}")]
     Rustls(#[from] rustls::Error),
-    #[error("hub URL {url:?} is unusable: {message}")]
-    Url { url: String, message: String },
+    #[error("hub URL is unusable: {message}")]
+    Url { message: String },
     #[error("Hub CA bundle {path:?} is unusable: {message}")]
     CaBundle { path: PathBuf, message: String },
     #[error("HTTP client setup failed: {message}")]
@@ -104,7 +104,6 @@ pub fn build_http_client(ca_file: Option<&Path>) -> Result<reqwest::Client, TlsE
 /// The host is canonicalized and trailing slashes are removed while any base path is kept.
 pub fn normalize_hub_url(raw: &str) -> Result<String, TlsError> {
     let parsed = Url::parse(raw.trim()).map_err(|error| TlsError::Url {
-        url: raw.to_owned(),
         message: error.to_string(),
     })?;
     if !matches!(parsed.scheme(), "http" | "https")
@@ -115,7 +114,6 @@ pub fn normalize_hub_url(raw: &str) -> Result<String, TlsError> {
         || parsed.fragment().is_some()
     {
         return Err(TlsError::Url {
-            url: raw.to_owned(),
             message: "expected an absolute HTTP(S) Hub URL without credentials, query, or fragment"
                 .to_owned(),
         });
@@ -126,7 +124,6 @@ pub fn normalize_hub_url(raw: &str) -> Result<String, TlsError> {
 /// `http://` → `ws://` and `https://` → `wss://`, targeting the WSS upgrade route.
 pub fn hub_ws_url(hub_http_url: &str) -> Result<String, TlsError> {
     let mut url = Url::parse(hub_http_url).map_err(|error| TlsError::Url {
-        url: hub_http_url.to_owned(),
         message: error.to_string(),
     })?;
     let scheme = match url.scheme() {
@@ -134,18 +131,15 @@ pub fn hub_ws_url(hub_http_url: &str) -> Result<String, TlsError> {
         "https" => "wss",
         other => {
             return Err(TlsError::Url {
-                url: hub_http_url.to_owned(),
                 message: format!("unsupported scheme {other:?}; use http or https"),
             })
         }
     };
     url.set_scheme(scheme).map_err(|()| TlsError::Url {
-        url: hub_http_url.to_owned(),
         message: "cannot rewrite the Hub URL scheme".to_owned(),
     })?;
     if url.host_str().is_none() {
         return Err(TlsError::Url {
-            url: hub_http_url.to_owned(),
             message: "Hub URL has no host".to_owned(),
         });
     }
@@ -185,6 +179,29 @@ fn ca_error(path: &Path, error: impl std::fmt::Display) -> TlsError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejected_hub_urls_do_not_echo_the_supplied_url_or_secrets() {
+        for raw in [
+            "https://alice:example-password@hub.example.com/base",
+            "https://hub.example.com/base?token=query-secret",
+            "https://hub.example.com/base#fragment-secret",
+            "not a url with secret",
+        ] {
+            let error = normalize_hub_url(raw).expect_err("rejected URL");
+            assert!(matches!(error, TlsError::Url { .. }));
+            let text = error.to_string();
+            assert!(!text.contains(raw), "original URL echoed: {text}");
+            for secret in [
+                "alice",
+                "example-password",
+                "query-secret",
+                "fragment-secret",
+            ] {
+                assert!(!text.contains(secret), "{secret} echoed: {text}");
+            }
+        }
+    }
 
     #[test]
     fn plaintext_warning_distinguishes_loopback_and_tls() {

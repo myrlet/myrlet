@@ -418,6 +418,20 @@ async fn admin_alone_manages_the_shared_marker_and_never_writes_content() {
             .await,
         Err(StoreError::Forbidden)
     ));
+    // A missing ID gets the same refusal before row lookup, so the status code cannot reveal
+    // whether a shared message exists.
+    assert!(matches!(
+        store
+            .inbox_update(
+                "worker-read-missing".into(),
+                caller,
+                "msg_00000000000000000000000000000000".into(),
+                UpdateMessageRequest::Read(true),
+                T0
+            )
+            .await,
+        Err(StoreError::Forbidden)
+    ));
 
     let (marked, event, replay) = store
         .inbox_update(

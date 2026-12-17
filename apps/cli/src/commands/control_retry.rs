@@ -10,14 +10,16 @@
 
 use std::time::Duration;
 
-use client::{Client, ClientError};
+use client::{Client, ClientError, CONNECT_TIMEOUT};
 use protocol::{
     ControlOutcome, ControlReason, TaskControlReply, TaskControlRequest, TaskId,
     CONTROL_REPLY_TIMEOUT_MS,
 };
 
-/// Per-attempt wait covers the Hub's full reply wait plus transport margin.
-const ATTEMPT_TIMEOUT: Duration = Duration::from_millis(CONTROL_REPLY_TIMEOUT_MS + 2_000);
+/// Per-attempt wait covers connection establishment, the Hub's full reply wait, and transport
+/// margin.
+const ATTEMPT_TIMEOUT: Duration =
+    Duration::from_millis(CONNECT_TIMEOUT.as_secs() * 1_000 + CONTROL_REPLY_TIMEOUT_MS + 2_000);
 /// Total delay budget between retries (separate from any `--wait` timeout and from the
 /// per-attempt bound above).
 const RETRY_WINDOW: Duration = Duration::from_secs(8);
@@ -139,6 +141,14 @@ mod tests {
     use protocol::ControlOperation;
     use serde_json::{json, Value};
     use tokio::net::TcpListener;
+
+    #[test]
+    fn attempt_timeout_includes_connection_establishment() {
+        assert_eq!(
+            ATTEMPT_TIMEOUT,
+            CONNECT_TIMEOUT + Duration::from_millis(CONTROL_REPLY_TIMEOUT_MS + 2_000)
+        );
+    }
 
     fn request() -> TaskControlRequest {
         TaskControlRequest {
