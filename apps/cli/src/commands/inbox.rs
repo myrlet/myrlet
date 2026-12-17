@@ -3,15 +3,18 @@
 //! Human output leads with the originating Task title and ID, then the sending Worker's
 //! name or short ID. Titles and names come only from separate authorized Hub reads.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 
 use client::Client;
+use futures::StreamExt;
 use protocol::{InboxMessage, TaskId, TaskReadResponse, WorkerId};
 
 use super::{render, runtime};
 use crate::output::{optional, sanitize_terminal};
 use crate::CliError;
+
+const MAX_TITLE_LOOKUPS: usize = 8;
 
 fn task_title(read: &TaskReadResponse) -> &str {
     match read {
@@ -30,6 +33,11 @@ async fn resolve_task_title(client: &Client, task_id: &TaskId) -> String {
     } else {
         title
     }
+}
+
+async fn resolve_title_entry(client: &Client, task_id: TaskId) -> (TaskId, String) {
+    let title = resolve_task_title(client, &task_id).await;
+    (task_id, title)
 }
 
 fn worker_label(worker_id: &WorkerId, name: Option<&str>) -> String {
@@ -67,13 +75,24 @@ pub(super) async fn list<W: Write>(
     if json {
         return render(stdout, &page, true, |_| Ok(()));
     }
-    let mut titles = Vec::with_capacity(page.messages.len());
+    let mut seen = HashSet::new();
+    let mut distinct = Vec::new();
     for item in &page.messages {
-        titles.push(resolve_task_title(client, &item.task_id).await);
+        if seen.insert(item.task_id.clone()) {
+            distinct.push(item.task_id.clone());
+        }
     }
+    let titles: HashMap<TaskId, String> = futures::stream::iter(distinct)
+        .map(|task_id| resolve_title_entry(client, task_id))
+        .buffer_unordered(MAX_TITLE_LOOKUPS)
+        .collect()
+        .await;
     let workers = worker_names(client).await;
     render(stdout, &page, false, |out| {
-        for (item, title) in page.messages.iter().zip(&titles) {
+        for item in &page.messages {
+            let title = titles
+                .get(&item.task_id)
+                .map_or_else(|| item.task_id.as_str(), String::as_str);
             let state = if item.read_at_ms.is_some() {
                 "read"
             } else {
