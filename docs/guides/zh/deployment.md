@@ -221,4 +221,4 @@ docker run -d --name myrlet-worker --restart unless-stopped \
 
 `GET /v1/health`是容器健康检查使用的未认证存活探针。调度就绪是另一项事实：Worker 在 `GET /v1/workers` 中以 `online: true` 和 `approval: "approved"` 出现。待批准的 Worker 是健康的，但不领取任何工作。监控参见[运维](operations.md)。
 
-镜像由 [`.github/workflows/docker.yml`](../../../.github/workflows/docker.yml) 在 `main`（标签 `edge` 和 `sha-*`）和 `v*` 标签（`latest` 和 semver）上发布；拉取请求会构建但不推送，以验证 Dockerfile。让 Hub 与 Worker 保持在同一标签或摘要上。
+镜像由统一的 [CI workflow](../../../.github/workflows/ci.yml) 在 `main`（标签 `edge` 和 `sha-*`）和 `v*` 标签（`latest` 和 semver）上发布。当 `main` 的已发布二进制输入发生变化时，它也会更新滚动 Edge 二进制发布。拉取请求会构建但不推送，以验证 Dockerfile。让 Hub 与 Worker 保持在同一标签或摘要上。
