@@ -20,7 +20,7 @@ import {
   reportedError,
 } from "./activityFacts";
 import { ActivityBody } from "./activity/ActivityBody";
-import { RowHeader } from "./activity/rowParts";
+import { ActivitySource, RowHeader } from "./activity/rowParts";
 
 interface ActivityRowProps {
   readonly item: ActivityItem;
@@ -117,6 +117,7 @@ export const ActivityRow = memo(function ActivityRow({
       data-expanded={expanded ? "true" : undefined}
       data-native-child={nativeChild ? "true" : undefined}
     >
+      {sourceChanged && <ActivitySource round={item.roundNumber} />}
       <RowHeader
         seq={item.seq}
         timestampMs={item.timestampMs}

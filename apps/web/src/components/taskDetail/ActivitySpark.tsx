@@ -9,7 +9,7 @@ import {
   reportedError,
 } from "./activityFacts";
 import { useActivityViewport } from "./useActivityViewport";
-import { ActivityTime } from "./activity/rowParts";
+import { ActivitySource, ActivityTime } from "./activity/rowParts";
 
 // Use time when the full range is timed. Otherwise preserve source order, including untimed events.
 function density(ordered: readonly ActivityItem[], width: number) {
@@ -38,8 +38,10 @@ export function ActivitySpark({
   items,
   listRef,
   onJump,
+  showSources,
 }: {
   items: readonly ActivityItem[];
+  showSources: boolean;
   listRef: RefObject<HTMLUListElement | null>;
   onJump: (seq: number, dragging?: boolean) => void;
 }) {
@@ -59,6 +61,7 @@ export function ActivitySpark({
   const targeted = cursor == null ? undefined : indices.get(cursor);
   const index = targeted !== undefined && (!view.width || (targeted >= first && targeted <= end))
     ? targeted : visibleIndex;
+  const source = ordered[index].roundNumber;
   const hover = preview === "keyboard" ? index : preview == null ? null : indices.get(preview);
   const active = hover == null ? undefined : ordered[hover];
   const current = ordered[index];
@@ -94,6 +97,7 @@ export function ActivitySpark({
     <div
       ref={view.strip}
       className="activity-spark"
+      data-sources={showSources || undefined}
       role="slider"
       tabIndex={0}
       aria-label={timed ? "Activity density by time" : "Activity by sequence"}
@@ -101,7 +105,7 @@ export function ActivitySpark({
       aria-valuemin={1}
       aria-valuemax={ordered.length}
       aria-valuenow={index + 1}
-      aria-valuetext={currentValueText}
+      aria-valuetext={`${source == null ? "" : `Round ${source} · `}${currentValueText}`}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -139,6 +143,7 @@ export function ActivitySpark({
         onJump(ordered[i].seq, true);
       }}
     >
+      {showSources && view.width > 0 && <ActivitySource round={ordered[first].roundNumber} />}
       {bins.map((bin, i) => (
         <i
           key={i}
@@ -162,7 +167,7 @@ export function ActivitySpark({
           data-above={hover <= first + 1 || undefined}
           style={{ left: `${positions[hover] * 100}%`, transform: `translateX(-${positions[hover] * 100}%)` }}
         >
-          #{active.seq} ·{" "}
+          {active.roundNumber != null && `Round ${active.roundNumber} · `}#{active.seq} ·{" "}
           {activeTime != null && (
             <>
               <ActivityTime ms={activeTime.ms} timeSource={activeTime.source} /> ·{" "}

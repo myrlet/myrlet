@@ -78,6 +78,12 @@ export function ActivityTime({
   );
 }
 
+export function ActivitySource({ round }: { round?: number | null }) {
+  return <span className="activity-source tabular" aria-hidden="true">
+    {round == null ? "Unknown" : `Round ${round}`}
+  </span>;
+}
+
 export function ActivityStamp({
   timestampMs,
   receivedAtMs,
@@ -97,7 +103,7 @@ export function ActivityStamp({
   return (
     <span className="log-time" title={title} data-time-source={timeSource}>
       {time == null ? sequence : <ActivityTime ms={time.ms} source={source} timeSource={time.source} />}
-      {round != null && <span className="log-source">{round < 100 ? `Round ${round}` : `R${round}`}</span>}
+      {round != null && <span className="visually-hidden">Round {round}</span>}
     </span>
   );
 }

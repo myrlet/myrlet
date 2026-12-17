@@ -1,7 +1,7 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
 // The list is ordered, so only measure the rows on either side of the viewport.
-// A collapsed reasoning group represents its full sequence range.
+// A collapsed group represents its full sequence range.
 export function boundaryRow(rows: HTMLCollection, y: number, first: boolean): Element | null {
   let low = 0;
   let high = rows.length;
@@ -13,7 +13,7 @@ export function boundaryRow(rows: HTMLCollection, y: number, first: boolean): El
   }
   const row = rows[first ? low : low - 1];
   if (!row) return null;
-  const group = row.querySelector('details[open] > .activity-reasoning-children');
+  const group = row.querySelector('details[open] > .activity-children');
   if (group && group.getBoundingClientRect().top < y && group.getBoundingClientRect().bottom > y) {
     return boundaryRow(group.children, y, first);
   }
@@ -30,7 +30,8 @@ function boundary(rows: HTMLCollection, y: number, first: boolean) {
 export function useActivityViewport(listRef: RefObject<HTMLUListElement | null>, indices: ReadonlyMap<number, number>) {
   const strip = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ first: 0, last: 0, width: 0 });
-  useLayoutEffect(() => {
+  // The list mounts after the strip. Read its ref after both siblings commit.
+  useEffect(() => {
     const list = listRef.current;
     const ruler = strip.current;
     const bar = ruler?.closest(".activity-controls");
@@ -51,7 +52,7 @@ export function useActivityViewport(listRef: RefObject<HTMLUListElement | null>,
       setView(old => old.first === first && old.last === last && old.width === width ? old : { first, last, width });
     }
     const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
-    schedule();
+    measure();
     reader.addEventListener("scroll", schedule, { passive: true });
     split?.addEventListener("scroll", schedule, { passive: true });
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);

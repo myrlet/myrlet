@@ -40,7 +40,7 @@ function restorePosition(port: HTMLElement, controls: HTMLElement, list: HTMLEle
   } else if (typeof position === "number") port.scrollTop = position;
   else {
     const item = list?.querySelector<HTMLElement>(`[data-seq="${position.seq}"]`);
-    const row = item?.closest("details:not([open]).activity-reasoning-disclosure")?.parentElement ?? item;
+    const row = item?.closest("details:not([open]).activity-disclosure")?.parentElement ?? item;
     if (!row) {
       port.scrollTop = position.top;
       return;

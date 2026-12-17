@@ -133,13 +133,55 @@
   margin: 0;
   list-style: none;
 }
-.activity-list > [data-source-change] { box-shadow: inset 0 1px var(--border-subtle); }
+/* Align the source of the first visible event with the time gutter. */
+.activity-spark[data-sources] {
+  margin-inline-start: 72px;
+  width: calc(100% - 72px);
+}
+.activity-source {
+  color: var(--text-secondary);
+  font: 550 var(--type-meta)/1 var(--font-sans);
+  white-space: nowrap;
+}
+.activity-spark .activity-source {
+  position: absolute;
+  inset-inline-start: -64px;
+  pointer-events: none;
+}
+.activity-row[data-source-change] { --source-height: 26px; }
+.activity-row > .activity-source {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: var(--source-height);
+  padding-inline-start: 8px;
+  &::after {
+    content: "";
+    flex: 1;
+    border-top: 1px solid var(--border-subtle);
+  }
+}
+.turn-boundary {
+  display: flex;
+  align-items: center;
+  height: 16px;
+  padding-inline: 8px;
+  gap: 4px;
+  color: var(--text-muted);
+  cursor: pointer;
+  &::before { content: ""; width: 36px; border-top: 1px solid var(--border-default); }
+  &:is(:hover, :focus-visible) .log-chevron { opacity: 1; }
+}
+@media (hover: hover) and (pointer: fine) {
+  .turn-boundary .log-chevron { opacity: 0; }
+}
+@media (pointer: coarse) { .turn-boundary { height: 24px; } }
 /* Keep long logs searchable and keyboard accessible while skipping offscreen
    layout. A collapsed row must forget its previously expanded height. */
-.activity-list > .activity-row:not([data-kind="message"], [data-error], .activity-reasoning-group) {
+.activity-list > .activity-row:not([data-kind="message"], [data-error], .activity-reasoning-group, .activity-turn-group) {
   content-visibility: auto;
   contain-intrinsic-block-size: auto 260px;
-  &:not([data-expanded]) { block-size: 36px; }
+  &:not([data-expanded]) { block-size: calc(36px + var(--source-height, 0px)); }
 }
 .log-line {
   width: 100%;
@@ -178,25 +220,6 @@
   font-family: var(--font-mono);
   width: 8ch;
   font-variant-numeric: tabular-nums;
-}
-/* Keep the stamp inside its original 8ch column and the 36px row. The
-   rail can be offscreen on touch or still waiting for the source page. */
-.log-source {
-  position: absolute;
-  width: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-.log-line:is(:hover, :focus) .log-time:has(.log-source) {
-  line-height: 12px;
-}
-.log-line:is(:hover, :focus) .log-source {
-  display: block;
-  position: static;
-  width: auto;
-  clip-path: none;
-  font-family: var(--font-sans);
-  color: var(--accent);
 }
 .log-kind {
   display: grid;
@@ -242,7 +265,7 @@
 }
 .log-line:is(:hover, :focus-visible) .log-chevron { opacity: 1; }
 .log-line[aria-expanded="true"] .log-chevron,
-.activity-reasoning-disclosure[open] > summary .log-chevron {
+.activity-disclosure[open] > summary .log-chevron {
   transform: rotate(90deg);
   opacity: 1;
 }
@@ -359,10 +382,10 @@
   font-size: 11px;
   cursor: pointer;
 }
-.activity-reasoning-disclosure summary {
+.activity-disclosure summary {
   list-style: none;
 }
-.activity-reasoning-disclosure summary::-webkit-details-marker {
+.activity-disclosure summary::-webkit-details-marker {
   display: none;
 }
 .activity-live-anchor {

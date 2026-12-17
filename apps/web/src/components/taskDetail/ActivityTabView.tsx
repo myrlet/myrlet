@@ -10,7 +10,7 @@ import { toggleIn } from "../../shared/toggleIn";
 import { useActivityUiCache } from "../../state/ActivityUiCacheContext";
 import type { TaskActivityState } from "../../state/useTaskActivity";
 import { useActivityScroll } from "./useActivityScroll";
-import { ActivityIcon, ActivityStamp } from "./activity/rowParts";
+import { ActivityIcon, ActivitySource, ActivityStamp } from "./activity/rowParts";
 import { ActivityRow, isExpandable } from "./ActivityRow";
 import { ActivitySpark } from "./ActivitySpark";
 import {
@@ -27,6 +27,13 @@ function reasoningGroupSummary(items: readonly ActivityItem[]): string {
   const meta = reasoningGroupMeta(items);
   const summary = `${items.length} reasoning steps · no summary supplied`;
   return meta.length > 0 ? `${summary} · ${meta.join(" · ")}` : summary;
+}
+
+// A native turn is not a Myrlet Round. Fold only plain, adjacent markers
+// from one known source. Keep stops, retries, gaps and uncertain origins visible.
+function plainTurn(item: ActivityItem, phase: "start" | "end") {
+  return item.kind === "lifecycle" && item.data.scope === "turn" && item.data.phase === phase &&
+    item.data.stopReason == null && !item.data.aborted && !item.data.willRetry;
 }
 
 export interface ActivityTabViewProps {
@@ -259,17 +266,24 @@ function ActivityTimeline({
     };
   }, [activity.items, focusSeq]);
 
-  /* Collapse only consecutive metadata-only reasoning rows. Nonempty reasoning
-     keeps its own row, and an intervening action, message, or nonempty block
-     ends the group. */
+  /* Collapse only consecutive metadata-only reasoning rows and routine turn boundaries.
+     Nonempty reasoning keeps its own row, and an intervening action, message, or
+     nonempty block ends the group. */
   const timelineEntries = useMemo(() => {
     type Entry =
       | { readonly kind: "single"; readonly item: ActivityItem }
-      | { readonly kind: "reasoningGroup"; readonly items: ActivityItem[] };
+      | { readonly kind: "reasoningGroup" | "turnBoundary"; readonly items: ActivityItem[] };
     const out: Array<Entry & { readonly sourceChanged: boolean }> = [];
     for (const [index, item] of shownItems.entries()) {
       const previous = shownItems[index - 1];
       const sourceChanged = index > 0 && (previous.roundNumber ?? null) !== (item.roundNumber ?? null);
+      if (!trimmedQuery && !groupNative && !sourceChanged && previous && item.roundNumber != null &&
+          item.seq === previous.seq + 1 && plainTurn(previous, "end") && plainTurn(item, "start") &&
+          focusSeq !== previous.seq && focusSeq !== item.seq) {
+        const last = out[out.length - 1];
+        out[out.length - 1] = { kind: "turnBoundary", items: [previous, item], sourceChanged: last.sourceChanged };
+        continue;
+      }
       if (!sourceChanged && isMetadataOnlyReasoning(item)) {
         const last = out[out.length - 1];
         if (last?.kind === "reasoningGroup") {
@@ -284,15 +298,23 @@ function ActivityTimeline({
       out.push({ kind: "single", item, sourceChanged });
     }
     return out;
-  }, [shownItems]);
+  }, [shownItems, trimmedQuery, groupNative, focusSeq]);
 
+  // A source change is evidence of provenance, not a start or end event.
+  // Keep headings inside rows so paging, the scrubber and scroll anchors still use seq.
+  const showSources = !roundScoped && (timelineEntries.some(entry => entry.sourceChanged) ||
+    (task.rounds.observed > 1 && shownItems[0]?.roundNumber != null));
   const expandable = useMemo(() => shownItems.filter(isExpandable), [shownItems]);
   const [groupOpen, setGroupOpen] = useState(false);
-  const collapse = expandable.some(item => expanded.has(item.seq)) ||
-    (groupOpen && timelineEntries.some(entry => entry.kind === "reasoningGroup"));
+  useLayoutEffect(() => {
+    setGroupOpen(!!listRef.current?.querySelector(".activity-disclosure[open]"));
+  }, [timelineEntries, listRef]);
+  const hasGroups = timelineEntries.some(entry => entry.kind !== "single");
+  const collapse = expandable.some(item => expanded.has(item.seq)) || (groupOpen && hasGroups);
   const bulkLabel = collapse ? "Collapse all" : "Expand all";
   function toggleAll() {
     beforeBulkToggle();
+    setGroupOpen(!collapse && hasGroups);
     setExpanded(current => {
       const next = new Set(current);
       for (const { seq } of expandable) {
@@ -301,14 +323,14 @@ function ActivityTimeline({
       }
       return next;
     });
-    listRef.current?.querySelectorAll<HTMLDetailsElement>(".activity-reasoning-disclosure").forEach((group) => {
+    listRef.current?.querySelectorAll<HTMLDetailsElement>(".activity-disclosure").forEach((group) => {
       group.open = !collapse;
     });
   }
   function jump(seq: number, dragging = false) {
     setLocated(seq);
     const row = listRef.current?.querySelector<HTMLElement>(`[data-seq="${seq}"]`);
-    const group = row?.closest<HTMLDetailsElement>("details.activity-reasoning-disclosure");
+    const group = row?.closest<HTMLDetailsElement>("details.activity-disclosure");
     if (group) group.open = true;
     // Returning to the last event may not move the viewport, so no scroll event
     // would re-enable following. Do not equate a partial page with the live end.
@@ -391,7 +413,7 @@ function ActivityTimeline({
                 </button>
               </>
             )}
-            {expandable.length > 0 && (
+            {(expandable.length > 0 || hasGroups) && (
               <button type="button" className="icon-button activity-expand-action"
                 aria-label={bulkLabel} title={bulkLabel} onClick={toggleAll}>
                 {collapse ? <ChevronsDownUp size={15} aria-hidden /> : <ChevronsUpDown size={15} aria-hidden />}
@@ -439,7 +461,7 @@ function ActivityTimeline({
             </button>
           </label>
         ) : null}
-        <ActivitySpark items={shownItems} listRef={listRef} onJump={jump} />
+        <ActivitySpark showSources={showSources} items={shownItems} listRef={listRef} onJump={jump} />
       </div>
       {activity.error ? (
         <div className="alert alert-error" role="alert">
@@ -512,7 +534,7 @@ function ActivityTimeline({
                   <ActivityRow
                     key={entry.item.seq}
                     item={entry.item}
-                    sourceChanged={entry.sourceChanged}
+                    sourceChanged={showSources && entry.sourceChanged}
                     nativeChild={nativeChildren.has(entry.item.seq)}
                     expanded={expanded.has(entry.item.seq)}
                     located={located === entry.item.seq}
@@ -523,17 +545,22 @@ function ActivityTimeline({
                   />
                 ) : (
                   <li
-                    key={`reasoning-${entry.items[0].seq}`}
-                    className="activity-row activity-reasoning-group"
-                    data-kind="reasoning"
-                    data-empty-reasoning="true"
+                    key={`${entry.kind}-${entry.items[0].seq}`}
+                    className={`activity-row ${entry.kind === "turnBoundary" ? "activity-turn-group" : "activity-reasoning-group"}`}
+                    data-kind={entry.items[0].kind}
                     data-source-round={entry.items[0].roundNumber}
-                    data-source-change={entry.sourceChanged || undefined}
+                    data-source-change={(showSources && entry.sourceChanged) || undefined}
                   >
-                    <details className="activity-reasoning-disclosure" onToggle={() => {
-                      setGroupOpen(!!listRef.current?.querySelector(".activity-reasoning-disclosure[open]"));
+                    {showSources && entry.sourceChanged && <ActivitySource round={entry.items[0].roundNumber} />}
+                    <details className="activity-disclosure" onToggle={() => {
+                      setGroupOpen(!!listRef.current?.querySelector(".activity-disclosure[open]"));
                     }}>
-                      <summary className="log-line">
+                      {entry.kind === "turnBoundary" ? (
+                        <summary className="turn-boundary" title="Turn end and start"
+                          aria-label={`Round ${entry.items[0].roundNumber} · Turn end and start · #${entry.items[0].seq}–${entry.items[1].seq}`}>
+                          <ChevronRight size={12} className="log-chevron" aria-hidden />
+                        </summary>
+                      ) : <summary className="log-line">
                         <ActivityStamp
                           timestampMs={entry.items[0].timestampMs}
                           receivedAtMs={entry.items[0].receivedAtMs}
@@ -543,8 +570,8 @@ function ActivityTimeline({
                         <ActivityIcon kind="reasoning" label="Reasoning" />
                         <span className="log-summary">{reasoningGroupSummary(entry.items)}</span>
                         <ChevronRight size={13} className="log-chevron" aria-hidden />
-                      </summary>
-                      <ul className="activity-reasoning-children">
+                      </summary>}
+                      <ul className="activity-children">
                         {entry.items.map((item) => (
                           <ActivityRow
                             key={item.seq}
