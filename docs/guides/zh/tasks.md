@@ -207,7 +207,7 @@ myrlet --json append '<task-id>' --message 'Address the review findings.' --afte
 
 `append` 打印 `outcome`，以及可选的 `roundNumber`、`startsRound` 和 `reason`，除非 outcome 为 `accepted`，否则以 `1` 退出：
 
-- Round 打开期间，Append 在 Pi、Claude Code 和 Codex 上使用 Harness 原生 Steer，并留在同一个 Round。受理表示 Harness 已接受 Steer（受理），不表示活动轮次已经消费；必须区分受理与消费，不能把已结束的轮次当成成功注入。没有模式选择、Worker 消息缓存、自动重放或静默降级为之后的轮次；不支持的 Harness 版本会明确返回 unsupported。真正从 Idle 开启新 Round 的消息报告 `startsRound: true` 和预期的 `roundNumber`；已打开 Round 报告 `startsRound: false`。只在请求与 Round 精确匹配时等待，绝不从之前的 idle 推断。
+- Round 打开期间，Append 在 Pi、Claude Code 和 Codex 上使用 Harness 原生 Steer，并留在同一个 Round。受理表示 Harness 已接受 Steer（受理），不表示活动轮次已经消费；必须区分受理与消费，不能把已结束的轮次当成成功注入。没有模式选择，Worker 和 Hub 都不会缓存、重放或主动把运行中的 Steer 降级到之后的轮次；Claude Code 原生的 `priority: "next"` 队列是明确例外：如果活动轮次先结束，它会在同一 Session 和同一 Round 中启动下一个原生轮次。`accepted` 只保证原生受理，不保证消费或开启新 Round；不支持的 Harness 版本会明确返回 unsupported。真正从 Idle 开启新 Round 的消息报告 `startsRound: true` 和预期的 `roundNumber`；已打开 Round 报告 `startsRound: false`。只在请求与 Round 精确匹配时等待，绝不从之前的 idle 推断。
 - 已接受的 idle 输入会把任务移到 `starting`；实际工作会打开下一个 Round。被明确拒绝的输入会让任务回到 `idle` 且不创建 Round，并记录为 claim 的最后被拒请求 ID。
 - `--after-round <n>` 是在串行化的 Worker 驱动内部执行的 compare-and-act 保护，而不仅是 CLI 检查。若运行中的当前 Round 或空闲时最后结算的 Round 不匹配，答复携带原因 `roundMismatch`，不会应用任何内容。
 - `--wait` 等待回执指定的 Round 结算。新 Round 还须匹配本次 `requestId`。执行中追加消息时，当前 Round 保留原来的启动请求。旧的空闲状态不能满足这两种等待。

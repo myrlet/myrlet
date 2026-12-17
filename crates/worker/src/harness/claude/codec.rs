@@ -92,7 +92,7 @@ impl Codec {
                                 decoded.events.push(Native::SteerConsumed { op });
                             }
                         }
-                        "cancelled" => {
+                        "cancelled" | "discarded" => {
                             if let Some(op) = self.steers.remove(uuid) {
                                 decoded.events.push(Native::SteerCancelled { op });
                             }
@@ -164,26 +164,7 @@ impl Codec {
                                     result: Err(error),
                                 });
                             } else {
-                                let receipt = response.get("response").and_then(Value::as_object);
-                                if let Some(cancelled) = receipt
-                                    .and_then(|receipt| receipt.get("cancelled"))
-                                    .and_then(Value::as_array)
-                                {
-                                    for uuid in cancelled.iter().filter_map(Value::as_str) {
-                                        if let Some(op) = self.steers.remove(uuid) {
-                                            decoded.events.push(Native::SteerCancelled { op });
-                                        }
-                                    }
-                                }
-                                let still_queued = receipt
-                                    .and_then(|receipt| receipt.get("still_queued"))
-                                    .and_then(Value::as_array);
-                                let result = if still_queued.is_some_and(|list| !list.is_empty()) {
-                                    Err("interrupt receipt did not withdraw queued input"
-                                        .to_owned())
-                                } else {
-                                    Ok(NativeReply::default())
-                                };
+                                let result = self.apply_interrupt_receipt(response, &mut decoded);
                                 decoded.events.push(Native::Response { op, result });
                             }
                         }
@@ -207,6 +188,58 @@ impl Codec {
             _ => {}
         }
         decoded
+    }
+}
+
+impl Codec {
+    /// Validate a successful interrupt receipt and withdraw only when it proves every
+    /// tracked queued steer was cancelled or was already consumed (removed from `steers`).
+    fn apply_interrupt_receipt(
+        &mut self,
+        response: &Value,
+        decoded: &mut Decoded,
+    ) -> Result<NativeReply, String> {
+        let receipt = response
+            .get("response")
+            .and_then(Value::as_object)
+            .ok_or_else(|| "interrupt receipt is missing".to_owned())?;
+        let still_queued = receipt
+            .get("still_queued")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "interrupt receipt has no still_queued array".to_owned())?;
+        let still_queued: Vec<&str> = still_queued
+            .iter()
+            .map(Value::as_str)
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| "interrupt receipt still_queued is not a string array".to_owned())?;
+        let cancelled = match receipt.get("cancelled") {
+            None => Vec::new(),
+            Some(value) => value
+                .as_array()
+                .ok_or_else(|| "interrupt receipt cancelled is not an array".to_owned())?
+                .iter()
+                .map(Value::as_str)
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| "interrupt receipt cancelled is not a string array".to_owned())?,
+        };
+        if !still_queued.is_empty() {
+            return Err("interrupt receipt did not withdraw queued input".to_owned());
+        }
+        if let Some(missing) = self
+            .steers
+            .keys()
+            .find(|uuid| !cancelled.contains(&uuid.as_str()))
+        {
+            return Err(format!(
+                "interrupt receipt did not account for queued steer {missing}"
+            ));
+        }
+        for uuid in cancelled {
+            if let Some(op) = self.steers.remove(uuid) {
+                decoded.events.push(Native::SteerCancelled { op });
+            }
+        }
+        Ok(NativeReply::default())
     }
 }
 
@@ -379,6 +412,109 @@ mod tests {
                     result: Ok(NativeReply::default())
                 }
             ]
+        );
+    }
+
+    #[test]
+    fn discarded_command_lifecycle_cancels_without_consumption() {
+        let mut codec = Codec::default();
+        let encoded: Value =
+            serde_json::from_slice(&codec.encode(7, &Command::Steer("steer".into())).unwrap())
+                .unwrap();
+        let uuid = encoded["uuid"].as_str().unwrap().to_owned();
+        assert_eq!(
+            decode(
+                &mut codec,
+                &format!(
+                    r#"{{"type":"command_lifecycle","command_uuid":"{uuid}","state":"queued"}}"#
+                )
+            )
+            .events,
+            vec![Native::Response {
+                op: 7,
+                result: Ok(NativeReply::default())
+            }]
+        );
+        assert_eq!(
+            decode(
+                &mut codec,
+                &format!(
+                    r#"{{"type":"command_lifecycle","command_uuid":"{uuid}","state":"discarded"}}"#
+                )
+            )
+            .events,
+            vec![Native::SteerCancelled { op: 7 }]
+        );
+    }
+
+    #[test]
+    fn interrupt_receipt_requires_explicit_valid_and_complete_withdrawal() {
+        let mut codec = Codec::default();
+        let encoded: Value =
+            serde_json::from_slice(&codec.encode(8, &Command::Steer("queued".into())).unwrap())
+                .unwrap();
+        let uuid = encoded["uuid"].as_str().unwrap().to_owned();
+
+        let mut next_op = 9;
+        let mut response_for = |codec: &mut Codec, body: &str| {
+            let op = next_op;
+            next_op += 1;
+            let interrupt: Value =
+                serde_json::from_slice(&codec.encode(op, &Command::Interrupt).unwrap()).unwrap();
+            let request_id = interrupt["request_id"].as_str().unwrap();
+            let raw = format!(
+                r#"{{"type":"control_response","response":{{"subtype":"success","request_id":"{request_id}","response":{body}}}}}"#
+            );
+            let events = codec.decode(&serde_json::from_str(&raw).unwrap()).events;
+            (op, events)
+        };
+
+        for body in [
+            "null",
+            "{}",
+            r#"{"still_queued":null}"#,
+            r#"{"still_queued":"none"}"#,
+            r#"{"still_queued":["external"],"cancelled":[]}"#,
+            r#"{"still_queued":[],"cancelled":[]}"#,
+            r#"{"still_queued":[],"cancelled":"none"}"#,
+        ] {
+            let (op, events) = response_for(&mut codec, body);
+            assert_eq!(events.len(), 1, "{body}");
+            match &events[0] {
+                Native::Response {
+                    op: answered,
+                    result,
+                } => {
+                    assert_eq!(*answered, op);
+                    assert!(result.is_err(), "{body} must not prove withdrawal");
+                }
+                other => panic!("unexpected event {other:?} for {body}"),
+            }
+        }
+
+        // None of the rejected receipts removed the tracked queued steer.
+        let (op, events) = response_for(
+            &mut codec,
+            &format!(r#"{{"still_queued":[],"cancelled":["{uuid}"]}}"#),
+        );
+        assert_eq!(
+            events,
+            vec![
+                Native::SteerCancelled { op: 8 },
+                Native::Response {
+                    op,
+                    result: Ok(NativeReply::default())
+                }
+            ]
+        );
+        // With no tracked queue remaining, explicit still_queued: [] is enough.
+        let (op, events) = response_for(&mut codec, r#"{"still_queued":[]}"#);
+        assert_eq!(
+            events,
+            vec![Native::Response {
+                op,
+                result: Ok(NativeReply::default())
+            }]
         );
     }
 

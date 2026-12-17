@@ -16,8 +16,14 @@ const STATE_QUERY_ID: &str = "myrlet-state";
 #[derive(Debug, Default)]
 pub struct Codec {
     pending: HashMap<String, Op>,
-    /// Accepted steering messages by op, in native FIFO order, for consumption evidence.
-    steers: VecDeque<(Op, String)>,
+    /// Outstanding steer request IDs mapped to their op for response correlation.
+    pending_steers: HashMap<String, Op>,
+    /// Accepted steering commands in native FIFO queue order, awaiting consumption.
+    queued_steers: VecDeque<Op>,
+    /// Last observed native steering-queue length.
+    steering_len: usize,
+    /// Queue decreases observed before their correlated response arrived.
+    deferred_consumed: usize,
     /// Outstanding clear_queue command IDs.
     clear_queues: HashMap<String, Op>,
 }
@@ -34,7 +40,7 @@ impl Codec {
         let record = match command {
             Command::Prompt(message) => json!({"id": id, "type": "prompt", "message": message}),
             Command::Steer(message) => {
-                self.steers.push_back((op, message.clone()));
+                self.pending_steers.insert(id.clone(), op);
                 json!({"id": id, "type": "steer", "message": message})
             }
             Command::Interrupt => json!({"id": id, "type": "abort"}),
@@ -56,6 +62,7 @@ impl Codec {
                 };
                 let clear = self.clear_queues.remove(id).is_some()
                     || text(record, "command") == Some("clear_queue");
+                let steer = self.pending_steers.remove(id).is_some();
                 let Some(op) = self.pending.remove(id) else {
                     return decoded;
                 };
@@ -64,26 +71,28 @@ impl Codec {
                 } else {
                     Err(text(record, "error").unwrap_or("command failed").to_owned())
                 };
-                if result.is_err() || matches!(&result, Ok(reply) if reply.handled) {
-                    self.steers.retain(|(steer_op, _)| *steer_op != op);
+                if steer && result.as_ref().is_ok_and(|reply| !reply.handled) {
+                    self.queued_steers.push_back(op);
+                    while self.deferred_consumed > 0 {
+                        let Some(consumed_op) = self.queued_steers.pop_front() else {
+                            break;
+                        };
+                        self.deferred_consumed -= 1;
+                        decoded
+                            .events
+                            .push(Native::SteerConsumed { op: consumed_op });
+                    }
                 }
                 if clear && result.is_ok() {
-                    for (steer_op, _) in self.steers.drain(..) {
+                    for steer_op in self.queued_steers.drain(..) {
                         decoded.events.push(Native::SteerCancelled { op: steer_op });
                     }
+                    self.steering_len = 0;
+                    self.deferred_consumed = 0;
                 }
                 decoded.events.push(Native::Response { op, result });
             }
             Some("agent_start") => decoded.events.push(Native::TurnStarted),
-            Some("message_start") => {
-                if let Some(message) = pi_user_text(record) {
-                    if let Some(index) = self.steers.iter().position(|(_, steer)| steer == &message)
-                    {
-                        let (op, _) = self.steers.remove(index).expect("the matching steer");
-                        decoded.events.push(Native::SteerConsumed { op });
-                    }
-                }
-            }
             Some("agent_settled") => decoded.events.push(Native::Settled {
                 interrupted: record.get("aborted").and_then(Value::as_bool) == Some(true),
             }),
@@ -107,6 +116,25 @@ impl Codec {
                     .filter_map(|key| record.get(*key).and_then(Value::as_array))
                     .map(Vec::len)
                     .sum();
+                let steering_len = record
+                    .get("steering")
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len);
+                let consumed = self.steering_len.saturating_sub(steering_len);
+                self.steering_len = steering_len;
+                if self.clear_queues.is_empty() && consumed > 0 {
+                    let mut remaining = consumed;
+                    while remaining > 0 {
+                        let Some(consumed_op) = self.queued_steers.pop_front() else {
+                            self.deferred_consumed += remaining;
+                            break;
+                        };
+                        remaining -= 1;
+                        decoded
+                            .events
+                            .push(Native::SteerConsumed { op: consumed_op });
+                    }
+                }
                 decoded.events.push(Native::QueueChanged(
                     u32::try_from(count).unwrap_or(u32::MAX),
                 ));
@@ -133,30 +161,6 @@ fn reply_data(data: Option<&Value>) -> NativeReply {
     NativeReply {
         handled: text(data, "disposition") == Some("handled"),
     }
-}
-
-fn pi_user_text(record: &Value) -> Option<String> {
-    let message = record.get("message")?;
-    if message.get("role").and_then(Value::as_str) != Some("user") {
-        return None;
-    }
-    let content = message.get("content")?;
-    if let Some(content) = content.as_str() {
-        return Some(content.to_owned());
-    }
-    let blocks = content.as_array()?;
-    let mut text = String::new();
-    for block in blocks {
-        if block.get("type").and_then(Value::as_str) == Some("text") {
-            if let Some(part) = block.get("text").and_then(Value::as_str) {
-                if !text.is_empty() {
-                    text.push('\n');
-                }
-                text.push_str(part);
-            }
-        }
-    }
-    (!text.is_empty()).then_some(text)
 }
 
 fn pi_assistant_text(record: &Value) -> Option<String> {
@@ -327,10 +331,12 @@ mod tests {
     }
 
     #[test]
-    fn steer_consumption_and_clear_queue_cancellation_are_emitted() {
+    fn steer_consumption_follows_queue_order_and_clear_queue_cancels() {
         let mut codec = Codec::default();
+        // An initial prompt with the same text as a Steer must not be mistaken for consumption.
+        let _ = codec.encode(1, &Command::Prompt("same".into()));
         let steer: Value =
-            serde_json::from_slice(&codec.encode(11, &Command::Steer("steer me".into()))).unwrap();
+            serde_json::from_slice(&codec.encode(11, &Command::Steer("same".into()))).unwrap();
         assert_eq!(steer["type"], "steer");
         let queued = decode(
             &mut codec,
@@ -343,20 +349,59 @@ mod tests {
                 result: Ok(NativeReply::default())
             }]
         );
+        // Pi expands /skill commands before queuing; correlation must not depend on text.
+        let expanded = decode(
+            &mut codec,
+            r#"{"type":"queue_update","steering":["expanded skill body"],"followUp":[]}"#,
+        );
+        assert_eq!(expanded.events, vec![Native::QueueChanged(1)]);
         assert_eq!(
             decode(
                 &mut codec,
-                r#"{"type":"message_start","message":{"role":"user","content":[{"type":"text","text":"steer me"}]}}"#
+                r#"{"type":"message_start","message":{"role":"user","content":[{"type":"text","text":"expanded skill body"}]}}"#
+            ),
+            Decoded::default()
+        );
+        assert_eq!(
+            decode(
+                &mut codec,
+                r#"{"type":"message_start","message":{"role":"user","content":[{"type":"text","text":"same"}]}}"#
+            ),
+            Decoded::default(),
+            "an identical initial-prompt message_start cannot consume the Steer"
+        );
+        assert_eq!(
+            decode(
+                &mut codec,
+                r#"{"type":"queue_update","steering":[],"followUp":[]}"#
             )
             .events,
-            vec![Native::SteerConsumed { op: 11 }]
+            vec![Native::SteerConsumed { op: 11 }, Native::QueueChanged(0)]
         );
 
-        let _ = codec.encode(12, &Command::Steer("withdraw me".into()));
+        // clear_queue emits cancellations, not consumption, even when its queue_update arrives
+        // before the correlated clear_queue response.
+        let _ = codec.encode(12, &Command::Steer("/skill:withdraw".into()));
+        let queued = decode(
+            &mut codec,
+            r#"{"id":"myrlet-12","type":"response","command":"steer","success":true,"data":{"disposition":"queued"}}"#,
+        );
+        assert_eq!(
+            queued.events,
+            vec![Native::Response {
+                op: 12,
+                result: Ok(NativeReply::default())
+            }]
+        );
         let _ = codec.encode(13, &Command::ClearQueue);
+        let during = decode(
+            &mut codec,
+            r#"{"type":"queue_update","steering":[],"followUp":[]}"#,
+        );
+        assert_eq!(during.events, vec![Native::QueueChanged(0)]);
         let cleared = decode(
             &mut codec,
-            r#"{"id":"myrlet-13","type":"response","command":"clear_queue","success":true,"data":{"steering":["withdraw me"],"followUp":[]}}"#,
+            r#"{"id":"myrlet-13","type":"response","command":"clear_queue","success":true,"data":{"steering":["withdraw"],"followUp":[]}}"#,
         );
         assert_eq!(
             cleared.events,

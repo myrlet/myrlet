@@ -263,11 +263,13 @@ enum Verb {
     },
     /// Steer the active native turn of a live Task, or start the next Round from idle
     ///
-    /// Running input always uses the Harness-native Steer; there is no mode choice, message
-    /// buffer, replay, or silent fallback to a later turn. Accepted means the Harness accepted
-    /// the Steer, never that the turn consumed it. An idle manual Task accepts the input as
-    /// the next Round. Exits 1 unless accepted; repeat an uncertain request with the same
-    /// --request-id.
+    /// Running input always uses the Harness-native Steer; there is no mode choice, and
+    /// neither the Worker nor the Hub buffers, replays, or deliberately downgrades it to a
+    /// later turn. Claude Code's native priority-next queue may continue in the next native
+    /// turn of the same Session/Round if the active turn ends first. Accepted means the Harness
+    /// accepted the Steer, never that the turn consumed it or started a new Round. An idle
+    /// manual Task accepts the input as the next Round. Exits 1 unless accepted; repeat an
+    /// uncertain request with the same --request-id.
     ///
     /// Credential: Owner, Admin, or Worker with collaborate on the Task's Space.
     Append {

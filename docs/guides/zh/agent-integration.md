@@ -97,7 +97,7 @@ myrlet --json watch '<task-id>' --round 2 --timeout 600
 
 ### 6. 飞行中调整，或开启下一个 Round
 
-当任务在 Harness Executor 上处于 `running` 时，`append` 始终使用 Harness 原生 Steer；没有模式选择、Worker 消息缓存、自动重放或静默降级为下一轮次。任务处于 `idle` 时，`append` 会在同一实时 Session 中开启下一个 Round。受理表示 Harness 已接受该 Steer（受理），并不表示当前轮次已经消费。准确参数和回执见 [CLI 参考](../../../skills/myrlet/references/cli.md#task-coordination)：
+当任务在 Harness Executor 上处于 `running` 时，`append` 始终使用 Harness 原生 Steer；没有模式选择，Worker 和 Hub 都不会缓存、重放或主动把运行中的 Steer 降级到之后的轮次。Claude Code 原生的 `priority: "next"` 队列是明确例外：如果活动轮次先结束，它会在同一 Session 和 Round 中启动下一个原生轮次。任务处于 `idle` 时，`append` 会在同一实时 Session 中开启下一个 Round。受理只表示 Harness 接受了该 Steer，不表示当前轮次已经消费或开启了新 Round。准确参数和回执见 [CLI 参考](../../../skills/myrlet/references/cli.md#task-coordination)：
 
 | Harness Executor | 活动轮次中的 `append` | `pause` |
 | --- | --- | --- |
@@ -105,7 +105,7 @@ myrlet --json watch '<task-id>' --round 2 --timeout 600
 | Codex | 带 `expectedTurnId` 的 `turn/steer` | 支持（`turn/interrupt`） |
 | Claude Code | 带 `priority: "next"` 和 UUID 的 stream-json `user` 消息 | 具备原生能力时支持（回执 + 撤回排队输入） |
 
-如果已安装的 Harness 版本返回 `unsupported`（例如旧版 Claude Code 缺少所需能力），请等待可操作的 idle 或明确保留 unsupported 结果；不要把运行中的 Steer 静默降级到之后的轮次。`myrlet pause` 是保留 session 的中断：在支持时停止当前原生轮次，将该 Round 结算为 `interrupted`，保留 claim、Slot 和 Session 并保持 idle，之后的 `append` 会在同一 Session 中恢复。不要为规则或措辞变更而取消并重新提交。
+如果已安装的 Harness 版本返回 `unsupported`（例如旧版 Claude Code 缺少所需能力），请等待可操作的 idle 或明确保留 unsupported 结果；不要把运行中的 Steer 主动降级到之后的轮次；Claude Code 的原生 `priority: "next"` 续接例外见上文。`myrlet pause` 是保留 session 的中断：在支持时停止当前原生轮次，将该 Round 结算为 `interrupted`，保留 claim、Slot 和 Session 并保持 idle，之后的 `append` 会在同一 Session 中恢复。不要为规则或措辞变更而取消并重新提交。
 
 - **小幅纠偏**：用 `myrlet --json append '<task-id>' --message '...'` 发送一条飞行中消息。用相同的 `--request-id` 重复 `uncertain` 请求。
 - **空闲后的下一次交互**：再次 `append`；已接受的 idle 输入会把任务移到 `starting`，实际工作在同一原生 Session 中打开下一个 Round。

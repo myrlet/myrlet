@@ -97,7 +97,7 @@ A committed claim moves the Task to `starting`; actual execution opens a Round a
 
 ### 6. Steer in flight, or start the next Round
 
-While a Task is `running` on a Harness Executor, `append` always uses the Harness-native Steer; there is no mode choice, Worker message buffer, automatic replay, or silent fallback to a later turn. From `idle`, `append` starts the next Round in the same live Session. Acceptance means the Harness accepted the Steer, not that the turn consumed it. Exact flags and replies are in the [CLI reference](../../skills/myrlet/references/cli.md#task-coordination):
+While a Task is `running` on a Harness Executor, `append` always uses the Harness-native Steer; there is no mode choice, and neither the Worker nor the Hub buffers, replays, or deliberately downgrades a running Steer to a later turn. Claude Code's native `priority: "next"` queue is the explicit exception: if the active turn ends first, it starts the next native turn in the same Session and Round. From `idle`, `append` starts the next Round in the same live Session. Acceptance means only that the Harness accepted the Steer, never that the turn consumed it or that a new Round started. Exact flags and replies are in the [CLI reference](../../skills/myrlet/references/cli.md#task-coordination):
 
 | Harness Executor | `append` while a turn is active | `pause` |
 | --- | --- | --- |

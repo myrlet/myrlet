@@ -1059,6 +1059,55 @@ fn claude_interrupt_receipt_cancels_queued_steers() {
 }
 
 #[test]
+fn claude_unconfirmed_interrupt_receipt_blocks_interrupted_idle_and_next_append() {
+    let mut machine = started(HarnessKind::Claude);
+    let _ = machine.native(Native::Capabilities {
+        steer: true,
+        interrupt: true,
+    });
+    machine.native(Native::TurnStarted);
+    let actions = drive!(machine, machine.control(1, &follow("f", "queued")));
+    let (steer_op, _) = commands(&actions)[0].clone();
+    let accepted = machine.native(ok(steer_op));
+    assert_eq!(reply(&accepted, 1).outcome, ControlOutcome::Accepted);
+    assert!(machine.pending_steers.contains(&steer_op));
+
+    let pause = drive!(machine, machine.control(2, &interrupt("pause")));
+    let (interrupt_op, _) = commands(&pause)[0].clone();
+    let failed = machine.native(Native::Response {
+        op: interrupt_op,
+        result: Err("interrupt receipt did not withdraw queued input".into()),
+    });
+    assert_eq!(reply(&failed, 2).outcome, ControlOutcome::Rejected);
+    assert_eq!(
+        reply(&failed, 2).reason,
+        Some(ControlReason::NativeRejected)
+    );
+    assert!(
+        machine.pending_steers.contains(&steer_op),
+        "a rejected receipt must not drop pending native queued input"
+    );
+
+    let aborted = machine.native(Native::Settled { interrupted: true });
+    assert!(
+        settles(&aborted).is_empty(),
+        "an aborted result after an unconfirmed receipt cannot settle Interrupted Idle"
+    );
+    assert!(
+        closes(&aborted),
+        "the execution converges through close instead"
+    );
+    assert!(has_close_grace(&aborted));
+    assert!(!machine.control_available());
+    assert!(machine.pending_steers.contains(&steer_op));
+
+    let next = machine.control(3, &follow("next", "must not run the old queue"));
+    assert_eq!(reply(&next, 3).outcome, ControlOutcome::Rejected);
+    assert_eq!(reply(&next, 3).reason, Some(ControlReason::Closing));
+    assert!(commands(&next).is_empty());
+}
+
+#[test]
 fn interrupt_on_usable_idle_is_an_idempotent_success() {
     let mut machine = idle_manual(HarnessKind::Pi);
     let actions = machine.control(1, &interrupt("pause"));

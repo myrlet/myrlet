@@ -363,8 +363,18 @@ impl Machine {
             )
         });
         if interrupted {
-            // Interrupt withdraws/cancels pending accepted steers; none may block the
-            // interrupted settlement.
+            if !self.pending_steers.is_empty() && self.pending_interrupt.is_none() {
+                // The native turn aborted, but its interrupt receipt was rejected,
+                // malformed, or did not prove all accepted queued input was withdrawn.
+                // Never release Idle while that native queue may still deliver an old
+                // message into the next Append; make control unavailable and converge via
+                // the ordinary close path instead of settling Interrupted Idle.
+                self.control_lost = true;
+                self.start_closing();
+                return;
+            }
+            // A confirmed Interrupt proves queued input was withdrawn/cancelled; none may
+            // block the interrupted settlement.
             self.pending_steers.clear();
             // An explicit native interruption ends the active Round and leaves the live
             // execution idle, regardless of completion policy: it never enters the Auto

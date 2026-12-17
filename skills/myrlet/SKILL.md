@@ -156,8 +156,11 @@ myrlet --json retry '<task-id>'    # new Task linked by sourceTaskId
   one object and exits 0 only on `settled`, 8 on `timeout`, 1 otherwise.
 - **Minor in-flight adjustment** (`running`/`idle` Task): send one message with `append`.
   While a turn is active, Append always uses the Harness-native Steer on Pi, Claude Code, and
-  Codex; there is no mode choice, Worker message buffer, automatic replay, or silent fallback to a
-  later turn. Acceptance means the Harness accepted the Steer, not that the turn consumed it.
+  Codex; there is no mode choice, and neither the Worker nor the Hub buffers, replays, or
+  deliberately downgrades a running Steer to a later turn. Claude Code's native `priority: "next"`
+  queue may start the next native turn in the same Session and Round if the active turn ends
+  first; this is native continuation, not a Worker fallback or a new Round. Acceptance means the
+  Harness accepted the Steer, never that the turn consumed it or that a new Round started.
   From actionable Idle, Append starts the next Round in the same native Session. Use `myrlet pause
   <task-id>` for a session-preserving Interrupt where the Harness/version supports it: the active
   Round settles `interrupted`, the Task stays live idle, and a later `append` resumes the same
