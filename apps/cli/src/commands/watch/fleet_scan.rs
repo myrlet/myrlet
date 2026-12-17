@@ -67,30 +67,48 @@ impl TaskScan {
     }
 }
 
+/// One bounded watermark read: the Hub-time baseline for a settlement wait.
+pub(super) enum WatermarkStep {
+    Ready(i64),
+    Retry,
+    TimedOut,
+}
+
+/// Read the Hub watermark once, bounded by the one-second poll interval and the deadline.
+pub(super) async fn next_watermark_step(
+    client: &Client,
+    deadline: Option<Instant>,
+) -> Result<WatermarkStep, CliError> {
+    let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
+    let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
+    match tokio::time::timeout_at(end, client.stats()).await {
+        Ok(Ok(stats)) => Ok(WatermarkStep::Ready(stats.generated_at_ms)),
+        Ok(Err(error)) if error.is_retryable() => Ok(WatermarkStep::Retry),
+        Ok(Err(error)) => Err(runtime(error)),
+        Err(_) => {
+            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                Ok(WatermarkStep::TimedOut)
+            } else {
+                Ok(WatermarkStep::Retry)
+            }
+        }
+    }
+}
+
 pub(super) async fn hub_watermark(
     client: &Client,
     deadline: Option<Instant>,
 ) -> Result<i64, CliError> {
     let mut backoff = Backoff::new();
     loop {
-        let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
-        let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
-        match tokio::time::timeout_at(end, client.stats()).await {
-            Ok(Ok(stats)) => return Ok(stats.generated_at_ms),
-            Ok(Err(error)) if error.is_retryable() => {
+        match next_watermark_step(client, deadline).await? {
+            WatermarkStep::Ready(value) => return Ok(value),
+            WatermarkStep::Retry => {
                 if pause(deadline, backoff.take()).await.is_err() {
                     return Err(CliError::Timeout);
                 }
             }
-            Ok(Err(error)) => return Err(runtime(error)),
-            Err(_) => {
-                if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-                    return Err(CliError::Timeout);
-                }
-                if pause(deadline, backoff.take()).await.is_err() {
-                    return Err(CliError::Timeout);
-                }
-            }
+            WatermarkStep::TimedOut => return Err(CliError::Timeout),
         }
     }
 }
