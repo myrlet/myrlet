@@ -129,7 +129,7 @@ pub(crate) fn create_message(
     let digest = digest_request(request)?;
     let tx = conn.transaction()?;
     let (sender, _tier) = caller.verified_worker(&tx)?.ok_or(StoreError::Forbidden)?;
-    if !crate::scoped::worker_claimed(&tx, &sender, &request.task_id)? {
+    if !crate::scoped::worker_claimed(&tx, sender, &request.task_id)? {
         return Err(StoreError::NotFound);
     }
     let scope = IdempotencyScope::new("inbox.create", Some(sender), key);
