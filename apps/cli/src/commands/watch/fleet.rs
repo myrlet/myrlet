@@ -7,19 +7,80 @@ use std::time::Duration;
 use futures::stream::{self, StreamExt};
 use tokio::time::Instant;
 
-use client::{Client, ClientError};
+use client::Client;
 use protocol::{
     InboxCursor, SnapshotTaskSummary, TaskArchiveFilter, TaskId, TaskListQuery, TaskReadResponse,
     TaskState,
 };
 
-use super::inbox_wait::InboxWatch;
+use super::inbox_wait::{InboxStep, InboxWatch};
 use super::{
     finish_wait, is_not_found, pause, runtime, Backoff, Target, TARGET_POLL_INTERVAL,
     TARGET_READ_CONCURRENCY,
 };
 use crate::output::{WatchDecision, WatchInboxMessage, WatchTerminal};
 use crate::CliError;
+
+/// One bounded page read while walking the visible fleet.
+enum TaskStep {
+    Progress,
+    Ready(Vec<SnapshotTaskSummary>),
+    Retry,
+}
+
+/// Preserves pagination progress across retries and transient read failures.
+#[derive(Default)]
+struct TaskScan {
+    tasks: Vec<SnapshotTaskSummary>,
+    next_cursor: Option<String>,
+}
+
+impl TaskScan {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    async fn next_step(
+        &mut self,
+        client: &Client,
+        deadline: Option<Instant>,
+    ) -> Result<TaskStep, CliError> {
+        let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
+        let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
+        let query = TaskListQuery {
+            archived: TaskArchiveFilter::Exclude,
+            cursor: self.next_cursor.clone(),
+            ..Default::default()
+        };
+        let read = tokio::time::timeout_at(end, client.list_tasks(&query)).await;
+        let page = match read {
+            Ok(Ok(page)) => page,
+            Ok(Err(error)) if error.is_retryable() => return Ok(TaskStep::Retry),
+            Ok(Err(error)) => return Err(runtime(error)),
+            Err(_) => {
+                if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                    return Err(CliError::Timeout);
+                }
+                return Ok(TaskStep::Retry);
+            }
+        };
+        self.tasks.extend(page.tasks);
+        let repeated_cursor = match (&self.next_cursor, &page.next_cursor) {
+            (Some(current), Some(next)) => current == next,
+            _ => false,
+        };
+        match page.next_cursor {
+            Some(next) if !repeated_cursor => {
+                self.next_cursor = Some(next);
+                Ok(TaskStep::Progress)
+            }
+            _ => {
+                self.next_cursor = None;
+                Ok(TaskStep::Ready(std::mem::take(&mut self.tasks)))
+            }
+        }
+    }
+}
 
 /// Fleet wait: block until any visible non-archived Task reaches the condition.
 pub(super) async fn watch_fleet<W: Write>(
@@ -40,24 +101,22 @@ async fn wait_fleet(
     deadline: Option<Instant>,
 ) -> Result<WatchDecision, CliError> {
     let mut backoff = Backoff::new();
+    let mut scan = TaskScan::new();
     let mut settled_baseline: HashMap<String, u32> = HashMap::new();
     let mut settled_armed = false;
     loop {
         let poll_started = Instant::now();
-        let poll_end = deadline.map_or(poll_started + TARGET_POLL_INTERVAL, |deadline| {
-            deadline.min(poll_started + TARGET_POLL_INTERVAL)
-        });
-        let tasks = match tokio::time::timeout_at(poll_end, list_visible_tasks(client)).await {
-            Ok(Ok(tasks)) => tasks,
-            Ok(Err(error)) if error.is_retryable() => {
-                pause(deadline, backoff.take()).await?;
-                continue;
-            }
-            Ok(Err(error)) => return Err(runtime(error)),
-            Err(_) => {
-                let delay = backoff.take();
-                pause(deadline, delay).await?;
-                continue;
+        let tasks = loop {
+            match scan.next_step(client, deadline).await? {
+                TaskStep::Progress => {
+                    backoff.reset();
+                }
+                TaskStep::Ready(tasks) => break tasks,
+                TaskStep::Retry => {
+                    if pause(deadline, backoff.take()).await.is_err() {
+                        return Err(CliError::Timeout);
+                    }
+                }
             }
         };
         backoff.reset();
@@ -107,47 +166,47 @@ async fn wait_any(
     deadline: Option<Instant>,
 ) -> Result<WatchDecision, CliError> {
     let mut backoff = Backoff::new();
+    let mut task_scan = TaskScan::new();
+    let mut inbox = InboxWatch::new(after);
     let mut settled_baseline: HashMap<String, u32> = HashMap::new();
     let mut settled_armed = false;
-    let mut inbox = InboxWatch::new(after);
     loop {
         let poll_started = Instant::now();
-        let poll_end = deadline.map_or(poll_started + TARGET_POLL_INTERVAL, |deadline| {
-            deadline.min(poll_started + TARGET_POLL_INTERVAL)
-        });
-        let (tasks_result, inbox_result) = match tokio::time::timeout_at(poll_end, async {
-            tokio::join!(list_visible_tasks(client), inbox.poll(client))
-        })
-        .await
-        {
-            Ok(results) => results,
-            Err(_) => {
-                if pause(deadline, backoff.take()).await.is_err() {
-                    return Ok(inbox.timeout_decision());
-                }
-                continue;
+        let (task_step, inbox_step) = tokio::join!(
+            task_scan.next_step(client, deadline),
+            inbox.next_step(client, deadline)
+        );
+        let task_timed_out = matches!(&task_step, Err(CliError::Timeout));
+        let inbox_timed_out = matches!(&inbox_step, Err(CliError::Timeout));
+        let mut made_progress = false;
+        let mut any_ready = false;
+        let task_tasks = match task_step {
+            Ok(TaskStep::Progress) => {
+                made_progress = true;
+                None
             }
-        };
-        let tasks = match tasks_result {
-            Ok(tasks) => Some(tasks),
-            Err(error) if error.is_retryable() => None,
-            Err(error) => return Err(runtime(error)),
-        };
-        let inbox_poll = match inbox_result {
-            Ok(poll) => Some(poll),
-            Err(error) if error.is_retryable() => None,
-            Err(error) => return Err(runtime(error)),
-        };
-        if tasks.is_none() && inbox_poll.is_none() {
-            if pause(deadline, backoff.take()).await.is_err() {
-                return Ok(inbox.timeout_decision());
+            Ok(TaskStep::Ready(tasks)) => {
+                any_ready = true;
+                Some(tasks)
             }
-            continue;
-        }
-        backoff.reset();
+            Ok(TaskStep::Retry) | Err(CliError::Timeout) => None,
+            Err(error) => return Err(error),
+        };
+        let inbox_poll = match inbox_step {
+            Ok(InboxStep::Progress) => {
+                made_progress = true;
+                None
+            }
+            Ok(InboxStep::Ready(poll)) => {
+                any_ready = true;
+                Some(poll)
+            }
+            Ok(InboxStep::Retry) | Err(CliError::Timeout) => None,
+            Err(error) => return Err(error),
+        };
 
         let mut matched_rounds = Vec::new();
-        if let Some(tasks) = tasks {
+        if let Some(tasks) = task_tasks {
             if !settled_armed {
                 for task in &tasks {
                     settled_baseline
@@ -180,8 +239,22 @@ async fn wait_any(
                 cursor,
             ));
         }
-        let delay = TARGET_POLL_INTERVAL.saturating_sub(poll_started.elapsed());
-        if pause(deadline, delay).await.is_err() {
+        if task_timed_out || inbox_timed_out {
+            return Ok(inbox.timeout_decision());
+        }
+        if made_progress {
+            backoff.reset();
+            continue;
+        }
+        if any_ready {
+            backoff.reset();
+            let delay = TARGET_POLL_INTERVAL.saturating_sub(poll_started.elapsed());
+            if pause(deadline, delay).await.is_err() {
+                return Ok(inbox.timeout_decision());
+            }
+            continue;
+        }
+        if pause(deadline, backoff.take()).await.is_err() {
             return Ok(inbox.timeout_decision());
         }
     }
@@ -205,28 +278,6 @@ fn settled_candidates(
         }
     }
     candidates
-}
-
-/// Read every visible non-archived Task summary; pagination is bounded by the caller.
-async fn list_visible_tasks(client: &Client) -> Result<Vec<SnapshotTaskSummary>, ClientError> {
-    let mut tasks = Vec::new();
-    let mut cursor = None;
-    loop {
-        let page = client
-            .list_tasks(&TaskListQuery {
-                archived: TaskArchiveFilter::Exclude,
-                cursor: cursor.clone(),
-                ..Default::default()
-            })
-            .await?;
-        tasks.extend(page.tasks);
-        match page.next_cursor {
-            None => break,
-            Some(next) if cursor.as_deref() == Some(next.as_str()) => break,
-            Some(next) => cursor = Some(next),
-        }
-    }
-    Ok(tasks)
 }
 
 fn idle_candidates(tasks: &[SnapshotTaskSummary]) -> Vec<String> {

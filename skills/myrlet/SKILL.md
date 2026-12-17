@@ -129,7 +129,7 @@ start from the newest visible Inbox message on the first successful read, then p
 decision's `inboxCursor` to the next wait. An Inbox or combined wake adds `messages` metadata
 (message IDs, sender, Task, createdAtMs) and `inboxCursor`; read full messages with
 `show message:<id>`. `--until any` returns outcome `any` with `terminal` Round entries,
-`messages`, or both. The full operator Inbox requires Admin credentials. Message creation
+`messages`, or both. The full operator Inbox requires Admin credentials: Admin alone reads the entire Inbox and receives `inbox.changed`, while an Owner-tier Worker credential only sees its own sent messages, so `--until inbox` and the Inbox side of `--until any` are Admin/operator waits. Message creation
 emits `inbox.changed` on Admin event streams, but these waits read authoritative Inbox state
 and do not depend on SSE delivery.
 

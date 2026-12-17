@@ -56,6 +56,8 @@ pub(crate) struct Hub {
     pub(crate) task_settled: Arc<Mutex<HashMap<String, u32>>>,
     /// Inbox messages returned by `GET /v1/inbox`, newest first.
     pub(crate) inbox_messages: Arc<Mutex<Vec<Value>>>,
+    /// Override page size for `GET /v1/inbox` to simulate byte-shortened pages.
+    pub(crate) inbox_page_size: Arc<Mutex<Option<usize>>>,
     /// Task IDs this stub answers with `404 NotFound`.
     pub(crate) missing_tasks: Arc<Mutex<HashSet<String>>>,
     /// Task IDs this stub answers with `403 Forbidden`.
@@ -208,6 +210,7 @@ pub(crate) fn router(hub: Hub) -> Router {
     let fleet_tasks = Arc::clone(&hub.fleet_tasks);
     let task_settled = Arc::clone(&hub.task_settled);
     let inbox_messages = Arc::clone(&hub.inbox_messages);
+    let inbox_page_size = Arc::clone(&hub.inbox_page_size);
     let missing_tasks = Arc::clone(&hub.missing_tasks);
     let unavailable_tasks = Arc::clone(&hub.unavailable_tasks);
     let forbidden_tasks = Arc::clone(&hub.forbidden_tasks);
@@ -498,13 +501,52 @@ pub(crate) fn router(hub: Hub) -> Router {
         )
         .route(
             "/v1/inbox",
-            get(move || {
-                let inbox_messages = Arc::clone(&inbox_messages);
-                async move {
-                    let messages = inbox_messages.lock().unwrap().clone();
-                    Json(json!({ "messages": messages, "nextCursor": null }))
-                }
-            }),
+            get(
+                move |axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>| {
+                    let inbox_messages = Arc::clone(&inbox_messages);
+                    let inbox_page_size = Arc::clone(&inbox_page_size);
+                    async move {
+                        let all = inbox_messages.lock().unwrap().clone();
+                        let start = query
+                            .get("cursor")
+                            .and_then(|cursor| cursor.split_once(':'))
+                            .and_then(|(_, id)| {
+                                all.iter().position(|message| {
+                                    message["id"].as_str() == Some(id)
+                                })
+                            })
+                            .map_or(0, |index| index + 1);
+                        let page_size = inbox_page_size
+                            .lock()
+                            .unwrap()
+                            .or_else(|| {
+                                query
+                                    .get("limit")
+                                    .and_then(|limit| limit.parse::<usize>().ok())
+                            })
+                            .unwrap_or(20)
+                            .max(1);
+                        let end = (start + page_size).min(all.len());
+                        let messages = if start >= all.len() {
+                            Vec::new()
+                        } else {
+                            all[start..end].to_vec()
+                        };
+                        let next_cursor = if end < all.len() {
+                            messages.last().map(|message| {
+                                format!(
+                                    "{}:{}",
+                                    message["createdAtMs"].as_i64().unwrap_or_default(),
+                                    message["id"].as_str().unwrap_or_default()
+                                )
+                            })
+                        } else {
+                            None
+                        };
+                        Json(json!({ "messages": messages, "nextCursor": next_cursor }))
+                    }
+                },
+            ),
         )
         .route(
             "/v1/tasks",

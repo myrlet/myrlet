@@ -46,7 +46,7 @@ myrlet --json watch --until inbox --timeout 600
 myrlet --json watch --until any --timeout 600
 ```
 
-查看消息不会自动标为已读。Inbox 内容不可变；Admin 可设置或清除共享已读标记。消息创建会在提交后向 Admin 事件流发布 `inbox.changed`；阻塞等待读取权威收件箱页，因此即使 SSE 提示丢失也不会漏掉唤醒。watch 决策在匹配到消息时包含 `messages` 元数据，并在已知 cursor 时包含 `inboxCursor`；用 `show` 读取完整消息，再把该 cursor 传给下一次 `--after`。不传 `--after` 时，等待会在第一次成功读取时把最新消息作为基线。完整操作员收件箱需要 Admin 凭据。已读不代表批准。可在后台 Owner 的提示词中加入“将已核实的结果和需要我决定的事项发到收件箱。继续观察其他任务，受阻的工作等待我明确答复。”
+查看消息不会自动标为已读。Inbox 内容不可变；Admin 可设置或清除共享已读标记。消息创建会在提交后向 Admin 事件流发布 `inbox.changed`；阻塞等待读取权威收件箱页，因此即使 SSE 提示丢失也不会漏掉唤醒。watch 决策在匹配到消息时包含 `messages` 元数据，并在已知 cursor 时包含 `inboxCursor`；用 `show` 读取完整消息，再把该 cursor 传给下一次 `--after`。不传 `--after` 时，等待会在第一次成功读取时把最新消息作为基线。完整操作员收件箱需要 Admin 凭据：根据[收件箱权限](../../architecture/authorization.md#inbox-authority)，只有 Admin 读取整个收件箱并接收 `inbox.changed`，而 Owner 层级 Worker 凭据只能看到自己发送的消息。因此这些收件箱等待属于 Admin/操作员能力；使用 Owner 层级凭据时，`--until any` 只等待任务集合的 Round 结算。已读不代表批准。可在后台 Owner 的提示词中加入“将已核实的结果和需要我决定的事项发到收件箱。继续观察其他任务，受阻的工作等待我明确答复。”
 
 ## 标准循环
 
@@ -107,7 +107,7 @@ myrlet --json watch --until inbox --after '<inboxCursor>' --timeout 600
 myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
 ```
 
-`--until idle` 只使用当前连接的新鲜度数据（`liveTaskIds`），绝不使用存储的执行状态或之前的 idle 采样。`--round <n>` 只在该精确 Round 结算后唤醒；`--until settled` 在第一次成功读取时建立可见任务集合已结算 Round 的基线，只在更新的 Round 结算后唤醒。`--until inbox` 建立或从可见收件箱 cursor 继续，返回 `outcome: "inbox"`，带有 `messages` 元数据和最新 `inboxCursor`；`--until any` 组合任务集合结算基线与收件箱 cursor，返回 `outcome: "any"`，带有 `terminal` Round 条目、`messages` 或两者。省略 `--after` 时，从第一次成功读取时的最新可见消息开始等待。每次等待都会打印一个决策对象后退出，在返回前重新权威读取候选任务，并且不依赖 SSE 送达。集合或收件箱等待没有固定目标列表，因此其 `remaining` 为 `[]`；查看 `terminal` 和 `messages`，再按 ID 读取完整任务状态、Round 输出或消息。
+`--until idle` 只使用当前连接的新鲜度数据（`liveTaskIds`），绝不使用存储的执行状态或之前的 idle 采样。`--round <n>` 只在该精确 Round 结算后唤醒；`--until settled` 在第一次成功读取时建立可见任务集合已结算 Round 的基线，只在更新的 Round 结算后唤醒。`--until inbox` 建立或从可见收件箱 cursor 继续，返回 `outcome: "inbox"`，带有 `messages` 元数据和最新 `inboxCursor`；`--until any` 组合任务集合结算基线与收件箱 cursor，返回 `outcome: "any"`，带有 `terminal` Round 条目、`messages` 或两者。省略 `--after` 时，从第一次成功读取时的最新可见消息开始等待。每次等待都会打印一个决策对象后退出，在返回前重新权威读取候选任务，并且不依赖 SSE 送达。集合或收件箱等待没有固定目标列表，因此其 `remaining` 为 `[]`；查看 `terminal` 和 `messages`，再按 ID 读取完整任务状态、Round 输出或消息。收件箱一侧需要 Admin/操作员收件箱可见性；Owner 层级 Worker 凭据只能看到自己发送的消息，因此其 `--until any` 只用于等待任务集合的 Round 结算。
 
 ### 5. 让 Worker 领取
 

@@ -868,6 +868,54 @@ async fn inbox_watch_without_after_waits_for_a_new_message_after_its_baseline() 
 }
 
 #[tokio::test]
+async fn inbox_watch_collects_all_new_messages_across_byte_shortened_pages() {
+    let hub = Hub::default();
+    let ids: Vec<String> = (1..=6).map(|n| format!("msg_{n:032x}")).collect();
+    // Newest first: message 6 down to the supplied cursor message 1.
+    let messages: Vec<Value> = ids
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(index, id)| inbox_message(id, 100 * (index as i64 + 1), "note"))
+        .collect();
+    set_inbox_messages(&hub, messages);
+    // Simulate a byte-shortened page: only two messages per page despite limit 50.
+    *hub.inbox_page_size.lock().unwrap() = Some(2);
+    let url = start(hub.clone()).await;
+    let old_cursor = format!("100:{}", ids[0]);
+    let args = [
+        "--json",
+        "watch",
+        "--until",
+        "inbox",
+        "--after",
+        old_cursor.as_str(),
+        "--timeout",
+        "4",
+    ];
+    let (out, err) = ok(&args, &url).await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "inbox");
+    let returned: Vec<&str> = decision["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        returned,
+        ids[1..]
+            .iter()
+            .rev()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(decision["inboxCursor"], format!("600:{}", ids[5]));
+    assert_eq!(inbox_reads(&hub), 3);
+}
+
+#[tokio::test]
 async fn any_watch_wakes_on_a_new_inbox_message_with_the_fleet_unchanged() {
     let hub = Hub::default();
     let old_id = "msg_00000000000000000000000000000005";

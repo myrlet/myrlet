@@ -319,7 +319,8 @@ enum Verb {
     /// cancelled, with --until idle until it is actionable idle, with --until settled until a
     /// new Round settles, or with --round <n> until that Round is durably settled. With no
     /// Task IDs, --until idle, --until settled, --until inbox, --until any, or --round <n>
-    /// waits on the visible fleet or Inbox; --after supplies the Inbox cursor for inbox/any.
+    /// waits on the visible fleet or Inbox; --after supplies the Inbox cursor for inbox/any
+    /// (Inbox waits require Admin/operator visibility; Owner-tier sees only sent messages).
     /// --timeout bounds the whole wait and reaching it exits 8.
     ///
     /// Credential: Owner or Admin.

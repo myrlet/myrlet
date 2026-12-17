@@ -7,14 +7,15 @@ use client::ClientError;
 use tokio::time::Instant;
 
 use super::{render_result, runtime};
-use crate::output::{self, WatchDecision};
+use crate::output::{self, WatchDecision, WatchTerminal};
 use crate::CliError;
 
+mod append_wait;
 mod fleet;
 mod inbox_wait;
 mod targeted;
 
-pub(crate) use targeted::wait_for_append;
+pub(crate) use append_wait::wait_for_append;
 
 type NativeClient = client::Client;
 
@@ -92,6 +93,38 @@ impl Backoff {
     /// Return to the initial delay after the stream made progress.
     pub(super) fn reset(&mut self) {
         self.next = INITIAL_RECONNECT_BACKOFF;
+    }
+}
+
+/// One poll of one target.
+pub(super) enum Observation {
+    /// The requested condition was observed.
+    Reached(WatchTerminal),
+    /// The first authoritative read for a `--until settled` target; the wait starts here.
+    Baseline(u32),
+    /// The condition has not been observed yet, but may still occur.
+    Pending,
+    /// No authoritative response arrived. Back off without resubmitting control.
+    Retry,
+    /// The condition can no longer occur.
+    Impossible(Impossible),
+}
+
+/// Why a requested condition can never occur.
+pub(super) enum Impossible {
+    /// The exact input was durably rejected without starting work.
+    Rejected(String),
+    /// The Task became terminal without the requested start or settlement.
+    Terminal(String),
+    /// The read cannot prove the condition (for example, a one-hop related summary).
+    Unavailable(String),
+}
+
+impl Impossible {
+    pub(super) fn reason(&self) -> &str {
+        match self {
+            Self::Rejected(reason) | Self::Terminal(reason) | Self::Unavailable(reason) => reason,
+        }
     }
 }
 
