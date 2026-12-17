@@ -103,7 +103,7 @@ export function CardRuntime({ model }: { model: TaskPresentation }) {
     <span className="triage-executor" role="img" aria-label={label} title={paired ? undefined : label}>
       {executorPreferred && <span className="triage-preference">Pref</span>}
       <HarnessGlyph kind={executorKind} />
-      <span className="triage-harness-name" aria-hidden><span>{name}</span></span>
+      {!paired && <span className="triage-harness-name" aria-hidden><span>{name}</span></span>}
     </span>
   );
   if (!paired) return <>{harness}<ModelGlyph model={runModel} /></>;

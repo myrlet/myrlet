@@ -312,9 +312,10 @@
   font-variant-numeric: tabular-nums;
   gap: 4px;
 }
-.triage-executor > :is(.worker-brand-mark, .worker-harness-mark) {
-  width: 16px;
-  height: 16px;
+.triage-executor > :is(.worker-brand-mark, .worker-harness-mark),
+.card-runtime .model-glyph {
+  width: var(--runtime-size, 16px);
+  height: var(--runtime-size, 16px);
 }
 .triage-swap {
   position: relative;
@@ -426,10 +427,7 @@
   width: 20px;
   height: 20px;
 }
-.atlas-stage[data-low-zoom] .triage-executor > :is(.worker-brand-mark, .worker-harness-mark) {
-  width: 19px;
-  height: 19px;
-}
+.atlas-stage[data-low-zoom] .triage-agent { --runtime-size: 19px; }
 .atlas-stage[data-low-zoom] .triage-progress {
   gap: 4px;
 }
@@ -617,9 +615,8 @@
 .triage-downstream-title { font-size: var(--card-meta); }
 .triage-run-model { flex: 0 1 auto; max-width: 32%; }
 .atlas-node:is([data-density="detail"], [data-density="expanded"]) .triage-swap { min-width: calc(58px / var(--atlas-zoom)); }
-.atlas-node:is([data-density="detail"], [data-density="expanded"]) .triage-executor > :is(.worker-brand-mark, .worker-harness-mark) {
-  width: calc(18px / var(--atlas-zoom));
-  height: calc(18px / var(--atlas-zoom));
+.atlas-node:is([data-density="detail"], [data-density="expanded"]) .triage-agent {
+  --runtime-size: calc(18px / var(--atlas-zoom));
 }
 
 /* At reading zoom, time and actions fit side by side. The canvas transform
@@ -771,23 +768,12 @@
 .card-runtime {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-1);
   flex: none;
   position: relative;
   font-size: var(--type-fact);
 }
 .card-runtime > * { pointer-events: none; }
-.card-runtime .model-glyph {
-  width: 13px;
-  height: 13px;
-  translate: 0 2px;
-}
-.card-runtime .triage-executor { translate: 0 -1px; }
-.card-runtime .model-glyph > svg { width: 100%; height: 100%; }
-.atlas-node .card-runtime .model-glyph {
-  width: clamp(10px, calc(14px / var(--atlas-zoom)), 17px);
-  height: clamp(10px, calc(14px / var(--atlas-zoom)), 17px);
-}
 .runtime-key {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

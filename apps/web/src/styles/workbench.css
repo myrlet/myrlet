@@ -518,7 +518,7 @@
 .context-identity { margin-top: var(--space-3); align-items: flex-start; color: var(--text-secondary); }
 .context-identity > svg { margin-top: 4px; }
 .context-identity > svg, .context-harness { flex: none; }
-.context-harness { width: 14px; height: 14px; }
+.context-harness { display: grid; place-items: center; width: 14px; height: 14px; }
 .context-harness > :first-child { width: 100%; height: 100%; }
 .context-agent { min-width: 0; flex: 1; }
 .context-worker { min-height: 24px; color: var(--text-primary); font-size: var(--type-body); font-weight: 550; }
@@ -532,12 +532,24 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 3px var(--space-3);
+  gap: var(--space-1) var(--space-4);
+  overflow: clip;
   font-size: var(--type-fact);
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .context-engine { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
-.context-engine + .context-engine { color: var(--text-muted); }
+.context-engine + .context-engine { position: relative; color: var(--text-secondary); }
+/* The separator sits in the column gap and clips away on a wrapped row. */
+.context-engine + .context-engine::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -9px;
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
 .context-id { margin-left: auto; padding-inline: 0; color: var(--text-muted); font-size: var(--type-meta); }
 .context-times {
   display: grid;
