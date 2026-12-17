@@ -11,6 +11,7 @@ import type {
 } from "../api/types";
 import {
   CANCEL_STATE_LABELS,
+  DEPENDENCY_LABELS,
   formatDuration,
   formatRoundStepCounts,
   formatRelativeTime,
@@ -28,7 +29,7 @@ import {
   roundStateFacts,
   type RoundStateFacts,
 } from "./taskRounds";
-import { blockingTasksOf, sourceTitle, type TaskGraphRow, type TaskRelationIndex } from "./taskRelations";
+import { blockingTasksOf, sourceTitle, type DependencyRow, type TaskGraphRow, type TaskRelationIndex } from "./taskRelations";
 import {
   allEligibleSlotsFull,
   matchCapabilities,
@@ -87,7 +88,7 @@ function buildSignal(
   required: readonly string[],
   completionPolicy: ExecutionCompletionPolicy | undefined,
   availability: TaskAvailability,
-  blockers: readonly TaskGraphRow[],
+  blockers: readonly DependencyRow[],
 ): TaskSignal {
   if (task.kind === "coordination") {
     // The served state and execution counts only; never recomputed from loaded children.
@@ -123,7 +124,7 @@ function buildSignal(
 
   switch (task.status) {
     case "draft":
-      return simpleSignal("Not released for execution", "Draft, not released for execution", "draft");
+      return simpleSignal("Manual trigger", "Manual trigger", "draft");
 
     case "held": {
       if (!blockers.length) {
@@ -134,7 +135,8 @@ function buildSignal(
         ? `Blocked by ${first.title === shortId(first.id) ? "1 task" : first.title}`
         : `Blocked by ${blockers.length} tasks`;
       const details = blockers.slice(0, 2).map(row => `${shortId(row.id)} (${taskStateMeta(row).label})`);
-      return simpleSignal(text, `${text} · ${details.join(", ")}`, "blocked");
+      const conditions = blockers.slice(0, 2).map(row => DEPENDENCY_LABELS[row.condition]);
+      return simpleSignal(text, `${text} · ${details.join(", ")} · Requires ${conditions.join(", ")}`, "blocked");
     }
 
     case "queued": {
@@ -143,7 +145,10 @@ function buildSignal(
         completionPolicy === "manual"
           ? eligible.filter((worker) => worker.inventory?.executors.some((e) => e.kind !== "process"))
           : eligible;
-      if (allEligibleSlotsFull(compatible)) {
+      // The global inventory carries no explicit Space grants. A custom Space
+      // can exclude every otherwise matching Worker, even when all are busy.
+      const spaceId = "task" in task ? task.task.spaceId : task.spaceId;
+      if (spaceId === "general" && allEligibleSlotsFull(compatible)) {
         return simpleSignal("Waiting for a free Slot", "Waiting for a free Slot", "slot");
       }
       return simpleSignal("Waiting for a Worker to claim", "Waiting for a Worker to claim", "worker");
@@ -284,7 +289,7 @@ interface TaskPresentationFields {
   readonly requiredCapabilities: readonly string[];
   readonly missingCapabilities: readonly string[];
   readonly satisfiedCapabilities: readonly string[];
-  readonly blockers: readonly TaskGraphRow[];
+  readonly blockers: readonly DependencyRow[];
   readonly downstreamTasks: readonly TaskGraphRow[];
   readonly id: string;
   readonly title: string;

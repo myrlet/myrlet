@@ -518,7 +518,7 @@
 .context-identity { margin-top: var(--space-3); align-items: flex-start; color: var(--text-secondary); }
 .context-identity > svg { margin-top: 4px; }
 .context-identity > svg, .context-harness { flex: none; }
-.context-harness { width: 14px; height: 14px; }
+.context-harness { display: grid; place-items: center; width: 14px; height: 14px; }
 .context-harness > :first-child { width: 100%; height: 100%; }
 .context-agent { min-width: 0; flex: 1; }
 .context-worker { min-height: 24px; color: var(--text-primary); font-size: var(--type-body); font-weight: 550; }
@@ -532,12 +532,24 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 3px var(--space-3);
+  gap: var(--space-1) var(--space-4);
+  overflow: clip;
   font-size: var(--type-fact);
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .context-engine { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
-.context-engine + .context-engine { color: var(--text-muted); }
+.context-engine + .context-engine { position: relative; color: var(--text-secondary); }
+/* The separator sits in the column gap and clips away on a wrapped row. */
+.context-engine + .context-engine::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -9px;
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
 .context-id { margin-left: auto; padding-inline: 0; color: var(--text-muted); font-size: var(--type-meta); }
 .context-times {
   display: grid;
@@ -779,3 +791,21 @@
 .cancelled-output .cancellation-diagnostic p { font-size: var(--type-body); line-height: 1.6; white-space: pre-wrap; }
 .cancelled-output > p { margin: var(--space-4) 0 var(--space-1); color: var(--text-muted); font-size: var(--type-fact); }
 .cancelled-output-links { display: flex; flex-wrap: wrap; gap: var(--space-4); }
+
+/* A draft's trigger is visible even when the phone's detail rail is folded. */
+.draft-timing, .list-panel-schedule, .triage .draft-trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--text-secondary);
+}
+.draft-timing { margin-top: var(--space-3); line-height: 1.55; }
+.draft-timing svg, .list-panel-schedule svg, .draft-trigger svg { flex: none; color: var(--text-muted); }
+@media (max-width: 800px) {
+  .list-panel-schedule svg { display: none; }
+}
+@media (max-width: 400px) {
+  .list-panel-schedule { grid-column: 2 / 5; }
+  .list-panel-row:has(.list-panel-schedule) .list-panel-slot-time { display: none; }
+}

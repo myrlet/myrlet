@@ -2,7 +2,7 @@ import { WorkerMark } from "./WorkerMark";
 import { Tooltip } from "../../shared/ui/Tooltip";
 import { ArrowUpRight, Cpu, HardDrive, MemoryStick } from "lucide-react";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
-import { formatBytes, metricScopeLabel, ratioPercent } from "../../model/workerMetrics";
+import { formatBytes, formatCores, metricScopeLabel, ratioPercent } from "../../model/workerMetrics";
 import { isWorkerOnline, isWorkerSchedulable, workerLabel } from "../../model/workerPresence";
 import { SlotBar } from "./SlotBar";
 import { shortWorkerId, workerState } from "./workerFilters";
@@ -12,17 +12,18 @@ export function WorkerLaneHeader({ worker, claims, onSelect }: {
   claims: readonly SnapshotTaskSummary[];
   onSelect: () => void;
 }) {
-  const { latest, freshness } = worker.metrics;
   const online = isWorkerOnline(worker);
+  const latest = online ? worker.metrics.latest : null;
   const slots = worker.inventory?.slots;
   const occupancy = isWorkerSchedulable(worker) ? `${worker.activeTasks}/${slots ?? "—"} occupied` : workerState(worker);
   const statuses = ["running", "idle", "starting", "closing"].flatMap(status => {
     const count = claims.filter(task => task.status === status).length;
     return count ? [`${count} ${status}`] : [];
   }).join(" · ");
-  const cpu = latest && ratioPercent(latest.cpu.usageCores, latest.cpu.capacityCores);
+  const percent = latest && ratioPercent(latest.cpu.usageCores, latest.cpu.capacityCores);
+  const cpu = percent != null ? `${percent}%` : latest?.cpu.usageCores != null ? formatCores(latest.cpu.usageCores) : null;
   const metrics = [
-    cpu != null && `CPU ${cpu}%`,
+    cpu != null && `CPU ${cpu}`,
     latest?.memory.usedBytes != null && `Mem ${formatBytes(latest.memory.usedBytes)}`,
     latest?.disk.availableBytes != null && `Disk ${formatBytes(latest.disk.availableBytes)} free`,
   ]
@@ -52,12 +53,12 @@ export function WorkerLaneHeader({ worker, claims, onSelect }: {
         <span className="lane-allocation">
           {statuses && <span className="lane-claims truncate" title={`Tasks in this view · ${statuses}`}>{statuses}</span>}
           {isWorkerSchedulable(worker) && <SlotBar worker={worker} assignments={claims} />}
-          {freshness === "stale" && <span className="lane-stale">Stale</span>}
+          {latest && worker.metrics.freshness === "stale" && <span className="lane-stale">Stale</span>}
           {latest && <span className="lane-scope">{metricScopeLabel(latest.scope)}</span>}
         </span>
         <span className="lane-telemetry tabular" title={metrics}>
-          {!metrics && "No recent samples"}
-          {cpu != null && <span><Cpu size={13} aria-hidden />{cpu}%</span>}
+          {online && !metrics && (latest ? "No usage reported" : "No sample yet")}
+          {cpu != null && <span><Cpu size={13} aria-hidden />{cpu}</span>}
           {latest?.memory.usedBytes != null && <span><MemoryStick size={13} aria-hidden />{formatBytes(latest.memory.usedBytes)}</span>}
           {latest?.disk.availableBytes != null && <span><HardDrive size={13} aria-hidden />{formatBytes(latest.disk.availableBytes)} free</span>}
         </span>

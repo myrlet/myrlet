@@ -7,12 +7,14 @@ import { SlotBar } from "./SlotBar";
 
 export function WorkerRow({
   worker,
+  grant,
   assignments,
   selected,
   tabIndex,
   onSelect,
 }: {
   worker: WorkerRecord;
+  grant?: string | null;
   assignments: readonly SnapshotTaskSummary[];
   selected: boolean;
   tabIndex: number;
@@ -46,6 +48,7 @@ export function WorkerRow({
             <HarnessGlyph kind={kind} /><span className="visually-hidden">{harnessName(kind)}</span>
           </span>
         )) : "—"}
+        {grant && <span className="worker-grant-level">{grant}</span>}
         {!!worker.unknownCapabilities.length && <small>{worker.unknownCapabilities.length} unknown</small>}
       </span>
     </button>

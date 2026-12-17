@@ -23,9 +23,10 @@ export function useWorkspaceNavigation(select: (id: string | null) => Promise<vo
   );
   const clearSelection = useCallback(() => {
     if (reading?.origin === "Workers") openWorkers();
+    else if (reading?.origin === "Inbox") openOverlay("inbox");
     else clear();
     void select(null);
-  }, [clear, openWorkers, reading?.origin, select]);
+  }, [clear, openOverlay, openWorkers, reading?.origin, select]);
 
   // The labelled Back button returns to the finder. Dismiss still exits to
   // the canvas and restores focus to the List trigger.

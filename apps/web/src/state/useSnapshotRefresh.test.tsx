@@ -38,7 +38,6 @@ function deferred<T>(): Deferred<T> {
 
 function snapshot(generatedAtMs: number): GlobalSnapshot {
   return {
-    schemaVersion: "myrlet.snapshot/v1",
     generatedAtMs,
     tasksTruncated: false,
     totalTasks: 0,

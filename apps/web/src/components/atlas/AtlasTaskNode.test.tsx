@@ -196,10 +196,9 @@ describe("Atlas Task card information allocation", () => {
     expect(container.querySelector('.task-card-status[data-status="held"]')).toBeNull();
     expect(statusName(container)).toBe("Draft");
     expect(textOf(container, ".triage-body")).not.toContain("Not released for execution");
-    expect(container.querySelector(".triage-owner")?.textContent).toBe("…");
-    expect(container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain(
-      "Draft, not released for execution",
-    );
+    expect(container.querySelector(".triage-owner")).toBeNull();
+    expect(textOf(container, ".draft-trigger")).toBe("Manual trigger");
+    expect(container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("Manual trigger");
   });
 
   it("keeps the same facts and compact terminal footprint when selected", () => {

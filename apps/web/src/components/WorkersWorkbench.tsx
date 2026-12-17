@@ -1,6 +1,9 @@
 import { useState } from "react";
 import type { ReactNode, RefObject } from "react";
 
+import { useSpaceGrants } from "../state/useAccessFacts";
+import type { WorkspaceHub } from "../state/workspaceHub";
+import type { TaskSpaceSummary } from "../model/taskSpaces";
 import { WorkbenchShell } from "./WorkbenchShell";
 import type { CreateEnrollmentCodeRequest, CreateEnrollmentCodeResponse } from "../api/types";
 import { PairingCard } from "./workers/PairingCard";
@@ -26,6 +29,9 @@ type WorkersSurfaceProps = Pick<
 
 export interface WorkersWorkbenchProps extends WorkersSurfaceProps {
   readonly children?: ReactNode;
+  readonly spaces?: readonly TaskSpaceSummary[];
+  readonly initialSpace?: string | null;
+  readonly accessSession?: Pick<WorkspaceHub, "clientRef" | "spaceRevision" | "failSession">;
   readonly baseUrl: string;
   readonly issued: CreateEnrollmentCodeResponse | null;
   readonly busy: boolean;
@@ -38,6 +44,11 @@ export interface WorkersWorkbenchProps extends WorkersSurfaceProps {
 export function WorkersWorkbench(props: WorkersWorkbenchProps) {
   const { baseUrl, issued, busy, onCreateEnrollmentCode, onCopyText, onClose, canManage, returnFocusRef } = props;
   const [pairingOpen, setPairingOpen] = useState(false);
+  const [inspected, setInspected] = useState(props.initialSpace);
+  const spaces = props.spaces ?? [];
+  const space = spaces.find(item => item.id === inspected) ?? spaces.find(item => item.id === "general") ?? spaces[0];
+  const grants = useSpaceGrants(props.accessSession, space?.id, props.accessSession?.spaceRevision ?? 0);
+  const access = space && { spaces, space, grants, onChange: setInspected };
   return (
     <WorkbenchShell
       label="Workers and pairing"
@@ -52,7 +63,7 @@ export function WorkersWorkbench(props: WorkersWorkbenchProps) {
         </div>
       }
     >
-      <WorkersView {...props} onOpenPairing={() => setPairingOpen(true)} />
+      <WorkersView {...props} access={access} onOpenPairing={() => setPairingOpen(true)} />
       {props.children}
       {canManage && pairingOpen && (
         <PairingCard

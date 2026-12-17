@@ -15,6 +15,9 @@ export function TaskInstructions({ task, onCopyText }: {
   const data = [["Expected output", expectedOutput], ["Input", input]] as const;
   return (
     <div className="task-instructions">
+      {task.status === "draft" && !prompt.trim() && (
+        <p className="text-muted" role="status">A prompt is needed before this draft can run.</p>
+      )}
       {!!prompt.trim() && (
         <DetailSection title="Prompt" label="Task instructions" actions={
           <button type="button" className="bench-copy" onClick={() => onCopyText("Task instructions", prompt)}>

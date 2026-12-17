@@ -16,6 +16,8 @@ import type {
   CreateEnrollmentCodeRequest,
   CreateEnrollmentCodeResponse,
   GlobalSnapshot,
+  InboxMessage,
+  InboxPage,
   PromptListResponse,
   PromptRecord,
   RemoveCapabilityResponse,
@@ -24,7 +26,9 @@ import type {
   RoundDetail,
   RoundPage,
   SecurityTrustSettings,
+  SpaceGrantList,
   SpaceListResponse,
+  TaskEligibility,
   TaskActivityResponse,
   TaskListResponse,
   TaskReadResponse,
@@ -58,6 +62,7 @@ type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 interface RequestOptions {
   readonly body?: unknown;
+  readonly idempotencyKey?: string;
   readonly signal?: AbortSignal;
   readonly query?: QueryParams;
 }
@@ -69,6 +74,14 @@ export class HubClient {
 
   constructor(options: HubClientOptions) {
     this.baseUrl = normalizeBaseUrl(options.baseUrl);
+  }
+
+  listInbox(cursor: string | null, signal?: AbortSignal, limit?: number): Promise<InboxPage> {
+    return this.request("GET", "/v1/inbox", { query: { cursor: cursor ?? undefined, limit }, signal });
+  }
+
+  setInboxRead(id: string, read: boolean, idempotencyKey: string, signal?: AbortSignal): Promise<InboxMessage> {
+    return this.request("PATCH", `/v1/inbox/${encodeURIComponent(id)}`, { body: { read }, idempotencyKey, signal });
   }
 
   /* -------------------------------- Reads ------------------------------ */
@@ -308,6 +321,14 @@ export class HubClient {
     return this.request<CapabilityListResponse>("GET", "/v1/capabilities");
   }
 
+  getTaskEligibility(id: string, signal?: AbortSignal): Promise<TaskEligibility> {
+    return this.request("GET", `/v1/tasks/${encodeURIComponent(id)}/eligibility`, { signal });
+  }
+
+  listSpaceGrants(id: string, signal?: AbortSignal): Promise<SpaceGrantList> {
+    return this.request("GET", `/v1/spaces/${encodeURIComponent(id)}/grants`, { signal });
+  }
+
   /** The Space catalog (Owner/Admin). */
   async listSpaces(): Promise<SpaceListResponse> {
     return this.request<SpaceListResponse>("GET", "/v1/spaces");
@@ -387,6 +408,7 @@ export class HubClient {
     accept = "application/json",
   ): Promise<Response> {
     const headers: Record<string, string> = { Accept: accept };
+    if (options.idempotencyKey) headers["Idempotency-Key"] = options.idempotencyKey;
     if (options.body !== undefined) {
       headers["Content-Type"] = "application/json";
     }

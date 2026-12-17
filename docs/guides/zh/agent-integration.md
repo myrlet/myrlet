@@ -32,7 +32,9 @@ myrlet --json create message --task-id '<任务 ID>' --message '评审因权限�
 
 保存返回的消息 ID。Inbox 消息创建后不可变，不能替换或追加 Markdown。若回执丢失，使用同一个键重试原请求。重放会返回最初的回执，需用 `show` 查看当前状态。
 
-在把观察到的产品缺陷说成“已记录”之前，先写进自己的记录；只有维护者要求时才创建 issue。操作员可用 Admin 凭据查看共享收件箱，Hub 重启后消息仍在，并可以阻塞等待新消息而无需轮询。
+在把观察到的产品缺陷说成“已记录”之前，先写进自己的记录；只有维护者要求时才创建 issue。
+
+以 Admin 身份登录 Web 界面，从工具栏打开 **Inbox**。选择消息可以阅读正文、打开关联任务，或用 **Mark as read** 和 **Mark as unread** 更改所有操作员共享的已读状态。Hub 重启后消息仍在，也可以用 CLI 查看并阻塞等待新消息而无需轮询：
 
 ```bash
 myrlet --json list messages --limit 20
