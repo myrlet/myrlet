@@ -8,105 +8,15 @@ use futures::stream::{self, StreamExt};
 use tokio::time::Instant;
 
 use client::Client;
-use protocol::{
-    SnapshotTaskSummary, TaskArchiveFilter, TaskId, TaskListQuery, TaskReadResponse, TaskState,
-};
+use protocol::{SnapshotTaskSummary, TaskId, TaskReadResponse, TaskState};
 
+use super::fleet_scan::{hub_watermark, TaskPage, TaskScan, TaskStep};
 use super::{
     finish_wait, is_not_found, pause, runtime, Backoff, Target, TARGET_POLL_INTERVAL,
     TARGET_READ_CONCURRENCY,
 };
 use crate::output::{WatchDecision, WatchTerminal};
 use crate::CliError;
-
-/// One bounded page read while walking the visible fleet.
-pub(super) enum TaskStep {
-    Progress,
-    Ready(Vec<SnapshotTaskSummary>),
-    Retry,
-}
-
-/// Preserves pagination progress across retries and transient read failures.
-#[derive(Default)]
-pub(super) struct TaskScan {
-    tasks: Vec<SnapshotTaskSummary>,
-    next_cursor: Option<String>,
-}
-
-impl TaskScan {
-    pub(super) fn new() -> Self {
-        Self::default()
-    }
-
-    pub(super) async fn next_step(
-        &mut self,
-        client: &Client,
-        deadline: Option<Instant>,
-    ) -> Result<TaskStep, CliError> {
-        let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
-        let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
-        let query = TaskListQuery {
-            archived: TaskArchiveFilter::Exclude,
-            cursor: self.next_cursor.clone(),
-            ..Default::default()
-        };
-        let read = tokio::time::timeout_at(end, client.list_tasks(&query)).await;
-        let page = match read {
-            Ok(Ok(page)) => page,
-            Ok(Err(error)) if error.is_retryable() => return Ok(TaskStep::Retry),
-            Ok(Err(error)) => return Err(runtime(error)),
-            Err(_) => {
-                if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-                    return Err(CliError::Timeout);
-                }
-                return Ok(TaskStep::Retry);
-            }
-        };
-        self.tasks.extend(page.tasks);
-        let repeated_cursor = match (&self.next_cursor, &page.next_cursor) {
-            (Some(current), Some(next)) => current == next,
-            _ => false,
-        };
-        match page.next_cursor {
-            Some(next) if !repeated_cursor => {
-                self.next_cursor = Some(next);
-                Ok(TaskStep::Progress)
-            }
-            _ => {
-                self.next_cursor = None;
-                Ok(TaskStep::Ready(std::mem::take(&mut self.tasks)))
-            }
-        }
-    }
-}
-
-pub(super) async fn hub_watermark(
-    client: &Client,
-    deadline: Option<Instant>,
-) -> Result<i64, CliError> {
-    let mut backoff = Backoff::new();
-    loop {
-        let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
-        let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
-        match tokio::time::timeout_at(end, client.stats()).await {
-            Ok(Ok(stats)) => return Ok(stats.generated_at_ms),
-            Ok(Err(error)) if error.is_retryable() => {
-                if pause(deadline, backoff.take()).await.is_err() {
-                    return Err(CliError::Timeout);
-                }
-            }
-            Ok(Err(error)) => return Err(runtime(error)),
-            Err(_) => {
-                if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-                    return Err(CliError::Timeout);
-                }
-                if pause(deadline, backoff.take()).await.is_err() {
-                    return Err(CliError::Timeout);
-                }
-            }
-        }
-    }
-}
 
 enum RoundCheck {
     NewSettlement,
@@ -256,55 +166,68 @@ async fn wait_fleet(
     let mut settled_armed = false;
     loop {
         let poll_started = Instant::now();
-        let tasks = loop {
+        let matched = loop {
             match scan.next_step(client, deadline).await? {
-                TaskStep::Progress => {
-                    backoff.reset();
-                }
-                TaskStep::Ready(tasks) => break tasks,
                 TaskStep::Retry => {
                     if pause(deadline, backoff.take()).await.is_err() {
                         return Err(CliError::Timeout);
                     }
                 }
-            }
-        };
-        backoff.reset();
-        let matched = match target {
-            Target::Idle => observe_fleet_idle(client, &tasks, deadline).await?,
-            Target::Round(number) => observe_fleet_round(client, &tasks, number, deadline).await?,
-            Target::Settled => {
-                let watermark = watermark.expect("settled wait has a watermark");
-                if !settled_armed {
-                    let armed = arm_settled_baseline(
-                        client,
-                        &tasks,
-                        watermark,
-                        &mut settled_baseline,
-                        &mut pending_baseline,
-                        deadline,
-                    )
-                    .await?;
-                    settled_armed = true;
-                    armed
-                } else {
-                    let mut matches = verify_pending_baseline(
-                        client,
-                        &tasks,
-                        watermark,
-                        &mut pending_baseline,
-                        deadline,
-                    )
-                    .await?;
-                    let candidates = settled_candidates(&tasks, &mut settled_baseline);
-                    matches.extend(
-                        observe_fleet_settled(client, candidates, &settled_baseline, deadline)
-                            .await?,
-                    );
-                    matches
+                TaskStep::Page(page) => {
+                    let page_matches = match target {
+                        Target::Idle => observe_fleet_idle(client, &page.tasks, deadline).await?,
+                        Target::Round(number) => {
+                            observe_fleet_round(client, &page.tasks, number, deadline).await?
+                        }
+                        Target::Settled => {
+                            let watermark = watermark.expect("settled wait has a watermark");
+                            if !settled_armed {
+                                arm_settled_baseline(
+                                    client,
+                                    &page.tasks,
+                                    watermark,
+                                    &mut settled_baseline,
+                                    &mut pending_baseline,
+                                    deadline,
+                                )
+                                .await?
+                            } else {
+                                let mut matches = verify_pending_baseline(
+                                    client,
+                                    &page.tasks,
+                                    watermark,
+                                    &mut pending_baseline,
+                                    deadline,
+                                )
+                                .await?;
+                                let candidates =
+                                    settled_candidates(&page.tasks, &mut settled_baseline);
+                                matches.extend(
+                                    observe_fleet_settled(
+                                        client,
+                                        candidates,
+                                        &settled_baseline,
+                                        deadline,
+                                    )
+                                    .await?,
+                                );
+                                matches
+                            }
+                        }
+                        _ => unreachable!("fleet wait requires idle, settled, or round"),
+                    };
+                    backoff.reset();
+                    if !page_matches.is_empty() {
+                        break page_matches;
+                    }
+                    if page.complete {
+                        if matches!(target, Target::Settled) {
+                            settled_armed = true;
+                        }
+                        break Vec::new();
+                    }
                 }
             }
-            _ => unreachable!("fleet wait requires idle, settled, or round"),
         };
         if !matched.is_empty() {
             return Ok(WatchDecision::matched(matched, Vec::new()));

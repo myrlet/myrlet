@@ -828,7 +828,7 @@ async fn inbox_watch_wakes_only_for_a_message_newer_than_the_cursor() {
         json!([{
             "id": new_id,
             "senderWorkerId": "0000000000000000",
-            "taskId": null,
+            "taskId": "VDEF9MW1430B91M0",
             "createdAtMs": 200
         }])
     );
@@ -1146,6 +1146,75 @@ async fn any_watch_preserves_completed_inbox_result_when_baseline_read_times_out
     assert_eq!(decision["terminal"], json!([]));
     assert_eq!(decision["messages"][0]["id"], new_id);
     assert_eq!(decision["inboxCursor"], format!("200:{new_id}"));
+}
+
+#[tokio::test]
+async fn fleet_watch_returns_a_page_one_match_before_a_slow_later_page_deadline() {
+    let hub = Hub::default();
+    let matched = "VDEF9MW1430B91M0";
+    let slow = "B1HVFTVC1MGC2PSK";
+    set_status(&hub, matched, "idle");
+    set_fleet_tasks(
+        &hub,
+        vec![
+            fleet_task_summary(matched, "idle", true, 0, 1),
+            fleet_task_summary(slow, "running", false, 0, 1),
+        ],
+    );
+    *hub.fleet_page_size.lock().unwrap() = Some(1);
+    *hub.fleet_page_delay.lock().unwrap() = Some(Duration::from_secs(5));
+    let url = start(hub.clone()).await;
+
+    let started = Instant::now();
+    let (out, err) = ok(
+        &["--json", "watch", "--until", "idle", "--timeout", "2"],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    assert!(
+        started.elapsed() < Duration::from_millis(1500),
+        "page one must not wait for a delayed later page"
+    );
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "idle");
+    assert_eq!(
+        decision["terminal"],
+        json!([{ "kind": "execution", "id": matched, "status": "idle" }])
+    );
+    assert_eq!(task_list_reads(&hub), 1, "the delayed page is never needed");
+}
+
+#[tokio::test]
+async fn combined_watch_returns_a_page_one_round_match_before_a_slow_later_page_deadline() {
+    let hub = Hub::default();
+    let matched = "VDEF9MW1430B91M0";
+    let slow = "B1HVFTVC1MGC2PSK";
+    let mut matched_summary = fleet_task_summary(matched, "idle", true, 1, 1);
+    matched_summary["updatedAtMs"] = json!(600);
+    let mut slow_summary = fleet_task_summary(slow, "running", false, 0, 1);
+    slow_summary["updatedAtMs"] = json!(600);
+    set_fleet_tasks(&hub, vec![matched_summary, slow_summary]);
+    *hub.fleet_page_size.lock().unwrap() = Some(1);
+    *hub.fleet_page_delay.lock().unwrap() = Some(Duration::from_secs(5));
+    *hub.stats_generated_at_ms.lock().unwrap() = Some(500);
+    let url = start(hub.clone()).await;
+
+    let started = Instant::now();
+    let (out, err) = ok(
+        &["--json", "watch", "--until", "any", "--timeout", "2"],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    assert!(
+        started.elapsed() < Duration::from_millis(1500),
+        "page one must not wait for a delayed later page"
+    );
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "any");
+    assert_eq!(decision["terminal"], json!([{ "id": matched, "round": 1 }]));
+    assert_eq!(task_list_reads(&hub), 1, "the delayed page is never needed");
 }
 
 #[tokio::test]

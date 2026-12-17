@@ -103,3 +103,17 @@ it("distinguishes unread filter misses on partial pages from a fully read inbox"
   update([second, first]);
   expect(screen.getByRole("button", { name: "Open task Release notes" })).toBeTruthy();
 });
+
+it("uses the Worker OS glyph and accessible name in the Inbox", () => {
+  const osWorker = makeWorker("linux-worker", {
+    name: "Linux box",
+    inventory: { slots: 2, capabilities: [], executors: [], osFamily: "linux" },
+  });
+  const message = { ...first, senderWorkerId: osWorker.workerId, taskId: null };
+  render(<InboxWorkbench workers={[osWorker]} tasks={[]} connected fallbackRef={{ current: null }}
+    onOpenTask={vi.fn()} onClose={vi.fn()}
+    inbox={{ messages: [message], loading: false, marker: null, error: null, load: vi.fn(), hasMore: false, toggleRead: vi.fn() }} />);
+  const marks = screen.getAllByRole("img", { name: "Linux operating system" });
+  expect(marks.length).toBeGreaterThan(0);
+  expect(marks.every(mark => mark.getAttribute("data-os") === "linux")).toBe(true);
+});

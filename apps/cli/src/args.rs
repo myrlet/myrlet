@@ -126,7 +126,7 @@ enum Verb {
     /// Create a draft Task, Inbox message, space:<id>, capability:<name>, schedule, credential, webtoken, or password
     ///
     /// create task --title <t> saves a draft for manual release.
-    /// create message --message <text> sends to the Inbox with a Worker credential.
+    /// create message --task-id <id> --message <text> sends to the Inbox with a Worker credential.
     /// create space:<id> --name <name>; create
     /// capability:<name> --description <text>; create schedule --name <n> --file <path>
     /// --next-trigger-at-ms <ms>; create credential --local; create webtoken --local; create
@@ -343,7 +343,7 @@ enum Verb {
         /// Inbox cursor to wait after (opaque createdAtMs:messageId cursor)
         #[arg(long, value_name = "CURSOR")]
         after: Option<String>,
-        /// Whole-wait bound in seconds (targeted or fleet wait only)
+        /// Whole-wait bound in seconds (targeted, fleet, or Inbox wait only)
         #[arg(long, value_name = "SECONDS",
               value_parser = clap::value_parser!(u64).range(1..=86_400))]
         timeout: Option<u64>,

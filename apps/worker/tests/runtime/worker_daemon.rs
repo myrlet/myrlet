@@ -51,6 +51,7 @@ fn flat_worker_yaml_derives_slots_and_inventory() {
 
     let inventory = config.inventory();
     assert_eq!(inventory.slots, 4);
+    assert_eq!(inventory.os_family, execution::config::detect_os_family());
     assert_eq!(inventory.capabilities, ["docker", "homelab-net"]);
     let kinds: Vec<_> = inventory.executor_kinds().collect();
     assert_eq!(kinds.len(), 3);

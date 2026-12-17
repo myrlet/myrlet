@@ -147,7 +147,7 @@ async fn run_hub<W: Write>(
         }
         Command::Show(ShowCommand::Message { id }) => {
             let message = client.get_message(&id).await.map_err(runtime)?;
-            inbox::message(stdout, &message, json)
+            inbox::message(client, stdout, &message, json).await
         }
         Command::Create(CreateCommand::Message {
             request,
@@ -158,7 +158,7 @@ async fn run_hub<W: Write>(
                 .create_message(&key, &request)
                 .await
                 .map_err(|err| runtime_idempotent(err, &key))?;
-            inbox::message(stdout, &message, json)
+            inbox::message(client, stdout, &message, json).await
         }
         Command::Update(UpdateCommand::Message {
             id,
@@ -170,7 +170,7 @@ async fn run_hub<W: Write>(
                 .update_message(&key, &id, &request)
                 .await
                 .map_err(|err| runtime_idempotent(err, &key))?;
-            inbox::message(stdout, &message, json)
+            inbox::message(client, stdout, &message, json).await
         }
         Command::List(ListCommand::Workers) => workers::list(client, json, stdout).await,
         Command::List(ListCommand::Spaces) => spaces::list(client, json, stdout).await,

@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::fixtures::{show, show_status};
+use crate::fixtures::{bare_yaml, show, show_status};
 use crate::harness::{
-    binaries, cli, enroll_and_pair, hub_url, poll, shutdown, start_hub_on_port, start_hub_retrying,
-    worker_json,
+    binaries, cli, enroll_and_pair, hub_url, online, poll, shutdown, spawn_daemon,
+    start_hub_on_port, start_hub_retrying, worker_json, SHARED_BOUNDARY,
 };
 
 #[tokio::test]
@@ -67,9 +67,51 @@ async fn overdue_schedule_and_operator_marker_survive_restart() {
     let schedule_id = schedule["id"].as_str().unwrap().to_owned();
     assert!(schedule["ownerWorkerId"].is_null());
 
+    // The sending Worker must hold the claim on the originating Task. Start the paired
+    // Worker briefly to claim and finish one Task, then stop it so the Schedule stays queued.
+    admin.run(&["--json", "approve", &locator]);
+    protocol::write_private_file_atomic(
+        &owner_home.join("worker/worker.yaml"),
+        bare_yaml(&url).as_bytes(),
+    )
+    .expect("write worker.yaml");
+    let mut origin_worker = spawn_daemon(
+        &worker,
+        &[
+            ("MYRLET_HOME", owner_home.to_str().unwrap()),
+            SHARED_BOUNDARY,
+        ],
+    );
+    poll("owner worker online", Duration::from_secs(10), || {
+        online(&admin)
+    });
+    let submitted = admin.run(&[
+        "--json",
+        "submit",
+        "--idempotency-key",
+        "inbox-origin",
+        "--title",
+        "Inbox origin",
+        "--prompt",
+        "claim for inbox",
+    ]);
+    let origin_task = submitted["id"].as_str().unwrap().to_owned();
+    poll("origin task finished", Duration::from_secs(15), || {
+        (show_status(&show(&admin, &origin_task)) == "finished").then_some(())
+    });
+    shutdown(&mut origin_worker.0, "worker");
+
     // The Inbox is immutable: content is set at creation and only the Admin read marker changes.
-    let message = owner(&["create", "message", "--message", "Audit"]);
+    let message = owner(&[
+        "create",
+        "message",
+        "--task-id",
+        &origin_task,
+        "--message",
+        "Audit",
+    ]);
     assert_eq!(message["senderWorkerId"], worker_id);
+    assert_eq!(message["taskId"], origin_task);
     let target = format!("message:{}", message["id"].as_str().unwrap());
     let read = admin.run(&["--json", "update", &target, "--read"]);
     assert!(read["readAtMs"].is_number());

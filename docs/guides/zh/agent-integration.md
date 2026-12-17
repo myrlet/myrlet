@@ -23,7 +23,7 @@ Worker 或 Owner Agent 使用位于 `$MYRLET_HOME/worker/credentials.json` 的 W
 
 ## 向操作员报告
 
-发送消息使用 Worker 凭据。如果 CLI 选中了 Admin 凭据，请使用目标 Worker 的数据目录，并检查是否设置了 Admin 覆盖凭据。普通 Worker 必须关联自己领取的任务，Owner 可以省略 `--task-id`。关联不会增加任务访问权限。
+发送消息使用 Worker 凭据。如果 CLI 选中了 Admin 凭据，请使用目标 Worker 的数据目录，并检查是否设置了 Admin 覆盖凭据。包括 Owner 在内的每个发送者都必须引用本 Worker 领取的任务；Owner 不能省略 `--task-id`，也不能替仅可读的无关任务发送消息。关联不会增加任务访问权限。
 
 ```bash
 myrlet --json create message --task-id '<任务 ID>' --message '评审因权限不足暂停。' --idempotency-key '<唯一键>'
@@ -48,7 +48,7 @@ myrlet --json watch --until inbox --timeout 600
 myrlet --json watch --until any --timeout 600
 ```
 
-查看消息不会自动标为已读。Inbox 内容不可变；Admin 可设置或清除共享已读标记。消息创建会在提交后向 Admin 事件流发布 `inbox.changed`；阻塞等待读取权威收件箱页，因此即使 SSE 提示丢失也不会漏掉唤醒。watch 决策在匹配到消息时包含 `messages` 元数据，并在已知 cursor 时包含 `inboxCursor`；用 `show` 读取完整消息，再把该 cursor 传给下一次 `--after`。不传 `--after` 时，等待会在第一次成功读取时把最新消息作为基线。完整操作员收件箱需要 Admin 凭据：根据[收件箱权限](../../architecture/authorization.md#inbox-authority)，只有 Admin 读取整个收件箱并接收 `inbox.changed`，而 Owner 层级 Worker 凭据只能看到自己发送的消息。因此这些收件箱等待属于 Admin/操作员能力；使用 Owner 层级凭据时，等待仍可能被新发送的自发消息唤醒（因为 `GET /v1/inbox` 返回该 Worker 自己发送的消息），但无法观察其他 Worker 发来的收件箱消息，也不会收到 `inbox.changed`。因此 #326 中的 Owner 收件箱唤醒要求仍需等待已批准的架构变更，当前仅部分满足。已读不代表批准。可在后台 Owner 的提示词中加入“将已核实的结果和需要我决定的事项发到收件箱。继续观察其他任务，受阻的工作等待我明确答复。”
+查看消息不会自动标为已读。Inbox 内容不可变；Admin 可设置或清除共享已读标记。`list messages` 与 `show message:<id>` 的人类可读输出先显示来源任务的标题和 ID，再显示发送 Worker 的名称或短 ID；当授权任务读取无法提供标题时显示任务 ID。消息创建会在提交后向 Admin 事件流发布 `inbox.changed`；阻塞等待读取权威收件箱页，因此即使 SSE 提示丢失也不会漏掉唤醒。watch 决策在匹配到消息时包含 `messages` 元数据，并在已知 cursor 时包含 `inboxCursor`；用 `show` 读取完整消息，再把该 cursor 传给下一次 `--after`。不传 `--after` 时，等待会在第一次成功读取时把最新消息作为基线。完整操作员收件箱需要 Admin 凭据：根据[收件箱权限](../../architecture/authorization.md#inbox-authority)，只有 Admin 读取整个收件箱并接收 `inbox.changed`，而 Owner 层级 Worker 凭据只能看到自己发送的消息。因此这些收件箱等待属于 Admin/操作员能力；使用 Owner 层级凭据时，等待仍可能被新发送的自发消息唤醒（因为 `GET /v1/inbox` 返回该 Worker 自己发送的消息），但无法观察其他 Worker 发来的收件箱消息，也不会收到 `inbox.changed`。因此 #326 中的 Owner 收件箱唤醒要求仍需等待已批准的架构变更，当前仅部分满足。已读不代表批准。可在后台 Owner 的提示词中加入“将已核实的结果和需要我决定的事项发到收件箱。继续观察其他任务，受阻的工作等待我明确答复。”
 
 ## 标准循环
 

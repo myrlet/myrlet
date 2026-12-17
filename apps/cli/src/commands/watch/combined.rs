@@ -10,9 +10,9 @@ use client::Client;
 use protocol::InboxCursor;
 
 use super::fleet::{
-    arm_settled_baseline, hub_watermark, observe_fleet_settled, settled_candidates,
-    verify_pending_baseline, TaskScan, TaskStep,
+    arm_settled_baseline, observe_fleet_settled, settled_candidates, verify_pending_baseline,
 };
+use super::fleet_scan::{hub_watermark, TaskScan, TaskStep};
 use super::inbox_wait::{InboxStep, InboxWatch};
 use super::{finish_wait, pause, Backoff, TARGET_POLL_INTERVAL};
 use crate::output::{WatchDecision, WatchInboxMessage};
@@ -66,17 +66,20 @@ async fn wait_any(
         let inbox_timed_out = matches!(&inbox_step, Err(CliError::Timeout));
         let mut made_progress = false;
         let mut any_ready = false;
-        let task_tasks = match task_step {
+        let mut task_complete = false;
+        let task_page = match task_step {
             Some(step) => match step {
-                Ok(TaskStep::Progress) => {
-                    made_progress = true;
-                    next_task_poll = Instant::now();
-                    None
-                }
-                Ok(TaskStep::Ready(tasks)) => {
-                    any_ready = true;
-                    next_task_poll = Instant::now() + TARGET_POLL_INTERVAL;
-                    Some(tasks)
+                Ok(TaskStep::Page(page)) => {
+                    next_task_poll = if page.complete {
+                        Instant::now() + TARGET_POLL_INTERVAL
+                    } else {
+                        Instant::now()
+                    };
+                    if !page.complete {
+                        made_progress = true;
+                    }
+                    task_complete = page.complete;
+                    Some(page)
                 }
                 Ok(TaskStep::Retry) => {
                     next_task_poll = Instant::now() + TARGET_POLL_INTERVAL;
@@ -102,11 +105,11 @@ async fn wait_any(
 
         let mut matched_rounds = Vec::new();
         let mut baseline_timed_out = false;
-        if let Some(tasks) = task_tasks {
+        if let Some(page) = task_page {
             if !settled_armed {
                 match arm_settled_baseline(
                     client,
-                    &tasks,
+                    &page.tasks,
                     watermark,
                     &mut settled_baseline,
                     &mut pending_baseline,
@@ -114,15 +117,14 @@ async fn wait_any(
                 )
                 .await
                 {
-                    Ok(matched) => matched_rounds = matched,
+                    Ok(matched) => matched_rounds.extend(matched),
                     Err(CliError::Timeout) => baseline_timed_out = true,
                     Err(error) => return Err(error),
                 }
-                settled_armed = true;
             } else {
                 match verify_pending_baseline(
                     client,
-                    &tasks,
+                    &page.tasks,
                     watermark,
                     &mut pending_baseline,
                     deadline,
@@ -134,12 +136,16 @@ async fn wait_any(
                     Err(error) => return Err(error),
                 }
                 if !baseline_timed_out {
-                    let candidates = settled_candidates(&tasks, &mut settled_baseline);
+                    let candidates = settled_candidates(&page.tasks, &mut settled_baseline);
                     matched_rounds.extend(
                         observe_fleet_settled(client, candidates, &settled_baseline, deadline)
                             .await?,
                     );
                 }
+            }
+            if task_complete {
+                settled_armed = true;
+                any_ready = true;
             }
         }
         let (matched_messages, cursor) = match inbox_poll {

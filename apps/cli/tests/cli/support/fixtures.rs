@@ -140,7 +140,7 @@ pub(crate) fn inbox_message(id: &str, created_at_ms: i64, markdown: &str) -> Val
     json!({
         "id": id,
         "senderWorkerId": "0000000000000000",
-        "taskId": null,
+        "taskId": "VDEF9MW1430B91M0",
         "markdown": markdown,
         "createdAtMs": created_at_ms,
         "readAtMs": null
@@ -201,7 +201,7 @@ pub(crate) fn worker_value() -> Value {
     json!({
         "workerId":"0000000000000000","online":true,"revoked":false,"approval":"approved",
         "permissionTier":"worker","lastSeenAtMs":null,"activeTasks":0,
-        "inventory":{"slots":4,"capabilities":["docker"],"executors":[{"kind":"claude","models":["claude-sonnet-5-5"]},{"kind":"codex","models":[]}]},
+        "inventory":{"slots":4,"capabilities":["docker"],"executors":[{"kind":"claude","models":["claude-sonnet-5-5"]},{"kind":"codex","models":[]}],"osFamily":"linux"},
         "unknownCapabilities":["gone"],
         "name":"builder","roles":["gpu"]
     })

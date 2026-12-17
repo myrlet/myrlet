@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowUpRight, ChevronDown, ListFilter, Mail, MailOpen } from
 import type { SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { formatCompactDateTime, formatTimestamp } from "../format";
 import { markdownParagraphs } from "../model/triage";
+import { workerOsFamily } from "../model/workerInventory";
 import { workerLabel } from "../model/workerPresence";
 import type { useInbox } from "../state/useInbox";
 import { Popover } from "../shared/ui/Popover";
@@ -44,7 +45,9 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
   const linkedTitle = linkedId && tasks.find(task => task.id === linkedId)?.title.trim();
   useReportPosition(split, ".inbox-content", undefined, current?.id);
   const names = useMemo(() => new Map(workers.map(worker => [worker.workerId, workerLabel(worker)])), [workers]);
+  const osFamilies = useMemo(() => new Map(workers.map(worker => [worker.workerId, workerOsFamily(worker)])), [workers]);
   const sender = (id: string) => names.get(id) ?? `Worker ${id.slice(-5)}`;
+  const senderOsFamily = (id: string) => osFamilies.get(id) ?? null;
   const previews = useMemo(() => messages.map(message => {
     const [heading, body] = markdownParagraphs(message.markdown);
     return [heading, body].filter(Boolean).join(" · ").slice(0, 240);
@@ -154,7 +157,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
               return <button type="button" data-message="" key={message.id} aria-current={message.id === current.id || undefined}
                 tabIndex={message.id === current.id ? 0 : -1}
                 data-unread={message.readAtMs === null || undefined} onClick={() => select(message.id)}>
-                <WorkerMark id={message.senderWorkerId} label={name} />
+                <WorkerMark id={message.senderWorkerId} label={name} osFamily={senderOsFamily(message.senderWorkerId)} />
                 <span className="inbox-sender truncate" title={message.senderWorkerId}>
                   {name}{unreadOnly && message.readAtMs !== null && <span className="text-muted"> · Read</span>}
                 </span>
@@ -169,7 +172,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
             <header>
               <Popover className="inbox-details" label="Message details" trigger={
                 <button className="inbox-identity" type="button" aria-label={`Message details from ${sender(current.senderWorkerId)}`}>
-                  <WorkerMark id={current.senderWorkerId} label={sender(current.senderWorkerId)} />
+                  <WorkerMark id={current.senderWorkerId} label={sender(current.senderWorkerId)} osFamily={senderOsFamily(current.senderWorkerId)} />
                   <span className="inbox-from truncate">{sender(current.senderWorkerId)}</span>
                   <ChevronDown size={13} aria-hidden />
                   <time className="tabular">{formatCompactDateTime(current.createdAtMs)}</time>

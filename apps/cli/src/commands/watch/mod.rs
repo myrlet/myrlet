@@ -13,6 +13,7 @@ use crate::CliError;
 mod append_wait;
 mod combined;
 mod fleet;
+mod fleet_scan;
 mod inbox_wait;
 mod targeted;
 

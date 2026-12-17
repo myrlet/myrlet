@@ -88,7 +88,7 @@ impl WatchTerminal {
 pub struct WatchInboxMessage {
     pub id: String,
     pub sender_worker_id: WorkerId,
-    pub task_id: Option<TaskId>,
+    pub task_id: TaskId,
     pub created_at_ms: i64,
 }
 

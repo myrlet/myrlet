@@ -17,7 +17,8 @@
         "executors": [
           { "kind": "claude", "models": ["claude-sonnet-5-5"] },
           { "kind": "codex", "models": [] }
-        ]
+        ],
+        "osFamily": "linux"
       },
       "unknownCapabilities": [],
       "name": "builder",
