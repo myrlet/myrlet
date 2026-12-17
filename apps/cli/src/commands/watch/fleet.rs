@@ -38,8 +38,8 @@ async fn check_round_after_watermark(
         Ok(Ok(detail)) => Ok(
             if detail
                 .summary
-                .ended_at_ms
-                .is_some_and(|ended_at_ms| ended_at_ms >= watermark)
+                .settled_received_at_ms
+                .is_some_and(|received_at_ms| received_at_ms >= watermark)
             {
                 RoundCheck::NewSettlement
             } else {
@@ -61,10 +61,10 @@ async fn check_round_after_watermark(
 /// Arm the settled-round baseline against the wait's Hub-time watermark.
 ///
 /// A Task on a later fleet page can settle between wait start and its first page read.
-/// Its summary then already carries the incremented count; if its updated stamp is at or
-/// after the watermark, confirm the latest settled Round's end time before deciding whether
-/// that settlement happened after the wait began. Unverified counts stay baselined and are
-/// tracked in `pending` for a later exact Round check instead of being forgotten.
+/// Its summary then already carries the incremented count; if its Hub settlement receipt is
+/// at or after the watermark, confirm the latest settled Round's Hub receipt before deciding
+/// whether that settlement happened after the wait began. Unverified counts stay baselined
+/// and are tracked in `pending` for a later exact Round check instead of being forgotten.
 pub(super) async fn arm_settled_baseline(
     client: &Client,
     tasks: &[SnapshotTaskSummary],
@@ -78,7 +78,12 @@ pub(super) async fn arm_settled_baseline(
         let id = task.id.to_string();
         let settled = task.rounds.settled;
         baseline.insert(id.clone(), settled);
-        if settled == 0 || task.updated_at_ms < watermark {
+        if settled == 0
+            || !task
+                .rounds
+                .settled_received_at_ms
+                .is_some_and(|received_at_ms| received_at_ms >= watermark)
+        {
             continue;
         }
         match check_round_after_watermark(client, &task.id, settled, watermark, deadline).await? {

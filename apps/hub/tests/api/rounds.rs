@@ -107,6 +107,16 @@ async fn ordered_begin_settle_finish_opens_and_closes_rounds() {
         .await;
     assert_eq!(settled.1["reason"], "idle");
     assert!(!settled.1["endedAtMs"].is_null());
+    assert!(
+        settled.1["settledReceivedAtMs"].is_number(),
+        "the Hub records its own receipt time for the accepted settlement: {}",
+        settled.1
+    );
+    assert!(
+        shown.1["task"]["rounds"]["settledReceivedAtMs"].is_number(),
+        "the Task projection exposes the latest settlement receipt: {}",
+        shown.1
+    );
 
     // A later Round begins directly from idle. Accepting input is not a lifecycle event.
     let (status, _) = lifecycle(

@@ -260,7 +260,7 @@ fn apply(
                 return Err(StoreError::InvalidTransition);
             }
             let round = crate::rounds::require_open_round(tx, &task.id, *round_number)?;
-            crate::rounds::close_round(tx, &task.id, *round_number, effective, observed)?;
+            crate::rounds::close_round(tx, &task.id, *round_number, effective, observed, now_ms)?;
             debug_assert_eq!(round.number, *round_number);
             if effective == RoundEndReason::Idle {
                 // A durable Round settlement is the only evidence that satisfies an

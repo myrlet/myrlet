@@ -40,6 +40,24 @@ fn set_fleet_tasks(hub: &Hub, tasks: Vec<Value>) {
     *hub.fleet_tasks.lock().unwrap() = Some(tasks);
 }
 
+fn set_fleet_settled_received(hub: &Hub, id: &str, received_at_ms: i64) {
+    let mut tasks = hub.fleet_tasks.lock().unwrap();
+    let task = tasks
+        .as_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|task| task["id"] == id)
+        .expect("the fleet fixture has the Task");
+    task["rounds"]["settledReceivedAtMs"] = json!(received_at_ms);
+}
+
+fn set_round_settled_received(hub: &Hub, id: &str, received_at_ms: i64) {
+    hub.round_settled_received_at_ms
+        .lock()
+        .unwrap()
+        .insert(id.to_string(), received_at_ms);
+}
+
 fn task_list_reads(hub: &Hub) -> usize {
     hub.all()
         .iter()
@@ -958,7 +976,27 @@ async fn any_watch_wakes_on_a_new_inbox_message_with_the_fleet_unchanged() {
 }
 
 #[tokio::test]
-async fn settled_watch_does_not_miss_later_page_settlement_during_baseline_scan() {
+async fn targeted_round_wait_keeps_worker_clock_boundary() {
+    let hub = Hub::default();
+    let id = "VDEF9MW1430B91M0";
+    // Worker time is far behind the Hub's wall clock; the exact Round wait still observes
+    // the Worker-observed end boundary and does not consult a Hub watermark.
+    hub.round_ended_at_ms
+        .lock()
+        .unwrap()
+        .insert(id.to_string(), 1);
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(&["--json", "watch", id, "--round", "1"], &url).await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "round");
+    assert_eq!(decision["terminal"], json!([{ "id": id, "round": 1 }]));
+    assert_eq!(task_reads(&hub, id), 0);
+}
+
+#[tokio::test]
+async fn settled_watch_closing_task_settling_during_baseline_scan_wakes() {
     let hub = Hub::default();
     let first = "VDEF9MW1430B91M0";
     let later = "B1HVFTVC1MGC2PSK";
@@ -966,7 +1004,7 @@ async fn settled_watch_does_not_miss_later_page_settlement_during_baseline_scan(
         &hub,
         vec![
             fleet_task_summary(first, "running", false, 0, 1),
-            fleet_task_summary(later, "running", false, 0, 1),
+            fleet_task_summary(later, "closing", false, 0, 1),
         ],
     );
     *hub.fleet_page_size.lock().unwrap() = Some(1);
@@ -987,14 +1025,16 @@ async fn settled_watch_does_not_miss_later_page_settlement_during_baseline_scan(
             .lock()
             .unwrap()
             .insert(later.to_string(), 1);
+        set_round_settled_received(&hub, later, 600);
         let mut tasks = hub.fleet_tasks.lock().unwrap().clone().unwrap();
         for task in &mut tasks {
             if task["id"] == later {
-                task["status"] = json!("idle");
+                // A closing Task's settlement does not refresh `updatedAtMs`; only the Hub
+                // receipt timestamp records that the new settlement happened after the wait.
                 task["rounds"]["settled"] = json!(1);
                 task["rounds"]["observed"] = json!(1);
                 task["rounds"]["current"] = Value::Null;
-                task["updatedAtMs"] = json!(600);
+                task["rounds"]["settledReceivedAtMs"] = json!(600);
             }
         }
         *hub.fleet_tasks.lock().unwrap() = Some(tasks);
@@ -1004,6 +1044,73 @@ async fn settled_watch_does_not_miss_later_page_settlement_during_baseline_scan(
     assert_eq!(decision["outcome"], "round");
     assert_eq!(decision["terminal"], json!([{ "id": later, "round": 1 }]));
     assert_eq!(decision["remaining"], json!([]));
+}
+
+#[tokio::test]
+async fn fleet_settled_wakes_for_new_settlement_with_worker_clock_behind_hub() {
+    let hub = Hub::default();
+    let id = "VDEF9MW1430B91M0";
+    // The settlement was accepted by the Hub after the wait began (receipt 600 >= 500),
+    // while the Worker clock reported an old end time (100).
+    let mut summary = fleet_task_summary(id, "idle", true, 1, 1);
+    summary["updatedAtMs"] = json!(600);
+    set_fleet_tasks(&hub, vec![summary]);
+    set_fleet_settled_received(&hub, id, 600);
+    *hub.stats_generated_at_ms.lock().unwrap() = Some(500);
+    hub.round_ended_at_ms
+        .lock()
+        .unwrap()
+        .insert(id.to_string(), 100);
+    set_round_settled_received(&hub, id, 600);
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(
+        &["--json", "watch", "--until", "settled", "--timeout", "2"],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "round");
+    assert_eq!(decision["terminal"], json!([{ "id": id, "round": 1 }]));
+    assert_eq!(decision["remaining"], json!([]));
+}
+
+#[tokio::test]
+async fn fleet_settled_excludes_historical_round_with_worker_clock_ahead() {
+    let hub = Hub::default();
+    let id = "VDEF9MW1430B91M0";
+    // Round 1 settled before the wait (Hub receipt 300 < watermark 500), and a later
+    // Hub-stamped Task update (updatedAtMs 700) moved past the watermark. The Worker clock
+    // is ahead (endedAtMs 900), but the historical Hub receipt must keep it excluded.
+    let mut summary = fleet_task_summary(id, "running", false, 1, 2);
+    summary["updatedAtMs"] = json!(700);
+    set_fleet_tasks(&hub, vec![summary]);
+    set_fleet_settled_received(&hub, id, 300);
+    *hub.stats_generated_at_ms.lock().unwrap() = Some(500);
+    hub.round_ended_at_ms
+        .lock()
+        .unwrap()
+        .insert(id.to_string(), 900);
+    set_round_settled_received(&hub, id, 300);
+    // A later Begin could refresh the Task row, but no new Round settles during this wait.
+    hub.open_rounds
+        .lock()
+        .unwrap()
+        .insert(id.to_string(), [2].into_iter().collect());
+    let url = start(hub.clone()).await;
+
+    let (code, out, err) = run(
+        &["--json", "watch", "--until", "settled", "--timeout", "1"],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(8u8), "{err}");
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "timeout");
+    assert_eq!(decision["terminal"], json!([]));
 }
 
 #[tokio::test]
@@ -1046,27 +1153,27 @@ async fn any_watch_keeps_completed_fleet_scan_while_inbox_paginates() {
 }
 
 #[tokio::test]
-async fn settled_watch_keeps_baseline_after_transient_round_read_failure() {
+async fn settled_watch_retries_transient_round_read_during_baseline() {
     let hub = Hub::default();
     let id = "VDEF9MW1430B91M0";
     let mut summary = fleet_task_summary(id, "starting", false, 1, 1);
     summary["updatedAtMs"] = json!(4000);
+    summary["rounds"]["settledReceivedAtMs"] = json!(4000);
     set_fleet_tasks(&hub, vec![summary]);
     *hub.stats_generated_at_ms.lock().unwrap() = Some(3000);
+    set_round_settled_received(&hub, id, 4000);
     hub.round_failures.lock().unwrap().insert(id.to_string(), 1);
     let url = start(hub.clone()).await;
 
-    let (code, out, err) = run(
+    let (out, err) = ok(
         &["--json", "watch", "--until", "settled", "--timeout", "2"],
-        Some(&url),
-        Some("admin-token"),
+        &url,
     )
     .await;
-    assert_eq!(code, ExitCode::from(8u8), "{err}");
     assert_eq!(err, "");
     let decision = parse_decision(&out);
-    assert_eq!(decision["outcome"], "timeout");
-    assert_eq!(decision["terminal"], json!([]));
+    assert_eq!(decision["outcome"], "round");
+    assert_eq!(decision["terminal"], json!([{ "id": id, "round": 1 }]));
     let reads = hub
         .all()
         .iter()
@@ -1088,7 +1195,11 @@ async fn settled_watch_preserves_confirmed_match_when_later_baseline_read_times_
     let mut slow_summary = fleet_task_summary(slow, "idle", true, 1, 1);
     slow_summary["updatedAtMs"] = json!(600);
     set_fleet_tasks(&hub, vec![first_summary, slow_summary]);
+    set_fleet_settled_received(&hub, first, 600);
+    set_fleet_settled_received(&hub, slow, 600);
     *hub.stats_generated_at_ms.lock().unwrap() = Some(500);
+    set_round_settled_received(&hub, first, 600);
+    set_round_settled_received(&hub, slow, 600);
     hub.round_delays
         .lock()
         .unwrap()
@@ -1115,6 +1226,8 @@ async fn any_watch_preserves_completed_inbox_result_when_baseline_read_times_out
     let mut summary = fleet_task_summary(id, "idle", true, 1, 1);
     summary["updatedAtMs"] = json!(600);
     set_fleet_tasks(&hub, vec![summary]);
+    set_fleet_settled_received(&hub, id, 600);
+    set_round_settled_received(&hub, id, 600);
     set_inbox_messages(
         &hub,
         vec![
@@ -1281,6 +1394,8 @@ async fn combined_watch_returns_a_page_one_round_match_before_a_slow_later_page_
     let mut slow_summary = fleet_task_summary(slow, "running", false, 0, 1);
     slow_summary["updatedAtMs"] = json!(600);
     set_fleet_tasks(&hub, vec![matched_summary, slow_summary]);
+    set_fleet_settled_received(&hub, matched, 600);
+    set_round_settled_received(&hub, matched, 600);
     *hub.fleet_page_size.lock().unwrap() = Some(1);
     *hub.fleet_page_delay.lock().unwrap() = Some(Duration::from_secs(5));
     *hub.stats_generated_at_ms.lock().unwrap() = Some(500);

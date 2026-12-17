@@ -150,7 +150,7 @@ myrlet --json activity '<task-id>' --round 2
 ```
 
 - `show` returns the full Task when you may read it in full: definition, `status`, claim, `blockedBy`, the `rounds` statistics object, connectivity and control facts (`workerOnline`, `controlAvailable`), `claimReleasedAtMs`, the Task Result, Artifact metadata, Links, the run record, and `activityCount`. There is no stored Task-level Progress or Usage; both are derived from Rounds.
-- `rounds` lists Round summaries in ascending number order. Each summary carries `taskId`, `number`, `startedAtMs`, `endedAtMs`, the settlement `reason`, the correlating `requestId` when the Round started from live input, `usage`, `completedSteps`, `knownSteps`, and `hasResult`. The page is bounded (default 20, maximum 100) and returns `nextAfter` when more Rounds exist. Continue from that value with `--after <number>`. The API routes are `GET /v1/tasks/{id}/rounds?after=&limit=` and `GET /v1/tasks/{id}/rounds/{number}`, owned by [Hub API](../architecture/hub-api.md).
+- `rounds` lists Round summaries in ascending number order. Each summary carries `taskId`, `number`, `startedAtMs`, `endedAtMs`, `settledReceivedAtMs` once settled, the settlement `reason`, the correlating `requestId` when the Round started from live input, `usage`, `completedSteps`, `knownSteps`, and `hasResult`. The page is bounded (default 20, maximum 100) and returns `nextAfter` when more Rounds exist. Continue from that value with `--after <number>`. The API routes are `GET /v1/tasks/{id}/rounds?after=&limit=` and `GET /v1/tasks/{id}/rounds/{number}`, owned by [Hub API](../architecture/hub-api.md).
 - `show ... --round <number>` returns one Round detail: its summary (`hasResult` says whether a Round Result exists) plus the Round's Progress steps and Round Result text. A Round ends with reason `idle`, `closed`, `terminated`, `cancelled`, or `timeout`; a Round Result may be absent when no complete output exists, and the Task Result is separate.
 - `tree` returns a bounded hierarchy; `eligibility` explains whether a Task is claimable now and what is missing.
 - `activity` reads the Task-global Activity timeline projected from the Harness's own stdout, starting at `seq 0`. Items may carry a Round association and a `parentSeq` grouping. `--round <number>` filters to one Round through `GET /v1/tasks/{id}/activity?round=<number>`. It is best effort: items can be missing or late and `seq` can have gaps, so it is never evidence of completion. Empty stdout yields no items; the Task prompt is not an Activity item. The complete output is the raw archive below.
@@ -161,6 +161,7 @@ myrlet --json activity '<task-id>' --round 2
 | --- | --- |
 | `rounds.current` | The open Round number, or absent when no Round is open. |
 | `rounds.observed` / `rounds.settled` | Rounds known to the Hub / Rounds with a durable settlement. |
+| `rounds.settledReceivedAtMs` | Hub receipt time of the latest accepted settlement; absent until one settles. Never the Worker-clock `endedAtMs`. |
 | `rounds.completedSteps` / `rounds.knownSteps` | Sums over known Round Progress snapshots; unknown future work is not guessed. |
 | `rounds.activeMs` | Sum of settled Round durations. |
 | `rounds.usage` | Derived token Usage; `null` means unknown, never zero. |
@@ -262,7 +263,7 @@ The Worker validates and reconciles both. The Hub stores the latest Progress per
 
 Each settled Round also records a **Round Result**: the last complete assistant/output message of that Round, captured from native evidence without another model call. It is immutable and may be `null` when no complete output exists. Read it with `show --round <number>`; the Task Result stays separate. There is no Summary field.
 
-Task lists and the Snapshot carry the derived `rounds` statistics (`current`, `observed`, `settled`, `completedSteps`, `knownSteps`, `activeMs`, `usage`) plus `claimReleasedAtMs`, `workerOnline`, and `controlAvailable`. Read the ordered Round history with `myrlet rounds`; `show --round` carries that Round's Progress steps and Result text. There is no whole-Task estimate or completion percentage, because unknown future work is not authoritative.
+Task lists and the Snapshot carry the derived `rounds` statistics (`current`, `observed`, `settled`, `settledReceivedAtMs` once settled, `completedSteps`, `knownSteps`, `activeMs`, `usage`) plus `claimReleasedAtMs`, `workerOnline`, and `controlAvailable`. Read the ordered Round history with `myrlet rounds`; `show --round` carries that Round's Progress steps and Result text. There is no whole-Task estimate or completion percentage, because unknown future work is not authoritative.
 
 ## Task Result, Artifacts, and Links
 

@@ -170,6 +170,7 @@ CREATE TABLE IF NOT EXISTS task_rounds (
     number                   INTEGER NOT NULL,
     started_at_ms            INTEGER NOT NULL,
     ended_at_ms              INTEGER,
+    settled_received_at_ms   INTEGER,
     reason                   TEXT,
     request_id               TEXT,
     usage_json               TEXT,

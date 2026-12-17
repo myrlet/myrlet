@@ -130,7 +130,7 @@ myrlet --json activity '<task-id>' --round 2
 ```
 
 - 当你拥有完整读取权限时，`show` 返回完整任务：定义、`status`、claim、`blockedBy`、`rounds` 统计对象、连接与控制事实（`workerOnline`、`controlAvailable`）、`claimReleasedAtMs`、Task Result、Artifact 元数据、Link、运行记录以及 `activityCount`。Hub 不再存储 Task 级 Progress 或 Usage；两者都从 Round 派生。
-- `rounds` 按 Round 编号升序列出摘要。每个摘要携带 `taskId`、`number`、`startedAtMs`、`endedAtMs`、结算 `reason`、由实时输入开启时的关联 `requestId`、`usage`、`completedSteps`、`knownSteps` 和 `hasResult`。分页有界（默认 20，最大 100），存在更多 Round 时返回 `nextAfter`，用 `--after <number>` 继续。对应 API 路由为 `GET /v1/tasks/{id}/rounds?after=&limit=` 和 `GET /v1/tasks/{id}/rounds/{number}`，由 [Hub API](../../architecture/hub-api.md)定义。
+- `rounds` 按 Round 编号升序列出摘要。每个摘要携带 `taskId`、`number`、`startedAtMs`、`endedAtMs`、结算后的 `settledReceivedAtMs`、结算 `reason`、由实时输入开启时的关联 `requestId`、`usage`、`completedSteps`、`knownSteps` 和 `hasResult`。分页有界（默认 20，最大 100），存在更多 Round 时返回 `nextAfter`，用 `--after <number>` 继续。对应 API 路由为 `GET /v1/tasks/{id}/rounds?after=&limit=` 和 `GET /v1/tasks/{id}/rounds/{number}`，由 [Hub API](../../architecture/hub-api.md)定义。
 - `show ... --round <number>` 返回单个 Round 详情：其摘要（`hasResult` 表示是否存在 Round Result）以及该 Round 的 Progress 步骤和 Round Result 文本。Round 以 `idle`、`closed`、`terminated`、`cancelled` 或 `timeout` 原因结束；没有完整输出时 Round Result 可能缺失，且它与 Task Result 相互独立。
 - `tree` 返回有界层级；`eligibility` 解释任务现在是否可领取以及缺少什么。
 - `activity` 读取从 Harness 自身 stdout 投影出的 Task 级 Activity 时间线，从 `seq 0` 开始。条目可能带有 Round 关联和 `parentSeq` 分组；`--round <number>` 通过 `GET /v1/tasks/{id}/activity?round=<number>` 只筛选一个 Round。它是尽力而为的：条目可能缺失或迟到，`seq` 可能有空缺，因此绝不是完成的证据。空 stdout 不产生任何条目；任务 Prompt 不是 Activity 条目。完整输出见下文的原始归档。
@@ -141,6 +141,7 @@ myrlet --json activity '<task-id>' --round 2
 | --- | --- |
 | `rounds.current` | 当前打开的 Round 编号；没有打开的 Round 时缺失。 |
 | `rounds.observed` / `rounds.settled` | Hub 已知的 Round 数 / 已有持久结算的 Round 数。 |
+| `rounds.settledReceivedAtMs` | 最近一次被 Hub 接受结算的接收时间；结算前缺失。绝不是 Worker 时钟的 `endedAtMs`。 |
 | `rounds.completedSteps` / `rounds.knownSteps` | 已知 Round Progress 快照的合计；未知的未来工作不会被猜测。 |
 | `rounds.activeMs` | 已结算 Round 的时长总和。 |
 | `rounds.usage` | 派生的 token Usage；`null` 表示未知，绝不表示零。 |
@@ -241,7 +242,7 @@ Worker 会验证并同步两者。Hub 为每个 Round 保留最新 Progress，�
 
 每个结算的 Round 还会记录一个 **Round Result**：该 Round 最后一条完整的 assistant/输出消息，从原生证据捕获，不额外调用模型。它不可变，没有完整输出时可能为 `null`。用 `show --round <number>` 读取；Task Result 与它相互独立。不再有 Summary 字段。
 
-任务列表和 Snapshot 携带派生的 `rounds` 统计（`current`、`observed`、`settled`、`completedSteps`、`knownSteps`、`activeMs`、`usage`）以及 `claimReleasedAtMs`、`workerOnline` 和 `controlAvailable`。用 `myrlet rounds` 读取有序 Round 历史；`show --round` 携带该 Round 的 Progress 步骤和 Result 文本。不存在整个任务的预估或完成百分比，因为未知的未来工作不是权威信息。
+任务列表和 Snapshot 携带派生的 `rounds` 统计（`current`、`observed`、`settled`、结算后的 `settledReceivedAtMs`、`completedSteps`、`knownSteps`、`activeMs`、`usage`）以及 `claimReleasedAtMs`、`workerOnline` 和 `controlAvailable`。用 `myrlet rounds` 读取有序 Round 历史；`show --round` 携带该 Round 的 Progress 步骤和 Result 文本。不存在整个任务的预估或完成百分比，因为未知的未来工作不是权威信息。
 
 ## Task Result / Artifact / Link
 

@@ -77,6 +77,7 @@ Full Task records and Snapshot Task summaries carry one `rounds` projection, `Ro
     "current": 2,
     "observed": 2,
     "settled": 1,
+    "settledReceivedAtMs": 1764070042000,
     "completedSteps": 4,
     "knownSteps": 6,
     "activeMs": 420000,
@@ -85,7 +86,7 @@ Full Task records and Snapshot Task summaries carry one `rounds` projection, `Ro
 }
 ```
 
-- `current` is the number of the one open Round, or `null` when no Round is open. `observed` counts every Round ever opened; `settled` counts Rounds with a recorded end. `completedSteps`/`knownSteps` aggregate the known Round-local Progress snapshots; unknown future work is never implied. `activeMs` is accumulated actual work time across Rounds, never elapsed or idle time. `usage` is derived per Round and retained independently of Task usage; a missing or unattributable value is `null`, never zero.
+- `current` is the number of the one open Round, or `null` when no Round is open. `observed` counts every Round ever opened; `settled` counts Rounds with a recorded end. `settledReceivedAtMs` is the latest Hub-clock receipt time among settled Rounds and is absent when none is settled; it is the Hub-owned ordering marker for fleet settlement waits, never `Task.updatedAtMs` or a Worker-clock `endedAtMs`. `completedSteps`/`knownSteps` aggregate the known Round-local Progress snapshots; unknown future work is never implied. `activeMs` is accumulated actual work time across Rounds, never elapsed or idle time. `usage` is derived per Round and retained independently of Task usage; a missing or unattributable value is `null`, never zero.
 - There is no stored whole-Task Progress document, Progress percentage, or Task-level usage counter. Per-Round Progress and Usage are read through the Round routes; `RoundStats` only aggregates them.
 - The full record additionally carries `claimReleasedAtMs` (`null` until the claim terminal is proven and the claim is safely released), `workerOnline` (current connectivity), `controlAvailable` (whether a usable same-connection native control channel is currently proven), and the durable `lastRejectedRequestId`. Freshness fields describe live reachability only; the persisted status is never rewritten from heartbeat observation.
 - The run facts (`executorKind`, `model`, `sessionId`, `startedAtMs`, `endedAtMs`, `endOutcome`) are task-wide observations and carry no `usage`. `endOutcome` is `completed`, `failed`, or `interrupted` when the Worker observed a conclusive final native turn ending, and absent otherwise (unknown); it is not a Task success verdict. It never carries Activity item bodies; read those through `GET /v1/tasks/{id}/activity`. The Deliverable shape is owned by [Deliverables](deliverables.md); Round, Activity, and run-record semantics are owned by [Harness integration](harness-integration.md#rounds).
@@ -106,6 +107,7 @@ Rounds are durable Task-local children read only through bounded routes; there i
       "number": 2,
       "startedAtMs": 1764070000000,
       "endedAtMs": 1764070042000,
+      "settledReceivedAtMs": 1764070042500,
       "reason": "idle",
       "requestId": "req_7f3c",
       "completedSteps": 3,
@@ -118,7 +120,7 @@ Rounds are durable Task-local children read only through bounded routes; there i
 }
 ```
 
-- `RoundSummary` carries `taskId`, `number`, `startedAtMs`, nullable `endedAtMs`, nullable `reason`, nullable `requestId`, `completedSteps`, `knownSteps`, `hasResult`, and nullable `usage`. `reason` is one of `idle`, `interrupted`, `closed`, `terminated`, `cancelled`, `timeout`; `requestId` is the correlated append that opened the Round when one was recorded.
+- `RoundSummary` carries `taskId`, `number`, `startedAtMs`, nullable `endedAtMs`, optional `settledReceivedAtMs`, nullable `reason`, nullable `requestId`, `completedSteps`, `knownSteps`, `hasResult`, and nullable `usage`. `endedAtMs` is the Worker-clock execution boundary; `settledReceivedAtMs` is present once the Hub accepts the settlement and is the Hub-clock receipt time, never a replacement for `endedAtMs`. `reason` is one of `idle`, `interrupted`, `closed`, `terminated`, `cancelled`, `timeout`; `requestId` is the correlated append that opened the Round when one was recorded.
 - `RoundDetail` flattens the same summary and adds `progress` (the ordered Round-local step array, `null` when unreported) and `result` (the Round Result text, `null` when no complete output exists). `RoundDetail` never carries the Task-wide Result.
 - `RoundPage` returns `rounds` ascending and `nextAfter` (the last returned number, `null` on the last page). The page stops at the fixed [rounds page bound](storage.md#fixed-constants).
 - A request for `rounds/{number}` for a Task outside the caller's visibility follows the Task read rule; a valid Task with a number that never existed is `404 NotFound`. The claiming Worker and any Worker with `read` on the Task's Space may read Rounds; related-Task edges never grant Round access.

@@ -73,6 +73,8 @@ pub(crate) struct Hub {
     pub(crate) round_delays: Arc<Mutex<HashMap<String, std::time::Duration>>>,
     /// Per-Task Round `endedAtMs` override for watermark checks.
     pub(crate) round_ended_at_ms: Arc<Mutex<HashMap<String, i64>>>,
+    /// Per-Task Round `settledReceivedAtMs` override for Hub receipt checks.
+    pub(crate) round_settled_received_at_ms: Arc<Mutex<HashMap<String, i64>>>,
     /// Task IDs this stub answers with `404 NotFound`.
     pub(crate) missing_tasks: Arc<Mutex<HashSet<String>>>,
     /// Task IDs this stub answers with `403 Forbidden`.
@@ -247,6 +249,7 @@ pub(crate) fn router(hub: Hub) -> Router {
     let round_failures = Arc::clone(&hub.round_failures);
     let round_delays = Arc::clone(&hub.round_delays);
     let round_ended_at_ms = Arc::clone(&hub.round_ended_at_ms);
+    let round_settled_received_at_ms = Arc::clone(&hub.round_settled_received_at_ms);
     Router::new()
         .route(
             "/v1/health",
@@ -510,6 +513,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                     let round_failures = Arc::clone(&round_failures);
                     let round_delays = Arc::clone(&round_delays);
                     let round_ended_at_ms = Arc::clone(&round_ended_at_ms);
+                    let round_settled_received_at_ms = Arc::clone(&round_settled_received_at_ms);
                     async move {
                         let delay = round_delays.lock().unwrap().get(&id).copied();
                         if let Some(delay) = delay {
@@ -538,10 +542,16 @@ pub(crate) fn router(hub: Hub) -> Router {
                         if let Some(ended_at_ms) = round_ended_at_ms.lock().unwrap().get(&id).copied() {
                             detail["endedAtMs"] = json!(ended_at_ms);
                         }
+                        if let Some(received_at_ms) =
+                            round_settled_received_at_ms.lock().unwrap().get(&id).copied()
+                        {
+                            detail["settledReceivedAtMs"] = json!(received_at_ms);
+                        }
                         if number == 2 || round_open.lock().unwrap().get(&id).is_some_and(|set| set.contains(&number)) {
                             detail["endedAtMs"] = Value::Null;
                             detail["reason"] = Value::Null;
                             detail["result"] = Value::Null;
+                            detail["settledReceivedAtMs"] = Value::Null;
                         }
                         if number == 3 {
                             detail["requestId"] = json!(observed_request.unwrap_or_default());
