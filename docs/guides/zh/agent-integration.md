@@ -138,7 +138,7 @@ myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
 | Codex | 带 `expectedTurnId` 的 `turn/steer` | 支持（`turn/interrupt`） |
 | Claude Code | 带 `priority: "next"` 和 UUID 的 stream-json `user` 消息 | 具备原生能力时支持（回执 + 撤回排队输入） |
 
-如果已安装的 Harness 版本返回 `unsupported`（例如旧版 Claude Code 缺少所需能力），请等待可操作的 idle 或明确保留 unsupported 结果；不要把运行中的 Steer 主动降级到之后的轮次；Claude Code 的原生 `priority: "next"` 续接例外见上文。`myrlet pause` 是保留 session 的中断：在支持时停止当前原生轮次，将该 Round 结算为 `interrupted`，保留 claim、Slot 和 Session 并保持 idle，之后的 `append` 会在同一 Session 中恢复。当该 Round 中 Harness 可观测的后台工作尚未排空或仍在排空时，`pause` 会以 `controlBusy` 拒绝（绝不虚报成功），同一个 Round 会保持打开直到工作排空；`close` 会排空它，而 `cancel` 与执行超时仍是硬停止。不要为规则或措辞变更而取消并重新提交。
+如果已安装的 Harness 版本返回 `unsupported`（例如旧版 Claude Code 缺少所需能力），请等待可操作的 idle 或明确保留 unsupported 结果；不要把运行中的 Steer 主动降级到之后的轮次；Claude Code 的原生 `priority: "next"` 续接例外见上文。`myrlet pause` 是保留 session 的中断：在支持时停止当前原生轮次，将该 Round 结算为 `interrupted`，保留 claim、Slot 和 Session 并保持 idle，之后的 `append` 会在同一 Session 中恢复。暂停/中断与 Close 沿用各自独立的控制契约，不会因普通后台工作而变成排空屏障；`cancel` 与执行超时仍是硬停止。不要为规则或措辞变更而取消并重新提交。
 
 - **小幅纠偏**：用 `myrlet --json append '<task-id>' --message '...'` 发送一条飞行中消息。用相同的 `--request-id` 重复 `uncertain` 请求。
 - **空闲后的下一次交互**：再次 `append`；已接受的 idle 输入会把任务移到 `starting`，实际工作在同一原生 Session 中打开下一个 Round。
@@ -164,7 +164,7 @@ myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
 
 ### 9. 运行开发与审查循环
 
-对于可重复的开发流程，保留一个常驻审查任务，并为每个变更保留一个开发任务。通过 `myrlet --json list workers` 找到持有审查账号 capability 的审查 Worker；不要把 Worker ID 写死在常驻规则里。常驻审查任务是该 Worker 上带已知标签（例如 `review`）的活动任务，使用 `manual` 结束策略，其提示词要求它在给定 head 审查追加的 PR，在结束轮次前等待所有后台工作，仅对确实阻塞的意见请求修改，否则不合并直接批准，在引用的 issue 上评论，把值得保留的非阻塞项记录到项目既有的集中跟踪 issue（例如 `<tracking-issue>`），并让 Result 只保留审查表。只在存在 PR 时发送审查请求；把 spike 和调查交回维护者。保持恰好一个活动审查任务。
+对于可重复的开发流程，保留一个常驻审查任务，并为每个变更保留一个开发任务。通过 `myrlet --json list workers` 找到持有审查账号 capability 的审查 Worker；不要把 Worker ID 写死在常驻规则里。常驻审查任务是该 Worker 上带已知标签（例如 `review`）的活动任务，使用 `manual` 结束策略，其提示词要求它在给定 head 审查追加的 PR，在结束轮次前取得所需结果、不依赖结算后的迟到后台工作，仅对确实阻塞的意见请求修改，否则不合并直接批准，在引用的 issue 上评论，把值得保留的非阻塞项记录到项目既有的集中跟踪 issue（例如 `<tracking-issue>`），并让 Result 只保留审查表。只在存在 PR 时发送审查请求；把 spike 和调查交回维护者。保持恰好一个活动审查任务。
 
 1. 用 `--completion-policy manual` 提交开发任务，写明 issue 和常驻审查任务 ID。开发任务在自己的分支上打开一个 PR，并把审查请求追加到审查任务。
 2. 在当前回合用有界的定向 watch（例如 `myrlet --json watch <dev-id> --round <n> --timeout 600`）等待开发 Round，或使用任务集合/收件箱等待（例如 `myrlet --json watch --until any --timeout 600`）。未指定目标的全局 `watch` 流不会自行退出；不要把它当作后台完成触发器。

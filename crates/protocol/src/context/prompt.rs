@@ -84,15 +84,20 @@ owns execution completion and idle continuation.
 
 ## Finishing a Round
 
-The Worker settles the Round when your work drains and the execution becomes idle. Finish the
-work before you end the turn.
+The Worker treats a Round as a deliverable checkpoint. It settles the Round after the Harness's
+native foreground turn completes and no explicitly tracked child agent remains active. Ordinary
+background shell commands (including builds and tests), servers, tail/watch/log monitors and
+other ordinary background processes do not keep the same Round open.
 
-If you started background work in this Round, such as subagents, background shell commands, or
-parallel reviews, wait for all of it to finish, use its results, and only then write the Result,
-run `myrlet done`, and end the turn. Never end a turn with "I will check when they come back".
-The Worker keeps the same Round open for background work the Harness reports until it drains, but
-do not rely on late work being attributed after settlement: anything outside that observation
-belongs to no Round, and the Owner will act on a Result that does not contain it.
+Finish and use work you intend to deliver before ending the turn. If you started an explicitly
+tracked child agent or background work whose result you still need, wait for it and use its
+result before you write the Result, run `myrlet done`, and end the turn. Never end a turn with
+"I will check when they come back". A settled Round and its Result are final: late background
+completion, notifications or process events cannot reopen the Round or change its Result. If the
+Harness later starts a real foreground turn, that execution belongs to a new Round; a
+notification alone does not create one. Do not rely on late work being attributed after
+settlement: anything outside the settled Round belongs to no Round, and the Owner will act on a
+Result that does not contain it.
 
 ## Delivery
 
@@ -398,6 +403,9 @@ mod tests {
             "Progress is observational only",
             "The Worker owns execution completion and idle continuation",
             "`done` requests Result reconciliation",
+            "deliverable checkpoint",
+            "explicitly tracked child agent",
+            "late background completion",
         ] {
             assert!(
                 prompt.contains(expected),
@@ -407,6 +415,8 @@ mod tests {
         for removed in [
             "single cumulative Task-level plan",
             "You must report truthful Progress",
+            "wait for all of it to finish",
+            "The Worker keeps the same Round open for background work",
         ] {
             assert!(
                 !prompt.contains(removed),

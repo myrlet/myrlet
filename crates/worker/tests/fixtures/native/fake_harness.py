@@ -116,6 +116,34 @@ def claude():
                           "message": msg["message"], "session_id": "fake-claude"})
                 continue
             emit({"type": "user", "message": msg["message"]})
+            if "AGENT_FOREVER" in content:
+                emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "STARTED"}]}})
+                emit({"type": "system", "subtype": "background_tasks_changed",
+                      "tasks": [{"task_id": "a-forever", "task_type": "local_agent",
+                                 "description": "child never ends"}]})
+                emit({"type": "system", "subtype": "task_started", "task_id": "a-forever",
+                      "is_backgrounded": True, "task_type": "local_agent"})
+                emit({"type": "result", "subtype": "success", "is_error": False,
+                      "result": "STARTED"})
+                continue
+            if "AGENT" in content:
+                emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "STARTED"}]}})
+                emit({"type": "system", "subtype": "background_tasks_changed",
+                      "tasks": [{"task_id": "a-1", "task_type": "local_agent",
+                                 "description": "child review"}]})
+                emit({"type": "system", "subtype": "task_started", "task_id": "a-1",
+                      "is_backgrounded": True, "task_type": "local_agent"})
+                emit({"type": "result", "subtype": "success", "is_error": False,
+                      "result": "STARTED"})
+
+                def finish_agent():
+                    time.sleep(0.25)
+                    emit({"type": "system", "subtype": "task_notification", "task_id": "a-1",
+                          "status": "completed", "summary": "done", "duration_ms": 250})
+                    emit({"type": "system", "subtype": "background_tasks_changed", "tasks": []})
+
+                threading.Thread(target=finish_agent, daemon=True).start()
+                continue
             if "BACKGROUND_KILLED" in content:
                 emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "STARTED"}]}})
                 emit({"type": "system", "subtype": "background_tasks_changed",

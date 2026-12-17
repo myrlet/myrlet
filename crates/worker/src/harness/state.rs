@@ -136,11 +136,8 @@ pub struct Machine {
     inflight: HashMap<Op, InFlight>,
     /// Accepted native steers that have not yet been observed consumed or cancelled.
     pending_steers: HashSet<Op>,
-    /// Harness-observed background work started in this open Round that has not drained.
-    pending_background: usize,
-    /// Claude Code cleared its background snapshot; a closing native turn with the
-    /// completion notification can still arrive before the Round may settle.
-    background_tail: bool,
+    /// Explicitly tracked child agents still active in this open Round.
+    active_children: usize,
     next_op: Op,
     /// Outstanding calls and what each answers.
     calls: HashMap<Call, PendingAnswer>,
@@ -186,8 +183,7 @@ impl Machine {
             interrupted_idle: false,
             inflight: HashMap::new(),
             pending_steers: HashSet::new(),
-            pending_background: 0,
-            background_tail: false,
+            active_children: 0,
             next_op: 0,
             calls: HashMap::new(),
             recent: Recent::default(),
@@ -283,10 +279,7 @@ impl Machine {
                 Native::Observed => self.on_observation(),
                 Native::Note { text, usage } => self.note(text, usage),
                 Native::QueueChanged(count) => self.on_queue_changed(count),
-                Native::BackgroundChanged {
-                    pending,
-                    notification_turn,
-                } => self.on_background_changed(pending, notification_turn),
+                Native::ChildAgentsChanged { active } => self.on_child_agents_changed(active),
             }
         }
         self.take()
@@ -430,10 +423,9 @@ impl Machine {
         self.issue(Purpose::CleanupQueue, Command::ClearQueue);
     }
 
-    /// Whether Harness-observed background work still blocks Round settlement. This is
-    /// accepted work, not Activity; it does not make control unavailable while a turn runs.
-    pub(super) fn background_pending(&self) -> bool {
-        self.pending_background > 0 || self.background_tail
+    /// Whether an explicitly tracked child agent still blocks Round settlement.
+    pub(super) fn children_pending(&self) -> bool {
+        self.active_children > 0
     }
 
     /// Whether the driver still holds a usable live native control channel.
@@ -558,6 +550,7 @@ impl Machine {
             return;
         };
         self.pending_idle_request = None;
+        self.active_children = 0;
         let text = self.captured_text.take();
         let usage = std::mem::take(&mut self.captured_usage);
         let usage = (usage != protocol::Usage::default()).then_some(usage);

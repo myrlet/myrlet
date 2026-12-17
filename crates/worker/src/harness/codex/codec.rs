@@ -38,8 +38,10 @@ pub struct Codec {
     steer_ids: HashMap<String, Op>,
     /// Child threads with an explicit parent relationship to this execution.
     managed_children: HashSet<String>,
-    /// Managed child threads that still have unmatched work for the Round drain gate.
+    /// Managed child threads that still have unmatched work for the Round settlement gate.
     pending_children: HashSet<String>,
+    /// Managed child threads observed terminal; terminal state is monotonic.
+    terminal_children: HashSet<String>,
 }
 
 /// One outstanding request: the [`Op`] it answers and its monotone turn sequence.
@@ -253,27 +255,18 @@ impl Codec {
             self.thread_id.is_some() && text(params, "threadId") == self.thread_id.as_deref();
         if !ours {
             if matches!(method, "item/started" | "item/completed") {
-                if let Some(pending) = self.track_collab_item(params) {
-                    decoded.events.push(Native::BackgroundChanged {
-                        pending,
-                        notification_turn: false,
-                    });
+                if let Some(active) = self.track_collab_item(params) {
+                    decoded.events.push(Native::ChildAgentsChanged { active });
                 }
             }
-            if let Some(pending) = self.track_child_notification(method, params) {
-                decoded.events.push(Native::BackgroundChanged {
-                    pending,
-                    notification_turn: false,
-                });
+            if let Some(active) = self.track_child_notification(method, params) {
+                decoded.events.push(Native::ChildAgentsChanged { active });
             }
             return;
         }
         if matches!(method, "item/started" | "item/completed") {
-            if let Some(pending) = self.track_collab_item(params) {
-                decoded.events.push(Native::BackgroundChanged {
-                    pending,
-                    notification_turn: false,
-                });
+            if let Some(active) = self.track_collab_item(params) {
+                decoded.events.push(Native::ChildAgentsChanged { active });
             }
             if let Some(client_id) = params.get("item").and_then(|item| text(item, "clientId")) {
                 if let Some(op) = self.steer_ids.remove(client_id) {
@@ -355,7 +348,8 @@ impl Codec {
 impl Codec {
     /// Track explicit parent/child managed agent threads from collab tool-call items on
     /// this execution's own thread (or a managed descendant). Only their lifecycle gates
-    /// settlement; their messages and usage stay out of the main thread result.
+    /// settlement; messages and usage stay out of the main thread result. A child observed
+    /// terminal is never revived by a stale running `agentsStates` observation.
     fn track_collab_item(&mut self, params: &Value) -> Option<usize> {
         let item = params.get("item")?;
         if text(item, "type") != Some("collabAgentToolCall") {
@@ -383,8 +377,9 @@ impl Codec {
                 Some("completed" | "errored" | "interrupted" | "shutdown" | "notFound")
             );
             if terminal {
+                self.terminal_children.insert(receiver.to_owned());
                 self.pending_children.remove(receiver);
-            } else {
+            } else if !self.terminal_children.contains(receiver) {
                 self.pending_children.insert(receiver.to_owned());
             }
         }
@@ -392,7 +387,7 @@ impl Codec {
     }
 
     /// A managed child thread notification gates settlement without becoming main-thread
-    /// turn/result/usage evidence.
+    /// turn/result/usage evidence. Terminal child state is monotonic.
     fn track_child_notification(&mut self, method: &str, params: &Value) -> Option<usize> {
         let thread = text(params, "threadId")?;
         if !self.managed_children.contains(thread) {
@@ -401,14 +396,18 @@ impl Codec {
         let before = self.pending_children.len();
         match method {
             "turn/started" => {
-                self.pending_children.insert(thread.to_owned());
+                if !self.terminal_children.contains(thread) {
+                    self.pending_children.insert(thread.to_owned());
+                }
             }
             "turn/completed" | "thread/closed" | "thread/deleted" => {
+                self.terminal_children.insert(thread.to_owned());
                 self.pending_children.remove(thread);
             }
             "thread/status/changed" => {
                 let status = params.get("status").and_then(|s| text(s, "type"));
                 if matches!(status, Some("systemError" | "notLoaded")) {
+                    self.terminal_children.insert(thread.to_owned());
                     self.pending_children.remove(thread);
                 }
             }
@@ -1180,10 +1179,7 @@ mod tests {
                 r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c1","type":"collabAgentToolCall","tool":"spawnAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["child1"],"agentsStates":{"child1":{"status":"pendingInit","message":null}}}}}"#
             )
             .events,
-            vec![Native::BackgroundChanged {
-                pending: 1,
-                notification_turn: false,
-            }]
+            vec![Native::ChildAgentsChanged { active: 1 }]
         );
         // Parent ends first while the managed child keeps running.
         assert_eq!(
@@ -1214,10 +1210,7 @@ mod tests {
                 r#"{"method":"turn/completed","params":{"threadId":"child1","turn":{"id":"ct1","status":"completed"}}}"#
             )
             .events,
-            vec![Native::BackgroundChanged {
-                pending: 0,
-                notification_turn: false,
-            }]
+            vec![Native::ChildAgentsChanged { active: 0 }]
         );
     }
 
@@ -1238,10 +1231,7 @@ mod tests {
                 r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c2","type":"collabAgentToolCall","tool":"spawnAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["child2"],"agentsStates":{"child2":{"status":"running","message":null}}}}}"#
             )
             .events,
-            vec![Native::BackgroundChanged {
-                pending: 1,
-                notification_turn: false,
-            }]
+            vec![Native::ChildAgentsChanged { active: 1 }]
         );
         assert_eq!(
             decode(
@@ -1249,10 +1239,7 @@ mod tests {
                 r#"{"method":"turn/completed","params":{"threadId":"child2","turn":{"id":"ct2","status":"failed"}}}"#
             )
             .events,
-            vec![Native::BackgroundChanged {
-                pending: 0,
-                notification_turn: false,
-            }]
+            vec![Native::ChildAgentsChanged { active: 0 }]
         );
         // A terminal agentsStates update is also conclusive.
         assert_eq!(
@@ -1261,10 +1248,7 @@ mod tests {
                 r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c3","type":"collabAgentToolCall","tool":"resumeAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["child3"],"agentsStates":{"child3":{"status":"running","message":null}}}}}"#
             )
             .events,
-            vec![Native::BackgroundChanged {
-                pending: 1,
-                notification_turn: false,
-            }]
+            vec![Native::ChildAgentsChanged { active: 1 }]
         );
         assert_eq!(
             decode(
@@ -1272,10 +1256,47 @@ mod tests {
                 r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c4","type":"collabAgentToolCall","tool":"closeAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["child3"],"agentsStates":{"child3":{"status":"completed","message":null}}}}}"#
             )
             .events,
-            vec![Native::BackgroundChanged {
-                pending: 0,
-                notification_turn: false,
-            }]
+            vec![Native::ChildAgentsChanged { active: 0 }]
+        );
+    }
+    #[test]
+    fn terminal_child_is_not_revived_by_stale_running_agents_states() {
+        let mut codec = opened();
+        assert_eq!(
+            decode(
+                &mut codec,
+                r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c1","type":"collabAgentToolCall","tool":"spawnAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["child1"],"agentsStates":{"child1":{"status":"running","message":null}}}}}"#
+            )
+            .events,
+            vec![Native::ChildAgentsChanged { active: 1 }]
+        );
+        // Terminal evidence for the child is monotonic.
+        assert_eq!(
+            decode(
+                &mut codec,
+                r#"{"method":"turn/completed","params":{"threadId":"child1","turn":{"id":"ct1","status":"completed"}}}"#
+            )
+            .events,
+            vec![Native::ChildAgentsChanged { active: 0 }]
+        );
+        for stale in [
+            r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c2","type":"collabAgentToolCall","tool":"resumeAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["child1"],"agentsStates":{"child1":{"status":"running","message":null}}}}}"#,
+            r#"{"method":"turn/started","params":{"threadId":"child1","turn":{"id":"ct2","status":"inProgress"}}}"#,
+            r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c3","type":"collabAgentToolCall","tool":"closeAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["child1"],"agentsStates":{"child1":{"status":"running","message":null}}}}}"#,
+        ] {
+            assert!(
+                decode(&mut codec, stale).events.is_empty(),
+                "stale running state must not revive a terminal child: {stale}"
+            );
+        }
+        // New explicit parent/child work is still tracked normally.
+        assert_eq!(
+            decode(
+                &mut codec,
+                r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c4","type":"collabAgentToolCall","tool":"spawnAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["child2"],"agentsStates":{"child2":{"status":"running","message":null}}}}}"#
+            )
+            .events,
+            vec![Native::ChildAgentsChanged { active: 1 }]
         );
     }
 }

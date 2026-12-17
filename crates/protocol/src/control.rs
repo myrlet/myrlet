@@ -112,9 +112,8 @@ pub enum ControlReason {
     ConnectionChanged,
     /// A request with the same `requestId` is still being processed; its effect is unknown.
     RequestInFlight,
-    /// The Task's control gate or the Worker's aggregate gate is full, or an Interrupt is
-    /// refused while Harness-observable background work from the open Round is pending or
-    /// draining.
+    /// The Task's control gate or the Worker's aggregate gate is full, or control cannot
+    /// currently be accepted for another independent contract reason.
     ControlBusy,
     /// The `requestId` was already used for a different request on this execution.
     RequestIdReused,

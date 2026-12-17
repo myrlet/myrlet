@@ -78,9 +78,8 @@ impl Machine {
             self.start_closing();
             return;
         }
-        if self.background_pending() {
-            // Harness-observed background work started in this Round is accepted work: keep
-            // the same Round open until it drains (including Claude Code's closing turn).
+        if self.children_pending() {
+            // The foreground turn finished, but an explicitly tracked child agent is active.
             return;
         }
         if self.close_requested
@@ -111,7 +110,7 @@ impl Machine {
         {
             return false;
         }
-        if self.native_queued > 0 || !self.pending_steers.is_empty() || self.background_pending() {
+        if self.native_queued > 0 || !self.pending_steers.is_empty() || self.children_pending() {
             return false;
         }
         !self
