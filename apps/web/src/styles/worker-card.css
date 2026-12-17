@@ -1,3 +1,9 @@
+/* Codex includes extra whitespace inside the SVG viewBox. Match the ink
+   without shifting the shared center or changing the surrounding layout. */
+.worker-brand-mark, .worker-harness-mark { display: block; flex: none; }
+.worker-brand-mark[data-kind="codex"] { scale: 1.16; }
+.model-glyph > svg { width: 100%; height: 100%; }
+
 /* The monochrome silhouette takes its ink from the active theme. */
 .pi-brand-mark {
   display: block;
@@ -328,8 +334,8 @@
 
 .slot-harness-glyph .worker-brand-mark,
 .slot-harness-glyph .worker-harness-mark {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
 }
 
 .worker-capability-chips {
@@ -393,6 +399,5 @@
   .model-glyph[data-family] { forced-color-adjust: none; background: CanvasText; }
 }
 .backend-model { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
-.context-engine .model-glyph, .backend-model .model-glyph,
-.claim-model .model-glyph { display: block; width: 14px; height: 14px; flex: none; }
+.context-engine .model-glyph, .claim-model .model-glyph { width: 14px; height: 14px; }
 .claim-model { min-width: 0; max-width: 100%; }

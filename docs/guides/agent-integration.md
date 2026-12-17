@@ -4,6 +4,8 @@ By the end of this guide, an Owner Agent will be able to authenticate, submit a 
 
 This guide is about the Owner Agent that submits, observes, pauses, and coordinates Tasks. It is not the Worker Harness that executes a claimed Task; that execution-side workflow is covered in [Worker Harness Execution](worker-harness-execution.md).
 
+An Owner Agent coordinates rather than executes: it does not implement, review code, merge, or deploy. It dispatches each Task to the right Worker, watches every live Task and acts when a Round settles, relays each Deliverable to its next step, closes finished or superseded Tasks to free Slots, and reports state. Check only that a Deliverable is the expected kind for its step (for example a pull request URL and head for development, or a verdict table for review); do not re-review diffs, CI logs, or review comments yourself.
+
 Use an owner-tier Worker credential or an Admin token. If you still need a paired Worker, start with [Getting started](getting-started.md). Exact commands are in the [CLI reference](../../skills/myrlet/references/cli.md); authorization semantics are owned by [Authorization](../architecture/authorization.md#principals-and-permission-tiers); the wire contract by [Hub API](../architecture/hub-api.md).
 
 **Task is the unit of work; Round is the unit of interaction; Idle separates Rounds.** Keep one Task per ongoing collaboration and let Rounds carry the review/fix or discussion passes. Do not create a new Task for each pass or add cyclic dependency edges between two Tasks.
@@ -17,7 +19,7 @@ export MYRLET_HOME='/var/lib/myrlet-agent'   # supplies an owner-tier Worker cre
 # and pipe it to `myrlet login` on the operator machine.
 ```
 
-A Worker or Owner Agent uses its Worker's credential at `$MYRLET_HOME/worker/credentials.json` and inherits the Hub-assigned `worker` or `owner` tier; there is no separate Agent credential. An Agent that must submit and coordinate Tasks needs the `owner` tier or the Admin token. Never place tokens in command arguments, committed files, Task prompts, or logs.
+A Worker or Owner Agent uses its Worker's credential at `$MYRLET_HOME/worker/credentials.json` and inherits the Hub-assigned `worker` or `owner` tier; there is no separate Agent credential. An Agent that must submit and coordinate Tasks needs the `owner` tier or the Admin token. Confirm the credential and Hub your environment selects before acting: `myrlet whoami` reports a stored Admin credential without sending it, while a Worker- or Owner-tier Agent uses its Worker credential. Never place tokens in command arguments, committed files, Task prompts, or logs.
 
 ## Report to the operator
 
@@ -30,7 +32,9 @@ myrlet --json create message --task-id '<task-id>' --message 'Review blocked on 
 
 Keep the returned message ID. Append adds the exact text, including any leading space or newline you supply. For a lost reply retry the same request with the same key. Fetch current state with `show` because a replay returns the original response.
 
-An operator with Admin credentials can use the shared Inbox after a restart.
+Record an observed product defect in your own notes before saying it is recorded, and open an issue only when the maintainer asks.
+
+As an Admin, open **Inbox** in the Web toolbar. Select a message to read it, open its linked task, or choose **Mark as read** or **Mark as unread** for everyone. The shared Inbox survives Hub restarts. You can also use the CLI.
 
 ```bash
 myrlet --json list messages --limit 20
@@ -46,6 +50,8 @@ Inbox content is immutable after creation: replacing or appending Markdown is re
 ### 1. Observe
 
 Read the global `GET /v1/snapshot` (or `myrlet --json list tasks` and `myrlet --json list workers`) to inspect Tasks, trees, blockers, Workers, capabilities, active claims, Round statistics, connectivity, and claimable Task IDs. The Snapshot is a bounded observation, not a reservation or concurrency authority.
+
+On startup, takeover, or reconnect, confirm the credential and Hub, read `myrlet --json list workers`, `myrlet --json list tasks`, and the open pull requests for your repositories, then decide the next step for every live Task and put a targeted background watch on each running Round. Find a Worker by capability, display name, role, permission tier, online state, and free Slots rather than hard-coding its ID, and re-read the inventory when routing. Identify the standing review Task as the live Task carrying a known tag such as `review` on the Worker that holds the review account's capability. Read your own recorded defects before acting.
 
 ### 2. Submit
 
@@ -93,13 +99,21 @@ A committed claim moves the Task to `starting`; actual execution opens a Round a
 
 ### 6. Steer in flight, or start the next Round
 
-While a Task is `running` or `idle` on a Harness Executor:
+While a Task is `running` or `idle` on a Harness Executor, `append` is always Harness-native FollowUp; there is no steering mode. Active-turn support and `pause` differ by Harness Executor; exact flags and replies are in the [CLI reference](../../skills/myrlet/references/cli.md#task-coordination):
 
-- **Minor course correction**: send one in-flight message with `myrlet --json append '<task-id>' --message '...'` (Harness-native FollowUp; there is no steering mode). Repeat an `uncertain` request with the same `--request-id`. Use `myrlet pause '<task-id>'` for a session-preserving Interrupt; the Task stays live idle and a later `append` resumes it.
+| Harness Executor | `append` while a turn is active | `pause` |
+| --- | --- | --- |
+| Pi | FollowUp | supported |
+| Codex | input only when idle | supported (`turn/interrupt`) |
+| Claude Code | input only when idle | unsupported |
+
+When active FollowUp is available, use `append`; otherwise queue the change and append once the Task reaches actionable Idle. `myrlet pause` is the session-preserving Interrupt: it stops the active native turn where supported, settles the Round as `interrupted`, keeps the claim, Slot, and Session live in Idle, and a later `append` resumes the same Session. Do not cancel and resubmit for a rule or wording change.
+
+- **Minor course correction**: send one in-flight message with `myrlet --json append '<task-id>' --message '...'`. Repeat an `uncertain` request with the same `--request-id`.
 - **Next interaction after idle**: again `append`; accepted idle input moves the Task to `starting`, and actual work opens the next Round in the same native Session.
 - **Guard against drift**: add `--after-round <n>` to apply the message only if the open Round (running) or last settled Round (idle) still matches the Round you reviewed. A mismatch returns `roundMismatch` and applies nothing. `--wait` then correlates the exact request ID with the Round that actually starts; an earlier idle never satisfies it.
 - **Nothing live**: `taskNotLive` or `controlAvailable: false` means the current connection cannot prove a usable control channel. Do not infer a hidden replay or a reopened stdin.
-- **Wrong direction or time to rethink**: do not leave remote Slots running or try to park them—run `myrlet --json cancel '<task-id>'`, inspect the already-captured Round Results, Task Result, and `activity` output to retain useful discoveries, align on the revised approach locally, and submit a clean Task linked with `--source-task-id '<task-id>'`.
+- **Wrong direction, close, or cancel**: do not leave remote Slots running or try to park them. `close` is graceful: it accepts no new input and drains already accepted work, which can still complete side effects such as opening a pull request. Use `cancel` when work must not finish; it is terminal immediately and its claim and Slot stay attached until the Worker confirms Finish. Tell the maintainer which one you used and why. If the direction is wrong, run `myrlet --json cancel '<task-id>'`, inspect the already-captured Round Results, Task Result, and `activity` output to retain useful discoveries, align on the revised approach locally, and submit a clean Task linked with `--source-task-id '<task-id>'`. If the spec changes while a Task runs, ask the maintainer whether to cancel and resubmit or append the change.
 
 ### 7. Evaluate outside the Hub
 
@@ -117,9 +131,23 @@ Use `rounds.current`, `rounds.observed`, `rounds.settled`, `rounds.completedStep
 - After a Task is `finished`, verify `claimReleasedAtMs` before assuming the Slot is reusable. `cancelled` alone retains the claim until the Worker confirms Finish.
 - Never assume a disconnected Worker stopped executing.
 
+### 9. Run a development and review loop
+
+For a repeatable development workflow, keep one standing review Task and one development Task per change. Discover the review Worker from `myrlet --json list workers` by the capability that holds the review account; do not hard-code a Worker ID in the standing rules. The standing review Task is the live Task carrying a known tag such as `review` on that Worker, with `manual` completion policy and a prompt that reviews the appended pull request at the given head, waits for background work before ending its turn, requests changes for blocking findings, otherwise approves without merging, posts non-blocking findings and comments on the referenced issue, and keeps its Result to the review table. Send a review only when there is a pull request; send spikes and investigations to the maintainer instead. Keep exactly one live review Task.
+
+1. Submit the development Task with `--completion-policy manual`, naming the issue and the standing review Task ID. The development Task opens one pull request on its own branch and appends its own review request to the review Task.
+2. Wait on the development Round with a targeted `myrlet --json watch <dev-id> --round <n>` in the background. The untargeted global `watch` stream never exits on its own, so it cannot wake a background Owner; do not use it as a trigger.
+3. When the development Round settles, confirm its Task Result has the pull request URL and head SHA and says the review request was appended. If not, append the request yourself.
+4. Wait for the review on that pull request at the exact head, not only for the review Task's Round to settle: a Round can settle before the review is posted. Poll the pull request reviews for one whose `commit_id` equals the head (for example `gh api repos/<owner>/<repo>/pulls/<n>/reviews`).
+5. If changes are requested, append the review URL to the development Task with `--after-round <n>`. It fixes the same pull request and appends a new review request; go back to step 2.
+6. If approved, check that CI on that head passes (for example `gh pr checks <n>` and `gh run watch <id> --exit-status`). If CI fails, append the failure to the development Task and go back to step 2.
+7. Once approved with green CI, comment on the issue that the pull request is ready for the maintainer, close the development Task to free its Slot, and report. Never merge.
+
 ## Run as a background Owner
 
 Run the loop in your existing Harness. Give it a goal, the Task IDs it may manage, a time limit and a clear boundary for decisions that need you. The Hub checks the same permissions as it does for interactive use.
+
+Run the Worker as a background service that outlives the Owner session. A Worker restart ends its live executions, including manual Tasks waiting in Idle; avoid restarting a Worker while manual Tasks are live, and recreate or resubmit any lost standing Task such as the review Task afterwards. Check free Slots in `myrlet --json list workers` before submitting.
 
 For example, keep a review and its fix Task open across several Rounds. Replace the placeholders in this prompt before handing it to your Agent.
 
@@ -161,7 +189,9 @@ An idle Task holds its Slot and stays controllable only while the current connec
 
 ## Minimal operating rules
 
-- One Task carries one goal in `prompt`; reusable instructions belong to the scoped Prompts and are captured at claim, not copied into every Task. Ask execution Harnesses (in the Hub or Space Prompt) to write exact file coordinates, branch/commit references, and conclusions in `result.md` and register patches or files with `myrlet attach` so follow-up work starts fast in a fresh Session. See [Scoped Prompts and Context](../architecture/context.md).
+- One Task carries one goal in `prompt`; reusable instructions belong to the scoped Prompts and are captured at claim, not copied into every Task. Edit a Prompt with `myrlet update prompt:<scope> --file <file>` and confirm with `myrlet show prompt:<scope>`; a claimed Task keeps its snapshot, so send a rule change intended for a live Task by `append`. Ask execution Harnesses (in the Hub or Space Prompt) to write exact file coordinates, branch/commit references, and conclusions in `result.md` and register patches or files with `myrlet attach` so follow-up work starts fast in a fresh Session. See [Scoped Prompts and Context](../architecture/context.md) and [Hub and Worker Management](hub-worker-management.md).
 - Keep the same Task and claim across Rounds; do not create a new Task for each review/fix pass or add cyclic dependency edges between cooperating Tasks. Use `spaceId` to group related Tasks; a Space is logical grouping, not a filesystem or execution sandbox. See [Spaces](../architecture/spaces.md).
+- Close a development Task once its pull request is approved with green CI, or merged; close superseded Tasks and keep exactly one standing review Task on the review Worker so Slots stay free. Check free Slots before submitting.
 - Treat Progress and Activity as observations. Consumers never predict remaining time from step estimates or prior durations, and never infer a Task-wide completion percentage from unknown future work.
 - Keep decisions about dependency changes, cancellation, retries, and Round boundaries in the Agent, not in the Hub.
+- If the maintainer asks for something the CLI cannot do (for example `pause` on Claude Code while a turn is active), say so before choosing a substitute.

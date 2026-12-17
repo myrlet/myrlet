@@ -1,0 +1,217 @@
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { ArrowLeft, ArrowUpRight, ChevronDown, ListFilter, Mail, MailOpen } from "lucide-react";
+import type { SnapshotTaskSummary, WorkerRecord } from "../api/types";
+import { formatCompactDateTime, formatTimestamp } from "../format";
+import { markdownParagraphs } from "../model/triage";
+import { workerOsFamily } from "../model/workerInventory";
+import { workerLabel } from "../model/workerPresence";
+import type { useInbox } from "../state/useInbox";
+import { Popover } from "../shared/ui/Popover";
+import { isPlainKey } from "../shared/ui/isPlainKey";
+import { WorkbenchShell } from "./WorkbenchShell";
+import { TrailAnt } from "./TrailAnt";
+import { WorkerMark } from "./workers/WorkerMark";
+import { useReportPosition } from "./taskDetail/useReportPosition";
+import { MarkdownText } from "./taskDetail/MarkdownText";
+
+interface Props {
+  inbox: ReturnType<typeof useInbox>;
+  workers: readonly WorkerRecord[];
+  tasks: readonly SnapshotTaskSummary[];
+  connected: boolean;
+  fallbackRef: RefObject<HTMLButtonElement | null>;
+  onOpenTask: (id: string) => void;
+  onClose: () => void;
+  children?: ReactNode;
+}
+
+export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, onOpenTask, onClose, children }: Props) {
+  const { messages: loaded, marker, loading, error, hasMore, load, toggleRead } = inbox;
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
+  const split = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLElement>(null);
+  const reader = useRef<HTMLDivElement>(null);
+  const returning = useRef(false);
+  const paging = useRef<{ button: HTMLButtonElement; last: string } | null>(null);
+  // Never replace a message under the reader when its shared marker changes.
+  const messages = useMemo(() => unreadOnly
+    ? loaded.filter(message => message.readAtMs === null || message.id === selected)
+    : loaded, [loaded, unreadOnly, selected]);
+  const current = messages.find(message => message.id === selected) ?? messages[0];
+  const index = messages.indexOf(current);
+  const linkedId = current?.taskId;
+  const linkedTitle = linkedId && tasks.find(task => task.id === linkedId)?.title.trim();
+  useReportPosition(split, ".inbox-content", undefined, current?.id);
+  const names = useMemo(() => new Map(workers.map(worker => [worker.workerId, workerLabel(worker)])), [workers]);
+  const osFamilies = useMemo(() => new Map(workers.map(worker => [worker.workerId, workerOsFamily(worker)])), [workers]);
+  const sender = (id: string) => names.get(id) ?? `Worker ${id.slice(-5)}`;
+  const senderOsFamily = (id: string) => osFamilies.get(id) ?? null;
+  const previews = useMemo(() => messages.map(message => {
+    const [heading, body] = markdownParagraphs(message.markdown);
+    return [heading, body].filter(Boolean).join(" · ").slice(0, 240);
+  }), [messages]);
+  const busy = marker !== null && !marker.error;
+  const unread = current?.readAtMs === null;
+  const markerError = current && marker?.id === current.id && marker.read === unread ? marker.error : null;
+
+  // Pin the first choice before a newer message arrives. Only an explicit
+  // navigation changes the reader or scrolls the list to another message.
+  useLayoutEffect(() => {
+    if (current && current.id !== selected) setSelected(current.id);
+  }, [current, selected]);
+  useLayoutEffect(() => {
+    const pending = paging.current;
+    if (!pending || loading) return;
+    paging.current = null;
+    const last = loaded.findIndex(m => m.id === pending.last);
+    const firstNew = loaded.slice(last + 1).find(message => !unreadOnly || message.readAtMs === null);
+    if (last < 0 || !firstNew) return;
+    if (document.activeElement !== pending.button && (pending.button.isConnected || document.activeElement !== document.body)) return;
+    const next = list.current?.querySelectorAll<HTMLButtonElement>("button[data-message]")[messages.indexOf(firstNew)];
+    next?.focus({ preventScroll: true });
+    next?.scrollIntoView?.({ block: "nearest" });
+  }, [loading, loaded, messages, unreadOnly]);
+  function select(id: string) {
+    setSelected(id);
+    setReading(true);
+  }
+  useLayoutEffect(() => {
+    const row = list.current?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (returning.current) {
+      returning.current = false;
+      row?.focus();
+      return;
+    }
+    if (!list.current) return;
+    if (getComputedStyle(list.current).visibility !== "hidden") row?.scrollIntoView?.({ block: "nearest" });
+    else if (reading) reader.current?.focus({ preventScroll: true });
+  }, [reading, selected, unreadOnly]);
+
+  const more = hasMore && <button type="button" className="inbox-more" aria-disabled={loading || undefined}
+    onClick={event => {
+      if (loading || !loaded.length) return;
+      paging.current = { button: event.currentTarget, last: loaded.at(-1)!.id };
+      void load(true);
+    }}>{loading && paging.current ? "Loading…" : error === "more" ? "Retry" : "Load older messages"}</button>;
+
+  return (
+    <WorkbenchShell label="Inbox" className="inbox-bench" fallbackRef={fallbackRef} onClose={onClose}
+      onStep={children ? undefined : delta => {
+        const next = messages[index + delta];
+        if (next) select(next.id);
+      }}
+      actions={loaded.length > 0 && <button type="button" className="inbox-filter" aria-pressed={unreadOnly}
+        title={unreadOnly ? "Show all messages" : "Show unread messages"} onClick={() => {
+          paging.current = null;
+          const keep = unreadOnly || unread;
+          if (!keep) {
+            setSelected(null);
+            setReading(false);
+            if (list.current) list.current.scrollTop = 0;
+          }
+          setUnreadOnly(!unreadOnly);
+        }}><ListFilter size={14} aria-hidden />Unread</button>}
+      header={<div className="bench-nav">
+        <button type="button" className="inbox-back" hidden={!reading} aria-label="Back to messages" onClick={event => {
+          // Move focus inside the modal before hiding the compact back button.
+          event.currentTarget.closest<HTMLElement>(".bench")?.focus({ preventScroll: true });
+          returning.current = true;
+          setReading(false);
+        }}><ArrowLeft size={16} aria-hidden /></button>
+        <h2>Inbox</h2>
+        <span className="text-muted inbox-shared">{connected ? "Shared" : "Reconnecting…"}</span>
+      </div>}
+    >
+      {error === "refresh" && <div className="alert alert-error" role="alert">Could not refresh Inbox.
+        <button type="button" className="bench-copy" disabled={loading} onClick={() => void load()}>Retry</button>
+      </div>}
+      {!current ? (
+        error !== "refresh" && <div className="inbox-empty" role="status">
+          {!loading && <div className="inbox-illustration" aria-hidden>
+            <TrailAnt /><TrailAnt /><Mail size={42} strokeWidth={1.2} />
+          </div>}
+          {loading ? "Loading messages…" : error === "more" ? "Could not load older messages."
+            : unreadOnly ? hasMore ? "No unread messages on loaded pages" : "No unread messages" : "No messages yet"}
+          {more}
+        </div>
+      ) : (
+        <div ref={split} className="inbox-split" data-reading={reading || undefined}>
+          <nav className="inbox-list" ref={list} aria-label="Messages" onKeyDown={event => {
+            if (!isPlainKey(event)) return;
+            const key = event.key.toLowerCase();
+            const rows = Array.from(event.currentTarget.querySelectorAll("button"));
+            const position = rows.indexOf(event.target as HTMLButtonElement);
+            const next = {
+              arrowdown: position + 1, j: position + 1, arrowup: position - 1, k: position - 1,
+              home: 0, end: messages.length - 1,
+            }[key];
+            if (next === undefined) return;
+            event.preventDefault();
+            rows[next]?.focus();
+            if (messages[next]) setSelected(messages[next].id);
+          }}>
+            {messages.map((message, i) => {
+              const name = sender(message.senderWorkerId);
+              return <button type="button" data-message="" key={message.id} aria-current={message.id === current.id || undefined}
+                tabIndex={message.id === current.id ? 0 : -1}
+                data-unread={message.readAtMs === null || undefined} onClick={() => select(message.id)}>
+                <WorkerMark id={message.senderWorkerId} label={name} osFamily={senderOsFamily(message.senderWorkerId)} />
+                <span className="inbox-sender truncate" title={message.senderWorkerId}>
+                  {name}{unreadOnly && message.readAtMs !== null && <span className="text-muted"> · Read</span>}
+                </span>
+                <time className="tabular" title={formatTimestamp(message.createdAtMs)}>{formatCompactDateTime(message.createdAtMs)}</time>
+                <span className="inbox-preview">{message.readAtMs === null && <span className="visually-hidden">Unread · </span>}{previews[i]}</span>
+              </button>;
+            })}
+            {error === "more" && <p role="alert" className="text-muted">Could not load older messages.</p>}
+            {more}
+          </nav>
+          <article key={current.id} className="inbox-reader" aria-label="Message">
+            <header>
+              <Popover className="inbox-details" label="Message details" trigger={
+                <button className="inbox-identity" type="button" aria-label={`Message details from ${sender(current.senderWorkerId)}`}>
+                  <WorkerMark id={current.senderWorkerId} label={sender(current.senderWorkerId)} osFamily={senderOsFamily(current.senderWorkerId)} />
+                  <span className="inbox-from truncate">{sender(current.senderWorkerId)}</span>
+                  <ChevronDown size={13} aria-hidden />
+                  <time className="tabular">{formatCompactDateTime(current.createdAtMs)}</time>
+                </button>
+              }>
+                <strong>{sender(current.senderWorkerId)}</strong>
+                <div className="mono text-muted">{current.senderWorkerId}</div>
+                <dl className="context-values">
+                  <div><dt>Sent</dt><dd>{formatTimestamp(current.createdAtMs)}</dd></div>
+                  <div><dt>Shared status</dt><dd>{current.readAtMs === null ? "Unread" : `Read ${formatTimestamp(current.readAtMs)}`}</dd></div>
+                </dl>
+              </Popover>
+              <button type="button" className="bench-copy" aria-disabled={!connected || busy || undefined}
+                aria-busy={busy && marker.id === current.id || undefined}
+                title="Changes the read status for all operators" onClick={() => {
+                  if (connected && !busy) void toggleRead(current);
+                }}>
+                {unread ? <MailOpen size={15} aria-hidden /> : <Mail size={15} aria-hidden />}
+                {unread ? "Mark as read" : "Mark as unread"}
+              </button>
+            </header>
+            {markerError && <p className="alert alert-error" role="alert">{markerError}
+              <button type="button" className="bench-copy" disabled={!connected} onClick={() => void toggleRead(current)}>Retry</button>
+            </p>}
+            {linkedId && <button type="button" className="task-section-link inbox-task" title={linkedId}
+              aria-label={`Open task ${linkedTitle || linkedId}`} onClick={() => onOpenTask(linkedId)}>
+              <span className="truncate">{linkedTitle || `Open task #${linkedId.slice(-6)}`}</span>
+              <ArrowUpRight size={14} aria-hidden />
+            </button>}
+            <div ref={reader} tabIndex={0} className="inbox-content" role="region" aria-label="Message content"
+              onKeyDown={event => {
+                if (event.key === "ArrowUp" || event.key === "ArrowDown") event.stopPropagation();
+              }}>
+              <MarkdownText markdown={current.markdown} />
+            </div>
+          </article>
+        </div>
+      )}
+      {children}
+    </WorkbenchShell>
+  );
+}

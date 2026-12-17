@@ -193,8 +193,10 @@ fallback. Capability names must come from the Hub list.
 ## Report from a Harness
 
 Every execution-local command names its real Task ID and uses only `MYRLET_HOME`; it needs no
-Hub token. Start with one `context` read. The effective Hub Prompt asks for truthful Progress
-immediately and whenever a step or estimate changes; a short Task may have one step.
+Hub token. Start with one `context` read. The effective Hub Prompt asks for an initial truthful
+Progress snapshot and an update whenever a step or estimate changes; a short Round may have one
+step. When a later Round message changes the goal, scope, rules, or output format, follow it and
+say in the Result which earlier instruction it replaced.
 
 ```bash
 myrlet context '<task-id>'                          # the mandatory one-call Context read

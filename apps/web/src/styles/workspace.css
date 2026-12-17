@@ -909,6 +909,9 @@ body:has(.bench) .workspace-view-layer * {
   font-size: inherit;
 }
 
+.list-panel-schedule { grid-column: 3 / -3; font-size: var(--type-meta); }
+.list-panel-schedule > span { white-space: normal; overflow-wrap: anywhere; }
+
 .list-panel-slot-action {
   width: var(--control-compact);
 }
@@ -932,6 +935,8 @@ body:has(.bench) .workspace-view-layer * {
     padding-block: var(--space-2);
   }
   .list-panel-task-cell { grid-column: 1 / 5; }
+  .list-panel-schedule { grid-column: 2 / -3; }
+  .list-panel-row:has(.list-panel-schedule) .list-panel-slot-time { grid-column: 4; }
   .list-panel-row-meta .status-badge { margin-inline-start: var(--control-compact); }
   .list-panel-row-meta .list-panel-slot-worker { gap: var(--space-1); }
   .list-panel-row-meta .list-panel-slot-steps { margin-inline-end: var(--space-1); }

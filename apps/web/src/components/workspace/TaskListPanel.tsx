@@ -4,7 +4,7 @@ import { WorkerMark } from "../workers/WorkerMark";
 import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { ArchiveToggle } from "./ArchiveToggle";
 import type { ComponentProps, RefObject } from "react";
-import { ArrowUpRight, ChevronRight, ChevronsDownUp, ChevronsUpDown, Search, X } from "lucide-react";
+import { ArrowUpRight, CalendarClock, ChevronRight, ChevronsDownUp, ChevronsUpDown, Search, X } from "lucide-react";
 
 import type { WorkerRecord } from "../../api/types";
 import { selectTaskPresentation } from "../../model/taskPresentation";
@@ -389,20 +389,26 @@ export function TaskListPanel({
                     </span>
                     <span className="list-panel-row-meta tabular">
                       <TaskStatusBadge state={row} />
-                      <span className="list-panel-slot-worker" title={[workerName, harness].filter(Boolean).join(" · ")}>
-                        {executorKind && harness && (
-                          <span className="worker-harness-pill-icon" data-kind={executorKind} role="img" aria-label={harness}>
-                            <HarnessGlyph kind={executorKind} />
-                          </span>
-                        )}
-                        {row.task.claimedWorkerId && <WorkerMark id={row.task.claimedWorkerId} label={model.worker.label} osFamily={model.worker.osFamily} />}
-                        <span className="truncate">{workerName || "—"}</span>
-                      </span>
-                      <span className="list-panel-slot-steps" title={model.progress.ariaText}>
-                        {progress ?? "—"}
-                        {progress && <span className="visually-hidden"> steps</span>}
-                      </span>
-                      <span className="list-panel-slot-duration">{activeTime}</span>
+                      {model.status === "draft" ? (
+                        <span className="list-panel-schedule" title={model.signal.ariaText}>
+                          <CalendarClock size={13} aria-hidden /><span className="truncate">{model.signal.text}</span>
+                        </span>
+                      ) : <>
+                        <span className="list-panel-slot-worker" title={[workerName, harness].filter(Boolean).join(" · ")}>
+                          {executorKind && harness && (
+                            <span className="worker-harness-pill-icon" data-kind={executorKind} role="img" aria-label={harness}>
+                              <HarnessGlyph kind={executorKind} />
+                            </span>
+                          )}
+                          {row.task.claimedWorkerId && <WorkerMark id={row.task.claimedWorkerId} label={model.worker.label} osFamily={model.worker.osFamily} />}
+                          <span className="truncate">{workerName || "—"}</span>
+                        </span>
+                        <span className="list-panel-slot-steps" title={model.progress.ariaText}>
+                          {progress ?? "—"}
+                          {progress && <span className="visually-hidden"> steps</span>}
+                        </span>
+                        <span className="list-panel-slot-duration">{activeTime}</span>
+                      </>}
                       <span className="list-panel-slot-time">{model.relativeTime}</span>
                       {onOpenDetail ? (
                         <button

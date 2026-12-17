@@ -1,3 +1,4 @@
+import { SpaceAccess, type SpaceAccessProps } from "./SpaceAccess";
 import { ModelGlyph } from "./ModelGlyph";
 import { WorkerMark } from "./WorkerMark";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
@@ -56,6 +57,7 @@ function tierLabel(tier: PermissionTier): string {
 }
 
 export interface WorkerDetailCanvasProps {
+  readonly access?: SpaceAccessProps;
   readonly worker: WorkerRecord;
   /** Every loaded Snapshot Task summary; the drawer counts this Worker's claims. */
   readonly tasks: readonly SnapshotTaskSummary[];
@@ -78,6 +80,7 @@ export interface WorkerDetailCanvasProps {
 }
 
 export function WorkerDetailCanvas({
+  access,
   worker,
   tasks,
   assignments,
@@ -453,6 +456,7 @@ export function WorkerDetailCanvas({
 
         <section className="fleet-runtime">
           <h3>Runtime &amp; access</h3>
+          {access && <SpaceAccess access={access} worker={worker} />}
           <WorkerFacts worker={worker}/>
         </section>
       </div>

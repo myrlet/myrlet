@@ -36,7 +36,7 @@ import { defaultBaseUrl, describeConnectionError } from "./sessionHelpers";
 import { useSecurityTrust } from "./useSecurityTrust";
 import { useSnapshotRefresh } from "./useSnapshotRefresh";
 import type { RefreshOptions } from "./useSnapshotRefresh";
-import { mergeIntent, NO_REFRESH, refreshIntentFor } from "./refreshIntent";
+import { mergeIntent, NO_REFRESH, refreshIntentFor, SNAPSHOT_ONLY } from "./refreshIntent";
 import { useTaskDetail } from "./useTaskDetail";
 import { useWorkerCommands } from "./useWorkerCommands";
 
@@ -99,6 +99,7 @@ export function useHub() {
   const [capabilityRevision, setCapabilityRevision] = useState(0);
   /** Bumped when a `space.changed` hint asks for a fresh catalog read. */
   const [spaceRevision, setSpaceRevision] = useState(0);
+  const [inboxRevision, setInboxRevision] = useState(0);
 
   const clientRef = useRef<HubClient | null>(null);
   const restoreRef = useRef<AbortController | null>(null);
@@ -256,6 +257,10 @@ export function useHub() {
       if (envelope.kind === "admin.credential_issued" || envelope.kind === "admin.credential_revoked") {
         setAccessRevision((value) => value + 1);
       }
+      if (envelope.kind === "inbox.changed") {
+        setInboxRevision(value => value + 1);
+        return;
+      }
       if (envelope.kind === "capability.changed") {
         setCapabilityRevision((revision) => revision + 1);
       }
@@ -280,6 +285,8 @@ export function useHub() {
     },
     [noteActivityHint, scheduleRefresh],
   );
+
+  const refreshSnapshot = useCallback(() => refreshAll(SNAPSHOT_ONLY), [refreshAll]);
 
   const refresh = useCallback(() => {
     if (!clientRef.current || restoreRef.current) return Promise.resolve();
@@ -598,7 +605,11 @@ export function useHub() {
     workerRevision,
     archiveRevision,
     accessRevision: accessRevision + refreshRevision,
+    inboxRevision: inboxRevision + refreshRevision,
+    spaceRevision,
+    failSession,
     refresh,
+    refreshSnapshot,
     /** Latest Activity invalidation hint; `null` until the first one arrives. */
     activityHint,
 

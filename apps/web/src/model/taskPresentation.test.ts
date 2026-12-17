@@ -303,3 +303,14 @@ describe("slot order and eligibility", () => {
     ).toBe(false);
   });
 });
+
+it("keeps drafts manual in both the snapshot and detail", () => {
+  expect(selectTaskPresentation(makeSnapshot("manual", { status: "draft" })).signal.text).toBe("Manual trigger");
+  expect(selectTaskPresentation(makeTaskRecord("manual", { status: "draft" })).signal.text).toBe("Manual trigger");
+});
+
+it("does not infer a slot wait from the global fleet in a restricted Space", () => {
+  const task = makeSnapshot("restricted", { status: "queued", spaceId: "private" });
+  const full = makeWorker("full", { activeTasks: 1, inventory: { slots: 1, capabilities: [], executors: [] } });
+  expect(selectTaskPresentation(task, { workers: [full] }).signal.text).toBe("Waiting for a Worker to claim");
+});

@@ -11,6 +11,8 @@ import type {
   WorkerUpdateRequest,
   WorkerUpdateResponse,
 } from "../api/types";
+import { spaceAccess } from "../model/spaceAccess";
+import type { SpaceAccessProps } from "./workers/SpaceAccess";
 import { WorkerRow } from "./workers/WorkerCard";
 import { WorkerDetailCanvas } from "./workers/WorkerSummary";
 import { compareSlotOrder } from "../model/taskRouting";
@@ -32,6 +34,7 @@ function workerMatchesFilter(worker: WorkerRecord, filter: WorkerFilter): boolea
 }
 
 export interface WorkersViewProps {
+  readonly access?: SpaceAccessProps;
   readonly workers: readonly WorkerRecord[];
   readonly tasks?: readonly SnapshotTaskSummary[];
   readonly canManage: boolean;
@@ -53,6 +56,7 @@ export interface WorkersViewProps {
 
 export function WorkersView(props: WorkersViewProps) {
   const {
+    access,
     workers,
     tasks,
     onApproveWorker,
@@ -118,11 +122,11 @@ export function WorkersView(props: WorkersViewProps) {
 
   useEffect(() => {
     function move(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.isComposing) return;
       if (
         event.target instanceof Element &&
         event.target.closest(
-          "input,textarea,select,[role=dialog]:not(.bench),[role=menu],[contenteditable=true],.worker-edit-form",
+          "input,textarea,select,[role=slider],[role=dialog]:not(.bench),[role=menu],[contenteditable=true],.worker-edit-form",
         )
       )
         return;
@@ -184,6 +188,7 @@ export function WorkersView(props: WorkersViewProps) {
             <WorkerRow
               key={worker.workerId}
               worker={worker}
+              grant={access && access.space.id !== "general" ? spaceAccess(worker, access.space.id, access.grants.value) : null}
               assignments={claimsByWorker.get(worker.workerId) ?? NO_TASKS}
               selected={selected?.workerId === worker.workerId}
               tabIndex={
@@ -201,6 +206,7 @@ export function WorkersView(props: WorkersViewProps) {
         <main key={selected.workerId} className="fleet-main min-h-0 overflow-y-auto overscroll-contain">
           <WorkerDetailCanvas
             worker={selected}
+            access={access}
             tasks={tasks ?? NO_TASKS}
             assignments={assignments}
             canManage={canManage}

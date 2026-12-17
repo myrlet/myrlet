@@ -28,17 +28,22 @@ export function linkSource(link: ClassifiedLink) {
   if (link.sourceRoundNumber != null) return `Registered in Round ${link.sourceRoundNumber}`;
 }
 
-/** Cards and the Links section use only explicitly registered Deliverable Links. */
-export function outputsOf(deliverable?: Deliverable) {
-  const artifacts = deliverable?.artifacts ?? [];
-  const isImage = (file: (typeof artifacts)[number]) => file.mediaType?.toLowerCase().startsWith("image/");
-  const imageArtifacts = artifacts.filter(isImage);
-  const paragraphs = deliverable?.result?.markdown
+/** A bounded plain-text preview. Link targets stay in the Markdown reader. */
+export function markdownParagraphs(markdown: string) {
+  return markdown
     .trim()
     .slice(0, 1024)
     .replace(/!?(?:\[([^\]]*)\])\([^)]*\)/g, "$1")
     .replace(/^\s*#{1,6}\s*|[*`~]/gm, "")
     .trim().split(/\n\s*\n/);
+}
+
+/** Cards and the Links section use only explicitly registered Deliverable Links. */
+export function outputsOf(deliverable?: Deliverable) {
+  const artifacts = deliverable?.artifacts ?? [];
+  const isImage = (file: (typeof artifacts)[number]) => file.mediaType?.toLowerCase().startsWith("image/");
+  const imageArtifacts = artifacts.filter(isImage);
+  const paragraphs = deliverable?.result ? markdownParagraphs(deliverable.result.markdown) : null;
   return {
     resultExcerpt: (paragraphs?.[0] ?? "").replace(/\s+/g, " ").trim().slice(0, 320),
     resultPreview: (paragraphs?.join(" · ") ?? "").replace(/\s+/g, " ").trim().slice(0, 320),

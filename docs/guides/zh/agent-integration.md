@@ -4,6 +4,8 @@
 
 本指南介绍负责提交、观察、引导和协调任务的 Owner Agent。它不是执行已领取任务的 Worker Harness；执行侧工作流见 [Worker Harness 执行（英文）](../worker-harness-execution.md)。
 
+Owner Agent 负责协调而不是执行：它不实现、审查代码、合并或部署。它把每个任务分派给合适的 Worker，观察每个活动任务并在 Round 结算时采取行动，把每个 Deliverable 转交给下一步，关闭已完成或已被取代的任务以释放 Slot，并报告状态。只检查 Deliverable 是否是当前步骤期望的类型（例如开发任务提供 PR 链接和 head，审查任务提供结论表）；不要亲自重读 diff、CI 日志或审查评论。
+
 使用 owner 层级的 Worker 凭据或 Admin token。如果你仍需要配对的 Worker，请从[快速开始](getting-started.md)开始。完整命令见 [CLI 参考](../../../skills/myrlet/references/cli.md)；授权语义由[授权](../../architecture/authorization.md#principals-and-permission-tiers)定义；线上契约由 [Hub API](../../architecture/hub-api.md)定义。
 
 **Task 是工作单位；Round 是交互单位；Idle 分隔 Round。** 针对同一项持续协作保留一个 Task，让各 Round 承载 review/fix 或讨论轮次。不要为每一轮新建 Task，也不要给两个 Task 添加循环依赖边。
@@ -17,7 +19,7 @@ export MYRLET_HOME='/var/lib/myrlet-agent'   # 提供 owner 层级的 Worker 凭
 # 并在操作者机器上通过标准输入交给 `myrlet login` 保存。
 ```
 
-Worker 或 Owner Agent 使用位于 `$MYRLET_HOME/worker/credentials.json` 的 Worker 凭据，并继承 Hub 分配的 `worker` 或 `owner` 层级；没有单独的 Agent 凭据。必须提交和协调任务的 Agent 需要 `owner` 层级或 Admin token。绝不要把 token 放进命令参数、已提交文件、任务 Prompt 或日志中。
+Worker 或 Owner Agent 使用位于 `$MYRLET_HOME/worker/credentials.json` 的 Worker 凭据，并继承 Hub 分配的 `worker` 或 `owner` 层级；没有单独的 Agent 凭据。必须提交和协调任务的 Agent 需要 `owner` 层级或 Admin token。行动前确认环境选择的凭据和 Hub：`myrlet whoami` 会报告已保存的 Admin 凭据而不发送它，而 Worker 或 Owner 层级的 Agent 使用自己的 Worker 凭据。绝不要把 token 放进命令参数、已提交文件、任务 Prompt 或日志中。
 
 ## 向操作员报告
 
@@ -30,7 +32,9 @@ myrlet --json create message --task-id '<任务 ID>' --message '评审因权限�
 
 保存返回的消息 ID。Inbox 消息创建后不可变，不能替换或追加 Markdown。若回执丢失，使用同一个键重试原请求。重放会返回最初的回执，需用 `show` 查看当前状态。
 
-操作员可用 Admin 凭据查看共享收件箱，Hub 重启后消息仍在。
+在把观察到的产品缺陷说成“已记录”之前，先写进自己的记录；只有维护者要求时才创建 issue。
+
+以 Admin 身份登录 Web 界面，从工具栏打开 **Inbox**。选择消息可以阅读正文、打开关联任务，或用 **Mark as read** 和 **Mark as unread** 更改所有操作员共享的已读状态。Hub 重启后消息仍在，也可以用 CLI 查看。
 
 ```bash
 myrlet --json list messages --limit 20
@@ -46,6 +50,8 @@ myrlet update 'message:<消息 ID>' --unread
 ### 1. 观察
 
 读取全局 `GET /v1/snapshot`（或 `myrlet --json list tasks` 和 `myrlet --json list workers`），以检查任务、任务树、阻塞项、Worker、capability、活动 claim、Round 统计、连接性和可领取的任务 ID。Snapshot 是有界观测，不是预留或并发授权。
+
+启动、接管或重连时，先确认凭据和 Hub，读取 `myrlet --json list workers`、`myrlet --json list tasks` 以及你负责仓库的开放 PR，然后为每个活动任务决定下一步，并为每个运行中的 Round 建立定向后台 watch。按 capability、显示名称、角色、权限层级、在线状态和空闲 Slot 查找 Worker，而不是把 Worker ID 写死，并在路由时重新读取清单。把常驻审查任务识别为该审查账号 capability 所在 Worker 上带已知标签（例如 `review`）的活动任务。行动前先读取自己记录的缺陷。
 
 ### 2. 提交
 
@@ -93,13 +99,21 @@ myrlet --json watch '<task-id>' --round 2 --timeout 600
 
 ### 6. 飞行中调整，或开启下一个 Round
 
-当任务在 Harness Executor 上处于 `running` 或 `idle` 时：
+当任务在 Harness Executor 上处于 `running` 或 `idle` 时，`append` 始终是 Harness 原生 FollowUp；没有转向模式。活动轮次的支持情况和 `pause` 因 Harness Executor 而异；准确参数和回执见 [CLI 参考](../../../skills/myrlet/references/cli.md#task-coordination)：
 
-- **小幅纠偏**：用 `myrlet --json append '<task-id>' --message '...'` 发送一条飞行中消息（原生 FollowUp；没有转向模式）。用相同的 `--request-id` 重复 `uncertain` 请求。使用 `myrlet pause '<task-id>'` 进行会话保留的中断；任务保持实时 idle，之后可再次 `append` 恢复。
+| Harness Executor | 活动轮次中的 `append` | `pause` |
+| --- | --- | --- |
+| Pi | FollowUp | 支持 |
+| Codex | 仅在 idle 时接受输入 | 支持（`turn/interrupt`） |
+| Claude Code | 仅在 idle 时接受输入 | 不支持 |
+
+支持活动 FollowUp 时使用 `append`；否则先把变更排队，等任务进入可操作的 idle 后再 append。`myrlet pause` 是保留 session 的中断：在支持时停止当前原生轮次，将该 Round 结算为 `interrupted`，保留 claim、Slot 和 Session 并保持 idle，之后的 `append` 会在同一 Session 中恢复。不要为规则或措辞变更而取消并重新提交。
+
+- **小幅纠偏**：用 `myrlet --json append '<task-id>' --message '...'` 发送一条飞行中消息。用相同的 `--request-id` 重复 `uncertain` 请求。
 - **空闲后的下一次交互**：再次 `append`；已接受的 idle 输入会把任务移到 `starting`，实际工作在同一原生 Session 中打开下一个 Round。
 - **防止状态漂移**：加上 `--after-round <n>`，仅当运行中的当前 Round 或空闲时最后结算的 Round 与你已评审的 Round 一致时才应用消息。不匹配时返回 `roundMismatch` 且不应用任何内容。`--wait` 随后把确切的请求 ID 与实际开启的 Round 关联；更早的 idle 绝不满足它。
 - **没有实时执行**：`taskNotLive` 或 `controlAvailable: false` 表示当前连接无法证明可用的控制通道。不要推断隐藏的重放或重新打开的 stdin。
-- **方向错误或暂停以重新思考**：不要留下远程 Slot 运行，也不要试图挂起它们——运行 `myrlet --json cancel '<task-id>'`，检查已捕获的 Round Result、Task Result 和 `activity` 输出以保留有用的发现，在本地对齐修订后的方案，并提交一个用 `--source-task-id '<task-id>'` 链接的干净任务。
+- **方向错误、关闭或取消**：不要留下远程 Slot 运行，也不要试图挂起它们。`close` 是优雅关闭：不再接受新输入，并排空已接受的工作，而这些工作仍可能完成打开 PR 等副作用。工作绝不能完成时使用 `cancel`；它立即成为终态，其 claim 和 Slot 会保留到 Worker 确认 Finish。告诉维护者你用了哪一个以及原因。如果方向错误，运行 `myrlet --json cancel '<task-id>'`，检查已捕获的 Round Result、Task Result 和 `activity` 输出以保留有用的发现，在本地对齐修订后的方案，并提交一个用 `--source-task-id '<task-id>'` 链接的干净任务。若任务运行期间规格发生变化，询问维护者是取消并重新提交还是 append 变更。
 
 ### 7. 在 Hub 之外评估
 
@@ -112,14 +126,28 @@ myrlet --json watch '<task-id>' --round 2 --timeout 600
 ### 8. 跟进或重试
 
 - 用 `myrlet --json submit --file group.json` 提交 `{"kind":"coordination","title":"验证"}`。协调任务的状态由子任务决定，执行任务由领取它的 Worker 报告结束。
-- 只有当 Worker 是该任务或某个祖先的有效 owner 时，它才能管理该任务。用 `myrlet take <task-id>` 取得所有权；参见 [任务所有权](../../architecture/authorization.md#task-ownership)。
+- 任务 owner 分配是协调元数据，不是授权边界：Owner 层级 Worker 和 Admin 可以协调任何任务，`createdByWorkerId` 是不可变的创建者来源。用 `myrlet take <task-id>` 取得所有权；参见 [任务所有权](../../architecture/authorization.md#task-ownership)。
 - 只要仍是同一项持续工作，就在一个 Task 内跨 Round 推进。只有确实需要独立的、具有全新原生执行的工作时，才用新的 `submit --source-task-id <task-id>`；要重新运行完全相同的定义，使用 `myrlet retry <task-id>`。复制或重试绝不取消或覆盖源任务。
 - 任务 `finished` 后，在假设 Slot 可复用前核对 `claimReleasedAtMs`。仅 `cancelled` 会保留 claim，直到 Worker 确认 Finish。
 - 绝不要假设断开的 Worker 已停止执行。
 
+### 9. 运行开发与审查循环
+
+对于可重复的开发流程，保留一个常驻审查任务，并为每个变更保留一个开发任务。通过 `myrlet --json list workers` 找到持有审查账号 capability 的审查 Worker；不要把 Worker ID 写死在常驻规则里。常驻审查任务是该 Worker 上带已知标签（例如 `review`）的活动任务，使用 `manual` 结束策略，其提示词要求它在给定 head 审查追加的 PR，在结束轮次前等待所有后台工作，对阻塞性问题请求修改，否则不合并直接批准，把非阻塞发现和评论发到所引用的 issue，并让 Result 只保留审查表。只在存在 PR 时发送审查请求；把 spike 和调查交回维护者。保持恰好一个活动审查任务。
+
+1. 用 `--completion-policy manual` 提交开发任务，写明 issue 和常驻审查任务 ID。开发任务在自己的分支上打开一个 PR，并把审查请求追加到审查任务。
+2. 用定向的 `myrlet --json watch <dev-id> --round <n>` 在后台等待开发 Round。未指定目标的全局 `watch` 流不会自行退出，因此无法唤醒后台 Owner；不要用它作为触发器。
+3. 开发 Round 结算后，确认其 Task Result 包含 PR URL 和 head SHA，并说明已追加审查请求。若没有，自行追加请求。
+4. 等待该 PR 在确切 head 上的审查，而不仅是等待审查任务的 Round 结算：Round 可能先结算，审查结果随后才发布。轮询 PR 审查，找到 `commit_id` 等于该 head 的审查（例如 `gh api repos/<owner>/<repo>/pulls/<n>/reviews`）。
+5. 若要求修改，用 `--after-round <n>` 把审查 URL 追加到开发任务。它会修复同一个 PR 并追加新的审查请求；回到步骤 2。
+6. 若已批准，检查该 head 上的 CI 是否通过（例如 `gh pr checks <n>` 和 `gh run watch <id> --exit-status`）。若 CI 失败，把失败追加到开发任务并回到步骤 2。
+7. 批准且 CI 通过后，在 issue 上评论 PR 已准备好由维护者处理，关闭开发任务以释放其 Slot，并报告。绝不合并。
+
 ## 作为后台 Owner 运行
 
 让现有 Harness 负责循环。明确目标、可管理的任务 ID、截止时间，以及哪些决定需要人来做。Hub 仍按交互式操作的权限检查每次请求。
+
+把 Worker 作为独立于 Owner 会话的后台服务运行，使其生命周期长于 Owner 会话。重启 Worker 会结束其所有实时执行，包括在 Idle 中等待的 manual 任务；在 manual 任务仍活动时避免重启，并在重启后重建或重新提交丢失的常驻任务（例如审查任务）。提交前用 `myrlet --json list workers` 检查空闲 Slot。
 
 例如，让一次评审及其修复任务在多个 Round 之间保持打开。替换下面提示词中的占位符后交给 Agent。
 
@@ -157,7 +185,9 @@ myrlet --json close <修复 ID> 和 myrlet --json close <评审 ID>，继续等�
 
 ## 最小操作规则
 
-- 一个任务在 `prompt` 中承载一个目标；可复用的指令属于作用域 Prompt，并在 claim 时被捕获，而不是复制到每个任务中。要求执行 Harness（在 Hub 或 Space Prompt 中）把确切的文件坐标、分支/提交引用和结论写入 `result.md`，并用 `myrlet attach` 注册补丁或文件，以便后续工作在全新 Session 中快速开始。参见[作用域 Prompt 与 Context](../../architecture/context.md)。
+- 一个任务在 `prompt` 中承载一个目标；可复用的指令属于作用域 Prompt，并在 claim 时被捕获，而不是复制到每个任务中。用 `myrlet update prompt:<scope> --file <file>` 编辑 Prompt，并用 `myrlet show prompt:<scope>` 确认；已领取任务保留其快照，因此要给活动任务发送规则变更，应使用 `append`。要求执行 Harness（在 Hub 或 Space Prompt 中）把确切的文件坐标、分支/提交引用和结论写入 `result.md`，并用 `myrlet attach` 注册补丁或文件，以便后续工作在全新 Session 中快速开始。参见[作用域 Prompt 与 Context](../../architecture/context.md)和 [Hub 与 Worker 管理](hub-worker-management.md)。
 - 同一份工作跨 Round 保留同一个 Task 和 claim；不要为每一轮 review/fix 新建 Task，也不要给协作中的两个 Task 添加循环依赖边。用 `spaceId` 对相关任务分组；Space 是逻辑分组，不是文件系统或执行沙箱。参见 [Space](../../architecture/spaces.md)。
+- 开发任务的 PR 获得批准且 CI 通过，或 PR 已合并后，关闭开发任务；关闭被取代的任务，并在审查 Worker 上只保留恰好一个常驻审查任务，以释放 Slot。提交前检查空闲 Slot。
 - 把 Progress 和 Activity 当作观测。消费者绝不根据步骤预估或先前耗时预测剩余时间，也绝不从未知的未来工作推断整个任务的完成百分比。
 - 把依赖变更、取消、重试和 Round 边界的决策留在 Agent 中，而不是 Hub 中。
+- 如果维护者要求 CLI 无法完成的操作（例如在轮次活动时对 Claude Code 执行 `pause`），先说明，再选择替代方案。

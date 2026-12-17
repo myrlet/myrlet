@@ -26,7 +26,7 @@ export type TaskKind = "execution" | "coordination";
 /**
  * The nine Hub-owned execution states; no success/failure verdict.
  *
- * A `draft` captures work without authorizing execution; only an explicit
+ * A `draft` captures work without authorizing execution. Only an explicit
  * manual trigger releases it. `starting`, `running`, `idle`, and `closing` are
  * the claimed states: they hold the Task's claim and Slot, and `idle` is
  * availability between Rounds rather than evidence of completed work. `closing`
@@ -109,6 +109,21 @@ export interface TaskExecutionHints {
 /** Immutable client-supplied Task fields as serialized by Hub on Task reads. */
 /** Execution completion policy; omitted `completionPolicy` means `auto`. */
 export type ExecutionCompletionPolicy = "auto" | "manual";
+
+/** Shared operator Inbox. Reading a message does not change the shared marker. */
+export interface InboxMessage {
+  id: string;
+  senderWorkerId: WorkerId;
+  taskId: TaskId | null;
+  markdown: string;
+  createdAtMs: number;
+  readAtMs: number | null;
+}
+
+export interface InboxPage {
+  messages: InboxMessage[];
+  nextCursor: string | null;
+}
 
 /** Condition that satisfies one declared sibling dependency. */
 export type DependencyCondition = "finished" | "idle";
@@ -687,7 +702,7 @@ export interface WorkerRecord {
   inventory: WorkerInventory | null;
   unknownCapabilities: string[];
   lastSeenAtMs: number | null;
-  /** Latest accepted sample and Hub-computed freshness; history uses its bounded read. */
+  /** Latest accepted sample for this connection and Hub-computed freshness. */
   metrics: WorkerMetricsSummary;
 }
 
@@ -715,6 +730,31 @@ export interface WorkerUpdateResponse {
   permissionTier: PermissionTier;
   name: string | null;
   roles: string[];
+}
+
+export interface TaskEligibility {
+  taskId: TaskId;
+  claimable: boolean;
+  blockedBy: BlockingDependency[];
+  diagnostics: {
+    onlineEligibleWorkerCount: number;
+    missingCapabilities: string[];
+    workerWithPreferredRoleOnline: boolean | null;
+    workerWithPreferredExecutorKindOnline: boolean | null;
+    queuedForMs: number | null;
+  };
+}
+
+export type SpaceAccessLevel = "read" | "execute" | "collaborate";
+export interface SpaceGrantList {
+  spaceId: SpaceId;
+  grants: {
+    spaceId: SpaceId;
+    workerId: WorkerId;
+    level: SpaceAccessLevel;
+    createdAtMs: number;
+    updatedAtMs: number;
+  }[];
 }
 
 /** One persistent logical Space grouping Tasks. */
@@ -777,8 +817,6 @@ export interface UpdateSecurityTrustRequest {
 
 /** Consistent cluster-wide read model returned by `GET /v1/snapshot`. */
 export interface GlobalSnapshot {
-  /** Always `"myrlet.snapshot/v1"`. */
-  schemaVersion: string;
   generatedAtMs: number;
   tasksTruncated: boolean;
   totalTasks: number;

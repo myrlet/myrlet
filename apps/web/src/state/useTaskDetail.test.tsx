@@ -588,3 +588,19 @@ describe("useTaskDetail full read and detail-only invalidation", () => {
     expect(result.current.selectedTree).not.toBeNull();
   });
 });
+
+it("keeps the linked task ID retryable after a missing or inaccessible result", async () => {
+  const task = makeTaskRecord("linked");
+  const getTask = vi.fn(async () => readOf(task));
+  const client = detailClient({ getTask, getTaskTree: vi.fn(async () => treeOf(task)) });
+  const { result } = renderHook(() => useTaskDetail({ clientRef: { current: client }, onAuthFailure: vi.fn() }));
+  await act(() => result.current.selectTask(task.id));
+  getTask.mockRejectedValueOnce(new HubApiError(404, "NotFound", "missing"));
+  await act(() => result.current.refreshSelected());
+  expect(result.current.selectedTask).toBeNull();
+  expect(result.current.selectedTree).toBeNull();
+  expect(result.current.detailError).toBeTruthy();
+  await act(() => result.current.retrySelected());
+  expect(getTask).toHaveBeenCalledTimes(3);
+  expect(result.current.selectedTask?.id).toBe(task.id);
+});
