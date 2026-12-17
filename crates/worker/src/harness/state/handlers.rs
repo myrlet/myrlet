@@ -275,7 +275,11 @@ impl Machine {
                     if self.profile.interrupt_receipt_required {
                         self.interrupt_receipt_confirmed = true;
                         if self.interrupt_aborted_observed && self.pending_interrupt.is_some() {
-                            self.settle_interrupted();
+                            if self.background_pending() {
+                                self.reject_interrupt_for_background();
+                            } else {
+                                self.settle_interrupted();
+                            }
                         }
                     }
                 }
@@ -381,6 +385,22 @@ impl Machine {
     /// is attributed.
     pub(super) fn on_observation(&mut self) {
         self.ensure_round();
+    }
+
+    /// Harness-observed background work changed. Work started in this Round joins the
+    /// accepted-work drain gate; when Claude Code clears its snapshot between turns and a
+    /// `task_notification` still expects its closing native turn, wait for that turn instead
+    /// of settling on the empty snapshot. A terminal `task_updated`-only completion has no
+    /// notification turn and drains immediately.
+    pub(super) fn on_background_changed(&mut self, pending: usize, notification_turn: bool) {
+        let was = self.pending_background;
+        self.pending_background = pending;
+        if pending > 0 {
+            self.background_tail = false;
+        } else if was > 0 && notification_turn && !self.turn_active && self.open_round.is_some() {
+            self.background_tail = true;
+        }
+        self.advance();
     }
 
     pub(super) fn on_queue_changed(&mut self, count: u32) {

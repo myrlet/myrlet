@@ -276,3 +276,257 @@ fn result_reports_its_usage_before_settlement() {
         ]
     );
 }
+
+#[test]
+fn background_snapshot_and_notifications_gate_only_background_tasks() {
+    let mut codec = Codec::default();
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"bg1","task_type":"local_bash"},{"task_id":"a1","task_type":"local_agent"}]}"#
+        )
+        .events,
+        vec![Native::BackgroundChanged {
+                pending: 2,
+                notification_turn: false,
+            }]
+    );
+    // Foreground task events are excluded.
+    assert!(decode(
+        &mut codec,
+        r#"{"type":"system","subtype":"task_started","task_id":"fg1","is_backgrounded":false,"task_type":"local_bash"}"#
+    )
+    .events
+    .is_empty());
+    assert!(decode(
+        &mut codec,
+        r#"{"type":"system","subtype":"task_notification","task_id":"fg1","status":"completed"}"#
+    )
+    .events
+    .is_empty());
+    // A background start already in the authoritative snapshot is not a second unit.
+    assert!(decode(
+        &mut codec,
+        r#"{"type":"system","subtype":"task_started","task_id":"bg1","is_backgrounded":true,"task_type":"local_bash"}"#
+    )
+    .events
+    .is_empty());
+    // The per-task notification does not clear the authoritative snapshot early.
+    assert!(decode(
+        &mut codec,
+        r#"{"type":"system","subtype":"task_notification","task_id":"bg1","status":"failed"}"#
+    )
+    .events
+    .is_empty());
+    // The empty snapshot clears both pending background tasks and remembers that a
+    // closing task-notification turn is expected.
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#
+        )
+        .events,
+        vec![Native::BackgroundChanged {
+            pending: 0,
+            notification_turn: true,
+        }]
+    );
+}
+
+#[test]
+fn background_started_and_notification_fallback_without_a_snapshot() {
+    let mut codec = Codec::default();
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"system","subtype":"task_started","task_id":"bg2","is_backgrounded":true,"task_type":"local_agent"}"#
+        )
+        .events,
+        vec![Native::BackgroundChanged {
+                pending: 1,
+                notification_turn: false,
+            }]
+    );
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"system","subtype":"task_notification","task_id":"bg2","status":"completed"}"#
+        )
+        .events,
+        vec![Native::BackgroundChanged {
+            pending: 0,
+            notification_turn: true,
+        }]
+    );
+}
+
+#[test]
+fn empty_batched_task_notification_results_do_not_end_the_turn() {
+    let mut codec = Codec::default();
+    assert!(decode(
+        &mut codec,
+        r#"{"type":"result","subtype":"success","origin":{"kind":"task-notification"},"num_turns":0,"result":""}"#
+    )
+    .events
+    .is_empty());
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"result","subtype":"success","origin":{"kind":"task-notification"},"num_turns":1,"result":"done"}"#
+        )
+        .events,
+        vec![Native::Settled { interrupted: false }]
+    );
+}
+
+#[test]
+fn delayed_per_task_edges_never_resurrect_an_empty_snapshot() {
+    let mut codec = Codec::default();
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"bg1","task_type":"local_bash"}]}"#
+        )
+        .events,
+        vec![Native::BackgroundChanged {
+            pending: 1,
+            notification_turn: false,
+        }]
+    );
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#
+        )
+        .events,
+        vec![Native::BackgroundChanged {
+            pending: 0,
+            notification_turn: false,
+        }]
+    );
+    // Delayed per-task edges for the already-finished task cannot mutate the authoritative
+    // snapshot or re-arm the gate.
+    assert!(decode(
+        &mut codec,
+        r#"{"type":"system","subtype":"task_started","task_id":"bg1","is_backgrounded":true,"task_type":"local_bash"}"#
+    )
+    .events
+    .is_empty());
+    assert!(decode(
+        &mut codec,
+        r#"{"type":"system","subtype":"task_notification","task_id":"bg1","status":"completed"}"#
+    )
+    .events
+    .is_empty());
+    // A later real snapshot membership change is still authoritative.
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"bg2","task_type":"local_bash"}]}"#
+        )
+        .events,
+        vec![Native::BackgroundChanged {
+            pending: 1,
+            notification_turn: false,
+        }]
+    );
+}
+
+#[test]
+fn task_updated_only_terminal_task_has_no_notification_tail_expectation() {
+    let mut codec = Codec::default();
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"bg1","task_type":"local_bash"}]}"#
+        )
+        .events,
+        vec![Native::BackgroundChanged {
+            pending: 1,
+            notification_turn: false,
+        }]
+    );
+    // A killed/terminal background task can report only task_updated, with no notification.
+    assert!(decode(
+        &mut codec,
+        r#"{"type":"system","subtype":"task_updated","task_id":"bg1","patch":{"status":"killed"}}"#
+    )
+    .events
+    .is_empty());
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#
+        )
+        .events,
+        vec![Native::BackgroundChanged {
+            pending: 0,
+            notification_turn: false,
+        }]
+    );
+}
+
+#[test]
+fn notification_before_empty_snapshot_expects_a_closing_turn() {
+    let mut codec = Codec::default();
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"bg1","task_type":"local_bash"}]}"#
+        )
+        .events,
+        vec![Native::BackgroundChanged {
+            pending: 1,
+            notification_turn: false,
+        }]
+    );
+    assert!(decode(
+        &mut codec,
+        r#"{"type":"system","subtype":"task_notification","task_id":"bg1","status":"completed"}"#
+    )
+    .events
+    .is_empty());
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#
+        )
+        .events,
+        vec![Native::BackgroundChanged {
+            pending: 0,
+            notification_turn: true,
+        }]
+    );
+    // The final task-notification result answers the expected closing turn; a later
+    // task_updated-only completion must not inherit the old expectation.
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"result","subtype":"success","origin":{"kind":"task-notification"},"num_turns":1,"result":"done"}"#
+        )
+        .events,
+        vec![Native::Settled { interrupted: false }]
+    );
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"bg2","task_type":"local_bash"}]}"#
+        )
+        .events,
+        vec![Native::BackgroundChanged {
+            pending: 1,
+            notification_turn: false,
+        }]
+    );
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#
+        )
+        .events,
+        vec![Native::BackgroundChanged {
+            pending: 0,
+            notification_turn: false,
+        }]
+    );
+}

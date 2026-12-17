@@ -78,6 +78,11 @@ impl Machine {
             self.start_closing();
             return;
         }
+        if self.background_pending() {
+            // Harness-observed background work started in this Round is accepted work: keep
+            // the same Round open until it drains (including Claude Code's closing turn).
+            return;
+        }
         if self.close_requested
             || (self.completion_policy == CompletionPolicy::Auto && !self.interrupted_idle)
         {
@@ -106,7 +111,7 @@ impl Machine {
         {
             return false;
         }
-        if self.native_queued > 0 || !self.pending_steers.is_empty() {
+        if self.native_queued > 0 || !self.pending_steers.is_empty() || self.background_pending() {
             return false;
         }
         !self

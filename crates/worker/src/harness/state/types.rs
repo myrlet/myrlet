@@ -99,6 +99,14 @@ pub enum Native {
     Settled { interrupted: bool },
     /// Pi's complete native queue length changed.
     QueueChanged(u32),
+    /// Harness-observed background work pending in this Round changed (Claude Code
+    /// background tasks, Codex managed child threads). This is accepted work, not Activity.
+    /// `notification_turn` records whether a Harness completion notification can still start
+    /// a closing native turn after the pending set drains (Claude Code `task_notification`).
+    BackgroundChanged {
+        pending: usize,
+        notification_turn: bool,
+    },
 }
 
 /// What a successful response carried.

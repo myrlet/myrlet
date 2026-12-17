@@ -83,8 +83,9 @@ The Worker settles the Round when your work drains and the execution becomes idl
 If you started background work in this Round, such as subagents, background shell commands, or
 parallel reviews, wait for all of it to finish, use its results, and only then write the Result,
 run `myrlet done`, and end the turn. Never end a turn with "I will check when they come back".
-Anything that finishes after the turn ends belongs to no Round, and the Owner will act on a Result
-that does not contain it.
+The Worker keeps the same Round open for background work the Harness reports until it drains, but
+do not rely on late work being attributed after settlement: anything outside that observation
+belongs to no Round, and the Owner will act on a Result that does not contain it.
 
 ## Delivery
 
