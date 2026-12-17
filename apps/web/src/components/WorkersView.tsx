@@ -76,20 +76,25 @@ export function WorkersView(props: WorkersViewProps) {
   const [requestedFilter, setFilter] = useState<WorkerFilter>("all");
   const counts = useMemo(() => workerCounts(workers), [workers]);
   const filterCounts = useMemo(() => workerFilterCounts(counts), [counts]);
-  const filter = filterCounts[requestedFilter] ? requestedFilter : "all";
-  const choices = WORKER_FILTERS.filter(({ value }) => value === "all" || filterCounts[value] > 0);
-  const singleStatus = choices.length === 2 ? choices[1] : null;
   const [selectedId, setSelectedId] = useState(() => {
     const { surface } = useWorkspaceStore.getState();
     return surface?.kind === "workers" ? surface.workerId : null;
   });
+  const selectedWorker = workers.find(worker => worker.workerId === selectedId);
+  const filter = filterCounts[requestedFilter] ? requestedFilter : "all";
+  const choices = WORKER_FILTERS.filter(({ value }) => value === "all" || filterCounts[value] > 0);
+  const singleStatus = choices.length === 2 ? choices[1] : null;
   const listRef = useRef<HTMLDivElement>(null);
 
-  const visible = useMemo(
+  const matches = useMemo(
     () => sortWorkers(workers.filter((worker) => workerMatchesFilter(worker, filter))),
     [workers, filter],
   );
 
+  // A status change must not silently retarget an operation in the detail pane.
+  // Pin the selected row until the operator changes selection or clears the filter.
+  const pinned = selectedWorker && !workerMatchesFilter(selectedWorker, filter) ? selectedWorker : null;
+  const visible = useMemo(() => pinned ? [pinned, ...matches] : matches, [matches, pinned]);
   const changeFilter = (next: WorkerFilter) => {
     setFilter(next);
     const matches = sortWorkers(workers.filter((w) => workerMatchesFilter(w, next)));
@@ -102,10 +107,7 @@ export function WorkersView(props: WorkersViewProps) {
     setSelectedId(visible[0]?.workerId ?? null);
   }, [workers, selectedId, visible, setSelectedId]);
 
-  const selected = useMemo(
-    () => workers.find((worker) => worker.workerId === selectedId) ?? visible[0] ?? null,
-    [workers, selectedId, visible],
-  );
+  const selected = selectedWorker ?? visible[0] ?? null;
 
   const claimsByWorker = useMemo(() => {
     const claims = new Map<string, SnapshotTaskSummary[]>();
@@ -153,7 +155,7 @@ export function WorkersView(props: WorkersViewProps) {
     <div className="fleet-split grid min-h-0 flex-1 md:grid-cols-[280px_minmax(0,1fr)]">
       <aside className="fleet-rail min-h-0 overflow-y-auto bg-canvas" aria-label="Worker inventory">
         <header>
-          <h2>Workers</h2>
+          <h2 className="visually-hidden">Workers</h2>
           {singleStatus && (
             <div className="fleet-filters" role="group" aria-label="Filter Workers by status">
               <button type="button" aria-pressed={filter === singleStatus.value}
@@ -183,19 +185,22 @@ export function WorkersView(props: WorkersViewProps) {
             ),
           )}
         </div>}
+        {pinned && <div className="fleet-pinned" role="status">
+          <span>Selected worker outside filter</span>
+          <button type="button" className="bench-copy" onClick={() => {
+            changeFilter("all");
+            listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+          }}>Show all</button>
+        </div>}
         <div role="listbox" aria-label="Workers" ref={listRef} className="fleet-list">
-          {visible.map((worker, i) => (
+          {visible.map((worker) => (
             <WorkerRow
               key={worker.workerId}
               worker={worker}
               grant={access && access.space.id !== "general" ? spaceAccess(worker, access.space.id, access.grants.value) : null}
               assignments={claimsByWorker.get(worker.workerId) ?? NO_TASKS}
               selected={selected?.workerId === worker.workerId}
-              tabIndex={
-                selected?.workerId === worker.workerId || ((!selected || !visible.includes(selected)) && !i)
-                  ? 0
-                  : -1
-              }
+              tabIndex={selected?.workerId === worker.workerId ? 0 : -1}
               onSelect={setSelectedId}
             />
           ))}

@@ -1,5 +1,7 @@
 import { Dialog as Base } from "@base-ui/react/dialog";
-import { useRef, type KeyboardEventHandler, type ReactNode, type RefObject } from "react";
+import { useRef, useState, type KeyboardEventHandler, type ReactNode, type RefObject } from "react";
+
+export const DialogClose = Base.Close;
 
 interface Props {
   children: ReactNode;
@@ -26,6 +28,7 @@ export function Dialog({
   returnFocus,
   onKeyDown,
 }: Props) {
+  const [closing, setClosing] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const opener = useRef(
     document.activeElement instanceof HTMLElement && document.activeElement !== document.body
@@ -35,9 +38,15 @@ export function Dialog({
   const animate = useRef(!instant && !opener.current?.matches(":focus-visible"));
   return (
     <Base.Root
-      open
+      open={!closing}
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (open || closing) return;
+        if (workbench && animate.current && window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches) {
+          setClosing(true);
+        } else onClose();
+      }}
+      onOpenChangeComplete={open => {
+        if (!open && closing) onClose();
       }}
     >
       <Base.Portal>

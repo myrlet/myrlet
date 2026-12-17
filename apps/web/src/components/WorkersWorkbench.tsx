@@ -1,3 +1,5 @@
+import { ArrowLeft } from "lucide-react";
+import { DialogClose } from "../shared/ui/Dialog";
 import { useState } from "react";
 import type { ReactNode, RefObject } from "react";
 
@@ -29,6 +31,7 @@ type WorkersSurfaceProps = Pick<
 
 export interface WorkersWorkbenchProps extends WorkersSurfaceProps {
   readonly children?: ReactNode;
+  readonly fromTask?: boolean;
   readonly spaces?: readonly TaskSpaceSummary[];
   readonly initialSpace?: string | null;
   readonly accessSession?: Pick<WorkspaceHub, "clientRef" | "spaceRevision" | "failSession">;
@@ -56,9 +59,9 @@ export function WorkersWorkbench(props: WorkersWorkbenchProps) {
       fallbackRef={returnFocusRef}
       header={
         <div className="bench-nav fleet-nav flex items-center gap-2 text-muted">
-          <button type="button" onClick={onClose}>
-            ← Canvas
-          </button>
+          <DialogClose aria-label={props.fromTask ? "Back to task" : "Back to canvas"}>
+            <ArrowLeft size={15} />{props.fromTask ? "Task" : "Canvas"}
+          </DialogClose>
           <span>Workers</span>
         </div>
       }

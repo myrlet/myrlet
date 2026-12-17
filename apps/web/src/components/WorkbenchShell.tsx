@@ -1,7 +1,7 @@
 import { isPlainKey } from "../shared/ui/isPlainKey";
 import { type ReactNode, type RefObject } from "react";
 import { X } from "lucide-react";
-import { Dialog } from "../shared/ui/Dialog";
+import { Dialog, DialogClose } from "../shared/ui/Dialog";
 import { Tooltip } from "../shared/ui/Tooltip";
 
 interface Props {
@@ -42,9 +42,9 @@ export function WorkbenchShell({ label, className = "", header, actions, childre
         <div className="bench-actions flex items-center gap-1 justify-self-end">
           {actions}
           <Tooltip label="Close (Esc)">
-            <button type="button" className="bench-close" onClick={onClose} aria-label="Close workbench">
+            <DialogClose className="bench-close" aria-label="Close workbench">
               <X size={16} />
-            </button>
+            </DialogClose>
           </Tooltip>
         </div>
       </header>

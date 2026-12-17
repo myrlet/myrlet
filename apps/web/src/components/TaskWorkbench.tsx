@@ -5,6 +5,7 @@ import { hasResult } from "../model/taskResult";
 import { isLiveState, isTaskTerminal } from "../model/taskState";
 import type { WorkspaceHub } from "../state/workspaceHub";
 import type { useWorkspaceNavigation } from "../state/useWorkspaceNavigation";
+import { DialogClose } from "../shared/ui/Dialog";
 import { WorkbenchShell } from "./WorkbenchShell";
 import { SelectionLine } from "../shared/ui/SelectionLine";
 import { Tooltip } from "../shared/ui/Tooltip";
@@ -202,7 +203,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
       label="Task workbench"
       className="task-workbench"
       onClose={clearSelection}
-      onStep={step}
+      onStep={total > 1 && index >= 0 ? step : undefined}
       fallbackRef={source.current ? {
         get current() {
           const entry = Array.from(document.querySelectorAll<HTMLElement>(".atlas-node, .atlas-compact-row"))
@@ -219,11 +220,16 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
       header={
         <>
           <div className="bench-nav">
-            <button type="button" onClick={nav.returnToOrigin} aria-label={`Back to ${reading?.origin}`}>
-              <ArrowLeft size={15} />
-              {reading?.origin}
-            </button>
-            <div className="bench-stepper">
+            {reading?.origin === "List" ? (
+              <button type="button" onClick={nav.returnToOrigin} aria-label="Back to List">
+                <ArrowLeft size={15} />List
+              </button>
+            ) : (
+              <DialogClose aria-label={`Back to ${reading?.origin}`}>
+                <ArrowLeft size={15} />{reading?.origin}
+              </DialogClose>
+            )}
+            {total > 1 && index >= 0 && <div className="bench-stepper">
               <Tooltip label="Previous task (K)">
                 <button type="button" aria-label="Previous task" disabled={index <= 0} onClick={() => step(-1)}>
                   <ArrowUp size={14} />
@@ -239,10 +245,8 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                   <ArrowDown size={14} />
                 </button>
               </Tooltip>
-              <span className="tabular">
-                {index < 0 ? "—" : index + 1} / {total}
-              </span>
-            </div>
+              <span className="tabular">{index + 1} / {total}</span>
+            </div>}
             {!!reading?.stack.length && (
               <button
                 type="button"

@@ -281,9 +281,16 @@
   margin: 0;
   font-weight: 600;
 }
-.fleet-rail h2 {
-  font-size: 16px;
+.fleet-pinned {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--type-meta);
 }
+.fleet-pinned .bench-copy { flex: none; color: var(--accent); }
+.fleet-rail header > .button { margin-left: auto; }
 .fleet-rail header { flex-wrap: wrap; }
 .fleet-rail header .fleet-filters { margin: 0 auto 0 0; }
 .fleet-rail header .fleet-filters button:hover { background: var(--bg-hover); }

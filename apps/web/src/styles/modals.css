@@ -33,11 +33,18 @@
   box-shadow: var(--shadow-overlay);
 }
 
-/* All dialogs share one entrance. Focus and dismissal remain synchronous. */
+/* Keep a closing workbench in its own focus scope until Base UI releases it. */
 @media (prefers-reduced-motion: no-preference) {
   [data-dialog-shade] { transition: opacity var(--duration-fast) var(--ease-out); }
   [data-dialog-enter] {
     transition: opacity var(--duration-fast) var(--ease-out), transform var(--duration-base) var(--ease-settle);
+  }
+  [data-dialog-shade][data-ending-style], .bench[data-dialog-enter][data-ending-style] {
+    opacity: 0;
+    transition-duration: var(--duration-fast);
+  }
+  .bench[data-dialog-enter][data-ending-style] {
+    transform: translateY(var(--space-1)) scale(.985);
   }
   @starting-style {
     [data-dialog-shade] { opacity: 0; }

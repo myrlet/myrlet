@@ -374,3 +374,10 @@ it("explains a blank manual draft without offering a task mutation", () => {
   expect(screen.getByText("A prompt is needed before this draft can run.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /trigger/i })).toBeNull();
 });
+
+it("omits the stepper for a single Task", () => {
+  open(makeTaskRecord("single"));
+  expect(screen.queryByText("1 / 1")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Next task" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Previous task" })).toBeNull();
+});
