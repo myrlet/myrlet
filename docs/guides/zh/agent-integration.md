@@ -51,7 +51,7 @@ myrlet update 'message:<消息 ID>' --unread
 
 读取全局 `GET /v1/snapshot`（或 `myrlet --json list tasks` 和 `myrlet --json list workers`），以检查任务、任务树、阻塞项、Worker、capability、活动 claim、Round 统计、连接性和可领取的任务 ID。Snapshot 是有界观测，不是预留或并发授权。
 
-启动、接管或重连时，先确认凭据和 Hub，读取 `myrlet --json list workers`、`myrlet --json list tasks` 以及你负责仓库的开放 PR，然后为每个活动任务决定下一步，并为每个运行中的 Round 建立定向后台 watch。按 capability、显示名称、角色、权限层级、在线状态和空闲 Slot 查找 Worker，而不是把 Worker ID 写死，并在路由时重新读取清单。把常驻审查任务识别为该审查账号 capability 所在 Worker 上带已知标签（例如 `review`）的活动任务。行动前先读取自己记录的缺陷。
+启动、接管或重连时，先确认凭据和 Hub，读取 `myrlet --json list workers`、`myrlet --json list tasks` 以及你负责仓库的开放 PR，然后为每个活动任务决定下一步，并为每个运行中的 Round 安排定向的有界 watch。按 capability、显示名称、角色、权限层级、在线状态和空闲 Slot 查找 Worker，而不是把 Worker ID 写死，并在路由时重新读取清单。把常驻审查任务识别为该审查账号 capability 所在 Worker 上带已知标签（例如 `review`）的活动任务。行动前先读取自己记录的缺陷。
 
 ### 2. 提交
 
@@ -75,6 +75,8 @@ myrlet --json show '<task-id>'
 
 ### 4. 监视
 
+只要还有可协调的工作且用户没有要求停止，Owner 就保持自己的当前回合打开。用中间消息报告进展；不要把 watch 丢到后台就发送最终回复，因为后台命令的输出或退出不能保证已结束的 Agent 回合会自动恢复。先处理已就绪的工作，再在当前回合用下面的有界定向等待阻塞等待。每次等待返回后读取权威状态、处理已就绪事项，然后继续等待；Owner 自己的回合与 Worker Task 的 Round 相互独立。
+
 用 `myrlet --json watch` 订阅更新。它在每次连接建立时打印一份新的 Snapshot，然后输出变更提示。每次连接后都要重新读取关注的任务。SSE 通知可能丢失，请通过 HTTP 查询确认最新状态。
 
 对已知的一批任务，用 `myrlet --json watch '<task-a>' '<task-b>' --timeout 600` 等待。任一命名任务进入 `finished` 或 `cancelled`（协调任务为派生的 `finished`）时，它打印一个决策对象并以 `0` 退出，未确认的 ID 留在 `remaining`。到达截止时间则以 `8` 退出并输出 `outcome: "timeout"`。具体模式见 [CLI 参考 — Watch](../../../skills/myrlet/references/cli.md#watch)。
@@ -90,6 +92,8 @@ myrlet --json watch '<task-id>' --round 2 --timeout 600
 ```
 
 `--until idle` 只使用当前连接的新鲜度数据（`liveTaskIds`），绝不使用存储的执行状态或之前的 idle 采样。`--round <n>` 只在该 Round 结算后唤醒。两者都会在重连后重读权威状态。
+
+退出码 `8` 表示超时，不是完成。超时或任何唤醒后，都要重新核对权威状态、其他关注的任务，以及你有权读取的 Inbox 中在处理期间发生的事项，处理已就绪工作后继续等待。重连或恢复后先重读关注的任务，并处理所有未处理的 Round 再等待。只有工作已完成、用户叫停，或剩余事项确实都在等待外部决定时，才结束当前回合并交代待办；如果只剩空闲的常驻审查任务，就无需继续等待。
 
 ### 5. 让 Worker 领取
 
@@ -133,19 +137,21 @@ myrlet --json watch '<task-id>' --round 2 --timeout 600
 
 ### 9. 运行开发与审查循环
 
-对于可重复的开发流程，保留一个常驻审查任务，并为每个变更保留一个开发任务。通过 `myrlet --json list workers` 找到持有审查账号 capability 的审查 Worker；不要把 Worker ID 写死在常驻规则里。常驻审查任务是该 Worker 上带已知标签（例如 `review`）的活动任务，使用 `manual` 结束策略，其提示词要求它在给定 head 审查追加的 PR，在结束轮次前等待所有后台工作，对阻塞性问题请求修改，否则不合并直接批准，把非阻塞发现和评论发到所引用的 issue，并让 Result 只保留审查表。只在存在 PR 时发送审查请求；把 spike 和调查交回维护者。保持恰好一个活动审查任务。
+对于可重复的开发流程，保留一个常驻审查任务，并为每个变更保留一个开发任务。通过 `myrlet --json list workers` 找到持有审查账号 capability 的审查 Worker；不要把 Worker ID 写死在常驻规则里。常驻审查任务是该 Worker 上带已知标签（例如 `review`）的活动任务，使用 `manual` 结束策略，其提示词要求它在给定 head 审查追加的 PR，在结束轮次前等待所有后台工作，仅对确实阻塞的意见请求修改，否则不合并直接批准，在引用的 issue 上评论，把值得保留的非阻塞项记录到项目既有的集中跟踪 issue（例如 `<tracking-issue>`），并让 Result 只保留审查表。只在存在 PR 时发送审查请求；把 spike 和调查交回维护者。保持恰好一个活动审查任务。
 
 1. 用 `--completion-policy manual` 提交开发任务，写明 issue 和常驻审查任务 ID。开发任务在自己的分支上打开一个 PR，并把审查请求追加到审查任务。
-2. 用定向的 `myrlet --json watch <dev-id> --round <n>` 在后台等待开发 Round。未指定目标的全局 `watch` 流不会自行退出，因此无法唤醒后台 Owner；不要用它作为触发器。
+2. 在当前回合用有界的定向 `myrlet --json watch <dev-id> --round <n> --timeout 600` 等待开发 Round。未指定目标的全局 `watch` 流不会自行退出；不要把它当作后台完成触发器。
 3. 开发 Round 结算后，确认其 Task Result 包含 PR URL 和 head SHA，并说明已追加审查请求。若没有，自行追加请求。
 4. 等待该 PR 在确切 head 上的审查，而不仅是等待审查任务的 Round 结算：Round 可能先结算，审查结果随后才发布。轮询 PR 审查，找到 `commit_id` 等于该 head 的审查（例如 `gh api repos/<owner>/<repo>/pulls/<n>/reviews`）。
-5. 若要求修改，用 `--after-round <n>` 把审查 URL 追加到开发任务。它会修复同一个 PR 并追加新的审查请求；回到步骤 2。
+5. 若审查因确实阻塞的意见要求修改，用 `--after-round <n>` 把审查 URL 追加到开发任务。它会修复同一个 PR 并追加新的审查请求；回到步骤 2。非阻塞建议不应单独触发返工。
 6. 若已批准，检查该 head 上的 CI 是否通过（例如 `gh pr checks <n>` 和 `gh run watch <id> --exit-status`）。若 CI 失败，把失败追加到开发任务并回到步骤 2。
 7. 批准且 CI 通过后，在 issue 上评论 PR 已准备好由维护者处理，关闭开发任务以释放其 Slot，并报告。绝不合并。
 
 ## 作为后台 Owner 运行
 
 让现有 Harness 负责循环。明确目标、可管理的任务 ID、截止时间，以及哪些决定需要人来做。Hub 仍按交互式操作的权限检查每次请求。
+
+即使作为后台 Owner 无人值守运行，只要仍有可协调的工作且用户没有要求停止，也要保持当前回合打开。用中间消息报告进展；不要把 watch 丢到后台并结束回合，因为后台命令的输出或退出不能保证已结束的 Agent 回合会自动恢复。先处理已就绪事项，再在当前回合用有界定向 watch 阻塞等待，返回后读取权威状态、处理结果并重新等待。
 
 把 Worker 作为独立于 Owner 会话的后台服务运行，使其生命周期长于 Owner 会话。重启 Worker 会结束其所有实时执行，包括在 Idle 中等待的 manual 任务；在 manual 任务仍活动时避免重启，并在重启后重建或重新提交丢失的常驻任务（例如审查任务）。提交前用 `myrlet --json list workers` 检查空闲 Slot。
 
@@ -155,9 +161,16 @@ myrlet --json watch '<task-id>' --round 2 --timeout 600
 在 <截止时间> 前跟进 <评审 ID> 和 <修复 ID>。你可以要求再跑一轮，达到
 <验收条件> 后可以关闭两者。发现结论冲突或权限不足时，向我报告并暂停受影响的工作。
 
+只要还有可协调的工作且我没有要求停止，就保持当前回合打开。用中间消息报告进展，
+不要在启动后台命令后结束回合。先处理已就绪事项，再在当前回合用有界 myrlet watch
+阻塞等待。超时不是完成：重新核对两个任务，以及你有权读取的 Inbox 中在处理期间
+发生的事项，处理后继续等待。重连或恢复后重读两个任务，并处理所有未处理的 Round。
+只有两个任务都完成、我叫停，或剩余事项确实都在等待外部决定时，才结束回合并交代
+待办；只剩空闲的常驻审查任务时无需继续等待。
+
 启动或重连后，运行 myrlet --json list workers，用 myrlet --json show 分别读取两个任务。
-行动前检查 Task Result、最新已结算的 Round 和活动记录。在自己的会话中记下请求 ID
-和实际回执，便于恢复。
+行动前检查 Task Result、最新已结算的 Round、活动记录，以及你有权读取的 Inbox 消息。
+在自己的会话中记下请求 ID 和实际回执，便于恢复。
 
 用 myrlet --json watch <修复 ID> --round <n> --timeout 600 等待修复任务。
 超时后重读两个任务。Round 结算后读取 show <修复 ID> --round <n> 和 Task Result。

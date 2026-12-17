@@ -57,7 +57,8 @@ myrlet --json create message --task-id '<task-id>' --message 'Review is blocked 
 ```
 
 Keep the same key and body when retrying an uncertain write. A read marker conveys no
-approval. Return to watching unaffected work and follow the user's escalation rules.
+approval. Keep watching unaffected work in the current turn and follow the user's escalation
+rules.
 
 ## Submit and inspect
 
@@ -97,12 +98,20 @@ object, the run record (an absent `endOutcome` means unknown), `workerOnline`, `
 confirmed Artifact with `download`; it verifies the confirmed byte count and SHA-256 and never
 overwrites an existing file. Round Progress is an observation, not a countdown; a settled Round does not imply all steps are done or correct, and `finished` is never a success verdict. Delivery outputs are registered with `attach` and `link`.
 
-### Watch as a background Owner
+### Watch as an Owner
+
+Keep your own Owner turn open while coordination work remains and the user has not asked you
+to stop. Send intermediate messages to report progress; do not put a watch in the background
+and end your turn with a final reply. A background command's output or exit does not guarantee
+that an ended Agent turn resumes. Process ready work first, then block in the current turn
+with a bounded targeted wait. A Worker Task's Round settles independently of your turn, so
+handle each event and wait again in the same turn.
 
 Keep the goal, permitted actions, deadline, Task IDs and request IDs in your own session.
-On startup and after reconnect, refresh `list workers` and `show` for tracked Tasks.
-Global `myrlet --json watch` prints a fresh Snapshot on each connection. Use event lines
-as hints to read again. Missed events are never replayed.
+On startup and after reconnect, refresh `list workers`, `show` for tracked Tasks, and any
+unhandled Rounds or Inbox messages you are authorized to read. Global `myrlet --json watch`
+prints a fresh Snapshot on each connection. Use event lines as hints to read again. Missed
+events are never replayed.
 
 ```bash
 myrlet --json watch '<task-a>' '<task-b>' --timeout 600   # until any is terminal
@@ -113,9 +122,11 @@ myrlet --json watch '<task-id>' --round 2 --timeout 600    # this Round durably 
 A targeted wait prints one decision when any named Task reaches the requested condition, then
 exits. Inspect each entry in `terminal` (a terminal/idle Task state, or `{"id":…,"round":2}`
 for a settled Round) with `show` and re-arm only for nonempty `remaining`. Exit `8` means
-timeout. Recheck current state and your deadline before waiting again. A `--round` wait names
-the exact Round, so a previous Idle can never satisfy waiting for a new Round; `--until idle`
-counts only when the Hub proves a usable live control channel (`controlAvailable`).
+timeout, not completion: recheck current state, your deadline, other tracked Tasks, and the
+Inbox you are authorized to read for work that arrived while you were busy, then handle ready
+work and wait again. A `--round` wait names the exact Round, so a previous Idle can never
+satisfy waiting for a new Round; `--until idle` counts only when the Hub proves a usable live
+control channel (`controlAvailable`).
 
 A `manual` execution can become `idle` and hold its Slot after a Round settles. Heartbeat
 samples never wake either watch. `--until idle` is the supported wait; `controlAvailable` is
@@ -123,7 +134,10 @@ freshness data, not a Task status. After an actionable Idle, review the latest R
 and Task Result before an authorized `append` or `close`. Because an append steers the
 active turn or starts the next Round, name a concrete goal. For independent follow-ups,
 use `submit --source-task-id` with a stable idempotency key and track the new ID. Report blockers
-and uncertain outcomes to the user within the agreed scope.
+and uncertain outcomes to the user within the agreed scope. End your turn only when the work is
+complete, the user stops you, or everything remaining truly waits on an external decision;
+state the pending items. Once only an idle standing review Task remains, you do not need to
+keep waiting.
 
 ## Change pending work and cancel
 
