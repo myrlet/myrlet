@@ -1,4 +1,4 @@
-//! The three Prompt scopes, their deterministic IDs, and the management DTOs.
+//! The three Prompt scopes, independent named Prompt keys, and the management DTOs.
 
 use serde::{Deserialize, Serialize};
 
@@ -6,8 +6,13 @@ use crate::id::{SpaceId, WorkerId};
 
 /// The fixed name of the one Hub Prompt.
 pub const HUB_PROMPT_NAME: &str = "myrlet";
-/// Maximum UTF-8 size of one scoped Prompt.
+/// Maximum UTF-8 size of one Prompt.
 pub const MAX_PROMPT_TEXT_BYTES: usize = 64 * 1024;
+/// Maximum length of a named Prompt key.
+pub const MAX_PROMPT_KEY_CHARS: usize = 64;
+/// Diagnostic used by every Prompt ID boundary.
+pub const PROMPT_ID_RULE: &str = "a Prompt ID must be hub, space:<space-id>, \
+worker:<worker-id>, or a named key [a-z0-9][a-z0-9._-]{0,63} other than hub, space, or worker";
 
 /// The editable Prompt seeded once into a fresh Hub installation.
 ///
@@ -134,12 +139,17 @@ pub fn is_default_prompt(id: &str, text: &str) -> bool {
     id == "hub" && text == DEFAULT_HUB_PROMPT
 }
 
-/// One Prompt scope. Its canonical ID is `hub`, `space:<spaceId>`, or `worker:<workerId>`.
+/// One Prompt identity: a scoped Prompt or an independent named Prompt key.
+///
+/// Scoped IDs are `hub`, `space:<spaceId>`, and `worker:<workerId>`. A named key is
+/// `[a-z0-9][a-z0-9._-]{0,63}` and must not be the reserved word `hub`, `space`, or
+/// `worker`. Malformed `space:` and `worker:` IDs are rejected, never parsed as names.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum PromptScope {
     Hub,
     Space(SpaceId),
     Worker(WorkerId),
+    Named(String),
 }
 
 impl PromptScope {
@@ -156,7 +166,7 @@ impl PromptScope {
             let id = WorkerId::new(id);
             return id.is_canonical().then_some(Self::Worker(id));
         }
-        None
+        is_named_prompt_key(raw).then(|| Self::Named(raw.to_string()))
     }
 
     /// The deterministic Prompt ID.
@@ -165,20 +175,36 @@ impl PromptScope {
             Self::Hub => "hub".to_string(),
             Self::Space(id) => format!("space:{id}"),
             Self::Worker(id) => format!("worker:{id}"),
+            Self::Named(key) => key.clone(),
         }
     }
 
-    /// The Prompt name: `myrlet` for the Hub, otherwise the canonical resource ID.
+    /// The Prompt name: `myrlet` for the Hub, otherwise the resource ID or named key.
     pub fn name(&self) -> String {
         match self {
             Self::Hub => HUB_PROMPT_NAME.to_string(),
             Self::Space(id) => id.to_string(),
             Self::Worker(id) => id.to_string(),
+            Self::Named(key) => key.clone(),
         }
     }
 }
 
-/// One configured scoped Prompt with its full text.
+/// Whether `raw` is a valid independent named Prompt key.
+pub fn is_named_prompt_key(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    let Some(&first) = bytes.first() else {
+        return false;
+    };
+    !matches!(raw, "hub" | "space" | "worker")
+        && bytes.len() <= MAX_PROMPT_KEY_CHARS
+        && (first.is_ascii_lowercase() || first.is_ascii_digit())
+        && bytes.iter().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-')
+        })
+}
+
+/// One configured Prompt with its full text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Prompt {
@@ -212,7 +238,7 @@ pub struct PromptListResponse {
     pub prompts: Vec<PromptSummary>,
 }
 
-/// `PUT /v1/prompts/{id}` request: create or replace the scope's one Prompt.
+/// `PUT /v1/prompts/{id}` request: create or replace one scoped or named Prompt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PutPromptRequest {
@@ -269,8 +295,33 @@ mod tests {
         let worker = PromptScope::parse("worker:0123456789AB0000").expect("worker scope");
         assert_eq!(worker.id(), "worker:0123456789AB0000");
         assert_ne!(space.id(), PromptScope::Hub.id());
+        let max_key = "k".repeat(MAX_PROMPT_KEY_CHARS);
+        let too_long = "k".repeat(MAX_PROMPT_KEY_CHARS + 1);
+        for key in ["review", "release_1.0", "a", max_key.as_str()] {
+            let named = PromptScope::parse(key).expect("named key");
+            assert_eq!(named.id(), key);
+            assert_eq!(named.name(), key);
+            assert!(is_named_prompt_key(key));
+        }
+        assert_eq!(
+            PromptScope::parse("review"),
+            Some(PromptScope::Named("review".into()))
+        );
         for invalid in [
             "",
+            "hub",
+            "space",
+            "worker",
+            "Review",
+            "-review",
+            ".review",
+            "review?x",
+            "review#x",
+            "review/x",
+            "review x",
+            "review:x",
+            "review\n",
+            too_long.as_str(),
             "hub:x",
             "space:",
             "space:..",
@@ -278,8 +329,15 @@ mod tests {
             "workspace:x",
             "prompt:hub",
         ] {
+            if invalid == "hub" {
+                assert_eq!(PromptScope::parse(invalid), Some(PromptScope::Hub));
+                assert!(!is_named_prompt_key(invalid));
+                continue;
+            }
             assert!(PromptScope::parse(invalid).is_none(), "{invalid:?}");
+            assert!(!is_named_prompt_key(invalid), "{invalid:?}");
         }
+        assert!(!is_default_prompt("review", DEFAULT_HUB_PROMPT));
     }
 
     #[test]

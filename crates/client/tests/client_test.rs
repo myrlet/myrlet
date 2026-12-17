@@ -381,13 +381,21 @@ async fn prompt_ids_are_validated_before_any_request() {
     let client = Client::new(spawn(app).await, "admin-token").unwrap();
     let invalid = || {
         Err(ClientError::InvalidArgument(
-            "a Prompt ID must be hub, space:<space-id>, or worker:<worker-id>".to_string(),
+            protocol::PROMPT_ID_RULE.to_string(),
         ))
     };
+    let long_key = "k".repeat(protocol::MAX_PROMPT_KEY_CHARS + 1);
 
     for id in [
         "review?x",
         "review#fragment",
+        "review/x",
+        "review:x",
+        "Review",
+        "-review",
+        "space",
+        "worker",
+        long_key.as_str(),
         "a/b",
         "..",
         "%2e%2e",
@@ -501,6 +509,30 @@ async fn prompt_crud_uses_the_canonical_routes() {
     let recorded = seen.0.lock().unwrap().pop().unwrap();
     assert_eq!(recorded.0, "DELETE");
     assert_eq!(recorded.1, "/v1/prompts/worker:0000000000000000");
+
+    // A named key uses the same routes with the key as the path segment.
+    let _ = client.get_prompt("review").await.unwrap();
+    let recorded = seen.0.lock().unwrap().pop().unwrap();
+    assert_eq!(recorded.0, "GET");
+    assert_eq!(recorded.1, "/v1/prompts/review");
+    let _ = client
+        .put_prompt(
+            "review",
+            &protocol::PutPromptRequest {
+                text: "# Review\n".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let recorded = seen.0.lock().unwrap().pop().unwrap();
+    assert_eq!(recorded.0, "PUT");
+    assert_eq!(recorded.1, "/v1/prompts/review");
+    let body: Value = serde_json::from_str(recorded.2.as_deref().unwrap()).unwrap();
+    assert_eq!(body["text"], "# Review\n");
+    let _ = client.delete_prompt("review").await.unwrap();
+    let recorded = seen.0.lock().unwrap().pop().unwrap();
+    assert_eq!(recorded.0, "DELETE");
+    assert_eq!(recorded.1, "/v1/prompts/review");
 }
 
 /// Valid IDs and capability names still reach the Hub unchanged, including Space IDs

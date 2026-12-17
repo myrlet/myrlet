@@ -1,9 +1,12 @@
-//! Scoped Prompt management over the native client (`GET|PUT|DELETE /v1/prompts`.
+//! Prompt management over the native client (`GET|PUT|DELETE /v1/prompts`).
 //!
-//! A Prompt ID is `hub`, `space:<spaceId>`, or `worker:<workerId>`; the client validates it
-//! with the protocol rule before it is interpolated into a path segment.
+//! A Prompt ID is `hub`, `space:<spaceId>`, `worker:<workerId>`, or an independent
+//! named key; the client validates it with the protocol rule before it is interpolated
+//! into a path segment.
 
-use protocol::{DeletePromptResponse, Prompt, PromptListResponse, PromptScope, PutPromptRequest};
+use protocol::{
+    DeletePromptResponse, Prompt, PromptListResponse, PromptScope, PutPromptRequest, PROMPT_ID_RULE,
+};
 
 use crate::error::ClientError;
 use crate::ops::{decode_direct, Client};
@@ -13,15 +16,11 @@ use crate::wire::encode_json;
 fn prompt_segment(id: &str) -> Result<String, ClientError> {
     PromptScope::parse(id)
         .map(|scope| scope.id())
-        .ok_or_else(|| {
-            ClientError::InvalidArgument(
-                "a Prompt ID must be hub, space:<space-id>, or worker:<worker-id>".to_string(),
-            )
-        })
+        .ok_or_else(|| ClientError::InvalidArgument(PROMPT_ID_RULE.to_string()))
 }
 
 impl Client {
-    /// Configured Prompts, id-ordered (`GET /v1/prompts`).
+    /// Configured scoped and named Prompts, id-ordered (`GET /v1/prompts`).
     pub async fn list_prompts(&self) -> Result<PromptListResponse, ClientError> {
         decode_direct(&self.get("/v1/prompts").await?)
     }
@@ -32,7 +31,7 @@ impl Client {
         decode_direct(&self.get(&format!("/v1/prompts/{id}")).await?)
     }
 
-    /// Create or replace one scope's Prompt (`PUT /v1/prompts/{id}`).
+    /// Create or replace one scoped or named Prompt (`PUT /v1/prompts/{id}`).
     pub async fn put_prompt(
         &self,
         id: &str,
@@ -53,7 +52,7 @@ impl Client {
         )
     }
 
-    /// Delete one scope's Prompt (`DELETE /v1/prompts/{id}`).
+    /// Delete one Prompt (`DELETE /v1/prompts/{id}`).
     pub async fn delete_prompt(&self, id: &str) -> Result<DeletePromptResponse, ClientError> {
         let id = prompt_segment(id)?;
         let path = format!("/v1/prompts/{id}");

@@ -215,7 +215,21 @@ async fn scoped_prompts_require_an_existing_target_and_a_canonical_id() {
             "{id}"
         );
     }
-    for id in ["", "hub:x", "space:", "workspace:x", "prompt:hub"] {
+    let too_long = "k".repeat(protocol::MAX_PROMPT_KEY_CHARS + 1);
+    for id in [
+        "",
+        "space",
+        "worker",
+        "Review",
+        "-review",
+        "review:x",
+        "review/extra",
+        too_long.as_str(),
+        "hub:x",
+        "space:",
+        "workspace:x",
+        "prompt:hub",
+    ] {
         assert!(
             matches!(
                 store
@@ -441,4 +455,224 @@ async fn the_exact_budget_commits_and_one_byte_more_does_not() {
         protocol::TaskState::Execution(TaskStatus::Queued)
     );
     assert_eq!(task.claimed_worker_id, None);
+}
+
+#[tokio::test]
+async fn named_prompts_crud_is_independent_and_exact() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (worker, _credential) = enrolled(&store).await;
+    create_space(&store, "review").await;
+
+    // A named key is independent of reserved IDs and of resource-named scopes.
+    let text = "# Review checklist\n\n- Check tests ✓\n";
+    let created = put_prompt(&store, "review", text).await;
+    assert_eq!(created.id, "review");
+    assert_eq!(created.name, "review");
+    assert_eq!(created.text, text);
+    assert!(!created.is_default);
+    assert_eq!(created.created_at_ms, T0);
+    assert_eq!(created.updated_at_ms, T0);
+
+    put_prompt(&store, "hub", "hub text").await;
+    put_prompt(&store, "space:review", "space text").await;
+    let worker_prompt_id = format!("worker:{}", worker.as_str());
+    put_prompt(&store, &worker_prompt_id, "worker text").await;
+    put_prompt(&store, "orphan-key", "needs no resource target").await;
+    let list = store.list_prompts().await.unwrap();
+    let ids: Vec<&str> = list
+        .prompts
+        .iter()
+        .map(|prompt| prompt.id.as_str())
+        .collect();
+    assert_eq!(ids.len(), 5);
+    assert_eq!(&ids[..4], ["hub", "orphan-key", "review", "space:review"]);
+    assert_eq!(ids[4], worker_prompt_id.as_str());
+    let summary = list
+        .prompts
+        .iter()
+        .find(|prompt| prompt.id == "review")
+        .unwrap();
+    assert_eq!(summary.name, "review");
+    assert_eq!(summary.byte_length, text.len() as u64);
+    assert!(!summary.is_default);
+    let serialized = serde_json::to_value(&list).unwrap();
+    let review = serialized["prompts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|prompt| prompt["id"] == "review")
+        .unwrap();
+    assert!(review.get("text").is_none());
+
+    // A replace keeps created_at, updates updated_at, and preserves the exact text.
+    let replaced = store
+        .put_prompt(
+            "review".into(),
+            PutPromptRequest {
+                text: "# Review v2\n".into(),
+            },
+            T0 + 25,
+        )
+        .await
+        .unwrap();
+    assert_eq!(replaced.created_at_ms, T0);
+    assert_eq!(replaced.updated_at_ms, T0 + 25);
+    assert_eq!(
+        store.get_prompt("review".into()).await.unwrap().text,
+        "# Review v2\n"
+    );
+
+    // Invalid keys and invalid text leave the stored value untouched.
+    let long_key = "k".repeat(protocol::MAX_PROMPT_KEY_CHARS + 1);
+    for invalid in [
+        "",
+        "space",
+        "worker",
+        "Review",
+        "-review",
+        "review:x",
+        "space:",
+        "worker:not-a-worker",
+        long_key.as_str(),
+    ] {
+        assert!(
+            matches!(
+                store
+                    .put_prompt(invalid.into(), PutPromptRequest { text: "x".into() }, T0)
+                    .await
+                    .unwrap_err(),
+                StoreError::InvalidInput(_)
+            ),
+            "{invalid:?}"
+        );
+    }
+    for text in [
+        "   ".to_string(),
+        "bad\0text".to_string(),
+        "a".repeat(65_537),
+    ] {
+        assert!(matches!(
+            store
+                .put_prompt("review".into(), PutPromptRequest { text }, T0 + 30)
+                .await
+                .unwrap_err(),
+            StoreError::InvalidInput(_)
+        ));
+    }
+    assert_eq!(
+        store.get_prompt("review".into()).await.unwrap().text,
+        "# Review v2\n"
+    );
+
+    let removed = store.delete_prompt("review".into()).await.unwrap();
+    assert_eq!(
+        removed,
+        DeletePromptResponse {
+            id: "review".into(),
+            removed: true,
+        }
+    );
+    assert!(matches!(
+        store.get_prompt("review".into()).await.unwrap_err(),
+        StoreError::NotFound
+    ));
+    assert!(matches!(
+        store.delete_prompt("review".into()).await.unwrap_err(),
+        StoreError::NotFound
+    ));
+}
+
+#[tokio::test]
+async fn named_prompts_never_enter_claims_and_explicit_use_stays_immutable() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (worker, _credential) = enrolled(&store).await;
+
+    let named_text = "EXPLICIT NAMED PROMPT MARKER";
+    put_prompt(&store, "review", named_text).await;
+    put_prompt(&store, "hub", "hub only").await;
+
+    // An unrelated Task does not capture any named Prompt, and editing or deleting the
+    // named Prompt never changes the committed snapshot or its replay.
+    let unrelated = submit(&store, "unrelated", definition("unrelated")).await;
+    let (claimed, _) = store
+        .claim_task(worker.clone(), claim(&unrelated), T0 + 10)
+        .await
+        .unwrap();
+    assert_eq!(claimed.context.hub_prompt.as_deref(), Some("hub only"));
+    assert!(claimed.context.space_prompt.is_none());
+    assert!(claimed.context.worker_prompt.is_none());
+    let snapshot_json = serde_json::to_string(&claimed.context).unwrap();
+    assert!(!snapshot_json.contains(named_text), "{snapshot_json}");
+    let rendered = protocol::TaskContext::new(
+        unrelated.clone(),
+        &claimed.context,
+        claimed.task.clone(),
+        protocol::TaskRuntimeFacts::new("/tasks/unrelated".into(), Some(1)),
+    )
+    .to_markdown();
+    assert!(!rendered.contains(named_text), "{rendered}");
+
+    put_prompt(&store, "review", "EDITED AFTER CLAIM").await;
+    let (replay, _) = store
+        .claim_task(worker.clone(), claim(&unrelated), T0 + 20)
+        .await
+        .unwrap();
+    assert_eq!(replay.context, claimed.context);
+    assert_eq!(replay.task, claimed.task);
+    store.delete_prompt("review".into()).await.unwrap();
+    let (replay_after_delete, _) = store
+        .claim_task(worker.clone(), claim(&unrelated), T0 + 30)
+        .await
+        .unwrap();
+    assert_eq!(replay_after_delete.context, claimed.context);
+    store
+        .report_lifecycle(
+            worker.clone(),
+            unrelated.clone(),
+            protocol::LifecycleReport {
+                seq: 1,
+                observed_at_ms: T0 + 35,
+                event: protocol::LifecycleEvent::Finish,
+            },
+            T0 + 35,
+        )
+        .await
+        .unwrap();
+
+    // Explicit use reads the named value first, then includes that text in the Task
+    // definition. Later edits to the named Prompt do not rewrite the submitted input.
+    put_prompt(&store, "review", named_text).await;
+    let explicit_text = store.get_prompt("review".into()).await.unwrap().text;
+    let mut explicit = definition("explicit");
+    explicit.prompt = explicit_text.clone();
+    let explicit_id = submit(&store, "explicit", explicit).await;
+    let (explicit_claim, _) = store
+        .claim_task(worker.clone(), claim(&explicit_id), T0 + 40)
+        .await
+        .unwrap();
+    assert_eq!(explicit_claim.task.prompt, explicit_text);
+    assert_eq!(
+        explicit_claim.context.hub_prompt.as_deref(),
+        Some("hub only")
+    );
+    assert!(explicit_claim.context.space_prompt.is_none());
+    assert!(explicit_claim.context.worker_prompt.is_none());
+    let rendered = protocol::TaskContext::new(
+        explicit_id.clone(),
+        &explicit_claim.context,
+        explicit_claim.task.clone(),
+        protocol::TaskRuntimeFacts::new("/tasks/explicit".into(), Some(1)),
+    )
+    .to_markdown();
+    assert!(rendered.contains(explicit_text.as_str()));
+    assert!(rendered.contains("# Hub\n\nhub only\n"));
+    assert!(rendered.contains("_No Space Prompt is set for space:general._"));
+
+    put_prompt(&store, "review", "CHANGED AFTER EXPLICIT SUBMIT").await;
+    let (explicit_replay, _) = store
+        .claim_task(worker, claim(&explicit_id), T0 + 50)
+        .await
+        .unwrap();
+    assert_eq!(explicit_replay.task, explicit_claim.task);
+    assert_eq!(explicit_replay.context, explicit_claim.context);
 }

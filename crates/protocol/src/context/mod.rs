@@ -12,9 +12,10 @@ mod snapshot;
 
 pub use facts::TaskRuntimeFacts;
 pub use prompt::{
-    is_default_prompt, validate_prompt_text, DeletePromptResponse, Prompt, PromptListResponse,
-    PromptScope, PromptSummary, PromptValidationError, PutPromptRequest, DEFAULT_HUB_PROMPT,
-    HUB_PROMPT_NAME, MAX_PROMPT_TEXT_BYTES,
+    is_default_prompt, is_named_prompt_key, validate_prompt_text, DeletePromptResponse, Prompt,
+    PromptListResponse, PromptScope, PromptSummary, PromptValidationError, PutPromptRequest,
+    DEFAULT_HUB_PROMPT, HUB_PROMPT_NAME, MAX_PROMPT_KEY_CHARS, MAX_PROMPT_TEXT_BYTES,
+    PROMPT_ID_RULE,
 };
 pub use snapshot::{
     ClaimContextSnapshot, ContextSection, ContextTask, TaskContext, MAX_CONTEXT_BYTES,

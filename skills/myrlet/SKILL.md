@@ -227,12 +227,15 @@ myrlet --json update space:release-1 --grant-worker '<worker-id>' --access colla
 myrlet --json show space:release-1 --grants
 myrlet --json update space:release-1 --revoke-worker '<worker-id>'
 myrlet --json update prompt:hub --file prompts/myrlet.md
+myrlet --json update prompt:review --file review.md
 ```
 
-Each scope holds at most one Prompt; `update prompt:<scope> --file` creates or replaces it and
-`delete prompt:<scope>` removes it. A fresh Hub seeds an editable Hub Prompt labeled **Myrlet
+Each scope holds at most one Prompt; `update prompt:<id> --file` creates or replaces it and
+`delete prompt:<id>` removes it. A fresh Hub seeds an editable Hub Prompt labeled **Myrlet
 default**; new Spaces and Workers start empty, and clearing a Prompt never triggers a hidden
-fallback. Capability names must come from the Hub list.
+fallback. Independent named keys such as `review` are also valid Prompt IDs for explicit
+Owner retrieval (`myrlet show prompt:review`); they are never captured at claim or injected
+into Context automatically. Capability names must come from the Hub list.
 
 ## Report from a Harness
 

@@ -108,13 +108,11 @@ fn schedule_id(raw: &str) -> Result<String, String> {
     Ok(id.as_str().to_string())
 }
 
-/// A Prompt ID in its canonical form.
+/// A scoped or named Prompt ID in its canonical form.
 fn prompt_id(raw: &str) -> Result<String, String> {
     protocol::PromptScope::parse(raw)
         .map(|scope| scope.id())
-        .ok_or_else(|| {
-            format!("a Prompt ID must be hub, space:<space-id>, or worker:<worker-id>, got {raw:?}")
-        })
+        .ok_or_else(|| format!("{}, got {raw:?}", protocol::PROMPT_ID_RULE))
 }
 
 /// A capability name with the protocol rule.

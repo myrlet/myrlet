@@ -120,7 +120,7 @@ myrlet --json update space:release-1 --revoke-worker <worker-id>
 
 Revoking a grant never strands a Task the Worker already claimed. See [Spaces — Worker Space grants](../architecture/spaces.md#worker-space-grants).
 
-## Manage scoped Prompts
+## Manage Prompts
 
 There are exactly three Prompt scopes, and each holds at most one Markdown Prompt:
 
@@ -153,13 +153,25 @@ myrlet --json delete prompt:worker:<worker-id>
 ```
 
 - A fresh Hub starts with an editable Hub Prompt labeled **Myrlet default**. `myrlet show prompt:hub` prints that exact stored text; `--json` reports `isDefault`. Editing it changes the label to **Customized**. Restarting or upgrading preserves the edit.
-- A new Space, including `general`, and a newly enrolled Worker start with an empty Prompt. The Web editor shows a scope-specific hint, but the hint is not stored or sent to a Harness. Use `update prompt:<scope>` to add the first text.
-- A scope has one optional slot, so there is no separate create command; `update prompt:<scope>` both creates and replaces.
-- The Space or Worker must already exist. A malformed Prompt ID or invalid text is rejected; an unconfigured Prompt reads or deletes as not found.
+- A new Space, including `general`, and a newly enrolled Worker start with an empty Prompt. The Web editor shows a scope-specific hint, but the hint is not stored or sent to a Harness. Use `update prompt:<id>` to add the first text.
+- A scope or named key has one optional slot, so there is no separate create command; `update prompt:<id>` both creates and replaces.
+- The Space or Worker must already exist for a scoped ID; a named key needs no target resource. A reserved or malformed Prompt ID or invalid text is rejected; an unconfigured Prompt or key reads or deletes as not found.
 - Deleting the Hub Prompt leaves it empty: a restart does not restore the default or substitute hidden text. Existing installations are not auto-merged with the default; their current Prompts are preserved.
 - Prompt text is UTF-8 Markdown up to 64 KiB and must not contain secrets; it is execution context readable by the Harness, not a security boundary. These rules and the exact field bounds are owned by [Scoped Prompts and Context](../architecture/context.md#scoped-prompts); this guide does not restate them.
 
-The first committed claim snapshots the three Prompt texts together with the Task definition and stores them on the Task for the life of the claim, across every Round; editing or deleting a Prompt changes only future claims. The claim then returns the complete Context through `myrlet context <task-id>`. Skills are no longer stored by the Hub: install a Skill, including the shipped Myrlet Agent Skill, natively in each Harness. See [Scoped Prompts and Context](../architecture/context.md#removed-catalog-and-skills).
+### Named Prompts
+
+For reusable instructions an Owner chooses explicitly, store an independent key → Markdown Prompt. Keys match `[a-z0-9][a-z0-9._-]{0,63}` (at most 64 characters) and cannot be the reserved words `hub`, `space`, or `worker`; malformed scoped IDs are rejected. Named Prompts need no Space or Worker target, use the same Admin-only writes and Owner/Admin reads, and reuse `list`, `show`, `update`, and `delete`:
+
+```bash
+myrlet update prompt:review --file review.md
+myrlet show prompt:review
+myrlet submit --title 'Review PR #123' --prompt "$(myrlet show prompt:review)"
+```
+
+Named Prompts are never captured automatically at claim and never appear in `myrlet context`; the Owner explicitly includes their text in the Task prompt (or an Append/Inbox message). Editing or deleting the named Prompt does not rewrite an already submitted Task, an earlier claim snapshot, or an earlier Round. The Web Prompts editor remains scoped to the Hub, Spaces, and Workers. See [Scoped Prompts and Context](../architecture/context.md#named-prompts).
+
+The first committed claim snapshots the three scoped Prompt texts together with the Task definition and stores them on the Task for the life of the claim, across every Round; editing or deleting a Prompt changes only future claims. The claim then returns the complete Context through `myrlet context <task-id>`. Skills are no longer stored by the Hub: install a Skill, including the shipped Myrlet Agent Skill, natively in each Harness. See [Scoped Prompts and Context](../architecture/context.md#removed-catalog-and-skills).
 
 ## Worker configuration
 

@@ -1,5 +1,5 @@
-//! Execution of scoped Prompt management: `list prompts`, `show prompt:<scope>`,
-//! `update prompt:<scope> --file`, and `delete prompt:<scope>`.
+//! Execution of Prompt management: `list prompts`, `show prompt:<id>`,
+//! `update prompt:<id> --file`, and `delete prompt:<id>`.
 
 use std::io::Write;
 
@@ -20,7 +20,7 @@ pub(super) async fn list<W: Write>(
     render(stdout, &list, json, |out| output::prompt_list(out, &list))
 }
 
-/// `show prompt:<scope>`: the Markdown text verbatim, or the full record with `--json`.
+/// `show prompt:<id>`: the Markdown text verbatim, or the full record with `--json`.
 pub(super) async fn show<W: Write>(
     client: &Client,
     id: String,

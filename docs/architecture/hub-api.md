@@ -202,8 +202,8 @@ Local Root has no HTTP route. `myrlet --local ...` connects to `$MYRLET_HOME/hub
 | `GET /v1/spaces/{id}/grants` | Owner/Admin. Explicit per-Worker grants for one Space, Worker-ID ordered. |
 | `PUT /v1/spaces/{id}/grants/{workerId}` | Admin only. Create or change one explicit grant `{ level: "read" \| "collaborate" }`. `general` is immutable by default; same level is idempotent; emits `space.changed`. |
 | `DELETE /v1/spaces/{id}/grants/{workerId}` | Admin only. Revoke one explicit grant; absent grant is `404`; emits `space.changed`. |
-| `GET /v1/prompts` | Owner/Admin. Configured scoped Prompts as `{ id, name, byteLength, isDefault, createdAtMs, updatedAtMs }`, id-ordered. `isDefault` is derived from the shipped Hub template and the effective Hub text. See [Scoped Prompts and Context](context.md#management). |
-| `GET /v1/prompts/{id}` | Owner/Admin. One Prompt including its `text` and derived `isDefault`; a `space:` or `worker:` scope whose Space or Worker does not exist, and an unconfigured Prompt, are `404 NotFound`. |
+| `GET /v1/prompts` | Owner/Admin. Configured scoped and named Prompts as `{ id, name, byteLength, isDefault, createdAtMs, updatedAtMs }`, id-ordered. `isDefault` is derived from the shipped Hub template and the effective Hub text; a named Prompt is always false. See [Scoped Prompts and Context](context.md#management). |
+| `GET /v1/prompts/{id}` | Owner/Admin. One scoped or named Prompt including its `text` and derived `isDefault`; a `space:` or `worker:` scope whose Space or Worker does not exist, and an unconfigured Prompt or named key, are `404 NotFound`. |
 | `GET /v1/stats` | Owner/Admin. Lightweight read-only Hub operations overview: online/offline Worker counts, Task counts per status, and queued-wait counts. See [Hub operations statistics](#hub-operations-statistics). |
 
 ### Task Coordination (Owner-tier Worker credential or Admin, and standalone Schedules)
@@ -260,8 +260,8 @@ Firing a due Schedule runs in one SQLite transaction that creates the Task (no T
 | `POST /v1/spaces` | Create a Space `{ id, name }`; duplicate id returns `409 SpaceExists`. Admin-only. See [Spaces](spaces.md). |
 | `PATCH /v1/spaces/{id}` | Update a present `name`. Admin-only. |
 | `DELETE /v1/spaces/{id}` | Delete an unreferenced Space and its Space Prompt and explicit grants. `general` returns `409 SpaceProtected`; any referenced Space returns `409 SpaceInUse`. Admin-only. |
-| `PUT /v1/prompts/{id}` | Create or replace the scope's one Prompt with `{ text }`. Admin-only. See [Scoped Prompts and Context](context.md#management). |
-| `DELETE /v1/prompts/{id}` | Delete the scope's Prompt; an unconfigured Prompt is `404`. Admin-only. |
+| `PUT /v1/prompts/{id}` | Create or replace one scoped Prompt or named key with `{ text }`. Admin-only; a named key needs no target resource, and reserved or malformed IDs are `400 InvalidInput`. See [Scoped Prompts and Context](context.md#management). |
+| `DELETE /v1/prompts/{id}` | Delete one scoped or named Prompt; an unconfigured Prompt or key is `404`. Admin-only. |
 
 ### Worker Control & Reporting (Worker credential: `worker` or `owner` tier)
 

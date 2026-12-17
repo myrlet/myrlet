@@ -1,6 +1,6 @@
 # Scoped Prompts and Context
 
-Every Task needs at most three reusable instructions besides its own goal: one for the Hub, one for its Space, and one for the claiming Worker. Myrlet stores each as one optional Markdown Prompt, captures the three at the first committed claim, and returns them together with the Task in one local `myrlet context <task-id>` call. Routing roles and authorization remain independent of Prompt text.
+Every Task needs at most three reusable instructions besides its own goal: one for the Hub, one for its Space, and one for the claiming Worker. Myrlet stores each as one optional Markdown Prompt, captures the three at the first committed claim, and returns them together with the Task in one local `myrlet context <task-id>` call. In addition, an Admin may store independent named Markdown Prompts by key for explicit Owner retrieval and use; they are not scopes and never enter a claim snapshot or Context automatically. Routing roles and authorization remain independent of Prompt text.
 
 ## Scoped Prompts
 
@@ -27,33 +27,63 @@ prompts/
     └── ABCDEFGHJKMNPQRT.md         # worker:ABCDEFGHJKMNPQRT
 ```
 
+### Named Prompts
+
+Independent named Prompts are a separate management resource for reusable instructions an
+Owner explicitly selects, such as a role checklist. A named Prompt has no scope, binding,
+inheritance, ordering, or automatic delivery relation to any Task, Space, or Worker.
+
+- Its Prompt ID is the key itself: `[a-z0-9][a-z0-9._-]{0,63}`, at most 64 characters, and it
+  may not be the reserved words `hub`, `space`, or `worker`. The key is the `name` as well.
+  The three scoped IDs above remain distinct; malformed `space:` or `worker:` IDs and any
+  other ID containing `:` are rejected rather than interpreted as named keys.
+- Named Prompts reuse the `prompts` table, the `GET`/`PUT`/`DELETE /v1/prompts/{id}` routes,
+  Owner/Admin reads, Admin-only writes, and the same text bounds and validation. No Space or
+  Worker target must exist. An absent named Prompt is `404 NotFound`; `update` creates or
+  replaces it.
+- Explicit use is Owner-authored: read the Markdown with `myrlet show prompt:<key>` and include
+  that text in the Task `prompt` when submitting, or in an explicit Inbox/Append message. For
+  example:
+
+```bash
+myrlet update prompt:review --file review.md
+myrlet show prompt:review
+myrlet submit --title 'Review pull request' --prompt "$(myrlet show prompt:review)"
+```
+
+- The Hub stores and returns the text only. It never expands keys, looks up a named Prompt at
+  claim time, injects it into Context, refreshes a running Task, or re-renders an earlier
+  Round. Editing or deleting a named Prompt changes only later explicit reads.
+
 ### Hub default and empty scopes
 
 A fresh Hub database initializes the Hub Prompt before any Task can be claimed. The stored row contains the shipped Myrlet default, which teaches a Harness how to read the Task facts, follow the newest instruction when a later Round changes the goal, scope, rules, or output format, report truthful Round-local Progress when the plan or an estimate changes, sync that report through the Worker, hand back a Task Result and Deliverables, finish background work before ending a turn, and distinguish finishing its current work from Close or a settled Round while staying within the Task's authority. The Web Prompts editor labels text equal to the shipped template as **Myrlet default**; after any edit the same scope is labeled **Customized**. `GET /v1/prompts` and `GET /v1/prompts/{id}` expose that derived `isDefault` boolean, and `myrlet show prompt:hub` reads the same stored text. The Hub computes the label from the shipped template and the effective row; it stores no second copy and has no hidden fallback. The shipped default guidance covers [Round-local Progress](harness-integration.md#progress-steps) and the distinction between `done`, Close, and Round settlement. Existing stored/customized Prompt rows remain untouched; operators may adopt equivalent guidance explicitly. No per-Append instruction injection.
 
 The initial `general` Space, every newly created Space, and every newly enrolled Worker start with no Prompt row. Their Web editors show a scope-specific empty-state hint only. The hint is UI help: it is never stored, included in a claim snapshot, or sent to a Harness. An absent row is the complete representation of an empty scope.
 
-- `list prompts` omits an empty scope; reading or deleting it is `404 NotFound`. `update prompt:<scope> --file` creates the row on its first write. Writes remain nonblank.
+- `list prompts` omits an empty scope or named key; reading or deleting it is `404 NotFound`. `update prompt:<id> --file` creates the row on its first write. Writes remain nonblank.
 - Deleting the Hub Prompt removes its row. A later Hub restart, repeated initialization, or upgrade does not recreate or silently substitute the shipped default; the Hub section is empty until an operator writes it.
 - An existing Hub database is never auto-merged with the shipped template. Startup preserves every existing Prompt row, including a customized Hub Prompt. If an existing database has no Hub row, it remains empty; the operator can inspect the shipped template in a fresh installation or write equivalent guidance through the supported CLI and Web operations.
 
 ### Storage
 
-The Hub SQLite `prompts` table is the only authoritative copy of current Prompt text: one row per configured scope (`id`, `text`, timestamps). An absent row means the scope has no Prompt. Source files are operator inputs that the CLI reads with `--file`; the Hub never reads, watches, or writes them. Deleting a Space deletes its Space Prompt in the same transaction. Workers are revoked rather than deleted, so a Worker Prompt remains until an Admin deletes it.
+The Hub SQLite `prompts` table is the only authoritative copy of current Prompt text: one row per configured scope or named key (`id`, `text`, timestamps); a named row's `id` is its key. An absent row means that scope or key has no Prompt. Source files are operator inputs that the CLI reads with `--file`; the Hub never reads, watches, or writes them. Deleting a Space deletes its Space Prompt in the same transaction. Workers are revoked rather than deleted, so a Worker Prompt remains until an Admin deletes it. A named Prompt has no parent resource and is removed only by an explicit delete.
 
 ### Management
 
-Reads require an Owner or Admin global reader; every write requires Admin. A scope has one
-optional Prompt slot, so `update` (`PUT /v1/prompts/{id}`) creates or replaces it, and there is no
-separate Prompt create command. The list returns configured Prompts only, id-ordered, as metadata
-(`id`, `name`, UTF-8 `byteLength`, `isDefault`, timestamps); a read returns the full text. A
-malformed Prompt ID or invalid text is `400 InvalidInput`; a missing Space or Worker scope, an
-unconfigured Prompt, and a delete of one are `404 NotFound`. Exact CLI syntax is owned by the
+Reads require an Owner or Admin global reader; every write requires Admin. Each scope and each
+named key has one optional Prompt slot, so `update` (`PUT /v1/prompts/{id}`) creates or replaces it,
+and there is no separate Prompt create command. The list returns configured scoped and named
+Prompts only, id-ordered, as metadata (`id`, `name`, UTF-8 `byteLength`, `isDefault`, timestamps);
+a read returns the full text. `isDefault` is true only for the Hub Prompt while it equals the
+shipped default; a named Prompt is always false. A malformed, reserved, or unknown scoped Prompt
+ID or invalid text is `400 InvalidInput`; a missing Space or Worker scope, an unconfigured Prompt
+or named key, and a delete of one are `404 NotFound`. Exact CLI syntax is owned by the
 [CLI reference](../../skills/myrlet/references/cli.md).
 
 ## Claim snapshot
 
-The **first committed claim** reads the Hub Prompt, the Task's Space Prompt, and the claiming Worker's Prompt and stores them as one snapshot in the claim row (`claimed_context_json`) in the same single-writer transaction as the claim. The snapshot records `spaceId`, `workerId`, and the three optional texts; their scope IDs follow from those identifiers. Editing or deleting a Prompt changes what a future first claim receives; it never changes an existing claim. A Task's own definition cannot change after its claim, so the snapshot together with the claimed definition is the complete, immutable Hub-side input to its Context.
+The **first committed claim** reads the Hub Prompt, the Task's Space Prompt, and the claiming Worker's Prompt and stores them as one snapshot in the claim row (`claimed_context_json`) in the same single-writer transaction as the claim. Only those three scope IDs are queried; named Prompt rows are never consulted or included. The snapshot records `spaceId`, `workerId`, and the three optional texts; their scope IDs follow from those identifiers. Editing or deleting a Prompt changes what a future first claim receives; it never changes an existing claim. A Task's own definition cannot change after its claim, so the snapshot together with the claimed definition is the complete, immutable Hub-side input to its Context.
 
 A replayed claim for the same Task, Worker, and Slot returns the stored snapshot byte for byte. The snapshot is a private claim artifact: it is absent from Task reads, Task lists, the Global Snapshot, Worker inventory, and SSE payloads. It contains no credentials.
 
@@ -103,8 +133,9 @@ through the Harness's saved output, at the cost of an extra read.
 
 ## Removed Catalog and Skills
 
-The named Prompt catalog, the Skill catalog, ordered bindings, and paged Context reads are removed,
-with no replacement catalog. Harnesses own their skills: install the shipped
+The bindable Prompt catalog, the Skill catalog, ordered bindings, and paged Context reads are
+removed, with no replacement catalog. Independent named Prompts are explicit management values,
+not a restoration of bindings, automatic lookup, ordered lists, templating, or inheritance. Harnesses own their skills: install the shipped
 [Myrlet Agent Skill](../../skills/myrlet/SKILL.md) through each Harness's native mechanism, or fold
 the guidance a Task needs into the relevant scoped Prompt. Operator content is never silently
 rewritten or deleted: an incompatible pre-cutover database is opened as-is and fails at first use, then must be exported and recreated by the operator
@@ -112,4 +143,4 @@ rewritten or deleted: an incompatible pre-cutover database is opened as-is and f
 
 ## Non-goals
 
-No Prompt revision history, template engine, inheritance, override, ordered Prompt lists, content-based deduplication, automatic Prompt injection, token-budget manager, Skill catalog, binding abstraction, or Hub-side rendering. The snapshot introduces no automatic script execution, new permission, new Task state, or live Hub dependency for Harness reads. Existing authorization, private local storage, and safe-path rules still apply.
+No Prompt revision history, template engine, inheritance, override, ordered Prompt lists, content-based deduplication, automatic Prompt injection, automatic named Prompt lookup, token-budget manager, Skill catalog, binding abstraction, or Hub-side rendering. The snapshot introduces no automatic script execution, new permission, new Task state, or live Hub dependency for Harness reads. Existing authorization, private local storage, and safe-path rules still apply.
