@@ -13,6 +13,7 @@ import { DetailErrorNotice } from "./taskDetail/DetailErrorNotice";
 import { InlineExecutionDetails } from "./taskDetail/InlineExecutionDetails";
 import { ResultAndArtifacts } from "./taskDetail/ResultAndArtifacts";
 import { useRoundDetail } from "../state/useRoundHistory";
+import { QueueDiagnostic } from "./taskDetail/QueueDiagnostic";
 import { RoundList } from "./taskDetail/RoundList";
 import { hasTaskInstructions, TaskInstructions } from "./taskDetail/TaskInstructions";
 import { RoundHistoryView } from "./taskDetail/RoundHistoryView";
@@ -74,7 +75,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
   }
   // A coordination Task has no Activity, Rounds, or Deliverable content to read.
   const coordination = task?.kind === "coordination";
-  const hasInstructions = task && hasTaskInstructions(task);
+  const hasInstructions = task && (task.status === "draft" || hasTaskInstructions(task));
   const modes: readonly Mode[] = hasInstructions ? [...executionModes, "Instructions"] : executionModes;
   const [choice, setChoice] = useState<{
     id: string;
@@ -98,10 +99,11 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
     }
     const restore = restoring.current;
     setChoice((previous) => {
-      if (previous?.id === task.id) return previous;
+      if (previous?.id === task.id && (previous.mode !== "Instructions" || hasInstructions)) return previous;
       if (restore?.id === task.id && (restore.mode !== "Instructions" || hasInstructions)) {
         return { id: task.id, mode: restore.mode, round: restore.round, expanded: restore.expanded };
       }
+      if (task.status === "draft" && hasInstructions) return { id: task.id, mode: "Instructions" };
       return { id: task.id, mode: isTaskTerminal(task) ? "Deliverables" : "Activity" };
     });
   }, [task, hasInstructions]);
@@ -109,8 +111,10 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
   // Preserve the rendered report after its first visit. The narrow layout
   // shares a scrollport with task context, desktop has an independent reader.
   const saved = choice?.report;
-  const showBlockers = task?.status === "held" && task.activityCount === 0 &&
-    task.blockedBy.some(dep => dep.status !== "finished");
+  const showBlockers = task?.status === "held" && task.activityCount === 0 && task.blockedBy.length > 0;
+  const showQueue = task?.status === "queued" && task.activityCount === 0 && !!clientRef.current;
+  const queueInReader = mode === "Activity" && showQueue;
+  const activityLabel = showBlockers ? "Blockers" : showQueue ? "Queue" : "Activity";
   const blockersInReader = mode === "Activity" && showBlockers;
   const cancelledWithoutOutput = task?.status === "cancelled" && !hasResult(task) &&
     !task.deliverable.artifacts.length && !task.deliverable.links.length;
@@ -124,7 +128,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
     revision: task ? [task.updatedAtMs, task.rounds.settled, task.rounds.knownSteps, task.rounds.completedSteps].join(":") : 0,
   });
   const readerSelector = mode === "Round history" ? ".round-history-detail"
-    : `.bench-reader[aria-label="${coordination ? "Coordination group" : blockersInReader ? "Blockers" : mode}"]`;
+    : `.bench-reader[aria-label="${coordination ? "Coordination group" : mode === "Activity" ? activityLabel : mode}"]`;
   const readingReport = mode === "Deliverables" || mode === "Round history";
   const savedRound = choice?.roundPosition?.number === selectedRound ? choice.roundPosition.position : undefined;
   useReportPosition(split, readingReport ? readerSelector : undefined, mode === "Round history" ? savedRound : saved,
@@ -283,7 +287,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                 tabIndex={mode === item ? 0 : -1}
                 onClick={() => changeMode(item)}
               >
-                {item === "Activity" && showBlockers ? "Blockers" : item}
+                {item === "Activity" ? activityLabel : item}
                 {item === "Activity" && task && task.activityCount > 0 && <span className="tabular text-muted">{task.activityCount}</span>}
               </button>
             ))}
@@ -307,10 +311,11 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
             hub={previous ? { ...hub, selectedTree: previous.tree } : hub}
             onCopyText={onCopyText}
             blockersInReader={blockersInReader}
+            queueInReader={queueInReader}
             initiallyExpanded={choice?.expanded}
             cancellationInReader={cancelledWithoutOutput && mode === "Deliverables"}
             compact={
-              mode === "Round history" || blockersInReader || isLiveState(task) ||
+              mode === "Round history" || blockersInReader || queueInReader || isLiveState(task) ||
               (task.kind === "execution" && isTaskTerminal(task))
             }
             onSelect={visitRelation}
@@ -383,11 +388,13 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                 </Activity>
               )}
               {(mode === "Activity" || mode === "Instructions") && (
-                <section className="bench-reader detail-body" role="tabpanel" aria-label={blockersInReader ? "Blockers" : mode} key={mode}>
+                <section className="bench-reader detail-body" role="tabpanel" aria-label={mode === "Activity" ? activityLabel : mode} key={mode}>
                   <div className={`bench-column mx-auto flex min-h-full w-full flex-col px-4 md:px-8 ${
-                    mode === "Activity" && !blockersInReader ? "pt-1 pb-6" : "py-6"
+                    mode === "Activity" && !blockersInReader && !queueInReader ? "pt-1 pb-6" : "py-6"
                   }`}>
-                    {blockersInReader ? (
+                    {queueInReader ? (
+                      <QueueDiagnostic task={task} hub={hub} onInspect={onInspectWorkers} />
+                    ) : blockersInReader ? (
                       <BlockerDiagnostic
                         task={task}
                         snapshots={hub.tasks}

@@ -334,3 +334,43 @@ it("opens the live plan from Activity and removes stale step text when the worke
   expect(screen.getByRole("region", { name: "Selected Round" })).toBeTruthy();
   expect(client.getTaskRound).toHaveBeenCalledTimes(1);
 });
+
+it("explains mixed dependency conditions without deriving readiness from the latest status", () => {
+  const task = makeTaskRecord("waiting", {
+    status: "held",
+    task: { dependencies: [
+      { taskId: "a", condition: "idle" }, { taskId: "b", condition: "finished" }, { taskId: "c", condition: "idle" },
+    ] },
+    blockedBy: [
+      { taskId: "a", status: "idle", condition: "idle" },
+      { taskId: "b", status: "running", condition: "finished" },
+    ],
+  });
+  open(task, makeTaskRecord("a", { status: "idle" }), makeTaskRecord("b", { status: "running" }),
+    makeTaskRecord("c", { status: "cancelled" }));
+  const list = within(screen.getByRole("tabpanel", { name: "Blockers" }));
+  expect(list.getByText("Requires Idle round or finish").closest("button")?.dataset.relationId).toBe("a");
+  expect(list.getByText("Requires Finish").closest("button")?.dataset.relationId).toBe("b");
+  expect(list.queryByText(/must reach Finished|cancelled prerequisite/i)).toBeNull();
+  expect(screen.getByText("Other upstream")).toBeTruthy();
+});
+
+it("opens a draft on its instructions and follows release without forcing a tab change", async () => {
+  const draft = makeTaskRecord("nightly", { status: "draft", task: {
+    prompt: "Check the changes",
+  } });
+  const view = render(<Harness tasks={[draft]} />);
+  fireEvent.click(screen.getByText("Open"));
+  expect(screen.getByRole("tab", { name: "Instructions", selected: true })).toBeTruthy();
+  expect(screen.getByText("Manual trigger")).toBeTruthy();
+  expect(await screen.findByText("Check the changes")).toBeTruthy();
+  view.rerender(<Harness tasks={[makeTaskRecord("nightly", { status: "queued", task: { prompt: "Check the changes" } })]} />);
+  expect(screen.queryByText("Manual trigger")).toBeNull();
+  expect(screen.getByRole("tab", { name: "Instructions", selected: true })).toBeTruthy();
+});
+
+it("explains a blank manual draft without offering a task mutation", () => {
+  open(makeTaskRecord("blank", { status: "draft", task: { prompt: "" } }));
+  expect(screen.getByText("A prompt is needed before this draft can run.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /trigger/i })).toBeNull();
+});

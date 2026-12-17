@@ -12,6 +12,7 @@ import { useCallback, useState } from "react";
 import type { ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { HubClient } from "../api/client";
 import type { SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { makeSnapshot, makeTaskRecord, makeWorker, workerDetail } from "../test/fixtures";
 import { taskStateOf } from "../model/taskState";
@@ -34,6 +35,9 @@ type WorkspaceHub = ComponentProps<typeof AuthenticatedWorkspace>["hub"];
 
 function Harness({
   calls,
+  client = null,
+  refreshSnapshot,
+  lastSyncedAtMs,
   tasks = [TARGET, OTHER, ENDED],
   settings = { requireWorkerApproval: false },
   settingsError = null,
@@ -43,6 +47,9 @@ function Harness({
   logout = () => undefined,
 }: {
   readonly calls: (string | null)[];
+  readonly client?: HubClient | null;
+  readonly refreshSnapshot?: () => Promise<void>;
+  readonly lastSyncedAtMs?: number;
   readonly tasks?: readonly SnapshotTaskSummary[];
   readonly settings?: { requireWorkerApproval: boolean } | null;
   readonly settingsError?: string | null;
@@ -83,6 +90,8 @@ function Harness({
     retrySelected: async () => undefined,
     clearDetailError: () => undefined,
     refresh: async () => undefined,
+    refreshSnapshot,
+    lastSyncedAtMs,
     disconnect: () => undefined,
     logout,
     logoutError,
@@ -106,7 +115,7 @@ function Harness({
     settingsError,
     adminAuthorization,
     updateSecurityTrust: async () => undefined,
-    clientRef: { current: null },
+    clientRef: { current: client },
     activityHint: null,
   } as unknown as WorkspaceHub;
 
@@ -130,6 +139,35 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
   function perspectiveGroup(): HTMLElement {
     return screen.getByRole("group", { name: "Focus perspective" });
   }
+
+  it("only refreshes quiet, visible Worker views and defers after a newer snapshot", async () => {
+    vi.useFakeTimers();
+    const refreshSnapshot = vi.fn(async () => undefined);
+    const view = () => <Harness calls={[]} refreshSnapshot={refreshSnapshot} lastSyncedAtMs={Date.now()} />;
+    const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    try {
+      const { rerender } = render(view());
+      await advance(12_000);
+      expect(refreshSnapshot).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
+      await advance(1);
+      expect(refreshSnapshot).toHaveBeenCalledTimes(1);
+      rerender(view());
+      await advance(6000);
+      rerender(view());
+      await advance(9999);
+      expect(refreshSnapshot).toHaveBeenCalledTimes(1);
+      await advance(1);
+      expect(refreshSnapshot).toHaveBeenCalledTimes(2);
+      rerender(view());
+      fireEvent.click(screen.getByRole("tab", { name: "Topology" }));
+      await advance(10_000);
+      expect(refreshSnapshot).toHaveBeenCalledTimes(2);
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  });
 
   it("keeps the measured grid after switching back from By Worker", async () => {
     vi.useFakeTimers();
@@ -628,4 +666,28 @@ describe("AuthenticatedWorkspace sign-out guard", () => {
     const disconnect = screen.getByRole("menuitem", { name: /Disconnect/ });
     expect(disconnect.getAttribute("aria-disabled")).toBe("true");
   });
+});
+
+it("only loads Inbox for a confirmed Admin and immediately discards it after access loss", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const list = vi.spyOn(client, "listInbox").mockResolvedValue({
+    messages: [{ id: "sample", senderWorkerId: WORKER.workerId, taskId: null, markdown: "Review handoff",
+      createdAtMs: 1, readAtMs: null }], nextCursor: null,
+  });
+  const app = (adminAuthorization: "confirmed" | "denied" | "unknown") => (
+    <Harness calls={[]} client={client} tasks={[]} adminAuthorization={adminAuthorization} />
+  );
+  const view = render(app("unknown"));
+  expect(screen.queryByRole("button", { name: "Inbox" })).toBeNull();
+  expect(list).not.toHaveBeenCalled();
+  view.rerender(app("confirmed"));
+  const trigger = screen.getByRole("button", { name: "Inbox" });
+  await waitFor(() => expect(trigger.hasAttribute("data-unread")).toBe(true));
+  fireEvent.click(trigger);
+  const panel = screen.getByRole("dialog", { name: "Inbox" });
+  expect(within(panel).getByRole("button", { name: "Mark as read" })).toBeTruthy();
+  view.rerender(app("denied"));
+  expect(screen.queryByRole("dialog", { name: "Inbox" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Inbox" })).toBeNull();
+  expect(list).toHaveBeenCalledTimes(1);
 });

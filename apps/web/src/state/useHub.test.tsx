@@ -94,7 +94,6 @@ const RECONNECT_BASE_MS = 1_000;
 
 function snapshot(generatedAtMs: number): GlobalSnapshot {
   return {
-    schemaVersion: "myrlet.snapshot/v1",
     generatedAtMs,
     tasksTruncated: false,
     totalTasks: 0,
@@ -500,6 +499,23 @@ describe("useHub Snapshot freshness", () => {
 });
 
 describe("useHub SSE invalidation scope", () => {
+  it("invalidates only the shared Inbox on an empty message hint", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    await act(() => result.current.selectTask("task-1"));
+    const previous = result.current.inboxRevision;
+    control.snapshot.mockClear();
+    control.task.mockClear();
+    control.tree.mockClear();
+    control.settings.mockClear();
+    await emitEvent({ kind: "inbox.changed", createdAtMs: 42, payload: {} });
+    expect(result.current.inboxRevision).toBe(previous + 1);
+    expect(control.snapshot).not.toHaveBeenCalled();
+    expect(control.task).not.toHaveBeenCalled();
+    expect(control.tree).not.toHaveBeenCalled();
+    expect(control.settings).not.toHaveBeenCalled();
+  });
+
   it("reads the selected record but not the tree for an Activity-only hint", async () => {
     const { result } = renderHook(() => useHub());
     await connect(result);

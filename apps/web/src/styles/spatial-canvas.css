@@ -795,6 +795,7 @@
   color: var(--text-secondary);
 }
 .atlas-compact-meta {
+  --runtime-size: 14px;
   min-width: 0;
   grid-column: 2;
   display: flex;
@@ -806,7 +807,6 @@
   white-space: nowrap;
 }
 .atlas-compact-updated { margin-inline-start: auto; }
-.atlas-compact-meta .triage-executor > svg { width: 14px; height: 14px; }
 .atlas-compact-signal:empty { display: none; }
 
 .atlas-compact-relations {

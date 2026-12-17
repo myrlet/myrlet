@@ -3,14 +3,14 @@ import type { WorkspaceProjection } from "../model/workspaceMode";
 
 export interface ReadingSession {
   readonly id: string;
-  readonly origin: "Topology" | "History" | "By Worker" | "List" | "Workers";
+  readonly origin: "Topology" | "History" | "By Worker" | "List" | "Workers" | "Inbox";
   readonly order: readonly string[];
   readonly stack: readonly string[];
 }
 
-type Overlay = "list" | "prompts" | "capabilities" | "adminAccess" | "shortcuts";
+type Overlay = "inbox" | "list" | "prompts" | "capabilities" | "adminAccess" | "shortcuts";
 type Surface =
-  { kind: Overlay } | { kind: "task"; reading: ReadingSession } | { kind: "workers"; workerId: string | null };
+  { kind: Overlay } | { kind: "task"; reading: ReadingSession } | { kind: "workers"; workerId: string | null; spaceId?: string };
 
 interface WorkspaceState {
   layoutMode: WorkspaceProjection;
@@ -23,7 +23,7 @@ interface WorkspaceState {
   openTaskWorkbench: (reading: ReadingSession) => void;
   clearSelection: () => void;
   locateTask: (id: string) => void;
-  openWorkersWorkbench: (workerId?: string) => void;
+  openWorkersWorkbench: (workerId?: string, spaceId?: string) => void;
   openOverlay: (kind: Overlay) => void;
   closeSurface: () => void;
   resetWorkspaceUi: () => void;
@@ -47,8 +47,8 @@ export const useWorkspaceStore = create<WorkspaceState>()((set) => ({
   locateTask: (locatedTaskId) => set({ ...initial, locatedTaskId }),
   openTaskWorkbench: (reading) => set({ surface: { kind: "task", reading }, locatedTaskId: null }),
   clearSelection: () => set({ surface: null, locatedTaskId: null, isolated: false }),
-  openWorkersWorkbench: (workerId) =>
-    set({ surface: { kind: "workers", workerId: workerId ?? null }, locatedTaskId: null, isolated: false }),
+  openWorkersWorkbench: (workerId, spaceId) =>
+    set({ surface: { kind: "workers", workerId: workerId ?? null, spaceId }, locatedTaskId: null, isolated: false }),
   openOverlay: (kind) => set({ surface: { kind } }),
   closeSurface: () => set({ surface: null }),
   resetWorkspaceUi: () => set(initial),
