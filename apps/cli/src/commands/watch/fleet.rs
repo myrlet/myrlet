@@ -9,20 +9,18 @@ use tokio::time::Instant;
 
 use client::Client;
 use protocol::{
-    InboxCursor, SnapshotTaskSummary, TaskArchiveFilter, TaskId, TaskListQuery, TaskReadResponse,
-    TaskState,
+    SnapshotTaskSummary, TaskArchiveFilter, TaskId, TaskListQuery, TaskReadResponse, TaskState,
 };
 
-use super::inbox_wait::{InboxStep, InboxWatch};
 use super::{
     finish_wait, is_not_found, pause, runtime, Backoff, Target, TARGET_POLL_INTERVAL,
     TARGET_READ_CONCURRENCY,
 };
-use crate::output::{WatchDecision, WatchInboxMessage, WatchTerminal};
+use crate::output::{WatchDecision, WatchTerminal};
 use crate::CliError;
 
 /// One bounded page read while walking the visible fleet.
-enum TaskStep {
+pub(super) enum TaskStep {
     Progress,
     Ready(Vec<SnapshotTaskSummary>),
     Retry,
@@ -30,17 +28,17 @@ enum TaskStep {
 
 /// Preserves pagination progress across retries and transient read failures.
 #[derive(Default)]
-struct TaskScan {
+pub(super) struct TaskScan {
     tasks: Vec<SnapshotTaskSummary>,
     next_cursor: Option<String>,
 }
 
 impl TaskScan {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::default()
     }
 
-    async fn next_step(
+    pub(super) async fn next_step(
         &mut self,
         client: &Client,
         deadline: Option<Instant>,
@@ -82,7 +80,10 @@ impl TaskScan {
     }
 }
 
-async fn hub_watermark(client: &Client, deadline: Option<Instant>) -> Result<i64, CliError> {
+pub(super) async fn hub_watermark(
+    client: &Client,
+    deadline: Option<Instant>,
+) -> Result<i64, CliError> {
     let mut backoff = Backoff::new();
     loop {
         let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
@@ -107,17 +108,59 @@ async fn hub_watermark(client: &Client, deadline: Option<Instant>) -> Result<i64
     }
 }
 
+enum RoundCheck {
+    NewSettlement,
+    OldSettlement,
+    Retry,
+    TimedOut,
+}
+
+async fn check_round_after_watermark(
+    client: &Client,
+    task_id: &TaskId,
+    number: u32,
+    watermark: i64,
+    deadline: Option<Instant>,
+) -> Result<RoundCheck, CliError> {
+    let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
+    let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
+    match tokio::time::timeout_at(end, client.round(task_id, number)).await {
+        Ok(Ok(detail)) => Ok(
+            if detail
+                .summary
+                .ended_at_ms
+                .is_some_and(|ended_at_ms| ended_at_ms >= watermark)
+            {
+                RoundCheck::NewSettlement
+            } else {
+                RoundCheck::OldSettlement
+            },
+        ),
+        Ok(Err(error)) if error.is_retryable() || is_not_found(&error) => Ok(RoundCheck::Retry),
+        Ok(Err(error)) => Err(runtime(error)),
+        Err(_) => {
+            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                Ok(RoundCheck::TimedOut)
+            } else {
+                Ok(RoundCheck::Retry)
+            }
+        }
+    }
+}
+
 /// Arm the settled-round baseline against the wait's Hub-time watermark.
 ///
 /// A Task on a later fleet page can settle between wait start and its first page read.
 /// Its summary then already carries the incremented count; if its updated stamp is at or
 /// after the watermark, confirm the latest settled Round's end time before deciding whether
-/// that settlement happened after the wait began.
-async fn arm_settled_baseline(
+/// that settlement happened after the wait began. Unverified counts stay baselined and are
+/// tracked in `pending` for a later exact Round check instead of being forgotten.
+pub(super) async fn arm_settled_baseline(
     client: &Client,
     tasks: &[SnapshotTaskSummary],
     watermark: i64,
     baseline: &mut HashMap<String, u32>,
+    pending: &mut HashMap<String, u32>,
     deadline: Option<Instant>,
 ) -> Result<Vec<WatchTerminal>, CliError> {
     let mut matched = Vec::new();
@@ -128,28 +171,55 @@ async fn arm_settled_baseline(
         if settled == 0 || task.updated_at_ms < watermark {
             continue;
         }
-        let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
-        let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
-        match tokio::time::timeout_at(end, client.round(&task.id, settled)).await {
-            Ok(Ok(detail))
-                if detail
-                    .summary
-                    .ended_at_ms
-                    .is_some_and(|ended_at_ms| ended_at_ms >= watermark) =>
-            {
+        match check_round_after_watermark(client, &task.id, settled, watermark, deadline).await? {
+            RoundCheck::NewSettlement => matched.push(WatchTerminal::round(id, settled)),
+            RoundCheck::OldSettlement => {}
+            RoundCheck::Retry => {
+                pending.insert(id, settled);
+            }
+            RoundCheck::TimedOut => {
+                if !matched.is_empty() {
+                    return Ok(matched);
+                }
+                return Err(CliError::Timeout);
+            }
+        }
+    }
+    Ok(matched)
+}
+
+/// Re-check baselined Tasks whose watermark comparison failed transiently earlier.
+pub(super) async fn verify_pending_baseline(
+    client: &Client,
+    tasks: &[SnapshotTaskSummary],
+    watermark: i64,
+    pending: &mut HashMap<String, u32>,
+    deadline: Option<Instant>,
+) -> Result<Vec<WatchTerminal>, CliError> {
+    let mut matched = Vec::new();
+    for task in tasks {
+        let id = task.id.to_string();
+        let Some(settled) = pending.get(&id).copied() else {
+            continue;
+        };
+        if task.rounds.settled != settled {
+            pending.remove(&id);
+            continue;
+        }
+        match check_round_after_watermark(client, &task.id, settled, watermark, deadline).await? {
+            RoundCheck::NewSettlement => {
+                pending.remove(&id);
                 matched.push(WatchTerminal::round(id, settled));
             }
-            Ok(Ok(_)) => {}
-            Ok(Err(error)) if error.is_retryable() || is_not_found(&error) => {
-                // Leave it unbaselined so the next scan re-checks instead of missing it.
-                baseline.remove(&id);
+            RoundCheck::OldSettlement => {
+                pending.remove(&id);
             }
-            Ok(Err(error)) => return Err(runtime(error)),
-            Err(_) => {
-                if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-                    return Err(CliError::Timeout);
+            RoundCheck::Retry => {}
+            RoundCheck::TimedOut => {
+                if !matched.is_empty() {
+                    return Ok(matched);
                 }
-                baseline.remove(&id);
+                return Err(CliError::Timeout);
             }
         }
     }
@@ -182,6 +252,7 @@ async fn wait_fleet(
     let mut backoff = Backoff::new();
     let mut scan = TaskScan::new();
     let mut settled_baseline: HashMap<String, u32> = HashMap::new();
+    let mut pending_baseline: HashMap<String, u32> = HashMap::new();
     let mut settled_armed = false;
     loop {
         let poll_started = Instant::now();
@@ -210,14 +281,27 @@ async fn wait_fleet(
                         &tasks,
                         watermark,
                         &mut settled_baseline,
+                        &mut pending_baseline,
                         deadline,
                     )
                     .await?;
                     settled_armed = true;
                     armed
                 } else {
+                    let mut matches = verify_pending_baseline(
+                        client,
+                        &tasks,
+                        watermark,
+                        &mut pending_baseline,
+                        deadline,
+                    )
+                    .await?;
                     let candidates = settled_candidates(&tasks, &mut settled_baseline);
-                    observe_fleet_settled(client, candidates, &settled_baseline, deadline).await?
+                    matches.extend(
+                        observe_fleet_settled(client, candidates, &settled_baseline, deadline)
+                            .await?,
+                    );
+                    matches
                 }
             }
             _ => unreachable!("fleet wait requires idle, settled, or round"),
@@ -230,151 +314,7 @@ async fn wait_fleet(
     }
 }
 
-/// Combined wait: wake on a new fleet Round settlement or a new Inbox message.
-pub(super) async fn watch_any<W: Write>(
-    client: &Client,
-    after: Option<InboxCursor>,
-    timeout_seconds: Option<u64>,
-    json: bool,
-    stdout: &mut W,
-) -> Result<(), CliError> {
-    let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
-    let result = wait_any(client, after, deadline).await;
-    finish_wait(result, Vec::new(), json, stdout).await
-}
-
-async fn wait_any(
-    client: &Client,
-    after: Option<InboxCursor>,
-    deadline: Option<Instant>,
-) -> Result<WatchDecision, CliError> {
-    let mut backoff = Backoff::new();
-    let mut task_scan = TaskScan::new();
-    let mut inbox = InboxWatch::new(after);
-    let watermark = match hub_watermark(client, deadline).await {
-        Ok(watermark) => watermark,
-        Err(CliError::Timeout) => return Ok(inbox.timeout_decision()),
-        Err(error) => return Err(error),
-    };
-    let mut settled_baseline: HashMap<String, u32> = HashMap::new();
-    let mut settled_armed = false;
-    let mut next_task_poll = Instant::now();
-    loop {
-        let poll_started = Instant::now();
-        let poll_tasks = Instant::now() >= next_task_poll;
-        let (task_step, inbox_step) = if poll_tasks {
-            let (task_step, inbox_step) = tokio::join!(
-                task_scan.next_step(client, deadline),
-                inbox.next_step(client, deadline)
-            );
-            (Some(task_step), inbox_step)
-        } else {
-            (None, inbox.next_step(client, deadline).await)
-        };
-        let task_timed_out = task_step
-            .as_ref()
-            .is_some_and(|result| matches!(result, Err(CliError::Timeout)));
-        let inbox_timed_out = matches!(&inbox_step, Err(CliError::Timeout));
-        let mut made_progress = false;
-        let mut any_ready = false;
-        let task_tasks = match task_step {
-            Some(step) => match step {
-                Ok(TaskStep::Progress) => {
-                    made_progress = true;
-                    next_task_poll = Instant::now();
-                    None
-                }
-                Ok(TaskStep::Ready(tasks)) => {
-                    any_ready = true;
-                    next_task_poll = Instant::now() + TARGET_POLL_INTERVAL;
-                    Some(tasks)
-                }
-                Ok(TaskStep::Retry) => {
-                    next_task_poll = Instant::now() + TARGET_POLL_INTERVAL;
-                    None
-                }
-                Err(CliError::Timeout) => None,
-                Err(error) => return Err(error),
-            },
-            None => None,
-        };
-        let inbox_poll = match inbox_step {
-            Ok(InboxStep::Progress) => {
-                made_progress = true;
-                None
-            }
-            Ok(InboxStep::Ready(poll)) => {
-                any_ready = true;
-                Some(poll)
-            }
-            Ok(InboxStep::Retry) | Err(CliError::Timeout) => None,
-            Err(error) => return Err(error),
-        };
-
-        let mut matched_rounds = Vec::new();
-        if let Some(tasks) = task_tasks {
-            if !settled_armed {
-                matched_rounds = match arm_settled_baseline(
-                    client,
-                    &tasks,
-                    watermark,
-                    &mut settled_baseline,
-                    deadline,
-                )
-                .await
-                {
-                    Ok(matched) => matched,
-                    Err(CliError::Timeout) => return Ok(inbox.timeout_decision()),
-                    Err(error) => return Err(error),
-                };
-                settled_armed = true;
-            } else {
-                let candidates = settled_candidates(&tasks, &mut settled_baseline);
-                matched_rounds =
-                    observe_fleet_settled(client, candidates, &settled_baseline, deadline).await?;
-            }
-        }
-        let (matched_messages, cursor) = match inbox_poll {
-            Some(poll) => {
-                let matched_cursor = poll.cursor.map(|cursor| cursor.encode());
-                let messages = poll
-                    .messages
-                    .into_iter()
-                    .map(WatchInboxMessage::from)
-                    .collect();
-                (messages, matched_cursor.or_else(|| inbox.cursor_string()))
-            }
-            None => (Vec::new(), inbox.cursor_string()),
-        };
-        if !matched_rounds.is_empty() || !matched_messages.is_empty() {
-            return Ok(WatchDecision::matched_any(
-                matched_rounds,
-                matched_messages,
-                cursor,
-            ));
-        }
-        if task_timed_out || inbox_timed_out {
-            return Ok(inbox.timeout_decision());
-        }
-        if made_progress {
-            backoff.reset();
-            continue;
-        }
-        if any_ready {
-            backoff.reset();
-            let delay = TARGET_POLL_INTERVAL.saturating_sub(poll_started.elapsed());
-            if pause(deadline, delay).await.is_err() {
-                return Ok(inbox.timeout_decision());
-            }
-            continue;
-        }
-        if pause(deadline, backoff.take()).await.is_err() {
-            return Ok(inbox.timeout_decision());
-        }
-    }
-}
-
-fn settled_candidates(
+pub(super) fn settled_candidates(
     tasks: &[SnapshotTaskSummary],
     baseline: &mut HashMap<String, u32>,
 ) -> Vec<String> {
@@ -510,7 +450,7 @@ async fn verify_round(
     }
 }
 
-async fn observe_fleet_settled(
+pub(super) async fn observe_fleet_settled(
     client: &Client,
     candidates: Vec<String>,
     baseline: &HashMap<String, u32>,

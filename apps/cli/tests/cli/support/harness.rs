@@ -64,6 +64,12 @@ pub(crate) struct Hub {
     pub(crate) fleet_page_delay: Arc<Mutex<Option<std::time::Duration>>>,
     /// Override `generatedAtMs` on `GET /v1/stats` for watermark tests.
     pub(crate) stats_generated_at_ms: Arc<Mutex<Option<i64>>>,
+    /// Remaining retryable 503 replies per Task for `GET /v1/tasks/{id}/rounds/{number}`.
+    pub(crate) round_failures: Arc<Mutex<HashMap<String, usize>>>,
+    /// Per-Task delay before a Round detail answers.
+    pub(crate) round_delays: Arc<Mutex<HashMap<String, std::time::Duration>>>,
+    /// Per-Task Round `endedAtMs` override for watermark checks.
+    pub(crate) round_ended_at_ms: Arc<Mutex<HashMap<String, i64>>>,
     /// Task IDs this stub answers with `404 NotFound`.
     pub(crate) missing_tasks: Arc<Mutex<HashSet<String>>>,
     /// Task IDs this stub answers with `403 Forbidden`.
@@ -234,6 +240,9 @@ pub(crate) fn router(hub: Hub) -> Router {
     let control_failures = Arc::clone(&hub.control_failures);
     let round_open = Arc::clone(&hub.open_rounds);
     let round_requests = Arc::clone(&hub.round_request_ids);
+    let round_failures = Arc::clone(&hub.round_failures);
+    let round_delays = Arc::clone(&hub.round_delays);
+    let round_ended_at_ms = Arc::clone(&hub.round_ended_at_ms);
     Router::new()
         .route(
             "/v1/health",
@@ -494,7 +503,22 @@ pub(crate) fn router(hub: Hub) -> Router {
                 move |axum::extract::Path((id, number)): axum::extract::Path<(String, u32)>| {
                     let round_open = Arc::clone(&round_open);
                     let round_requests = Arc::clone(&round_requests);
+                    let round_failures = Arc::clone(&round_failures);
+                    let round_delays = Arc::clone(&round_delays);
+                    let round_ended_at_ms = Arc::clone(&round_ended_at_ms);
                     async move {
+                        let delay = round_delays.lock().unwrap().get(&id).copied();
+                        if let Some(delay) = delay {
+                            tokio::time::sleep(delay).await;
+                        }
+                        let mut failures = round_failures.lock().unwrap();
+                        if let Some(remaining) = failures.get_mut(&id) {
+                            if *remaining > 0 {
+                                *remaining -= 1;
+                                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                            }
+                        }
+                        drop(failures);
                         if number > 3 {
                             // Rounds beyond the stub's three are not yet observed.
                             return StatusCode::NOT_FOUND.into_response();
@@ -507,6 +531,9 @@ pub(crate) fn router(hub: Hub) -> Router {
                         let mut detail = round_detail();
                         detail["taskId"] = json!(id);
                         detail["number"] = json!(number);
+                        if let Some(ended_at_ms) = round_ended_at_ms.lock().unwrap().get(&id).copied() {
+                            detail["endedAtMs"] = json!(ended_at_ms);
+                        }
                         if number == 2 || round_open.lock().unwrap().get(&id).is_some_and(|set| set.contains(&number)) {
                             detail["endedAtMs"] = Value::Null;
                             detail["reason"] = Value::Null;

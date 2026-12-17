@@ -1046,6 +1046,109 @@ async fn any_watch_keeps_completed_fleet_scan_while_inbox_paginates() {
 }
 
 #[tokio::test]
+async fn settled_watch_keeps_baseline_after_transient_round_read_failure() {
+    let hub = Hub::default();
+    let id = "VDEF9MW1430B91M0";
+    let mut summary = fleet_task_summary(id, "starting", false, 1, 1);
+    summary["updatedAtMs"] = json!(4000);
+    set_fleet_tasks(&hub, vec![summary]);
+    *hub.stats_generated_at_ms.lock().unwrap() = Some(3000);
+    hub.round_failures.lock().unwrap().insert(id.to_string(), 1);
+    let url = start(hub.clone()).await;
+
+    let (code, out, err) = run(
+        &["--json", "watch", "--until", "settled", "--timeout", "2"],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(8u8), "{err}");
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "timeout");
+    assert_eq!(decision["terminal"], json!([]));
+    let reads = hub
+        .all()
+        .iter()
+        .filter(|request| request.path == format!("/v1/tasks/{id}/rounds/1"))
+        .count();
+    assert_eq!(
+        reads, 2,
+        "the pending watermark check must re-read the Round"
+    );
+}
+
+#[tokio::test]
+async fn settled_watch_preserves_confirmed_match_when_later_baseline_read_times_out() {
+    let hub = Hub::default();
+    let first = "VDEF9MW1430B91M0";
+    let slow = "B1HVFTVC1MGC2PSK";
+    let mut first_summary = fleet_task_summary(first, "idle", true, 1, 1);
+    first_summary["updatedAtMs"] = json!(600);
+    let mut slow_summary = fleet_task_summary(slow, "idle", true, 1, 1);
+    slow_summary["updatedAtMs"] = json!(600);
+    set_fleet_tasks(&hub, vec![first_summary, slow_summary]);
+    *hub.stats_generated_at_ms.lock().unwrap() = Some(500);
+    hub.round_delays
+        .lock()
+        .unwrap()
+        .insert(slow.to_string(), Duration::from_secs(5));
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(
+        &["--json", "watch", "--until", "settled", "--timeout", "1"],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "round");
+    assert_eq!(decision["terminal"], json!([{ "id": first, "round": 1 }]));
+}
+
+#[tokio::test]
+async fn any_watch_preserves_completed_inbox_result_when_baseline_read_times_out() {
+    let hub = Hub::default();
+    let id = "VDEF9MW1430B91M0";
+    let old_id = "msg_00000000000000000000000000000007";
+    let new_id = "msg_00000000000000000000000000000008";
+    let mut summary = fleet_task_summary(id, "idle", true, 1, 1);
+    summary["updatedAtMs"] = json!(600);
+    set_fleet_tasks(&hub, vec![summary]);
+    set_inbox_messages(
+        &hub,
+        vec![
+            inbox_message(new_id, 200, "new note"),
+            inbox_message(old_id, 100, "old note"),
+        ],
+    );
+    *hub.stats_generated_at_ms.lock().unwrap() = Some(500);
+    hub.round_delays
+        .lock()
+        .unwrap()
+        .insert(id.to_string(), Duration::from_secs(5));
+    let url = start(hub.clone()).await;
+    let old_cursor = format!("100:{old_id}");
+    let args = [
+        "--json",
+        "watch",
+        "--until",
+        "any",
+        "--after",
+        old_cursor.as_str(),
+        "--timeout",
+        "1",
+    ];
+    let (out, err) = ok(&args, &url).await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "any");
+    assert_eq!(decision["terminal"], json!([]));
+    assert_eq!(decision["messages"][0]["id"], new_id);
+    assert_eq!(decision["inboxCursor"], format!("200:{new_id}"));
+}
+
+#[tokio::test]
 async fn any_watch_wakes_on_a_new_fleet_round_settlement() {
     let hub = Hub::default();
     let id = "VDEF9MW1430B91M0";

@@ -11,6 +11,7 @@ use crate::output::{self, WatchDecision, WatchTerminal};
 use crate::CliError;
 
 mod append_wait;
+mod combined;
 mod fleet;
 mod inbox_wait;
 mod targeted;
@@ -198,7 +199,7 @@ pub(super) async fn watch<W: Write>(
             .await;
         }
         if request.until_any {
-            return fleet::watch_any(
+            return combined::watch_any(
                 client,
                 request.inbox_after,
                 request.timeout_seconds,
