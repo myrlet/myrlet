@@ -10,10 +10,14 @@ pub(super) fn harness() -> Harness {
         launch: &LAUNCH,
         profile: super::state::Profile {
             acks_prompt: true,
-            native_follow_up: true,
+            native_steer: true,
+            capability_gated: false,
+            steer_fallback_next_turn: false,
+            withdraw_queued_before_interrupt: true,
             turn_id_required: false,
             // `clear_queue` withdraws the pending native queue, then `abort` stops the turn.
             native_interrupt: true,
+            interrupt_receipt_required: false,
         },
         codec: || super::codec::Codec::Pi(codec::Codec::default()),
     }

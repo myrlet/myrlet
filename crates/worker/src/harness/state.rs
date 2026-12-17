@@ -10,7 +10,7 @@
 //! the first evidence still opens — and immediately settles — its Round, so an interrupted
 //! turn leaves no invented boundary.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use protocol::{
@@ -34,6 +34,8 @@ const _: () = assert!(RESPONSE_BOUND.as_millis() < NATIVE_CONTROL_BOUND_MS as u1
 
 mod control;
 mod handlers;
+mod settlement;
+mod timers;
 mod turns;
 mod types;
 
@@ -51,7 +53,7 @@ enum Purpose {
         call: Call,
         request_id: String,
     },
-    FollowUp {
+    Steer {
         call: Call,
     },
     /// A native session-preserving interrupt awaiting the resolved terminal observation.
@@ -62,12 +64,14 @@ enum Purpose {
     WithdrawQueue {
         call: Call,
     },
+    /// Tracked withdrawal of Pi's stale native queue after a Steer missed its ended turn.
+    CleanupQueue,
 }
 
 impl Purpose {
     /// Whether settlement must wait for this operation's answer before closing.
     fn may_add_work(&self) -> bool {
-        matches!(self, Self::FollowUp { .. })
+        matches!(self, Self::Steer { .. } | Self::CleanupQueue)
     }
 }
 
@@ -76,6 +80,14 @@ struct InFlight {
     purpose: Purpose,
     /// Answered `uncertain` on timeout; a late response still updates the state.
     timed_out: bool,
+    /// Native consumption evidence arrived before this operation's acceptance response.
+    consumed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RuntimeCapabilities {
+    steer: bool,
+    interrupt: bool,
 }
 
 /// What one outstanding call answers, and how its answer correlates with a Round.
@@ -89,6 +101,8 @@ pub(super) struct PendingAnswer {
 #[derive(Debug)]
 pub struct Machine {
     profile: Profile,
+    /// Capabilities advertised by the live Harness (Claude `system/init`).
+    runtime_capabilities: Option<RuntimeCapabilities>,
     /// The immutable Task completion policy captured at claim time.
     completion_policy: CompletionPolicy,
     started: bool,
@@ -111,11 +125,17 @@ pub struct Machine {
     /// interruption evidence. The accepted answer is released only after the Round settles
     /// with reason `interrupted` and the durable settlement is confirmed.
     pending_interrupt: Option<Call>,
+    /// A validated native interrupt receipt has been observed for the pending Interrupt.
+    interrupt_receipt_confirmed: bool,
+    /// A native `aborted*` terminal event was observed for the pending Interrupt.
+    interrupt_aborted_observed: bool,
     /// The last settled Round ended `interrupted` and no later Round has opened yet. An
     /// Auto Task in this state stays live idle until an explicit Append, Close, Cancel, or
     /// termination condition; ordinary Auto settlement-to-Close does not apply.
     interrupted_idle: bool,
     inflight: HashMap<Op, InFlight>,
+    /// Accepted native steers that have not yet been observed consumed or cancelled.
+    pending_steers: HashSet<Op>,
     next_op: Op,
     /// Outstanding calls and what each answers.
     calls: HashMap<Call, PendingAnswer>,
@@ -144,6 +164,7 @@ impl Machine {
     pub fn new(profile: Profile, completion_policy: CompletionPolicy) -> Self {
         Self {
             profile,
+            runtime_capabilities: None,
             completion_policy,
             started: false,
             turn_active: false,
@@ -155,8 +176,11 @@ impl Machine {
             ended: false,
             control_lost: false,
             pending_interrupt: None,
+            interrupt_receipt_confirmed: false,
+            interrupt_aborted_observed: false,
             interrupted_idle: false,
             inflight: HashMap::new(),
+            pending_steers: HashSet::new(),
             next_op: 0,
             calls: HashMap::new(),
             recent: Recent::default(),
@@ -242,14 +266,16 @@ impl Machine {
         if !self.ended {
             match event {
                 Native::Response { op, result } => self.on_response(op, result),
+                Native::Capabilities { steer, interrupt } => {
+                    self.runtime_capabilities = Some(RuntimeCapabilities { steer, interrupt });
+                }
                 Native::TurnStarted => self.on_turn_started(),
+                Native::SteerConsumed { op } => self.on_steer_consumed(op),
+                Native::SteerCancelled { op } => self.on_steer_cancelled(op),
                 Native::Settled { interrupted } => self.on_settled(interrupted),
                 Native::Observed => self.on_observation(),
                 Native::Note { text, usage } => self.note(text, usage),
-                Native::QueueChanged(count) => {
-                    self.native_queued = count;
-                    self.advance();
-                }
+                Native::QueueChanged(count) => self.on_queue_changed(count),
             }
         }
         self.take()
@@ -324,13 +350,87 @@ impl Machine {
         std::mem::take(&mut self.out)
     }
 
+    pub(crate) fn steer_supported(&self) -> bool {
+        if self.profile.capability_gated {
+            self.runtime_capabilities.is_some_and(|cap| cap.steer)
+        } else {
+            self.profile.native_steer
+        }
+    }
+
+    pub(crate) fn interrupt_supported(&self) -> bool {
+        if self.profile.capability_gated {
+            self.runtime_capabilities.is_some_and(|cap| cap.interrupt)
+        } else {
+            self.profile.native_interrupt
+        }
+    }
+
+    fn on_steer_consumed(&mut self, op: Op) {
+        self.pending_steers.remove(&op);
+        // Mark an in-flight (for example timed-out) Steer consumed as well, so a delayed
+        // acceptance response cannot re-arm a pending entry for already consumed input.
+        if let Some(flight) = self.inflight.get_mut(&op) {
+            if matches!(flight.purpose, Purpose::Steer { .. }) {
+                flight.consumed = true;
+            }
+        }
+        // Consumption may arrive just before the next native turn's start record (Claude
+        // Code emits command_lifecycle before system/init). Never settle the Round from
+        // consumption alone while the turn is not active.
+    }
+
+    fn on_steer_cancelled(&mut self, op: Op) {
+        self.pending_steers.remove(&op);
+        let call = match self.inflight.get_mut(&op) {
+            Some(flight) if matches!(flight.purpose, Purpose::Steer { .. }) => {
+                let call = match &flight.purpose {
+                    Purpose::Steer { call } => *call,
+                    _ => unreachable!(),
+                };
+                flight.timed_out = true;
+                Some(call)
+            }
+            _ => None,
+        };
+        if let Some(call) = call {
+            self.inflight.remove(&op);
+            self.reply(
+                call,
+                ControlOutcome::Rejected,
+                Some(ControlReason::NoActiveTurn),
+                running_correlation(self.open_round),
+            );
+        }
+        self.advance();
+    }
+
+    /// Withdraw Pi's stale native queue through a tracked command whose success or
+    /// explicit empty-queue evidence is required before pending state is cleared or Idle is
+    /// released. One cleanup is enough while another is already outstanding.
+    pub(super) fn withdraw_stale_queue(&mut self) {
+        if self
+            .inflight
+            .values()
+            .any(|flight| matches!(flight.purpose, Purpose::CleanupQueue))
+        {
+            return;
+        }
+        self.issue(Purpose::CleanupQueue, Command::ClearQueue);
+    }
+
     /// Whether the driver still holds a usable live native control channel.
     ///
     /// This is the one observation the heartbeat samples for actionable idle: a live,
     /// interactive execution not already draining. It is never a Task status and never
     /// derived from missing events.
     pub fn control_available(&self) -> bool {
-        self.started && !self.ended && !self.closing && !self.close_requested && !self.control_lost
+        self.started
+            && !self.ended
+            && !self.closing
+            && !self.close_requested
+            && !self.control_lost
+            && self.pending_interrupt.is_none()
     }
 
     fn answer(
@@ -372,6 +472,7 @@ impl Machine {
             InFlight {
                 purpose,
                 timed_out: false,
+                consumed: false,
             },
         );
         self.out.push(Action::Native { op, command });

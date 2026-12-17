@@ -29,6 +29,7 @@ impl Machine {
             InFlight {
                 purpose,
                 timed_out: false,
+                consumed: false,
             },
         );
         self.out.push(Action::Native {
@@ -64,7 +65,8 @@ impl Machine {
         let busy = self
             .inflight
             .values()
-            .any(|flight| !flight.timed_out && flight.purpose.may_add_work());
+            .any(|flight| !flight.timed_out && flight.purpose.may_add_work())
+            || !self.pending_steers.is_empty();
         if busy {
             return;
         }
@@ -99,11 +101,12 @@ impl Machine {
             || self.ended
             || self.control_lost
             || self.turn_active
+            || self.pending_interrupt.is_some()
             || self.optimistic_prompt.is_some()
         {
             return false;
         }
-        if self.native_queued > 0 {
+        if self.native_queued > 0 || !self.pending_steers.is_empty() {
             return false;
         }
         !self

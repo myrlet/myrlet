@@ -42,7 +42,7 @@ Each scope holds at most one Markdown Prompt. The first committed claim snapshot
 Every Harness-backed Task starts a fresh native Session in its own per-Task directory; Myrlet `0.1.0` does not restore another Task's native Session. Continuity inside one Task is by Round; continuity between Tasks is explicit and Owner-driven:
 
 - A Task stays live across Rounds. The Worker, not you, owns Round boundaries: a Round opens on actual execution and settles when the serialized execution becomes idle, and a new Round opens only when further accepted input actually runs after a real idle boundary.
-- Follow-up input that runs without an intervening idle stays in the same Round. Do not try to create, number, or close Rounds yourself, and do not assume a new prompt always means a new Round.
+- Steered input that runs without an intervening idle stays in the same Round. Do not try to create, number, or close Rounds yourself, and do not assume a new prompt always means a new Round.
 - The Owner chooses `parentTaskId`, `sourceTaskId`, and sibling `dependencies` when submitting a separate follow-up or retry.
 - Record concrete file paths, branch and commit coordinates, and conclusions in the Task-wide `result.md`.
 - Register reusable patches or generated files with `myrlet attach`, so follow-up work can use them without re-exploring.

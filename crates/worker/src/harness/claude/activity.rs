@@ -39,6 +39,7 @@ const IGNORED_TYPES: &[&str] = &[
     "hook_response",
     "control_request",
     "control_response",
+    "command_lifecycle",
 ];
 /// System subtypes that are known but never produce an Activity item.
 const IGNORED_SYSTEM: &[&str] = &[

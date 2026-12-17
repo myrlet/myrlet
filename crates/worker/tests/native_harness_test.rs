@@ -257,7 +257,7 @@ async fn codex_opens_a_thread_then_runs_one_turn() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn pi_queues_follow_ups_over_rpc() {
+async fn pi_steers_over_rpc() {
     let Some((mut fixture, submitted)) = launch(HarnessKind::Pi, "WAIT for me").await else {
         return;
     };
@@ -275,6 +275,12 @@ async fn pi_queues_follow_ups_over_rpc() {
         (follow.outcome, follow.reason),
         "a repeated request ID returns the recorded outcome"
     );
+    wait_for("the dialog to be answered", || {
+        stdin_records(&fixture.task_dir)
+            .iter()
+            .any(|record| record["type"] == "extension_ui_response")
+    })
+    .await;
     assert_eq!(adapter.cancel(&execution_ref).await, CancelState::Confirmed);
     ended(&mut fixture).await;
     let records = stdin_records(&fixture.task_dir);
@@ -291,7 +297,7 @@ async fn pi_queues_follow_ups_over_rpc() {
         .filter(|record| record["type"] != "extension_ui_response")
         .map(|record| record["type"].as_str().unwrap())
         .collect();
-    assert_eq!(kinds, ["get_state", "prompt", "follow_up"]);
+    assert_eq!(kinds, ["get_state", "prompt", "steer"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -371,52 +377,147 @@ async fn pi_withdraws_its_queue_then_aborts_without_ending_the_execution() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn claude_declines_active_follow_ups_and_interrupt() {
+async fn claude_steers_active_turn_and_interrupts_with_receipt() {
     let Some((mut fixture, submitted)) = launch(HarnessKind::Claude, "WAIT here").await else {
         return;
     };
     let execution_ref = submitted.expect("submit");
     let adapter = &fixture.adapter;
-    let paused = adapter.control(&execution_ref, &interrupt("p")).await;
-    assert_eq!(paused.outcome, ControlOutcome::Unsupported);
-    assert_eq!(paused.reason, Some(ControlReason::NotSupported));
-    let follow = adapter
-        .control(&execution_ref, &append("f", "next time"))
-        .await;
-    assert_eq!(follow.outcome, ControlOutcome::Unsupported);
-    assert_eq!(follow.reason, Some(ControlReason::NotSupported));
+    let task_dir = fixture.task_dir.clone();
+    wait_for("claude init capabilities", || {
+        std::fs::read(task_dir.join("events.jsonl"))
+            .is_ok_and(|events| String::from_utf8_lossy(&events).contains("\"subtype\": \"init\""))
+    })
+    .await;
+
+    // Wait until the driver has processed the init capability record; before that the
+    // installed Claude capability/version is not yet established.
+    let mut accepted = None;
+    for attempt in 0..50 {
+        let id = format!("f{attempt}");
+        let answer = adapter
+            .control(&execution_ref, &append(&id, "steer now"))
+            .await;
+        if answer.outcome == ControlOutcome::Accepted {
+            accepted = Some((id, answer));
+            break;
+        }
+        assert_eq!(
+            (answer.outcome, answer.reason),
+            (
+                ControlOutcome::Unsupported,
+                Some(ControlReason::NotSupported)
+            ),
+            "before capabilities are processed the version is unsupported: {answer:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let (request_id, steer) = accepted.expect("steer accepted after init capabilities");
     let repeat = adapter
-        .control(&execution_ref, &append("f", "next time"))
+        .control(&execution_ref, &append(&request_id, "steer now"))
         .await;
     assert_eq!(
         (repeat.outcome, repeat.reason),
-        (follow.outcome, follow.reason)
+        (steer.outcome, steer.reason),
+        "a repeated request ID returns the recorded outcome"
     );
-    wait_for("the CLI request to be answered", || {
-        stdin_records(&fixture.task_dir)
+    let changed = adapter
+        .control(&execution_ref, &append(&request_id, "different"))
+        .await;
+    assert_eq!(
+        (changed.outcome, changed.reason),
+        (
+            ControlOutcome::Rejected,
+            Some(ControlReason::RequestIdReused)
+        )
+    );
+    wait_for("the Claude steer to reach stdin", || {
+        stdin_records(&task_dir).iter().any(|record| {
+            record["type"] == "user"
+                && record["priority"] == "next"
+                && record["message"]["content"] == "steer now"
+        })
+    })
+    .await;
+
+    let paused = adapter.control(&execution_ref, &interrupt("p")).await;
+    assert_eq!(paused.outcome, ControlOutcome::Accepted, "{paused:?}");
+    assert_eq!(paused.round_number, Some(1));
+    assert!(fixture.exited.try_recv().is_err(), "the Session stays live");
+    let records = stdin_records(&task_dir);
+    let control = records
+        .iter()
+        .find(|record| {
+            record["type"] == "control_request" && record["request"]["subtype"] == "interrupt"
+        })
+        .expect("Claude native interrupt control request");
+    assert_eq!(control["request"]["cancel_queued"], true);
+    let events = std::fs::read(task_dir.join("events.jsonl")).unwrap();
+    assert!(String::from_utf8_lossy(&events).contains("\"terminal_reason\": \"aborted_streaming\""));
+
+    // The interrupted session stays live and a later Idle Append resumes it in the same
+    // process without any synthetic prompt.
+    let appended = adapter
+        .control(&execution_ref, &append("next", "continue"))
+        .await;
+    assert_eq!(appended.outcome, ControlOutcome::Accepted, "{appended:?}");
+    assert!(appended.starts_round);
+    wait_for("the continuation prompt", || {
+        stdin_records(&task_dir)
             .iter()
-            .any(|record| record["type"] == "control_response")
+            .filter(|record| record["type"] == "user" && record.get("priority").is_none())
+            .count()
+            >= 2
     })
     .await;
     assert_eq!(adapter.cancel(&execution_ref).await, CancelState::Confirmed);
     ended(&mut fixture).await;
-    let records = stdin_records(&fixture.task_dir);
-    let declined = records
-        .iter()
-        .find(|record| record["type"] == "control_response")
-        .expect("the CLI request is answered");
-    assert_eq!(declined["response"]["subtype"], "error");
-    assert_eq!(declined["response"]["request_id"], "cli-1");
-    let users: Vec<&str> = records
-        .iter()
-        .filter(|record| record["type"] == "user")
-        .map(|record| record["message"]["content"].as_str().unwrap())
-        .collect();
-    assert_eq!(users, ["WAIT here"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn codex_interrupts_the_active_turn_and_rejects_active_follow_ups() {
+async fn claude_rejects_steer_and_interrupt_without_capabilities() {
+    let Some((mut fixture, submitted)) = launch(HarnessKind::Claude, "WAIT here NO_CAPS").await
+    else {
+        return;
+    };
+    let execution_ref = submitted.expect("submit");
+    let task_dir = fixture.task_dir.clone();
+    wait_for("claude init without capabilities", || {
+        std::fs::read(task_dir.join("events.jsonl"))
+            .is_ok_and(|events| String::from_utf8_lossy(&events).contains("\"subtype\": \"init\""))
+    })
+    .await;
+    let steer = fixture
+        .adapter
+        .control(&execution_ref, &append("f", "steer"))
+        .await;
+    assert_eq!(
+        (steer.outcome, steer.reason),
+        (
+            ControlOutcome::Unsupported,
+            Some(ControlReason::NotSupported)
+        )
+    );
+    let paused = fixture
+        .adapter
+        .control(&execution_ref, &interrupt("p"))
+        .await;
+    assert_eq!(
+        (paused.outcome, paused.reason),
+        (
+            ControlOutcome::Unsupported,
+            Some(ControlReason::NotSupported)
+        )
+    );
+    assert_eq!(
+        fixture.adapter.cancel(&execution_ref).await,
+        CancelState::Confirmed
+    );
+    ended(&mut fixture).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_steers_active_turn_and_interrupts_with_expected_turn() {
     let Some((mut fixture, submitted)) = launch(HarnessKind::Codex, "WAIT now").await else {
         return;
     };
@@ -429,16 +530,42 @@ async fn codex_interrupts_the_active_turn_and_rejects_active_follow_ups() {
             .any(|record| record["method"] == "turn/start")
     })
     .await;
-    // The turn id arrives with the turn/start response.
-    wait_for("the turn id", || {
-        stdin_records(&task_dir)
-            .iter()
-            .any(|record| record["method"] == "turn/start")
-    })
-    .await;
-    let follow = adapter.control(&execution_ref, &append("f", "next")).await;
-    assert_eq!(follow.outcome, ControlOutcome::Unsupported);
-    assert_eq!(follow.reason, Some(ControlReason::NotSupported));
+    // Wait until the correlated turn/start response has established the active turn id.
+    let mut accepted = None;
+    for attempt in 0..50 {
+        let message = format!("steer {attempt}");
+        let answer = adapter
+            .control(&execution_ref, &append(&format!("f{attempt}"), &message))
+            .await;
+        if answer.outcome == ControlOutcome::Accepted {
+            accepted = Some((format!("f{attempt}"), message, answer));
+            break;
+        }
+        assert_eq!(
+            (answer.outcome, answer.reason),
+            (ControlOutcome::Rejected, Some(ControlReason::NoActiveTurn)),
+            "steer before the active turn id is a clean no-write rejection: {answer:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let (request_id, message, answer) = accepted.expect("steer accepted on the active turn");
+    assert_eq!(answer.round_number, Some(1));
+    let repeat = adapter
+        .control(&execution_ref, &append(&request_id, &message))
+        .await;
+    assert_eq!(
+        (repeat.outcome, repeat.reason),
+        (answer.outcome, answer.reason),
+        "a repeated request ID returns the recorded outcome"
+    );
+    let steer = stdin_records(&task_dir)
+        .into_iter()
+        .find(|record| record["method"] == "turn/steer")
+        .expect("native turn/steer");
+    assert_eq!(steer["params"]["expectedTurnId"], "tu1");
+    assert_eq!(steer["params"]["input"][0]["text"], message);
+    assert!(steer["params"]["clientUserMessageId"].is_string());
+
     let mut paused = None;
     for attempt in 0..50 {
         let answer = adapter
@@ -460,7 +587,7 @@ async fn codex_interrupts_the_active_turn_and_rejects_active_follow_ups() {
     assert!(fixture.exited.try_recv().is_err(), "the Session stays live");
     assert_eq!(adapter.cancel(&execution_ref).await, CancelState::Confirmed);
     ended(&mut fixture).await;
-    let records = stdin_records(&fixture.task_dir);
+    let records = stdin_records(&task_dir);
     let methods: Vec<&str> = records
         .iter()
         .filter_map(|record| record["method"].as_str())

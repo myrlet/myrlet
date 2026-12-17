@@ -24,8 +24,8 @@ pub struct Span {
 pub enum Command {
     /// Start a turn with this user input.
     Prompt(String),
-    /// Hand a message to the Harness as its native follow-up.
-    FollowUp(String),
+    /// Hand a message to the active native turn as its Harness-native steer.
+    Steer(String),
     /// Ask the Harness to stop the active turn while preserving the Session.
     Interrupt,
     /// Withdraw the Harness's pending native queue (Pi) before an Interrupt.
@@ -86,8 +86,14 @@ pub enum Native {
         text: Option<String>,
         usage: Option<Usage>,
     },
+    /// Native protocol capabilities observed from the Harness (Claude `system/init`).
+    Capabilities { steer: bool, interrupt: bool },
     /// A native turn is running (and, for Codex, its turn id is known).
     TurnStarted,
+    /// An accepted native steer was consumed by the native turn it targeted.
+    SteerConsumed { op: Op },
+    /// An accepted native steer was withdrawn/cancelled without being consumed.
+    SteerCancelled { op: Op },
     /// The turn settled: Pi `agent_settled`, Claude `result`, Codex `turn/completed`.
     /// `interrupted` is true only when native evidence proves an explicit interruption.
     Settled { interrupted: bool },
@@ -116,12 +122,22 @@ pub enum Written {
 pub struct Profile {
     /// Prompts receive a native response (Pi, Codex); Claude user messages do not.
     pub acks_prompt: bool,
-    /// Follow-ups go natively while a turn is active (Pi).
-    pub native_follow_up: bool,
+    /// The Harness has a native active-turn steer operation once capabilities are known.
+    pub native_steer: bool,
+    /// Steer and interrupt support depend on capabilities advertised in `system/init`
+    /// (Claude Code). Until those capabilities arrive both operations are unsupported.
+    pub capability_gated: bool,
+    /// A queued steer that misses its active turn starts the next native turn in the same
+    /// Session (Claude Code) rather than being dropped or withdrawn.
+    pub steer_fallback_next_turn: bool,
+    /// Withdraw the pending native queue before an Interrupt (Pi).
+    pub withdraw_queued_before_interrupt: bool,
     /// Interrupt and turn-scoped commands need the native turn id (Codex).
     pub turn_id_required: bool,
     /// A verified, session-preserving native interruption path exists.
     pub native_interrupt: bool,
+    /// Interrupt success additionally requires a validated native receipt (Claude Code).
+    pub interrupt_receipt_required: bool,
 }
 
 /// How one control answer correlates with a Round.

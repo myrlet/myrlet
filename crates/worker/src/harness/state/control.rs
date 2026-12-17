@@ -64,11 +64,13 @@ impl Machine {
             }
             return;
         }
-        if self.profile.native_follow_up {
-            self.issue(Purpose::FollowUp { call }, Command::FollowUp(text));
+        if self.steer_supported() {
+            // Running Append always uses the Harness-native Steer; there is no buffering,
+            // replay, or fallback to a later prompt.
+            self.issue(Purpose::Steer { call }, Command::Steer(text));
         } else {
-            // While a turn runs, a follow-up stays in the same Round; an unsupported one is
-            // rejected without opening a boundary.
+            // While a turn runs, a steer stays in the same Round; an unsupported version is
+            // rejected without opening a boundary or writing natively.
             self.reply(
                 call,
                 ControlOutcome::Unsupported,
@@ -103,7 +105,7 @@ impl Machine {
             );
             return;
         }
-        if !self.profile.native_interrupt {
+        if !self.interrupt_supported() {
             self.reply(
                 call,
                 ControlOutcome::Unsupported,
@@ -161,8 +163,11 @@ impl Machine {
             return;
         }
         self.pending_interrupt = Some(call);
-        // Pi withdraws its pending native queue before the abort; Codex interrupts directly.
-        if self.profile.native_follow_up {
+        self.interrupt_receipt_confirmed = !self.profile.interrupt_receipt_required;
+        self.interrupt_aborted_observed = false;
+        // Pi withdraws its pending native queue before the abort; Codex and Claude Code
+        // interrupt directly through their native control channels.
+        if self.profile.withdraw_queued_before_interrupt {
             self.issue(Purpose::WithdrawQueue { call }, Command::ClearQueue);
         } else {
             self.issue(Purpose::Interrupt { call }, Command::Interrupt);
