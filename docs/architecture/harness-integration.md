@@ -80,7 +80,7 @@ Structured Task fields (`input`, `expectedOutput`, `externalReferences`, `metada
 
 ## Shipped Hub Prompt
 
-A fresh installation seeds an ordinary, editable Hub Prompt before its first claim. It teaches Progress reporting, synchronization, Result and Deliverable handoff, and completion using the Task runtime facts rather than per-Task paths. The exact initialization, empty-scope, edit, clear, and existing-install rules are owned by [Scoped Prompts and Context](context.md#hub-default-and-empty-scopes). Changing that policy is an ordinary Hub Prompt edit and does not require rebuilding a Worker.
+A fresh installation seeds an ordinary, editable Hub Prompt before its first claim. It teaches Progress reporting, synchronization, Result and Deliverable handoff, and completion using the Task runtime facts rather than per-Task paths. It also tells the Harness to follow a later instruction that changes the goal, scope, rules, or output format, to wait for background work before ending a turn, and to stay within the Task's authority boundaries. The exact initialization, empty-scope, edit, clear, and existing-install rules are owned by [Scoped Prompts and Context](context.md#hub-default-and-empty-scopes). Changing that policy is an ordinary Hub Prompt edit and does not require rebuilding a Worker.
 
 The shipped policy requires a truthful initial Progress report and an update when a step or estimate changes; a short Task may have one step. Missing Progress remains an observation. It never changes Task state, creates a failure verdict, or owns a liveness timer.
 
