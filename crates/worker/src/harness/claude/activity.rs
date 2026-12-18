@@ -344,6 +344,9 @@ impl ClaudeParser {
         timestamp: Option<i64>,
         out: &mut Vec<ActivityEvent>,
     ) {
+        if is_empty_task_notification_result(obj) {
+            return;
+        }
         // The result of the initial `init` is the authoritative session id; an interrupted
         // turn's result must not move the run onto a different session.
         if facts.session_id.is_none() {
@@ -423,13 +426,24 @@ impl ClaudeParser {
     }
 }
 
+/// A batched background-task notification emits one empty `result` before the real
+/// foreground result. It is not a native turn end for either settlement or Activity.
+pub(super) fn is_empty_task_notification_result(obj: &Map<String, Value>) -> bool {
+    obj.get("origin")
+        .and_then(Value::as_object)
+        .and_then(|origin| string_field(origin, "kind"))
+        == Some("task-notification")
+        && obj.get("num_turns").and_then(Value::as_u64) == Some(0)
+}
+
 /// The final-turn outcome from one `result` record.
 ///
 /// `terminal_reason` distinguishes ordinary completion from a provider failure or an abort.
 /// `is_error` is authoritative when the two disagree (a provider failure in 2.1.3xx still
 /// reports `subtype: "success"`, and an error flag on a `completed` reason is contradictory).
-/// A reason this adapter does not know is logged; it becomes `failed` only when the native
-/// error flag is set, and is otherwise left unknown rather than guessed.
+/// A missing reason falls back to `is_error` for older CLIs that omit it; a reason this
+/// adapter does not know is logged, becomes `failed` only when the native error flag is set,
+/// and is otherwise left unknown rather than guessed.
 fn classify_result(is_error: bool, terminal_reason: Option<&str>) -> Option<RunEndOutcome> {
     match terminal_reason {
         Some(reason) if reason.starts_with("aborted") => Some(RunEndOutcome::Interrupted),

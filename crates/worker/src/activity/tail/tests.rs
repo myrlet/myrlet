@@ -56,9 +56,29 @@ fn persist_checkpoint(checkpoint: &ActivityCheckpoint) -> ActivityCheckpoint {
     save_activity_checkpoint(&path, checkpoint).unwrap();
     let bytes = std::fs::read(&path).unwrap();
     assert!(!bytes.is_empty(), "checkpoint file is empty");
-    let restored = load_activity_checkpoint(&path);
+    let restored = load_activity_checkpoint(&path).unwrap();
     assert_eq!(&restored, checkpoint);
     restored
+}
+
+#[test]
+fn a_corrupt_checkpoint_is_rejected_and_a_missing_one_starts_empty() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("activity.json");
+    assert_eq!(
+        load_activity_checkpoint(&path).unwrap(),
+        ActivityCheckpoint::fresh()
+    );
+    std::fs::write(&path, b"{not-json").unwrap();
+    let error = load_activity_checkpoint(&path).unwrap_err();
+    assert!(error.contains("corrupt Activity checkpoint"), "{error}");
+    std::fs::write(
+        &path,
+        br#"{"offset":10,"nextSeq":5,"pending":[],"facts":{},"unexpected":true}"#,
+    )
+    .unwrap();
+    let error = load_activity_checkpoint(&path).unwrap_err();
+    assert!(error.contains("corrupt Activity checkpoint"), "{error}");
 }
 
 #[test]

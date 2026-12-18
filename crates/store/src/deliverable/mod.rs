@@ -45,9 +45,7 @@ pub(crate) fn validate_source_round(
         .optional()?
         .is_some();
     if !exists {
-        return Err(StoreError::invalid(
-            "the source Round does not belong to this Task",
-        ));
+        return Err(StoreError::SourceRoundNotFound);
     }
     Ok(())
 }

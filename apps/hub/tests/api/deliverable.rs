@@ -493,4 +493,5 @@ async fn artifact_and_link_registrations_expose_and_preserve_source_provenance()
     )
     .await;
     assert_eq!(rejected.0, 400, "{}", rejected.1);
+    assert_eq!(rejected.1["field"], "sourceRoundNumber");
 }

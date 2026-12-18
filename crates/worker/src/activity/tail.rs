@@ -77,6 +77,7 @@ struct OpenItem {
 }
 
 pub struct ActivityTailer {
+    kind: HarnessKind,
     parser: ActivityParser,
     /// Correlation key → the `seq` and optional Round bound at first observation.
     seq_by_key: HashMap<String, ItemIdentity>,
@@ -99,14 +100,43 @@ pub struct ActivityTailer {
 
 impl ActivityTailer {
     pub fn new(kind: HarnessKind, checkpoint: ActivityCheckpoint) -> Self {
-        let restored = checkpoint.offset > 0
-            || checkpoint.next_seq > 0
-            || !checkpoint.pending.is_empty()
-            || !checkpoint.terminal.is_empty()
-            || checkpoint.facts != RunFacts::default();
+        let mut tailer = Self {
+            kind,
+            parser: ActivityParser::new(kind),
+            seq_by_key: HashMap::new(),
+            open: HashMap::new(),
+            terminal: HashSet::new(),
+            round_collectors: Vec::new(),
+            task_id: None,
+            shared_boundaries: None,
+            offset: 0,
+            oversized_scan: None,
+            next_seq: 0,
+            finalized: false,
+        };
+        tailer.rewind_to(checkpoint);
+        tailer
+    }
+
+    /// Discard uncommitted in-memory parse progress by restoring an earlier checkpoint,
+    /// keeping the Task binding and one-way boundary channel intact.
+    pub fn rewind_to(&mut self, checkpoint: ActivityCheckpoint) {
+        let ActivityCheckpoint {
+            offset,
+            next_seq,
+            pending,
+            terminal: terminal_entries,
+            facts,
+            rounds,
+        } = checkpoint;
+        let restored = offset > 0
+            || next_seq > 0
+            || !pending.is_empty()
+            || !terminal_entries.is_empty()
+            || facts != RunFacts::default();
         let mut seq_by_key = HashMap::new();
         let mut open = HashMap::new();
-        for pending in checkpoint.pending {
+        for pending in pending {
             let identity = ItemIdentity {
                 seq: pending.item.seq,
                 round_number: pending.item.round_number,
@@ -115,7 +145,7 @@ impl ActivityTailer {
             open.insert(pending.key, OpenItem { item: pending.item });
         }
         let mut terminal = HashSet::new();
-        for tombstone in checkpoint.terminal {
+        for tombstone in terminal_entries {
             if open.contains_key(&tombstone.key) {
                 continue;
             }
@@ -128,24 +158,19 @@ impl ActivityTailer {
             );
             terminal.insert(tombstone.key);
         }
-        let parser = if restored {
-            ActivityParser::restored(kind, checkpoint.facts)
+        self.parser = if restored {
+            ActivityParser::restored(self.kind, facts)
         } else {
-            ActivityParser::new(kind)
+            ActivityParser::new(self.kind)
         };
-        Self {
-            parser,
-            seq_by_key,
-            open,
-            terminal,
-            round_collectors: checkpoint.rounds,
-            task_id: None,
-            shared_boundaries: None,
-            offset: checkpoint.offset,
-            oversized_scan: None,
-            next_seq: checkpoint.next_seq,
-            finalized: false,
-        }
+        self.seq_by_key = seq_by_key;
+        self.open = open;
+        self.terminal = terminal;
+        self.round_collectors = rounds;
+        self.offset = offset;
+        self.oversized_scan = None;
+        self.next_seq = next_seq;
+        self.finalized = false;
     }
 
     /// Bind this tailer to its Task so only collectors bound to that Task can attribute items.

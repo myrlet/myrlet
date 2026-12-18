@@ -378,6 +378,7 @@ impl HubReporter {
                 ReportError::Response {
                     status,
                     code: parsed.as_ref().map(|error| error.error.clone()),
+                    field: parsed.as_ref().and_then(|error| error.field.clone()),
                     message: parsed
                         .map(|error| error.message)
                         .unwrap_or_else(|| format!("Hub returned HTTP {status}")),
@@ -441,5 +442,18 @@ mod tests {
                 ReportError::Response { status: 409, .. }
             ));
         }
+        assert!(matches!(
+            reporter.classify(
+                "BXEGG8W34WTZTRM8",
+                400,
+                br#"{"error":"InvalidInput","message":"m","field":"sourceRoundNumber"}"#,
+            ),
+            ReportError::Response {
+                status: 400,
+                code: Some(code),
+                field: Some(field),
+                ..
+            } if code == "InvalidInput" && field == "sourceRoundNumber"
+        ));
     }
 }

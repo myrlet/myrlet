@@ -747,7 +747,7 @@ async fn deliverable_provenance_is_per_object_and_survives_later_rounds() {
                 T0 + 11,
             )
             .await,
-        Err(StoreError::InvalidInput(_))
+        Err(StoreError::SourceRoundNotFound)
     ));
     assert!(matches!(
         store
@@ -763,7 +763,7 @@ async fn deliverable_provenance_is_per_object_and_survives_later_rounds() {
                 T0 + 11,
             )
             .await,
-        Err(StoreError::InvalidInput(_))
+        Err(StoreError::SourceRoundNotFound)
     ));
     store
         .publish_artifact(

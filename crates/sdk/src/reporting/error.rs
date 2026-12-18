@@ -23,6 +23,7 @@ pub(crate) fn claim_conflict(
         Some(error) if error.error == CONTEXT_TOO_LARGE => Err(ReportError::Response {
             status: 409,
             code: Some(error.error),
+            field: error.field,
             message: error.message,
         }),
         _ => Ok(None),
@@ -53,6 +54,8 @@ pub enum ReportError {
         status: u16,
         /// Stable `error` code from the Hub error body, when parseable.
         code: Option<String>,
+        /// Structured offending body field from the Hub error body, when present.
+        field: Option<String>,
         message: String,
     },
     #[error(transparent)]
@@ -121,6 +124,7 @@ mod tests {
         assert!(ReportError::Response {
             status: 500,
             code: None,
+            field: None,
             message: String::new(),
         }
         .is_retryable());
@@ -128,6 +132,7 @@ mod tests {
             assert!(ReportError::Response {
                 status,
                 code: None,
+                field: None,
                 message: String::new(),
             }
             .is_retryable());
@@ -135,6 +140,7 @@ mod tests {
         assert!(!ReportError::Response {
             status: 400,
             code: None,
+            field: None,
             message: String::new(),
         }
         .is_retryable());

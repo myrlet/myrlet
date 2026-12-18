@@ -37,6 +37,9 @@ pub(crate) enum ActivityDisposition {
     Rejected,
 }
 
+/// The maximum encoded Activity items one in-memory observation window may hold.
+const ACTIVITY_OBSERVATION_WINDOW_BYTES: usize = 4 * 1024 * 1024;
+
 /// Activity state for one Task.
 pub(crate) struct ActivityTracker {
     tailer: ActivityTailer,
@@ -49,6 +52,9 @@ pub(crate) struct ActivityTracker {
     finalized: bool,
     /// No final payload remains to send, including after a permanent refusal.
     final_payload_settled: bool,
+    /// One observation exceeded the bounded window; further Activity is refused so no
+    /// checkpoint can advance past the unrecorded bytes.
+    abandoned: bool,
 }
 
 impl ActivityTracker {
@@ -61,27 +67,39 @@ impl ActivityTracker {
             last_run: None,
             finalized: false,
             final_payload_settled: false,
+            abandoned: false,
         }
     }
 
     /// Parse new complete lines, or finalize the stream once handling has ended.
     pub(crate) fn refresh(&mut self, finish: bool) {
-        if !self.queue.is_empty() {
+        if self.abandoned || !self.queue.is_empty() || self.finalized {
             return;
         }
-        if self.finalized {
-            return;
-        }
+        let prior = self.tailer.checkpoint();
         let batch = if finish {
             self.tailer.finish(&self.events_path)
         } else {
             self.tailer.poll(&self.events_path)
         };
+        if !self.enqueue(batch.items) {
+            // The observation as a whole exceeded the bounded window. Drop it explicitly and
+            // restore the prior parser cursor so no checkpoint can advance past the bytes
+            // whose items were not queued. Activity is observational telemetry; lifecycle,
+            // run-outcome settlement and the raw archive stay independent.
+            self.tailer.rewind_to(prior);
+            self.abandoned = true;
+            tracing::warn!(
+                path = %self.events_path.display(),
+                "Activity observation exceeded the 4 MiB window; refusing further Activity so its checkpoint never skips unqueued bytes"
+            );
+            return;
+        }
         self.finalized = batch.ended;
-        self.enqueue(batch.items);
     }
 
-    fn enqueue(&mut self, items: Vec<ActivityItem>) {
+    fn enqueue(&mut self, items: Vec<ActivityItem>) -> bool {
+        let start = self.queue.len();
         let mut bytes = self
             .queue
             .iter()
@@ -95,11 +113,13 @@ impl ActivityTracker {
                 item
             };
             bytes = bytes.saturating_add(item_wire_len(&item) + 1);
-            if bytes > 4 * 1024 * 1024 {
-                break;
+            if bytes > ACTIVITY_OBSERVATION_WINDOW_BYTES {
+                self.queue.truncate(start);
+                return false;
             }
             self.queue.push(item);
         }
+        true
     }
 
     /// The next bounded upload: an ordered queue prefix whose encoded request fits
@@ -114,6 +134,9 @@ impl ActivityTracker {
         run: Option<RunRecord>,
         max_bytes: usize,
     ) -> Option<ActivityUpload> {
+        if self.abandoned {
+            return None;
+        }
         let run_only = self.queue.is_empty();
         // Skip serialization for ordinary idle polls.
         if run_only && (run.is_none() || (!self.finalized && self.last_run == run)) {
@@ -158,9 +181,10 @@ impl ActivityTracker {
             final_payload && self.finalized && self.queue.is_empty() && run_settled;
     }
 
-    /// Empty items alone do not settle a pending final run.
+    /// Empty items alone do not settle a pending final run. An abandoned observation is
+    /// also terminal telemetry with nothing left to upload or checkpoint.
     pub(crate) fn is_drained(&self) -> bool {
-        self.finalized && self.queue.is_empty() && self.final_payload_settled
+        self.abandoned || (self.finalized && self.queue.is_empty() && self.final_payload_settled)
     }
 
     pub(crate) fn facts(&self) -> &RunFacts {
@@ -499,6 +523,37 @@ mod tests {
         assert_eq!(placeholder.round_number, Some(2));
         assert_eq!(placeholder.parent_seq, Some(3));
         assert_eq!(placeholder.seq, 7);
+    }
+
+    #[test]
+    fn an_observation_over_the_window_is_dropped_without_advancing_the_checkpoint() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("events.jsonl");
+        let blocks = vec![r#"{"type":"text","text":"x"}"#; 40_000].join(",");
+        let line = format!(r#"{{"type":"assistant","message":{{"content":[{blocks}]}}}}"#);
+        std::fs::write(&path, format!("{line}\n")).expect("events");
+        let mut tracker = ActivityTracker::new(
+            ActivityTailer::new(execution::HarnessKind::Claude, ActivityCheckpoint::fresh()),
+            path,
+        );
+        let before = tracker.tailer.checkpoint();
+
+        tracker.refresh(false);
+
+        assert!(tracker.abandoned);
+        assert!(
+            tracker.queue.is_empty(),
+            "the oversized observation is dropped as a whole"
+        );
+        assert_eq!(
+            tracker.tailer.checkpoint(),
+            before,
+            "the cursor and sequence state never advance past the unqueued observation"
+        );
+        assert!(tracker.take_batch(None, 1024).is_none());
+        assert!(tracker.is_drained());
+        tracker.refresh(true);
+        assert_eq!(tracker.tailer.checkpoint(), before);
     }
 
     #[test]
