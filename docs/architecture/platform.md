@@ -47,6 +47,19 @@ Binary names (`hub`, `worker`, `myrlet`) map 1:1 to the [`Dockerfile`](../../Doc
 
 `apps/web` (React/TypeScript/Vite) builds to `apps/web/dist`, which the `hub` build script embeds into the `hub` binary at compile time (no runtime filesystem dependency). UI serving, the `uiEnabled` toggle, and the API-only fallback are owned by [Hub API — Embedded Web UI](hub-api.md#embedded-web-ui-admin-only). The visual and interaction system is owned by [UI Design System](../../DESIGN.md#web-ui-design-system).
 
+### Web Surface Boundary: Observe + Light Actions
+
+The embedded Web UI is intentionally **observation-first with light, low-ceremony actions** rather than a full CRUD or authoring workbench. Heavy creation, orchestration, and scripting belong to the `myrlet` CLI and Owner Agents:
+
+| Domain | In Scope for Web (Observe + Light Actions) | Reserved for CLI / Owner Agents (Out of Web Scope) |
+| --- | --- | --- |
+| **Tasks & Schedules** | Full read-only monitoring (Topology, By Worker, List, Task Detail, Rounds, Activity, Result, Usage, Artifacts/Links download). | Task submission, Bundle import, Draft creation/editing, dependency/graph mutation, live Harness orchestration, and Standalone Schedule authoring. |
+| **Inbox & Space Chat** | Reading the shared Inbox (and target Space Chat timeline, [#386](collaboration.md#space-chat-and-unified-messages)); light actions: read markers, one-shot `#353` decision responses, and lightweight Admin nudges (`@task`) when Space Chat lands. | Bulk forwarding, custom routing loops, and automated watch/dispatch pipelines. |
+| **Coordinator Docs** | First-class Markdown reading of `Space Board`, `Space Memory`, and `Hub Memory` ([#391](collaboration.md#coordinator-only-memory-and-space-board)), with light inline edits or 5-revision rollback when landed. | Automated large-scale synthesis or cross-Space memory compaction. |
+| **Fleet & Spaces** | Viewing Worker health, metrics, grants, Prompts, and target Roles; light administration: Worker approve/revoke, Space catalog & grant updates, scoped Prompt edits, and Admin device approval. | Bulk Worker provisioning, `worker.yaml` authoring, and scripted fleet scaling. |
+
+New Web UI features must satisfy this boundary: prefer clear observability and minimal-friction human intervention over complex forms or workflow builders.
+
 ## Client Surfaces
 
 All clients are thin presentation/automation shells over the Hub HTTP/SSE API; none owns a second Task state machine or scheduler. The Hub evaluates the credential's actual permission tier for every operation.
