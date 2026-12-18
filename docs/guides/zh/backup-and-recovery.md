@@ -19,12 +19,18 @@ Hub 数据库包含 token 验证器，因此请以与在线数据根相同的谨
 
 ## 备份 Hub 数据库与 Artifact
 
-Hub 运行时使用 SQLite 的在线备份，然后复制 Artifact 和归档目录：
+在 Hub 主机上以 OS 管理员身份运行 `myrlet backup --local --output <path.tar.gz>`（经由 `$MYRLET_HOME/hub/admin.sock` 的 Hub-local Root 路径，例如 `sudo env MYRLET_HOME=/var/lib/myrlet myrlet backup --local --output /var/lib/myrlet/hub-backup.tar.gz`）。Hub 会原子写入私有 `0600` 归档，绝不覆盖已存在的目标；Hub 服务身份必须能够写入 `--output`，相对路径按 CLI 的工作目录解析。
 
-```bash
-sqlite3 /var/lib/myrlet/hub/hub.sqlite ".backup '/path/to/backup.sqlite'"
-tar -C /var/lib/myrlet -czf /path/to/hub-files.tar.gz hub/artifacts hub/archives
-```
+`myrlet backup` 通过独立只读连接的 SQLite Online Backup API 为 `hub.sqlite` 生成快照，因此 Hub 在线写入继续时副本依然一致并保留 WAL 模式。`.tar.gz` 中相对于 `$MYRLET_HOME/hub/` 的路径包括：
+
+- `hub.sqlite` —— 一致快照；
+- `hub.yaml` —— 存在时；
+- `archives/<taskId>.gz` 与 `artifacts/<taskId>/<artifactId>` —— 这两个根目录下的每个常规文件；
+- `manifest.json` —— 记录 `createdAtMs`、`hubVersion`、每个归档文件的 `path`、`sizeBytes` 与 `sha256`，并明确列出排除的 `admin.sock` 与 `hub.lock`。
+
+`admin.sock`、`hub.lock`、在线 SQLite 辅助文件（`hub.sqlite-wal`、`hub.sqlite-shm`）以及保留的上传暂存文件（`.myrlet-upload-*`）不会进入归档。解压归档并对照 `manifest.json` 校验每个文件即可验证备份。
+
+在清理或 schema 切换前，可用 `myrlet export --space <id> [--since <ms>] --output <path.jsonl>`（或 `.md` 目标，或 `--format markdown`）以只读方式导出单个 Space 的复盘摘要。它包含 Tasks、Rounds、Usage、Links、Space Chat 与 Inbox 摘要，绝不包含凭据或 token 材料。
 
 以模式 `0600` 单独备份每个 Worker 的 `credentials.json`：
 
@@ -41,7 +47,7 @@ install -m 0600 /var/lib/myrlet-worker/worker/credentials.json /path/to/worker-c
 顺序：停止 Worker、停止 Hub、恢复 Hub 数据库和 Artifact 与归档目录、恢复 Worker 数据根、启动 Hub，然后启动 Worker。请把数据库和 `hub/artifacts/`、`hub/archives/` 一起恢复；未恢复文件的元数据仍会列出，但无法下载。
 
 1. 干净地停止 Worker 和 Hub（`SIGTERM`）。
-2. 把 `hub/hub.sqlite`、`hub/artifacts/` 目录和 `hub/archives/` 目录恢复到 `$MYRLET_HOME/hub/`。
+2. 把 Hub 备份归档解压到 `$MYRLET_HOME/hub/`（或从备份恢复 `hub/hub.sqlite`、`hub/artifacts/` 与 `hub/archives/`），并在启动 Hub 前移除任何已有的 `hub.sqlite-wal` 与 `hub.sqlite-shm` 辅助文件。
 3. 恢复每个 Worker 的 `worker/` 目录，包括 `credentials.json` 和 `tasks/`。
 4. 恢复 `hub.yaml` 和 `worker.yaml`，并保持文件模式为私有。
 5. 启动 Hub，然后启动 Worker。

@@ -25,6 +25,7 @@ fn promoted() -> WorkerUpdateRequest {
     WorkerUpdateRequest {
         permission_tier: Some(PermissionTier::Owner),
         name: None,
+        ..Default::default()
     }
 }
 

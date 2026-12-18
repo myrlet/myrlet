@@ -202,9 +202,17 @@ fn codex_mcp_preserves_bounded_display_safe_result_content_and_failure() {
     assert_eq!(failed.is_error, Some(true));
     assert_eq!(failed.output.as_deref(), Some("permission denied"));
 
-    let bounded = tool("m3").output.as_deref().expect("bounded output");
-    assert!(bounded.len() <= 64 * 1024, "{} bytes", bounded.len());
-    assert!(bounded.contains("…[truncated "), "{bounded:?}");
+    let large = tool("m3");
+    let bounded = large.output.as_deref().expect("bounded output");
+    assert!(
+        bounded.len() <= protocol::MAX_TOOL_OUTPUT_PREVIEW_BYTES,
+        "{} bytes",
+        bounded.len()
+    );
+    assert!(bounded.contains("\n... [truncated "), "{bounded:?}");
+    assert!(bounded.ends_with("tail"), "{bounded:?}");
+    assert_eq!(large.truncated, Some(true));
+    assert_eq!(large.original_bytes, Some((70 * 1024 + 4) as u64));
 }
 
 #[test]
@@ -238,8 +246,15 @@ fn codex_mcp_standard_result_is_error_marks_failure_and_keeps_bounded_text() {
         output.starts_with("MCP tool failed: denied\nMCP tool failed: "),
         "{output:?}"
     );
-    assert!(output.len() <= 64 * 1024, "{} bytes", output.len());
-    assert!(output.contains("…[truncated "), "{output:?}");
+    assert!(
+        output.len() <= protocol::MAX_TOOL_OUTPUT_PREVIEW_BYTES,
+        "{} bytes",
+        output.len()
+    );
+    assert!(output.contains("\n... [truncated "), "{output:?}");
+    assert!(output.ends_with('e'), "{output:?}");
+    assert_eq!(tool.truncated, Some(true));
+    assert!(tool.original_bytes.is_some_and(|bytes| bytes > 70 * 1024));
     assert_eq!(tool.duration_ms, Some(9));
 }
 

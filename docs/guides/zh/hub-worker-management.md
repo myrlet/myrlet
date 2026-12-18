@@ -54,6 +54,23 @@ myrlet --json update worker:<worker-id> \
 
 `--name` 是可选的显示名称。它不改变 Worker 身份，也不创建 Agent 凭据。完整的层级权限表由[主体与权限层级](../../architecture/authorization.md#principals-and-permission-tiers)定义。
 
+## 维护前排空 Worker
+
+要在不中断当前任务的前提下让 Worker 退出轮转，可设置 Hub 侧的 draining 开关：
+
+```bash
+myrlet --json update worker:<worker-id> --draining true
+myrlet --json show worker:<worker-id>
+```
+
+当 `draining` 为 `true` 时，Hub 不再向该 Worker 发送唤醒提示，并拒绝它的新 claim；已领取的 `running` 和 `idle` 任务继续执行、接收实时控制、正常报告和结算，队列中的任务可由其他符合条件的 Worker 领取。`myrlet list workers` 和 `show worker:<id>` 会显示该开关。当 Worker 报告 `activeTasks` 为零后，即可安全地停止或重启它以进行维护或升级。完成后清除开关以立即恢复新 claim：
+
+```bash
+myrlet --json update worker:<worker-id> --draining false
+```
+
+该 Hub 存储的开关在重连和凭据轮换后保留，并在已吊销 Worker 重新配对时重置为 `false`。它不同于[运维](operations.md#drain-与关闭)中描述的进程内 `SIGUSR1` drain。规则由[Worker 信任与批准](../../architecture/authorization.md#worker-trust-and-approval)定义。
+
 ## 轮换与吊销凭据
 
 轮换会立即使之前的凭据失效并关闭活动的 WSS 会话，同时保留权限层级。吊销会移除信任并断开 Worker。重新配对已吊销的 ID 会重新开始信任决定，把层级重置为 `worker`，并清除已存储的清单。规则由[配对与 Worker 凭据](../../architecture/authorization.md#pairing-and-worker-credentials)定义。长生命周期流会重新验证原始凭据，因此被轮换或吊销的凭据会停止接收事件。

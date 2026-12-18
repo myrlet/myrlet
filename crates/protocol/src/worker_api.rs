@@ -110,6 +110,7 @@ mod tests {
             revoked: false,
             approval: WorkerApprovalStatus::Approved,
             permission_tier: PermissionTier::Worker,
+            draining: false,
             last_seen_at_ms: None,
             active_tasks: 0,
             inventory: None,

@@ -49,6 +49,7 @@ fn config(ui_enabled: bool, home: &tempfile::TempDir) -> HubConfig {
         shutdown_timeout_ms: 1_000,
         ui_enabled,
         archive_retention_days: None,
+        webhooks: Vec::new(),
     }
 }
 
@@ -77,6 +78,7 @@ pub async fn start_with_config(adjust: impl FnOnce(&mut HubConfig)) -> Hub {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let _wakeup = hub::spawn_wakeup_loop(&state);
+    let _webhooks = hub::spawn_webhook_loop(&state);
     let served = state.clone();
     tokio::spawn(async move { axum::serve(listener, build_router(served)).await.unwrap() });
     Hub {

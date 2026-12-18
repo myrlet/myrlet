@@ -15,17 +15,21 @@ async fn update_worker_sets_each_present_attribute() {
             "owner",
             "--name",
             "Builder",
+            "--draining",
+            "true",
         ],
         &url,
     )
     .await;
     assert!(human.contains("PermissionTier: owner"), "{human}");
     assert!(human.contains("Name: Builder"), "{human}");
+    assert!(human.contains("Draining: true"), "{human}");
     let patch = hub.all().pop().unwrap();
     assert_eq!(patch.method, "PATCH");
     assert_eq!(patch.path, "/v1/workers/0000000000000000");
     assert_eq!(patch.body["permissionTier"], "owner");
     assert_eq!(patch.body["name"], "Builder");
+    assert_eq!(patch.body["draining"], true);
     assert!(patch.body.get("roles").is_none());
 
     // `--name` alone leaves the tier untouched (absent, not null).
@@ -37,7 +41,25 @@ async fn update_worker_sets_each_present_attribute() {
     let patch = hub.all().pop().unwrap();
     assert_eq!(patch.body["name"], "Rename");
     assert!(patch.body.get("permissionTier").is_none());
+    assert!(patch.body.get("draining").is_none());
     assert!(patch.body.get("roles").is_none());
+
+    // `--draining` alone toggles the Hub-side switch and the list/detail views show it.
+    let (human, _) = ok(
+        &["update", "worker:0000000000000000", "--draining", "false"],
+        &url,
+    )
+    .await;
+    assert!(human.contains("Draining: false"), "{human}");
+    let patch = hub.all().pop().unwrap();
+    assert_eq!(patch.body["draining"], false);
+    assert!(patch.body.get("permissionTier").is_none());
+    assert!(patch.body.get("name").is_none());
+
+    let (listed, _) = ok(&["list", "workers"], &url).await;
+    assert!(listed.contains("DRAINING"), "{listed}");
+    let (shown, _) = ok(&["show", "worker:0000000000000000"], &url).await;
+    assert!(shown.contains("Draining: false"), "{shown}");
 
     let (code, _, err) = ok_err(&["update", "worker:0000000000000000"], &url).await;
     assert_eq!(code, ExitCode::from(2u8));

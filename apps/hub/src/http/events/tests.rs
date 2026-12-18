@@ -15,6 +15,7 @@ fn test_state() -> (HubState, WorkerId) {
         shutdown_timeout_ms: 1_000,
         ui_enabled: false,
         archive_retention_days: None,
+        webhooks: Vec::new(),
     };
     let store = Arc::new(store::HubStore::open_in_memory().unwrap());
     let state = HubState::new(config, store);
@@ -88,6 +89,7 @@ fn task_definition(title: &str) -> protocol::TaskDefinition {
         source_task_id: None,
         dependencies: Vec::new(),
         space_id: protocol::SpaceId::new("general"),
+        priority: protocol::TaskPriority::Normal,
         tags: Vec::new(),
         title: title.into(),
         prompt: "p".into(),

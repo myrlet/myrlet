@@ -1,8 +1,9 @@
 //! Hub configuration: `MYRLET_HOME` and the optional `hub/hub.yaml`.
 //!
-//! Only `bindAddr`, `uiEnabled`, `shutdownTimeoutMs`, and optional `archiveRetentionDays`
-//! are configurable, and they come from `hub/hub.yaml` alone; every other bound is a fixed
-//! constant from `storage.md#fixed-constants`. Environment variables never override the file.
+//! Only `bindAddr`, `uiEnabled`, `shutdownTimeoutMs`, optional `archiveRetentionDays`, and
+//! the static `webhooks` list are configurable, and they come from `hub/hub.yaml` alone;
+//! every other bound is a fixed constant from `storage.md#fixed-constants`. Environment
+//! variables never override the file.
 
 use std::net::SocketAddr;
 use std::path::Path;
@@ -11,6 +12,7 @@ use protocol::{verify_private_file, MyrletHome};
 use serde::Deserialize;
 
 use crate::error::ConfigError;
+use crate::webhooks::{self, RawWebhook, Webhook};
 
 const BIND_ADDR: &str = "127.0.0.1:4140";
 pub(crate) const MAX_BODY_BYTES: usize = protocol::MAX_REQUEST_BODY_BYTES;
@@ -41,6 +43,8 @@ pub struct HubConfig {
     pub ui_enabled: bool,
     /// Optional archive file retention in days; `None` keeps confirmed archives forever.
     pub archive_retention_days: Option<u64>,
+    /// Validated static outbound webhooks; empty disables all webhook delivery.
+    pub webhooks: Vec<Webhook>,
 }
 
 /// The keys `hub/hub.yaml` accepts; any other key is rejected.
@@ -51,6 +55,8 @@ struct FileConfig {
     shutdown_timeout_ms: Option<u64>,
     ui_enabled: Option<bool>,
     archive_retention_days: Option<u64>,
+    #[serde(default)]
+    webhooks: Vec<RawWebhook>,
 }
 
 impl HubConfig {
@@ -71,12 +77,15 @@ impl HubConfig {
         if file.archive_retention_days == Some(0) {
             return Err(ConfigError::InvalidArchiveRetentionDays);
         }
+        let webhooks =
+            webhooks::config::validate(file.webhooks).map_err(ConfigError::InvalidWebhook)?;
         Ok(Self {
             bind_addr,
             home,
             shutdown_timeout_ms: file.shutdown_timeout_ms.unwrap_or(SHUTDOWN_TIMEOUT_MS),
             ui_enabled: file.ui_enabled.unwrap_or(true),
             archive_retention_days: file.archive_retention_days,
+            webhooks,
         })
     }
 }

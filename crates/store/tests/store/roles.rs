@@ -483,3 +483,73 @@ async fn role_name_and_tag_bounds_stay_submittable() {
     assert_eq!(task.tags.len(), protocol::MAX_TAGS);
     assert!(task.tags.contains(&"role:too-many".to_string()));
 }
+
+#[tokio::test]
+async fn role_priority_default_applies_unless_the_submit_sets_one() {
+    let store = HubStore::open_in_memory().unwrap();
+    let name = RoleName::new("urgent-dev").unwrap();
+    let stored = store
+        .put_role(
+            name.clone(),
+            role_request(serde_json::json!({"priority": "high"})),
+            T0,
+        )
+        .await
+        .unwrap();
+    assert_eq!(stored.priority, protocol::TaskPriority::High);
+    let plain = store
+        .put_role(
+            RoleName::new("plain").unwrap(),
+            role_request(serde_json::json!({})),
+            T0,
+        )
+        .await
+        .unwrap();
+    assert_eq!(plain.priority, protocol::TaskPriority::Normal);
+
+    let inherited: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Inherited priority",
+        "prompt": "body",
+        "role": "urgent-dev"
+    }))
+    .unwrap();
+    let inherited = store
+        .create_task("role-priority".into(), inherited, Coordinator::Admin, T0)
+        .await
+        .unwrap()
+        .0;
+    let task = store.get_task(inherited.id.clone()).await.unwrap();
+    assert_eq!(task.task.priority, protocol::TaskPriority::High);
+    let summary = store
+        .list_tasks(list_limit(10))
+        .await
+        .unwrap()
+        .tasks
+        .into_iter()
+        .find(|summary| summary.id == inherited.id)
+        .unwrap();
+    assert_eq!(summary.priority, protocol::TaskPriority::High);
+
+    // An explicitly submitted priority wins over the Role default.
+    let explicit: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Explicit priority",
+        "prompt": "body",
+        "role": "urgent-dev",
+        "priority": "low"
+    }))
+    .unwrap();
+    let explicit = store
+        .create_task(
+            "role-priority-explicit".into(),
+            explicit,
+            Coordinator::Admin,
+            T0 + 1,
+        )
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(
+        store.get_task(explicit.id).await.unwrap().task.priority,
+        protocol::TaskPriority::Low
+    );
+}

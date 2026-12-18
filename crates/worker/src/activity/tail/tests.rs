@@ -765,22 +765,22 @@ fn a_real_capture_with_multiple_native_turns_keeps_its_complete_round_output() {
     let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh());
     let batch = drain(&mut tailer, &events);
 
-    let turns = |phase| {
-        batch
-            .items
-            .iter()
-            .filter(|item| {
-                matches!(&item.data, ActivityData::Lifecycle(data)
-                    if data.scope == protocol::LifecycleScope::Turn && data.phase == phase)
-            })
-            .count()
-    };
-    assert_eq!(
-        turns(protocol::LifecyclePhase::Start),
-        2,
-        "both native turns remain distinct inside one Round"
+    assert!(
+        batch.items.iter().all(|item| !matches!(
+            &item.data,
+            ActivityData::Lifecycle(data) if data.scope == protocol::LifecycleScope::Turn
+        )),
+        "plain per-LLM-step Turn boundaries are filtered from the timeline"
     );
-    assert_eq!(turns(protocol::LifecyclePhase::End), 2);
+    assert!(
+        batch.items.iter().any(|item| matches!(
+            &item.data,
+            ActivityData::Lifecycle(data)
+                if data.scope == protocol::LifecycleScope::Session
+                    && data.phase == protocol::LifecyclePhase::Start
+        )),
+        "the Session boundary remains in the timeline"
+    );
 
     assert!(
         batch.items.iter().any(|item| matches!(

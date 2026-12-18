@@ -23,6 +23,12 @@ pub enum Command {
     List(ListCommand),
     Show(ShowCommand),
     Download(DownloadCommand),
+    /// Write one Hub-local Root backup archive of the Hub data root.
+    Backup {
+        output: String,
+    },
+    /// Read-only export of one Space as JSONL or Markdown.
+    Export(ExportCommand),
     Create(CreateCommand),
     Update(UpdateCommand),
     Answer(AnswerCommand),
@@ -67,7 +73,9 @@ impl Command {
             | Self::Show(_)
             | Self::Download(_)
             | Self::Stats { .. }
-            | Self::Watch { .. } => false,
+            | Self::Watch { .. }
+            | Self::Backup { .. }
+            | Self::Export(_) => false,
             Self::Create(
                 CreateCommand::Task { .. }
                 | CreateCommand::Message { .. }
@@ -106,6 +114,9 @@ impl Command {
             }
             Self::Create(CreateCommand::WebToken) => Some(LocalAdminCommand::WebTokenCreate),
             Self::Create(CreateCommand::Credential) => Some(LocalAdminCommand::CredentialIssue),
+            Self::Backup { output } => Some(LocalAdminCommand::Backup {
+                output: output.clone(),
+            }),
             Self::Auth(command) => command.local_admin(),
             _ => None,
         }
@@ -245,6 +256,30 @@ pub struct DownloadCommand {
     pub output: String,
 }
 
+/// The output format of `myrlet export`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportFormat {
+    Jsonl,
+    Markdown,
+}
+
+impl ExportFormat {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Jsonl => "jsonl",
+            Self::Markdown => "markdown",
+        }
+    }
+}
+
+/// `export --space <id> [--since <ms>] --output <path>`.
+pub struct ExportCommand {
+    pub space_id: protocol::SpaceId,
+    pub since_ms: Option<i64>,
+    pub output: String,
+    pub format: ExportFormat,
+}
+
 /// `answer message:<id> --choice-id <id> | --text <text>`.
 pub struct AnswerCommand {
     pub id: String,
@@ -282,6 +317,7 @@ pub enum CreateCommand {
         title: String,
         prompt: Option<String>,
         space_id: Option<protocol::SpaceId>,
+        priority: protocol::TaskPriority,
     },
     /// One Role blueprint read from --file or built from role flags.
     Role {
@@ -322,6 +358,7 @@ pub enum UpdateCommand {
         idempotency_key: Option<String>,
         dependencies: Option<Vec<protocol::Dependency>>,
         space_id: Option<protocol::SpaceId>,
+        priority: Option<protocol::TaskPriority>,
         title: Option<String>,
         prompt: Option<String>,
         routing: Box<TaskRoutingUpdate>,
@@ -341,6 +378,7 @@ pub enum UpdateCommand {
         id: String,
         permission_tier: Option<PermissionTier>,
         name: Option<String>,
+        draining: Option<bool>,
     },
     Space {
         id: String,
@@ -419,6 +457,7 @@ pub enum TasksCommand {
         definition: Option<Box<protocol::TaskDefinition>>,
         role: Option<protocol::RoleName>,
         handle: Option<protocol::TaskHandle>,
+        priority: Option<protocol::TaskPriority>,
     },
     /// Manually release an existing draft Task.
     Trigger {

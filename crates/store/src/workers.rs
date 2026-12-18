@@ -34,6 +34,8 @@ pub struct WorkerRow {
     pub approval: WorkerApprovalStatus,
     /// Server-controlled tier of this Worker principal; never supplied by a client.
     pub permission_tier: PermissionTier,
+    /// Hub-side operational switch: while `true` the Worker claims no new Tasks.
+    pub draining: bool,
     /// Admin-set optional display name; never part of `worker.yaml`.
     pub name: Option<String>,
     pub inventory_json: Option<String>,
@@ -54,7 +56,7 @@ impl WorkerRow {
 
     /// Whether the Hub may accept a new claim from this Worker.
     pub fn may_claim(&self) -> bool {
-        !self.revoked && self.approval == WorkerApprovalStatus::Approved
+        !self.revoked && self.approval == WorkerApprovalStatus::Approved && !self.draining
     }
 
     /// The Worker's latest reported inventory, when it ever reported one.
@@ -71,6 +73,7 @@ type RawWorker = (
     i64,
     String,
     String,
+    i64,
     Option<String>,
     Option<String>,
     Option<i64>,
@@ -78,7 +81,7 @@ type RawWorker = (
     Option<i64>,
 );
 
-const WORKER_COLUMNS: &str = "worker_id, revoked, approval, permission_tier, name, \
+const WORKER_COLUMNS: &str = "worker_id, revoked, approval, permission_tier, draining, name, \
      inventory_json, last_seen_at_ms, created_at_ms, rotated_at_ms";
 
 fn map_worker(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawWorker> {
@@ -92,6 +95,7 @@ fn map_worker(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawWorker> {
         row.get(6)?,
         row.get(7)?,
         row.get(8)?,
+        row.get(9)?,
     ))
 }
 
@@ -123,11 +127,12 @@ fn to_worker_row(raw: RawWorker) -> Result<WorkerRow, StoreError> {
         revoked: raw.1 != 0,
         approval: parse_approval(&raw.2)?,
         permission_tier: parse_permission_tier(&raw.3)?,
-        name: raw.4,
-        inventory_json: raw.5,
-        last_seen_at_ms: raw.6,
-        created_at_ms: raw.7,
-        rotated_at_ms: raw.8,
+        draining: raw.4 != 0,
+        name: raw.5,
+        inventory_json: raw.6,
+        last_seen_at_ms: raw.7,
+        created_at_ms: raw.8,
+        rotated_at_ms: raw.9,
     })
 }
 

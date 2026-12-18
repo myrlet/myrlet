@@ -8,7 +8,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use protocol::{
     CancelState, ExecutorKind, RunRecord, SlotId, SpaceId, TaskDefinition, TaskHandle, TaskId,
-    TaskStatus, WorkerId,
+    TaskPriority, TaskStatus, WorkerId,
 };
 
 use crate::error::{stored_id, StoreError};
@@ -17,7 +17,7 @@ macro_rules! task_columns {
     ($($extra:literal),* $(,)?) => {
         concat!(
             "t.id, t.parent_task_id, t.root_task_id, t.depth, t.source_task_id, t.space_id, t.handle, \
-             t.title, t.status, t.owner_worker_id, t.created_by_worker_id, t.cancel_state, t.cancel_reason, t.deliverable_result_sha256, \
+             t.priority, t.title, t.status, t.owner_worker_id, t.created_by_worker_id, t.cancel_state, t.cancel_reason, t.deliverable_result_sha256, \
              t.deliverable_result_observed_at_ms, t.deliverable_result_recorded_at_ms, \
              t.created_at_ms, t.updated_at_ms, \
              t.finished_at_ms, t.terminal_at_ms, t.archived_at_ms"
@@ -84,6 +84,8 @@ pub struct TaskRow {
     pub source_task_id: Option<TaskId>,
     pub space_id: SpaceId,
     pub handle: Option<TaskHandle>,
+    /// Claim ordering priority, stored as its numeric rank in the dedicated column.
+    pub priority: TaskPriority,
     pub title: String,
     /// Stored definition fields that have no dedicated Task column. The column-backed
     /// `title`, `spaceId`, `parentTaskId`, `sourceTaskId`, and dependency edges are never
@@ -156,6 +158,7 @@ impl TaskRow {
             &self.title,
             &self.space_id,
             self.handle.as_ref(),
+            self.priority,
             self.parent_task_id.as_ref(),
             self.source_task_id.as_ref(),
         )
@@ -174,6 +177,7 @@ pub(crate) fn definition_payload(def: &TaskDefinition) -> Result<String, StoreEr
         "dependencies",
         "title",
         "spaceId",
+        "priority",
         "parentTaskId",
         "sourceTaskId",
         "handle",
@@ -189,6 +193,7 @@ pub(crate) fn stored_definition(
     title: &str,
     space_id: &SpaceId,
     handle: Option<&TaskHandle>,
+    priority: TaskPriority,
     parent_task_id: Option<&TaskId>,
     source_task_id: Option<&TaskId>,
 ) -> Result<TaskDefinition, StoreError> {
@@ -203,6 +208,10 @@ pub(crate) fn stored_definition(
     object.insert(
         "spaceId".to_string(),
         serde_json::Value::String(space_id.as_str().to_owned()),
+    );
+    object.insert(
+        "priority".to_string(),
+        serde_json::Value::String(priority.as_str().to_owned()),
     );
     object.insert(
         "parentTaskId".to_string(),
@@ -283,6 +292,8 @@ fn read_row(row: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<TaskRow> {
             })
             .transpose()?,
         title: row.get("title")?,
+        priority: TaskPriority::from_rank(row.get::<_, i64>("priority")?)
+            .ok_or_else(|| corrupt("priority", "stored priority rank is out of range"))?,
         definition_json: if full {
             row.get("definition_json")?
         } else {

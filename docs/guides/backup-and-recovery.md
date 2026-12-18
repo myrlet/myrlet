@@ -19,12 +19,18 @@ The Hub database contains token verifiers, so protect backups with the same care
 
 ## Back up the Hub database and Artifacts
 
-Use SQLite's online backup while the Hub is running, then copy the Artifact and Archive directories:
+On the Hub host as the OS administrator, run `myrlet backup --local --output <path.tar.gz>` (the Hub-local Root path over `$MYRLET_HOME/hub/admin.sock`, for example `sudo env MYRLET_HOME=/var/lib/myrlet myrlet backup --local --output /var/lib/myrlet/hub-backup.tar.gz`). The Hub writes a private `0600` archive atomically and never overwrites an existing destination; the Hub service identity must be able to write `--output`, and a relative path resolves against the CLI's working directory.
 
-```bash
-sqlite3 /var/lib/myrlet/hub/hub.sqlite ".backup '/path/to/backup.sqlite'"
-tar -C /var/lib/myrlet -czf /path/to/hub-files.tar.gz hub/artifacts hub/archives
-```
+`myrlet backup` snapshots `hub.sqlite` with the SQLite Online Backup API from a separate read-only connection, so the copy is consistent and retains WAL mode while live Hub writes continue. The `.tar.gz` contains, relative to `$MYRLET_HOME/hub/`:
+
+- `hub.sqlite` — the consistent snapshot;
+- `hub.yaml` — when present;
+- `archives/<taskId>.gz` and `artifacts/<taskId>/<artifactId>` — every regular file under those roots;
+- `manifest.json` — `createdAtMs`, `hubVersion`, and each archived file's `path`, `sizeBytes`, and `sha256`, plus the explicitly excluded `admin.sock` and `hub.lock`.
+
+`admin.sock`, `hub.lock`, live SQLite sidecars (`hub.sqlite-wal`, `hub.sqlite-shm`), and reserved in-progress upload staging files (`.myrlet-upload-*`) are not archived. Verify a backup by extracting it and checking every file against `manifest.json`.
+
+Before a cleanup or schema cutover, export one Space as a read-only retrospective summary with `myrlet export --space <id> [--since <ms>] --output <path.jsonl>` (or a `.md` destination, or `--format markdown`). It includes Tasks, Rounds, Usage, Links, Space Chat, and the Inbox summary and never includes credentials or token material.
 
 Back up each Worker's `credentials.json` separately with mode `0600`:
 
@@ -41,7 +47,7 @@ Restoring each Worker's `worker/tasks/` directory matters for Result and Round r
 Order: stop Workers, stop the Hub, restore the Hub database and Artifact/Archive directories, restore Worker data roots, start the Hub, then start the Workers. Restore the database and `hub/artifacts/` and `hub/archives/` together; files that were not restored stay listed but cannot be downloaded.
 
 1. Stop Workers and the Hub cleanly (`SIGTERM`).
-2. Restore `hub/hub.sqlite`, the `hub/artifacts/` directory, and the `hub/archives/` directory into `$MYRLET_HOME/hub/`.
+2. Extract the Hub backup archive into `$MYRLET_HOME/hub/` (or restore `hub/hub.sqlite`, `hub/artifacts/`, and `hub/archives/` from your backup), removing any pre-existing `hub.sqlite-wal` and `hub.sqlite-shm` sidecars before the Hub starts.
 3. Restore each Worker's `worker/` directory, including `credentials.json` and `tasks/`.
 4. Restore `hub.yaml` and `worker.yaml`, keeping file modes private.
 5. Start the Hub, then the Workers.

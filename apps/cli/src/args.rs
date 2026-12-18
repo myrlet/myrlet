@@ -20,8 +20,8 @@ mod task;
 
 pub use command::{
     AnswerCommand, AuthCommand, ChatCommand, ChatListCommand, ChatPostCommand, Command,
-    CreateCommand, DeleteCommand, DownloadCommand, ListCommand, ShowCommand, TasksCommand,
-    UpdateCommand,
+    CreateCommand, DeleteCommand, DownloadCommand, ExportCommand, ExportFormat, ListCommand,
+    ShowCommand, TasksCommand, UpdateCommand,
 };
 use locator::{canonical_space, canonical_task, task_target, tokens, worker_id, Target};
 
@@ -136,6 +136,46 @@ enum Verb {
         /// Destination path; an existing file is never overwritten
         #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
         output: String,
+    },
+    /// Write a consistent Hub backup archive (.tar.gz) of the Hub data root
+    ///
+    /// The Hub copies hub.sqlite through the SQLite Online Backup API from a separate
+    /// read-only connection, so live writes proceed in WAL mode, then archives hub.sqlite,
+    /// hub.yaml, archives/, artifacts/, and a manifest.json of sizes and SHA-256s.
+    /// admin.sock and hub.lock are excluded. A relative --output resolves against the
+    /// caller's cwd; the Hub service identity writes the destination, which must not exist.
+    ///
+    /// Credential: Hub-local Root with --local, on the Hub host as the OS administrator.
+    Backup {
+        /// Destination tar.gz path; an existing file is never overwritten
+        #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        output: String,
+        /// Run as Hub-local Root over hub/admin.sock
+        #[arg(long)]
+        local: bool,
+    },
+    /// Export one Space as a JSONL or Markdown retrospective summary
+    ///
+    /// Reads only public Hub read endpoints; the output contains Tasks, Rounds, Usage,
+    /// Links, Space Chat, and the Inbox summary, and never credentials or token material.
+    /// The --output extension selects JSONL (.jsonl) or Markdown (.md); --format overrides it.
+    /// --since <ms> keeps Tasks updated, Rounds started, or Space Chat messages created at
+    /// or after the Unix-ms timestamp.
+    ///
+    /// Credential: Owner or Admin.
+    Export {
+        /// Space to export
+        #[arg(long, value_name = "ID", value_parser = canonical_space)]
+        space: protocol::SpaceId,
+        /// Unix-ms lower bound on Task/Round/Space-Chat timestamps
+        #[arg(long, value_name = "MS")]
+        since: Option<i64>,
+        /// Destination file; an existing file is never overwritten
+        #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        output: String,
+        /// Explicit output format: jsonl or markdown
+        #[arg(long, value_name = "FORMAT", value_parser = tokens(&["jsonl", "markdown"], |raw| matches!(raw, "jsonl" | "markdown").then(|| raw.to_string())))]
+        format: Option<String>,
     },
     /// Create a draft Task, Inbox message, space:<id>, capability:<name>, role:<name>, schedule, credential, webtoken, or password
     ///

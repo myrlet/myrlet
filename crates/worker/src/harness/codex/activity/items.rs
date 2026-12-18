@@ -170,9 +170,11 @@ impl CodexParser {
                     .get("command")
                     .map(|command| serde_json::json!({"command":command}))
                     .or_else(|| previous_tool.and_then(|data| data.input.clone()));
-                let output = string_field(item, "aggregatedOutput")
-                    .map(str::to_owned)
-                    .or_else(|| previous_tool.and_then(|data| data.output.clone()));
+                let (output, truncated, original_bytes) =
+                    match string_field(item, "aggregatedOutput") {
+                        Some(text) => (Some(text.to_owned()), None, None),
+                        None => prior_output(previous_tool),
+                    };
                 tool_call_event(
                     Some(key),
                     p::ToolCallData {
@@ -180,6 +182,8 @@ impl CodexParser {
                         name: kind.into(),
                         input,
                         output,
+                        truncated,
+                        original_bytes,
                         is_error: command_is_error(item),
                         duration_ms: item.get("durationMs").and_then(Value::as_u64),
                         progress: previous_tool.and_then(|data| data.progress.clone()),
@@ -196,6 +200,8 @@ impl CodexParser {
                         name: kind.into(),
                         input,
                         output: None,
+                        truncated: None,
+                        original_bytes: None,
                         is_error: native_tool_is_error(item),
                         duration_ms: item.get("durationMs").and_then(Value::as_u64),
                         progress: previous_tool.and_then(|data| data.progress.clone()),
@@ -217,10 +223,13 @@ impl CodexParser {
                     .or_else(|| item.get("input"))
                     .and_then(|value| input_value(Some(value)))
                     .or_else(|| previous_tool.and_then(|data| data.input.clone()));
-                let output = if terminal {
-                    mcp_tool_output(item)
+                let (output, truncated, original_bytes) = if terminal {
+                    match mcp_tool_output(item) {
+                        Some(output) => (Some(output), None, None),
+                        None => prior_output(previous_tool),
+                    }
                 } else {
-                    None
+                    (None, None, None)
                 };
                 tool_call_event(
                     Some(key),
@@ -232,6 +241,8 @@ impl CodexParser {
                         name,
                         input,
                         output,
+                        truncated,
+                        original_bytes,
                     },
                 )
             }
@@ -366,8 +377,16 @@ fn generic_tool(
             name,
             input,
             output,
+            truncated: None,
+            original_bytes: None,
         },
     )
+}
+
+fn prior_output(previous: Option<&p::ToolCallData>) -> (Option<String>, Option<bool>, Option<u64>) {
+    previous.map_or((None, None, None), |data| {
+        (data.output.clone(), data.truncated, data.original_bytes)
+    })
 }
 
 fn message_text(event: &Option<ActivityEvent>) -> Option<String> {

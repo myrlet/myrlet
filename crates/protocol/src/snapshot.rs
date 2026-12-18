@@ -8,7 +8,7 @@ use crate::inventory::ExecutorKind;
 use crate::inventory::WorkerInventory;
 use crate::metrics::WorkerMetricsSummary;
 use crate::round::RoundStats;
-use crate::task::{BlockingDependency, CancelState, SubtreeCounts};
+use crate::task::{BlockingDependency, CancelState, SubtreeCounts, TaskPriority};
 use crate::trust::{PermissionTier, WorkerApprovalStatus};
 
 /// One Worker as it appears in the Global Snapshot and the Worker list.
@@ -26,6 +26,8 @@ pub struct SnapshotWorker {
     pub approval: WorkerApprovalStatus,
     /// Server-controlled tier of this Worker principal; never supplied by the client.
     pub permission_tier: PermissionTier,
+    /// Hub-stored operational switch: while `true` this Worker claims no new Tasks.
+    pub draining: bool,
     pub last_seen_at_ms: Option<i64>,
     /// Tasks this Worker currently claims and that are not yet terminal.
     pub active_tasks: u64,
@@ -42,9 +44,9 @@ pub struct SnapshotWorker {
 }
 
 impl SnapshotWorker {
-    /// Approved and unrevoked, regardless of connectivity.
+    /// Approved, unrevoked, and not draining, regardless of connectivity.
     pub fn is_schedulable(&self) -> bool {
-        !self.revoked && self.approval == WorkerApprovalStatus::Approved
+        !self.revoked && self.approval == WorkerApprovalStatus::Approved && !self.draining
     }
 
     /// Whether this Worker may receive new work right now: schedulable and online.
@@ -68,6 +70,9 @@ pub struct SnapshotTaskSummary {
     #[serde(default)]
     pub blocked_by: Vec<BlockingDependency>,
     pub space_id: SpaceId,
+    /// Claim ordering priority, always present on a summary.
+    #[serde(default)]
+    pub priority: TaskPriority,
     pub title: String,
     #[serde(flatten)]
     pub state: crate::TaskState,
@@ -133,6 +138,7 @@ mod tests {
             revoked: false,
             approval: WorkerApprovalStatus::Approved,
             permission_tier: PermissionTier::Worker,
+            draining: false,
             last_seen_at_ms: None,
             active_tasks: 1,
             inventory: Some(WorkerInventory {
@@ -163,6 +169,7 @@ mod tests {
         );
         assert_eq!(value["workers"][0]["approval"], "approved");
         assert_eq!(value["workers"][0]["permissionTier"], "worker");
+        assert_eq!(value["workers"][0]["draining"], false);
         assert_eq!(value["workers"][0]["activeTasks"], 1);
         assert_eq!(value["workers"][0]["inventory"]["slots"], 4);
         assert_eq!(value["workers"][0]["unknownCapabilities"][0], "gone");
@@ -183,6 +190,7 @@ mod tests {
             dependencies: Vec::new(),
             blocked_by: Vec::new(),
             space_id: SpaceId::new("general"),
+            priority: crate::TaskPriority::Normal,
             title: "t".into(),
             state: crate::TaskState::Execution(crate::TaskStatus::Running),
             created_at_ms: 1,

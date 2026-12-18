@@ -47,6 +47,29 @@ myrlet --json watch
 
 Task 与 Round 的变化会发布 `task.lifecycle` 失效提示。把它当作重读任务和 `rounds` 的信号；它不是持久事件日志，不携带可重放的负载，漏掉一次提示也不会改变已存储的事实。
 
+## 出站 Webhook
+
+Hub 可以把少量高信噪比事件以 HTTP POST 投递到 `$MYRLET_HOME/hub/hub.yaml` 中静态声明的外部端点。该列表只在启动时读取：修改后需要重启 Hub。事件集合、签名、重试边界与 URL 安全规则由[Hub 出站 Webhook](../../architecture/webhooks.md) 定义；签名密钥只保存在该私有文件中，绝不会被记录到日志或通过 API 返回。
+
+```yaml
+webhooks:
+  - id: ops-alerts
+    url: https://hooks.example.com/myrlet
+    secret: replace-with-a-long-random-value
+    events: [task.failed, inbox.decision_created, chat.owner_mentioned, worker.offline, worker.pending_approval]
+  - id: local-test
+    url: http://127.0.0.1:9000/hook
+    events: [inbox.message_created]
+```
+
+每次投递都是 JSON `POST`，携带 `X-Myrlet-Event`、`X-Myrlet-Event-Id`；配置了 `secret` 时还会携带 `X-Myrlet-Signature-256: sha256=<hex>`。请对原始请求体精确校验签名后再信任内容，并按 `eventId` 去重——同一次事件的重试会复用同一个 `eventId`：
+
+```bash
+printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | cut -d' ' -f1
+```
+
+接收端在 10 秒内返回 2xx 即完成；否则 Hub 会分别在 1 秒、5 秒、15 秒后重试，之后丢弃该事件并在 Hub 日志中写入警告。投递会校验 TLS、忽略代理环境变量且绝不跟随重定向：3xx 响应会在同一配置 URL 上按失败重试，而不会请求其 `Location` 目标。投递是异步、尽力而为且无序的：响应慢或失败的接收端不会阻塞 Hub 请求，Hub 重启也不会保留待投递事件。请以 Hub API（`show`、`list` 或 `watch`）作为状态的权威来源。
+
 ## 恢复 Admin 访问
 
 Admin 凭据是每设备且可吊销的。如果最后一个 Admin CLI 凭据丢失，或共享 Web 登录凭据丢失或泄露，请在 Hub 主机上通过 `$MYRLET_HOME/hub/admin.sock` 使用 Hub Local Root 恢复（只接受操作系统管理员；受支持主机上的 UID 0）：
@@ -77,9 +100,11 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 
 Hub 和 Worker 把日志写入 `stdout`/`stderr`，交给 supervisor（`systemd`、`launchd`、Docker）。布局和文件权限由[存储、配置与运行时状态](../../architecture/storage.md#data-root-myrlet_home)定义。
 
+要在清理前留存或检查某个 Space，`myrlet export --space <id> --output <path>` 会写出只读 JSONL 或 Markdown 摘要，包含该 Space 的 Tasks、Rounds、Usage、Links、Space Chat 与 Inbox 摘要且不含凭据。`myrlet backup --local --output <path.tar.gz>` 会归档 Hub 数据库快照、配置、Archive 与 Artifact 及 SHA-256 清单；参见[备份与恢复](backup-and-recovery.md#备份-hub-数据库与-artifact)。
+
 ## Drain 与关闭
 
-**Drain** 会让 Worker 退出轮转而无需停止它。向 Worker 进程发送 `SIGUSR1`。在 drain 状态下，Worker 忽略唤醒且不接受新 claim，但保留其 WSS 会话、心跳、取消处理和飞行中的任务，直到它们完成。Drain 仅存在于内存中；重启会清除它。规则由 [Drain 模式](../../architecture/worker-protocol.md#drain-mode)定义。
+**Drain** 会让 Worker 退出轮转而无需停止它。两个独立开关都可以实现：Hub 侧的 `myrlet update worker:<worker-id> --draining true`（由 `list workers` 和 `show worker:<id>` 显示，用 `--draining false` 清除；参见 [Hub 与 Worker 管理](hub-worker-management.md#维护前排空-worker)）让 Hub 不再唤醒该 Worker 或接受它的新 claim，同时已有任务继续运行；Worker 本地的 `SIGUSR1` 则在进程内忽略唤醒并拒绝新 claim。两种情况下 Worker 都保留其 WSS 会话、心跳、取消处理和飞行中的任务（包括 idle manual 执行），直到它们完成。Worker 本地信号仅存在于内存中，重启会清除它；Hub 侧开关则持续生效，直到 Admin 清除它或已吊销 Worker 重新配对。规则由 [Drain 模式](../../architecture/worker-protocol.md#drain-mode)和 [Hub 配置的 draining](../../architecture/worker-protocol.md#hub-configured-draining)定义。
 
 **关闭**会停止进程。收到 `SIGTERM` 或 `SIGINT` 时，Hub 停止接受变更并最多用 `shutdownTimeoutMs` 排空飞行中的请求；Worker 关闭 WSS、停止接受 claim、最多用 `shutdownTimeoutMs` 排空活动工作、回收自己拥有的进程组、在网络提交前持久化任何待发送的生命周期报告，并在不伪造 `finished` 报告的情况下退出。当你只想停止接收新工作时，drain 是更温和的步骤。
 
@@ -128,4 +153,4 @@ kill -HUP <worker-pid>
 
 ## 保持 Hub 与 Worker 一致
 
-预发布版本不提供混合版本的线上兼容性。请一起升级 Hub 与 Worker：停止 Worker、停止 Hub、备份状态、部署新二进制、先启动 Hub 再启动 Worker，并验证握手以及一个提交的任务达到 `finished`。参见[备份与恢复](backup-and-recovery.md)。
+预发布版本不提供混合版本的线上兼容性。请一起升级 Hub 与 Worker：先排空每个 Worker（执行 `--draining true`，等待 `activeTasks` 变为 `0`），停止 Worker、停止 Hub、备份状态、部署新二进制、先启动 Hub 再启动 Worker，清除 draining，并验证握手以及一个提交的任务被领取、开启 Round 并达到 `finished`。参见[备份与恢复](backup-and-recovery.md)。

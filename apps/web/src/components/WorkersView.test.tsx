@@ -46,6 +46,7 @@ function Harness({ initial }: { readonly initial: readonly WorkerRecord[] }) {
         workerId,
         permissionTier: request.permissionTier ?? "worker",
         name: request.name ?? null,
+        draining: request.draining ?? false,
       })}
       onFetchWorkerDetail={async (workerId) =>
         workerDetail(workers.find((worker) => worker.workerId === workerId) ?? makeWorker(workerId))
@@ -201,6 +202,7 @@ describe("WorkersView one-time credential", () => {
           workerId,
           permissionTier: request.permissionTier ?? "worker",
           name: request.name ?? null,
+          draining: request.draining ?? false,
         })}
         onFetchWorkerDetail={async (workerId) => ({
           ...workerDetail(workerId === richWorker.workerId ? richWorker : pendingWorker),
@@ -267,7 +269,12 @@ describe("WorkersView live detail refresh", () => {
         onApproveWorker={async () => undefined}
         onRotateWorker={async () => ({ workerId: ALPHA.workerId, credential: ROTATED })}
         onRevokeWorker={async () => undefined}
-        onUpdateWorker={async (workerId) => ({ workerId, permissionTier: "worker", name: null })}
+        onUpdateWorker={async (workerId) => ({
+          workerId,
+          permissionTier: "worker",
+          name: null,
+          draining: false,
+        })}
         onFetchWorkerDetail={fetchDetail}
         onSelectTask={() => undefined}
         onOpenPairing={() => undefined}

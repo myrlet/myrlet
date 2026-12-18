@@ -119,6 +119,7 @@ async fn run_command(state: HubState, command: LocalAdminCommand) -> LocalAdminR
 fn safe_message(error: &store::StoreError) -> String {
     match error {
         store::StoreError::NotFound => "no such credential".into(),
+        store::StoreError::InvalidInput(message) => message.clone(),
         store::StoreError::WebAdminTokenNotProvisioned => {
             "no Web login credential exists yet; create one first".into()
         }
@@ -183,6 +184,7 @@ mod tests {
             shutdown_timeout_ms: 1_000,
             ui_enabled: false,
             archive_retention_days: None,
+            webhooks: Vec::new(),
         };
         let state = crate::state::HubState::new(
             config,
@@ -240,6 +242,7 @@ mod tests {
             shutdown_timeout_ms: 1_000,
             ui_enabled: false,
             archive_retention_days: None,
+            webhooks: Vec::new(),
         };
         let state = crate::state::HubState::new(
             config,

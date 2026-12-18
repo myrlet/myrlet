@@ -54,7 +54,8 @@ wire_tokens! {
 /// `PATCH /v1/workers/{id}` request; omitted fields retain their stored values.
 ///
 /// Admin only. `name` is a Worker attribute; `permissionTier` cannot be `admin`,
-/// which has no Worker representation.
+/// which has no Worker representation. `draining` is the Hub-side operational switch
+/// that refuses new claims for the Worker without affecting its existing Tasks.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkerUpdateRequest {
@@ -62,6 +63,8 @@ pub struct WorkerUpdateRequest {
     pub permission_tier: Option<PermissionTier>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draining: Option<bool>,
 }
 
 impl WorkerUpdateRequest {
@@ -83,6 +86,7 @@ pub struct WorkerUpdateResponse {
     pub worker_id: WorkerId,
     pub permission_tier: PermissionTier,
     pub name: Option<String>,
+    pub draining: bool,
 }
 
 /// `worker.updated` event payload: the Worker and which fields changed.
@@ -171,8 +175,10 @@ mod tests {
         assert_eq!(empty, WorkerUpdateRequest::default());
         assert_eq!(empty.validate(), Ok(()));
         let request: WorkerUpdateRequest =
-            serde_json::from_str(r#"{"permissionTier":"owner","name":"builder"}"#).unwrap();
+            serde_json::from_str(r#"{"permissionTier":"owner","name":"builder","draining":true}"#)
+                .unwrap();
         assert_eq!(request.permission_tier, Some(PermissionTier::Owner));
+        assert_eq!(request.draining, Some(true));
         assert_eq!(request.validate(), Ok(()));
         assert!(
             serde_json::from_str::<WorkerUpdateRequest>(r#"{"permissionTier":"admin"}"#).is_err()
@@ -200,10 +206,12 @@ mod tests {
             worker_id: WorkerId::new("0000000000000000").unwrap(),
             permission_tier: PermissionTier::Owner,
             name: Some("builder".into()),
+            draining: true,
         };
         let value = serde_json::to_value(&response).unwrap();
         assert_eq!(value["permissionTier"], "owner");
         assert_eq!(value["name"], "builder");
+        assert_eq!(value["draining"], true);
         let event = WorkerUpdatedPayload {
             worker_id: WorkerId::new("0000000000000000").unwrap(),
             changed_fields: vec!["name".into()],

@@ -62,6 +62,10 @@ pub(crate) struct Hub {
     pub(crate) inbox_page_delay: Arc<Mutex<Option<std::time::Duration>>>,
     /// Per-Task rows returned by `GET /v1/inbox/summary`.
     pub(crate) inbox_summary: Arc<Mutex<Vec<Value>>>,
+    /// Deliverable links returned by a full Task read when set.
+    pub(crate) task_links: Arc<Mutex<Option<Vec<Value>>>>,
+    /// Usage injected into each Round returned by `GET /v1/tasks/:id/rounds` when set.
+    pub(crate) round_usage: Arc<Mutex<Option<Value>>>,
     /// Upcoming retryable `503` replies for `GET /v1/inbox` cursor (later-page) reads.
     pub(crate) inbox_page_failures: Arc<Mutex<usize>>,
 
@@ -257,6 +261,8 @@ pub(crate) fn router(hub: Hub) -> Router {
     let inbox_page_size = Arc::clone(&hub.inbox_page_size);
     let inbox_page_delay = Arc::clone(&hub.inbox_page_delay);
     let inbox_summary = Arc::clone(&hub.inbox_summary);
+    let task_links = Arc::clone(&hub.task_links);
+    let round_usage = Arc::clone(&hub.round_usage);
     let inbox_page_failures = Arc::clone(&hub.inbox_page_failures);
     let fleet_page_size = Arc::clone(&hub.fleet_page_size);
     let fleet_page_delay = Arc::clone(&hub.fleet_page_delay);
@@ -696,19 +702,30 @@ pub(crate) fn router(hub: Hub) -> Router {
         )
         .route(
             "/v1/tasks/:id/rounds",
-            get(
-                |axum::extract::Path(id): axum::extract::Path<String>,
-                 axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>| async move {
-                    let mut page = round_page();
-                    page["rounds"][0]["taskId"] = json!(id);
-                    page["rounds"][1]["taskId"] = json!(id);
-                    if query.contains_key("after") {
-                        page["rounds"] = json!([]);
-                        page["nextAfter"] = Value::Null;
+            get({
+                let round_usage = Arc::clone(&round_usage);
+                move |axum::extract::Path(id): axum::extract::Path<String>,
+                      axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>| {
+                    let round_usage = Arc::clone(&round_usage);
+                    async move {
+                        let mut page = round_page();
+                        page["rounds"][0]["taskId"] = json!(id);
+                        page["rounds"][1]["taskId"] = json!(id);
+                        if let Some(usage) = round_usage.lock().unwrap().clone() {
+                            if let Some(rounds) = page["rounds"].as_array_mut() {
+                                for round in rounds {
+                                    round["usage"] = usage.clone();
+                                }
+                            }
+                        }
+                        if query.contains_key("after") {
+                            page["rounds"] = json!([]);
+                            page["nextAfter"] = Value::Null;
+                        }
+                        Json(page)
                     }
-                    Json(page)
-                },
-            ),
+                }
+            }),
         )
         .route(
             "/v1/tasks/:id/rounds/:number",
@@ -1050,6 +1067,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                 let rejected_request_ids = Arc::clone(&rejected_request_ids);
                 let released_claims = Arc::clone(&released_claims);
                 let task_settled = Arc::clone(&task_settled);
+                let task_links = Arc::clone(&task_links);
                 async move {
                     let _in_flight =
                         ReadInFlight::enter(task_reads_in_flight, task_reads_max_in_flight);
@@ -1117,6 +1135,9 @@ pub(crate) fn router(hub: Hub) -> Router {
                             "sizeBytes": artifact.size_bytes,
                             "sha256": artifact.sha256,
                         }]);
+                    }
+                    if let Some(links) = task_links.lock().unwrap().clone() {
+                        read["task"]["deliverable"]["links"] = json!(links);
                     }
                     Json(read).into_response()
                 }
@@ -1278,6 +1299,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                         "workerId": "0000000000000000",
                         "permissionTier": permission_tier,
                         "name": body.get("name").cloned().unwrap_or(Value::Null),
+                        "draining": body.get("draining").cloned().unwrap_or(Value::Bool(false)),
                     }))
                 },
             ),

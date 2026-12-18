@@ -47,6 +47,8 @@ pub enum LocalAdminCommand {
     WebPasswordCreate { verifier: String },
     /// Replace the Web login credential with an operator-chosen passphrase verifier.
     WebPasswordRotate { verifier: String },
+    /// Write a consistent tar.gz backup of the Hub data root to `output`.
+    Backup { output: String },
 }
 
 impl std::fmt::Debug for LocalAdminCommand {
@@ -71,6 +73,7 @@ impl LocalAdminCommand {
             Self::WebTokenRotate => "web_token_rotate",
             Self::WebPasswordCreate { .. } => "web_password_create",
             Self::WebPasswordRotate { .. } => "web_password_rotate",
+            Self::Backup { .. } => "backup",
         }
     }
 
@@ -81,6 +84,23 @@ impl LocalAdminCommand {
             Self::WebPasswordCreate { .. } | Self::WebPasswordRotate { .. }
         )
     }
+}
+
+/// The compact receipt of one completed Hub-local Root backup.
+///
+/// The per-file SHA-256 and size list lives in the archive's `manifest.json`; this receipt
+/// stays small enough for the bounded local reply line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupSummary {
+    /// Destination `.tar.gz` path the Hub wrote.
+    pub output: String,
+    /// Number of archived files, excluding `manifest.json`.
+    pub files: u32,
+    /// Archive byte size.
+    pub bytes: u64,
+    /// Lowercase hex SHA-256 of the complete `.tar.gz` archive.
+    pub sha256: String,
 }
 
 /// One local Root reply. `ok` is `false` for a refused operation; the message is safe text.
@@ -106,6 +126,9 @@ pub struct LocalAdminReply {
     /// A newly issued per-device Admin CLI credential, present once and never persisted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admin_credential: Option<IssueAdminCredentialResponse>,
+    /// Receipt of one completed `backup` operation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup: Option<BackupSummary>,
 }
 
 impl LocalAdminReply {
@@ -119,6 +142,7 @@ impl LocalAdminReply {
             credentials: Vec::new(),
             web_admin_token: None,
             admin_credential: None,
+            backup: None,
         }
     }
 
@@ -153,6 +177,7 @@ impl std::fmt::Debug for LocalAdminReply {
                 "admin_credential",
                 &self.admin_credential.as_ref().map(|_| "<redacted>"),
             )
+            .field("backup", &self.backup.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -281,6 +306,39 @@ mod tests {
         let refused = LocalAdminReply::refused(&LocalAdminCommand::RevokeAll, "denied");
         assert!(!refused.ok);
         assert!(refused.issued_token().is_none());
+    }
+
+    #[test]
+    fn backup_command_and_receipt_use_canonical_camel_case() {
+        let command = LocalAdminCommand::Backup {
+            output: "/var/lib/myrlet/hub-backup.tar.gz".into(),
+        };
+        assert_eq!(command.kind(), "backup");
+        assert_eq!(
+            serde_json::to_value(&command).unwrap(),
+            serde_json::json!({
+                "operation": "backup",
+                "output": "/var/lib/myrlet/hub-backup.tar.gz",
+            })
+        );
+        let reply = LocalAdminReply {
+            backup: Some(BackupSummary {
+                output: "/var/lib/myrlet/hub-backup.tar.gz".into(),
+                files: 4,
+                bytes: 2048,
+                sha256: "abc123".into(),
+            }),
+            ..LocalAdminReply::ok(&command, "backup written")
+        };
+        let value = serde_json::to_value(&reply).unwrap();
+        assert_eq!(value["operation"], "backup");
+        assert_eq!(
+            value["backup"]["output"],
+            "/var/lib/myrlet/hub-backup.tar.gz"
+        );
+        assert_eq!(value["backup"]["files"], 4);
+        assert_eq!(value["backup"]["bytes"], 2048);
+        assert_eq!(value["backup"]["sha256"], "abc123");
     }
 
     #[test]

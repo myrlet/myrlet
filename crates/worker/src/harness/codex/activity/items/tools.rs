@@ -3,9 +3,7 @@
 use protocol as p;
 use serde_json::{Map, Value};
 
-use crate::activity::{bounded, first_string, string_field, ActivityEvent};
-
-const MAX_TOOL_OUTPUT_BYTES: usize = 64 * 1024;
+use crate::activity::{first_string, string_field, ActivityEvent};
 
 /// Item types that keep open/terminal correlation across `item/started`, progress and
 /// `item/completed` observations.
@@ -98,7 +96,7 @@ pub(super) fn mcp_tool_output(item: &Map<String, Value>) -> Option<String> {
         (None, Some(error)) => error,
         (None, None) => return None,
     };
-    Some(bounded(text, MAX_TOOL_OUTPUT_BYTES))
+    Some(text)
 }
 
 /// Extract only display-safe text blocks from MCP `result.content`; binary/image/resource

@@ -628,8 +628,15 @@ fn empty_task_notification_results_do_not_close_the_active_turn() {
             )
         })
         .count();
-    assert_eq!(turn_ends, 1, "only the foreground result closes the turn");
-    assert_eq!(facts.end_outcome, Some(p::RunEndOutcome::Completed));
+    assert_eq!(
+        turn_ends, 0,
+        "the plain successful Turn End is filtered from Activity"
+    );
+    assert_eq!(
+        facts.end_outcome,
+        Some(p::RunEndOutcome::Completed),
+        "only the foreground result closes the turn"
+    );
 
     let only_notification = [
         json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),

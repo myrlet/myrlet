@@ -221,6 +221,8 @@ fn every_payload_serializes_under_only_the_documented_data_key() {
                 name: "WebFetch".into(),
                 input: Some(serde_json::json!({"url":"https://example.com"})),
                 output: Some("ok".into()),
+                truncated: None,
+                original_bytes: None,
             }),
         ),
         ActivityItem::new(
@@ -406,4 +408,247 @@ fn usage_accumulation_keeps_unknowns_apart_from_observed_zeroes_and_reasoning_is
     assert_eq!(total.input_tokens, Some(16));
     assert_eq!(total.output_tokens, Some(32));
     assert_eq!(total.reasoning_tokens, Some(7));
+}
+
+#[test]
+fn tool_output_preview_is_utf8_safe_head_and_tail_bounded_with_metadata() {
+    let mut small = ToolCallData {
+        status: ActivityStatus::Completed,
+        duration_ms: None,
+        is_error: None,
+        progress: None,
+        name: "Bash".into(),
+        input: None,
+        output: Some("short output".into()),
+        truncated: None,
+        original_bytes: None,
+    };
+    small.bound_output_preview();
+    assert_eq!(small.output.as_deref(), Some("short output"));
+    assert_eq!(small.truncated, None);
+    assert_eq!(small.original_bytes, None);
+
+    let head = "HEAD-".to_owned() + &"a".repeat(4000);
+    let tail = "b".repeat(4000) + "-TAIL";
+    // Multibyte characters straddle both cut points; the result must stay valid UTF-8.
+    let original = format!("{head}汉字文本{}", tail);
+    let original_len = original.len() as u64;
+    let mut data = ToolCallData {
+        status: ActivityStatus::Completed,
+        duration_ms: None,
+        is_error: None,
+        progress: None,
+        name: "Bash".into(),
+        input: None,
+        output: Some(original.clone()),
+        truncated: None,
+        original_bytes: None,
+    };
+    data.bound_output_preview();
+    let preview = data.output.as_deref().expect("bounded preview");
+    assert!(original.len() > MAX_TOOL_OUTPUT_PREVIEW_BYTES);
+    assert!(
+        preview.len() <= MAX_TOOL_OUTPUT_PREVIEW_BYTES,
+        "{}",
+        preview.len()
+    );
+    assert!(preview.starts_with("HEAD-"));
+    assert!(preview.ends_with("-TAIL"));
+    assert!(preview.contains("\n... [truncated "), "{preview:?}");
+    assert_eq!(data.truncated, Some(true));
+    assert_eq!(data.original_bytes, Some(original_len));
+    // The reported omitted count matches the bytes dropped from the original.
+    let omitted_marker = preview
+        .split("... [truncated ")
+        .nth(1)
+        .and_then(|rest| rest.split(" bytes]").next())
+        .expect("omitted marker");
+    let marker_at = preview.find("\n... [truncated ").unwrap();
+    let tail_len = preview.len()
+        - marker_at
+        - "\n... [truncated ".len()
+        - omitted_marker.len()
+        - " bytes] ...\n".len();
+    let omitted: u64 = omitted_marker.parse().unwrap();
+    assert_eq!(
+        omitted,
+        original_len - (marker_at as u64) - (tail_len as u64)
+    );
+
+    let value = serde_json::to_value(&data).unwrap();
+    assert_eq!(value["truncated"], true);
+    assert_eq!(value["originalBytes"], original_len);
+    assert_eq!(serde_json::from_value::<ToolCallData>(value).unwrap(), data);
+
+    // Already bounded output is idempotent.
+    let once = data.clone();
+    data.bound_output_preview();
+    assert_eq!(data, once);
+}
+
+#[test]
+fn tool_output_preview_bounds_a_100kb_output() {
+    let original = format!("HEAD{}TAIL", "x".repeat(100 * 1024));
+    let mut data = ToolCallData {
+        status: ActivityStatus::Completed,
+        duration_ms: Some(12),
+        is_error: Some(false),
+        progress: Some("done".into()),
+        name: "commandExecution".into(),
+        input: Some(serde_json::json!({"command":"big"})),
+        output: Some(original.clone()),
+        truncated: None,
+        original_bytes: None,
+    };
+    data.bound_output_preview();
+    let output = data.output.as_deref().unwrap();
+    assert!(output.len() <= MAX_TOOL_OUTPUT_PREVIEW_BYTES);
+    assert!(output.starts_with("HEAD"));
+    assert!(output.ends_with("TAIL"));
+    assert_eq!(data.truncated, Some(true));
+    assert_eq!(data.original_bytes, Some(original.len() as u64));
+    let persisted =
+        serde_json::to_string(&ActivityItem::new(0, ActivityData::ToolCall(data))).unwrap();
+    assert!(
+        persisted.len() <= 8 * 1024,
+        "bounded item serializes to {} bytes",
+        persisted.len()
+    );
+}
+
+#[test]
+fn plain_per_step_lifecycle_boundaries_are_distinguished_from_substantive_ones() {
+    let lifecycle = |scope, phase, stop_reason: Option<&str>, aborted, will_retry| LifecycleData {
+        scope,
+        phase,
+        stop_reason: stop_reason.map(str::to_owned),
+        will_retry,
+        aborted,
+    };
+    assert!(lifecycle(
+        LifecycleScope::Turn,
+        LifecyclePhase::Start,
+        None,
+        None,
+        None
+    )
+    .is_plain_step_boundary());
+    assert!(
+        lifecycle(LifecycleScope::Turn, LifecyclePhase::End, None, None, None)
+            .is_plain_step_boundary()
+    );
+    for reason in ["completed", "success", "stop", "end_turn"] {
+        assert!(
+            lifecycle(
+                LifecycleScope::Turn,
+                LifecyclePhase::End,
+                Some(reason),
+                None,
+                None
+            )
+            .is_plain_step_boundary(),
+            "{reason}"
+        );
+    }
+    assert!(!lifecycle(
+        LifecycleScope::Turn,
+        LifecyclePhase::End,
+        Some("failed"),
+        None,
+        None
+    )
+    .is_plain_step_boundary());
+    assert!(!lifecycle(
+        LifecycleScope::Turn,
+        LifecyclePhase::End,
+        Some("interrupted"),
+        None,
+        None
+    )
+    .is_plain_step_boundary());
+    assert!(!lifecycle(
+        LifecycleScope::Turn,
+        LifecyclePhase::End,
+        Some("completed"),
+        Some(true),
+        None
+    )
+    .is_plain_step_boundary());
+    assert!(!lifecycle(
+        LifecycleScope::Turn,
+        LifecyclePhase::End,
+        Some("completed"),
+        None,
+        Some(true)
+    )
+    .is_plain_step_boundary());
+    for scope in [LifecycleScope::Session, LifecycleScope::Agent] {
+        assert!(!lifecycle(scope, LifecyclePhase::Start, None, None, None).is_plain_step_boundary());
+        assert!(!lifecycle(scope, LifecyclePhase::End, None, None, None).is_plain_step_boundary());
+        assert!(
+            !lifecycle(scope, LifecyclePhase::Settled, None, None, None).is_plain_step_boundary()
+        );
+    }
+    assert!(!lifecycle(
+        LifecycleScope::Turn,
+        LifecyclePhase::Settled,
+        None,
+        None,
+        None
+    )
+    .is_plain_step_boundary());
+}
+
+#[test]
+fn fit_output_preview_reshrinks_an_existing_preview_without_double_marking() {
+    let original = format!("HEAD{}TAIL", "\u{1b}".repeat(120_000));
+    let original_len = original.len() as u64;
+    let mut data = ToolCallData {
+        status: ActivityStatus::Completed,
+        duration_ms: None,
+        is_error: None,
+        progress: None,
+        name: "Bash".into(),
+        input: None,
+        output: Some(original),
+        truncated: None,
+        original_bytes: None,
+    };
+    data.bound_output_preview();
+    let bounded = data.output.as_deref().expect("worker preview");
+    assert_eq!(bounded.matches("[truncated ").count(), 1);
+    assert_eq!(data.original_bytes, Some(original_len));
+
+    let minimum = data.minimum_output_preview_budget().expect("output");
+    let mut too_small = data.clone();
+    assert!(!too_small.fit_output_preview(minimum - 1));
+    assert_eq!(too_small, data);
+    let mut exact = data.clone();
+    assert!(exact.fit_output_preview(minimum));
+    assert!(exact.output.as_ref().unwrap().len() <= minimum);
+    assert_eq!(exact.original_bytes, Some(original_len));
+
+    assert!(data.fit_output_preview(1024));
+    let fitted = data.output.as_deref().expect("fitted preview");
+    assert!(fitted.len() <= 1024, "{} bytes", fitted.len());
+    assert!(fitted.starts_with("HEAD"));
+    assert!(fitted.ends_with("TAIL"));
+    assert_eq!(fitted.matches("[truncated ").count(), 1, "{fitted:?}");
+    assert_eq!(data.truncated, Some(true));
+    assert_eq!(data.original_bytes, Some(original_len));
+
+    // Re-fitting at an equal budget is a no-op; an impossible budget leaves it untouched.
+    let once = data.clone();
+    assert!(data.fit_output_preview(1024));
+    assert_eq!(data, once);
+    assert!(!data.fit_output_preview(4));
+    assert_eq!(data, once);
+
+    let item = ActivityItem::new(0, ActivityData::ToolCall(data));
+    let serialized = serde_json::to_string(&item).unwrap();
+    assert!(
+        serialized.len() <= crate::MAX_TOOL_CALL_PAYLOAD_BYTES,
+        "serialized item is {} bytes",
+        serialized.len()
+    );
 }

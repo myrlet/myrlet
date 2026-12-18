@@ -67,6 +67,7 @@ pub(super) async fn update<W: Write>(
         idempotency_key,
         dependencies,
         space_id,
+        priority,
         title,
         prompt,
         routing,
@@ -90,6 +91,9 @@ pub(super) async fn update<W: Write>(
     }
     if space_id.is_some() {
         update.space_id = space_id;
+    }
+    if priority.is_some() {
+        update.priority = priority;
     }
     if title.is_some() {
         update.title = title;
@@ -134,6 +138,7 @@ pub(super) async fn create_draft<W: Write>(
         title,
         prompt,
         space_id,
+        priority,
     } = command
     else {
         return Err(CliError::Runtime(
@@ -147,6 +152,7 @@ pub(super) async fn create_draft<W: Write>(
         source_task_id: None,
         dependencies: Vec::new(),
         space_id: space_id.unwrap_or_else(protocol::default_space_id),
+        priority,
         tags: Vec::new(),
         title,
         prompt: prompt.unwrap_or_default(),
@@ -219,6 +225,7 @@ pub(super) async fn coordinate<W: Write>(
             definition,
             role,
             handle,
+            priority,
         } => {
             let mut definition = match (file, definition) {
                 (Some(path), _) => read_json(&path)?,
@@ -234,6 +241,10 @@ pub(super) async fn coordinate<W: Write>(
             }
             if let Some(handle) = handle {
                 definition.handle = Some(handle);
+            }
+            if let Some(priority) = priority {
+                definition.priority = priority;
+                definition.presence.priority = true;
             }
             let key = idempotency_key.unwrap_or_else(new_key);
             let record = client

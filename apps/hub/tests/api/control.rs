@@ -944,3 +944,55 @@ async fn concurrent_appends_serialize_through_one_task_gate() {
     .await;
     assert_eq!(second.await.unwrap().1["outcome"], "accepted");
 }
+
+#[tokio::test]
+async fn a_draining_worker_still_receives_control_for_its_claimed_task() {
+    let hub = start().await;
+    let (worker_id, _credential, mut socket, task_id) = claimed(&hub).await;
+    let (status, body) = hub
+        .patch_admin(
+            &format!("/v1/workers/{worker_id}"),
+            Some(r#"{"draining":true}"#),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["draining"], true);
+
+    // Append still relays to the draining Worker's current connection.
+    let append = spawn_request(&hub, "POST", &task_id, ADMIN, Some(APPEND));
+    let frame = next_control(&mut socket).await;
+    assert_eq!(frame["payload"]["operation"], "append");
+    assert_eq!(frame["payload"]["requestId"], "req_append");
+    let message_id = frame["messageId"].as_str().unwrap().to_owned();
+    let reply = json!({
+        "taskId": task_id, "requestId": "req_append", "operation": "append",
+        "outcome": "accepted", "startsRound": false,
+    });
+    send_json(
+        &mut socket,
+        control_result(&worker_id, Some(&message_id), reply),
+    )
+    .await;
+    let (status, body, _) = append.await.unwrap();
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["outcome"], "accepted");
+
+    // Close also relays; draining only refuses new claims.
+    let close = spawn_request(&hub, "POST", &task_id, ADMIN, Some(CLOSE));
+    let frame = next_control(&mut socket).await;
+    assert_eq!(frame["payload"]["operation"], "close");
+    assert_eq!(frame["payload"]["requestId"], "req_close");
+    let message_id = frame["messageId"].as_str().unwrap().to_owned();
+    let reply = json!({
+        "taskId": task_id, "requestId": "req_close", "operation": "close",
+        "outcome": "accepted", "startsRound": false,
+    });
+    send_json(
+        &mut socket,
+        control_result(&worker_id, Some(&message_id), reply),
+    )
+    .await;
+    let (status, body, _) = close.await.unwrap();
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["outcome"], "accepted");
+}

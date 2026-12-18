@@ -11,17 +11,17 @@ use super::support::{parse, PI};
 fn pi_stream_reconciles_tool_representations_and_counts_completed_edits() {
     let (events, facts) = parse(execution::HarnessKind::Pi, PI);
 
-    // Session, agent and turn boundaries.
-    for scope in [
-        p::LifecycleScope::Session,
-        p::LifecycleScope::Agent,
-        p::LifecycleScope::Turn,
-    ] {
+    // Session and Agent boundaries remain; plain per-step Turn boundaries are filtered.
+    for scope in [p::LifecycleScope::Session, p::LifecycleScope::Agent] {
         assert!(events.iter().any(|event| matches!(
             event.data,
             p::ActivityData::Lifecycle(ref data) if data.scope == scope
         )));
     }
+    assert!(events.iter().all(|event| !matches!(
+        event.data,
+        p::ActivityData::Lifecycle(ref data) if data.scope == p::LifecycleScope::Turn
+    )));
 
     // Bash runs in both turns; the assistant tool block, `tool_execution_*` and the
     // `toolResult` message all collapse onto one row per call.

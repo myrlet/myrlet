@@ -47,6 +47,29 @@ Subscribe with `myrlet --json watch`. Refresh the Snapshot and visible Tasks on 
 
 Task and Round changes publish a `task.lifecycle` invalidation hint. Treat it as a signal to reread the Task and `rounds`; it is not a durable event log, carries no payload for replay, and a missed hint changes nothing about the stored facts.
 
+## Outbound webhooks
+
+The Hub can POST a small set of high-signal events to external HTTP endpoints declared statically in `$MYRLET_HOME/hub/hub.yaml`. The list is read at startup only: after editing it, restart the Hub. The event set, signing, retry bounds, and URL safety rules are owned by [Hub outbound webhooks](../architecture/webhooks.md); the signing secret stays in that private file and is never logged or returned by the API.
+
+```yaml
+webhooks:
+  - id: ops-alerts
+    url: https://hooks.example.com/myrlet
+    secret: replace-with-a-long-random-value
+    events: [task.failed, inbox.decision_created, chat.owner_mentioned, worker.offline, worker.pending_approval]
+  - id: local-test
+    url: http://127.0.0.1:9000/hook
+    events: [inbox.message_created]
+```
+
+Each delivery is a JSON `POST` carrying `X-Myrlet-Event`, `X-Myrlet-Event-Id`, and, when a `secret` is set, `X-Myrlet-Signature-256: sha256=<hex>`. Verify the signature over the exact raw request body before trusting it, and deduplicate on `eventId`, which is reused across retries of the same occurrence:
+
+```bash
+printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | cut -d' ' -f1
+```
+
+A receiver that answers 2xx within 10 s is done; otherwise the Hub retries after 1 s, 5 s, and 15 s and then drops the event with a warning in the Hub log. Delivery verifies TLS, ignores proxy environment variables, and never follows redirects: a 3xx answer is retried on the same configured URL, never on its `Location` target. Delivery is asynchronous, best-effort, and unordered: a slow or failing receiver never blocks a Hub request, and nothing is queued across a Hub restart. Use the Hub API (`show`, `list`, or `watch`) as the authoritative source for state.
+
 ## Recover Admin access
 
 Admin credentials are per-device and revocable. If the last Admin CLI credential is lost, or the shared Web login credential is lost or compromised, recover on the Hub host with Hub Local Root over `$MYRLET_HOME/hub/admin.sock` (accepted only from the OS administrator; UID 0 on supported hosts):
@@ -77,9 +100,11 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 
 Hub and Worker log to `stdout`/`stderr` for the supervisor (`systemd`, `launchd`, Docker). The layout and file permissions are owned by [Storage, configuration, and runtime state](../architecture/storage.md#data-root-myrlet_home).
 
+To retain or inspect a Space before cleanup, `myrlet export --space <id> --output <path>` writes a read-only JSONL or Markdown summary of its Tasks, Rounds, Usage, Links, Space Chat, and Inbox summary without credentials. `myrlet backup --local --output <path.tar.gz>` archives the Hub database snapshot, configuration, Archives, and Artifacts with a SHA-256 manifest; see [Backup and recovery](backup-and-recovery.md#back-up-the-hub-database-and-artifacts).
+
 ## Drain and shutdown
 
-**Drain** retires a Worker from rotation without stopping it. Send `SIGUSR1` to the Worker process. In drain the Worker ignores wakeups and admits no new claims, but keeps its WSS session, heartbeats, cancellation handling, and in-flight Tasks (including idle manual executions) until they finish. Drain is in-memory only; a restart clears it. The rule is owned by [Drain mode](../architecture/worker-protocol.md#drain-mode).
+**Drain** retires a Worker from rotation without stopping it. Two independent switches do this: the Hub-side `myrlet update worker:<worker-id> --draining true` (shown by `list workers` and `show worker:<id>`, cleared with `--draining false`; see [Hub and Worker management](hub-worker-management.md#drain-a-worker-before-maintenance)) stops the Hub from waking that Worker or accepting its new claims while existing Tasks continue, and the Worker-local `SIGUSR1` ignores wakeups and admits no new claims inside the process. In both cases the Worker keeps its WSS session, heartbeats, cancellation handling, and in-flight Tasks (including idle manual executions) until they finish. The Worker-local signal is in-memory only; a restart clears it, while the Hub-side switch persists until Admin clears it or a revoked Worker is re-paired. The rules are owned by [Drain mode](../architecture/worker-protocol.md#drain-mode) and [Hub-configured draining](../architecture/worker-protocol.md#hub-configured-draining).
 
 **Shutdown** stops the process. On `SIGTERM` or `SIGINT`, the Hub stops admitting mutations and drains in-flight requests up to `shutdownTimeoutMs`; the Worker closes WSS, stops admitting claims, drains active work up to `shutdownTimeoutMs`, reaps owned process groups, persists any pending lifecycle reports before network submission, and exits without fabricating `finished` reports. A drain is the gentler step when you only want to stop taking new work.
 
@@ -128,4 +153,4 @@ Missing Activity items are accepted loss and never block Finish. The complete st
 
 ## Keep Hub and Workers aligned
 
-Pre-release releases carry no mixed-version wire compatibility. Upgrade Hub and Workers together: stop Workers, stop the Hub, back up state, deploy the new binaries, start the Hub then the Workers, and verify the handshake plus one submitted Task being claimed, opening a Round, and reaching `finished`. See [Backup and recovery](backup-and-recovery.md).
+Pre-release releases carry no mixed-version wire compatibility. Upgrade Hub and Workers together: drain each Worker (`--draining true`, then wait for `activeTasks` to reach `0`), stop Workers, stop the Hub, back up state, deploy the new binaries, start the Hub then the Workers, clear draining, and verify the handshake plus one submitted Task being claimed, opening a Round, and reaching `finished`. See [Backup and recovery](backup-and-recovery.md).

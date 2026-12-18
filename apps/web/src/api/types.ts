@@ -183,6 +183,9 @@ export interface InboxSummaryPage {
 /** Condition that satisfies one declared sibling dependency. */
 export type DependencyCondition = "finished" | "idle";
 
+/** Claim ordering priority; an omitted `TaskDefinition.priority` means `normal`. */
+export type TaskPriority = "high" | "normal" | "low";
+
 /** One declared sibling dependency and the durable condition that satisfies it. */
 export interface Dependency {
   taskId: TaskId;
@@ -197,6 +200,8 @@ export interface TaskDefinition {
   sourceTaskId: TaskId | null;
   dependencies: Dependency[];
   spaceId: SpaceId;
+  /** Claim ordering priority; omitted on the wire means `normal`. */
+  priority?: TaskPriority;
   tags: string[];
   title: string;
   prompt: string;
@@ -569,6 +574,8 @@ export interface SnapshotTaskSummaryFields {
   /** Dependencies that are not `finished`, so `held` has a visible reason. */
   blockedBy: BlockingDependency[];
   spaceId: SpaceId;
+  /** Claim ordering priority, always present on a summary. */
+  priority: TaskPriority;
   title: string;
   createdAtMs: number;
   updatedAtMs: number;
@@ -749,6 +756,8 @@ export interface WorkerRecord {
   revoked: boolean;
   approval: WorkerApprovalStatus;
   permissionTier: PermissionTier;
+  /** Hub-stored operational switch: while `true` this Worker claims no new Tasks. */
+  draining: boolean;
   /** Active claims reported by the Hub; authoritative even when Snapshot tasks are truncated. */
   activeTasks: number;
   /** Admin-set display name; readers show a short `workerId` when it is absent. */
@@ -776,6 +785,7 @@ export interface WorkerDetail {
 export interface WorkerUpdateRequest {
   permissionTier?: PermissionTier;
   name?: string;
+  draining?: boolean;
 }
 
 /** `PATCH /v1/workers/{id}` response: the stored values, not a full Worker record. */
@@ -783,6 +793,7 @@ export interface WorkerUpdateResponse {
   workerId: WorkerId;
   permissionTier: PermissionTier;
   name: string | null;
+  draining: boolean;
 }
 
 export interface TaskEligibility {
