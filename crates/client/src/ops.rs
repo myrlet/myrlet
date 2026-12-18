@@ -120,7 +120,11 @@ impl Client {
         def: &TaskDefinition,
     ) -> Result<TaskReceipt, ClientError> {
         let body = self
-            .post("/v1/tasks", Some(idempotency_key), encode_json(def))
+            .post(
+                "/v1/tasks",
+                Some(idempotency_key),
+                encode_json(&def.submission_json()),
+            )
             .await?;
         let response: protocol::SubmitTaskResponse = decode_direct(&body)?;
         Ok(response.task)

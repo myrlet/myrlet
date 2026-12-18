@@ -127,7 +127,8 @@ Client-supplied fields may be changed only by the pending edits above. `kind`, `
 
 - **Kind**: `kind` (`execution` by default, or `coordination`; see [Coordination-only Parents](#coordination-only-parents)).
 - **Relationships**: `parentTaskId`, `sourceTaskId`, `dependencies` (structured sibling edges `{ taskId, condition }`, each condition `finished` or `idle`).
-- **Classification**: `spaceId` (stable identifier of an existing [Space](spaces.md), default `"general"`, retrieval/filter and Prompt scope), `tags` (unchanged, independent free-form labels).
+- **Classification**: `spaceId` (stable identifier of an existing [Space](spaces.md), default `"general"`, retrieval/filter and Prompt scope), `tags` (unchanged, independent free-form labels), optional readable `handle` (1–32 lowercase ASCII letters, digits, or `-`, beginning and ending alphanumeric; reserved words `owner`, `admin`, `all`, and `task` are invalid input; unique per Space across non-terminal Tasks).
+- **Role blueprint**: optional submit-time `role` names a [Role](collaboration.md#roles-and-readable-handles); the Hub resolves its defaults into this definition before persistence. The resulting Task is an ordinary immutable snapshot, and later Role edits or deletion never mutate it.
 - **Instruction**: `title`, `prompt`, optional `input`, `expectedOutput`, `externalReferences`, `metadata`.
 - **Routing**: `requiredCapabilities` (each must name a Hub-listed capability, see [Authorization — Capability list](authorization.md#capability-list)) and Slot choice are **hard** constraints; `preferredWorkerId` and `preferredExecutorKind` are **soft** preferences the Hub never uses to block a claim.
 - **Execution**: optional `preferredModel` (soft pass-through only; omitted when unset, and passed as the Harness's native model flag when that Harness supports one), optional `timeoutSeconds`, optional `completionPolicy` (`auto` or `manual`, default `auto`), opaque `parameters`. A Worker's reported Executor `models` lists are advisory submitter choices; the Hub neither validates `preferredModel` against them nor uses it for routing.
@@ -166,7 +167,7 @@ A business retry creates a new `held`/`queued` Task linked via `sourceTaskId` an
 
 ## Coordination-only Parents
 
-Submit or import a Task with immutable `kind: "coordination"` and a title. `kind` defaults to `execution`. Either kind can be a root or child under the same ownership and coordination rules. The shell has no claim, Slot, Worker report, terminal stamp, draft, cancellation, routing, execution options, or manual Finish. It may hold descriptive fields including an optional prompt. Any Owner-tier Worker or the Admin may edit those fields at any time.
+Submit or import a Task with immutable `kind: "coordination"` and a title. `kind` defaults to `execution`. Either kind can be a root or child under the same ownership and coordination rules. The shell has no claim, Slot, Worker report, terminal stamp, draft, cancellation, routing, execution options, readable `handle`, `role`, or manual Finish. It may hold descriptive fields including an optional prompt. Any Owner-tier Worker or the Admin may edit those fields at any time.
 
 Read `kind` and `status` together. A nonempty group whose children are all terminal displays `finished`. A child in `starting`, `running`, `idle` or `closing`, or an active nested group, makes it `active`. All other groups, including empty ones, display `pending`. A cancelled child counts as terminal and stays visible in subtree counts. Follow only coordination children recursively. An execution child contributes its own state even if it has children. New unfinished children change the projection immediately. No parent writes or scheduling occur.
 

@@ -162,6 +162,30 @@ pub(crate) fn task_list() -> Value {
     })
 }
 
+/// One Role (Task Blueprint) fixture.
+pub(crate) fn role_value(name: &str) -> Value {
+    json!({
+        "name": name,
+        "description": "Reviews changes",
+        "promptKey": "review",
+        "spaceId": "general",
+        "tags": ["review"],
+        "routing": {
+            "requiredCapabilities": ["docker"],
+            "preferredWorkerId": null,
+            "preferredExecutorKind": "claude"
+        },
+        "execution": {
+            "preferredModel": "model-1",
+            "timeoutSeconds": 1800,
+            "completionPolicy": "manual",
+            "parameters": {}
+        },
+        "createdAtMs": 1,
+        "updatedAtMs": 2
+    })
+}
+
 /// One standalone Schedule fixture.
 pub(crate) fn schedule_value(id: &str, name: &str) -> Value {
     json!({

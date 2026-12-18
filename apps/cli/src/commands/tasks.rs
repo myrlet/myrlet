@@ -156,6 +156,9 @@ pub(super) async fn create_draft<W: Write>(
         routing: Default::default(),
         execution: Default::default(),
         metadata: serde_json::Map::new(),
+        role: None,
+        handle: None,
+        presence: Default::default(),
     };
     let key = idempotency_key.unwrap_or_else(new_key);
     let record = client
@@ -214,8 +217,10 @@ pub(super) async fn coordinate<W: Write>(
             file,
             idempotency_key,
             definition,
+            role,
+            handle,
         } => {
-            let definition = match (file, definition) {
+            let mut definition = match (file, definition) {
                 (Some(path), _) => read_json(&path)?,
                 (None, Some(definition)) => *definition,
                 (None, None) => {
@@ -224,6 +229,12 @@ pub(super) async fn coordinate<W: Write>(
                     ))
                 }
             };
+            if let Some(role) = role {
+                definition.role = Some(role);
+            }
+            if let Some(handle) = handle {
+                definition.handle = Some(handle);
+            }
             let key = idempotency_key.unwrap_or_else(new_key);
             let record = client
                 .create_task(&key, &definition)
@@ -257,6 +268,8 @@ pub(super) async fn coordinate<W: Write>(
             let mut definition = source.task;
             definition.client_ref = None;
             definition.source_task_id = Some(source_id);
+            definition.role = None;
+            definition.handle = None;
             let key = idempotency_key.unwrap_or_else(new_key);
             let record = client
                 .create_task(&key, &definition)

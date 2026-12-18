@@ -460,6 +460,39 @@ pub(crate) fn router(hub: Hub) -> Router {
             ),
         )
         .route(
+            "/v1/roles",
+            get(|| async {
+                Json(json!({ "roles": [role_value("reviewer")] }))
+            }),
+        )
+        .route(
+            "/v1/roles/:name",
+            get(|axum::extract::Path(name): axum::extract::Path<String>| async move {
+                Json(role_value(&name))
+            })
+            .put(
+                |axum::extract::Path(name): axum::extract::Path<String>,
+                 Json(body): Json<Value>| async move {
+                    Json(json!({
+                        "name": name,
+                        "description": body.get("description").cloned().unwrap_or_else(|| json!("")),
+                        "promptKey": body.get("promptKey").cloned().unwrap_or(Value::Null),
+                        "spaceId": body.get("spaceId").cloned().unwrap_or(Value::Null),
+                        "tags": body.get("tags").cloned().unwrap_or_else(|| json!([])),
+                        "routing": body.get("routing").cloned().unwrap_or_else(|| json!({})),
+                        "execution": body.get("execution").cloned().unwrap_or_else(|| json!({})),
+                        "createdAtMs": 1,
+                        "updatedAtMs": 2
+                    }))
+                },
+            )
+            .delete(
+                |axum::extract::Path(name): axum::extract::Path<String>| async move {
+                    Json(json!({ "name": name, "removed": true }))
+                },
+            ),
+        )
+        .route(
             "/v1/spaces",
             get(|| async {
                 Json(json!({ "spaces": [space_value("general", "General")] }))

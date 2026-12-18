@@ -7,7 +7,10 @@ use protocol::{
     TaskRoutingUpdate, WorkerId, MAX_WORKER_CAPABILITIES,
 };
 
-use super::locator::{canonical_space, canonical_task, canonical_worker, capability_name, tokens};
+use super::locator::{
+    canonical_role, canonical_space, canonical_task, canonical_worker, capability_name,
+    task_handle, tokens,
+};
 use super::{usage, Command, TasksCommand, UpdateCommand};
 use crate::CliError;
 
@@ -20,6 +23,12 @@ pub(super) struct SubmitArgs {
     /// Key that makes a retried submission safe; generated when omitted
     #[arg(long)]
     idempotency_key: Option<String>,
+    /// Role (Task Blueprint) to resolve at submit time
+    #[arg(long, value_name = "NAME", allow_hyphen_values = true, value_parser = canonical_role)]
+    role: Option<protocol::RoleName>,
+    /// Optional readable Task handle
+    #[arg(long, value_name = "HANDLE", allow_hyphen_values = true, value_parser = task_handle)]
+    handle: Option<protocol::TaskHandle>,
     /// Full TaskDefinition JSON file; excludes every inline flag
     #[arg(long, conflicts_with = "inline")]
     file: Option<String>,
@@ -32,29 +41,29 @@ pub(super) struct SubmitArgs {
 struct InlineTask {
     /// Task title
     #[arg(long, required_unless_present = "file", allow_hyphen_values = true)]
-    title: Option<String>,
-    /// Task prompt
-    #[arg(long, required_unless_present = "file", allow_hyphen_values = true)]
-    prompt: Option<String>,
+    pub(super) title: Option<String>,
+    /// Task prompt (optional when --role supplies a Named Prompt)
+    #[arg(long, allow_hyphen_values = true)]
+    pub(super) prompt: Option<String>,
     #[arg(long, value_parser = canonical_task)]
     parent_task_id: Option<TaskId>,
     #[arg(long, value_parser = canonical_task)]
     source_task_id: Option<TaskId>,
     /// Sibling dependency satisfied when the Task finishes (repeatable)
     #[arg(long = "depends-on", value_name = "ID", value_parser = canonical_task)]
-    dependencies: Vec<TaskId>,
+    pub(super) dependencies: Vec<TaskId>,
     /// Sibling dependency satisfied by a durable idle Round or Finish (repeatable)
     #[arg(long = "depends-on-idle", value_name = "ID", value_parser = canonical_task)]
-    dependencies_idle: Vec<TaskId>,
+    pub(super) dependencies_idle: Vec<TaskId>,
     /// Space ID (default general)
     #[arg(long, value_name = "ID", value_parser = canonical_space)]
-    space: Option<SpaceId>,
+    pub(super) space: Option<SpaceId>,
     /// Tag (repeatable)
     #[arg(long = "tag")]
     tags: Vec<String>,
     /// Required capability from the Hub list (repeatable)
     #[arg(long = "capability", value_name = "NAME", value_parser = capability_name)]
-    capabilities: Vec<String>,
+    pub(super) capabilities: Vec<String>,
     /// Input as a JSON value
     #[arg(long, value_name = "JSON", value_parser = json_value)]
     input: Option<serde_json::Value>,
@@ -66,37 +75,60 @@ struct InlineTask {
     refs: Vec<String>,
     /// Soft Worker preference
     #[arg(long, value_name = "WORKER_ID", value_parser = canonical_worker)]
-    preferred_worker_id: Option<WorkerId>,
+    pub(super) preferred_worker_id: Option<WorkerId>,
     /// Soft Executor preference
     #[arg(long, value_name = "KIND", value_parser = tokens(EXECUTOR_KINDS, ExecutorKind::parse))]
-    preferred_executor_kind: Option<ExecutorKind>,
+    pub(super) preferred_executor_kind: Option<ExecutorKind>,
     /// Native model, passed verbatim; omit for the Harness default
     #[arg(long, value_name = "MODEL")]
     preferred_model: Option<String>,
     #[arg(long, value_name = "N")]
     timeout_seconds: Option<u64>,
     #[arg(long, value_name = "POLICY", value_parser = tokens(COMPLETION_POLICIES, CompletionPolicy::parse))]
-    completion_policy: Option<CompletionPolicy>,
+    pub(super) completion_policy: Option<CompletionPolicy>,
 }
 
 impl SubmitArgs {
     pub(super) fn resolve(self) -> Result<TasksCommand, CliError> {
         let definition = match self.file {
             Some(_) => None,
-            None => Some(Box::new(self.inline.definition()?)),
+            None => {
+                let allow_missing_prompt = self.role.is_some();
+                if !allow_missing_prompt && self.inline.prompt.is_none() {
+                    return Err(usage("submit requires --file or both --title and --prompt"));
+                }
+                Some(Box::new(self.inline.definition(allow_missing_prompt)?))
+            }
         };
         Ok(TasksCommand::Submit {
             file: self.file,
             idempotency_key: self.idempotency_key,
             definition,
+            role: self.role,
+            handle: self.handle,
         })
     }
 }
 
 impl InlineTask {
-    fn definition(self) -> Result<TaskDefinition, CliError> {
-        let (Some(title), Some(prompt)) = (self.title, self.prompt) else {
+    fn definition(self, allow_missing_prompt: bool) -> Result<TaskDefinition, CliError> {
+        let presence = protocol::TaskDefinitionPresence {
+            space_id: self.space.is_some(),
+            routing_required_capabilities: !self.capabilities.is_empty(),
+            routing_preferred_worker_id: self.preferred_worker_id.is_some(),
+            routing_preferred_executor_kind: self.preferred_executor_kind.is_some(),
+            execution_preferred_model: self.preferred_model.is_some(),
+            execution_timeout_seconds: self.timeout_seconds.is_some(),
+            execution_completion_policy: self.completion_policy.is_some(),
+            execution_parameters: false,
+        };
+        let Some(title) = self.title else {
             return Err(usage("submit requires --file or both --title and --prompt"));
+        };
+        let prompt = match self.prompt {
+            Some(prompt) => prompt,
+            None if allow_missing_prompt => String::new(),
+            None => return Err(usage("submit requires --file or both --title and --prompt")),
         };
         Ok(TaskDefinition {
             kind: Default::default(),
@@ -128,6 +160,9 @@ impl InlineTask {
                 parameters: serde_json::Map::new(),
             },
             metadata: serde_json::Map::new(),
+            role: None,
+            handle: None,
+            presence,
         })
     }
 }
@@ -136,34 +171,34 @@ impl InlineTask {
 #[derive(Args)]
 pub(super) struct TaskEdit {
     #[arg(long, allow_hyphen_values = true)]
-    title: Option<String>,
+    pub(super) title: Option<String>,
     #[arg(long, allow_hyphen_values = true)]
-    prompt: Option<String>,
+    pub(super) prompt: Option<String>,
     /// Existing Space ID
     #[arg(long, value_name = "ID", value_parser = canonical_space)]
-    space: Option<SpaceId>,
+    pub(super) space: Option<SpaceId>,
     /// Replace dependencies with these finished-condition edges (repeatable)
     #[arg(long = "depends-on", value_name = "ID", value_parser = canonical_task)]
-    dependencies: Option<Vec<TaskId>>,
+    pub(super) dependencies: Option<Vec<TaskId>>,
     /// Replace dependencies with these idle-condition edges (repeatable; combine with
     /// --depends-on to replace the whole list)
     #[arg(long = "depends-on-idle", value_name = "ID", value_parser = canonical_task)]
-    dependencies_idle: Option<Vec<TaskId>>,
+    pub(super) dependencies_idle: Option<Vec<TaskId>>,
     /// Replace the required capabilities (repeatable)
     #[arg(long = "capability", value_name = "NAME", value_parser = capability_name)]
-    capabilities: Option<Vec<String>>,
+    pub(super) capabilities: Option<Vec<String>>,
     #[arg(long, conflicts_with = "capabilities")]
-    clear_capabilities: bool,
+    pub(super) clear_capabilities: bool,
     #[arg(long, value_name = "WORKER_ID", value_parser = canonical_worker)]
-    preferred_worker_id: Option<WorkerId>,
+    pub(super) preferred_worker_id: Option<WorkerId>,
     #[arg(long, conflicts_with = "preferred_worker_id")]
-    clear_preferred_worker: bool,
+    pub(super) clear_preferred_worker: bool,
     #[arg(long, value_name = "KIND", value_parser = tokens(EXECUTOR_KINDS, ExecutorKind::parse))]
-    preferred_executor_kind: Option<ExecutorKind>,
+    pub(super) preferred_executor_kind: Option<ExecutorKind>,
     #[arg(long, conflicts_with = "preferred_executor_kind")]
-    clear_preferred_executor_kind: bool,
+    pub(super) clear_preferred_executor_kind: bool,
     #[arg(long, value_name = "POLICY", value_parser = tokens(COMPLETION_POLICIES, CompletionPolicy::parse))]
-    completion_policy: Option<CompletionPolicy>,
+    pub(super) completion_policy: Option<CompletionPolicy>,
 }
 
 impl TaskEdit {

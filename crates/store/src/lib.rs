@@ -70,6 +70,8 @@ mod query_plan;
 pub mod reads;
 pub mod reports;
 pub mod result;
+pub mod role_api;
+pub mod roles;
 pub mod rounds;
 pub mod schedules;
 mod schema;

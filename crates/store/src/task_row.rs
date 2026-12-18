@@ -7,8 +7,8 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
 use protocol::{
-    CancelState, ExecutorKind, RunRecord, SlotId, SpaceId, TaskDefinition, TaskId, TaskStatus,
-    WorkerId,
+    CancelState, ExecutorKind, RunRecord, SlotId, SpaceId, TaskDefinition, TaskHandle, TaskId,
+    TaskStatus, WorkerId,
 };
 
 use crate::error::{stored_id, StoreError};
@@ -16,7 +16,7 @@ use crate::error::{stored_id, StoreError};
 macro_rules! task_columns {
     ($($extra:literal),* $(,)?) => {
         concat!(
-            "t.id, t.parent_task_id, t.root_task_id, t.depth, t.source_task_id, t.space_id, \
+            "t.id, t.parent_task_id, t.root_task_id, t.depth, t.source_task_id, t.space_id, t.handle, \
              t.title, t.status, t.owner_worker_id, t.created_by_worker_id, t.cancel_state, t.cancel_reason, t.deliverable_result_sha256, \
              t.deliverable_result_observed_at_ms, t.deliverable_result_recorded_at_ms, \
              t.created_at_ms, t.updated_at_ms, \
@@ -83,6 +83,7 @@ pub struct TaskRow {
     pub depth: u8,
     pub source_task_id: Option<TaskId>,
     pub space_id: SpaceId,
+    pub handle: Option<TaskHandle>,
     pub title: String,
     /// Stored definition fields that have no dedicated Task column. The column-backed
     /// `title`, `spaceId`, `parentTaskId`, `sourceTaskId`, and dependency edges are never
@@ -154,6 +155,7 @@ impl TaskRow {
                 .ok_or_else(|| StoreError::internal("summary lacks a definition"))?,
             &self.title,
             &self.space_id,
+            self.handle.as_ref(),
             self.parent_task_id.as_ref(),
             self.source_task_id.as_ref(),
         )
@@ -174,6 +176,7 @@ pub(crate) fn definition_payload(def: &TaskDefinition) -> Result<String, StoreEr
         "spaceId",
         "parentTaskId",
         "sourceTaskId",
+        "handle",
     ] {
         object.remove(key);
     }
@@ -185,6 +188,7 @@ pub(crate) fn stored_definition(
     raw: &str,
     title: &str,
     space_id: &SpaceId,
+    handle: Option<&TaskHandle>,
     parent_task_id: Option<&TaskId>,
     source_task_id: Option<&TaskId>,
 ) -> Result<TaskDefinition, StoreError> {
@@ -212,6 +216,14 @@ pub(crate) fn stored_definition(
             serde_json::Value::String(id.as_str().to_owned())
         }),
     );
+    if let Some(handle) = handle {
+        object.insert(
+            "handle".to_string(),
+            serde_json::Value::String(handle.as_str().to_owned()),
+        );
+    } else {
+        object.remove("handle");
+    }
     serde_json::from_value(value).map_err(StoreError::from)
 }
 
@@ -262,6 +274,14 @@ fn read_row(row: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<TaskRow> {
             .map(|raw| stored_id("tasks.source_task_id", raw))
             .transpose()?,
         space_id: SpaceId::new(row.get::<_, String>("space_id")?),
+        handle: row
+            .get::<_, Option<String>>("handle")?
+            .map(|raw| {
+                TaskHandle::new(raw).map_err(|error| {
+                    corrupt("handle", format!("stored handle is invalid: {error}"))
+                })
+            })
+            .transpose()?,
         title: row.get("title")?,
         definition_json: if full {
             row.get("definition_json")?

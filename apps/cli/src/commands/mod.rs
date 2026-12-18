@@ -24,6 +24,7 @@ mod inbox;
 mod local;
 mod password;
 mod prompts;
+mod roles;
 mod schedules;
 mod setup;
 mod spaces;
@@ -199,6 +200,7 @@ async fn run_hub<W: Write>(
         Command::List(ListCommand::Workers) => workers::list(client, json, stdout).await,
         Command::List(ListCommand::Spaces) => spaces::list(client, json, stdout).await,
         Command::List(ListCommand::Prompts) => prompts::list(client, json, stdout).await,
+        Command::List(ListCommand::Roles) => roles::list(client, json, stdout).await,
         Command::List(ListCommand::Capabilities) => {
             setup::capabilities_list(client, json, stdout).await
         }
@@ -232,15 +234,22 @@ async fn run_hub<W: Write>(
             revisions,
             revision,
         }) => documents::show(client, id, revisions, revision, json, stdout).await,
+        Command::Show(ShowCommand::Role { name }) => roles::show(client, name, json, stdout).await,
         Command::Show(ShowCommand::Policy) => setup::policy_show(client, json, stdout).await,
         Command::Create(CreateCommand::Space { id, name }) => {
             spaces::create(client, id, name, json, stdout).await
+        }
+        Command::Create(create @ CreateCommand::Role { .. }) => {
+            roles::create(client, create, json, stdout).await
         }
         Command::Create(create @ CreateCommand::Task { .. }) => {
             tasks::create_draft(client, create, json, stdout).await
         }
         Command::Create(CreateCommand::Capability { name, description }) => {
             setup::capability_create(client, name, description, json, stdout).await
+        }
+        Command::Update(update @ UpdateCommand::Role { .. }) => {
+            roles::update(client, update, json, stdout).await
         }
         Command::Update(update @ UpdateCommand::Task { .. }) => {
             tasks::update(client, update, json, stdout).await
@@ -270,6 +279,9 @@ async fn run_hub<W: Write>(
         }
         Command::Delete(DeleteCommand::Space { id }) => {
             spaces::delete(client, id, json, stdout).await
+        }
+        Command::Delete(DeleteCommand::Role { name }) => {
+            roles::delete(client, DeleteCommand::Role { name }, json, stdout).await
         }
         Command::Delete(DeleteCommand::Prompt { id }) => {
             prompts::delete(client, id, json, stdout).await

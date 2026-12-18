@@ -11,6 +11,7 @@ mod inbox;
 mod local;
 mod password_pty;
 mod prompts;
+mod roles;
 mod schedules;
 mod setup;
 mod support;

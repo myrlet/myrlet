@@ -6,14 +6,23 @@
 
 use clap::builder::BoolishValueParser;
 use clap::Args;
-use protocol::{InboxChoice, InboxDecision, PermissionTier, SpaceAccessLevel, SpaceId};
+use protocol::{
+    CompletionPolicy, ExecutorKind, InboxChoice, InboxDecision, PermissionTier, PutRoleRequest,
+    SpaceAccessLevel, SpaceId, TaskExecution, TaskRouting, WorkerId, MAX_WORKER_CAPABILITIES,
+};
 
-use super::locator::{canonical_space, canonical_task, create_target, tokens, worker_id, Target};
+use super::locator::{
+    canonical_space, canonical_task, canonical_worker, capability_name, create_target, tokens,
+    worker_id, Target,
+};
 use super::task::TaskEdit;
 use super::{
     read_json_file, usage, AuthCommand, CreateCommand, DeleteCommand, ShowCommand, UpdateCommand,
 };
 use crate::CliError;
+
+const ROLE_EXECUTOR_KINDS: &[&str] = &["claude", "codex", "pi", "process"];
+const ROLE_COMPLETION_POLICIES: &[&str] = &["auto", "manual"];
 
 pub(super) fn show(
     target: Target,
@@ -44,6 +53,7 @@ pub(super) fn show(
             revisions,
             revision,
         },
+        (Target::Role(name), None) if !grants => ShowCommand::Role { name },
         (Target::Schedule(id), None) if !grants => ShowCommand::Schedule { id },
         (Target::Policy, None) if !grants => ShowCommand::Policy,
         (_, None) if grants => return Err(usage("--grants applies only to space:<id>")),
@@ -51,7 +61,7 @@ pub(super) fn show(
             return Err(unsupported(
                 "show",
                 &other,
-                "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<id>, doc:<id>, schedule:<id>, or policy",
+                "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<id>, role:<name>, doc:<id>, schedule:<id>, or policy",
             ))
         }
     })
@@ -69,6 +79,7 @@ pub(super) fn delete(
     Ok(match target {
         Target::Space(id) => DeleteCommand::Space { id },
         Target::Prompt(id) => DeleteCommand::Prompt { id },
+        Target::Role(name) => DeleteCommand::Role { name },
         Target::Capability(name) => DeleteCommand::Capability { name },
         Target::Schedule(id) => DeleteCommand::Schedule {
             id,
@@ -78,7 +89,7 @@ pub(super) fn delete(
             return Err(unsupported(
                 "delete",
                 &other,
-                "space:<id>, prompt:<id>, capability:<name>, or schedule:<id>",
+                "space:<id>, prompt:<id>, role:<name>, capability:<name>, or schedule:<id>",
             ))
         }
     })
@@ -95,9 +106,33 @@ pub(super) struct CreateArgs {
     title: Option<String>,
     #[arg(long, allow_hyphen_values = true, help_heading = "Task")]
     prompt: Option<String>,
-    /// Space ID (default general)
+    /// Space ID (default general; Role default space)
     #[arg(long, value_name = "ID", value_parser = canonical_space, help_heading = "Task")]
     space: Option<SpaceId>,
+    /// Role: referenced Named Prompt key
+    #[arg(long, value_name = "KEY")]
+    prompt_key: Option<String>,
+    /// Role: default tag (repeatable)
+    #[arg(long = "tag")]
+    tags: Vec<String>,
+    /// Role: required capability (repeatable)
+    #[arg(long = "capability", value_name = "NAME", value_parser = capability_name)]
+    capabilities: Vec<String>,
+    /// Role: soft Worker preference
+    #[arg(long, value_name = "WORKER_ID", value_parser = canonical_worker)]
+    preferred_worker_id: Option<WorkerId>,
+    /// Role: soft Executor preference
+    #[arg(long, value_name = "KIND", value_parser = tokens(ROLE_EXECUTOR_KINDS, ExecutorKind::parse))]
+    preferred_executor_kind: Option<ExecutorKind>,
+    /// Role: native model passed verbatim
+    #[arg(long, value_name = "MODEL")]
+    preferred_model: Option<String>,
+    /// Role: execution timeout in seconds
+    #[arg(long, value_name = "N")]
+    timeout_seconds: Option<u64>,
+    /// Role: completion policy
+    #[arg(long, value_name = "POLICY", value_parser = tokens(ROLE_COMPLETION_POLICIES, CompletionPolicy::parse))]
+    completion_policy: Option<CompletionPolicy>,
     /// Name of the Space or standalone Schedule (required)
     #[arg(long)]
     name: Option<String>,
@@ -173,6 +208,22 @@ impl CreateArgs {
         let name = ("--name", self.name.is_some());
         let description = ("--description", self.description.is_some());
         let local = ("--local", self.local);
+        let role_only = [
+            ("--prompt-key", self.prompt_key.is_some()),
+            ("--tag", !self.tags.is_empty()),
+            ("--capability", !self.capabilities.is_empty()),
+            ("--preferred-worker-id", self.preferred_worker_id.is_some()),
+            (
+                "--preferred-executor-kind",
+                self.preferred_executor_kind.is_some(),
+            ),
+            ("--preferred-model", self.preferred_model.is_some()),
+            ("--timeout-seconds", self.timeout_seconds.is_some()),
+            ("--completion-policy", self.completion_policy.is_some()),
+        ];
+        if !matches!(&self.target, Target::Role(_)) {
+            reject("create", &role_only)?;
+        }
         if matches!(&self.target, Target::Task(word) if word == "message") {
             reject("create message", &task)?;
             reject("create message", &schedule)?;
@@ -232,6 +283,64 @@ impl CreateArgs {
             )?;
         }
         match self.target {
+            Target::Role(id) => {
+                reject("create role:<name>", &[("--title", self.title.is_some()), ("--prompt", self.prompt.is_some()), name, local])?;
+                reject(
+                    "create role:<name>",
+                    &[
+                        ("--next-trigger-at-ms", self.next_trigger_at_ms.is_some()),
+                        ("--repeat-every-seconds", self.repeat_every_seconds.is_some()),
+                        ("--disabled", self.disabled),
+                    ],
+                )?;
+                let inline_given = self.prompt_key.is_some()
+                    || !self.tags.is_empty()
+                    || !self.capabilities.is_empty()
+                    || self.preferred_worker_id.is_some()
+                    || self.preferred_executor_kind.is_some()
+                    || self.preferred_model.is_some()
+                    || self.timeout_seconds.is_some()
+                    || self.completion_policy.is_some()
+                    || self.description.is_some()
+                    || self.space.is_some();
+                let request: PutRoleRequest = if let Some(path) = self.file {
+                    if inline_given {
+                        return Err(usage(
+                            "create role:<name> accepts either --file or inline role flags, not both",
+                        ));
+                    }
+                    read_json_file(&path)?
+                } else {
+                    if self.capabilities.len() > MAX_WORKER_CAPABILITIES {
+                        return Err(usage(format!(
+                            "--capability accepts at most {MAX_WORKER_CAPABILITIES} names, got {}",
+                            self.capabilities.len()
+                        )));
+                    }
+                    PutRoleRequest {
+                        name: None,
+                        description: self.description.unwrap_or_default(),
+                        prompt_key: self.prompt_key,
+                        space_id: self.space,
+                        tags: self.tags,
+                        routing: TaskRouting {
+                            required_capabilities: self.capabilities,
+                            preferred_worker_id: self.preferred_worker_id,
+                            preferred_executor_kind: self.preferred_executor_kind,
+                        },
+                        execution: TaskExecution {
+                            preferred_model: self.preferred_model,
+                            timeout_seconds: self.timeout_seconds,
+                            completion_policy: self.completion_policy.unwrap_or_default(),
+                            parameters: serde_json::Map::new(),
+                        },
+                    }
+                };
+                Ok(CreateCommand::Role {
+                    name: id,
+                    request: Box::new(request),
+                })
+            }
             Target::Task(word) if word == "task" => {
                 reject("create task", &[name, description, local])?;
                 reject("create task", &schedule)?;
@@ -307,7 +416,7 @@ impl CreateArgs {
             other => Err(unsupported(
                 "create",
                 &other,
-                "task, message, space:<id>, capability:<name>, schedule, credential, webtoken, or password",
+                "task, message, space:<id>, capability:<name>, role:<name>, schedule, credential, webtoken, or password",
             )),
         }
     }
@@ -333,12 +442,27 @@ pub(super) struct UpdateArgs {
     /// Key for retrying a Task or message edit
     #[arg(long)]
     idempotency_key: Option<String>,
-    /// Task: JSON object of fields to change; prompt or document: UTF-8 Markdown file
+    /// Task: JSON object of fields to change; prompt or document: UTF-8 Markdown file; role: Role JSON
     #[arg(long, value_name = "PATH")]
     file: Option<String>,
     /// Document: current revision required for an optimistic-lock write (0 on first write)
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64))]
     expected_revision: Option<u64>,
+    /// Role: optional human-readable description
+    #[arg(long)]
+    description: Option<String>,
+    /// Role: referenced Named Prompt key
+    #[arg(long, value_name = "KEY")]
+    prompt_key: Option<String>,
+    /// Role: default tag (repeatable)
+    #[arg(long = "tag")]
+    tags: Vec<String>,
+    /// Role: native model passed verbatim
+    #[arg(long, value_name = "MODEL")]
+    preferred_model: Option<String>,
+    /// Role: execution timeout in seconds
+    #[arg(long, value_name = "N")]
+    timeout_seconds: Option<u64>,
     /// Worker or Space name
     #[arg(long)]
     name: Option<String>,
@@ -496,14 +620,30 @@ impl UpdateArgs {
                         revoke_worker,
                     ],
                 ),
+                Target::Role(_) => (
+                    "update role:<name>",
+                    vec![key, name, tier, auto_approve, grant_worker, access, revoke_worker],
+                ),
                 other => return Err(unsupported(
                     "update",
                     other,
-                    "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<id>, doc:<id>, schedule:<id>, or policy",
+                    "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<id>, role:<name>, doc:<id>, schedule:<id>, or policy",
                 )),
             };
-        if !matches!(self.target, Target::Task(_)) {
+        if !matches!(self.target, Target::Task(_) | Target::Role(_)) {
             reject(form, &task)?;
+        }
+        if !matches!(self.target, Target::Role(_)) {
+            reject(
+                form,
+                &[
+                    ("--description", self.description.is_some()),
+                    ("--prompt-key", self.prompt_key.is_some()),
+                    ("--tag", !self.tags.is_empty()),
+                    ("--preferred-model", self.preferred_model.is_some()),
+                    ("--timeout-seconds", self.timeout_seconds.is_some()),
+                ],
+            )?;
         }
         if !matches!(self.target, Target::Schedule(_)) {
             reject(form, &[schedule_flag])?;
@@ -634,6 +774,85 @@ impl UpdateArgs {
                         "update space:<id> requires --name, --grant-worker --access <level>, \
                          or --revoke-worker <worker-id>",
                     ));
+                }
+            }
+            Target::Role(id) => {
+                let allowed = [
+                    "--space",
+                    "--capability",
+                    "--clear-capabilities",
+                    "--preferred-worker-id",
+                    "--clear-preferred-worker",
+                    "--preferred-executor-kind",
+                    "--clear-preferred-executor-kind",
+                    "--completion-policy",
+                ];
+                if let Some((flag, _)) = task
+                    .iter()
+                    .find(|(flag, given)| *given && !allowed.contains(flag))
+                {
+                    return Err(usage(format!("{flag} does not apply to `{form}`")));
+                }
+                let inline_given = self.description.is_some()
+                    || self.prompt_key.is_some()
+                    || !self.tags.is_empty()
+                    || self.preferred_model.is_some()
+                    || self.timeout_seconds.is_some()
+                    || task.iter().any(|(_, given)| *given);
+                let request: PutRoleRequest = if let Some(path) = self.file {
+                    if inline_given {
+                        return Err(usage(
+                            "update role:<name> accepts either --file or inline role flags, not both",
+                        ));
+                    }
+                    read_json_file(&path)?
+                } else {
+                    if !inline_given {
+                        return Err(usage(
+                            "update role:<name> requires --file or at least one role field flag",
+                        ));
+                    }
+                    let capabilities = if self.task.clear_capabilities {
+                        Vec::new()
+                    } else {
+                        self.task.capabilities.clone().unwrap_or_default()
+                    };
+                    if capabilities.len() > MAX_WORKER_CAPABILITIES {
+                        return Err(usage(format!(
+                            "--capability accepts at most {MAX_WORKER_CAPABILITIES} names, got {}",
+                            capabilities.len()
+                        )));
+                    }
+                    PutRoleRequest {
+                        name: None,
+                        description: self.description.unwrap_or_default(),
+                        prompt_key: self.prompt_key,
+                        space_id: self.task.space.clone(),
+                        tags: self.tags,
+                        routing: TaskRouting {
+                            required_capabilities: capabilities,
+                            preferred_worker_id: if self.task.clear_preferred_worker {
+                                None
+                            } else {
+                                self.task.preferred_worker_id.clone()
+                            },
+                            preferred_executor_kind: if self.task.clear_preferred_executor_kind {
+                                None
+                            } else {
+                                self.task.preferred_executor_kind
+                            },
+                        },
+                        execution: TaskExecution {
+                            preferred_model: self.preferred_model,
+                            timeout_seconds: self.timeout_seconds,
+                            completion_policy: self.task.completion_policy.unwrap_or_default(),
+                            parameters: serde_json::Map::new(),
+                        },
+                    }
+                };
+                UpdateCommand::Role {
+                    name: id,
+                    request: Box::new(request),
                 }
             }
             Target::Prompt(id) => UpdateCommand::Prompt {

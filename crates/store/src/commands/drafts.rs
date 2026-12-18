@@ -35,6 +35,11 @@ pub fn create_draft(
     credential: &Coordinator,
     now_ms: i64,
 ) -> Result<TaskMutation, StoreError> {
+    if def.role.is_some() {
+        return Err(StoreError::invalid(
+            "role applies only to Task submission, not draft capture",
+        ));
+    }
     validate_draft_definition(def)?;
     let digest = digest_request(def)?;
     let tx = conn.transaction()?;

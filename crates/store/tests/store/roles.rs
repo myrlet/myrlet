@@ -1,0 +1,485 @@
+//! Role (Task Blueprint) CRUD, submit-time resolution, and readable Task handles.
+
+use crate::support::*;
+
+use protocol::{CancelTaskRequest, ExecutorKind, PutPromptRequest, PutRoleRequest, RoleName};
+
+fn role_request(raw: serde_json::Value) -> PutRoleRequest {
+    serde_json::from_value(raw).unwrap()
+}
+
+async fn create_reviews_space(store: &HubStore) {
+    store
+        .create_space(
+            protocol::CreateSpaceRequest {
+                id: protocol::SpaceId::new("reviews"),
+                name: "Reviews".into(),
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn role_crud_validates_references_and_preserves_creation_time() {
+    let store = HubStore::open_in_memory().unwrap();
+    store
+        .put_prompt(
+            "review".into(),
+            PutPromptRequest {
+                text: "# Review\n\nCheck every edge.".into(),
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+    create_reviews_space(&store).await;
+    let name = RoleName::new("reviewer").unwrap();
+    let created = store
+        .put_role(
+            name.clone(),
+            role_request(serde_json::json!({
+                "description": "Reviews changes",
+                "promptKey": "review",
+                "spaceId": "reviews",
+                "tags": ["review-team"],
+                "routing": {"preferredExecutorKind": "codex"},
+                "execution": {"completionPolicy": "manual", "timeoutSeconds": 900}
+            })),
+            T0,
+        )
+        .await
+        .unwrap();
+    assert_eq!(created.name, name);
+    assert_eq!(created.description, "Reviews changes");
+    assert_eq!(created.prompt_key.as_deref(), Some("review"));
+    assert_eq!(created.space_id.as_ref().unwrap().as_str(), "reviews");
+    assert_eq!(created.tags, vec!["review-team"]);
+    assert_eq!(created.created_at_ms, T0);
+    assert_eq!(created.updated_at_ms, T0);
+
+    let replaced = store
+        .put_role(
+            name.clone(),
+            role_request(serde_json::json!({
+                "description": "Reviews everything",
+                "tags": ["updated"]
+            })),
+            T0 + 10,
+        )
+        .await
+        .unwrap();
+    assert_eq!(replaced.created_at_ms, T0);
+    assert_eq!(replaced.updated_at_ms, T0 + 10);
+    assert_eq!(replaced.description, "Reviews everything");
+    assert!(replaced.prompt_key.is_none());
+    let listed = store.list_roles().await.unwrap();
+    assert_eq!(listed.roles.len(), 1);
+    assert_eq!(listed.roles[0].name, name);
+    assert_eq!(store.get_role(name.clone()).await.unwrap(), replaced);
+
+    let missing_prompt = store
+        .put_role(
+            RoleName::new("missing-prompt").unwrap(),
+            role_request(serde_json::json!({"promptKey": "absent"})),
+            T0,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(missing_prompt, StoreError::InvalidInput(_)));
+    let invalid_prompt = store
+        .put_role(
+            RoleName::new("invalid-prompt").unwrap(),
+            role_request(serde_json::json!({"promptKey": "hub"})),
+            T0,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(invalid_prompt, StoreError::InvalidInput(_)));
+    let missing_space = store
+        .put_role(
+            RoleName::new("missing-space").unwrap(),
+            role_request(serde_json::json!({"spaceId": "absent"})),
+            T0,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(missing_space, StoreError::InvalidInput(_)));
+
+    let removed = store.delete_role(name.clone()).await.unwrap();
+    assert_eq!(removed.name, name);
+    assert!(removed.removed);
+    assert!(matches!(
+        store.get_role(name).await,
+        Err(StoreError::NotFound)
+    ));
+    assert!(matches!(
+        store.delete_role(RoleName::new("reviewer").unwrap()).await,
+        Err(StoreError::NotFound)
+    ));
+}
+
+#[tokio::test]
+async fn submit_resolves_role_defaults_into_an_immutable_task_snapshot() {
+    let store = HubStore::open_in_memory().unwrap();
+    create_reviews_space(&store).await;
+    store
+        .put_prompt(
+            "review".into(),
+            PutPromptRequest {
+                text: "NAMED REVIEW INSTRUCTIONS".into(),
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+    let role_name = RoleName::new("reviewer").unwrap();
+    store
+        .put_role(
+            role_name.clone(),
+            role_request(serde_json::json!({
+                "description": "Reviews changes",
+                "promptKey": "review",
+                "spaceId": "reviews",
+                "tags": ["review-team"],
+                "routing": {"preferredExecutorKind": "codex"},
+                "execution": {
+                    "preferredModel": "model-1",
+                    "timeoutSeconds": 900,
+                    "completionPolicy": "manual",
+                    "parameters": {"checklist": "strict"}
+                }
+            })),
+            T0,
+        )
+        .await
+        .unwrap();
+    let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Review the change",
+        "prompt": "TASK SPECIFIC BODY",
+        "tags": ["task-tag"],
+        "role": "reviewer",
+        "handle": "review-a"
+    }))
+    .unwrap();
+    let record = store
+        .create_task("role-submit".into(), definition, Coordinator::Admin, T0)
+        .await
+        .unwrap()
+        .0
+        .status
+        .as_ref()
+        .map(|_| ());
+    assert!(record.is_some());
+    let task = store.list_tasks(list_limit(1)).await.unwrap().tasks;
+    assert_eq!(task.len(), 1);
+    let record = store.get_task(task[0].id.clone()).await.unwrap();
+    assert_eq!(record.task.space_id.as_str(), "reviews");
+    assert_eq!(
+        record.task.prompt,
+        "NAMED REVIEW INSTRUCTIONS\n\nTASK SPECIFIC BODY"
+    );
+    assert_eq!(
+        record.task.tags,
+        vec![
+            "task-tag".to_string(),
+            "review-team".to_string(),
+            "role:reviewer".to_string(),
+        ]
+    );
+    assert_eq!(
+        record.task.routing.preferred_executor_kind,
+        Some(ExecutorKind::Codex)
+    );
+    assert_eq!(
+        record.task.execution.preferred_model.as_deref(),
+        Some("model-1")
+    );
+    assert_eq!(record.task.execution.timeout_seconds, Some(900));
+    assert_eq!(
+        record.task.execution.completion_policy,
+        protocol::CompletionPolicy::Manual
+    );
+    assert_eq!(
+        record.task.execution.parameters.get("checklist"),
+        Some(&serde_json::json!("strict"))
+    );
+    assert_eq!(record.task.handle.as_ref().unwrap().as_str(), "review-a");
+    assert_eq!(record.task.role.as_ref().unwrap(), &role_name);
+
+    // Editing or deleting the Role never changes the already-created Task.
+    store
+        .put_role(
+            role_name.clone(),
+            role_request(serde_json::json!({"description": "Edited", "promptKey": "review"})),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_task(record.id.clone()).await.unwrap().task,
+        record.task
+    );
+    store.delete_role(role_name.clone()).await.unwrap();
+    assert_eq!(
+        store.get_task(record.id.clone()).await.unwrap().task,
+        record.task
+    );
+
+    // A new submit after Role deletion fails with invalid input.
+    let missing_role: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Second review",
+        "prompt": "body",
+        "role": "reviewer"
+    }))
+    .unwrap();
+    let error = store
+        .create_task(
+            "role-missing".into(),
+            missing_role,
+            Coordinator::Admin,
+            T0 + 2,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StoreError::InvalidInput(_)));
+}
+
+#[tokio::test]
+async fn explicit_submit_fields_override_role_defaults() {
+    let store = HubStore::open_in_memory().unwrap();
+    create_reviews_space(&store).await;
+    store
+        .put_role(
+            RoleName::new("reviewer").unwrap(),
+            role_request(serde_json::json!({
+                "spaceId": "reviews",
+                "tags": ["role-tag"],
+                "routing": {"requiredCapabilities": ["docker"]},
+                "execution": {"completionPolicy": "manual", "timeoutSeconds": 900}
+            })),
+            T0,
+        )
+        .await
+        .unwrap();
+    let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Explicit",
+        "prompt": "body",
+        "spaceId": "general",
+        "routing": {"requiredCapabilities": []},
+        "execution": {"completionPolicy": "auto", "timeoutSeconds": 5},
+        "role": "reviewer"
+    }))
+    .unwrap();
+    let record = store
+        .create_task(
+            "explicit-role-submit".into(),
+            definition,
+            Coordinator::Admin,
+            T0,
+        )
+        .await
+        .unwrap()
+        .0;
+    let task = store.get_task(record.id).await.unwrap().task;
+    assert_eq!(task.space_id.as_str(), "general");
+    assert!(task.routing.required_capabilities.is_empty());
+    assert_eq!(
+        task.execution.completion_policy,
+        protocol::CompletionPolicy::Auto
+    );
+    assert_eq!(task.execution.timeout_seconds, Some(5));
+    assert!(task.tags.contains(&"role:reviewer".to_string()));
+}
+
+#[tokio::test]
+async fn readable_handles_are_unique_per_space_until_terminal() {
+    let store = HubStore::open_in_memory().unwrap();
+    let ops = {
+        store
+            .create_space(
+                protocol::CreateSpaceRequest {
+                    id: protocol::SpaceId::new("ops"),
+                    name: "Ops".into(),
+                },
+                T0,
+            )
+            .await
+            .unwrap();
+        protocol::SpaceId::new("ops")
+    };
+    let first: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "First",
+        "prompt": "p",
+        "handle": "review-a"
+    }))
+    .unwrap();
+    let first = store
+        .create_task("handle-one".into(), first, Coordinator::Admin, T0)
+        .await
+        .unwrap()
+        .0;
+    let duplicate: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Duplicate",
+        "prompt": "p",
+        "handle": "review-a"
+    }))
+    .unwrap();
+    let error = store
+        .create_task("handle-dup".into(), duplicate, Coordinator::Admin, T0)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StoreError::InvalidInput(_)));
+
+    // Same handle in another Space is independent.
+    let mut other_space: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Other space",
+        "prompt": "p",
+        "spaceId": "ops",
+        "handle": "review-a"
+    }))
+    .unwrap();
+    other_space.tags.push("ops".into());
+    let other = store
+        .create_task("handle-ops".into(), other_space, Coordinator::Admin, T0)
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(other.status, Some(TaskStatus::Queued));
+
+    // Cancellation frees the handle for reuse in the same Space.
+    store
+        .cancel_task(
+            "cancel-first".into(),
+            first.id.clone(),
+            CancelTaskRequest { reason: None },
+            Coordinator::Admin,
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    let reused: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Reused",
+        "prompt": "p",
+        "handle": "review-a"
+    }))
+    .unwrap();
+    let reused = store
+        .create_task("handle-reused".into(), reused, Coordinator::Admin, T0 + 2)
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(reused.status, Some(TaskStatus::Queued));
+    let _ = ops;
+}
+
+#[tokio::test]
+async fn coordination_tasks_reject_handle_and_role() {
+    let store = HubStore::open_in_memory().unwrap();
+    create_reviews_space(&store).await;
+    store
+        .put_role(
+            RoleName::new("reviewer").unwrap(),
+            role_request(serde_json::json!({"description": "valid"})),
+            T0,
+        )
+        .await
+        .unwrap();
+
+    for (key, body) in [
+        (
+            "coord-handle",
+            serde_json::json!({"kind": "coordination", "title": "Group", "handle": "grp"}),
+        ),
+        (
+            "coord-role",
+            serde_json::json!({"kind": "coordination", "title": "Group", "role": "reviewer"}),
+        ),
+        (
+            "coord-role-handle",
+            serde_json::json!({
+                "kind": "coordination",
+                "title": "Group",
+                "role": "reviewer",
+                "handle": "grp"
+            }),
+        ),
+    ] {
+        let definition: TaskDefinition = serde_json::from_value(body).unwrap();
+        let error = store
+            .create_task(key.into(), definition, Coordinator::Admin, T0)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, StoreError::InvalidInput(_)),
+            "{key}: {error:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn role_name_and_tag_bounds_stay_submittable() {
+    let store = HubStore::open_in_memory().unwrap();
+    let max_name = "a".repeat(protocol::MAX_ROLE_NAME_CHARS);
+    let max_role = RoleName::new(&max_name).unwrap();
+    store
+        .put_role(max_role.clone(), role_request(serde_json::json!({})), T0)
+        .await
+        .unwrap();
+    let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Max role",
+        "prompt": "p",
+        "role": max_name.clone()
+    }))
+    .unwrap();
+    let receipt = store
+        .create_task("max-role".into(), definition, Coordinator::Admin, T0)
+        .await
+        .unwrap()
+        .0;
+    let task = store.get_task(receipt.id).await.unwrap().task;
+    assert!(task.tags.contains(&format!("role:{max_name}")));
+    assert!(task
+        .tags
+        .iter()
+        .all(|tag| tag.chars().count() <= protocol::MAX_TAG_CHARS));
+
+    let mut tags: Vec<String> = (0..protocol::MAX_TAGS)
+        .map(|index| format!("tag-{index}"))
+        .collect();
+    let too_many = store
+        .put_role(
+            RoleName::new("too-many").unwrap(),
+            role_request(serde_json::json!({"tags": tags})),
+            T0,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(too_many, StoreError::InvalidInput(_)));
+
+    tags.pop();
+    tags.push("role:too-many".to_string());
+    store
+        .put_role(
+            RoleName::new("too-many").unwrap(),
+            role_request(serde_json::json!({"tags": tags})),
+            T0,
+        )
+        .await
+        .unwrap();
+    let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Full tag budget",
+        "prompt": "p",
+        "role": "too-many"
+    }))
+    .unwrap();
+    let receipt = store
+        .create_task("full-tags".into(), definition, Coordinator::Admin, T0)
+        .await
+        .unwrap()
+        .0;
+    let task = store.get_task(receipt.id).await.unwrap().task;
+    assert_eq!(task.tags.len(), protocol::MAX_TAGS);
+    assert!(task.tags.contains(&"role:too-many".to_string()));
+}

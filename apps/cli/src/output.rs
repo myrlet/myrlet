@@ -12,6 +12,7 @@ mod control;
 mod documents;
 mod download;
 mod prompts;
+mod roles;
 mod schedules;
 mod setup;
 mod tasks;
@@ -27,6 +28,7 @@ pub use self::control::{
 pub use self::documents::{document_revision_list, document_saved};
 pub use self::download::{download_receipt, DownloadReceipt};
 pub use self::prompts::{prompt_list, prompt_removed, prompt_saved};
+pub use self::roles::{role_list, role_record, role_removed};
 pub use self::schedules::{schedule_list, schedule_record, schedule_removed};
 pub use self::setup::{
     capability_added, capability_list, capability_removed, policy, space_grant, space_grant_list,

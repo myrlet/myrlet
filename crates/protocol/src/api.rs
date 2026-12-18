@@ -215,6 +215,12 @@ pub struct PendingTaskUpdate {
     pub execution: Option<TaskExecutionUpdate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<serde_json::Map<String, serde_json::Value>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub handle: Option<Option<crate::TaskHandle>>,
 }
 
 /// A present field (even `null`) deserializes to `Some(..)`, so an explicit `null` stays
@@ -228,7 +234,7 @@ where
 }
 
 /// The tri-state `preferredWorkerId` update keeps the body field name in its error.
-fn present_preferred_worker_id<'de, D>(
+pub(crate) fn present_preferred_worker_id<'de, D>(
     deserializer: D,
 ) -> Result<Option<Option<WorkerId>>, D::Error>
 where
