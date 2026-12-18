@@ -11,8 +11,8 @@ use std::collections::HashMap;
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 
 use protocol::{
-    ProgressFileDocument, ProgressStep, RoundDetail, RoundEndReason, RoundPage, RoundStats,
-    RoundSummary, TaskId, Usage,
+    ProgressFileDocument, ProgressStep, ProgressSummary, RoundDetail, RoundEndReason, RoundPage,
+    RoundStats, RoundSummary, TaskId, Usage,
 };
 
 use crate::error::StoreError;
@@ -331,8 +331,7 @@ pub fn write_progress(
     task_id: &TaskId,
     number: u32,
     document_json: &str,
-    known_steps: u32,
-    completed_steps: u32,
+    summary: ProgressSummary,
     observed_at_ms: i64,
     now_ms: i64,
 ) -> Result<(), StoreError> {
@@ -343,8 +342,8 @@ pub fn write_progress(
          progress_received_at_ms = ?5 WHERE task_id = ?6 AND number = ?7",
         params![
             document_json,
-            i64::from(known_steps),
-            i64::from(completed_steps),
+            i64::from(summary.total_steps),
+            i64::from(summary.resolved_steps),
             observed_at_ms,
             now_ms,
             task_id.as_str(),
@@ -662,44 +661,26 @@ pub(crate) fn load_round_stats(
         )?;
         for row in rows {
             let row = row?;
-            accumulate_round_stats(
-                map.entry(row.task_id.clone()).or_default(),
-                row.number,
-                row.started_at_ms,
-                row.ended_at_ms,
-                row.settled_received_at_ms,
-                row.completed_steps,
-                row.known_steps,
-                row.usage.as_ref(),
-            );
+            accumulate_round_stats(map.entry(row.task_id.clone()).or_default(), &row);
         }
     }
     Ok(map)
 }
 
-fn accumulate_round_stats(
-    stats: &mut RoundStats,
-    number: u32,
-    started_at_ms: i64,
-    ended_at_ms: Option<i64>,
-    settled_received_at_ms: Option<i64>,
-    completed_steps: u64,
-    known_steps: u64,
-    usage: Option<&Usage>,
-) {
+fn accumulate_round_stats(stats: &mut RoundStats, row: &RoundStatsRow) {
     stats.observed = stats.observed.saturating_add(1);
-    stats.completed_steps = stats.completed_steps.saturating_add(completed_steps);
-    stats.known_steps = stats.known_steps.saturating_add(known_steps);
-    if let Some(ended) = ended_at_ms {
+    stats.completed_steps = stats.completed_steps.saturating_add(row.completed_steps);
+    stats.known_steps = stats.known_steps.saturating_add(row.known_steps);
+    if let Some(ended) = row.ended_at_ms {
         stats.settled = stats.settled.saturating_add(1);
-        stats.settled_received_at_ms = stats.settled_received_at_ms.max(settled_received_at_ms);
+        stats.settled_received_at_ms = stats.settled_received_at_ms.max(row.settled_received_at_ms);
         stats.active_ms = stats
             .active_ms
-            .saturating_add(u64::try_from(ended.saturating_sub(started_at_ms)).unwrap_or(0));
+            .saturating_add(u64::try_from(ended.saturating_sub(row.started_at_ms)).unwrap_or(0));
     } else {
-        stats.current = Some(number);
+        stats.current = Some(row.number);
     }
-    if let Some(usage) = usage {
+    if let Some(usage) = row.usage.as_ref() {
         stats
             .usage
             .get_or_insert_with(Usage::default)
@@ -725,6 +706,14 @@ mod tests {
         (conn, id)
     }
 
+    fn summary(total_steps: u32, resolved_steps: u32) -> ProgressSummary {
+        ProgressSummary {
+            resolved_steps,
+            total_steps,
+            percentage: None,
+        }
+    }
+
     fn report(
         observed_at_ms: i64,
         text: Option<&str>,
@@ -746,7 +735,7 @@ mod tests {
             {"index":2,"title":"b","status":"running","estimateMin":2},
             {"index":3,"title":"c","status":"skipped","estimateMin":1}
         ]}"#;
-        write_progress(&conn, &id, 1, progress, 3, 2, 110, 120).unwrap();
+        write_progress(&conn, &id, 1, progress, summary(3, 2), 110, 120).unwrap();
 
         let detail = read_round_detail(&conn, &id, 1).unwrap();
         assert_eq!(detail.summary.completed_steps, 2);
@@ -757,7 +746,7 @@ mod tests {
         let page = read_rounds(&conn, &id, None, 20).unwrap();
         assert_eq!(page.rounds, vec![detail.summary.clone()]);
 
-        write_progress(&conn, &id, 1, r#"{"progress":[]}"#, 0, 0, 130, 140).unwrap();
+        write_progress(&conn, &id, 1, r#"{"progress":[]}"#, summary(0, 0), 130, 140).unwrap();
         let detail = read_round_detail(&conn, &id, 1).unwrap();
         assert_eq!(detail.summary.completed_steps, 0);
         assert_eq!(detail.summary.known_steps, 0);
@@ -803,7 +792,7 @@ mod tests {
     fn derived_statistics_aggregate_across_rounds_with_unsigned_usage() {
         let (conn, id) = task_connection();
         insert_open_round(&conn, &id, 1, None, 100).unwrap();
-        write_progress(&conn, &id, 1, r#"{"progress":[]}"#, 3, 2, 110, 120).unwrap();
+        write_progress(&conn, &id, 1, r#"{"progress":[]}"#, summary(3, 2), 110, 120).unwrap();
         let usage = Usage {
             input_tokens: Some(u64::MAX),
             output_tokens: Some(i64::MAX as u64 + 1),
@@ -815,7 +804,7 @@ mod tests {
         close_round(&conn, &id, 1, RoundEndReason::Idle, 300, 305).unwrap();
 
         insert_open_round(&conn, &id, 2, None, 500).unwrap();
-        write_progress(&conn, &id, 2, r#"{"progress":[]}"#, 1, 0, 510, 520).unwrap();
+        write_progress(&conn, &id, 2, r#"{"progress":[]}"#, summary(1, 0), 510, 520).unwrap();
         record_round_result(&conn, &id, 2, &report(550, None, Some(usage))).unwrap();
 
         let stats = load_round_stats(&conn, std::slice::from_ref(&id)).unwrap();
@@ -867,7 +856,7 @@ mod tests {
     fn corrupt_progress_json_is_still_rejected_by_the_detail_reader() {
         let (conn, id) = task_connection();
         insert_open_round(&conn, &id, 1, None, 100).unwrap();
-        write_progress(&conn, &id, 1, "{not json", 0, 0, 110, 120).unwrap();
+        write_progress(&conn, &id, 1, "{not json", summary(0, 0), 110, 120).unwrap();
         assert!(read_round_detail(&conn, &id, 1).is_err());
     }
 }

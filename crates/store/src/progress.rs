@@ -86,8 +86,7 @@ pub fn record_progress(
         task_id,
         round_number,
         &document_json,
-        summary.total_steps,
-        summary.resolved_steps,
+        summary,
         request.observed_at_ms,
         now_ms,
     )?;

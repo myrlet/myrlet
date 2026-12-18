@@ -115,6 +115,14 @@ ALTER TABLE task_rounds ADD COLUMN usage_cache_write_tokens INTEGER;
 ALTER TABLE task_rounds ADD COLUMN usage_reasoning_tokens INTEGER;
 "#;
 
+struct LegacyRoundRow {
+    task_id: String,
+    number: i64,
+    progress_json: Option<String>,
+    result_text: Option<String>,
+    usage_json: Option<String>,
+}
+
 fn task_round_columns(conn: &Connection) -> Result<Vec<String>, rusqlite::Error> {
     let mut stmt = conn.prepare("PRAGMA table_info(task_rounds)")?;
     let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
@@ -142,18 +150,18 @@ fn migrate_round_summary_columns(conn: &Connection) -> Result<(), rusqlite::Erro
 
     let tx = conn.unchecked_transaction()?;
     tx.execute_batch(ROUND_DERIVED_DDL)?;
-    let rows: Vec<(String, i64, Option<String>, Option<String>, Option<String>)> = {
+    let rows: Vec<LegacyRoundRow> = {
         let mut stmt = tx.prepare(
             "SELECT task_id, number, progress_json, result_text, usage_json FROM task_rounds",
         )?;
         let mapped = stmt.query_map([], |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-            ))
+            Ok(LegacyRoundRow {
+                task_id: row.get(0)?,
+                number: row.get(1)?,
+                progress_json: row.get(2)?,
+                result_text: row.get(3)?,
+                usage_json: row.get(4)?,
+            })
         })?;
         let mut rows = Vec::new();
         for row in mapped {
@@ -161,7 +169,14 @@ fn migrate_round_summary_columns(conn: &Connection) -> Result<(), rusqlite::Erro
         }
         rows
     };
-    for (task_id, number, progress_json, result_text, usage_json) in rows {
+    for LegacyRoundRow {
+        task_id,
+        number,
+        progress_json,
+        result_text,
+        usage_json,
+    } in rows
+    {
         let (known_steps, completed_steps) = match progress_json.as_deref() {
             None => (0_i64, 0_i64),
             Some(raw) => {
