@@ -111,7 +111,7 @@ myrlet --json approve worker:<worker-id>
 
 ### 应用 Worker 配置
 
-修改 `worker.yaml` 后，先运行 `myrlet check config`，等正在执行的任务结束后重启 Worker。Hub 使用新连接在 `worker.hello` 中报告的清单。
+修改 `worker.yaml` 后，先用 `myrlet check config` 验证。可热更新的清单和 Executor 设置在收到 `SIGHUP` 后生效，不会中断在线任务；修改 `hub`、`hubCaFile` 或 `shutdownTimeoutMs` 则需要先 drain 再重启 Worker。参见[重载 Worker 配置](operations.md#重载-worker-配置)。
 
 ### Worker TLS
 

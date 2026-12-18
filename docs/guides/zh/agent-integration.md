@@ -180,7 +180,7 @@ myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
 
 即使作为后台 Owner 无人值守运行，只要仍有可协调的工作且用户没有要求停止，也要保持当前回合打开。用中间消息报告进展；不要把 watch 丢到后台并结束回合，因为后台命令的输出或退出不能保证已结束的 Agent 回合会自动恢复。先处理已就绪事项，再在当前回合用有界定向 watch 阻塞等待，返回后读取权威状态、处理结果并重新等待。
 
-把 Worker 作为独立于 Owner 会话的后台服务运行，使其生命周期长于 Owner 会话。重启 Worker 会结束其所有实时执行，包括在 Idle 中等待的 manual 任务；在 manual 任务仍活动时避免重启，并在重启后重建或重新提交丢失的常驻任务（例如审查任务）。提交前用 `myrlet --json list workers` 检查空闲 Slot。
+把 Worker 作为独立于 Owner 会话的后台服务运行，使其生命周期长于 Owner 会话。重启 Worker 会结束其所有实时执行，包括在 Idle 中等待的 manual 任务；在 manual 任务仍活动时避免重启，并在重启后重建或重新提交丢失的常驻任务（例如审查任务）。提交前用 `myrlet --json list workers` 检查空闲 Slot。 对于非破坏性的 `worker.yaml` 修改，优先使用[重载 Worker 配置](operations.md#重载-worker-配置)中的 `SIGHUP` 重载，而不是重启。
 
 例如，让一次评审及其修复任务在多个 Round 之间保持打开。替换下面提示词中的占位符后交给 Agent。
 

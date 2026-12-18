@@ -26,7 +26,14 @@ Pairing, credential, and trust-gate rules live in [Authorization — Pairing and
 
 ## Startup configuration
 
-Load and validate `worker.yaml` once at startup. Invalid configuration prevents startup. To change local executors, inventory, TLS, or shutdown settings, validate, drain, and restart the Worker. Each new connection reports the startup inventory. Hub-managed identity, approval, roles, credentials and permissions have their own lifecycle under [Authorization](authorization.md#worker-trust-and-approval).
+Load and validate `worker.yaml` at startup. Invalid configuration prevents startup. Each new connection reports the current inventory. Hub-managed identity, approval, roles, credentials and permissions have their own lifecycle under [Authorization](authorization.md#worker-trust-and-approval).
+
+A running Worker reloads `worker.yaml` on `SIGHUP` using the same schema and validation as startup and `myrlet check config`. The reload is atomic:
+
+- Reloadable fields are `slots`, `capabilities`, and `executors` (ordered kinds, `models`, and `path`/`args` for future claims). Existing `running` and `idle` Tasks, including live manual Harnesses, keep their original execution, adapter, Slot, and Session; executor changes apply only to new claims.
+- Scaling `slots` up makes the new Slots claimable immediately. Scaling down prevents new claims while the number of occupied Slots is at or above the new count; existing Tasks drain naturally and are never terminated.
+- Changes to `hub`, `hubCaFile`, or `shutdownTimeoutMs` are non-reloadable, and an invalid or malformed file also rejects the entire reload. The Worker logs a clear diagnostic and keeps the previous configuration, live Tasks, and Hub inventory in effect.
+- After a successful reload that changes the reported inventory, the Worker immediately sends one `worker.heartbeat` carrying the new inventory on its existing WSS session. The Hub replaces the latest inventory under the [current-connection](#current-connection) fence, publishes the inventory invalidation, and requests a wakeup pass, so fleet views and scheduling eligibility update without reconnecting. An ordinary heartbeat omits `inventory`.
 
 ## Wakeup and Claim
 
@@ -74,7 +81,7 @@ frame kind is accepted.
 | --- | --- | --- |
 | `worker.hello` | Worker → Hub | Present `workerId`, current inventory (`slots`, `capabilities`, ordered `executors` with kinds and advisory `models`, optional display-only `osFamily`), and locally retained non-terminal Task IDs. |
 | `hub.welcome` | Hub → Worker | Provide `workerId`, the in-memory `connectionId`, and heartbeat/lease timings (fixed 5 s / 15 s). |
-| `worker.heartbeat` / `hub.heartbeat_ack` | Bidirectional | Connection liveness keepalive (does not resend full inventory); Worker heartbeat may include the bounded [live control freshness observation](#live-control-freshness) and the latest optional `metrics` sample. |
+| `worker.heartbeat` / `hub.heartbeat_ack` | Bidirectional | Connection liveness keepalive (does not periodically resend full inventory; may carry one latest-only `inventory` refresh after a hot reload); Worker heartbeat may include the bounded [live control freshness observation](#live-control-freshness) and the latest optional `metrics` sample. |
 | `hub.wakeup` | Hub → Worker | Hint that one `queued` Task may be claimable (`taskId`); reserves nothing and creates no claim. |
 | `task.cancel` | Hub → Worker | Request cancellation of a Task (`taskId`). |
 | `task.cancelled` / `task.cancelled_ack` | Bidirectional | Report Harness cancellation response (`confirmed`, `failed`, `uncertain`, `unsupported`); idempotent ACK by `taskId`. |

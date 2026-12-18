@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use execution::RoundBoundaryStore;
+use execution::{ExecutorAdapter, RoundBoundaryStore};
 use protocol::TaskId;
 
 use super::activity::ActivityTracker;
@@ -41,6 +41,9 @@ pub(super) struct TaskEntry {
     /// Serializes live append acceptance for this Task; never taken by cancellation or
     /// reconciliation.
     pub(super) control: tokio::sync::Mutex<()>,
+    /// The adapter instance bound to this Task for control, cancel, and live-control
+    /// reporting. Held even if a reload replaces the configured adapter for new claims.
+    adapter: Mutex<Option<Arc<dyn ExecutorAdapter>>>,
     /// The native control channel is gone (the execution was re-adopted after a restart).
     control_lost: AtomicBool,
     /// A live driver still owns this execution's native observations and has not yet
@@ -60,6 +63,7 @@ impl TaskEntry {
             reconcile: Arc::default(),
             admission: Arc::default(),
             control: tokio::sync::Mutex::new(()),
+            adapter: Mutex::new(None),
             control_lost: AtomicBool::new(false),
             driver_running: AtomicBool::new(false),
             driver_done: tokio::sync::Notify::new(),
@@ -93,6 +97,21 @@ impl TaskEntry {
             return;
         }
         let _ = tokio::time::timeout(bound, notified).await;
+    }
+
+    /// The adapter instance that owns this Task's execution. Keeping it on the entry
+    /// preserves live sessions and cancellation after a configuration reload changes or
+    /// removes the Executor definition for future claims.
+    pub(super) fn adapter(&self) -> Option<Arc<dyn ExecutorAdapter>> {
+        self.adapter
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Bind this Task to the adapter instance that admitted or recovered it.
+    pub(super) fn set_adapter(&self, adapter: Arc<dyn ExecutorAdapter>) {
+        *self.adapter.lock().unwrap_or_else(PoisonError::into_inner) = Some(adapter);
     }
 
     /// The Task this entry belongs to.
@@ -165,6 +184,31 @@ impl ActiveTaskRegistry {
             .unwrap_or_else(PoisonError::into_inner)
             .get(task_id)
             .cloned()
+    }
+
+    /// Snapshot the adapter instances currently bound to active Task entries.
+    pub(super) fn adapters(&self) -> Vec<Arc<dyn ExecutorAdapter>> {
+        let entries: Vec<_> = self
+            .entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect();
+        let mut unique: Vec<Arc<dyn ExecutorAdapter>> = Vec::new();
+        for entry in entries {
+            let Some(adapter) = entry.adapter() else {
+                continue;
+            };
+            // Compare the underlying object pointers; a fat-pointer cast is unnecessary.
+            if !unique
+                .iter()
+                .any(|existing| std::ptr::eq(Arc::as_ptr(existing), Arc::as_ptr(&adapter)))
+            {
+                unique.push(adapter);
+            }
+        }
+        unique
     }
 
     /// Remove one entry, but only if it is still the same `Arc` the caller observed. This

@@ -52,6 +52,7 @@ enum Step {
     LeaseExpired,
     RetryCancel,
     Reconnect,
+    InventorySync,
     Frame(Box<Result<Option<WorkerWireEnvelope<Value>>, WssError>>),
     ControlReply(Box<ControlReplyOut>),
 }
@@ -81,7 +82,7 @@ impl RuntimeCore {
         // the shutdown channel itself. Without this a `SIGTERM` during the handshake leaves the
         // session future pending until an external bound fires, and `drain` never runs.
         let hello = WorkerHelloPayload {
-            inventory: self.config.inventory(),
+            inventory: self.inventory(),
             retained_task_ids: self.store.retained_task_ids(),
         };
         let registered = session::connect_and_register(&hub_url, &self.creds, &self.tls, hello);
@@ -129,6 +130,7 @@ impl RuntimeCore {
             let step = tokio::select! {
                 changed = shutdown.changed() => Step::Signal(changed.is_err()),
                 () = self.reconnect.notified() => Step::Reconnect,
+                () = self.inventory_sync.notified() => Step::InventorySync,
                 _ = ticker.tick() => {
                     if Instant::now() >= deadline {
                         Step::LeaseExpired
@@ -177,6 +179,14 @@ impl RuntimeCore {
                     if let Err(error) = self.send_heartbeat(&mut sink).await {
                         tracing::warn!(%error, "worker.heartbeat could not be sent");
                         return Ok(self.lost());
+                    }
+                }
+                Step::InventorySync => {
+                    if self.pending_inventory.is_pending() {
+                        if let Err(error) = self.send_heartbeat(&mut sink).await {
+                            tracing::warn!(%error, "inventory heartbeat could not be sent");
+                            return Ok(self.lost());
+                        }
                     }
                 }
                 Step::ControlReply(reply) => {
@@ -318,6 +328,7 @@ impl RuntimeCore {
         WorkerHeartbeatPayload {
             live_task_ids: super::control::live_control_task_ids(self),
             metrics: self.latest_metrics.take_valid(),
+            inventory: self.pending_inventory.take(),
         }
     }
 

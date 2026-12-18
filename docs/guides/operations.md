@@ -76,6 +76,18 @@ Hub and Worker log to `stdout`/`stderr` for the supervisor (`systemd`, `launchd`
 
 **Shutdown** stops the process. On `SIGTERM` or `SIGINT`, the Hub stops admitting mutations and drains in-flight requests up to `shutdownTimeoutMs`; the Worker closes WSS, stops admitting claims, drains active work up to `shutdownTimeoutMs`, reaps owned process groups, persists any pending lifecycle reports before network submission, and exits without fabricating `finished` reports. A drain is the gentler step when you only want to stop taking new work.
 
+## Reload Worker configuration
+
+Edit `worker.yaml`, validate it with `myrlet check config`, then send `SIGHUP` to the Worker process:
+
+```bash
+kill -HUP <worker-pid>
+```
+
+The running Worker revalidates the file with the same rules and applies reloadable inventory changes (`slots`, `capabilities`, `executors`, including `models` and future-claim `path`/`args`) without reconnecting or restarting. Existing `running` and `idle` Tasks, including live manual Harnesses, remain untouched. Scaling `slots` up makes new Slots claimable immediately; scaling down stops new claims while occupied Slots meet or exceed the new count and lets existing Tasks drain naturally without terminating them. The refreshed inventory reaches the Hub immediately over the existing Worker session.
+
+Invalid configuration or a change to `hub`, `hubCaFile`, or `shutdownTimeoutMs` rejects the whole reload and logs why; the previous configuration keeps running. For those fields, drain and restart the Worker instead. The rule is owned by [Startup configuration](../architecture/worker-protocol.md#startup-configuration).
+
 ## Troubleshooting
 
 | Symptom | Check |

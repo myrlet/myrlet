@@ -37,6 +37,7 @@ mod metrics;
 mod progress;
 mod recovery;
 mod registry;
+mod reload;
 mod reports;
 mod results;
 mod session;
@@ -46,7 +47,7 @@ mod shutdown;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use execution::config::{ConfigError, WorkerConfig};
@@ -79,12 +80,19 @@ pub struct WorkerRuntime {
     core: Arc<RuntimeCore>,
 }
 
+/// The active Worker configuration and the adapter instances it builds for new claims.
+/// Reload replaces this snapshot atomically; Tasks already claimed keep their own adapter
+/// reference on the registry entry.
+pub(super) struct RuntimeSettings {
+    pub(super) config: WorkerConfig,
+    pub(super) adapters: HashMap<ExecutorKind, Arc<dyn ExecutorAdapter>>,
+}
+
 pub(super) struct RuntimeCore {
     pub(super) home: MyrletHome,
     /// Held for the runtime's lifetime so a second Worker on this `MYRLET_HOME` fails closed.
     pub(super) _lock: InstanceLock,
-    config: WorkerConfig,
-    adapters: HashMap<ExecutorKind, Arc<dyn ExecutorAdapter>>,
+    pub(super) settings: RwLock<RuntimeSettings>,
     pub(super) creds: WorkerCredentials,
     pub(super) store: Arc<TaskStore>,
     pub(super) reporter: Arc<HubReporter>,
@@ -102,6 +110,10 @@ pub(super) struct RuntimeCore {
     pub(super) admitting: AtomicUsize,
     /// The latest metric sample awaiting the next heartbeat; never persisted.
     pub(super) latest_metrics: metrics::PendingMetrics,
+    /// The latest inventory awaiting one heartbeat refresh after a successful reload.
+    pub(super) pending_inventory: reload::PendingInventory,
+    /// Wakes the live session to send the pending inventory immediately.
+    pub(super) inventory_sync: Notify,
 }
 
 impl WorkerRuntime {
@@ -135,8 +147,7 @@ impl WorkerRuntime {
             core: Arc::new(RuntimeCore {
                 home,
                 _lock: lock,
-                config,
-                adapters,
+                settings: RwLock::new(RuntimeSettings { config, adapters }),
                 creds: credentials,
                 store: Arc::new(store),
                 reporter: Arc::new(reporter),
@@ -149,6 +160,8 @@ impl WorkerRuntime {
                 on_exit_rx: Mutex::new(Some(on_exit_rx)),
                 admitting: AtomicUsize::new(0),
                 latest_metrics: metrics::PendingMetrics::default(),
+                pending_inventory: reload::PendingInventory::default(),
+                inventory_sync: Notify::new(),
             }),
         })
     }
@@ -178,6 +191,10 @@ impl WorkerRuntime {
             let core = Arc::clone(&self.core);
             async move { core.watch_drain_signal().await }
         });
+        let reload_signal = tokio::spawn({
+            let core = Arc::clone(&self.core);
+            async move { core.watch_reload_signal().await }
+        });
         Arc::clone(&self.core).recover().await;
         let mut control_finished = false;
         let result = tokio::select! {
@@ -197,6 +214,7 @@ impl WorkerRuntime {
         self.core.session.clear_connection();
         self.core.drain().await;
         drain_signal.abort();
+        reload_signal.abort();
         if !control_finished {
             control.abort();
         }
@@ -206,6 +224,7 @@ impl WorkerRuntime {
         // returns. Otherwise the single-instance lock can outlive this run and a restart on
         // the same `MYRLET_HOME` races the previous instance.
         let _ = drain_signal.await;
+        let _ = reload_signal.await;
         if !control_finished {
             let _ = control.await;
         }
@@ -218,6 +237,9 @@ impl WorkerRuntime {
     pub fn install_adapter(&mut self, kind: ExecutorKind, adapter: Arc<dyn ExecutorAdapter>) {
         Arc::get_mut(&mut self.core)
             .expect("adapter installation precedes run")
+            .settings
+            .get_mut()
+            .unwrap_or_else(|error| error.into_inner())
             .adapters
             .insert(kind, adapter);
     }
@@ -269,12 +291,38 @@ pub async fn wait_for_shutdown_signal() {
 }
 
 impl RuntimeCore {
+    fn read_settings(&self) -> std::sync::RwLockReadGuard<'_, RuntimeSettings> {
+        self.settings
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) fn inventory(&self) -> protocol::WorkerInventory {
+        self.read_settings().config.inventory()
+    }
+
     pub(super) fn hub_url(&self) -> String {
-        self.config.hub.clone()
+        self.read_settings().config.hub.clone()
+    }
+
+    pub(super) fn hub_ca_file(&self) -> Option<PathBuf> {
+        self.read_settings().config.hub_ca_file.clone()
     }
 
     pub(super) fn shutdown_timeout_ms(&self) -> u64 {
-        self.config.shutdown_timeout_ms()
+        self.read_settings().config.shutdown_timeout_ms()
+    }
+
+    pub(super) fn slot_ids(&self) -> Vec<protocol::SlotId> {
+        self.read_settings().config.slot_ids()
+    }
+
+    pub(super) fn adapter_for_kind(&self, kind: ExecutorKind) -> Option<Arc<dyn ExecutorAdapter>> {
+        self.read_settings().adapters.get(&kind).cloned()
+    }
+
+    pub(super) fn adapters_snapshot(&self) -> HashMap<ExecutorKind, Arc<dyn ExecutorAdapter>> {
+        self.read_settings().adapters.clone()
     }
 
     /// Enter drain mode: stop taking new work, keep serving existing work.

@@ -180,7 +180,7 @@ Run the loop in your existing Harness. Give it a goal, the Task IDs it may manag
 
 Even as a background Owner, keep the current turn open while coordination work remains and the user has not asked you to stop. Send intermediate messages to report progress; do not put a watch in the background and end the turn with a final reply, because a background command's output or exit does not guarantee that an ended Agent turn resumes. Process ready items first, then block in the current turn with a bounded targeted wait, read authoritative state after it returns, handle the result, and wait again.
 
-Run the Worker as a background service that outlives the Owner session. A Worker restart ends its live executions, including manual Tasks waiting in Idle; avoid restarting a Worker while manual Tasks are live, and recreate or resubmit any lost standing Task such as the review Task afterwards. Check free Slots in `myrlet --json list workers` before submitting.
+Run the Worker as a background service that outlives the Owner session. A Worker restart ends its live executions, including manual Tasks waiting in Idle; avoid restarting a Worker while manual Tasks are live, and recreate or resubmit any lost standing Task such as the review Task afterwards. Check free Slots in `myrlet --json list workers` before submitting. For non-destructive `worker.yaml` changes, prefer the `SIGHUP` reload described in [Reload Worker configuration](operations.md#reload-worker-configuration) instead of restarting.
 
 For example, keep a review and its fix Task open across several Rounds. Replace the placeholders in this prompt before handing it to your Agent.
 

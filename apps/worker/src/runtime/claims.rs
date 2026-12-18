@@ -144,7 +144,7 @@ impl RuntimeCore {
             self.retry_committed_admission();
             return;
         }
-        let adapter = self.adapters.get(&kind).cloned();
+        let adapter = self.adapter_for_kind(kind);
         let task_dir =
             match blocking::prepare_task_dir(Arc::clone(&self.store), task_id.clone()).await {
                 Ok(dir) => dir,
@@ -193,6 +193,7 @@ impl RuntimeCore {
             return;
         };
         let entry = self.registry.entry(&task_id);
+        entry.set_adapter(Arc::clone(&adapter));
         // Render the complete Context once before launching anything.
         let complete = match self.store.get(&task_id) {
             Some(record) => context::build_context(&record),
@@ -252,12 +253,19 @@ impl RuntimeCore {
         self.reconnect.notify_one();
     }
 
-    /// The lowest free Slot, from one configuration read and one store read.
+    /// The lowest free Slot within the current Slot count.
+    ///
+    /// Scale-down stops new claims while occupied Slots already meet or exceed the new
+    /// count; existing Tasks drain naturally and release their Slots without being killed.
     fn select_slot(&self) -> Option<SlotId> {
+        let slot_ids = self.slot_ids();
+        if slot_ids.is_empty() {
+            return None;
+        }
         let occupied = self.store.occupied_slots();
-        self.config
-            .slot_ids()
-            .into_iter()
-            .find(|id| !occupied.contains(id))
+        if occupied.len() >= slot_ids.len() {
+            return None;
+        }
+        slot_ids.into_iter().find(|id| !occupied.contains(id))
     }
 }

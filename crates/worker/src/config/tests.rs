@@ -115,3 +115,52 @@ fn detected_os_family_maps_only_the_canonical_targets() {
         }
     );
 }
+
+#[test]
+fn reload_accepts_inventory_and_new_claim_executor_changes() {
+    let current = config();
+    let mut next = current.clone();
+    next.slots = 2;
+    next.capabilities = vec!["docker".into()];
+    next.executors[0].models = vec!["claude-sonnet-5-5".into(), "group/grok".into()];
+    next.executors.push(ExecutorConfig {
+        kind: ExecutorKind::Process,
+        path: Some("/bin/sh".into()),
+        args: Some(vec!["-c".into(), "true".into()]),
+        models: Vec::new(),
+    });
+    assert!(next.validate().is_ok());
+    assert!(current.validate_reload_from(&next).is_ok());
+
+    let mut changed_path = current.clone();
+    changed_path.executors[0].path = Some("/usr/local/bin/claude".into());
+    assert!(current.validate_reload_from(&changed_path).is_ok());
+}
+
+#[test]
+fn reload_rejects_connection_and_process_lifetime_changes_atomically() {
+    let current = config();
+
+    let mut hub = current.clone();
+    hub.hub = "http://127.0.0.1:4141".into();
+    assert!(matches!(
+        current.validate_reload_from(&hub),
+        Err(ConfigError::NonReloadable { field: "hub" })
+    ));
+
+    let mut ca = current.clone();
+    ca.hub_ca_file = Some("/etc/myrlet/hub-ca.pem".into());
+    assert!(matches!(
+        current.validate_reload_from(&ca),
+        Err(ConfigError::NonReloadable { field: "hubCaFile" })
+    ));
+
+    let mut shutdown = current.clone();
+    shutdown.shutdown_timeout_ms = Some(1_000);
+    assert!(matches!(
+        current.validate_reload_from(&shutdown),
+        Err(ConfigError::NonReloadable {
+            field: "shutdownTimeoutMs"
+        })
+    ));
+}

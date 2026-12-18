@@ -139,7 +139,7 @@ export MYRLET_WORKER_EXECUTION_BOUNDARY=shared
 
 本演练有意把 Hub 与 Worker 放在同一个数据根上，Myrlet 将此视为可信的共享主机部署，而不是隔离边界。`shared` 只表示确认该风险。对于不可信的 Harness，请让 Worker 运行在具有自己 `MYRLET_HOME` 的独立 VM 或主机上；这样无需任何设置。参见[安全运维 — 让 Hub 与 Worker 使用独立的数据根](security.md#让-hub-与-worker-使用独立的数据根)。
 
-修改 `worker.yaml` 后，先运行 `myrlet check config`，等正在执行的任务结束后重启 Worker。Hub 使用新连接在 `worker.hello` 中报告的清单。
+修改 `worker.yaml` 后，先用 `myrlet check config` 验证。可热更新的清单和 Executor 设置在收到 `SIGHUP` 后生效，不会中断在线任务；修改 `hub`、`hubCaFile` 或 `shutdownTimeoutMs` 则需要先 drain 再重启 Worker。参见[重载 Worker 配置](operations.md#重载-worker-配置)。
 
 ## 5. 提交并观察 Task（终端 2）
 

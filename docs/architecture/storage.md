@@ -125,7 +125,7 @@ Accepts only `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs`. The keys and defa
 
 ## `worker.yaml`
 
-`$MYRLET_HOME/worker/worker.yaml` describes the Worker's Hub connection and its scheduling inventory at the Worker level; it is YAML only and is validated by `myrlet check config` before use. The Worker reads it once at [startup](worker-protocol.md#startup-configuration). Unknown keys are rejected. It is the sole source of these settings; environment variables never override it.
+`$MYRLET_HOME/worker/worker.yaml` describes the Worker's Hub connection and its scheduling inventory at the Worker level; it is YAML only and is validated by `myrlet check config` before use. The Worker reads it at [startup](worker-protocol.md#startup-configuration) and reloads it on `SIGHUP` for reloadable fields using the same validation. Unknown keys are rejected. It is the sole source of these settings; environment variables never override it.
 
 - `hub` — an HTTP(S) base URL with a host and no embedded credentials, query or fragment. A stored Worker credential is valid only for the paired origin.
 - `hubCaFile` — optional extra CA bundle for mandatory `wss://` TLS verification.

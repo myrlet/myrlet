@@ -76,6 +76,18 @@ Hub 和 Worker 把日志写入 `stdout`/`stderr`，交给 supervisor（`systemd`
 
 **关闭**会停止进程。收到 `SIGTERM` 或 `SIGINT` 时，Hub 停止接受变更并最多用 `shutdownTimeoutMs` 排空飞行中的请求；Worker 关闭 WSS、停止接受 claim、最多用 `shutdownTimeoutMs` 排空活动工作、回收自己拥有的进程组、在网络提交前持久化任何待发送的生命周期报告，并在不伪造 `finished` 报告的情况下退出。当你只想停止接收新工作时，drain 是更温和的步骤。
 
+## 重载 Worker 配置
+
+修改 `worker.yaml`，用 `myrlet check config` 验证，然后向 Worker 进程发送 `SIGHUP`：
+
+```bash
+kill -HUP <worker-pid>
+```
+
+运行中的 Worker 会用相同规则重新验证文件，并应用可热更新的清单变更（`slots`、`capabilities`、`executors`，包括 `models` 以及供后续 claim 使用的 `path`/`args`），无需重连或重启。已有的 `running` 和 `idle` 任务（包括存活的 manual Harness）保持不变。扩容 `slots` 会让新 Slot 立即可领取；缩容会在已占用 Slot 达到或超过新数量时停止新 claim，并让已有任务自然排空，绝不终止它们。刷新后的清单会通过现有 Worker 会话立即同步到 Hub。
+
+无效配置，或对 `hub`、`hubCaFile`、`shutdownTimeoutMs` 的修改，会原子拒绝整个重载并记录原因；原配置继续生效。这些字段需要先 drain 再重启 Worker。规则由[启动配置](../../architecture/worker-protocol.md#startup-configuration)定义。
+
 ## 故障排查
 
 | 症状 | 检查 |

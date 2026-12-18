@@ -34,12 +34,16 @@ impl RuntimeCore {
     /// recovered Task keeps its cancellation and reporting path.
     pub(super) async fn recover(self: Arc<Self>) {
         let records = self.store.load_all();
+        let adapters = self.adapters_snapshot();
         tracing::info!(retained = records.len(), "worker recovery starting");
         for record in records {
             if record.finish_acked() {
                 continue;
             }
             let entry = self.registry.entry(&record.task_id);
+            if let Some(adapter) = adapters.get(&record.executor_kind).cloned() {
+                entry.set_adapter(adapter);
+            }
             // An observed exit or an accepted events prefix can outlive the execution reference.
             // A corrupt or unreadable checkpoint is rejected instead of reset to offset/seq 0,
             // which would replay or overwrite an accepted Activity prefix. Lifecycle recovery
@@ -142,8 +146,10 @@ impl RuntimeCore {
 
     /// Re-adopt a proven live group: keep its cancellation path, then watch it disappear.
     fn readopt(self: &Arc<Self>, record: LocalTaskRecord, execution_ref: ExecutionRef) {
-        let adapter = self.adapters.get(&record.executor_kind).cloned();
         let entry = self.registry.entry(&record.task_id);
+        let adapter = entry
+            .adapter()
+            .or_else(|| self.adapter_for_kind(record.executor_kind));
         let interactive = HarnessKind::for_kind(record.executor_kind).is_some();
         if interactive {
             entry.mark_control_lost();

@@ -1,8 +1,9 @@
 //! Worker connectivity, latest-inventory storage, and Snapshot projections.
 //!
 //! The inventory is latest-only: `worker.hello` replaces `inventory_json` before the Hub
-//! answers `hub.welcome`. `unknownCapabilities` is derived on read from the Hub capability
-//! list and never stored.
+//! answers `hub.welcome`, and an inventory-refresh heartbeat replaces it under the current
+//! connection fence. `unknownCapabilities` is derived on read from the Hub capability list
+//! and never stored.
 
 use std::collections::{HashMap, HashSet};
 
@@ -20,7 +21,8 @@ use crate::workers::{
     list_worker_rows, load_worker, WorkerRow, EVENT_WORKER_INVENTORY_REPORTED, EVENT_WORKER_UPDATED,
 };
 
-/// Store the inventory a Worker reported in `worker.hello` as its latest one.
+/// Store the inventory a Worker reported in `worker.hello` or an inventory-refresh heartbeat
+/// as its latest one.
 ///
 /// Returns the committed event when the reported inventory actually changed.
 pub fn record_inventory(
