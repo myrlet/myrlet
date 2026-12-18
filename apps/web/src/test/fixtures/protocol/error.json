@@ -1,0 +1,7 @@
+{
+  "error": "Forbidden",
+  "message": "Admin authority is required for this operation",
+  "hint": "Sign in with an Admin credential",
+  "requiredTier": "admin",
+  "currentTier": "owner"
+}

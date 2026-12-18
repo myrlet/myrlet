@@ -1,0 +1,21 @@
+{
+  "messages": [
+    {
+      "id": "msg_0123456789abcdef0123456789abcdef",
+      "senderWorkerId": "0123456789ABCDEF",
+      "taskId": "ABCDEFGHJKMNPQ02",
+      "markdown": "Release 0.1.0 is ready for review.",
+      "createdAtMs": 1797120400000,
+      "readAtMs": null
+    },
+    {
+      "id": "msg_fedcba9876543210fedcba9876543210",
+      "senderWorkerId": "A1B2C3D4E5F60000",
+      "taskId": "ABCDEFGHJKMNPQ01",
+      "markdown": "Build artifacts uploaded.",
+      "createdAtMs": 1797120300000,
+      "readAtMs": 1797120350000
+    }
+  ],
+  "nextCursor": "1797120300000:msg_fedcba9876543210fedcba9876543210"
+}

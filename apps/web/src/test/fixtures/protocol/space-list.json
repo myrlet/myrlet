@@ -1,0 +1,16 @@
+{
+  "spaces": [
+    {
+      "id": "general",
+      "name": "General",
+      "createdAtMs": 1797120000000,
+      "updatedAtMs": 1797120000000
+    },
+    {
+      "id": "release",
+      "name": "Release",
+      "createdAtMs": 1797120001000,
+      "updatedAtMs": 1797120002000
+    }
+  ]
+}

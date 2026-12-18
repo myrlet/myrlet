@@ -1,0 +1,44 @@
+{
+  "worker": {
+    "workerId": "0123456789ABCDEF",
+    "online": true,
+    "revoked": false,
+    "approval": "approved",
+    "permissionTier": "owner",
+    "lastSeenAtMs": 1797120590000,
+    "activeTasks": 1,
+    "inventory": {
+      "slots": 2,
+      "capabilities": ["shell"],
+      "executors": [
+        { "kind": "claude", "models": ["claude-sonnet-5-5"] },
+        { "kind": "codex", "models": [] }
+      ],
+      "osFamily": "linux"
+    },
+    "unknownCapabilities": [],
+    "name": "builder",
+    "roles": ["ci"],
+    "metrics": {
+      "latest": {
+        "sampleSeq": 1797120590000,
+        "sampledAtMs": 1797120590000,
+        "intervalMs": 10000,
+        "scope": "container",
+        "cpu": { "usageCores": 1.25, "capacityCores": 2.0 },
+        "memory": { "usedBytes": 1073741824, "capacityBytes": 4294967296 },
+        "disk": {
+          "totalBytes": 107374182400,
+          "availableBytes": 53687091200,
+          "readBytesPerSecond": 102400.0,
+          "writeBytesPerSecond": 204800.0
+        },
+        "acceptedAtMs": 1797120591000
+      },
+      "freshness": "fresh"
+    }
+  },
+  "createdAtMs": 1797110000000,
+  "rotatedAtMs": 1797120000000,
+  "claimableTaskIds": ["ABCDEFGHJKMNPQ03"]
+}

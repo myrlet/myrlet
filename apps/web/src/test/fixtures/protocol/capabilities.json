@@ -1,0 +1,14 @@
+{
+  "capabilities": [
+    {
+      "name": "docker",
+      "description": "Can run containers.",
+      "createdAtMs": 1797120000000
+    },
+    {
+      "name": "shell",
+      "description": "Has a POSIX shell.",
+      "createdAtMs": 1797120001000
+    }
+  ]
+}

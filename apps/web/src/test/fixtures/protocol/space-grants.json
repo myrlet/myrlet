@@ -1,0 +1,19 @@
+{
+  "spaceId": "release",
+  "grants": [
+    {
+      "spaceId": "release",
+      "workerId": "0123456789ABCDEF",
+      "level": "collaborate",
+      "createdAtMs": 1797120003000,
+      "updatedAtMs": 1797120004000
+    },
+    {
+      "spaceId": "release",
+      "workerId": "A1B2C3D4E5F60000",
+      "level": "read",
+      "createdAtMs": 1797120005000,
+      "updatedAtMs": 1797120005000
+    }
+  ]
+}
