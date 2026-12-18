@@ -17,6 +17,7 @@ use crate::chat_rate::ChatRateLimiter;
 use crate::config::{HubConfig, MAX_CONCURRENT_REQUESTS, MAX_CONCURRENT_WEB_LOGINS};
 use crate::control_relay::{ControlGuard, ControlRelay, ControlWaiter};
 use crate::wakeup::WakeupSignals;
+use crate::webhooks::{WebhookEvent, Webhooks};
 
 /// Outbound frame queue depth of one live Worker session.
 pub const CONNECTION_QUEUE: usize = 256;
@@ -105,6 +106,8 @@ pub struct HubState {
     pub control: Arc<ControlRelay>,
     /// Lightweight in-memory task-to-task Space Chat anti-ping-pong guard.
     pub(crate) chat_rate: Arc<ChatRateLimiter>,
+    /// Outbound webhook dispatcher; the queue is in memory only and delivery is best-effort.
+    pub(crate) webhooks: Arc<Webhooks>,
     /// Latest in-memory resource-metric snapshot per connected Worker; never persisted.
     pub metrics: Arc<store::metrics::MetricSnapshots>,
     /// Latest connection-local set of Task IDs the Worker still holds a usable interactive
@@ -125,6 +128,7 @@ impl HubState {
     /// Build the shared state. Admin credentials live in the store, never in this struct.
     pub fn new(config: HubConfig, store: Arc<HubStore>) -> Self {
         let (events_tx, _) = tokio::sync::broadcast::channel(128);
+        let webhooks = Arc::new(Webhooks::new(config.webhooks.clone()));
         Self {
             store,
             public_origin: format!("http://{}", config.bind_addr),
@@ -145,6 +149,7 @@ impl HubState {
                 CONTROL_REPLY_TIMEOUT_MS,
             ))),
             chat_rate: Arc::new(ChatRateLimiter::default()),
+            webhooks,
             live_presence: Arc::default(),
             metrics: Arc::default(),
         }
@@ -155,8 +160,45 @@ impl HubState {
     }
     pub fn publish_events(&self, events: impl IntoIterator<Item = HubEventEnvelope>) {
         for event in events {
+            self.notify_webhook_from_envelope(&event);
             let _ = self.events_tx.send(event);
         }
+    }
+
+    /// Forward one committed invalidation to the webhook dispatcher when it proves a
+    /// high-signal event. The SSE invalidation payloads are the committed facts, so the
+    /// mapping is derived from them instead of adding a second emission point.
+    fn notify_webhook_from_envelope(&self, event: &HubEventEnvelope) {
+        let payload = &event.payload;
+        let field = |name: &str| payload.get(name).and_then(serde_json::Value::as_str);
+        match event.kind.as_str() {
+            store::tasks::EVENT_TASK_LIFECYCLE if field("status") == Some("failed") => {
+                if let Some(task_id) = field("taskId") {
+                    self.notify_webhook(
+                        WebhookEvent::TaskFailed,
+                        serde_json::json!({
+                            "taskId": task_id,
+                        }),
+                    );
+                }
+            }
+            store::workers::EVENT_WORKER_PAIRED if field("approval") == Some("pending") => {
+                if let Some(worker_id) = field("workerId") {
+                    self.notify_webhook(
+                        WebhookEvent::WorkerPendingApproval,
+                        serde_json::json!({
+                            "workerId": worker_id,
+                        }),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Enqueue one high-signal webhook event without blocking the caller.
+    pub(crate) fn notify_webhook(&self, event: WebhookEvent, data: serde_json::Value) {
+        self.webhooks.notify(event, data);
     }
 
     /// Live Worker IDs, used to derive connectivity.
@@ -404,6 +446,16 @@ impl HubState {
                 "online": online,
             }),
         });
+        // A graceful Hub shutdown disconnects every online Worker; that planned loss of
+        // presence is not the worker.offline anomaly an operator wants to page on.
+        if !online && !self.is_shutting_down() {
+            self.notify_webhook(
+                WebhookEvent::WorkerOffline,
+                serde_json::json!({
+                    "workerId": worker_id.as_str(),
+                }),
+            );
+        }
     }
 
     /// Run `f` while holding the per-Worker fence and confirming `connection_id` is still
@@ -583,6 +635,7 @@ mod tests {
             shutdown_timeout_ms: 1_000,
             ui_enabled: false,
             archive_retention_days: None,
+            webhooks: Vec::new(),
         };
         let state = HubState::new(config, Arc::new(HubStore::open_in_memory().unwrap()));
         (home, state)

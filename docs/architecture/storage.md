@@ -139,7 +139,7 @@ Cleanup removes only that per-Task runtime directory. Confirmed Deliverables / A
 
 ## `hub.yaml`
 
-Accepts `bindAddr`, `uiEnabled`, `shutdownTimeoutMs`, and optional `archiveRetentionDays`. The keys and defaults are listed under [Overridable defaults](#overridable-defaults).
+Accepts `bindAddr`, `uiEnabled`, `shutdownTimeoutMs`, optional `archiveRetentionDays`, and the optional static `webhooks` list owned by [Hub Outbound Webhooks](webhooks.md). The keys and defaults are listed under [Overridable defaults](#overridable-defaults).
 
 ## `worker.yaml`
 
@@ -278,6 +278,14 @@ These bounds are fixed and are not configurable.
 | Metric sample cadence | 10 s | Fixed Worker sampling interval; `intervalMs` records the actual elapsed measurement window. The latest sample rides in the Worker heartbeat and is kept only in Hub memory for the current connection. |
 | Metric freshness budget | 30 s | A latest sample accepted within this window is `fresh`, otherwise `stale`; no sample is `neverReported`. Hub restart or connection loss also makes the snapshot `neverReported`. |
 | SSE revalidation tick | 60 s | Periodic fallback revalidation of a Worker stream. |
+| Webhooks per `hub.yaml` | 64 entries | Maximum static outbound webhook entries. |
+| Webhook id | `[a-z0-9][a-z0-9._-]*`, ≤ 64 chars | Unique entry id within `hub.yaml`. |
+| Webhook URL | 2048 UTF-8 bytes | Absolute `https://` URL, or loopback `http://`, without embedded credentials. |
+| Webhook secret | 256 UTF-8 bytes | Optional HMAC-SHA256 signing secret; never logged or returned. |
+| Webhook events per entry | 1..=6 | Nonempty, duplicate-free subscription list from the fixed event set. |
+| Webhook delivery timeout | 10 s | Per-attempt delivery timeout. |
+| Webhook retries | 3 retries at 1 s / 5 s / 15 s | Bounded retry delays after a failed attempt; four attempts in total. |
+| Webhook queue and concurrency | 256 events, 8 in-flight deliveries | Bounded in-memory fan-out; overflow drops the event with a warning. |
 
 ## Overridable Defaults
 
@@ -289,6 +297,7 @@ These values are defaults that an operator may override; every other bound is fi
 | UI enabled | `true` | `uiEnabled` in `hub.yaml` | Serve the embedded Web UI. |
 | Hub shutdown timeout | 30 s | `shutdownTimeoutMs` in `hub.yaml` | In-flight drain on `SIGTERM` / `SIGINT`. |
 | Hub archive retention | unlimited (no pruning) | `archiveRetentionDays` in `hub.yaml` | Delete confirmed archive file bytes this many days after `confirmed_at_ms` and stamp `pruned_at_ms`; metadata remains. Must be a positive number of days. |
+| Outbound webhooks | none | `webhooks` in `hub.yaml` | Static high-signal event subscriptions; see [Hub Outbound Webhooks](webhooks.md). |
 | Worker shutdown timeout | 30 s | `shutdownTimeoutMs` in `worker.yaml` | Drain of active work on `SIGTERM` / `SIGINT`. |
 | Worker Hub URL | required | `hub` in `worker.yaml` | Hub base URL the Worker connects to. |
 | Worker Hub CA bundle | Mozilla roots only | `hubCaFile` in `worker.yaml` | Extra trust anchors added to the Mozilla roots for mandatory `wss://` TLS verification. |
