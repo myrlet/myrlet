@@ -676,3 +676,52 @@ async fn named_prompts_never_enter_claims_and_explicit_use_stays_immutable() {
     assert_eq!(explicit_replay.task, explicit_claim.task);
     assert_eq!(explicit_replay.context, explicit_claim.context);
 }
+
+#[tokio::test]
+async fn named_prompt_retries_keep_one_row_and_preserve_scoped_collision() {
+    let store = HubStore::open_in_memory().unwrap();
+    create_space(&store, "review").await;
+    let text = "Named prompt retry text.";
+    let created = put_prompt(&store, "review", text).await;
+    let scoped = put_prompt(&store, "space:review", "Scoped review prompt.").await;
+
+    // A retried same-payload PUT after a lost response keeps one row and exact text,
+    // preserves created_at, and advances updated_at under the current upsert contract.
+    let retried = store
+        .put_prompt(
+            "review".into(),
+            PutPromptRequest { text: text.into() },
+            T0 + 50,
+        )
+        .await
+        .unwrap();
+    assert_eq!(retried.id, "review");
+    assert_eq!(retried.text, text);
+    assert_eq!(retried.created_at_ms, created.created_at_ms);
+    assert_eq!(retried.updated_at_ms, T0 + 50);
+    let list = store.list_prompts().await.unwrap();
+    assert_eq!(
+        list.prompts
+            .iter()
+            .filter(|prompt| prompt.id == "review")
+            .count(),
+        1
+    );
+    assert_eq!(store.get_prompt("review".into()).await.unwrap().text, text);
+    assert_eq!(
+        store.get_prompt("space:review".into()).await.unwrap().text,
+        "Scoped review prompt."
+    );
+
+    // A retry after a successful DELETE returns NotFound and never removes the colliding
+    // scoped Prompt.
+    assert!(store.delete_prompt("review".into()).await.unwrap().removed);
+    assert!(matches!(
+        store.delete_prompt("review".into()).await.unwrap_err(),
+        StoreError::NotFound
+    ));
+    let retained = store.get_prompt("space:review".into()).await.unwrap();
+    assert_eq!(retained.id, scoped.id);
+    assert_eq!(retained.text, scoped.text);
+    assert_eq!(retained.created_at_ms, scoped.created_at_ms);
+}

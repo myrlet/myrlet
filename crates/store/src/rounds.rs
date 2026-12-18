@@ -1064,4 +1064,56 @@ mod tests {
         assert_eq!(detail.result.as_deref(), Some("kept"));
         assert_eq!(detail.summary.usage.unwrap().input_tokens, Some(3));
     }
+
+    fn multiple_settled_rounds(
+        receipt_times: [i64; 3],
+        usage: Option<&str>,
+    ) -> (Connection, TaskId) {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize(&conn, false).unwrap();
+        let id = TaskId::new("0000000000000001");
+        conn.execute(
+            "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
+                                status, created_at_ms, updated_at_ms) \
+             VALUES (?1, ?1, 0, 'general', 't', '{}', 'running', 0, 0)",
+            params![id.as_str()],
+        )
+        .unwrap();
+        for (index, receipt) in receipt_times.into_iter().enumerate() {
+            let number = (index + 1) as i64;
+            let started = number * 1_000;
+            conn.execute(
+                "INSERT INTO task_rounds (task_id, number, started_at_ms, ended_at_ms, reason, \
+                                          settled_received_at_ms, progress_json, usage_json) \
+                 VALUES (?1, ?2, ?3, ?4, 'idle', ?5, '{\"progress\":[]}', ?6)",
+                params![id.as_str(), number, started, started + 500, receipt, usage],
+            )
+            .unwrap();
+        }
+        (conn, id)
+    }
+
+    #[test]
+    fn latest_settlement_receipt_aggregates_across_multiple_settled_rounds() {
+        let high_usage = r#"{"inputTokens":9223372036854775808}"#;
+        for (usage, path) in [
+            (None, "grouped SQL"),
+            (Some(high_usage), "full-row fallback"),
+        ] {
+            let (conn, id) = multiple_settled_rounds([1_400, 2_400, 1_900], usage);
+            let rows = load_round_rows(&conn, std::slice::from_ref(&id)).unwrap();
+            let from_rows = round_stats(rows.get(&id).unwrap()).unwrap();
+            let grouped = load_round_stats(&conn, std::slice::from_ref(&id)).unwrap();
+            assert_eq!(from_rows.settled, 3, "{path}");
+            assert_eq!(from_rows.settled_received_at_ms, Some(2_400), "{path}");
+            assert_eq!(grouped.get(&id), Some(&from_rows), "{path}");
+            assert_eq!(
+                grouped
+                    .get(&id)
+                    .and_then(|stats| stats.settled_received_at_ms),
+                Some(2_400),
+                "{path}"
+            );
+        }
+    }
 }
