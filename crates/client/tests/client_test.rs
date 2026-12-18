@@ -1,5 +1,6 @@
 //! `Client` behavior verified against an in-process axum Hub stub.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -972,4 +973,102 @@ async fn authenticated_reads_refuse_redirects_and_bound_unstructured_errors() {
     let error = client.stats().await.unwrap_err();
     assert!(error.is_retryable());
     assert!(error.to_string().len() < 200);
+}
+
+#[tokio::test]
+async fn transport_ignores_environment_proxies_for_hub_credentials() {
+    let proxy = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind proxy listener");
+    let proxy_addr = proxy.local_addr().expect("proxy address");
+    let proxy_hits = Arc::new(AtomicUsize::new(0));
+    let proxy_hits_task = Arc::clone(&proxy_hits);
+    let proxy_task = tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        while let Ok((mut stream, _peer)) = proxy.accept().await {
+            proxy_hits_task.fetch_add(1, Ordering::SeqCst);
+            let mut buffer = [0_u8; 512];
+            let _ = stream.read(&mut buffer).await;
+            let _ = stream
+                .write_all(
+                    b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await;
+        }
+    });
+    let closed = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind temporary port");
+    let closed_addr = closed.local_addr().expect("closed address");
+    drop(closed);
+
+    let proxy_value = format!("http://{proxy_addr}");
+    let keys = ["HTTP_PROXY", "ALL_PROXY", "http_proxy", "all_proxy"];
+    let bypass = ["NO_PROXY", "no_proxy"];
+    let saved: Vec<_> = keys
+        .iter()
+        .chain(bypass.iter())
+        .map(|key| (*key, std::env::var_os(key)))
+        .collect();
+    for key in keys {
+        std::env::set_var(key, &proxy_value);
+    }
+    for key in bypass {
+        std::env::remove_var(key);
+    }
+    let client = Client::new(format!("http://{closed_addr}"), "secret-token")
+        .expect("closed loopback port is a valid origin");
+    let error = client
+        .snapshot()
+        .await
+        .expect_err("the closed direct target must fail");
+    for (key, value) in saved {
+        match value {
+            Some(value) => std::env::set_var(key, value),
+            None => std::env::remove_var(key),
+        }
+    }
+    proxy_task.abort();
+
+    assert!(
+        matches!(error, ClientError::Transport(_)),
+        "the client must connect directly, not via the proxy: {error:?}"
+    );
+    assert_eq!(
+        proxy_hits.load(Ordering::SeqCst),
+        0,
+        "the environment proxy must never receive the credential"
+    );
+}
+
+#[tokio::test]
+async fn sse_stream_transport_errors_never_echo_the_request_url() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind raw SSE listener");
+    let address = listener.local_addr().expect("SSE address");
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.expect("accept SSE client");
+        let mut request = [0_u8; 512];
+        let _ = stream.read(&mut request).await;
+        let _ = stream
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 100\r\nConnection: close\r\n\r\ndata: partial\n",
+            )
+            .await;
+        let _ = stream.shutdown().await;
+    });
+    let client = Client::new(format!("http://{address}"), "secret-token").unwrap();
+    let mut stream = client.open_events().await.expect("SSE handshake succeeds");
+    let error = stream
+        .next()
+        .await
+        .expect("the truncated stream yields an error")
+        .expect_err("the body cannot complete cleanly");
+    assert!(matches!(error, ClientError::Transport(_)), "{error:?}");
+    let text = error.to_string();
+    assert!(!text.contains("http://"), "{text}");
+    assert!(!text.contains(&address.to_string()), "{text}");
+    server.abort();
 }

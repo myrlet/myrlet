@@ -142,6 +142,34 @@ async fn artifact_writes_require_the_claimant_and_current_connection() {
     )
     .await;
     assert_eq!(foreign.0, 401, "{}", foreign.1);
+    let missing = "0000000000000000";
+    let foreign_missing = put_artifact(
+        &hub,
+        &other_credential,
+        &other_connection,
+        missing,
+        "art_foreign_missing",
+        &metadata("x.txt", BYTES),
+    )
+    .await;
+    assert_eq!(foreign_missing.0, 401, "{}", foreign_missing.1);
+    for task in [task_id.as_str(), missing] {
+        let path = format!(
+            "/v1/worker/tasks/{task}/archive?rawLength=0&rawSha256={}",
+            protocol::sha256_hex(b"")
+        );
+        let (status, body) = hub
+            .request_with(
+                "PUT",
+                &path,
+                Some(&other_credential),
+                None,
+                Some(""),
+                Some(&other_connection),
+            )
+            .await;
+        assert_eq!(status, 401, "archive {task}: {body}");
+    }
 
     let stale = put_artifact(
         &hub,

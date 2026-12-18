@@ -71,7 +71,7 @@ A Task is the unit of work; a [Round](#rounds) is the unit of interaction. Every
 | `draft` | Captured, visible, and editable, but not authorized for execution. Unclaimable until released by a trigger. |
 | `held` | Submitted or triggered, but at least one dependency condition is not satisfied. Not claimable. |
 | `queued` | Authorized and readiness-satisfied, waiting for an eligible Worker to claim it. No claim yet. |
-| `starting` | The Worker has claimed a Slot or accepted input from Idle. Execution has yet to open a Round. |
+| `starting` | The Worker has claimed a Slot. Execution has yet to open a Round. |
 | `running` | Actual execution evidence opened a Round. |
 | `idle` | No Round is open and the claim is retained. The native execution may still offer live control; Idle is not suspension, requeue, Session restoration, or Slot release. An explicit Interrupt also returns a Task to Idle, regardless of completion policy, while retaining the same execution and Session. |
 | `closing` | Close was accepted or automatic closing started. Previously accepted work drains; no new input is accepted. A Round that begins from already-accepted input stays in `closing`. |
@@ -87,7 +87,7 @@ The claim spans every Round and Idle boundary. Capacity follows unreleased claim
 - `queued -> starting` (a Worker's committed claim) or `queued -> cancelled`.
 - `starting -> running` when actual execution begins and a Round opens; `starting -> idle` when input was conclusively rejected and no Round opened but native control remains usable; `starting -> finished` on a definite no-launch, or once the Worker has proven the claimed execution gone.
 - `starting -> closing` on Close before any Round opens; `running -> idle` on an explicit Interrupt (regardless of completion policy) or on Round settlement under manual completion; `running -> closing` on Close or on ordinary automatic settlement that closes; `idle -> closing` on Close. A proven exit while Idle permits `idle -> finished` without another Round.
-- `idle -> running` when an accepted idle input starts a Round, including Round 1 for a zero-Round Idle Task; a rejected idle input remains `idle` without opening a Round.
+- `idle -> running` when an accepted idle input actually begins a new Round, including Round 1 for a zero-Round Idle Task; a rejected idle input leaves the Task `idle` without opening a Round.
 - `closing -> finished` when every accepted item is drained, any open Round is settled, and the Worker confirms the execution is gone. Automatic settlement enters `closing` without exposing an intermediate `idle`.
 - Any non-terminal state (`draft | held | queued | starting | running | idle | closing`) `-> cancelled`.
 - `finished` and `cancelled` are terminal. **`cancelled` is never overwritten or reopened by a later report.** A `draft` is never directly finished and is never claimed.

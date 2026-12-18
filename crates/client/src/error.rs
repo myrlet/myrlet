@@ -76,7 +76,7 @@ impl ClientError {
     pub fn is_retryable(&self) -> bool {
         match self {
             Self::Transport(_) => true,
-            Self::Http { status, .. } => matches!(*status, 408 | 429 | 502 | 503 | 504),
+            Self::Http { status, .. } => http_transport::is_retryable_status(*status),
             _ => false,
         }
     }

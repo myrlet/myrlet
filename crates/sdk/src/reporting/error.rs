@@ -73,7 +73,9 @@ impl ReportError {
     pub fn is_retryable(&self) -> bool {
         match self {
             Self::Transport(_) => true,
-            Self::Response { status, .. } => *status >= 500 || *status == 429,
+            Self::Response { status, .. } => {
+                *status >= 500 || http_transport::is_retryable_status(*status)
+            }
             _ => false,
         }
     }
@@ -122,12 +124,14 @@ mod tests {
             message: String::new(),
         }
         .is_retryable());
-        assert!(ReportError::Response {
-            status: 429,
-            code: None,
-            message: String::new(),
+        for status in [408, 429, 502, 503, 504] {
+            assert!(ReportError::Response {
+                status,
+                code: None,
+                message: String::new(),
+            }
+            .is_retryable());
         }
-        .is_retryable());
         assert!(!ReportError::Response {
             status: 400,
             code: None,

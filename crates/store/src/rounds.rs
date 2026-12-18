@@ -522,8 +522,7 @@ pub fn record_round_result_for_worker(
     StoreError,
 > {
     let tx = conn.transaction()?;
-    let task = crate::task_row::load_task(&tx, task_id)?;
-    crate::access::require_claimant(&tx, &task, worker_id)?;
+    crate::access::require_claimant(&tx, worker_id, task_id)?;
     let changed = record_round_result(&tx, task_id, number, report)?;
     let events = if changed {
         vec![crate::events::invalidation(

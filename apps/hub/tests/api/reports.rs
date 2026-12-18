@@ -767,3 +767,130 @@ async fn activity_exposes_immutable_hub_receipt_and_rejects_worker_supplied_rece
         .await;
     assert!(historical.1["items"][1].get("receivedAtMs").is_none());
 }
+
+#[tokio::test]
+async fn worker_report_routes_do_not_reveal_task_existence_or_accept_revoked_workers() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let existing = hub
+        .claim_one(&mut socket, &credential, &connection, "existence")
+        .await;
+    let (other_worker, other_credential, _other_socket, other_connection) = hub.enrolled().await;
+    let _ = other_worker;
+    let missing = "0000000000000000";
+    let requests = vec![
+        (
+            "POST",
+            "/progress",
+            Some(
+                json!({
+                    "roundNumber": 1,
+                    "observedAtMs": 1,
+                    "progress": []
+                })
+                .to_string(),
+            ),
+        ),
+        (
+            "POST",
+            "/lifecycle",
+            Some(
+                json!({
+                    "seq": 1,
+                    "observedAtMs": 1,
+                    "event": { "kind": "finish" }
+                })
+                .to_string(),
+            ),
+        ),
+        (
+            "POST",
+            "/rounds/1/result",
+            Some(json!({ "observedAtMs": 1, "text": "x" }).to_string()),
+        ),
+        (
+            "POST",
+            "/result",
+            Some(json!({ "observedAtMs": 1, "text": "x" }).to_string()),
+        ),
+        ("GET", "/result", None),
+        (
+            "POST",
+            "/activity",
+            Some(json!({ "items": [] }).to_string()),
+        ),
+        (
+            "PUT",
+            "/deliverable/links/lnk_1",
+            Some(json!({ "url": "https://example.com" }).to_string()),
+        ),
+        ("DELETE", "/deliverable/links/lnk_1", None),
+        ("DELETE", "/deliverable/artifacts/art_1", None),
+    ];
+
+    for id in [existing.as_str(), missing] {
+        for (method, suffix, body) in &requests {
+            let path = format!("/v1/worker/tasks/{id}{suffix}");
+            let (status, response) = hub
+                .request_with(
+                    method,
+                    &path,
+                    Some(&other_credential),
+                    None,
+                    body.as_deref(),
+                    Some(&other_connection),
+                )
+                .await;
+            assert_eq!(status, 401, "{method} {path}: {response}");
+            assert_eq!(response["error"], "Unauthorized", "{method} {path}");
+        }
+    }
+
+    let revoked = hub
+        .post_admin(&format!("/v1/workers/{worker_id}/revoke"), None, None)
+        .await;
+    assert_eq!(revoked.0, 204, "{}", revoked.1);
+    for id in [existing.as_str(), missing] {
+        for (method, suffix, body) in &requests {
+            let path = format!("/v1/worker/tasks/{id}{suffix}");
+            let (status, response) = hub
+                .request_with(
+                    method,
+                    &path,
+                    Some(&credential),
+                    None,
+                    body.as_deref(),
+                    Some(&connection),
+                )
+                .await;
+            assert_eq!(status, 401, "{method} {path}: {response}");
+        }
+        let (status, response) = hub
+            .post_worker(
+                "/v1/worker/claim",
+                &credential,
+                &connection,
+                &claim_body(id),
+            )
+            .await;
+        assert_eq!(status, 401, "claim {id}: {response}");
+    }
+}
+
+#[tokio::test]
+async fn round_result_route_authenticates_before_parsing_the_round_number() {
+    let hub = start().await;
+    let path = "/v1/worker/tasks/0000000000000000/rounds/not-a-number/result";
+    let body = json!({ "observedAtMs": 1, "text": "x" }).to_string();
+    let (status, response) = hub.request("POST", path, None, None, Some(&body)).await;
+    assert_eq!(status, 401, "{response}");
+    let (status, response) = hub.post_admin(path, None, Some(&body)).await;
+    assert_eq!(status, 401, "{response}");
+
+    let (worker_id, credential) = hub.pair().await;
+    let (_socket, connection) = hub.connect(&worker_id, &credential).await;
+    let (status, response) = hub.post_worker(path, &credential, &connection, &body).await;
+    assert_eq!(status, 400, "{response}");
+    assert_eq!(response["error"], "InvalidInput", "{response}");
+    assert_eq!(response["param"], "round", "{response}");
+}
