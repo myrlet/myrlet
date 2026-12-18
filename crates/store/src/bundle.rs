@@ -18,7 +18,9 @@ use crate::commands::{created_event, queue_event};
 use crate::error::StoreError;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
-use crate::tasks::{allocate_task_id, insert_task, recompute_readiness, NewTask};
+use crate::tasks::{
+    allocate_task_id, insert_task_dependencies, insert_task_row, recompute_readiness, NewTask,
+};
 use crate::BundleOutcome;
 
 const OP_BUNDLE: &str = "task-bundles.import";
@@ -175,9 +177,11 @@ pub fn import_bundle(
         }
     }
 
+    // Two passes keep clientRef order independent: every Task row exists before any
+    // dependency edge is inserted, so a dependent may precede its prerequisite.
     for (index, id) in ids.iter().enumerate() {
         let (depth, root) = &placement[index];
-        insert_task(
+        insert_task_row(
             &tx,
             &NewTask {
                 id,
@@ -187,8 +191,12 @@ pub fn import_bundle(
                 created_by_worker_id: owner_worker_id,
             },
             &resolved[index],
+            TaskStatus::Held,
             now_ms,
         )?;
+    }
+    for (id, def) in ids.iter().zip(&resolved) {
+        insert_task_dependencies(&tx, id, &def.dependencies)?;
     }
 
     let mut events = Vec::with_capacity(ids.len());

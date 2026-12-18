@@ -134,6 +134,21 @@ pub fn insert_task_with_status(
     status: TaskStatus,
     now_ms: i64,
 ) -> Result<(), StoreError> {
+    insert_task_row(tx, new, def, status, now_ms)?;
+    insert_task_dependencies(tx, new.id, &def.dependencies)
+}
+
+/// Insert one Task row without its dependency edges.
+///
+/// Bundle import uses this for its first pass so every row exists before any edge FK is
+/// checked; ordinary single-Task insertion goes through [`insert_task_with_status`].
+pub(crate) fn insert_task_row(
+    tx: &Transaction<'_>,
+    new: &NewTask<'_>,
+    def: &TaskDefinition,
+    status: TaskStatus,
+    now_ms: i64,
+) -> Result<(), StoreError> {
     let (id, root_task_id, depth, owner_worker_id, created_by_worker_id) = (
         new.id,
         new.root_task_id,
@@ -160,12 +175,21 @@ pub fn insert_task_with_status(
             now_ms
         ],
     )?;
-    for dependency in &def.dependencies {
+    Ok(())
+}
+
+/// Insert one Task's dependency edges after all referenced Task rows exist.
+pub(crate) fn insert_task_dependencies(
+    tx: &Transaction<'_>,
+    task_id: &TaskId,
+    dependencies: &[protocol::Dependency],
+) -> Result<(), StoreError> {
+    for dependency in dependencies {
         tx.execute(
             "INSERT INTO task_dependencies (task_id, depends_on_task_id, condition) \
              VALUES (?1, ?2, ?3)",
             params![
-                id.as_str(),
+                task_id.as_str(),
                 dependency.task_id.as_str(),
                 dependency.condition.as_str()
             ],

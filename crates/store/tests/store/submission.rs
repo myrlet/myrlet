@@ -277,6 +277,54 @@ async fn bundle_import_is_atomic_and_authorizes_within_one_transaction() {
     assert_eq!((snapshot.total_tasks, snapshot.tasks.len() as u64), (3, 3));
 }
 
+/// A dependent listed before its dependency target imports successfully; receipts stay in
+/// request order even though the prerequisite Task row is inserted later.
+#[tokio::test]
+async fn bundle_import_allows_dependent_before_dependency_and_preserves_receipt_order() {
+    let store = HubStore::open_in_memory().unwrap();
+    let request: TaskBundleImportRequest = serde_json::from_value(serde_json::json!({
+        "tasks": [
+            { "clientRef": "root", "title": "root", "prompt": "p" },
+            { "clientRef": "dependent", "title": "dependent", "prompt": "p",
+              "parentTaskId": "root",
+              "dependencies": [{"taskId": "prerequisite"}] },
+            { "clientRef": "prerequisite", "title": "prerequisite", "prompt": "p",
+              "parentTaskId": "root" }
+        ]
+    }))
+    .unwrap();
+    let (response, _, replay) = store
+        .import_bundle(
+            "dependent-first".into(),
+            request,
+            store::access::Coordinator::Admin,
+            T0,
+        )
+        .await
+        .unwrap();
+    assert!(!replay);
+
+    let root = response.client_ref_to_task_id["root"].clone();
+    let dependent = response.client_ref_to_task_id["dependent"].clone();
+    let prerequisite = response.client_ref_to_task_id["prerequisite"].clone();
+    let receipt_ids: Vec<_> = response.tasks.iter().map(|task| task.id.clone()).collect();
+    assert_eq!(
+        receipt_ids,
+        vec![root.clone(), dependent.clone(), prerequisite.clone()]
+    );
+    assert_eq!(response.eligible_task_ids, vec![root, prerequisite.clone()]);
+
+    let imported = store.get_task(dependent).await.unwrap();
+    assert_eq!(
+        imported.state,
+        protocol::TaskState::Execution(TaskStatus::Held)
+    );
+    assert_eq!(
+        imported.task.dependencies,
+        vec![protocol::Dependency::finished(prerequisite)]
+    );
+}
+
 #[tokio::test]
 async fn submission_is_idempotent_and_conflicting_reuse_is_refused() {
     let store = HubStore::open_in_memory().unwrap();
