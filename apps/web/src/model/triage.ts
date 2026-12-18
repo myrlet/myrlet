@@ -56,8 +56,21 @@ export function outputsOf(deliverable?: Deliverable) {
 }
 
 export function tokenCount(usage?: TokenUsage | null) {
-  if (!usage || (usage.inputTokens == null && usage.outputTokens == null && usage.reasoningTokens == null)) return null;
-  return (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0) + (usage.reasoningTokens ?? 0);
+  if (
+    !usage ||
+    (usage.inputTokens == null &&
+      usage.cacheReadTokens == null &&
+      usage.cacheWriteTokens == null &&
+      usage.outputTokens == null)
+  ) {
+    return null;
+  }
+  return (
+    (usage.inputTokens ?? 0) +
+    (usage.cacheReadTokens ?? 0) +
+    (usage.cacheWriteTokens ?? 0) +
+    (usage.outputTokens ?? 0)
+  );
 }
 
 export function timeoutText(seconds?: number | null) {

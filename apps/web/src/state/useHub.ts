@@ -386,6 +386,7 @@ export function useHub() {
       setConnection(streamOpenRef.current ? "connected" : "reconnecting");
       setRefreshRevision((value) => value + 1);
       setSpaceRevision((value) => value + 1);
+      setCapabilityRevision((value) => value + 1);
       return true;
     } catch (connectError) {
       controller.abort();

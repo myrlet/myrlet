@@ -89,13 +89,23 @@ function useArtifactDownload(taskId: string, clientRef: RefObject<HubClient | nu
     setDownloadingId(artifact.id);
     void client
       .getTaskArtifact(taskId, artifact.id, controller.signal)
-      .then((blob) => {
+      .then(async (blob) => {
         if (!current()) return;
         // Never save a body that does not match the confirmed metadata.
         if (blob.size !== artifact.sizeBytes) {
           mark(artifact, true);
           setError(unavailableMessage(artifact.name));
           return;
+        }
+        if (artifact.sha256 && typeof crypto !== "undefined" && crypto.subtle && typeof blob.arrayBuffer === "function") {
+          const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+          if (!current()) return;
+          const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+          if (hex.toLowerCase() !== artifact.sha256.toLowerCase()) {
+            mark(artifact, true);
+            setError(unavailableMessage(artifact.name));
+            return;
+          }
         }
         mark(artifact, false);
         const url = URL.createObjectURL(blob);

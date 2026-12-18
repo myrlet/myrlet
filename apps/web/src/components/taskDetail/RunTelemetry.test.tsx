@@ -72,18 +72,17 @@ it("scales the active bar independently from millions of cached tokens and hides
     }),
   });
   render(<RunTelemetry onCopyText={copy} task={task} />);
-  expect(screen.getByText("1.1K tok").title).toBe("1,050 tokens");
+  expect(screen.getByText("37.4M tok").title).toBe("37,400,900 tokens");
   const bar = screen.getByLabelText("Token composition").querySelector(".usage-bar")!;
-  expect(Array.from(bar.children, (el) => (el as HTMLElement).style.flexGrow)).toEqual(["600", "300", "150"]);
+  expect(Array.from(bar.children, (el) => (el as HTMLElement).style.flexGrow)).toEqual(["600", "37400000", "300"]);
   expect(screen.getByText("37.4M").title).toBe("37,400,000");
+  expect(screen.getByText(/incl\. 150 reasoning/i)).toBeTruthy();
   expect(screen.queryByText("Cache write")).toBeNull();
 });
 
-it.each([0, 44000])("separates cache-only telemetry (%i) from missing usage and active totals", cacheReadTokens => {
+it.each([0, 44000])("counts cache-only telemetry (%i) toward the normative total", cacheReadTokens => {
   const usage = { inputTokens: null, outputTokens: null, reasoningTokens: null, cacheReadTokens, cacheWriteTokens: null };
   const task = makeTaskRecord("cache", { rounds: emptyRoundStats({ usage }) });
   const { container } = render(<><RunTelemetry task={task} onCopyText={copy} /><dl><RoundUsage usage={usage} /></dl></>);
-  expect(screen.getByText("Cache only")).toBeTruthy();
-  expect(container.querySelector(".round-usage")?.textContent).toBe(`Cache read ${cacheReadTokens ? "44K" : "0"}`);
-  expect(container.querySelector(".round-usage-total, .usage-bar")).toBeNull();
+  expect(container.querySelector(".round-usage-total")?.textContent).toBe(cacheReadTokens ? "44K tok" : "0 tok");
 });

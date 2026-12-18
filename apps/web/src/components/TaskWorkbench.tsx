@@ -358,6 +358,9 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                     read={roundRead}
                     available={clientRef.current !== null}
                     selectedNumber={selectedRound}
+                    rounds={history.rounds}
+                    clientRef={clientRef}
+                    activityHint={hub.activityHint}
                     onLatest={() => {
                       setChoice({ id: task.id, mode: "Round history", report: saved });
                       tabs.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
