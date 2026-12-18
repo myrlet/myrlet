@@ -48,75 +48,45 @@
     ink.stroke(new Path2D(d));
   }
 
-  // On small screens the two halves stay together. The wider layout places
-  // one on either side of the question, preserving their shared tilt.
-  const tilt = -Math.PI / 8;
-  const markScale = 0.6;
-  const separation = 38;
-  function handoff() {
-    ink.translate(50, 50);
-    ink.rotate(tilt);
-    for (const side of [1, -1]) {
-      ink.save();
-      ink.scale(side * markScale, markScale);
-      ink.translate(-50 - separation, -50);
-      drawLogo();
-      ink.restore();
-    }
+  // Keep the original mark intact in every formation, including its cutout.
+  function mark(x, y, size, mirror = false) {
+    ink.save();
+    ink.translate(x, y);
+    ink.scale(mirror ? -size : size, size);
+    ink.translate(-50, -50);
+    drawLogo();
+    ink.restore();
   }
 
-  // A leafcutter carrying a leaf. Keep the veins and the joints open so they
-  // still read when the whole colony fits above the text on a phone.
-  function leafcutter() {
-    ink.fill(new Path2D(`M69 49 C41 52 22 39 14 7 C44 6 69 14 69 49 Z
-      M66 47 Q47 26 21 12 Q40 31 66 47 Z
-      M51 32 L46 16 L46 28 Z M40 30 L25 28 L36 25 Z`), 'evenodd');
-    stroke('M65 45 L80 60 M74 55 Q76 42 84 37 M79 57 Q86 49 94 50', 2.6);
-    stroke('M13 92 L21 81 L40 72 L30 84 L29 95 M43 73 L43 83 L41 94 M48 73 L54 83 L56 95 M51 73 L65 81 L71 94 M54 72 L77 77 L88 91 M53 72 L68 64', 3.8);
-    for (const [x, y, rx, ry, angle] of [[22, 65, 15, 11, .36], [45, 73, 11, 7, -.18], [72, 63, 11, 10, -.4]]) {
+  const markScale = .55;
+  const separation = 24;
+  function handoff() {
+    mark(50 - separation, 50, markScale);
+    mark(50 + separation, 50, markScale, true);
+  }
+
+  // The two antennae point into the open space between the new leaves.
+  function growth() {
+    mark(37, 63, .74);
+    ink.fill(new Path2D(`M55 29 C45 28 33 17 37 3 C51 5 59 13 55 29 Z
+      M61 29 C61 12 75 5 94 8 C91 23 80 32 61 29 Z
+      M65 27 Q75 15 88 12 Q79 21 65 27 Z`), 'evenodd');
+  }
+
+  // An open orbit carries the trail past the collar and around the antennae.
+  function continuity() {
+    mark(50, 50, .68);
+    stroke('M85 29 A41 41 0 1 1 43 9.6', 6.5);
+    for (const [x, y, r] of [[55, 9.5, 3.4], [66, 12, 2.8], [76, 18, 2.2]]) {
       ink.beginPath();
-      ink.ellipse(x, y, rx, ry, angle, 0, Math.PI * 2);
+      ink.arc(x, y, r, 0, Math.PI * 2);
       ink.fill();
     }
-    ink.globalCompositeOperation = 'destination-out';
-    stroke('M74 60 L75 60', 4);
-  }
-
-  function machines() {
-    // The same task travels between two screens with different access.
-    stroke('M10 50 V24 Q10 20 14 20 H47 Q51 20 51 24 V50 M5 51 H56 L52 55 H9 Z', 3.6);
-    stroke('M22 30 L28 36 L22 42 M34 42 H40', 3.3);
-    stroke('M65 36 H84 V49 M78 43 L84 49 L90 43', 3.5);
-    stroke('M48 65 H92 V87 H48 Z M70 88 V94 M61 95 H79', 3.8);
-    stroke('M35 76 H16 V64 M10 70 L16 64 L22 70', 3.5);
-    stroke('M61 76 L67 81 L78 71', 3.2);
-  }
-
-  function night() {
-    ink.fill(new Path2D('M55 8 C27 5 7 26 7 50 A43 43 0 0 0 90 66 C50 79 30 36 55 8 Z'));
-    for (const [x, y, r] of [[76, 23, 14], [61, 44, 8], [87, 49, 5]]) {
-      ink.save();
-      ink.translate(x, y);
-      ink.scale(r, r);
-      ink.fill(new Path2D('M0 -1 Q.14 -.14 1 0 Q.14 .14 0 1 Q-.14 .14 -1 0 Q-.14 -.14 0 -1'));
-      ink.restore();
-    }
-  }
-
-  function delivery() {
-    // The same mark peeks out between the open flaps of the parcel.
-    stroke('M17 47 L50 60 L83 47 M17 63 V77 L50 91 L83 77 V63 M50 60 V91', 4);
-    stroke('M17 47 L6 58 L39 71 L50 60 L61 71 L94 58 L83 47', 4);
-    ink.translate(24, 2);
-    ink.scale(0.54, 0.54);
-    drawLogo();
   }
 
   function terminal() {
     stroke('M10 26 L33 50 L10 74 M48 74 H87', 7.4);
-    ink.translate(37, 11);
-    ink.scale(0.62, 0.62);
-    drawLogo();
+    mark(68, 42, .62);
   }
 
   // Assign nearby parts of each drawing to the same group of ants. Splitting both
@@ -170,11 +140,9 @@
   const sections = [...document.querySelectorAll('main section')];
   const shapes = {
     gather: drawLogo,
-    native: leafcutter,
-    machines,
-    workflow: handoff,
-    workspace: delivery,
-    away: night,
+    native: growth,
+    machines: handoff,
+    away: continuity,
     'agent-handoff': terminal,
   };
   const scenes = sections.map(section => shapes[section.id]);
@@ -182,13 +150,10 @@
     const points = sample(shape, 2).map(({ x, y }) => {
       const point = { x: x * 0.9 + 0.018, y: y * 0.9 };
       if (shape === handoff) {
-        // Retain local coordinates for each half of the tilted drawing so the
-        // two marks can move apart without resampling or changing the colony.
-        const direction = x * Math.cos(tilt) + y * Math.sin(tilt) < 0 ? -1 : 1;
-        const offset = direction * separation * markScale / 100;
-        point.speaker = direction < 0 ? 0 : 1;
-        point.localX = (x - offset * Math.cos(tilt)) / markScale;
-        point.localY = (y - offset * Math.sin(tilt)) / markScale;
+        // Spread the paired marks to either side of the desktop headline.
+        point.speaker = x < 0 ? 0 : 1;
+        point.localX = (x - Math.sign(x) * separation / 100) / markScale;
+        point.localY = y / markScale;
       }
       return point;
     });
@@ -286,11 +251,10 @@
     if (spread) {
       if (id === 'gather') frame.x = canvas.clientWidth * .198 / scale;
       if (id === 'native') frame = { x: -canvas.clientWidth * .222 / scale, y: 0, size: .85 };
-      if (id === 'machines' || id === 'away') frame = { x: canvas.clientWidth * .222 / scale, y: 0, size: .88 };
-      if (id === 'workflow') {
+      if (id === 'away') frame = { x: canvas.clientWidth * .222 / scale, y: 0, size: .88 };
+      if (id === 'machines') {
         pair = speakers.map(el => destination(el, Math.min(el.offsetWidth, el.offsetHeight) * 1.03));
       }
-      if (id === 'workspace') frame = { x: -canvas.clientWidth * .245 / scale, y: 0, size: .9 };
       if (id === 'agent-handoff') frame = destination(cursor, cursor.offsetWidth * 1.08);
     }
     for (const ant of swarm) {
@@ -543,7 +507,7 @@
     }
   });
   observer.observe(stage);
-  document.querySelectorAll('.meeting, .story, .prompt, .cursor').forEach(el => observer.observe(el));
+  document.querySelectorAll('.meeting, .prompt, .cursor').forEach(el => observer.observe(el));
   deck.addEventListener('scroll', () => { if (spread) queue(); }, { passive: true });
   reducedMotion.addEventListener('change', queue);
   replay.addEventListener('click', restart);

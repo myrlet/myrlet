@@ -145,7 +145,7 @@ test('landing page links and controls follow the full chapter sequence', async (
   const pager = html.match(/<nav class="pager"[^>]*>([\s\S]*?)<\/nav>/);
   assert.ok(pager);
   const buttons = [...pager[1].matchAll(/<a [^>]*href="#([^"]+)"[^>]*>/g)];
-  const ids = ['gather', 'native', 'machines', 'workflow', 'workspace', 'away', 'agent-handoff'];
+  const ids = ['gather', 'native', 'machines', 'away', 'agent-handoff'];
   assert.deepEqual(chapters.map(section => section[1]), ids);
   const next = [...html.matchAll(/<a class="text-link" href="#([^"]+)"/g)];
   assert.deepEqual(next.map(link => link[1]), ids.slice(1));
@@ -157,14 +157,16 @@ test('landing page links and controls follow the full chapter sequence', async (
   }
 });
 
-test('landing page connects each handoff to its result and includes a static setup path', async () => {
+test('landing page offers a direct setup path and all prompt presets', async () => {
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
   function choices(id) {
     const select = html.match(new RegExp(`<select id="${id}"[^>]*>([\\s\\S]*?)</select>`));
     assert.ok(select, `missing ${id} selector`);
     return [...select[1].matchAll(/<option value="([^"]+)"/g)].map(match => match[1]);
   }
-  assert.deepEqual(choices('example'), ['code', 'research', 'operations']);
+  const cover = html.match(/<section id="gather"[\s\S]*?<\/section>/);
+  assert.ok(cover);
+  assert.match(cover[0], /href="#agent-handoff"/);
   assert.deepEqual(choices('preset'), ['local', 'docker', 'audit', 'skill']);
   assert.match(html, /<pre id="prompt-text">[^<]+getting-started\.md/);
   assert.match(html, /href="\.\/docs\/"/);

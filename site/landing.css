@@ -20,26 +20,21 @@
   transition: background-color .26s var(--ease-out);
 }
 /* The cover carries the orange. On reading surfaces it moves to the colony. */
-.landing:is([data-scene="native"], [data-scene="workflow"], [data-scene="agent-handoff"]) {
+.landing:is([data-scene="native"], [data-scene="agent-handoff"]) {
   --paper: var(--paper-white);
   --ink: #231f16;
   --art: #bd3919;
 }
 .landing[data-scene="native"] { --art: #26573a; }
 .landing[data-scene="machines"] {
-  --paper: #f4dba9;
-  --ink: #342310;
-  --art: #953214;
+  --paper: #f8d2bd;
+  --ink: #321f19;
+  --art: #b83213;
 }
 .landing[data-scene="away"] {
-  --paper: #192b39;
-  --ink: #f9f4df;
-  --art: #ffd891;
-}
-.landing[data-scene="workspace"] {
-  --paper: #dce7db;
-  --ink: #142e24;
-  --art: #164533;
+  --paper: #112e27;
+  --ink: #f6f2e5;
+  --art: #ff875c;
 }
 [data-theme="dark"] .landing {
   --paper: var(--night);
@@ -47,16 +42,8 @@
   --art: #ff7044;
 }
 [data-theme="dark"] .landing[data-scene="native"] { --paper: #14291e; --art: #bce1ab; }
-[data-theme="dark"] .landing[data-scene="machines"] { --paper: #302115; --art: #ffba7f; }
-[data-theme="dark"] .landing[data-scene="away"] { --paper: #101923; --art: #ffd891; }
-[data-theme="dark"] .landing[data-scene="workflow"] {
-  --paper: #1a251e;
-  --art: #ff875c;
-}
-[data-theme="dark"] .landing[data-scene="workspace"] {
-  --paper: #103128;
-  --art: #c8e5ca;
-}
+[data-theme="dark"] .landing[data-scene="machines"] { --paper: #2e1e19; --art: #ff875c; }
+[data-theme="dark"] .landing[data-scene="away"] { --paper: #0c211d; --art: #ff9a70; }
 .landing :focus-visible { outline-color: var(--ink); outline-offset: 4px; }
 .landing ::selection { background: var(--ink); color: var(--paper); }
 button { border: 0; cursor: pointer; background: none; padding: 0; }
@@ -107,7 +94,7 @@ section[hidden] { display: none; }
 .page-name { font-size: .8125rem; font-variant-numeric: tabular-nums; margin-left: 1em; white-space: pre; }
 @media (max-width: 720px) {
   .page-name { display: none; }
-  .landing .pager a { width: clamp(20px, calc((88vw - 140px) / 7), 30px); }
+  .landing .pager a { width: clamp(20px, calc((88vw - 140px) / 5), 36px); }
 }
 .pager a { display: grid; place-items: center; width: clamp(28px, 3vw, 2.75rem); height: 2.75rem; padding: 0; }
 .pager a::before { content: ''; width: 60%; height: .125rem; background: currentColor; opacity: .62; }
@@ -119,7 +106,7 @@ section[hidden] { display: none; }
 .theme-segment { border: 0; padding: 0; gap: 3px; }
 .theme-segment-btn { width: 2.125rem; height: 2.125rem; }
 .theme-segment-btn svg { width: 1.0625rem; height: 1.0625rem; }
-.landing:not(.interactive) :is(.picker, .controls, #copy-prompt-btn, .next-example) { display: none; }
+.landing:not(.interactive) :is(.picker, .controls, #copy-prompt-btn) { display: none; }
 
 /* The drawing has an extra 20% on every side for ants approaching the shape. */
 .stage {
@@ -165,7 +152,6 @@ h1, h2 {
 }
 h1 { font-size: min(11.5vw, 18.5svh); line-height: .89; }
 h2 { font-size: clamp(42px, min(5vw, 8.8svh), 88px); }
-#brief { text-indent: -.44em; }
 #agent-handoff h2 { font-size: min(6.6vw, 11svh); }
 p {
   font-size: clamp(17px, 1.32vw, 1.4375rem);
@@ -188,21 +174,6 @@ p {
 .text-link svg { width: 1.05em; height: 1.05em; transition: transform .18s var(--ease-out); }
 @media (hover: hover) and (pointer: fine) { .text-link:hover svg { transform: translateY(3px); } }
 .alternative { padding-block: 10px; }
-.story { list-style: none; width: 100%; padding: 0; margin-top: clamp(24px, 5svh, 62px); }
-.story li {
-  display: grid;
-  grid-template-columns: 6.6em 1fr;
-  gap: 14px;
-  border-top: 1px solid color-mix(in srgb, currentColor 23%, transparent);
-  padding: clamp(12px, 1.9svh, 24px) 0;
-  font-size: clamp(15px, 1.15vw, 19px);
-  font-weight: 430;
-  letter-spacing: -.012em;
-  line-height: 1.45;
-}
-.story b { font-weight: 610; }
-.story li:last-child { padding-bottom: 0; }
-.report p + p { color: color-mix(in srgb, var(--ink) 85%, var(--paper)); margin-top: 1em; }
 .picker { display: inline-flex; align-items: center; position: relative; }
 .picker::after {
   content: '';
@@ -273,10 +244,10 @@ pre {
   .stage canvas { inset: 0; width: 100%; height: 100%; mask-image: none; }
   /* Fade walkers at the edge of each column, including during a reversal. */
   [data-scene="gather"] canvas { mask-image: linear-gradient(90deg, transparent 40%, #000 44%); }
-  [data-scene="machines"] canvas, [data-scene="away"] canvas {
+  [data-scene="away"] canvas {
     mask-image: linear-gradient(90deg, transparent 44%, #000 49%);
   }
-  [data-scene="native"] canvas, [data-scene="workspace"] canvas {
+  [data-scene="native"] canvas {
     mask-image: linear-gradient(90deg, #000 48%, transparent 53%);
   }
   .stage svg {
@@ -286,7 +257,7 @@ pre {
     width: min(61.5vw, 97svh);
     transform: translate(-50%, -50%);
   }
-  #workflow, #agent-handoff {
+  #machines, #agent-handoff {
     width: calc(var(--frame) * .9);
     margin-inline: auto;
     align-items: center;
@@ -294,31 +265,20 @@ pre {
   .meeting {
     display: grid;
     width: 100%;
-    grid-template-columns: 24% minmax(0, 1fr) 24%;
+    grid-template-columns: 26% minmax(0, 1fr) 26%;
     align-items: center;
   }
-  .speaker { display: block; width: 100%; height: min(20vw, 32svh); }
-  #brief {
-    text-indent: 0;
+  .speaker { display: block; width: 100%; height: min(24vw, 36svh); }
+  #handoff {
     margin: 0;
     padding-inline: .18em;
     text-align: center;
-    font-size: min(5.4vw, 9.7svh);
+    font-size: min(6.6vw, 11svh);
     line-height: 1.02;
   }
-  .story {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: calc(var(--frame) * .05);
-    border-top: 1px solid color-mix(in srgb, currentColor 36%, transparent);
-    padding-top: clamp(14px, 2.8svh, 2.25rem);
-    margin-top: clamp(24px, 5svh, 4.25rem);
-  }
-  .story li { display: block; padding: 0; border: 0; font-size: clamp(15px, 1.18vw, 1.3125rem); text-wrap: pretty; }
-  .story b { display: block; letter-spacing: -.035em; font-size: 1.48em; margin-bottom: .32em; }
-  #workflow .actions { margin-top: clamp(22px, 5svh, 3.75rem); }
-  #native, #workspace { width: calc(var(--frame) * .42); margin-inline: auto var(--edge); }
-  #workspace h2 { font-size: min(5.8vw, 10.7svh); }
+  #machines p { text-align: center; max-width: min(56ch, 64vw); text-wrap: balance; }
+  #native { width: calc(var(--frame) * .42); margin-inline: auto var(--edge); }
+  #away h2 { font-size: min(6.05vw, 10.5svh); }
   #agent-handoff h2 {
     display: flex;
     align-items: center;
@@ -334,8 +294,8 @@ pre {
   #agent-handoff .actions { margin-top: clamp(16px, 2.7svh, 2.25rem); }
   /* Keep crossing ants behind the text, including during a partial scroll. */
   section { isolation: isolate; }
-  :is(.story, #brief, #agent-handoff > :not(h2), #agent-handoff h2 span:not(.cursor)) { position: relative; }
-  :is(.story, #brief, #agent-handoff > :not(h2), #agent-handoff h2 span:not(.cursor))::before {
+  :is(#machines > :not(.meeting), #handoff, #agent-handoff > :not(h2), #agent-handoff h2 span:not(.cursor)) { position: relative; }
+  :is(#machines > :not(.meeting), #handoff, #agent-handoff > :not(h2), #agent-handoff h2 span:not(.cursor))::before {
     content: '';
     position: absolute;
     z-index: -1;
@@ -385,13 +345,10 @@ pre {
   h1 { font-size: clamp(58px, min(21vw, 10svh), 118px); }
   h2 { font-size: clamp(34px, 9vw, 64px); }
   #agent-handoff h2 { font-size: clamp(42px, 13vw, 78px); }
-  #brief { text-indent: -.28em; }
   p, #gather p { font-size: clamp(16px, 2.9vw, 19px); margin-top: 2.5svh; }
   .principle h2 { font-size: clamp(40px, min(13vw, 7.6svh), 82px); }
   .caption { margin-bottom: 1.8svh; }
   .principle .text-link { margin-top: 2svh; }
-  .story { margin-top: 3svh; }
-  .story li { grid-template-columns: 6em 1fr; font-size: 14px; padding-top: 11px; gap: 12px; }
   .actions { margin-top: 2.6svh; font-size: 14px; }
   .text-link { font-size: 15px; }
   .controls { gap: 4px; }
@@ -413,13 +370,6 @@ pre {
 @media (max-height: 500px) and (min-width: 681px) {
   .landing { --top: 48px; --bottom: 48px; }
   .stage { width: min(42vw, 78svh); left: 78%; }
-  .landing[data-scene="workflow"] :is(.stage, .replay) { display: none; }
-  #workflow { width: calc(100vw - 2 * var(--edge)); }
-  #workflow .story { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3vw; }
-  #workflow .story li { display: block; padding: 6px 0 0; }
-  #workflow .story b { display: block; margin-bottom: .25em; }
-  #workflow .actions { margin-top: 5px; }
-  #workflow #brief { text-indent: 0; font-size: min(5vw, 8svh); }
   section { width: 55vw; padding-block: 52px; }
   .principle h2 { font-size: min(4.6vw, 9svh); }
   .principle p + p, .principle .text-link { margin-top: 8px; }
@@ -428,7 +378,6 @@ pre {
   #agent-handoff p { display: none; }
   h2 { font-size: min(5.5vw, 10svh); }
   p { font-size: 15px; line-height: 1.38; }
-  .story li { grid-template-columns: 6em 1fr; font-size: 14px; }
 }
 @media (max-height: 500px) and (max-width: 680px) {
   .landing { --top: 46px; --bottom: 46px; }
@@ -451,14 +400,13 @@ pre {
   #agent-handoff h2 { font-size: 38px; }
 }
 @media (max-height: 650px) and (max-width: 960px), (max-height: 540px) {
-  .story, .actions, .prompt, p, .report p + p { margin-top: 10px; }
-  .story li { padding-block: 7px; line-height: 1.35; }
+  .actions, .prompt, p { margin-top: 10px; }
   .prompt-tools { padding-block: 3px; }
   pre { padding-block: 2px 10px; font-size: 14px; line-height: 1.4; }
 }
 @media (prefers-reduced-motion: reduce) {
   /* The shared 0.01ms transition otherwise cascades down each level of
-     inherited text colour after the night chapter has changed its paper. */
+     inherited text colour when the paper changes from light to dark. */
   .landing, .landing *, .landing::before, .landing *::before, .landing *::after { transition: none !important; }
   .replay:not([hidden]) { display: none; }
 }

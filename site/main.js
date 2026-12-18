@@ -12,7 +12,6 @@
   new MutationObserver(matchPageColor).observe(document.documentElement, { attributeFilter: ['data-theme'] });
 
   const deck = document.querySelector('main');
-  const parentChapter = { machines: 'native', workspace: 'workflow' };
   const menu = document.querySelector('.mobile-nav');
   const chapterFor = hash => chapters.find(section => `#${section.id}` === hash);
   let active;
@@ -30,8 +29,7 @@
     document.body.dataset.scene = current.id;
     matchPageColor();
     for (const link of links) {
-      const id = link.closest('.sections') ? parentChapter[current.id] || current.id : current.id;
-      if (link.hash === `#${id}`) link.setAttribute('aria-current', 'location');
+      if (link.hash === `#${current.id}`) link.setAttribute('aria-current', 'location');
       else link.removeAttribute('aria-current');
     }
     const marker = document.querySelector('.pager [aria-current]');
@@ -154,57 +152,6 @@
     } else if (!event.repeat) step(sign, 0);
   });
 
-  // The request and the outcome describe a single example across two chapters.
-  const example = document.getElementById('example');
-  const brief = document.getElementById('brief');
-  const steps = document.querySelectorAll('.story span');
-  const report = document.querySelectorAll('.report > *');
-  const examples = {
-    code: {
-      brief: brief.textContent,
-      steps: [...steps].map(step => step.textContent),
-      report: [...report].map(field => field.textContent),
-    },
-    research: {
-      brief: '“Can we cut storage costs?”',
-      steps: [
-        'Asks one worker to price both plans and another to check the fine print.',
-        'Calculates storage and retrieval fees on the machine that holds your usage logs.',
-        'Checks the public contracts for restore guarantees without access to the logs.',
-      ],
-      report: [
-        'The cheaper plan leaves a question open.',
-        'The first provider costs less, even with retrieval fees. Its contract gives no deadline for a full restore. Your agent flags that question for your next call.',
-        'Open the task in the Web UI to download the comparison and read both contracts.',
-      ],
-    },
-    operations: {
-      brief: '“Did last night’s backup finish?”',
-      steps: [
-        'Requests a read-only check from a worker inside your private network.',
-        'Finds a skipped volume and returns a redacted excerpt from the backup log.',
-        'Compares the excerpt with the runbook and spots a quota warning.',
-      ],
-      report: [
-        'One volume was skipped.',
-        'The archive ran out of space. Your agent asks whether to raise the quota before tonight’s backup. The storage limit stays unchanged until you decide.',
-        'Find the question in your operator inbox and the redacted log on the task.',
-      ],
-    },
-  };
-  function showExample() {
-    const current = examples[example.value];
-    brief.textContent = current.brief;
-    steps.forEach((step, i) => { step.textContent = current.steps[i]; });
-    report.forEach((field, i) => { field.textContent = current.report[i]; });
-  }
-  example.addEventListener('change', showExample);
-  document.querySelector('.next-example').addEventListener('click', event => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    example.selectedIndex = (example.selectedIndex + 1) % example.length;
-    showExample();
-  });
-
   const preset = document.getElementById('preset');
   const prompt = document.getElementById('prompt-text');
   const copy = document.getElementById('copy-prompt-btn');
@@ -219,10 +166,7 @@
     copy.textContent = 'Copy prompt';
   }
   preset.addEventListener('change', showPrompt);
-  window.addEventListener('pageshow', () => {
-    showExample();
-    showPrompt();
-  });
+  window.addEventListener('pageshow', showPrompt);
 
   let reset;
   copy.addEventListener('click', async () => {

@@ -39,16 +39,17 @@ Your agent plans the work, calls its tools, and manages its own session. Myrlet 
 
 If one agent can finish the job, let it. Myrlet helps when the next step needs **another machine, different permissions, or a second opinion**.
 
-## One request, three environments
+## Your agents decide
 
-> Fix the missing CSV headers. Ask for an independent review, address any findings, and send me the pull request and test results. Leave the merge to me.
+Your agent chooses when to delegate, which Worker to ask, and how much context to share. A Worker can use a different model or reach a different environment. You decide what each one can access.
 
-1. **On your laptop**, your agent sends the failing test to a Worker on Linux.
-2. **On Linux**, the developer agent asks a native subagent to reproduce the bug, patches the exporter, and opens a pull request.
-3. **In a read-only VM**, a reviewer catches a case the tests missed. Where do the headers come from when there’s no first row?
-4. **Back on Linux**, your agent’s feedback starts another round in the same live task. The developer reads the headers from the table schema, adds a regression test, and updates the pull request.
+The Hub records what happened. A `finished` status means execution ended. You or your agent can inspect the evidence and judge whether the work met the goal.
 
-Open the Web UI to see the review, the test log, and the pull request together. You can follow [the handoff on the website](https://myrlet.fabian4.site/#workflow) or [run a review loop with the CLI](docs/guides/tasks.md#owner-driven-reviewfix-example).
+## Work outlives the chat
+
+A remote Worker can keep running after you close the conversation. The Hub saves each round and its results for you to inspect in the Web UI or CLI.
+
+If you want follow-ups while you’re away, [keep an authorized owner agent online](docs/guides/agent-integration.md#run-as-a-background-owner). It can read the results, request another round on a live task, or ask you for a decision.
 
 ## Try it with your agent
 
@@ -78,13 +79,9 @@ to find it in the Web UI.
 
 A **Task** holds the whole exchange. Each **Round** records a period of work and any result the agent reports. When a live task is idle, a follow-up can start another round in the same session. You can still read recorded results after the Worker disconnects.
 
-### Can I close my laptop?
-
-Yes, if the Hub and the Worker running the task stay online elsewhere. The Worker can finish the assigned task after your chat ends. For another agent to read the result, decide what comes next, and request a follow-up, [keep an authorized owner agent running](docs/guides/agent-integration.md#run-as-a-background-owner) too.
-
 ### What stays on each machine?
 
-Keep the build tools on your workstation, the backup logs on your home server, and the review account in a read-only VM. Each Worker uses its own environment. Agents can pass a patch link or a redacted log excerpt through Myrlet without giving every Worker access to the source system.
+Credentials and native sessions stay with their environments. Agents can share the context and results another Worker needs without granting it access to the original system. Treat everything in those reports as information sent to the Hub.
 
 Myrlet enforces access to its own tasks and results. You provide the sandbox and control what each Worker can read or change. See [Security operations](docs/guides/security.md) before connecting machines.
 
