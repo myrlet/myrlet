@@ -154,12 +154,14 @@ fn apply(
                             return Err(StoreError::InvalidTransition);
                         }
                     }
-                    Some(TaskStatus::Starting)
-                    | Some(TaskStatus::Closing)
-                    | Some(TaskStatus::Cancelled) => {
+                    Some(TaskStatus::Starting) => {
                         if request_id.is_some() {
                             return Err(StoreError::InvalidTransition);
                         }
+                    }
+                    Some(TaskStatus::Closing) | Some(TaskStatus::Cancelled) => {
+                        // Already-draining Tasks may receive an initial Begin that was queued
+                        // before Close or Cancel committed, with or without an idle request ID.
                     }
                     _ => return Err(StoreError::InvalidTransition),
                 }

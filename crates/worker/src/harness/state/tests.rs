@@ -1347,6 +1347,55 @@ fn claude_aborted_result_before_receipt_waits_for_receipt_confirmation() {
 }
 
 #[test]
+fn claude_aborted_steer_cancelled_then_receipt_settles_interrupted_once() {
+    for policy in [CompletionPolicy::Auto, CompletionPolicy::Manual] {
+        let mut machine = started_policy(HarnessKind::Claude, policy);
+        let _ = machine.native(Native::Capabilities {
+            steer: true,
+            interrupt: true,
+        });
+        machine.native(Native::TurnStarted);
+        let actions = drive!(machine, machine.control(1, &follow("f", "queued")));
+        let (steer_op, _) = commands(&actions)[0].clone();
+        let accepted = machine.native(ok(steer_op));
+        assert_eq!(reply(&accepted, 1).outcome, ControlOutcome::Accepted);
+        assert!(machine.pending_steers.contains(&steer_op));
+        let pause = drive!(machine, machine.control(2, &interrupt("pause")));
+        let (interrupt_op, _) = commands(&pause)[0].clone();
+
+        // Actual Claude codec order for one receipt record: aborted result first, then
+        // each cancelled queued steer, then the interrupt control_response.
+        let aborted = machine.native(Native::Settled { interrupted: true });
+        assert!(
+            settles(&aborted).is_empty(),
+            "{policy:?}: aborted waits for its required receipt"
+        );
+        let cancelled = machine.native(Native::SteerCancelled { op: steer_op });
+        assert!(
+            settles(&cancelled).is_empty(),
+            "{policy:?}: cancelling the last queued steer while the receipt is pending must not emit ordinary settlement"
+        );
+        assert!(!closes(&cancelled), "{policy:?}: no close before receipt");
+        assert!(!machine.pending_steers.contains(&steer_op));
+
+        let receipt = machine.native(ok(interrupt_op));
+        assert_eq!(
+            settles(&receipt),
+            vec![(1, RoundEndReason::Interrupted, 0)],
+            "{policy:?}: exactly one interrupted settlement and no idle settlement"
+        );
+        assert_eq!(reply(&receipt, 2).outcome, ControlOutcome::Accepted);
+        assert!(!closes(&receipt), "{policy:?}: interrupt never auto-closes");
+        assert!(!has_close_grace(&receipt), "{policy:?}");
+        assert!(
+            machine.control_available(),
+            "{policy:?}: the live Session stays idle"
+        );
+        assert!(machine.is_usable_idle(), "{policy:?}");
+    }
+}
+
+#[test]
 fn interrupt_on_usable_idle_is_an_idempotent_success() {
     let mut machine = idle_manual(HarnessKind::Pi);
     let actions = machine.control(1, &interrupt("pause"));
