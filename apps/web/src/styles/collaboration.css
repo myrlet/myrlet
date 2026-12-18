@@ -5,6 +5,74 @@
   font-weight: 550;
 }
 
+/* Fix modal header & rail geometry for Roles and Documents modals. */
+.roles-modal .prompts-modal-header,
+.docs-modal .prompts-modal-header {
+  height: auto;
+  min-height: 56px;
+  padding: 12px 14px 12px 20px;
+  align-items: center;
+}
+
+.roles-modal .prompts-modal-heading,
+.docs-modal .prompts-modal-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.roles-modal .prompts-modal-heading > svg,
+.docs-modal .prompts-modal-heading > svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--text-secondary);
+}
+
+.roles-modal .prompts-modal-title-group,
+.docs-modal .prompts-modal-title-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.roles-modal .prompts-modal-sub,
+.docs-modal .prompts-modal-sub {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.roles-modal .prompts-modal-header-actions,
+.docs-modal .prompts-modal-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.roles-modal .prompts-scope-rail,
+.docs-modal .prompts-scope-rail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  border-right: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-canvas) 55%, var(--bg-surface));
+  padding: 10px;
+}
+
+.roles-modal .prompts-preview-pane,
+.docs-modal .prompts-preview-pane {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 .hub-empty-hint {
   margin: 0;
   padding: var(--space-4);
@@ -112,11 +180,11 @@
 }
 
 .roles-detail-pane {
-  padding: var(--space-4);
+  padding: 20px 24px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: 18px;
 }
 
 .roles-detail {
@@ -303,8 +371,8 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
+  gap: 10px;
+  padding: 14px 22px;
   border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -334,7 +402,7 @@
 .docs-markdown-view {
   flex: 1;
   overflow-y: auto;
-  padding: var(--space-4);
+  padding: 20px 24px;
 }
 
 .docs-empty-state {
@@ -446,17 +514,30 @@
 
 /* ----------------------------- Space Chat ------------------------------ */
 
+.chat-workbench {
+  max-width: 960px;
+  max-height: 820px;
+}
+
+.chat-workbench .bench-bar {
+  grid-template-columns: minmax(0, 1fr) auto;
+  height: 52px;
+  padding: 0 18px;
+  gap: 12px;
+}
+
 .chat-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: 12px;
+  min-width: 0;
   width: 100%;
 }
 .chat-header-left {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
 .chat-header-title {
@@ -466,14 +547,18 @@
   white-space: nowrap;
 }
 .chat-space-select {
-  height: 28px;
-  padding: 2px 8px;
+  width: auto;
+  min-width: 150px;
+  max-width: 240px;
+  height: 30px;
+  padding: 0 10px;
   font-size: 12.5px;
 }
 .chat-header-actions {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex: none;
 }
 
 .chat-body {
@@ -486,8 +571,8 @@
 .chat-handles-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px var(--space-4);
+  gap: 10px;
+  padding: 10px 20px;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-canvas);
   overflow-x: auto;
@@ -506,7 +591,7 @@
   gap: 6px;
 }
 .chat-handle-chip {
-  padding: 2px 8px;
+  padding: 3px 9px;
   border-radius: 999px;
   border: 1px solid var(--border-default);
   background: var(--bg-surface);
@@ -523,10 +608,10 @@
 .chat-feed {
   flex: 1;
   overflow-y: auto;
-  padding: var(--space-4);
+  padding: 18px 22px;
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: 14px;
 }
 
 .chat-load-older {
@@ -706,12 +791,12 @@
 }
 
 .chat-composer {
-  padding: var(--space-3) var(--space-4);
+  padding: 14px 22px 16px;
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-surface);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .chat-composer-guard {
