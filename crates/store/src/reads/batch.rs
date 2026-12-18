@@ -2,9 +2,9 @@
 //!
 //! Every read model first loads its Task rows (already joined to the retained claim), then
 //! collects the unique Task IDs and fetches all derived data in a fixed number of statements
-//! per ID chunk: blocking dependencies, Round rows (with their stored Progress), Activity
-//! counts, and subtree counts. Query count therefore stays constant as the page grows, apart
-//! from explicit parameter chunking at [`PARAM_CHUNK`].
+//! per ID chunk: blocking dependencies, derived Round statistics, Activity counts, and subtree
+//! counts. Query count therefore stays constant as the page grows, apart from explicit
+//! parameter chunking at [`PARAM_CHUNK`].
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -19,7 +19,7 @@ use protocol::{
 
 use crate::error::StoreError;
 use crate::reads::PARAM_CHUNK;
-use crate::rounds::{load_round_rows, load_round_stats, round_stats, RoundRow};
+use crate::rounds::load_round_stats;
 use crate::task_row::{summary_row, task_row, TaskRow, TASK_COLUMNS, TASK_SUMMARY_COLUMNS};
 
 /// Every derived field one bounded page or tree needs, fetched in batch.
@@ -28,8 +28,7 @@ pub(crate) struct Derived {
     groups: HashMap<TaskId, protocol::CoordinationState>,
     dependencies: HashMap<TaskId, Vec<Dependency>>,
     blocked_by: HashMap<TaskId, Vec<BlockingDependency>>,
-    rounds: HashMap<TaskId, Vec<RoundRow>>,
-    /// Aggregated Round totals for a Summary projection, which never reads Round histories.
+    /// Aggregated Round totals, never the Round Progress or Result documents.
     round_stats: HashMap<TaskId, protocol::RoundStats>,
     activity_counts: HashMap<TaskId, u64>,
     subtrees: HashMap<TaskId, SubtreeCounts>,
@@ -60,18 +59,7 @@ impl Derived {
             groups: coordination_states(conn, rows)?,
             dependencies: load_dependencies(conn, &ids)?,
             blocked_by: load_blocked_dependencies(conn, &ids)?,
-            // A full record derives the same totals from its Round rows; a summary reads the
-            // grouped aggregate so no Progress document is transferred for a list.
-            rounds: if is_record {
-                load_round_rows(conn, &ids)?
-            } else {
-                HashMap::new()
-            },
-            round_stats: if is_record {
-                HashMap::new()
-            } else {
-                load_round_stats(conn, &ids)?
-            },
+            round_stats: load_round_stats(conn, &ids)?,
             activity_counts: load_activity_counts(conn, &ids)?,
             subtrees: load_subtree_counts(conn, &ids)?,
             artifacts: if is_record {
@@ -132,8 +120,7 @@ impl Derived {
         freshness: Option<&crate::reads::Freshness>,
     ) -> Result<TaskRecord, StoreError> {
         let id = &row.id;
-        let rounds = self.rounds.remove(id).unwrap_or_default();
-        let stats = round_stats(&rounds)?;
+        let stats = self.round_stats.remove(id).unwrap_or_default();
         Ok(TaskRecord {
             id: row.id.clone(),
             root_task_id: row.root_task_id.clone(),

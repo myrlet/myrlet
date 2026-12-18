@@ -22,7 +22,7 @@ Integration is deliberately thin: native Harness functionality stays native, and
 3. Source code and tests.
 4. Historical Issues, PRs, and Git history (context only).
 
-Pre-release formats carry **no backward-compatibility obligation**. Change canonical formats in place and delete obsolete paths rather than adding shims, dual-read paths, or migrations.
+Pre-release formats carry **no backward-compatibility obligation**. Change canonical formats in place and delete obsolete paths rather than adding compatibility shims or dual-read paths; a storage-defined schema cutover may migrate an immediately preceding shape in place in one transaction and delete the superseded column or format.
 
 The canonical `taskId` and `workerId` format is a single opaque 16-character Crockford Base32 value. A development Hub database or Worker credential created under an earlier identity format must be discarded and recreated; there is no legacy format, parser, credential migration, or mixed-version support.
 

@@ -4,7 +4,7 @@
 //! Every report is bound to the Task's claim: only the Worker that claimed the Task may
 //! write it, and a stale report never moves a stored value backwards. The snapshot lives on
 //! its Round, never in a Task-level table, and never changes Task status. Step counts are
-//! derived on read.
+//! persisted as typed derived columns beside the snapshot on write.
 
 use rusqlite::Connection;
 
@@ -47,6 +47,7 @@ pub fn record_progress(
             .map_err(|source| StoreError::invalid(source.to_string()))?,
     )
     .map_err(|_| StoreError::invalid("progress report is not valid UTF-8"))?;
+    let summary = request.report.summary();
     let round_number = request.round_number;
     crate::rounds::require_open_round(&tx, task_id, round_number)?;
     let existing = crate::rounds::progress_stamps(&tx, task_id, round_number)?;
@@ -83,6 +84,7 @@ pub fn record_progress(
         task_id,
         round_number,
         &document_json,
+        summary,
         request.observed_at_ms,
         now_ms,
     )?;

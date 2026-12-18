@@ -3,21 +3,25 @@
 //! `storage.md#tables` is the contract: there is no Delivery table, the claim, Result,
 //! owner, activity summary, and run record live on the Task row itself.
 
-use rusqlite::Connection;
+use rusqlite::{params, Connection};
 
 use protocol::DEFAULT_HUB_PROMPT;
 
-/// Apply the connection pragmas and create the current schema on an empty database.
+/// Apply the connection pragmas, create the current schema on an empty database, or migrate
+/// the immediately preceding Round schema in place.
 ///
-/// There is no format or schema version marker and no migration path. The DDL runs in one
-/// SQLite transaction: a database that cannot accept the schema fails without leaving a
-/// partially created catalog or seed row behind. A fresh installation seeds the editable
-/// Hub Prompt in that same transaction and sets the persistent WAL journal mode.
+/// There is no format or schema version marker. The fresh DDL runs in one SQLite transaction:
+/// a database that cannot accept the schema fails without leaving a partially created catalog
+/// or seed row behind. A fresh installation seeds the editable Hub Prompt in that same
+/// transaction and sets the persistent WAL journal mode.
 ///
-/// An existing non-empty database is opened as-is: no schema is created, migrated, or
-/// validated, so an incompatible pre-release or foreign database fails at first use and
-/// must be exported and recreated by the operator. Persistent journal mode is not changed
-/// on such a database, so a foreign file is not rewritten.
+/// An existing database with the preceding `task_rounds` shape is migrated in one transaction
+/// to the typed derived Round Summary columns, backfilling from the stored JSON before
+/// dropping `usage_json`; a failed migration rolls back and leaves the old database untouched.
+/// Any other non-empty database is opened as-is: no schema is created, migrated, or validated,
+/// so an incompatible pre-release or foreign database fails at first use and must be exported
+/// and recreated by the operator. Persistent journal mode is not changed on such a database,
+/// so a foreign file is not rewritten.
 pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqlite::Error> {
     let empty: bool = conn.query_row(
         "SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)",
@@ -32,6 +36,7 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
         apply(conn, pragma)?;
     }
     if !empty {
+        migrate_round_summary_columns(conn)?;
         return Ok(());
     }
     apply(conn, "PRAGMA journal_mode = WAL")?;
@@ -66,6 +71,204 @@ fn apply(conn: &Connection, sql: &str) -> Result<(), rusqlite::Error> {
     let mut rows = stmt.query([])?;
     while rows.next()?.is_some() {}
     Ok(())
+}
+
+const OLD_TASK_ROUND_COLUMNS: &[&str] = &[
+    "task_id",
+    "number",
+    "started_at_ms",
+    "ended_at_ms",
+    "settled_received_at_ms",
+    "reason",
+    "request_id",
+    "usage_json",
+    "progress_json",
+    "progress_observed_at_ms",
+    "progress_first_accepted_at_ms",
+    "progress_received_at_ms",
+    "result_text",
+    "result_observed_at_ms",
+    "usage_observed_at_ms",
+];
+
+const DERIVED_TASK_ROUND_COLUMNS: &[&str] = &[
+    "progress_known_steps",
+    "progress_completed_steps",
+    "has_result",
+    "has_usage",
+    "usage_input_tokens",
+    "usage_output_tokens",
+    "usage_cache_read_tokens",
+    "usage_cache_write_tokens",
+    "usage_reasoning_tokens",
+];
+
+const ROUND_DERIVED_DDL: &str = r#"
+ALTER TABLE task_rounds ADD COLUMN progress_known_steps INTEGER NOT NULL DEFAULT 0 CHECK (progress_known_steps >= 0);
+ALTER TABLE task_rounds ADD COLUMN progress_completed_steps INTEGER NOT NULL DEFAULT 0 CHECK (progress_completed_steps >= 0);
+ALTER TABLE task_rounds ADD COLUMN has_result INTEGER NOT NULL DEFAULT 0 CHECK (has_result IN (0, 1));
+ALTER TABLE task_rounds ADD COLUMN has_usage INTEGER NOT NULL DEFAULT 0 CHECK (has_usage IN (0, 1));
+ALTER TABLE task_rounds ADD COLUMN usage_input_tokens INTEGER;
+ALTER TABLE task_rounds ADD COLUMN usage_output_tokens INTEGER;
+ALTER TABLE task_rounds ADD COLUMN usage_cache_read_tokens INTEGER;
+ALTER TABLE task_rounds ADD COLUMN usage_cache_write_tokens INTEGER;
+ALTER TABLE task_rounds ADD COLUMN usage_reasoning_tokens INTEGER;
+"#;
+
+struct LegacyRoundRow {
+    task_id: String,
+    number: i64,
+    progress_json: Option<String>,
+    result_text: Option<String>,
+    usage_json: Option<String>,
+}
+
+fn task_round_columns(conn: &Connection) -> Result<Vec<String>, rusqlite::Error> {
+    let mut stmt = conn.prepare("PRAGMA table_info(task_rounds)")?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+    rows.collect()
+}
+
+fn migrate_round_summary_columns(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let columns = task_round_columns(conn)?;
+    if columns.is_empty() {
+        return Ok(());
+    }
+    let has_derived = DERIVED_TASK_ROUND_COLUMNS
+        .iter()
+        .all(|column| columns.iter().any(|present| present == column));
+    if has_derived && !columns.iter().any(|column| column == "usage_json") {
+        return Ok(());
+    }
+    let is_old_shape = columns.len() == OLD_TASK_ROUND_COLUMNS.len()
+        && OLD_TASK_ROUND_COLUMNS
+            .iter()
+            .all(|column| columns.iter().any(|present| present == column));
+    if !is_old_shape {
+        return Ok(());
+    }
+
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(ROUND_DERIVED_DDL)?;
+    let rows: Vec<LegacyRoundRow> = {
+        let mut stmt = tx.prepare(
+            "SELECT task_id, number, progress_json, result_text, usage_json FROM task_rounds",
+        )?;
+        let mapped = stmt.query_map([], |row| {
+            Ok(LegacyRoundRow {
+                task_id: row.get(0)?,
+                number: row.get(1)?,
+                progress_json: row.get(2)?,
+                result_text: row.get(3)?,
+                usage_json: row.get(4)?,
+            })
+        })?;
+        let mut rows = Vec::new();
+        for row in mapped {
+            rows.push(row?);
+        }
+        rows
+    };
+    for LegacyRoundRow {
+        task_id,
+        number,
+        progress_json,
+        result_text,
+        usage_json,
+    } in rows
+    {
+        let (known_steps, completed_steps) = match progress_json.as_deref() {
+            None => (0_i64, 0_i64),
+            Some(raw) => {
+                let document: protocol::ProgressFileDocument =
+                    serde_json::from_str(raw).map_err(|error| {
+                        migration_error(format!(
+                            "stored Round {task_id}/{number} progress is unreadable: {error}"
+                        ))
+                    })?;
+                let known = i64::try_from(document.progress.len()).map_err(|_| {
+                    migration_error("stored Round step count is out of range".into())
+                })?;
+                let completed = i64::try_from(
+                    document
+                        .progress
+                        .iter()
+                        .filter(|step| step.status.is_terminal())
+                        .count(),
+                )
+                .map_err(|_| migration_error("stored Round step count is out of range".into()))?;
+                (known, completed)
+            }
+        };
+        let has_result = if result_text
+            .as_deref()
+            .is_some_and(|text| !text.trim().is_empty())
+        {
+            1_i64
+        } else {
+            0_i64
+        };
+        let usage = usage_json
+            .as_deref()
+            .map(|raw| {
+                serde_json::from_str::<protocol::Usage>(raw).map_err(|error| {
+                    migration_error(format!(
+                        "stored Round {task_id}/{number} usage is unreadable: {error}"
+                    ))
+                })
+            })
+            .transpose()?;
+        let (
+            has_usage,
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            cache_write_tokens,
+            reasoning_tokens,
+        ) = match usage {
+            Some(usage) => (
+                1_i64,
+                usage.input_tokens.map(|value| value as i64),
+                usage.output_tokens.map(|value| value as i64),
+                usage.cache_read_tokens.map(|value| value as i64),
+                usage.cache_write_tokens.map(|value| value as i64),
+                usage.reasoning_tokens.map(|value| value as i64),
+            ),
+            None => (0_i64, None, None, None, None, None),
+        };
+        tx.execute(
+            "UPDATE task_rounds SET progress_known_steps = ?1, progress_completed_steps = ?2, \
+             has_result = ?3, has_usage = ?4, usage_input_tokens = ?5, usage_output_tokens = ?6, \
+             usage_cache_read_tokens = ?7, usage_cache_write_tokens = ?8, \
+             usage_reasoning_tokens = ?9 WHERE task_id = ?10 AND number = ?11",
+            params![
+                known_steps,
+                completed_steps,
+                has_result,
+                has_usage,
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_write_tokens,
+                reasoning_tokens,
+                task_id,
+                number,
+            ],
+        )?;
+    }
+    tx.execute_batch("ALTER TABLE task_rounds DROP COLUMN usage_json")?;
+    tx.commit()
+}
+
+fn migration_error(message: String) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(
+        0,
+        rusqlite::types::Type::Text,
+        Box::new(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            message,
+        )),
+    )
 }
 
 const SCHEMA: &str = r#"
@@ -173,13 +376,23 @@ CREATE TABLE IF NOT EXISTS task_rounds (
     settled_received_at_ms   INTEGER,
     reason                   TEXT,
     request_id               TEXT,
-    usage_json               TEXT,
     progress_json            TEXT,
+    progress_known_steps     INTEGER NOT NULL DEFAULT 0 CHECK (progress_known_steps >= 0),
+    progress_completed_steps INTEGER NOT NULL DEFAULT 0 CHECK (progress_completed_steps >= 0),
     progress_observed_at_ms  INTEGER,
     progress_first_accepted_at_ms INTEGER,
     progress_received_at_ms  INTEGER,
     result_text              TEXT,
+    has_result               INTEGER NOT NULL DEFAULT 0 CHECK (has_result IN (0, 1)),
     result_observed_at_ms    INTEGER,
+    has_usage                INTEGER NOT NULL DEFAULT 0 CHECK (has_usage IN (0, 1)),
+    -- Unsigned 64-bit counters keep the exact u64 bit pattern in SQLite's signed 64-bit
+    -- INTEGER; Rust decodes the bits back to u64 so the full wire range round-trips.
+    usage_input_tokens       INTEGER,
+    usage_output_tokens      INTEGER,
+    usage_cache_read_tokens  INTEGER,
+    usage_cache_write_tokens INTEGER,
+    usage_reasoning_tokens   INTEGER,
     usage_observed_at_ms     INTEGER,
     PRIMARY KEY (task_id, number),
     CHECK (number > 0)
@@ -493,5 +706,132 @@ mod tests {
             .unwrap();
         assert!(grants_sql.contains("'read'") && grants_sql.contains("'collaborate'"));
         assert!(!grants_sql.contains("'execute'"), "{grants_sql}");
+        let round_columns = task_round_columns(&conn).unwrap();
+        for expected in DERIVED_TASK_ROUND_COLUMNS {
+            assert!(
+                round_columns.contains(&expected.to_string()),
+                "missing Round column {expected}: {round_columns:?}"
+            );
+        }
+        assert!(!round_columns.contains(&"usage_json".to_string()));
+    }
+
+    const OLD_TASK_ROUNDS_DDL: &str = r#"
+CREATE TABLE task_rounds (
+    task_id                  TEXT NOT NULL,
+    number                   INTEGER NOT NULL,
+    started_at_ms            INTEGER NOT NULL,
+    ended_at_ms              INTEGER,
+    settled_received_at_ms   INTEGER,
+    reason                   TEXT,
+    request_id               TEXT,
+    usage_json               TEXT,
+    progress_json            TEXT,
+    progress_observed_at_ms  INTEGER,
+    progress_first_accepted_at_ms INTEGER,
+    progress_received_at_ms  INTEGER,
+    result_text              TEXT,
+    result_observed_at_ms    INTEGER,
+    usage_observed_at_ms     INTEGER,
+    PRIMARY KEY (task_id, number),
+    CHECK (number > 0)
+);
+"#;
+
+    #[test]
+    fn the_preceding_round_schema_migrates_with_typed_derived_columns() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(OLD_TASK_ROUNDS_DDL).unwrap();
+        let id = protocol::TaskId::new("ABCDEFGHJKMNPQRS");
+        let progress = r#"{"progress":[
+            {"index":1,"title":"a","status":"done","estimateMin":1},
+            {"index":2,"title":"b","status":"running","estimateMin":2},
+            {"index":3,"title":"c","status":"skipped","estimateMin":1}
+        ]}"#;
+        let usage = r#"{"inputTokens":18446744073709551615,
+            "outputTokens":9223372036854775808,"cacheReadTokens":0,
+            "cacheWriteTokens":null,"reasoningTokens":7}"#;
+        conn.execute(
+            "INSERT INTO task_rounds (task_id, number, started_at_ms, ended_at_ms, reason, \
+             progress_json, progress_observed_at_ms, progress_first_accepted_at_ms, \
+             progress_received_at_ms, result_text, result_observed_at_ms, usage_json, \
+             usage_observed_at_ms) VALUES (?1, 1, 100, 300, 'idle', ?2, 10, 10, 20, 'final', 20, ?3, 30)",
+            params![id.as_str(), progress, usage],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO task_rounds (task_id, number, started_at_ms, result_text) \
+             VALUES (?1, 2, 500, '   ')",
+            params![id.as_str()],
+        )
+        .unwrap();
+
+        initialize(&conn, false).unwrap();
+        let columns = task_round_columns(&conn).unwrap();
+        assert!(!columns.iter().any(|column| column == "usage_json"));
+        for expected in DERIVED_TASK_ROUND_COLUMNS {
+            assert!(
+                columns.iter().any(|column| column == expected),
+                "missing migrated column {expected}: {columns:?}"
+            );
+        }
+        // A migrated database is already current and reopens idempotently.
+        initialize(&conn, false).unwrap();
+
+        let first = crate::rounds::read_round_detail(&conn, &id, 1).unwrap();
+        assert_eq!(first.summary.completed_steps, 2);
+        assert_eq!(first.summary.known_steps, 3);
+        assert!(first.summary.has_result);
+        assert_eq!(first.result.as_deref(), Some("final"));
+        assert_eq!(
+            first.summary.usage,
+            Some(protocol::Usage {
+                input_tokens: Some(u64::MAX),
+                output_tokens: Some(i64::MAX as u64 + 1),
+                cache_read_tokens: Some(0),
+                cache_write_tokens: None,
+                reasoning_tokens: Some(7),
+            })
+        );
+        assert_eq!(first.progress.as_ref().unwrap().len(), 3);
+
+        let second = crate::rounds::read_round_detail(&conn, &id, 2).unwrap();
+        assert_eq!(second.summary.completed_steps, 0);
+        assert_eq!(second.summary.known_steps, 0);
+        assert!(!second.summary.has_result);
+        assert!(second.summary.usage.is_none());
+        assert!(second.result.is_none());
+    }
+
+    #[test]
+    fn a_failed_round_migration_rolls_back_to_the_old_schema_and_data() {
+        for (progress, usage, needle) in [
+            ("{not json", None, "progress is unreadable"),
+            (
+                r#"{"progress":[]}"#,
+                Some("{not json"),
+                "usage is unreadable",
+            ),
+        ] {
+            let conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch(OLD_TASK_ROUNDS_DDL).unwrap();
+            conn.execute(
+                "INSERT INTO task_rounds (task_id, number, started_at_ms, progress_json, usage_json) \
+                 VALUES (?1, 1, 100, ?2, ?3)",
+                params![protocol::TaskId::new("ABCDEFGHJKMNPQRS").as_str(), progress, usage],
+            )
+            .unwrap();
+            let error = initialize(&conn, false).unwrap_err();
+            assert!(error.to_string().contains(needle), "{error}");
+            let columns = task_round_columns(&conn).unwrap();
+            assert!(columns.iter().any(|column| column == "usage_json"));
+            assert!(!columns
+                .iter()
+                .any(|column| column == "progress_known_steps"));
+            let kept: Option<String> = conn
+                .query_row("SELECT usage_json FROM task_rounds", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(kept.as_deref(), usage);
+        }
     }
 }
