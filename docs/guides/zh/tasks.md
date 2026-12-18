@@ -82,11 +82,14 @@ myrlet --json show '<task-id>'
 | 软路由 | `--preferred-executor-kind claude\|codex\|pi\|process` |
 | Harness 模型 | `--preferred-model <model>`（省略则使用 Harness 默认值） |
 | 结束策略 | `--completion-policy auto\|manual` |
+| 领取优先级 | `--priority high\|normal\|low`（默认 `normal`） |
 | 完整定义文件 | `--file task.json` |
 
 `--preferred-model` 会原样传给运行该任务的 Harness。Worker 清单会公布每个 Executor 由操作者维护的模型列表，但该列表仅供参考：未公布的显式值仍会被接受，也不会针对已公布列表进行回退或验证。用 `myrlet show worker:<worker-id>` 检查 Worker（添加 `--json` 可获得相同清单的结构化数据）。
 
 为新请求使用新的幂等键。用相同键重复完全相同的请求会返回原始回执；不同调用者复用该键会执行自己的操作。任务写操作打印回执（`id`、`status`、`ownerWorkerId`），而不是任务本身；用 `show` 读取当前状态。
+
+就绪任务中，优先级更高的会先被唤醒和领取；同一优先级保持先进先出的到达顺序。优先级绝不凌驾于依赖就绪之上：`held` 任务无论优先级如何都不可领取，已领取的任务也不会被抢占。没有优先级老化或防饿死保证。`list tasks` 与 `show` 会展示优先级；参见[任务优先级](../../architecture/task-model.md#task-priority)。
 
 ## 跨 Round 继续同一份工作
 
@@ -181,6 +184,7 @@ myrlet --json activity '<task-id>'  # Task 全局流；按 roundNumber 客户端
 ```bash
 myrlet --json update '<task-id>' --depends-on '<other-id>'
 myrlet --json update '<task-id>' --title 'New title'
+myrlet --json update '<task-id>' --priority high
 myrlet --json update '<task-id>' --capability gpu --capability docker
 myrlet --json update '<task-id>' --clear-capabilities
 myrlet --json update '<task-id>' --clear-preferred-worker

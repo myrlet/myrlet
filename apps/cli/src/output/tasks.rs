@@ -220,6 +220,7 @@ pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()>
     writeln!(out, "Title: {}", sanitize_terminal(&record.task.title))?;
     writeln!(out, "Space: {}", record.task.space_id)?;
     writeln!(out, "Status: {}", record.state.as_str())?;
+    writeln!(out, "Priority: {}", record.task.priority.as_str())?;
     writeln!(out, "Owner: {}", optional(record.owner_worker_id.as_ref()))?;
     writeln!(out, "Root: {}", record.root_task_id)?;
     writeln!(
@@ -347,7 +348,7 @@ fn write_claim<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()> {
 pub fn task_list<W: Write>(out: &mut W, page: &TaskListResponse) -> io::Result<()> {
     writeln!(
         out,
-        "ID | STATUS | CLAIM | ROUNDS | ACTIVITY | SPACE | TITLE"
+        "ID | STATUS | PRIORITY | CLAIM | ROUNDS | ACTIVITY | SPACE | TITLE"
     )?;
     for task in &page.tasks {
         let claim = task
@@ -365,9 +366,10 @@ pub fn task_list<W: Write>(out: &mut W, page: &TaskListResponse) -> io::Result<(
         );
         writeln!(
             out,
-            "{:<36} {:<10} {:<20} {:>7} {:>8} {:<16}  {:<24}{}",
+            "{:<36} {:<10} {:<9} {:<20} {:>7} {:>8} {:<16}  {:<24}{}",
             task.id,
             task.state.as_str(),
+            task.priority.as_str(),
             claim,
             rounds,
             task.activity_count,

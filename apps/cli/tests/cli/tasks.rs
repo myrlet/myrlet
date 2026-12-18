@@ -619,3 +619,102 @@ async fn space_grants_and_idle_dependencies_use_the_cli() {
         json!([{ "taskId": "VDEF9MW1430B91M0", "condition": "idle" }])
     );
 }
+
+#[tokio::test]
+async fn priority_flag_is_sent_on_submit_create_and_update_and_displayed() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+
+    // submit sends an explicit priority and omits the default.
+    let _ = ok(
+        &[
+            "submit",
+            "--title",
+            "Urgent",
+            "--prompt",
+            "P",
+            "--priority",
+            "high",
+        ],
+        &url,
+    )
+    .await;
+    let recorded = hub.all().pop().unwrap();
+    assert_eq!(recorded.method, "POST");
+    assert_eq!(recorded.body["priority"], "high");
+    let _ = ok(&["submit", "--title", "Plain", "--prompt", "P"], &url).await;
+    let recorded = hub.all().pop().unwrap();
+    assert!(
+        recorded.body.get("priority").is_none(),
+        "{:?}",
+        recorded.body
+    );
+
+    // --file plus --priority overrides the file definition.
+    let file = temp_json("priority-submit", r#"{"title":"From file","prompt":"P"}"#);
+    let _ = ok(
+        &[
+            "submit",
+            "--file",
+            file.path().to_str().unwrap(),
+            "--priority",
+            "low",
+        ],
+        &url,
+    )
+    .await;
+    let recorded = hub.all().pop().unwrap();
+    assert_eq!(recorded.body["priority"], "low");
+
+    // create task sends the draft priority.
+    let _ = ok(
+        &["create", "task", "--title", "Draft", "--priority", "high"],
+        &url,
+    )
+    .await;
+    let recorded = hub.all().pop().unwrap();
+    assert_eq!(recorded.path, "/v1/tasks/drafts");
+    assert_eq!(recorded.body["priority"], "high");
+
+    // update sends a partial patch with the priority.
+    let _ = ok(
+        &[
+            "update",
+            "R1DX502S605EFK24",
+            "--priority",
+            "low",
+            "--idempotency-key",
+            "prio-patch",
+        ],
+        &url,
+    )
+    .await;
+    let recorded = hub.all().pop().unwrap();
+    assert_eq!(recorded.method, "PATCH");
+    assert_eq!(recorded.body["priority"], "low");
+
+    // An unknown value is a usage error and sends nothing.
+    let before = hub.all().len();
+    let (code, _, err) = ok_err(
+        &[
+            "submit",
+            "--title",
+            "T",
+            "--prompt",
+            "P",
+            "--priority",
+            "urgent",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(2u8), "{err}");
+    assert!(err.contains("--priority"), "{err}");
+    assert_eq!(hub.all().len(), before);
+
+    // list and show display the priority.
+    let (list, _) = ok(&["list", "tasks"], &url).await;
+    assert!(list.contains("PRIORITY"), "{list}");
+    let (show, _) = ok(&["show", "R1DX502S605EFK24"], &url).await;
+    assert!(show.contains("Priority: normal"), "{show}");
+}

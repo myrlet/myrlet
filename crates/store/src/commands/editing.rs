@@ -69,10 +69,11 @@ fn submit_digest(def: &TaskDefinition) -> Result<String, StoreError> {
     #[derive(Serialize)]
     struct SubmitDigest<'a> {
         definition: &'a TaskDefinition,
-        presence: [bool; 8],
+        presence: [bool; 9],
     }
     let presence = TaskDefinitionPresence {
         space_id: def.presence.space_id,
+        priority: def.presence.priority,
         routing_required_capabilities: def.presence.routing_required_capabilities,
         routing_preferred_worker_id: def.presence.routing_preferred_worker_id,
         routing_preferred_executor_kind: def.presence.routing_preferred_executor_kind,
@@ -85,6 +86,7 @@ fn submit_digest(def: &TaskDefinition) -> Result<String, StoreError> {
         definition: def,
         presence: [
             presence.space_id,
+            presence.priority,
             presence.routing_required_capabilities,
             presence.routing_preferred_worker_id,
             presence.routing_preferred_executor_kind,
@@ -174,12 +176,13 @@ pub fn update_task(
         )?;
     }
     tx.execute(
-        "UPDATE tasks SET definition_json = ?1, space_id = ?2, handle = ?3, title = ?4, \
-         updated_at_ms = ?5 WHERE id = ?6",
+        "UPDATE tasks SET definition_json = ?1, space_id = ?2, handle = ?3, priority = ?4, \
+         title = ?5, updated_at_ms = ?6 WHERE id = ?7",
         params![
             definition_payload(&def)?,
             def.space_id.as_str(),
             def.handle.as_ref().map(protocol::TaskHandle::as_str),
+            def.priority.rank(),
             def.title,
             now_ms,
             task_id.as_str()
@@ -211,6 +214,9 @@ fn apply_pending_update(def: &mut TaskDefinition, update: &PendingTaskUpdate) {
     }
     if let Some(value) = update.space_id {
         def.space_id = value;
+    }
+    if let Some(value) = update.priority {
+        def.priority = value;
     }
     if let Some(value) = update.tags {
         def.tags = value;

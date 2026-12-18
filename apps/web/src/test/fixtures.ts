@@ -83,6 +83,7 @@ export function makeSnapshot(id: string, overrides: SnapshotOverrides = {}): Sna
     dependencies: [],
     blockedBy: [],
     spaceId: "general",
+    priority: "normal",
     title: `Task ${id}`,
     createdAtMs: 1,
     updatedAtMs: 1,

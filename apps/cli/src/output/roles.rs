@@ -40,6 +40,7 @@ pub fn role_record<W: Write>(out: &mut W, role: &RoleRecord) -> io::Result<()> {
         super::optional(role.prompt_key.as_ref())
     )?;
     writeln!(out, "Space: {}", super::optional(role.space_id.as_ref()))?;
+    writeln!(out, "Priority: {}", role.priority.as_str())?;
     writeln!(out, "Tags: {}", super::list(&role.tags))?;
     writeln!(
         out,
