@@ -91,7 +91,7 @@ section[hidden] { display: none; }
 .landing section:focus { outline: none; }
 .pager { display: flex; align-items: center; }
 .pager a { display: grid; place-items: center; width: clamp(28px, 3vw, 2.75rem); height: 2.75rem; padding: 0; }
-.pager a::before { content: ''; width: 60%; height: .125rem; background: currentColor; opacity: .38; }
+.pager a::before { content: ''; width: 60%; height: .125rem; background: currentColor; opacity: .62; }
 .pager a:hover::before, .pager a[aria-current]::before { opacity: 1; }
 .pager a[aria-current]::before { height: .25rem; }
 .controls { gap: .625rem; }
@@ -108,6 +108,8 @@ section[hidden] { display: none; }
   left: 69.8%;
   top: 50%;
   width: min(61.5vw, 97svh);
+  max-width: 100vw;
+  overflow: hidden;
   aspect-ratio: 1;
   transform: translate(-50%, -50%);
   pointer-events: none;
