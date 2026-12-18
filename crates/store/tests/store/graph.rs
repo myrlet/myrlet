@@ -393,9 +393,9 @@ async fn nested_patches_preserve_unrelated_fields_and_explicit_null_clears() {
     def.execution.timeout_seconds = Some(30);
     let id = submit(&store, "second", def).await.id;
     let edits = [
-        serde_json::json!({"routing":{"preferredRole":"write"},"execution":{"preferredModel":"a"}}),
+        serde_json::json!({"routing":{"preferredWorkerId":"00000000000A0000"},"execution":{"preferredModel":"a"}}),
         serde_json::json!({"routing":{"preferredExecutorKind":"codex"},"execution":{"completionPolicy":"manual"}}),
-        serde_json::json!({"routing":{"preferredRole":null},"execution":{"preferredModel":null}}),
+        serde_json::json!({"routing":{"preferredWorkerId":null},"execution":{"preferredModel":null}}),
     ];
     for (i, edit) in edits.into_iter().enumerate() {
         let update = serde_json::from_value(edit).unwrap();
@@ -416,8 +416,11 @@ async fn nested_patches_preserve_unrelated_fields_and_explicit_null_clears() {
         );
         assert_eq!(task.execution.timeout_seconds, Some(30));
         assert_eq!(
-            task.routing.preferred_role.as_deref(),
-            (i < 2).then_some("write")
+            task.routing
+                .preferred_worker_id
+                .as_ref()
+                .map(|id| id.as_str()),
+            (i < 2).then_some("00000000000A0000")
         );
         assert_eq!(
             task.execution.preferred_model.as_deref(),

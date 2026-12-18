@@ -46,7 +46,6 @@ function Harness({ initial }: { readonly initial: readonly WorkerRecord[] }) {
         workerId,
         permissionTier: request.permissionTier ?? "worker",
         name: request.name ?? null,
-        roles: request.roles ?? [],
       })}
       onFetchWorkerDetail={async (workerId) =>
         workerDetail(workers.find((worker) => worker.workerId === workerId) ?? makeWorker(workerId))
@@ -171,7 +170,6 @@ describe("WorkersView one-time credential", () => {
     const richWorker = makeWorker("XPK2EBP7Z90XX4RY", {
       name: "Build Host",
       activeTasks: 2,
-      roles: ["gpu", "frontend"],
       unknownCapabilities: ["custom.gpu"],
       inventory: {
         slots: 4,
@@ -203,7 +201,6 @@ describe("WorkersView one-time credential", () => {
           workerId,
           permissionTier: request.permissionTier ?? "worker",
           name: request.name ?? null,
-          roles: request.roles ?? [],
         })}
         onFetchWorkerDetail={async (workerId) => ({
           ...workerDetail(workerId === richWorker.workerId ? richWorker : pendingWorker),
@@ -270,7 +267,7 @@ describe("WorkersView live detail refresh", () => {
         onApproveWorker={async () => undefined}
         onRotateWorker={async () => ({ workerId: ALPHA.workerId, credential: ROTATED })}
         onRevokeWorker={async () => undefined}
-        onUpdateWorker={async (workerId) => ({ workerId, permissionTier: "worker", name: null, roles: [] })}
+        onUpdateWorker={async (workerId) => ({ workerId, permissionTier: "worker", name: null })}
         onFetchWorkerDetail={fetchDetail}
         onSelectTask={() => undefined}
         onOpenPairing={() => undefined}

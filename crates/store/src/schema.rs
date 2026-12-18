@@ -518,7 +518,6 @@ CREATE TABLE IF NOT EXISTS workers (
     approval         TEXT NOT NULL DEFAULT 'pending',
     permission_tier  TEXT NOT NULL DEFAULT 'worker',
     name             TEXT,
-    roles_json       TEXT NOT NULL DEFAULT '[]',
     inventory_json   TEXT,
     last_seen_at_ms  INTEGER,
     created_at_ms    INTEGER NOT NULL,

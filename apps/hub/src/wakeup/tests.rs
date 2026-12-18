@@ -51,7 +51,6 @@ fn worker(id: &str) -> SchedulingWorker {
             executors: vec![ExecutorKind::Process.into()],
             os_family: None,
         }),
-        roles: Vec::new(),
     }
 }
 
@@ -63,11 +62,10 @@ fn ids(eligible: &[&SchedulingWorker]) -> Vec<String> {
     eligible.iter().map(|w| w.worker_id.to_string()).collect()
 }
 
-/// The exact preferred Worker wins over role and executor-kind preferences.
+/// The exact preferred Worker wins over an executor-kind preference.
 #[test]
 fn preferred_worker_id_wins_first() {
-    let mut a = worker("00000000000A0000");
-    a.roles = vec!["builder".into()];
+    let a = worker("00000000000A0000");
     let mut b = worker("00000000000B0000");
     b.inventory = Some(WorkerInventory {
         slots: 1,
@@ -78,32 +76,11 @@ fn preferred_worker_id_wins_first() {
     let eligible = [&a, &b];
     let mut def = definition();
     def.routing.preferred_worker_id = Some(WorkerId::new("00000000000B0000").unwrap());
-    def.routing.preferred_role = Some("builder".into());
     def.routing.preferred_executor_kind = Some(ExecutorKind::Claude);
     assert_eq!(first_choice(&eligible, &def), 1);
 }
 
-/// With no Worker preference, the first Worker whose stored roles include the role wins.
-#[test]
-fn preferred_role_matches_stored_roles_before_executor_kind() {
-    let a = worker("00000000000A0000");
-    let mut b = worker("00000000000B0000");
-    b.roles = vec!["builder".into()];
-    let mut c = worker("00000000000C0000");
-    c.inventory = Some(WorkerInventory {
-        slots: 1,
-        capabilities: Vec::new(),
-        executors: vec![ExecutorKind::Claude.into()],
-        os_family: None,
-    });
-    let eligible = [&a, &b, &c];
-    let mut def = definition();
-    def.routing.preferred_role = Some("builder".into());
-    def.routing.preferred_executor_kind = Some(ExecutorKind::Claude);
-    assert_eq!(first_choice(&eligible, &def), 1);
-}
-
-/// An executor-kind preference applies only when no role preference matched.
+/// An executor-kind preference matches reported inventory.
 #[test]
 fn preferred_executor_kind_matches_reported_inventory() {
     let a = worker("00000000000A0000");
@@ -116,7 +93,6 @@ fn preferred_executor_kind_matches_reported_inventory() {
     });
     let eligible = [&a, &b];
     let mut def = definition();
-    def.routing.preferred_role = Some("builder".into());
     def.routing.preferred_executor_kind = Some(ExecutorKind::Claude);
     assert_eq!(first_choice(&eligible, &def), 1);
 }

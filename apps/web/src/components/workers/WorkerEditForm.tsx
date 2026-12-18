@@ -1,4 +1,4 @@
-/** In-place Worker attribute editor: display name, tier, and roles. */
+/** In-place Worker attribute editor: display name and tier. */
 
 import type { PermissionTier } from "../../api/types";
 
@@ -11,10 +11,6 @@ export interface WorkerEditFormProps {
   readonly workerId: string;
   readonly draftName: string;
   readonly onDraftNameChange: (value: string) => void;
-  readonly draftRoles: readonly string[];
-  readonly onDraftRolesChange: (roles: string[]) => void;
-  readonly draftRole: string;
-  readonly onDraftRoleChange: (value: string) => void;
   readonly draftTier: PermissionTier;
   readonly onDraftTierChange: (tier: PermissionTier) => void;
   readonly busy: boolean;
@@ -26,26 +22,12 @@ export function WorkerEditForm({
   workerId,
   draftName,
   onDraftNameChange,
-  draftRoles,
-  onDraftRolesChange,
-  draftRole,
-  onDraftRoleChange,
   draftTier,
   onDraftTierChange,
   busy,
   onSubmit,
   onCancel,
 }: WorkerEditFormProps) {
-  const addRole = (value: string): void => {
-    const role = value.trim();
-    if (role === "" || draftRoles.includes(role)) {
-      onDraftRoleChange("");
-      return;
-    }
-    onDraftRolesChange([...draftRoles, role]);
-    onDraftRoleChange("");
-  };
-
   return (
     <form
       id="worker-edit-form"
@@ -85,47 +67,6 @@ export function WorkerEditForm({
         <span className="field-hint">
           The <span className="mono">admin</span> tier is never assigned to a Worker.
         </span>
-      </div>
-      <div className="field">
-        <span className="field-label">Roles</span>
-        <ul className="worker-role-chips" aria-label="Roles">
-          {draftRoles.map((role) => (
-            <li key={role} className="worker-role-chip">
-              <span>{role}</span>
-              <button
-                type="button"
-                className="worker-role-remove"
-                aria-label={`Remove role ${role}`}
-                onClick={() =>
-                  onDraftRolesChange(draftRoles.filter((item) => item !== role))
-                }
-              >
-                ×
-              </button>
-            </li>
-          ))}
-        </ul>
-        <input
-          className="input"
-          aria-label="Add role"
-          placeholder={draftRoles.length === 0 ? "coding, build…" : "Add a role…"}
-          value={draftRole}
-          onChange={(event) => onDraftRoleChange(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
-            if (event.key === "Enter") {
-              event.preventDefault();
-              addRole(draftRole);
-            } else if (
-              event.key === "Backspace" &&
-              draftRole === "" &&
-              draftRoles.length > 0
-            ) {
-              event.preventDefault();
-              onDraftRolesChange(draftRoles.slice(0, -1));
-            }
-          }}
-        />
       </div>
       <div className="worker-edit-actions">
         <button

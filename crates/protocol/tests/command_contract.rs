@@ -111,9 +111,12 @@ fn request_examples_decode_and_validate() {
     assert_eq!(patches.len(), 4);
     // `null` clears a clearable member; an omitted member is unchanged.
     let routing = patches[1].routing.as_ref().expect("routing");
-    assert_eq!(routing.preferred_role, Some(None));
     assert_eq!(routing.required_capabilities, None);
     assert_eq!(routing.preferred_worker_id, None);
+    assert!(serde_json::from_value::<PendingTaskUpdate>(
+        serde_json::json!({"routing":{"preferredRole":null}})
+    )
+    .is_err());
     let limits = patches[1].execution.as_ref().expect("execution");
     assert_eq!(limits.timeout_seconds, Some(Some(1800)));
     assert_eq!(limits.preferred_model, None);

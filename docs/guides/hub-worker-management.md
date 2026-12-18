@@ -49,10 +49,10 @@ A Worker credential authenticates a `workerId`; the Hub assigns the server-contr
 
 ```bash
 myrlet --json update worker:<worker-id> \
-  --permission-tier owner --name 'Builder' --role coding
+  --permission-tier owner --name 'Builder'
 ```
 
-`--name` is an optional display name; `roles` feed only the soft `preferredRole` match. Neither changes the Worker identity or creates an Agent credential. The full tier authority table is owned by [Principals and permission tiers](../architecture/authorization.md#principals-and-permission-tiers).
+`--name` is an optional display name. It does not change the Worker identity or create an Agent credential. The full tier authority table is owned by [Principals and permission tiers](../architecture/authorization.md#principals-and-permission-tiers).
 
 ## Rotate and revoke credentials
 

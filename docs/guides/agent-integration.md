@@ -124,7 +124,7 @@ Exit `8` is a timeout, not completion. On timeout or after any wake, recheck aut
 
 ### 5. Let Workers claim
 
-A `queued` Task is claimable. The Hub wakes an eligible Worker and exactly one claim wins; you never choose the Worker for a matched claim. Slot choice and `requiredCapabilities` are hard constraints; `preferredWorkerId`, `preferredRole`, and `preferredExecutorKind` are soft preferences and never block a claim. See [Wakeup and claim](../architecture/worker-protocol.md#wakeup-and-claim).
+A `queued` Task is claimable. The Hub wakes an eligible Worker and exactly one claim wins; you never choose the Worker for a matched claim. Slot choice and `requiredCapabilities` are hard constraints; `preferredWorkerId` and `preferredExecutorKind` are soft preferences and never block a claim. See [Wakeup and claim](../architecture/worker-protocol.md#wakeup-and-claim).
 
 A committed claim moves the Task to `starting`; actual execution opens a Round and moves it to `running`. Claim and Slot stay attached across Rounds until a confirmed Finish.
 

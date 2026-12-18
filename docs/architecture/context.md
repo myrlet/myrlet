@@ -1,6 +1,6 @@
 # Scoped Prompts and Context
 
-Every Task needs at most three reusable instructions besides its own goal: one for the Hub, one for its Space, and one for the claiming Worker. Myrlet stores each as one optional Markdown Prompt, captures the three at the first committed claim, and returns them together with the Task in one local `myrlet context <task-id>` call. In addition, an Admin may store independent named Markdown Prompts by key for explicit Owner retrieval and use; they are not scopes and never enter a claim snapshot or Context automatically. Routing roles and authorization remain independent of Prompt text.
+Every Task needs at most three reusable instructions besides its own goal: one for the Hub, one for its Space, and one for the claiming Worker. Myrlet stores each as one optional Markdown Prompt, captures the three at the first committed claim, and returns them together with the Task in one local `myrlet context <task-id>` call. In addition, an Admin may store independent named Markdown Prompts by key for explicit Owner retrieval and use; they are not scopes and never enter a claim snapshot or Context automatically. Routing preferences and authorization remain independent of Prompt text.
 
 ## Scoped Prompts
 

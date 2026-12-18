@@ -311,8 +311,7 @@ async fn eligibility_diagnostics_explain_why_a_queued_task_is_unclaimed() {
     assert_eq!(eased.diagnostics.online_eligible_worker_count, 1);
     assert!(eased.diagnostics.missing_capabilities.is_empty());
     assert_eq!(eased.diagnostics.queued_for_ms, Some(0));
-    // No soft preference is set, so both preference hints are absent.
-    assert_eq!(eased.diagnostics.worker_with_preferred_role_online, None);
+    // No soft preference is set, so the executor preference hint is absent.
     assert_eq!(
         eased.diagnostics.worker_with_preferred_executor_kind_online,
         None
@@ -328,7 +327,6 @@ async fn eligibility_diagnostics_explain_why_a_queued_task_is_unclaimed() {
 
     // A soft preference reports whether an eligible Worker matches it.
     let mut preferred = definition("preferred");
-    preferred.routing.preferred_role = Some("builder".into());
     preferred.routing.preferred_executor_kind = Some(protocol::ExecutorKind::Claude);
     let with_pref = store
         .create_task(
@@ -344,11 +342,6 @@ async fn eligibility_diagnostics_explain_why_a_queued_task_is_unclaimed() {
         .task_eligibility_diagnostics(with_pref.id.clone(), online, T0)
         .await
         .unwrap();
-    assert_eq!(
-        hinted.diagnostics.worker_with_preferred_role_online,
-        Some(false),
-        "the enrolled Worker has no builder role"
-    );
     assert_eq!(
         hinted
             .diagnostics

@@ -1129,15 +1129,10 @@ pub(crate) fn router(hub: Hub) -> Router {
                         Some(Value::String(tier)) => Value::String(tier.clone()),
                         _ => json!("worker"),
                     };
-                    let roles = match body.get("roles") {
-                        Some(Value::Array(roles)) => Value::Array(roles.clone()),
-                        _ => json!([]),
-                    };
                     Json(json!({
                         "workerId": "0000000000000000",
                         "permissionTier": permission_tier,
                         "name": body.get("name").cloned().unwrap_or(Value::Null),
-                        "roles": roles,
                     }))
                 },
             ),

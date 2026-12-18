@@ -105,7 +105,6 @@ The full credential, cookie, and upgrade rules are owned by [Authorization — S
 
 - Keep `requireWorkerApproval` enabled unless you deliberately trust automatic enrollment. Approve only Workers you recognize.
 - Publish capability names for environment constraints, not for software a Harness can install itself.
-- Review Worker `roles` and `preferredRole` as soft scheduling hints only; they are not authorization.
 
 See [Hub and Worker management](hub-worker-management.md) for the operational commands and [Worker trust and approval](../architecture/authorization.md#worker-trust-and-approval) for the policy semantics.
 

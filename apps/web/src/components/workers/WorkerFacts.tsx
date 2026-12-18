@@ -74,12 +74,12 @@ export function WorkerFacts({ worker }: Pick<WorkerFactsProps, "worker">) {
         )}
       </section>
 
-      {/* E. Capabilities & Roles */}
-      <section className="runtime-part" aria-label="Capabilities and roles">
+      {/* E. Capabilities */}
+      <section className="runtime-part" aria-label="Capabilities">
         <header className="worker-section-head">
-          <span className="worker-section-title">Capabilities &amp; roles</span>
-          {capabilities.length + worker.roles.length > 0 ? (
-            <span className="worker-section-note tabular">{capabilities.length + worker.roles.length}</span>
+          <span className="worker-section-title">Capabilities</span>
+          {capabilities.length > 0 ? (
+            <span className="worker-section-note tabular">{capabilities.length}</span>
           ) : null}
         </header>
 
@@ -107,19 +107,6 @@ export function WorkerFacts({ worker }: Pick<WorkerFactsProps, "worker">) {
         ) : (
           <p className="worker-section-empty">No capabilities reported.</p>
         )}
-
-        {worker.roles.length > 0 ? (
-          <div className="worker-roles-row">
-            <span className="worker-subsection-label">Roles</span>
-            <ul className="worker-capability-chips" aria-label="Worker roles">
-              {worker.roles.map((role) => (
-                <li key={role} className="capability-chip">
-                  {role}
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
       </section>
     </>
   );

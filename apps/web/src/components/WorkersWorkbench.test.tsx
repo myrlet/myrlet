@@ -19,7 +19,6 @@ import type { WorkersWorkbenchProps } from "./WorkersWorkbench";
 function worker(overrides: Partial<WorkerRecord> = {}): WorkerRecord {
   return makeWorker("4834S1C6DSYZ6BDA", {
     name: "Alpha",
-    roles: [],
     inventory: { slots: 2, capabilities: ["docker"], executors: [{ kind: "claude", models: [] }] },
     ...overrides,
   });
@@ -96,7 +95,6 @@ function Harness({
                 workerId,
                 permissionTier: request.permissionTier ?? "worker",
                 name: request.name ?? null,
-                roles: request.roles ?? [],
               }) satisfies WorkerUpdateResponse)
           }
           onFetchWorkerDetail={async (workerId) => workerDetail(worker({ workerId }))}
@@ -221,17 +219,16 @@ describe("Workers pairing validation", () => {
 });
 
 describe("Workers administration", () => {
-  it("edits roles and the permission tier through the in-place form", async () => {
+  it("edits the display name and permission tier through the in-place form", async () => {
     const onUpdateWorker = vi.fn(
       async (workerId: string, request: Parameters<UpdateHandler>[1]): Promise<WorkerUpdateResponse> => ({
         workerId,
         permissionTier: request.permissionTier ?? "worker",
         name: request.name ?? null,
-        roles: request.roles ?? [],
       }),
     );
     render(
-      <Harness workers={[worker({ workerId: "w1", name: null, roles: ["coding"] })]} onUpdateWorker={onUpdateWorker} />,
+      <Harness workers={[worker({ workerId: "w1", name: null })]} onUpdateWorker={onUpdateWorker} />,
     );
     openWorkbench();
     fireEvent.click(within(workbench()).getByRole("option"));
@@ -239,25 +236,13 @@ describe("Workers administration", () => {
     fireEvent.click(within(detail()).getByRole("button", { name: /^Edit$/i }));
 
     const form = screen.getByRole("form", { name: /Edit attributes/i });
-    expect(within(form).getByText("coding")).toBeInTheDocument();
-    fireEvent.click(within(form).getByRole("button", { name: "Remove role coding" }));
-
-    const roleInput = within(form).getByLabelText(/Add role/i);
-    fireEvent.change(roleInput, { target: { value: "build" } });
-    fireEvent.keyDown(roleInput, { key: "Enter" });
-    fireEvent.change(roleInput, { target: { value: "deploy" } });
-    fireEvent.keyDown(roleInput, { key: "Enter" });
-    fireEvent.change(roleInput, { target: { value: "" } });
-    fireEvent.keyDown(roleInput, { key: "Backspace" });
-    expect(within(form).queryByText("deploy")).toBeNull();
-    expect(within(form).getByText("build")).toBeInTheDocument();
-
+    fireEvent.change(within(form).getByLabelText(/Display name/i), { target: { value: "Renamed" } });
     fireEvent.click(within(form).getByRole("button", { name: /^Owner$/i }));
     fireEvent.click(within(form).getByRole("button", { name: /^Save$/i }));
 
     await waitFor(() =>
       expect(onUpdateWorker).toHaveBeenCalledWith("w1", {
-        roles: ["build"],
+        name: "Renamed",
         permissionTier: "owner",
       }),
     );

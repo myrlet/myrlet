@@ -204,7 +204,7 @@ mod replay_tests {
 
     /// Seed `count` cancelled Tasks claimed by the replay Worker, all awaiting an answer.
     async fn seed_cancels(state: &HubState, count: usize) -> Vec<TaskId> {
-        let mut sql = format!("INSERT INTO workers (worker_id,token_sha256,revoked,approval,permission_tier,roles_json,created_at_ms) VALUES ('{REPLAY_WORKER}','fixture',0,'approved','worker','[]',1);");
+        let mut sql = format!("INSERT INTO workers (worker_id,token_sha256,revoked,approval,permission_tier,created_at_ms) VALUES ('{REPLAY_WORKER}','fixture',0,'approved','worker',1);");
         let mut ids = Vec::with_capacity(count);
         for index in 0..count {
             let id = format!("RPY{index:013}");

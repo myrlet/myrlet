@@ -22,9 +22,6 @@ async fn update_sets_each_routing_field_and_preserves_the_others() {
     let body = update_body(&hub, &url, &["--preferred-worker-id", "00000000000B0000"]).await;
     assert_eq!(body["routing"]["preferredWorkerId"], "00000000000B0000");
 
-    let body = update_body(&hub, &url, &["--preferred-role", "gpu"]).await;
-    assert_eq!(body["routing"]["preferredRole"], "gpu");
-
     let body = update_body(&hub, &url, &["--preferred-executor-kind", "codex"]).await;
     assert_eq!(body["routing"]["preferredExecutorKind"], "codex");
 }
@@ -36,9 +33,6 @@ async fn update_clears_each_optional_routing_field() {
 
     let body = update_body(&hub, &url, &["--clear-preferred-worker"]).await;
     assert_eq!(body["routing"], json!({"preferredWorkerId":null}));
-
-    let body = update_body(&hub, &url, &["--clear-preferred-role"]).await;
-    assert_eq!(body["routing"], json!({"preferredRole":null}));
 
     let body = update_body(&hub, &url, &["--clear-preferred-executor-kind"]).await;
     assert_eq!(body["routing"], json!({"preferredExecutorKind":null}));
@@ -55,15 +49,20 @@ async fn update_routing_preserves_content_edits_and_the_file_source() {
     let body = update_body(
         &hub,
         &url,
-        &["--title", "Renamed", "--preferred-role", "gpu"],
+        &[
+            "--title",
+            "Renamed",
+            "--preferred-worker-id",
+            "00000000000B0000",
+        ],
     )
     .await;
     assert_eq!(body["title"], "Renamed");
-    assert_eq!(body["routing"]["preferredRole"], "gpu");
+    assert_eq!(body["routing"]["preferredWorkerId"], "00000000000B0000");
 
     let file = temp_json(
         "update-routing",
-        r#"{"routing":{"requiredCapabilities":["shell"],"preferredRole":"from-file"}}"#,
+        r#"{"routing":{"requiredCapabilities":["shell"],"preferredExecutorKind":"codex"}}"#,
     );
     let body = update_body(
         &hub,
@@ -77,7 +76,7 @@ async fn update_routing_preserves_content_edits_and_the_file_source() {
     )
     .await;
     assert_eq!(body["routing"]["requiredCapabilities"], json!(["shell"]));
-    assert_eq!(body["routing"]["preferredRole"], "from-file");
+    assert_eq!(body["routing"]["preferredExecutorKind"], "codex");
     assert_eq!(body["routing"]["preferredWorkerId"], "00000000000D0000");
 
     let _ = ok(&["update", "R1DX502S605EFK24", "--title", "Only"], &url).await;
@@ -113,20 +112,6 @@ async fn update_rejects_invalid_routing_flags_and_conflicts() {
         (
             vec!["update", "R1DX502S605EFK24", "--capability", "Bad_Name"],
             "--capability",
-        ),
-        (
-            vec!["update", "R1DX502S605EFK24", "--preferred-role", ""],
-            "--preferred-role",
-        ),
-        (
-            vec![
-                "update",
-                "R1DX502S605EFK24",
-                "--preferred-role",
-                "gpu",
-                "--clear-preferred-role",
-            ],
-            "cannot be used with",
         ),
         (
             vec![
@@ -180,6 +165,17 @@ async fn removed_task_schedule_flags_are_usage_errors() {
         vec!["update", "R1DX502S605EFK24", "--repeat", "true"],
         vec!["update", "R1DX502S605EFK24", "--clear-trigger"],
         vec!["create", "task", "--title", "T", "--repeat"],
+        vec!["update", "R1DX502S605EFK24", "--preferred-role", "gpu"],
+        vec!["update", "R1DX502S605EFK24", "--clear-preferred-role"],
+        vec![
+            "submit",
+            "--title",
+            "T",
+            "--prompt",
+            "P",
+            "--preferred-role",
+            "gpu",
+        ],
     ] {
         let (code, _, _) = ok_err(&args, &url).await;
         assert_eq!(code, ExitCode::from(2u8), "{args:?}");

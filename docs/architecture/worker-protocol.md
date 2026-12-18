@@ -26,7 +26,7 @@ Pairing, credential, and trust-gate rules live in [Authorization — Pairing and
 
 ## Startup configuration
 
-Load and validate `worker.yaml` at startup. Invalid configuration prevents startup. Each new connection reports the current inventory. Hub-managed identity, approval, roles, credentials and permissions have their own lifecycle under [Authorization](authorization.md#worker-trust-and-approval).
+Load and validate `worker.yaml` at startup. Invalid configuration prevents startup. Each new connection reports the current inventory. Hub-managed identity, approval, credentials and permissions have their own lifecycle under [Authorization](authorization.md#worker-trust-and-approval).
 
 A running Worker reloads `worker.yaml` on `SIGHUP` using the same schema and validation as startup and `myrlet check config`. The reload is atomic:
 
@@ -34,7 +34,6 @@ A running Worker reloads `worker.yaml` on `SIGHUP` using the same schema and val
 - Scaling `slots` up makes the new Slots claimable immediately. Scaling down prevents new claims while the number of occupied Slots is at or above the new count; existing Tasks drain naturally and are never terminated.
 - Changes to `hub`, `hubCaFile`, or `shutdownTimeoutMs` are non-reloadable, and an invalid or malformed file also rejects the entire reload. The Worker logs a clear diagnostic and keeps the previous configuration, live Tasks, and Hub inventory in effect.
 - After a successful reload that changes the reported inventory, the Worker immediately sends one `worker.heartbeat` carrying the new inventory on its existing WSS session. The Hub replaces the latest inventory under the [current-connection](#current-connection) fence, publishes the inventory invalidation, and requests a wakeup pass, so fleet views and scheduling eligibility update without reconnecting. An ordinary heartbeat omits `inventory`.
-
 ## Wakeup and Claim
 
 1. For a `queued` Task whose dependency conditions are all satisfied, the Hub selects one online, approved, and unrevoked Worker that holds `collaborate` on the Task's [Space](spaces.md), has compatible inventory, and has a free Slot.

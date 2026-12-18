@@ -1,4 +1,4 @@
-//! Admin-set Worker attributes (`permissionTier`, `name`, `roles`): the Hub-stored values
+//! Admin-set Worker attributes (`permissionTier`, `name`): the Hub-stored values
 //! never come from `worker.yaml`, and every change appends one `worker.updated` event.
 
 use std::collections::HashSet;
@@ -8,40 +8,27 @@ use store::{HubStore, StoreError};
 
 use super::helpers::{pair, T0};
 
-fn request(
-    tier: Option<PermissionTier>,
-    name: Option<&str>,
-    roles: Option<&[&str]>,
-) -> WorkerUpdateRequest {
+fn request(tier: Option<PermissionTier>, name: Option<&str>) -> WorkerUpdateRequest {
     WorkerUpdateRequest {
         permission_tier: tier,
         name: name.map(str::to_owned),
-        roles: roles.map(|roles| roles.iter().map(|role| (*role).to_owned()).collect()),
     }
 }
 
 #[tokio::test]
-async fn name_and_roles_are_stored_and_exposed_on_the_owner_and_admin_views() {
+async fn name_is_stored_and_exposed_on_the_owner_and_admin_views() {
     let store = HubStore::open_in_memory().unwrap();
     let (worker_id, _credential) = pair(&store).await;
     store.approve_worker(worker_id.clone(), T0).await.unwrap();
 
     let (response, event) = store
-        .update_worker_attributes(
-            worker_id.clone(),
-            request(None, Some("builder"), Some(&["gpu", "nightly"])),
-            T0,
-        )
+        .update_worker_attributes(worker_id.clone(), request(None, Some("builder")), T0)
         .await
         .unwrap();
     assert_eq!(response.name.as_deref(), Some("builder"));
-    assert_eq!(response.roles, vec!["gpu", "nightly"]);
     let event = event.expect("an attribute change emits an event");
     assert_eq!(event.kind, "worker.updated");
-    assert_eq!(
-        event.payload["changedFields"],
-        serde_json::json!(["name", "roles"])
-    );
+    assert_eq!(event.payload["changedFields"], serde_json::json!(["name"]));
 
     // The Snapshot and both detail views carry the same stored attributes.
     let snapshot = store
@@ -49,7 +36,6 @@ async fn name_and_roles_are_stored_and_exposed_on_the_owner_and_admin_views() {
         .await
         .unwrap();
     assert_eq!(snapshot[0].name.as_deref(), Some("builder"));
-    assert_eq!(snapshot[0].roles, vec!["gpu", "nightly"]);
 
     let admin = store
         .worker_detail(
@@ -88,20 +74,19 @@ async fn one_field_can_change_while_the_others_are_preserved() {
     store
         .update_worker_attributes(
             worker_id.clone(),
-            request(Some(PermissionTier::Owner), Some("builder"), Some(&["gpu"])),
+            request(Some(PermissionTier::Owner), Some("builder")),
             T0,
         )
         .await
         .unwrap();
 
-    // Changing only the name keeps the tier and the roles.
+    // Changing only the name keeps the tier.
     let (response, event) = store
-        .update_worker_attributes(worker_id.clone(), request(None, Some("renamed"), None), T0)
+        .update_worker_attributes(worker_id.clone(), request(None, Some("renamed")), T0)
         .await
         .unwrap();
     assert_eq!(response.permission_tier, PermissionTier::Owner);
     assert_eq!(response.name.as_deref(), Some("renamed"));
-    assert_eq!(response.roles, vec!["gpu"]);
     assert_eq!(
         event.unwrap().payload["changedFields"],
         serde_json::json!(["name"])
@@ -113,18 +98,14 @@ async fn invalid_attributes_are_rejected() {
     let store = HubStore::open_in_memory().unwrap();
     let (worker_id, _credential) = pair(&store).await;
     let blank_name = store
-        .update_worker_attributes(worker_id.clone(), request(None, Some("  "), None), T0)
+        .update_worker_attributes(worker_id.clone(), request(None, Some("  ")), T0)
         .await;
     assert!(matches!(blank_name, Err(StoreError::InvalidInput(_))));
-    let long_role = "r".repeat(protocol::MAX_ROLE_CHARS + 1);
-    let bad_role = store
-        .update_worker_attributes(
-            worker_id,
-            request(None, None, Some(&[long_role.as_str()])),
-            T0,
-        )
+    let long_name = "n".repeat(protocol::MAX_WORKER_NAME_CHARS + 1);
+    let bad_name = store
+        .update_worker_attributes(worker_id, request(None, Some(&long_name)), T0)
         .await;
-    assert!(matches!(bad_role, Err(StoreError::InvalidInput(_))));
+    assert!(matches!(bad_name, Err(StoreError::InvalidInput(_))));
 }
 
 #[tokio::test]
@@ -133,7 +114,7 @@ async fn a_revoked_worker_cannot_have_attributes_changed() {
     let (worker_id, _credential) = pair(&store).await;
     store.revoke_worker(worker_id.clone(), T0).await.unwrap();
     let denied = store
-        .update_worker_attributes(worker_id.clone(), request(None, Some("x"), None), T0)
+        .update_worker_attributes(worker_id.clone(), request(None, Some("x")), T0)
         .await;
     assert!(matches!(denied, Err(StoreError::InvalidTransition)));
     assert_eq!(

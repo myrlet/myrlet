@@ -22,7 +22,6 @@
       },
       "unknownCapabilities": [],
       "name": "builder",
-      "roles": ["ci"],
       "metrics": {
         "latest": {
           "sampleSeq": 1797120590000,

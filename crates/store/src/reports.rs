@@ -111,7 +111,7 @@ mod tests {
         schema::initialize(&conn, false).unwrap();
         conn.execute(
             "INSERT INTO workers (worker_id, token_sha256, revoked, approval, permission_tier, \
-             roles_json, created_at_ms) VALUES (?1, 'deadbeef', 0, 'approved', 'worker', '[]', 1)",
+             created_at_ms) VALUES (?1, 'deadbeef', 0, 'approved', 'worker', 1)",
             params![worker_id().as_str()],
         )
         .unwrap();

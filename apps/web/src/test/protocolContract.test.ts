@@ -424,7 +424,6 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "online",
       "permissionTier",
       "revoked",
-      "roles",
       "unknownCapabilities",
       "workerId",
     ]);
@@ -559,7 +558,6 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "onlineEligibleWorkerCount",
       "queuedForMs",
       "workerWithPreferredExecutorKindOnline",
-      "workerWithPreferredRoleOnline",
     ]);
     expect(taskEligibility.claimable).toBe(false);
     expect(taskEligibility.diagnostics.queuedForMs).toBe(120000);

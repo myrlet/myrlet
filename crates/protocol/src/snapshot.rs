@@ -15,7 +15,7 @@ use crate::trust::{PermissionTier, WorkerApprovalStatus};
 ///
 /// The Snapshot is a bounded, potentially stale read model for observation and
 /// presentation; it is not an authority for concurrency control. It carries the reported
-/// scheduling inventory, the Hub-stored `name` and `roles`, and the derived
+/// scheduling inventory, the Hub-stored `name`, and the derived
 /// `unknownCapabilities` list, but no configuration revision or apply state.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,8 +36,6 @@ pub struct SnapshotWorker {
     pub unknown_capabilities: Vec<String>,
     /// Hub-stored optional display name; `null` when absent.
     pub name: Option<String>,
-    #[serde(default)]
-    pub roles: Vec<String>,
     /// Latest accepted resource sample and Hub-computed freshness; never full history.
     #[serde(default)]
     pub metrics: WorkerMetricsSummary,
@@ -145,7 +143,6 @@ mod tests {
             }),
             unknown_capabilities: vec!["gone".into()],
             name: Some("builder".into()),
-            roles: vec!["gpu".into()],
             metrics: WorkerMetricsSummary::default(),
         }
     }
@@ -170,7 +167,6 @@ mod tests {
         assert_eq!(value["workers"][0]["inventory"]["slots"], 4);
         assert_eq!(value["workers"][0]["unknownCapabilities"][0], "gone");
         assert_eq!(value["workers"][0]["name"], "builder");
-        assert_eq!(value["workers"][0]["roles"][0], "gpu");
         let decoded: GlobalSnapshot = serde_json::from_value(value).unwrap();
         assert!(decoded.tasks.is_empty());
         assert!(decoded.workers[0].may_receive_work());

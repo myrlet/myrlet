@@ -288,8 +288,8 @@ fn claimable_scan_propagates_a_corrupt_definition() {
         .unwrap();
     let worker = protocol::WorkerId::new("0000000000000000").unwrap();
     conn.execute(
-        "INSERT INTO workers (worker_id, token_sha256, revoked, approval, permission_tier, roles_json, created_at_ms) \
-         VALUES (?1, 'x', 0, 'approved', 'worker', '[]', 0)",
+        "INSERT INTO workers (worker_id, token_sha256, revoked, approval, permission_tier, created_at_ms) \
+         VALUES (?1, 'x', 0, 'approved', 'worker', 0)",
         [worker.as_str()],
     )
     .unwrap();

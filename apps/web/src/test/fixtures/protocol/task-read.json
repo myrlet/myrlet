@@ -29,7 +29,6 @@
         "routing": {
           "requiredCapabilities": ["shell"],
           "preferredWorkerId": null,
-          "preferredRole": null,
           "preferredExecutorKind": null
         },
         "execution": {

@@ -27,7 +27,7 @@ export interface WorkerCommands {
   readonly rotateWorker: (workerId: string) => Promise<RotateWorkerResponse>;
   readonly revokeWorker: (workerId: string) => Promise<void>;
   readonly approveWorker: (workerId: string) => Promise<void>;
-  /** Set any present permission tier, display name, or roles. */
+  /** Set any present permission tier or display name. */
   readonly updateWorker: (
     workerId: string,
     request: WorkerUpdateRequest,
