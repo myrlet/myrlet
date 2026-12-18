@@ -38,7 +38,9 @@ pub struct Codec {
     steer_ids: HashMap<String, Op>,
     /// Child threads with an explicit parent relationship to this execution.
     managed_children: HashSet<String>,
-    /// Managed child threads that still have unmatched work for the Round settlement gate.
+    /// Managed child threads that still have unmatched work for the current Round's
+    /// settlement gate. A new parent turn starts a new Round and clears this set; identities
+    /// remain known in `managed_children`/`terminal_children` across Rounds.
     pending_children: HashSet<String>,
     /// Managed child threads observed terminal; terminal state is monotonic.
     terminal_children: HashSet<String>,
@@ -192,6 +194,11 @@ impl Codec {
         }
         self.turn_id = Some(turn.to_owned());
         self.adopted_seq = Some(seq);
+        // A new parent turn starts a new Round. Child membership is scoped to the Round
+        // that owned the work: a child still alive from an already-settled Round (for
+        // example after an Interrupt) must not keep this Round waiting unless fresh
+        // collaboration evidence explicitly re-associates it with this Round.
+        self.pending_children.clear();
         true
     }
 
@@ -391,10 +398,10 @@ impl Codec {
                 synced = true;
             }
         }
-        // Fresh collaboration evidence re-synchronizes the Machine's per-Round absolute
-        // count even when this execution-wide set already contains the same child (for
-        // example sendInput to a child carried across an Interrupt/Round boundary). A stale
-        // running snapshot for a terminal child takes neither branch and emits nothing.
+        // Fresh collaboration evidence re-synchronizes the Machine's current-Round absolute
+        // count even when the Round-scoped set already contains the same child (for example
+        // sendInput re-associating a child carried across an Interrupt/Round boundary). A
+        // stale running snapshot for a terminal child takes neither branch and emits nothing.
         synced.then_some(self.pending_children.len())
     }
 
@@ -430,7 +437,7 @@ impl Codec {
             _ => false,
         };
         // Fresh child lifecycle evidence always re-synchronizes the Machine's current-Round
-        // absolute count even when the execution-wide pending set cardinality is unchanged.
+        // absolute count even when the Round-scoped pending set cardinality is unchanged.
         handled.then_some(self.pending_children.len())
     }
 }
@@ -1525,6 +1532,157 @@ mod tests {
             vec![Native::ChildAgentsChanged { active: 0 }]
         );
         for event in child_done.events {
+            let _ = machine.native(event);
+        }
+        assert_eq!(machine.open_round(), None);
+    }
+
+    #[test]
+    fn previous_round_child_does_not_block_next_round_settlement() {
+        use crate::harness::state::{Action, Machine};
+        use crate::harness::HarnessKind;
+        use protocol::{
+            CompletionPolicy, ControlOperation, LifecycleEvent, TaskControlPayload, TaskId,
+        };
+
+        let mut codec = opened();
+        let mut machine = Machine::new(
+            HarnessKind::Codex.harness().profile,
+            CompletionPolicy::Manual,
+        );
+        let _ = machine.start("startup".into());
+
+        // Round 1: the parent starts and spawns childA, which remains active.
+        for raw in [
+            r#"{"method":"turn/started","params":{"threadId":"th1","turn":{"id":"tu1","status":"inProgress"}}}"#,
+            r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c1","type":"collabAgentToolCall","tool":"spawnAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["childA"],"agentsStates":{"childA":{"status":"running","message":null}}}}}"#,
+        ] {
+            for event in decode(&mut codec, raw).events {
+                let _ = machine.native(event);
+            }
+        }
+        assert_eq!(machine.open_round(), Some(1));
+
+        // Interrupt settles Round 1 while childA is still active.
+        let interrupt = TaskControlPayload {
+            task_id: TaskId::new("task_1"),
+            request_id: "interrupt-round-1".into(),
+            operation: ControlOperation::Interrupt,
+            message: None,
+            after_round: None,
+        };
+        let _ = machine.control(1, &interrupt);
+        let aborted = decode(
+            &mut codec,
+            r#"{"method":"turn/completed","params":{"threadId":"th1","turn":{"id":"tu1","status":"interrupted"}}}"#,
+        );
+        assert_eq!(aborted.events, vec![Native::Settled { interrupted: true }]);
+        for event in aborted.events {
+            let _ = machine.native(event);
+        }
+        assert_eq!(machine.open_round(), None);
+
+        // Round 2 appends into the same live Session and starts a fresh parent turn.
+        let append = TaskControlPayload {
+            task_id: TaskId::new("task_1"),
+            request_id: "append-round-2".into(),
+            operation: ControlOperation::Append,
+            message: Some("start another child".into()),
+            after_round: Some(1),
+        };
+        let _ = machine.control(2, &append);
+        for event in decode(
+            &mut codec,
+            r#"{"method":"turn/started","params":{"threadId":"th1","turn":{"id":"tu2","status":"inProgress"}}}"#,
+        )
+        .events
+        {
+            let _ = machine.native(event);
+        }
+        assert_eq!(machine.open_round(), Some(2));
+
+        // childB belongs to Round 2; childA remains alive from Round 1 and is not counted.
+        let spawn_b = decode(
+            &mut codec,
+            r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu2","item":{"id":"c2","type":"collabAgentToolCall","tool":"spawnAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["childB"],"agentsStates":{"childB":{"status":"running","message":null}}}}}"#,
+        );
+        assert_eq!(
+            spawn_b.events,
+            vec![Native::ChildAgentsChanged { active: 1 }],
+            "Round 1's live child must not be included in Round 2's count"
+        );
+        for event in spawn_b.events {
+            let _ = machine.native(event);
+        }
+
+        // The Round 2 foreground turn ends, but childB keeps the Round open.
+        let parent_done = decode(
+            &mut codec,
+            r#"{"method":"turn/completed","params":{"threadId":"th1","turn":{"id":"tu2","status":"completed"}}}"#,
+        );
+        assert_eq!(
+            parent_done.events,
+            vec![Native::Settled { interrupted: false }]
+        );
+        let mut settled = false;
+        for event in parent_done.events {
+            for action in machine.native(event) {
+                if matches!(
+                    action,
+                    Action::Lifecycle {
+                        event: LifecycleEvent::Settle { .. },
+                        ..
+                    }
+                ) {
+                    settled = true;
+                }
+            }
+        }
+        assert!(!settled, "Round 2's own child must still gate settlement");
+        assert_eq!(machine.open_round(), Some(2));
+
+        // childB completes before childA; Round 2 settles without waiting for Round 1's child.
+        let child_b_done = decode(
+            &mut codec,
+            r#"{"method":"turn/completed","params":{"threadId":"childB","turn":{"id":"ctB","status":"completed"}}}"#,
+        );
+        assert_eq!(
+            child_b_done.events,
+            vec![Native::ChildAgentsChanged { active: 0 }]
+        );
+        let mut round_two_settled = false;
+        for event in child_b_done.events {
+            for action in machine.native(event) {
+                if matches!(
+                    action,
+                    Action::Lifecycle {
+                        event: LifecycleEvent::Settle {
+                            round_number: 2,
+                            ..
+                        },
+                        ..
+                    }
+                ) {
+                    round_two_settled = true;
+                }
+            }
+        }
+        assert!(
+            round_two_settled,
+            "Round 2 must settle when childB finishes even while childA is still alive"
+        );
+        assert_eq!(machine.open_round(), None);
+
+        // childA's later completion is terminal bookkeeping only; the settled Round stays final.
+        let child_a_done = decode(
+            &mut codec,
+            r#"{"method":"turn/completed","params":{"threadId":"childA","turn":{"id":"ctA","status":"completed"}}}"#,
+        );
+        assert_eq!(
+            child_a_done.events,
+            vec![Native::ChildAgentsChanged { active: 0 }]
+        );
+        for event in child_a_done.events {
             let _ = machine.native(event);
         }
         assert_eq!(machine.open_round(), None);

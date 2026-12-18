@@ -75,6 +75,8 @@ pub(crate) struct Hub {
     pub(crate) stats_generated_at_ms: Arc<Mutex<Option<i64>>>,
     /// Delay `GET /v1/stats` responses to exercise independent Inbox polling.
     pub(crate) stats_delay: Arc<Mutex<Option<std::time::Duration>>>,
+    /// Upcoming retryable `503` replies for `GET /v1/stats`.
+    pub(crate) stats_failures: Arc<Mutex<usize>>,
     /// Remaining retryable 503 replies per Task for `GET /v1/tasks/{id}/rounds/{number}`.
     pub(crate) round_failures: Arc<Mutex<HashMap<String, usize>>>,
     /// Per-Task delay before a Round detail answers.
@@ -245,6 +247,7 @@ pub(crate) fn router(hub: Hub) -> Router {
     let fleet_page_failures = Arc::clone(&hub.fleet_page_failures);
     let stats_generated_at_ms = Arc::clone(&hub.stats_generated_at_ms);
     let stats_delay = Arc::clone(&hub.stats_delay);
+    let stats_failures = Arc::clone(&hub.stats_failures);
     let missing_tasks = Arc::clone(&hub.missing_tasks);
     let unavailable_tasks = Arc::clone(&hub.unavailable_tasks);
     let forbidden_tasks = Arc::clone(&hub.forbidden_tasks);
@@ -315,16 +318,22 @@ pub(crate) fn router(hub: Hub) -> Router {
             get(move || {
                 let stats_generated_at_ms = Arc::clone(&stats_generated_at_ms);
                 let stats_delay = Arc::clone(&stats_delay);
+                let stats_failures = Arc::clone(&stats_failures);
                 async move {
                     let delay = *stats_delay.lock().unwrap();
                     if let Some(delay) = delay {
                         tokio::time::sleep(delay).await;
                     }
+                    let mut failures = stats_failures.lock().unwrap();
+                    if *failures > 0 {
+                        *failures -= 1;
+                        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                    }
                     let mut value = stats_value();
                     if let Some(generated_at_ms) = *stats_generated_at_ms.lock().unwrap() {
                         value["generatedAtMs"] = json!(generated_at_ms);
                     }
-                    Json(value)
+                    Json(value).into_response()
                 }
             }),
         )
