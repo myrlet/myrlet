@@ -209,6 +209,8 @@ Local Root has no HTTP route. `myrlet --local ...` connects to `$MYRLET_HOME/hub
 | `GET /v1/roles` | Owner/Admin. Static Role (Task Blueprint) records `{ name, description, promptKey, spaceId, tags, routing, execution, createdAtMs, updatedAtMs }`, name-ordered. See [Roles](#roles-and-readable-handles). |
 | `GET /v1/roles/{name}` | Owner/Admin. One Role record by canonical slug; malformed name is `400 InvalidInput`, missing is `404 NotFound`. |
 | `GET /v1/stats` | Owner/Admin. Lightweight read-only Hub operations overview: online/offline Worker counts, Task counts per status, and queued-wait counts. See [Hub operations statistics](#hub-operations-statistics). |
+| `GET /v1/stats/usage` | Owner/Admin. Read-only usage and latency aggregation over a Space and/or Task-creation-time cohort: Task terminal-state counts, total Rounds, token totals and cache hit rate, settled-Round duration percentiles, and a per-Worker breakdown. Optional `spaceId` and `since` (positive duration or RFC3339). See [Usage and latency statistics](#usage-and-latency-statistics). |
+| `GET /metrics` | Owner/Admin. Read-only Prometheus text exposition of bounded-label Hub gauges and counters. See [Prometheus metrics](#prometheus-metrics). |
 
 ### Coordinator Documents (Admin or Owner-tier Worker)
 
@@ -538,6 +540,76 @@ Snapshot is purely observational and never reserves capacity.
 - `workers.online` counts live connections; `workers.offline` is enrolled minus online; `workers.pendingApproval` counts approved-pending Workers regardless of connectivity.
 - `tasks` counts execution Tasks per stored status, including `draft` and `failed`; `totals.tasks` is their sum. Coordination Tasks are not counted.
 - `queued` summarises only the `queued` backlog; drafts are never counted there. It reports `count`, `oldestQueuedForMs` (time since the oldest `queued` Task was created, `null` when none; time spent `held` before queuing is included because no queue-entry timestamp is stored), and `dependencyReady` (queued Tasks whose declared dependency conditions are all satisfied: `finished` or a durable idle Round). `dependencyReady` is only the dependency condition: it deliberately ignores Worker connectivity, approval, Slots, and capability fit, so it is never a claimability verdict. The backlog is computed from stored state; it is an observation, not a scheduling promise.
+
+## Usage and latency statistics
+
+`GET /v1/stats/usage` is a read-only usage and latency aggregation for Owner/Admin. Like `GET /v1/stats`, it adds no table and keeps no counter state: every value is computed from the existing `tasks`, `task_claims`, and `task_rounds` rows, so it cannot drift from the authoritative store.
+
+The route accepts two optional query parameters, each at most once; an unknown or repeated parameter is `400 InvalidInput`:
+
+- `spaceId` restricts the cohort to Tasks in that Space (a syntactically valid unknown Space yields an empty cohort, not `404`). A malformed Space ID is `400 InvalidInput` with `param: "spaceId"`.
+- `since` accepts either a positive duration (`500ms`, `45s`, `30m`, `24h`, `7d`, `2w`) resolved against the Hub clock, or an RFC3339 timestamp (for example `2026-12-18T00:00:00Z`). A malformed value is `400 InvalidInput` with `param: "since"`. The resolved absolute lower bound is echoed as `sinceMs`.
+
+`sinceMs` selects the **Task cohort** by `created_at_ms >= sinceMs`; with no `since`, the cohort is unrestricted. Task counts, Rounds, tokens, durations, and the per-Worker breakdown are all computed over that same cohort, so the response is internally consistent. Coordination Tasks (`status IS NULL`) are never counted.
+
+```json
+{
+  "generatedAtMs": 1764070000500,
+  "sinceMs": 1763983600500,
+  "spaceId": null,
+  "tasks": { "total": 51, "finished": 40, "failed": 1, "cancelled": 4 },
+  "rounds": {
+    "total": 88,
+    "durationMs": { "median": 120000, "p90": 300000, "max": 900000 }
+  },
+  "tokens": {
+    "inputTokens": 1000,
+    "outputTokens": 500,
+    "cacheReadTokens": 3000,
+    "cacheWriteTokens": 100,
+    "reasoningTokens": 15,
+    "cacheHitRate": 0.75
+  },
+  "workers": [
+    {
+      "workerId": "0000000000000000",
+      "tasks": 12,
+      "tokens": {
+        "inputTokens": 1000,
+        "outputTokens": 500,
+        "cacheReadTokens": 3000,
+        "cacheWriteTokens": 100,
+        "reasoningTokens": 15,
+        "cacheHitRate": 0.75
+      }
+    }
+  ]
+}
+```
+
+- `tasks.total` counts every execution Task in the cohort regardless of status; `finished`, `failed`, and `cancelled` are its terminal-state distribution. The counts need not sum to `total` because non-terminal Tasks remain in `total`.
+- `rounds.total` counts every Round belonging to cohort Tasks, open or settled. `rounds.durationMs` is computed only from settled Rounds, using the observed Worker-clock duration `endedAtMs - startedAtMs` (negative skew treated as zero) and the nearest-rank method: `median` is p50, `p90` is p90, and `max` is the largest. Each is `null` when no cohort Round is settled.
+- `tokens` sums each normalized usage counter across the cohort's Rounds. Unknown is not zero: a counter stays `null` when no Round reported it, while an observed zero stays zero. `cacheHitRate` is `cacheReadTokens / (inputTokens + cacheReadTokens)`, a ratio in `0..=1`; it is `null` when either counter is unknown or the denominator is zero.
+- `workers` is ordered by `workerId` and contains only Workers with at least one claimed Task in the cohort. `tasks` counts the cohort Tasks whose committed claim belongs to that Worker (unclaimed Tasks are not attributed, so per-Worker task counts can sum to less than `tasks.total`); `tokens` uses the same token aggregation over Rounds belonging to those claimed Tasks, reusing the same unknown/zero and cache-hit-rate rules.
+- An empty store or empty cohort returns zero counts, `null` unknown token/percentile fields, and an empty `workers` array without dividing by zero.
+
+## Prometheus metrics
+
+`GET /metrics` is a read-only Prometheus exposition for Owner/Admin, authorized by the same global-reader credential rule as `GET /v1/stats`. It returns `200` with `Content-Type: text/plain; version=0.0.4; charset=utf-8`; unsupported methods answer `405` with `Allow: GET, HEAD`. Every value is computed from existing rows and the in-memory live-connection set; no counter state or table is added.
+
+| Metric | Type | Meaning |
+| --- | --- | --- |
+| `myrlet_workers_online` | gauge | Number of Workers with a live Hub connection. |
+| `myrlet_tasks{status="..."}` | gauge | Number of execution Tasks by current status; one series is always emitted for each of the ten status tokens. |
+| `myrlet_tasks_finished_total` | counter | Number of Tasks in terminal `finished` state. |
+| `myrlet_tasks_failed_total` | counter | Number of Tasks in terminal `failed` state. |
+| `myrlet_rounds_total` | counter | Total number of durable Rounds. |
+| `myrlet_tokens_input_total` | counter | Sum of reported non-cached input tokens. |
+| `myrlet_tokens_output_total` | counter | Sum of reported output tokens. |
+| `myrlet_tokens_cache_read_total` | counter | Sum of reported cache read tokens. |
+| `myrlet_tokens_cache_write_total` | counter | Sum of reported cache write tokens. |
+
+The only label is `status` on `myrlet_tasks`, always one of the ten fixed Task-status tokens. The exposition carries no Task, Worker, Space, Session, model, or other per-entity label, and no Task or Worker identifier, title, prompt, URL, filesystem path, credential, token, or secret. Because Prometheus exposition has no unknown value, a token counter with no observed usage reports `0`; the JSON usage statistics keep the unknown-versus-zero distinction.
 
 ## Operator Inbox
 

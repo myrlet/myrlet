@@ -21,6 +21,9 @@ myrlet --json show worker:<worker-id>
 # 只读运维概览
 myrlet --json stats
 
+# 按空间和时间窗查看用量与延迟分析
+myrlet --json stats --usage --space general --since 24h
+
 # 全局观察
 myrlet --json list tasks --status queued
 myrlet --json list tasks --status idle
@@ -35,6 +38,10 @@ myrlet --json watch
 在 Web 界面中打开 `held` 任务，查看 **Blockers** 中每个上游任务需要满足的条件。对于还没有活动记录的 `queued` 任务，**Queue** 会显示符合条件的在线 Worker 数量。这些 Worker 的槽位可能仍被占满。选择 **Inspect workers**，在 **Runtime & access** 下检查任务所在空间的授权。在此切换空间会保留画布的筛选条件。
 
 `stats` 报告在线/离线/待批准的 Worker 数量、各状态的执行任务数量，以及 queued 积压（`count`、`oldestQueuedForMs`、`dependencyReady`）。`dependencyReady` 只表示依赖条件；它忽略连接性、批准、Slot 和 capability，因此不是可领取性判定。`idle` 任务仍占用其 Slot：不要把它算作空闲容量。
+
+`stats --usage` 报告任务终态数量（`finished`、`failed`、`cancelled`）、总 Round 数、Token 汇总与缓存命中率、已结算 Round 耗时分位数（`median`、`p90`、`max`），以及按 Worker 维度的任务数与 Token 汇总。`--space <id>` 和 `--since <duration|rfc3339>`（例如 `--since 24h` 或 RFC3339 时间戳）按 `createdAtMs` 筛选任务队列；两者都必须搭配 `--usage`。未观测的 Token 保持未知而不是零；空库或空时间窗返回零计数以及 `null` 分位数和缓存命中率。`--json` 输出完整的结构化响应。
+
+使用 Prometheus 抓取时，`GET /metrics` 返回只读文本格式的指标，包括在线 Worker 数、按状态的任务 Gauge、累计完成/失败任务数、累计 Round 数和 Token 计数。它与 `myrlet stats` 使用相同的 Owner/Admin 凭据（例如通过 `Authorization: Bearer` 或 Prometheus 的 `bearer_token_file` 提供 Admin CLI bearer token），且不包含任务或 Worker 标识、按实体维度的高基数标签、标题、Prompt、路径或密钥；唯一的标签是 `myrlet_tasks` 上固定的 `status` 取值。
 
 用 `myrlet --json watch` 订阅更新。首次连接和重连后都要刷新 Snapshot 和正在查看的任务。SSE 通知可能丢失，请通过 HTTP 查询确认最新状态。
 

@@ -21,6 +21,9 @@ A pending Worker can be healthy and connected while claiming nothing. A disconne
 # Read-only operational overview
 myrlet --json stats
 
+# Usage and latency analytics for a Space and time window
+myrlet --json stats --usage --space general --since 24h
+
 # Global observation
 myrlet --json list tasks --status queued
 myrlet --json list tasks --status idle
@@ -35,6 +38,10 @@ myrlet --json watch
 In the Web UI, open a held Task and check **Blockers** for the condition each upstream Task must meet. For a queued Task with no Activity, open **Queue** to check how many online Workers qualify. They may still have all Slots occupied. Choose **Inspect workers** to check the Task’s Space under **Runtime & access**. Changing the Space there leaves the canvas filter in place.
 
 `stats` reports online/offline/pending Worker counts, execution Task counts per status, and the queued backlog (`count`, `oldestQueuedForMs`, `dependencyReady`). `dependencyReady` is only the dependency condition; it ignores connectivity, approval, Slots, and capabilities, so it is not a claimability verdict. An `idle` Task still occupies its Slot: do not count it as free capacity.
+
+`stats --usage` reports Task terminal-state counts (`finished`, `failed`, `cancelled`), total Rounds, token totals with cache hit rate, settled-Round duration percentiles (`median`, `p90`, `max`), and a per-Worker task/token breakdown. `--space <id>` and `--since <duration|rfc3339>` (for example `--since 24h` or an RFC3339 timestamp) filter the Task cohort by `createdAtMs`; both require `--usage`. Unknown token observations stay unknown rather than zero, and an empty store or window reports zero counts with `null` percentiles and cache hit rate. `--json` prints the complete structured response.
+
+For Prometheus scraping, `GET /metrics` returns a read-only text exposition with online Workers, per-status Task gauges, cumulative finished/failed Tasks, cumulative Rounds, and token counters. It uses the same Owner/Admin credential as `myrlet stats` (for example an Admin CLI bearer token via `Authorization: Bearer` or a Prometheus `bearer_token_file`), and carries no Task or Worker identifiers, per-entity labels, titles, prompts, paths, or secrets; the only label is the fixed `status` token on `myrlet_tasks`.
 
 Subscribe with `myrlet --json watch`. Refresh the Snapshot and visible Tasks on every connection. SSE hints may be lost. Read current state over HTTP before acting.
 

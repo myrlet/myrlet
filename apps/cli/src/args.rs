@@ -417,10 +417,25 @@ enum Verb {
               value_parser = clap::value_parser!(u64).range(1..=86_400))]
         timeout: Option<u64>,
     },
-    /// Read-only Hub operations overview
+    /// Read-only Hub operations overview, or usage and latency analytics with --usage
+    ///
+    /// --usage reports Task terminal-state counts, total Rounds, token totals and cache hit
+    /// rate, settled-Round duration percentiles, and a per-Worker breakdown. --space and
+    /// --since filter the Task cohort; --since accepts a duration such as 24h or an
+    /// RFC3339 timestamp.
     ///
     /// Credential: Owner or Admin.
-    Stats,
+    Stats {
+        /// Report usage and latency analytics
+        #[arg(long)]
+        usage: bool,
+        /// Restrict analytics to one Space
+        #[arg(long, value_name = "ID", value_parser = canonical_space, requires = "usage")]
+        space: Option<protocol::SpaceId>,
+        /// Lower bound on Task creation time: a positive duration (for example 24h) or an RFC3339 timestamp
+        #[arg(long, value_name = "WHEN", requires = "usage")]
+        since: Option<String>,
+    },
     /// Print the complete claim-captured Context as Markdown
     ///
     /// --json prints the structured context object.

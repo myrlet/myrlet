@@ -301,7 +301,23 @@ impl Verb {
                     timeout_seconds: timeout,
                 })
             }
-            Self::Stats => Ok(Command::Stats),
+            Self::Stats {
+                usage: include_usage,
+                space,
+                since,
+            } => {
+                if include_usage {
+                    if let Some(raw) = &since {
+                        protocol::parse_since(raw, protocol::now_ms())
+                            .map_err(|message| usage(format!("--since: {message}")))?;
+                    }
+                }
+                Ok(Command::Stats {
+                    usage: include_usage,
+                    space_id: space,
+                    since,
+                })
+            }
             Self::Context(task) => local(LocalCommand::Context {
                 task_id: TaskId::new(task.task_id)
                     .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,

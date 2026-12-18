@@ -80,9 +80,22 @@ pub(super) async fn policy_update<W: Write>(
 
 pub(super) async fn stats<W: Write>(
     client: &Client,
+    usage: bool,
+    space_id: Option<protocol::SpaceId>,
+    since: Option<String>,
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
-    let overview = client.stats().await.map_err(runtime)?;
-    render(stdout, &overview, json, |out| output::stats(out, &overview))
+    if usage {
+        let analytics = client
+            .stats_usage(space_id.as_ref(), since.as_deref())
+            .await
+            .map_err(runtime)?;
+        render(stdout, &analytics, json, |out| {
+            output::usage_stats(out, &analytics)
+        })
+    } else {
+        let overview = client.stats().await.map_err(runtime)?;
+        render(stdout, &overview, json, |out| output::stats(out, &overview))
+    }
 }

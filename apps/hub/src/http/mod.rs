@@ -25,6 +25,7 @@ pub mod events;
 mod freshness;
 pub mod ids;
 pub mod inbox;
+pub mod prometheus;
 pub mod query;
 pub mod reports;
 pub mod roles;
@@ -36,6 +37,7 @@ pub mod stats;
 pub mod tasks;
 pub mod ui;
 mod uploads;
+pub mod usage_stats;
 pub mod workers;
 
 /// Upper bound of an accepted `Idempotency-Key` or `Myrlet-Connection-Id` value.
