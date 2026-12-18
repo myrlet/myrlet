@@ -87,8 +87,8 @@ const PROMOTE_CANDIDATES_SQL: &str =
 /// Promote the waiting dependents of `row` whose dependency conditions are all satisfied,
 /// returning the committed `task.queued` events.
 ///
-/// Promotion runs when a prerequisite finishes and when a manual Round settles with reason
-/// `idle`. A `cancelled` prerequisite releases no new dependent; an already-settled `idle`
+/// Promotion runs when a prerequisite finishes and when a Round settles with reason `idle`.
+/// A `cancelled` prerequisite releases no new dependent; an already-settled `idle`
 /// Round or a prior `finished` status keeps that dependency satisfied monotonically. The
 /// reverse dependency index bounds the scan to actual dependents instead of every held
 /// sibling.

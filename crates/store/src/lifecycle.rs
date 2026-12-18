@@ -147,13 +147,22 @@ fn apply(
             }
             let first = *round_number == 1;
             if first {
-                if request_id.is_some() {
-                    return Err(StoreError::InvalidTransition);
-                }
                 match task.status {
-                    Some(TaskStatus::Starting)
-                    | Some(TaskStatus::Closing)
-                    | Some(TaskStatus::Cancelled) => {}
+                    Some(TaskStatus::Idle) => {
+                        // A zero-Round Idle Task starts Round 1 only through accepted idle input.
+                        if request_id.is_none() {
+                            return Err(StoreError::InvalidTransition);
+                        }
+                    }
+                    Some(TaskStatus::Starting) => {
+                        if request_id.is_some() {
+                            return Err(StoreError::InvalidTransition);
+                        }
+                    }
+                    Some(TaskStatus::Closing) | Some(TaskStatus::Cancelled) => {
+                        // Already-draining Tasks may receive an initial Begin that was queued
+                        // before Close or Cancel committed, with or without an idle request ID.
+                    }
                     _ => return Err(StoreError::InvalidTransition),
                 }
             } else {
@@ -254,9 +263,7 @@ fn apply(
             } else {
                 *reason
             };
-            if effective == RoundEndReason::Idle
-                && (!manual()? || task.status == Some(TaskStatus::Closing))
-            {
+            if effective == RoundEndReason::Idle && task.status == Some(TaskStatus::Closing) {
                 return Err(StoreError::InvalidTransition);
             }
             let round = crate::rounds::require_open_round(tx, &task.id, *round_number)?;
@@ -275,7 +282,17 @@ fn apply(
                 return Err(StoreError::InvalidTransition);
             }
             let next = match effective {
-                RoundEndReason::Idle | RoundEndReason::Interrupted => TaskStatus::Idle,
+                RoundEndReason::Idle => {
+                    // Ordinary Round completion is a durable idle settlement under both
+                    // policies. Auto enters Closing without exposing an intermediate Idle
+                    // status; Manual exposes actionable Idle.
+                    if manual()? {
+                        TaskStatus::Idle
+                    } else {
+                        TaskStatus::Closing
+                    }
+                }
+                RoundEndReason::Interrupted => TaskStatus::Idle,
                 RoundEndReason::Closed
                 | RoundEndReason::Terminated
                 | RoundEndReason::Cancelled

@@ -58,7 +58,7 @@ Stop Workers first, then the Hub. Retain a consistent private backup of the comp
 
 ## Schema changes
 
-Initialization does not write a format or schema version marker; it creates the schema only for an empty database and opens an existing database as-is without migration or validation. An incompatible or foreign database fails at first use and must be exported and recreated by the operator; the old database is neither rewritten nor deleted. The schema and cutover policy are owned by [Schema cutover](../architecture/storage.md#schema-cutover).
+Initialization does not write a format or schema version marker. It creates the schema for an empty database, and in-place migrates an existing database with the immediately preceding `task_rounds` shape, backfilling the typed derived Round Summary columns before dropping the old JSON Usage column; a failed migration leaves the old database untouched. Any other non-empty database is opened as-is without migration or validation. An incompatible or foreign database fails at first use and must be exported and recreated by the operator; the old database is neither rewritten nor deleted. The schema and cutover policy are owned by [Schema cutover](../architecture/storage.md#schema-cutover).
 
 To start on the current schema, export what you need and use fresh data roots:
 

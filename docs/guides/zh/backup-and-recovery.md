@@ -58,7 +58,7 @@ install -m 0600 /var/lib/myrlet-worker/worker/credentials.json /path/to/worker-c
 
 ## Schema 变更
 
-初始化不写入格式或 schema 版本标记；只为空数据库创建 schema，已有数据库按原样打开，不迁移也不校验。不兼容或外来的数据库会在首次使用时失败，必须由操作者导出并重新创建；旧数据库既不会被重写，也不会被删除。schema 与切换策略由 [Schema 切换](../../architecture/storage.md#schema-cutover)定义。
+初始化不写入格式或 schema 版本标记。它只为空数据库创建 schema，并会就地迁移带有上一版 `task_rounds` 列结构的已有数据库：先回填强类型派生 Round Summary 列，再删除旧的 JSON Usage 列；迁移失败时旧数据库保持不变。其他已有非空数据库按原样打开，不迁移也不校验。不兼容或外来的数据库会在首次使用时失败，必须由操作者导出并重新创建；旧数据库既不会被重写，也不会被删除。schema 与切换策略由 [Schema 切换](../../architecture/storage.md#schema-cutover)定义。
 
 要切换到当前 schema，请先导出所需内容并使用全新的数据根：
 
