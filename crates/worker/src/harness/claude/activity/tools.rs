@@ -27,6 +27,8 @@ impl ClaudeParser {
             name: name.into(),
             input: input_value(input),
             output: None,
+            truncated: None,
+            original_bytes: None,
             duration_ms: None,
             is_error: None,
             progress: None,
@@ -69,10 +71,14 @@ impl ClaudeParser {
                 is_error: None,
                 input: None,
                 output: None,
+                truncated: None,
+                original_bytes: None,
                 progress: None,
             });
         data.status = ActivityStatus::Completed;
         data.output = block.get("content").and_then(text_content);
+        data.truncated = None;
+        data.original_bytes = None;
         data.is_error = block.get("is_error").and_then(Value::as_bool);
         let mut event = tool_call_event(Some(format!("tool:{id}")), data);
         event.timestamp_ms = timestamp_ms;

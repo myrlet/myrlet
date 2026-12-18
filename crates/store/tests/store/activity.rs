@@ -762,3 +762,217 @@ async fn activity_receipt_survives_reopen_and_historical_unknown_receipts_stay_u
         ActivityData::Message(data) if data.text == "historical revised"
     ));
 }
+
+#[tokio::test]
+async fn oversized_tool_output_is_bounded_before_payload_json_persistence() {
+    let home = tempfile::tempdir().unwrap();
+    let database = home.path().join("hub/hub.sqlite");
+    let store = HubStore::open(&database).unwrap();
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("bounded-tool"), "bounded-tool").await;
+    let oversized = format!("HEAD{}TAIL", "x".repeat(120 * 1024));
+    let original_len = oversized.len() as u64;
+    let mut item = tool_call(0, ActivityStatus::Completed);
+    if let ActivityData::ToolCall(data) = &mut item.data {
+        data.name = "Bash".into();
+        data.output = Some(oversized.clone());
+        data.truncated = None;
+        data.original_bytes = None;
+    }
+
+    // Directly upload an unbounded payload, as an older or buggy Worker could.
+    let receipt = store
+        .record_activity(
+            worker(),
+            record.id.clone(),
+            activity(vec![item.clone()]),
+            T0,
+        )
+        .await
+        .unwrap();
+    assert!(receipt.0.changed);
+    assert_eq!(receipt.0.stored, 1);
+
+    let conn = rusqlite::Connection::open(&database).unwrap();
+    let (payload_len, payload): (i64, String) = conn
+        .query_row(
+            "SELECT length(CAST(payload_json AS BLOB)), payload_json FROM task_activity \
+             WHERE task_id = ?1 AND seq = 0",
+            rusqlite::params![record.id.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert!(
+        payload_len <= 8 * 1024,
+        "persisted payload_json is {payload_len} bytes"
+    );
+    let stored: ActivityItem = serde_json::from_str(&payload).unwrap();
+    let ActivityData::ToolCall(data) = &stored.data else {
+        panic!("stored tool call");
+    };
+    let preview = data.output.as_deref().expect("bounded output");
+    assert!(preview.len() <= protocol::MAX_TOOL_OUTPUT_PREVIEW_BYTES);
+    assert!(preview.starts_with("HEAD"));
+    assert!(preview.ends_with("TAIL"));
+    assert!(preview.contains("\n... [truncated "), "{preview:?}");
+    assert_eq!(data.truncated, Some(true));
+    assert_eq!(data.original_bytes, Some(original_len));
+
+    // The read path returns the same bounded preview, and replaying the raw item is a no-op.
+    let page = store
+        .task_activity(record.id.clone(), None, 10)
+        .await
+        .unwrap();
+    assert_eq!(page.items.len(), 1);
+    let ActivityData::ToolCall(page_data) = &page.items[0].data else {
+        panic!("read tool call");
+    };
+    assert_eq!(page_data.output, data.output);
+    assert_eq!(page_data.truncated, Some(true));
+    assert_eq!(page_data.original_bytes, Some(original_len));
+
+    let replay = store
+        .record_activity(worker(), record.id, activity(vec![item]), T0 + 1)
+        .await
+        .unwrap();
+    assert!(!replay.0.changed, "bounded replay is a no-op");
+}
+
+fn lifecycle_item(
+    seq: u64,
+    scope: protocol::LifecycleScope,
+    phase: protocol::LifecyclePhase,
+    stop_reason: Option<&str>,
+    aborted: Option<bool>,
+    will_retry: Option<bool>,
+) -> ActivityItem {
+    ActivityItem::new(
+        seq,
+        ActivityData::Lifecycle(protocol::LifecycleData {
+            scope,
+            phase,
+            stop_reason: stop_reason.map(str::to_owned),
+            will_retry,
+            aborted,
+        }),
+    )
+}
+
+#[tokio::test]
+async fn plain_per_step_lifecycle_is_not_persisted_to_task_activity() {
+    use protocol::{LifecyclePhase as Phase, LifecycleScope as Scope};
+
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("lifecycle-noise"), "lifecycle-noise").await;
+
+    let mut items = vec![lifecycle_item(
+        0,
+        Scope::Session,
+        Phase::Start,
+        None,
+        None,
+        None,
+    )];
+    let mut seq = 1;
+    for _ in 0..50 {
+        items.push(lifecycle_item(
+            seq,
+            Scope::Turn,
+            Phase::Start,
+            None,
+            None,
+            None,
+        ));
+        seq += 1;
+        items.push(lifecycle_item(
+            seq,
+            Scope::Turn,
+            Phase::End,
+            Some("completed"),
+            None,
+            None,
+        ));
+        seq += 1;
+    }
+    let kept = [(
+        seq,
+        lifecycle_item(seq, Scope::Agent, Phase::Start, None, None, None),
+    )];
+    let agent_start = kept[0].1.clone();
+    seq += 1;
+    let failed_end = lifecycle_item(seq, Scope::Turn, Phase::End, Some("failed"), None, None);
+    seq += 1;
+    let aborted_end = lifecycle_item(
+        seq,
+        Scope::Turn,
+        Phase::End,
+        Some("completed"),
+        Some(true),
+        None,
+    );
+    seq += 1;
+    let retry_end = lifecycle_item(
+        seq,
+        Scope::Turn,
+        Phase::End,
+        Some("completed"),
+        None,
+        Some(true),
+    );
+    seq += 1;
+    let settled = lifecycle_item(seq, Scope::Agent, Phase::Settled, None, None, None);
+    seq += 1;
+    let message = prompt(seq, "round-level work");
+    items.push(agent_start.clone());
+    items.push(failed_end.clone());
+    items.push(aborted_end.clone());
+    items.push(retry_end.clone());
+    items.push(settled.clone());
+    items.push(message.clone());
+    let total = items.len();
+    assert!(total >= 104);
+
+    let receipt = store
+        .record_activity(worker(), record.id.clone(), activity(items), T0)
+        .await
+        .unwrap();
+    assert!(receipt.0.changed);
+    assert_eq!(
+        receipt.0.stored, 7,
+        "only round-level and substantive lifecycle events persist"
+    );
+    assert!(
+        (total - receipt.0.stored as usize) * 100 / total >= 35,
+        "row reduction must exceed 35%"
+    );
+
+    let detail = store.get_task(record.id.clone()).await.unwrap();
+    assert_eq!(detail.activity_count, 7);
+    let page = store
+        .task_activity(record.id.clone(), None, 200)
+        .await
+        .unwrap();
+    assert_eq!(page.items.len(), 7);
+    let seqs: Vec<u64> = page.items.iter().map(|item| item.seq).collect();
+    assert_eq!(
+        seqs,
+        vec![
+            0,
+            agent_start.seq,
+            failed_end.seq,
+            aborted_end.seq,
+            retry_end.seq,
+            settled.seq,
+            message.seq
+        ]
+    );
+    assert!(page.items.iter().all(|item| !matches!(
+        &item.data,
+        ActivityData::Lifecycle(data)
+            if data.scope == Scope::Turn && data.phase != Phase::Settled
+                && data.stop_reason.as_deref() == Some("completed")
+                && data.aborted != Some(true)
+                && data.will_retry != Some(true)
+    )));
+}

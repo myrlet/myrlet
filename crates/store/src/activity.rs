@@ -2,7 +2,9 @@
 //!
 //! `POST /v1/worker/tasks/{taskId}/activity` upserts every item by `(task_id, seq)`, so a
 //! replay is never duplicated and an item first uploaded `running` is replaced when it ends.
-//! The Hub stores the canonical wire JSON verbatim and never interprets any Harness format.
+//! The Hub stores the canonical wire JSON and never interprets any Harness format; it only
+//! applies canonical persistence guardrails (bounded tool output previews and omission of
+//! plain per-step Turn lifecycle markers).
 //! The first successful insert assigns the Hub receipt time; later updates, retries and
 //! replays preserve it, and historical rows with no receipt stay unknown. The run record
 //! merges field by field on the Task's claim row. Activity is Task-scoped: its optional
@@ -12,8 +14,8 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
 use protocol::{
-    ActivityItem, ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, HubEventEnvelope,
-    RunRecord, TaskId, WorkerId,
+    ActivityData, ActivityItem, ActivityPage, ActivityUploadReceipt, ActivityUploadRequest,
+    HubEventEnvelope, RunRecord, TaskId, WorkerId,
 };
 
 use crate::error::StoreError;
@@ -32,7 +34,13 @@ fn stored_i64(value: u64, field: &str) -> Result<i64, StoreError> {
 /// The canonical stored form of one item. `receivedAtMs` is a Hub-owned column, never part
 /// of the stored payload.
 fn payload_json(item: &ActivityItem) -> Result<String, StoreError> {
-    serde_json::to_string(item)
+    // Persistence guardrail: an older or buggy Worker may upload an unbounded tool output.
+    // Bound the preview before serializing so one row cannot exceed its stored size budget.
+    let mut bounded = item.clone();
+    if let ActivityData::ToolCall(data) = &mut bounded.data {
+        data.bound_output_preview();
+    }
+    serde_json::to_string(&bounded)
         .map_err(|error| StoreError::corrupt(format!("activity item could not be stored: {error}")))
 }
 
@@ -135,7 +143,17 @@ pub fn record_activity(
     crate::access::require_claimant(&tx, worker_id, task_id)?;
     let task = load_task(&tx, task_id)?;
     let mut activity_changed = false;
+    let mut stored = 0u64;
     for item in &request.items {
+        // Validate every uploaded item even when it is omitted from persistence, so malformed
+        // or forged fields are rejected consistently.
+        item.validate_round_number().map_err(StoreError::invalid)?;
+        item.validate_received_at_ms()
+            .map_err(StoreError::invalid)?;
+        if item.data.is_plain_step_boundary() {
+            continue;
+        }
+        stored += 1;
         activity_changed |= upsert_item(&tx, task_id, item, now_ms)?;
     }
     let mut run_changed = false;
@@ -156,7 +174,7 @@ pub fn record_activity(
     Ok((
         ActivityUploadReceipt {
             task_id: task_id.clone(),
-            stored: request.items.len() as u64,
+            stored,
             changed,
         },
         events,

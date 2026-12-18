@@ -931,31 +931,27 @@ done\n",
         "Activity seq is contiguous from zero"
     );
 
-    // Two parsed turns, in order, each with a start and an end boundary.
-    let boundaries: Vec<(u64, LifecyclePhase)> = items
-        .iter()
-        .filter_map(|item| match &item.data {
-            ActivityData::Lifecycle(data) if data.scope == protocol::LifecycleScope::Turn => {
-                Some((item.seq, data.phase))
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        boundaries
-            .iter()
-            .filter(|(_, phase)| *phase == LifecyclePhase::Start)
-            .count(),
-        2,
-        "two native turns are projected: {boundaries:?}"
+    // Plain per-LLM-step Turn boundaries are filtered, while the Task-level Session start
+    // remains in the timeline.
+    assert!(
+        items.iter().all(|item| !matches!(
+            &item.data,
+            ActivityData::Lifecycle(data) if data.scope == protocol::LifecycleScope::Turn
+        )),
+        "plain Turn start/end markers are filtered from Activity"
     );
     assert_eq!(
-        boundaries
+        items
             .iter()
-            .filter(|(_, phase)| *phase == LifecyclePhase::End)
+            .filter(|item| matches!(
+                &item.data,
+                ActivityData::Lifecycle(data)
+                    if data.scope == protocol::LifecycleScope::Session
+                        && data.phase == LifecyclePhase::Start
+            ))
             .count(),
-        2,
-        "both turns produced a terminal record: {boundaries:?}"
+        1,
+        "the Session start is retained"
     );
 
     // Assistant text of both turns, in turn order.

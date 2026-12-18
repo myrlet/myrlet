@@ -147,6 +147,10 @@ impl ActivityParser {
             Inner::Codex(parser) => parser.push(&value, &mut self.facts, &mut out),
             Inner::Pi(parser) => parser.push(&value, &mut self.facts, &mut out),
         }
+        // Bare per-LLM-step Turn start/end pairs carry no lifecycle state change; keep the
+        // timeline round-level without inflating `task_activity`. Substantive boundaries
+        // (Session, Agent, settled, or abnormal/aborted/retrying Turn ends) remain.
+        out.retain(|event| !event.data.is_plain_step_boundary());
         out
     }
 
@@ -286,7 +290,13 @@ pub(crate) fn notification_event(data: protocol::NotificationData) -> ActivityEv
 }
 
 /// A command item. `output` is the combined stream when separate ones are unavailable.
-pub(crate) fn tool_call_event(key: Option<String>, data: protocol::ToolCallData) -> ActivityEvent {
+/// The output preview is bounded here at Worker emission; the Hub repeats the guardrail
+/// before persistence so an older or buggy Worker cannot bypass it.
+pub(crate) fn tool_call_event(
+    key: Option<String>,
+    mut data: protocol::ToolCallData,
+) -> ActivityEvent {
+    data.bound_output_preview();
     let mut event = ActivityEvent::new(protocol::ActivityData::ToolCall(data));
     event.key = key;
     event

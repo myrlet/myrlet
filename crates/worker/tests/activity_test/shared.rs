@@ -272,3 +272,170 @@ fn native_timestamps_are_not_invented_when_the_source_omits_them() {
     let (codex, _) = parse(HarnessKind::Codex, &stream(&records));
     assert!(codex.iter().all(|event| event.timestamp_ms.is_none()));
 }
+
+#[test]
+fn oversized_tool_output_is_head_tail_bounded_for_every_harness() {
+    use protocol::ActivityData;
+
+    let oversized = format!("HEAD{}TAIL", "x".repeat(100 * 1024));
+    let original_len = oversized.len() as u64;
+    let claude = [
+        json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+        json!({"type":"assistant","uuid":"a1","message":{"content":[
+            {"type":"tool_use","id":"t1","name":"Bash","input":{"command":"big"}}
+        ]}}),
+        json!({"type":"user","uuid":"u1","message":{"content":[
+            {"type":"tool_result","tool_use_id":"t1","content":oversized,"is_error":false}
+        ]}}),
+    ];
+    let codex = [
+        json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}),
+        json!({"method":"item/completed","params":{"threadId":"th","turnId":"tu",
+            "item":{"id":"c1","type":"commandExecution","command":"big","status":"completed",
+                "aggregatedOutput":oversized,"exitCode":0,"durationMs":3}}}),
+    ];
+    let pi = [
+        json!({"type":"session","id":"s"}),
+        json!({"type":"tool_execution_start","toolCallId":"t1","toolName":"bash",
+            "args":{"command":"big"}}),
+        json!({"type":"tool_execution_end","toolCallId":"t1","toolName":"bash",
+            "args":{"command":"big"},"result":{"content":[{"type":"text","text":oversized}]},
+            "isError":false,"durationMs":3}),
+    ];
+    let cases = [
+        (HarnessKind::Claude, &claude[..]),
+        (HarnessKind::Codex, &codex[..]),
+        (HarnessKind::Pi, &pi[..]),
+    ];
+    for (kind, records) in cases {
+        let (events, _) = parse(kind, &stream(records));
+        let data = events
+            .iter()
+            .find_map(|event| match &event.data {
+                ActivityData::ToolCall(data)
+                    if data.status == protocol::ActivityStatus::Completed =>
+                {
+                    Some(data)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{kind:?}: completed tool call"));
+        let output = data.output.as_deref().expect("output preview");
+        assert!(
+            output.len() <= protocol::MAX_TOOL_OUTPUT_PREVIEW_BYTES,
+            "{kind:?}: {} bytes",
+            output.len()
+        );
+        assert!(output.starts_with("HEAD"), "{kind:?}: {output:?}");
+        assert!(output.ends_with("TAIL"), "{kind:?}: {output:?}");
+        assert!(output.contains("\n... [truncated "), "{kind:?}");
+        assert_eq!(data.truncated, Some(true), "{kind:?}");
+        assert_eq!(data.original_bytes, Some(original_len), "{kind:?}");
+    }
+}
+
+#[test]
+fn plain_per_step_lifecycle_is_filtered_while_round_level_boundaries_remain() {
+    use protocol::{ActivityData, LifecyclePhase, LifecycleScope};
+
+    let lifecycle = |events: &[ActivityEvent], scope, phase| {
+        events
+            .iter()
+            .filter(|event| {
+                matches!(&event.data, ActivityData::Lifecycle(data)
+                    if data.scope == scope && data.phase == phase)
+            })
+            .count()
+    };
+
+    // Claude: repeated init/result pairs produce only one Task-level Session start; failed
+    // turn ends with a substantive reason stay visible.
+    let mut records = Vec::new();
+    for i in 0..10 {
+        records.push(json!({"type":"system","subtype":"init","model":"m","session_id":"s"}));
+        records.push(json!({"type":"result","subtype":"success","is_error":false,
+            "terminal_reason":"completed","result":"ok","session_id":"s"}));
+        let _ = i;
+    }
+    records.push(json!({"type":"system","subtype":"init","model":"m","session_id":"s"}));
+    records.push(
+        json!({"type":"result","subtype":"error_during_execution","is_error":true,
+        "terminal_reason":"api_error","result":"failed","session_id":"s"}),
+    );
+    let (events, _) = parse(HarnessKind::Claude, &stream(&records));
+    assert_eq!(
+        lifecycle(&events, LifecycleScope::Session, LifecyclePhase::Start),
+        1
+    );
+    assert_eq!(
+        lifecycle(&events, LifecycleScope::Turn, LifecyclePhase::Start),
+        0
+    );
+    assert_eq!(
+        lifecycle(&events, LifecycleScope::Turn, LifecyclePhase::End),
+        1
+    );
+
+    // Codex: plain completed turns are filtered; a failed turn's ending is retained.
+    let mut records = Vec::new();
+    records.push(json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}));
+    for i in 0..10 {
+        records.push(json!({"method":"turn/started","params":{"threadId":"th",
+            "turn":{"id":format!("t{i}"),"status":"inProgress","items":[]}}}));
+        records.push(json!({"method":"turn/completed","params":{"threadId":"th",
+            "turn":{"id":format!("t{i}"),"status":"completed","items":[]}}}));
+    }
+    records.push(json!({"method":"turn/started","params":{"threadId":"th",
+        "turn":{"id":"bad","status":"inProgress","items":[]}}}));
+    records.push(json!({"method":"turn/completed","params":{"threadId":"th",
+        "turn":{"id":"bad","status":"failed","items":[]}}}));
+    let (events, _) = parse(HarnessKind::Codex, &stream(&records));
+    assert_eq!(
+        lifecycle(&events, LifecycleScope::Session, LifecyclePhase::Start),
+        1
+    );
+    assert_eq!(
+        lifecycle(&events, LifecycleScope::Turn, LifecyclePhase::Start),
+        0
+    );
+    assert_eq!(
+        lifecycle(&events, LifecycleScope::Turn, LifecyclePhase::End),
+        1
+    );
+
+    // Pi: many LLM-step Turn boundaries collapse away while Agent/Settled boundaries stay.
+    let mut records = Vec::new();
+    records.push(json!({"type":"session","id":"s"}));
+    records.push(json!({"type":"agent_start"}));
+    for _ in 0..10 {
+        records.push(json!({"type":"turn_start"}));
+        records.push(json!({"type":"turn_end"}));
+    }
+    records.push(json!({"type":"agent_end"}));
+    records.push(json!({"type":"agent_settled","aborted":false}));
+    let (events, _) = parse(HarnessKind::Pi, &stream(&records));
+    assert_eq!(
+        lifecycle(&events, LifecycleScope::Session, LifecyclePhase::Start),
+        1
+    );
+    assert_eq!(
+        lifecycle(&events, LifecycleScope::Turn, LifecyclePhase::Start),
+        0
+    );
+    assert_eq!(
+        lifecycle(&events, LifecycleScope::Turn, LifecyclePhase::End),
+        0
+    );
+    assert_eq!(
+        lifecycle(&events, LifecycleScope::Agent, LifecyclePhase::Start),
+        1
+    );
+    assert_eq!(
+        lifecycle(&events, LifecycleScope::Agent, LifecyclePhase::End),
+        1
+    );
+    assert_eq!(
+        lifecycle(&events, LifecycleScope::Agent, LifecyclePhase::Settled),
+        1
+    );
+}

@@ -211,6 +211,8 @@ async fn a_restored_unresolved_tool_finalizes_incomplete_with_its_prior_payload(
                     name: "Bash".to_owned(),
                     input: Some(json!({"command": "sleep 5"})),
                     output: None,
+                    truncated: None,
+                    original_bytes: None,
                 }),
                 round_number: Some(1),
                 source_type: Some("tool_use".to_owned()),
@@ -859,24 +861,24 @@ async fn an_event_larger_than_the_read_chunk_is_omitted_then_finish_converges() 
         .collect();
     assert_eq!(
         items.iter().map(|item| item.seq).collect::<Vec<_>>(),
-        vec![0, 1, 2, 3, 4],
-        "the Session and Turn starts, the omitted record, the next message, and the \
-         closing Turn End"
+        vec![0, 1, 2],
+        "the Session start, the omitted record, and the next message; plain Turn \
+         boundaries are filtered"
     );
     assert!(matches!(
-        &items[2].data,
+        &items[0].data,
+        protocol::ActivityData::Lifecycle(data)
+            if data.scope == protocol::LifecycleScope::Session
+                && data.phase == protocol::LifecyclePhase::Start
+    ));
+    assert!(matches!(
+        &items[1].data,
         protocol::ActivityData::Message(data)
             if data.text.contains("exceeds the 4 MiB event read limit")
     ));
     assert!(matches!(
-        &items[3].data,
+        &items[2].data,
         protocol::ActivityData::Message(data) if data.text == "later"
-    ));
-    assert!(matches!(
-        &items[4].data,
-        protocol::ActivityData::Lifecycle(data)
-            if data.scope == protocol::LifecycleScope::Turn
-                && data.phase == protocol::LifecyclePhase::End
     ));
     support::stop_worker(worker, shutdown).await;
 }

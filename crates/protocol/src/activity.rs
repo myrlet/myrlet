@@ -20,6 +20,13 @@ use serde::{Deserialize, Serialize};
 /// output never exceeds the size an ordinary assistant message already may.
 pub const MAX_OUTPUT_TEXT_BYTES: usize = 64 * 1024;
 
+/// Upper bound on a `toolCall` output preview (`ToolCallData::output`), in UTF-8 bytes.
+///
+/// Activity is a timeline preview; the exact stdout remains in the raw Task archive. An
+/// oversized output keeps a UTF-8-safe head and tail around an explicit truncation marker,
+/// and the item records `truncated: true` with `originalBytes`.
+pub const MAX_TOOL_OUTPUT_PREVIEW_BYTES: usize = 4 * 1024;
+
 /// One Activity timeline item. `seq` is assigned in order of first observation.
 ///
 /// The request path identifies the Task. `seq` and `kind` are always present; `data` is the
@@ -165,6 +172,34 @@ pub enum LifecyclePhase {
     Settled,
 }
 
+impl LifecycleData {
+    /// Whether this is a plain per-LLM-step Turn start/end that carries no lifecycle state
+    /// change. Session and Agent boundaries, settled observations, and Turn boundaries with
+    /// an abnormal stop reason or retry/abort flags stay in Activity; plain Turn start/end
+    /// pairs are per-step noise and are not persisted to `task_activity`.
+    pub fn is_plain_step_boundary(&self) -> bool {
+        if self.scope != LifecycleScope::Turn || self.phase == LifecyclePhase::Settled {
+            return false;
+        }
+        if self.aborted == Some(true) || self.will_retry == Some(true) {
+            return false;
+        }
+        self.stop_reason.as_deref().is_none_or(|reason| {
+            matches!(
+                reason.trim().to_ascii_lowercase().as_str(),
+                "completed" | "success" | "stop" | "end_turn"
+            )
+        })
+    }
+}
+
+impl ActivityData {
+    /// Whether this payload is a plain per-step Turn boundary omitted from persistence.
+    pub fn is_plain_step_boundary(&self) -> bool {
+        matches!(self, ActivityData::Lifecycle(data) if data.is_plain_step_boundary())
+    }
+}
+
 /// `message`: genuine user, system, or assistant content.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -218,6 +253,68 @@ pub struct ToolCallData {
     pub input: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
+    /// Set when `output` is a bounded preview of oversized tool output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
+    /// Original UTF-8 byte length of the tool output before preview truncation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_bytes: Option<u64>,
+}
+
+impl ToolCallData {
+    /// Bound `output` to [`MAX_TOOL_OUTPUT_PREVIEW_BYTES`] with a UTF-8-safe head and tail.
+    ///
+    /// Outputs within the limit are untouched. An oversized output keeps roughly half the
+    /// budget at each end and reports `truncated: true` with the original byte count. This is
+    /// idempotent for an already-bounded preview.
+    pub fn bound_output_preview(&mut self) {
+        let Some(output) = self.output.as_ref() else {
+            return;
+        };
+        if output.len() <= MAX_TOOL_OUTPUT_PREVIEW_BYTES {
+            return;
+        }
+        let original = self
+            .original_bytes
+            .unwrap_or(output.len() as u64)
+            .max(output.len() as u64);
+        self.output = Some(truncate_head_tail(output, MAX_TOOL_OUTPUT_PREVIEW_BYTES));
+        self.truncated = Some(true);
+        self.original_bytes = Some(original);
+    }
+}
+
+/// Truncate `text` to at most `limit` UTF-8 bytes, keeping a head and tail around an explicit
+/// marker in the middle. The caller guarantees `text.len() > limit` and a sane limit.
+fn truncate_head_tail(text: &str, limit: usize) -> String {
+    // Reserve the widest marker this value can need; the actual omitted count has no more
+    // digits, so the result can never exceed `limit`.
+    let marker_reserve = format!("\n... [truncated {} bytes] ...\n", text.len());
+    let available = limit.saturating_sub(marker_reserve.len());
+    let head_budget = available / 2;
+    let tail_budget = available - head_budget;
+    let mut head_end = head_budget.min(text.len());
+    while head_end > 0 && !text.is_char_boundary(head_end) {
+        head_end -= 1;
+    }
+    let mut tail_start = text.len().saturating_sub(tail_budget);
+    while tail_start < text.len() && !text.is_char_boundary(tail_start) {
+        tail_start += 1;
+    }
+    if head_end > tail_start {
+        // Only possible for an extremely small limit; fall back to a valid prefix.
+        let mut end = limit.min(text.len());
+        while end > 0 && !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        return text[..end].to_owned();
+    }
+    let omitted = text.len() - head_end - (text.len() - tail_start);
+    format!(
+        "{}\n... [truncated {omitted} bytes] ...\n{}",
+        &text[..head_end],
+        &text[tail_start..]
+    )
 }
 
 /// `backgroundTask`: a Harness-owned background task, scoped to this run.
@@ -381,7 +478,8 @@ pub struct ActivityUploadRequest {
 #[serde(rename_all = "camelCase")]
 pub struct ActivityUploadReceipt {
     pub task_id: TaskId,
-    /// Items accepted by this upload (each replacing the row with its `seq`).
+    /// Items accepted for persistence by this upload (each replacing the row with its
+    /// `seq`). Omitted plain per-step lifecycle items are not counted.
     pub stored: u64,
     /// Whether any stored Activity item row or run field changed.
     pub changed: bool,
