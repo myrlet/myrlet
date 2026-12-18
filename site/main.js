@@ -170,7 +170,7 @@
       ],
       report: [
         'The cheaper plan leaves a question open.',
-        'The first provider costs less, even with retrieval fees. Its contract gives no deadline for a full restore. Pi flags that question for your next call.',
+        'The first provider costs less, even with retrieval fees. Its contract gives no deadline for a full restore. Your agent flags that question for your next call.',
         'Open the task in the Web UI to download the comparison and read both contracts.',
       ],
     },
@@ -183,7 +183,7 @@
       ],
       report: [
         'One volume was skipped.',
-        'The archive ran out of space. Pi asks whether to raise the quota before tonight’s backup. The storage limit stays unchanged until you decide.',
+        'The archive ran out of space. Your agent asks whether to raise the quota before tonight’s backup. The storage limit stays unchanged until you decide.',
         'Find the question in your operator inbox and the redacted log on the task.',
       ],
     },

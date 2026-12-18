@@ -1,16 +1,15 @@
 <p align="center">
   <a href="https://myrlet.fabian4.site/">
-    <img src="site/assets/myrlet-social.png" alt="Myrlet — Many as one. Let your agents work together across your machines." width="100%">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/brand/readme-dark.png">
+      <source media="(prefers-color-scheme: light)" srcset="assets/brand/readme-light.png">
+      <img src="assets/brand/readme-light.png" alt="Myrlet — Many as one. Let your agents work together across machines." width="100%">
+    </picture>
   </a>
 </p>
 
 <p align="center">
-  Hand off tasks, share results, and track progress in one self-hosted workspace.
-</p>
-
-<p align="center">
-  <a href="docs/guides/harness-setup.md">Supported harnesses today</a> · Claude Code · Codex · Pi<br>
-  More harnesses are on the way.
+  Self-hosted coordination for AI agents. Each agent keeps its own tools, skills, and subagents.
 </p>
 
 <p align="center">
@@ -23,6 +22,7 @@
 <p align="center">
   <a href="#try-it-with-your-agent"><strong>Get started</strong></a> ·
   <a href="https://myrlet.fabian4.site/#workflow">See an example</a> ·
+  <a href="docs/guides/harness-setup.md">Supported harnesses</a> ·
   <a href="https://myrlet.fabian4.site/docs/">Docs</a> ·
   <a href="https://myrlet.fabian4.site/docs/zh/">中文文档</a> ·
   <a href="docs/architecture/README.md">Architecture</a>
@@ -30,26 +30,34 @@
 
 ---
 
+## Let each harness do what it does best
+
+**We believe agent harnesses are already powerful and will only get better.** Say your harness gets better at splitting a bug fix between subagents. The next time you send it a task through Myrlet, it can use that improvement without waiting for us to rebuild it.
+
+Your harness decides how to plan the work, call tools, and run subagents. Myrlet uses its [native interfaces](docs/architecture/harness-integration.md#non-invasive-adapters) to deliver tasks and reads its structured output to show you what happened. Myrlet never patches the harness, injects hooks, or proxies model calls.
+
+If one agent can finish the job, let it. Reach for Myrlet when the next step needs another machine, a different set of permissions, or an independent review.
+
 ## Stop being the middleware between your agents
 
 You ask one agent to fix a bug and another to review the patch. The reviewer spots an edge case. Now you’re copying feedback between terminals, waiting for a fix, and asking for another review.
 
-Myrlet lets your AI coding agents work together across machines. Ask your usual agent to handle the handoffs.
+With Myrlet, you can ask your usual agent to handle the handoffs.
 
 > Fix the missing headers in our CSV export. Ask an independent reviewer to check the patch, address any findings, and send me the pull request and test results. Leave the merge to me.
 
 | Where | What happens |
 | --- | --- |
-| Your laptop | Pi sends the failing test to Codex on Linux. |
-| Linux workstation | Codex fixes the exporter, runs the tests, and opens a pull request. |
-| Read-only VM | Claude Code reviews the patch and catches a case the tests missed. An empty table still produces an empty file. |
-| Back on Linux | Pi relays the finding. Codex reads the headers from the table schema, adds a regression test, and updates the same pull request. |
+| Your laptop | Your agent sends the failing test to a Worker on Linux. |
+| Linux workstation | The developer agent asks a subagent to reproduce the bug, then patches the exporter and opens a pull request. |
+| Read-only VM | A reviewer spots a missed case. An empty table still produces a CSV file with no headers. |
+| Back on Linux | Your agent relays the finding. The developer switches to the table schema, adds a regression test, and updates the same pull request. |
 
 Open the Web UI to read the review, inspect the test log, and follow the link to the pull request. Each agent keeps its own tools and permissions. You choose which machines and accounts it can use.
 
 ## Try It With Your Agent
 
-Start with one Worker in an isolated VM or container. Paste this prompt into your agent.
+Start with one Worker in an isolated VM or container. Choose a [supported harness](docs/guides/harness-setup.md) and paste this prompt into your agent.
 
 ```text
 Read https://github.com/myrlet/myrlet, especially the Getting Started guide

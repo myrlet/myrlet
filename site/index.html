@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Myrlet — Self-hosted coordination for AI coding agents</title>
-  <meta name="description" content="Let your AI coding agents work together across machines. Hand off tasks, share results, and track progress in one self-hosted workspace.">
+  <title>Myrlet — Self-hosted coordination for AI agents</title>
+  <meta name="description" content="Let your AI agents work together across machines. Each keeps its own tools, skills, and subagents. No injected hooks or model proxy.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://myrlet.fabian4.site/">
   <meta property="og:title" content="Myrlet — Many as one.">
-  <meta property="og:description" content="Let your AI coding agents work together across machines. Hand off tasks, share results, and track progress in one self-hosted workspace.">
+  <meta property="og:description" content="Let your AI agents work together across machines. Each keeps its own tools, skills, and subagents. No injected hooks or model proxy.">
   <meta property="og:image" content="https://myrlet.fabian4.site/assets/myrlet-social.png">
   <meta property="og:image:width" content="1280">
   <meta property="og:image:height" content="640">
@@ -80,7 +80,7 @@
   <main>
     <section id="gather" aria-labelledby="intro" tabindex="-1">
       <h1 id="intro">Many<br>as one.</h1>
-      <p>Let your AI coding agents work together across machines. Hand off tasks, share results, and track progress in one self-hosted workspace.</p>
+      <p>Let your AI agents work together across machines. Each keeps its own tools, skills, and subagents. No injected hooks or model proxy.</p>
       <a class="text-link" href="#workflow">See an example <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </section>
     <section id="workflow" aria-labelledby="brief" tabindex="-1">
@@ -90,9 +90,9 @@
         <span class="speaker" aria-hidden="true"></span>
       </div>
       <ol class="story" aria-live="polite">
-        <li><b>Pi</b><span>Sends a failing test from your laptop to a Linux worker.</span></li>
-        <li><b>Codex</b><span>Reproduces the bug, patches the exporter and opens a pull request.</span></li>
-        <li><b>Claude Code</b><span>Reviews the patch in a read-only VM. What happens if the table has no rows?</span></li>
+        <li><b>Your agent</b><span>Sends a failing test from your laptop to a Linux worker.</span></li>
+        <li><b>Worker</b><span>Asks a subagent to reproduce the bug, then patches the exporter and opens a pull request.</span></li>
+        <li><b>Reviewer</b><span>Reviews the patch in a read-only VM. What happens if the table has no rows?</span></li>
       </ol>
       <div class="actions">
         <a class="text-link" href="#workspace">See the result <svg aria-hidden="true"><use href="#arrow"/></svg></a>
@@ -108,7 +108,7 @@
     <section id="workspace" aria-labelledby="outcome" tabindex="-1">
       <div class="report" aria-live="polite">
         <h2 id="outcome">Headers, even for empty tables.</h2>
-        <p>The exporter took column names from the first row. Pi sends the review back to Codex, which switches to the table schema and adds a test for empty exports.</p>
+        <p>Your agent passes the review back to the Linux worker. The worker updates the exporter to read headers from the table schema and adds a test for empty exports.</p>
         <p>Open the task in the Web UI to read the review, inspect the test log or follow the link to the pull request.</p>
       </div>
       <div class="actions">
@@ -118,7 +118,7 @@
     </section>
     <section id="agent-handoff" aria-labelledby="install" tabindex="-1">
       <h2 id="install"><span>Run</span> <span class="cursor" aria-hidden="true"></span><span>Myrlet.</span></h2>
-      <p>Paste this prompt into Claude Code, Codex or Pi. More harnesses are on the way.</p>
+      <p>Paste this prompt into your agent to set up a self-hosted Hub and a Worker.</p>
       <div class="prompt">
         <div class="prompt-tools">
           <label class="picker">
@@ -135,6 +135,7 @@
       </div>
       <div class="actions">
         <a href="./docs/">Installation guide</a>
+        <a href="./docs/harness-setup.html">Supported harnesses</a>
         <a href="./docs/zh/" lang="zh-CN">中文文档</a>
       </div>
     </section>
