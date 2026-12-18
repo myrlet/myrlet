@@ -535,3 +535,54 @@ fn pi_turn_end_projects_failed_and_aborted_final_stops() {
         );
     }
 }
+
+#[test]
+fn claude_preserves_native_non_success_stop_reasons_over_the_canonical_outcome() {
+    use protocol::{ActivityData, LifecyclePhase, LifecycleScope, RunEndOutcome};
+
+    let results = [
+        json!({"type":"result","subtype":"success","is_error":false,
+            "stop_reason":"max_tokens","result":"cut","session_id":"s"}),
+        json!({"type":"result","subtype":"success","is_error":false,
+            "stop_reason":"max_tokens","terminal_reason":"completed",
+            "result":"cut","session_id":"s"}),
+    ];
+    for result in results {
+        let records = [
+            json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+            result,
+        ];
+        let (events, facts) = parse(HarnessKind::Claude, &stream(&records));
+        let ends: Vec<_> = events
+            .iter()
+            .filter_map(|event| match &event.data {
+                ActivityData::Lifecycle(data)
+                    if data.scope == LifecycleScope::Turn && data.phase == LifecyclePhase::End =>
+                {
+                    Some(data)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ends.len(), 1, "max_tokens Turn End must stay visible");
+        assert_eq!(ends[0].stop_reason.as_deref(), Some("max_tokens"));
+        assert_eq!(facts.end_outcome, Some(RunEndOutcome::Completed));
+    }
+
+    // An unrecognized terminal reason without an error is unknown, not completed.
+    let records = [
+        json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+        json!({"type":"result","subtype":"success","is_error":false,
+            "stop_reason":"end_turn","terminal_reason":"mystery_reason",
+            "result":"x","session_id":"s"}),
+    ];
+    let (events, facts) = parse(HarnessKind::Claude, &stream(&records));
+    assert!(events.iter().any(|event| matches!(
+        &event.data,
+        ActivityData::Lifecycle(data)
+            if data.scope == LifecycleScope::Turn
+                && data.phase == LifecyclePhase::End
+                && data.stop_reason.as_deref() == Some("unknown")
+    )));
+    assert_eq!(facts.end_outcome, None);
+}

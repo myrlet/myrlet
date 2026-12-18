@@ -1219,3 +1219,56 @@ async fn filtered_lifecycle_attribution_conflicts_are_rejected_and_roll_back_the
         assert_eq!(detail.activity_count, 3);
     }
 }
+
+#[tokio::test]
+async fn narrow_preview_budget_window_keeps_output_instead_of_clearing_it() {
+    let home = tempfile::tempdir().unwrap();
+    let database = home.path().join("hub/hub.sqlite");
+    let store = HubStore::open(&database).unwrap();
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("narrow-window"), "narrow-window").await;
+
+    let large = format!("HEAD{}TAIL", "a".repeat(120_000));
+    let mut probe = tool_item(0, large.clone(), Some(serde_json::json!({"command": ""})));
+    let minimum = if let ActivityData::ToolCall(data) = &mut probe.data {
+        data.bound_output_preview();
+        let minimum = data
+            .minimum_output_preview_budget()
+            .expect("preview marker budget");
+        assert!(data.fit_output_preview(minimum));
+        minimum
+    } else {
+        panic!("tool call");
+    };
+    let minimal_payload = serde_json::to_string(&probe).unwrap().len();
+    assert!(minimal_payload + 11 < 8 * 1024);
+    // Leave only an 11-byte raw-level window above the marker minimum: the old search
+    // misread the below-minimum `false` as "budget too large" and cleared the output.
+    let filler = 8 * 1024 - minimal_payload - 11;
+    let item = tool_item(
+        0,
+        large.clone(),
+        Some(serde_json::json!({"command": "x".repeat(filler)})),
+    );
+    assert!(minimum > 0);
+
+    store
+        .record_activity(worker(), record.id.clone(), activity(vec![item]), T0)
+        .await
+        .unwrap();
+    let (length, payload) = persisted_payload(&database, record.id.as_str(), 0);
+    assert!(length <= 8 * 1024, "payload is {length} bytes");
+    let stored: ActivityItem = serde_json::from_str(&payload).unwrap();
+    let ActivityData::ToolCall(data) = &stored.data else {
+        panic!("narrow window must keep the tool call");
+    };
+    let preview = data
+        .output
+        .as_deref()
+        .expect("narrow window must retain an output preview, not clear it");
+    assert!(preview.starts_with("HEAD"), "{preview:?}");
+    assert!(preview.ends_with("TAIL"), "{preview:?}");
+    assert_eq!(preview.matches("[truncated ").count(), 1, "{preview:?}");
+    assert_eq!(data.truncated, Some(true));
+    assert_eq!(data.original_bytes, Some(large.len() as u64));
+}

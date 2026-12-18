@@ -363,11 +363,15 @@ impl ClaudeParser {
         // reports `subtype: "success"` on 2.1.3xx). An unrecognized reason is logged: an
         // error flag still makes it a conclusive failure, otherwise it stays unknown.
         let outcome = classify_result(is_error, terminal_reason.as_deref());
-        // The Turn End carries one canonical reason from that same authoritative
-        // classification, so an explicitly failed turn cannot look like a plain successful
-        // step even when `subtype`/`stop_reason` says success.
+        // The Turn End uses the same authoritative classification, so an explicitly failed
+        // turn cannot look like a plain successful step even when `subtype`/`stop_reason`
+        // says success. A completed turn still preserves a native non-success stop reason
+        // (for example `max_tokens`), and an unknown outcome stays visible as `unknown`.
         let stop_reason = Some(match outcome {
-            Some(RunEndOutcome::Completed) => "completed".to_owned(),
+            Some(RunEndOutcome::Completed) => raw_stop_reason
+                .clone()
+                .filter(|reason| !p::is_plain_step_stop_reason(reason))
+                .unwrap_or_else(|| "completed".to_owned()),
             Some(RunEndOutcome::Failed) => "failed".to_owned(),
             Some(RunEndOutcome::Interrupted) => "interrupted".to_owned(),
             None => "unknown".to_owned(),

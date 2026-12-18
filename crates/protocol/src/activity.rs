@@ -179,6 +179,15 @@ pub enum LifecyclePhase {
     Settled,
 }
 
+/// Whether `stop_reason` names an ordinary successful Turn ending that carries no lifecycle
+/// state change and is omitted as a plain per-LLM-step boundary.
+pub fn is_plain_step_stop_reason(reason: &str) -> bool {
+    matches!(
+        reason.trim().to_ascii_lowercase().as_str(),
+        "completed" | "success" | "stop" | "end_turn"
+    )
+}
+
 impl LifecycleData {
     /// Whether this is a plain per-LLM-step Turn start/end that carries no lifecycle state
     /// change. Session and Agent boundaries, settled observations, and Turn boundaries with
@@ -191,12 +200,9 @@ impl LifecycleData {
         if self.aborted == Some(true) || self.will_retry == Some(true) {
             return false;
         }
-        self.stop_reason.as_deref().is_none_or(|reason| {
-            matches!(
-                reason.trim().to_ascii_lowercase().as_str(),
-                "completed" | "success" | "stop" | "end_turn"
-            )
-        })
+        self.stop_reason
+            .as_deref()
+            .is_none_or(is_plain_step_stop_reason)
     }
 }
 
@@ -309,21 +315,7 @@ impl ToolCallData {
         if current.len() <= raw_budget {
             return true;
         }
-        let split = if self.truncated == Some(true) {
-            split_output_preview(current, self.original_bytes)
-        } else {
-            None
-        };
-        let (head_source, tail_source, original_len) = match split {
-            Some((head, tail, original)) => (head, tail, original),
-            None => {
-                let original = self
-                    .original_bytes
-                    .unwrap_or(current.len() as u64)
-                    .max(current.len() as u64);
-                (current.as_str(), current.as_str(), original)
-            }
-        };
+        let (head_source, tail_source, original_len) = self.fit_sources(current);
         let Some(preview) =
             render_output_preview(head_source, tail_source, original_len, raw_budget)
         else {
@@ -333,6 +325,33 @@ impl ToolCallData {
         self.truncated = Some(true);
         self.original_bytes = Some(original_len);
         true
+    }
+
+    /// Smallest raw preview budget that can hold the explicit truncation marker for the
+    /// current true original byte count. Budgets below this return `false` from
+    /// [`Self::fit_output_preview`]; the Hub searches only the feasible range above it.
+    pub fn minimum_output_preview_budget(&self) -> Option<usize> {
+        let current = self.output.as_ref()?;
+        let (_, _, original_len) = self.fit_sources(current);
+        Some(format!("\n... [truncated {original_len} bytes] ...\n").len())
+    }
+
+    fn fit_sources<'a>(&'a self, current: &'a str) -> (&'a str, &'a str, u64) {
+        let split = if self.truncated == Some(true) {
+            split_output_preview(current, self.original_bytes)
+        } else {
+            None
+        };
+        match split {
+            Some((head, tail, original)) => (head, tail, original),
+            None => {
+                let original = self
+                    .original_bytes
+                    .unwrap_or(current.len() as u64)
+                    .max(current.len() as u64);
+                (current, current, original)
+            }
+        }
     }
 }
 

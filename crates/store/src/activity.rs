@@ -71,11 +71,16 @@ fn fit_tool_call_payload(
     original_payload_bytes: u64,
     original_output_bytes: Option<u64>,
 ) -> Result<String, StoreError> {
-    let max_raw = match &item.data {
-        ActivityData::ToolCall(data) => data.output.as_ref().map_or(0, String::len),
-        _ => 0,
+    let (min_raw, max_raw) = match &item.data {
+        ActivityData::ToolCall(data) => (
+            data.minimum_output_preview_budget().unwrap_or(0),
+            data.output.as_ref().map_or(0, String::len),
+        ),
+        _ => (0, 0),
     };
-    let mut low = 0usize;
+    // Search only the feasible raw-budget interval at or above the marker minimum; below it
+    // `fit_output_preview` returns false for "budget too small", not "budget too large".
+    let mut low = min_raw;
     let mut high = max_raw;
     let mut best: Option<ActivityItem> = None;
     while low <= high {

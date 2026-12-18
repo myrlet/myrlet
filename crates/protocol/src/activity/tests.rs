@@ -619,6 +619,15 @@ fn fit_output_preview_reshrinks_an_existing_preview_without_double_marking() {
     assert_eq!(bounded.matches("[truncated ").count(), 1);
     assert_eq!(data.original_bytes, Some(original_len));
 
+    let minimum = data.minimum_output_preview_budget().expect("output");
+    let mut too_small = data.clone();
+    assert!(!too_small.fit_output_preview(minimum - 1));
+    assert_eq!(too_small, data);
+    let mut exact = data.clone();
+    assert!(exact.fit_output_preview(minimum));
+    assert!(exact.output.as_ref().unwrap().len() <= minimum);
+    assert_eq!(exact.original_bytes, Some(original_len));
+
     assert!(data.fit_output_preview(1024));
     let fitted = data.output.as_deref().expect("fitted preview");
     assert!(fitted.len() <= 1024, "{} bytes", fitted.len());
