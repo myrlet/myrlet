@@ -90,8 +90,8 @@ header > *, footer > * { pointer-events: auto; }
   align-items: center;
   gap: clamp(16px, 2vw, 2.375rem);
 }
-.brand { color: var(--ink); gap: .2em; font-size: 1.5625rem; font-weight: 610; letter-spacing: -.04em; }
-.brand-mark { width: 1.4em; height: 1.4em; color: var(--ink); }
+.brand { gap: .2em; font-size: 1.5625rem; font-weight: 610; letter-spacing: -.04em; }
+.brand-mark { width: 1.4em; height: 1.4em; color: inherit; }
 header a, .mobile-nav-trigger, .replay { padding-block: 10px; }
 nav a[aria-current] { text-decoration: underline; text-underline-offset: 6px; }
 header a:hover, .replay:hover, .text-link:hover, .actions a:hover { opacity: .9; }
@@ -185,7 +185,7 @@ p {
 .actions { flex-wrap: wrap; gap: 8px clamp(22px, 2.5vw, 2.625rem); margin-top: clamp(21px, 4svh, 3rem); }
 .actions, .text-link { font-size: clamp(15px, 1.14vw, 1.1875rem); }
 .text-link, .actions > a:not(.alternative) { padding-block: .5rem; border-bottom: .1rem solid; }
-.text-link svg { color: var(--ink); width: 1.05em; height: 1.05em; transition: transform .18s var(--ease-out); }
+.text-link svg { width: 1.05em; height: 1.05em; transition: transform .18s var(--ease-out); }
 @media (hover: hover) and (pointer: fine) { .text-link:hover svg { transform: translateY(3px); } }
 .alternative { padding-block: 10px; }
 .story { list-style: none; width: 100%; padding: 0; margin-top: clamp(24px, 5svh, 62px); }
@@ -457,5 +457,8 @@ pre {
   pre { padding-block: 2px 10px; font-size: 14px; line-height: 1.4; }
 }
 @media (prefers-reduced-motion: reduce) {
+  /* The shared 0.01ms transition otherwise cascades down each level of
+     inherited text colour after the night chapter has changed its paper. */
+  .landing, .landing *, .landing::before, .landing *::before, .landing *::after { transition: none !important; }
   .replay:not([hidden]) { display: none; }
 }
