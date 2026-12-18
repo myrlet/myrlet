@@ -1,5 +1,6 @@
 //! Deterministic OpenAPI 3.1 generation for the Hub HTTP API.
 
+mod dto;
 mod paths;
 pub mod schema;
 #[cfg(test)]
@@ -44,7 +45,7 @@ fn info() -> Node {
                  header, and Worker writes require `Myrlet-Connection-Id`. Every failure returns \
                  the `ErrorResponse` envelope. Unsupported methods on a documented path return \
                  `405 MethodNotAllowed` with an `Allow` header. This document is generated from \
-                 the route table and DTO schemas by `UPDATE_OPENAPI=1 cargo test -p hub openapi`.",
+                 the route table and DTO schemas by `UPDATE_OPENAPI=1 cargo test -p hub --lib openapi`.",
             ),
         ),
     ])

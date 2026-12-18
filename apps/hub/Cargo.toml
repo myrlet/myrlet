@@ -33,6 +33,7 @@ tower.workspace = true
 store = { workspace = true, features = ["test-support"] }
 reqwest.workspace = true
 rusqlite.workspace = true
+syn = { version = "2", features = ["full", "parsing"] }
 tokio-tungstenite.workspace = true
 
 [lints]

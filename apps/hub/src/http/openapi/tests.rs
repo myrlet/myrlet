@@ -214,6 +214,11 @@ fn generated_operations_are_complete_and_unique() {
 }
 
 #[test]
+fn component_schemas_match_protocol_dto_wire_shapes() {
+    super::dto::assert_coupling(&parse_generated());
+}
+
+#[test]
 fn schema_registry_is_unique_and_sorted() {
     let all = schemas();
     let names = all

@@ -4,7 +4,7 @@ info:
   version: "0.1.0"
   license:
     name: "MIT OR Apache-2.0"
-  description: "Wire contract for the Myrlet Hub HTTP API. Request and response JSON bodies use `camelCase`. Authenticated routes accept `Authorization: Bearer <token>` with an Admin CLI or Worker credential, or the `myrlet_admin` browser cookie issued by `POST /v1/auth/web/login`; cookie-authenticated writes require a matching same-origin `Origin` header. Coordinator writes require an `Idempotency-Key` header, and Worker writes require `Myrlet-Connection-Id`. Every failure returns the `ErrorResponse` envelope. Unsupported methods on a documented path return `405 MethodNotAllowed` with an `Allow` header. This document is generated from the route table and DTO schemas by `UPDATE_OPENAPI=1 cargo test -p hub openapi`."
+  description: "Wire contract for the Myrlet Hub HTTP API. Request and response JSON bodies use `camelCase`. Authenticated routes accept `Authorization: Bearer <token>` with an Admin CLI or Worker credential, or the `myrlet_admin` browser cookie issued by `POST /v1/auth/web/login`; cookie-authenticated writes require a matching same-origin `Origin` header. Coordinator writes require an `Idempotency-Key` header, and Worker writes require `Myrlet-Connection-Id`. Every failure returns the `ErrorResponse` envelope. Unsupported methods on a documented path return `405 MethodNotAllowed` with an `Allow` header. This document is generated from the route table and DTO schemas by `UPDATE_OPENAPI=1 cargo test -p hub --lib openapi`."
 servers:
   -
     url: "/"
