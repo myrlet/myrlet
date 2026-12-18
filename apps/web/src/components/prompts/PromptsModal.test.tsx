@@ -153,7 +153,7 @@ describe("PromptsModal", () => {
     expect(hub.getPrompt).toHaveBeenCalledWith("hub", expect.anything());
   });
 
-  it("ignores independent named Prompts in the scoped editor count", async () => {
+  it("lists independent named Prompts in the Named group, previews, and falls back to Hub on delete", async () => {
     const hub = client({
       listPrompts: vi.fn().mockResolvedValue({
         prompts: [
@@ -161,12 +161,33 @@ describe("PromptsModal", () => {
           summary("review", "review", 22),
         ],
       }),
+      getPrompt: vi.fn().mockImplementation(async (id: string) => {
+        if (id === "hub") return record("hub", "myrlet", "# Hub\n\nBe precise.", true);
+        if (id === "review") return record("review", "review", "# Review\n\nCheck diffs.", false);
+        throw new HubApiError(404, "NotFound", "not found");
+      }),
+      deletePrompt: vi.fn().mockResolvedValue({ id: "review", removed: true }),
     });
     renderModal(hub);
 
     expect(await screen.findByRole("button", { name: /Hub Configured/ })).toBeTruthy();
-    expect(screen.getByText("1", { selector: ".prompts-modal-count" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /review/ })).toBeNull();
+    expect(screen.getByText("2", { selector: ".prompts-modal-count" })).toBeTruthy();
+    const namedButton = screen.getByRole("button", { name: /review Configured/ });
+    fireEvent.click(namedButton);
+
+    expect(await screen.findByText("Check diffs.")).toBeTruthy();
+    expect(screen.getByText("Named Prompt")).toBeTruthy();
+    expect(screen.getByText("Explicit key")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const confirmDialog = screen.getByRole("alertdialog", { name: "Confirm Prompt deletion" });
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete" }));
+
+    await waitFor(() => {
+      expect(hub.deletePrompt).toHaveBeenCalledWith("review");
+      expect(screen.queryByRole("button", { name: /review Configured/ })).toBeNull();
+    });
+    expect(await screen.findByText("Be precise.")).toBeTruthy();
   });
 
   it("shows the normal empty state for an unset scope and creates a Prompt", async () => {
