@@ -585,7 +585,7 @@ async fn auto_round_completion_settles_idle_closes_and_promotes_idle_dependents(
     })
     .await;
     assert_eq!(
-        store.get_task(dependent.clone()).await.unwrap().state,
+        store.get_task(dependent.id.clone()).await.unwrap().state,
         protocol::TaskState::Execution(TaskStatus::Held)
     );
     store
@@ -618,7 +618,7 @@ async fn auto_round_completion_settles_idle_closes_and_promotes_idle_dependents(
     );
     let round = store.task_round(prereq.id.clone(), 1).await.unwrap();
     assert_eq!(round.summary.reason, Some(RoundEndReason::Idle));
-    let promoted = store.get_task(dependent.clone()).await.unwrap();
+    let promoted = store.get_task(dependent.id.clone()).await.unwrap();
     assert_eq!(
         promoted.state,
         protocol::TaskState::Execution(TaskStatus::Queued)
@@ -626,7 +626,7 @@ async fn auto_round_completion_settles_idle_closes_and_promotes_idle_dependents(
     assert!(promoted.blocked_by.is_empty());
     assert!(
         events.iter().any(|event| {
-            event.kind == "task.queued" && event.payload["taskId"] == dependent.as_str()
+            event.kind == "task.queued" && event.payload["taskId"] == dependent.id.as_str()
         }),
         "the durable idle Round promotes the idle-dependent Task: {events:?}"
     );
