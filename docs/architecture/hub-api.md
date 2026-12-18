@@ -241,7 +241,7 @@ A Task `handle` is optional and unique per Space across non-terminal Tasks throu
 | `POST /v1/tasks/{id}/cancel` | Cancel any non-terminal execution Task (`Idempotency-Key` required); a coordination Task is `409 InvalidTransition`. The optional `reason` is at most 4 KiB; a longer value is `400 InvalidInput`. |
 | `POST /v1/tasks/{id}/control` | Relay live `append`, `interrupt` (CLI: `pause`), or graceful `close` control to the claiming Worker's live native execution. See [Live Task control](#live-task-control). |
 | `POST /v1/tasks/{id}/owner` | Take ownership of a Task (`Idempotency-Key` required); emits `task.owner_changed`. See [Authorization — Task ownership](authorization.md#task-ownership). |
-| `POST /v1/task-bundles/import` | Atomically submit up to 100 Tasks with local `clientRef` resolution (`Idempotency-Key`). See [Task model — Task Bundle Import](task-model.md#task-bundle-import). |
+| `POST /v1/task-bundles/import` | Atomically submit up to 100 Tasks with per-entry Role defaults and local `clientRef`/`@handle` resolution (`Idempotency-Key`). See [Task model — Task Bundle Import](task-model.md#task-bundle-import). |
 
 This tier exposes the Task coordination operations already defined by the [Task model](task-model.md). It does not introduce a separate dispatch or assignment API; Workers still claim queued Tasks, and `preferredWorkerId` remains a soft preference. Draft creation, editing, cancellation, manual trigger, and standalone Schedule management use Owner-tier or Admin coordination authority and caller-scoped idempotency as the other coordination writes.
 

@@ -13,10 +13,31 @@ pub const MAX_TREE_DEPTH: u8 = 5;
 ///
 /// Executions become `queued` or `held` according to dependency readiness. Coordination
 /// state is derived. Import never picks a Worker or claims a Task.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TaskBundleImportRequest {
     pub tasks: Vec<TaskDefinition<TaskReference>>,
+}
+
+impl Serialize for TaskBundleImportRequest {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+
+        // Preserve each Task's submit-time field presence so omitted values can still inherit
+        // from its Role after the request crosses the wire. The stored response remains the
+        // ordinary full Task snapshot.
+        let tasks: Vec<_> = self
+            .tasks
+            .iter()
+            .map(TaskDefinition::submission_json)
+            .collect();
+        let mut state = serializer.serialize_struct("TaskBundleImportRequest", 1)?;
+        state.serialize_field("tasks", &tasks)?;
+        state.end()
+    }
 }
 
 /// Bundle import response with resolved local references and receipts in input order.
@@ -83,7 +104,14 @@ impl TaskBundleImportRequest {
                         dependency.task_id.clone(),
                     ));
                 }
-                if self.tasks[dependency_index].space_id != task.space_id {
+                let task_space_resolved = task.role.is_none() || task.presence.space_id;
+                let dependency_task = &self.tasks[dependency_index];
+                let dependency_space_resolved =
+                    dependency_task.role.is_none() || dependency_task.presence.space_id;
+                if task_space_resolved
+                    && dependency_space_resolved
+                    && dependency_task.space_id != task.space_id
+                {
                     return Err(BundleValidationError::CrossSpaceDependency(
                         index,
                         dependency.task_id.clone(),
@@ -263,6 +291,66 @@ mod tests {
         assert_eq!(
             TaskBundleImportRequest { tasks: bundle }.validate(),
             Err(E::CrossSpaceDependency(1, reference("root")))
+        );
+    }
+
+    #[test]
+    fn serialization_preserves_role_presence_and_explicit_defaults() {
+        let request: TaskBundleImportRequest = serde_json::from_value(serde_json::json!({
+            "tasks": [{ "title": "Role task", "role": "dev" }]
+        }))
+        .unwrap();
+        assert_eq!(request.validate(), Ok(()));
+        let encoded = serde_json::to_value(&request).unwrap();
+        let task = &encoded["tasks"][0];
+        assert!(task.get("spaceId").is_none());
+        assert!(task.get("priority").is_none());
+        assert!(task.get("routing").is_none());
+        assert!(task.get("execution").is_none());
+
+        let explicit: TaskBundleImportRequest = serde_json::from_value(serde_json::json!({
+            "tasks": [{
+                "title": "Explicit role task",
+                "role": "dev",
+                "spaceId": "ops",
+                "priority": "normal",
+                "routing": { "requiredCapabilities": ["docker"] },
+                "execution": { "completionPolicy": "auto" }
+            }]
+        }))
+        .unwrap();
+        let encoded = serde_json::to_value(&explicit).unwrap();
+        let task = &encoded["tasks"][0];
+        assert_eq!(task["spaceId"], "ops");
+        assert_eq!(task["priority"], "normal");
+        assert_eq!(
+            task["routing"]["requiredCapabilities"],
+            serde_json::json!(["docker"])
+        );
+        assert_eq!(task["execution"]["completionPolicy"], "auto");
+    }
+
+    #[test]
+    fn deferred_role_space_is_validated_after_submission_resolution() {
+        let mut first = task("first", None);
+        first.space_id = crate::SpaceId::new("reviews");
+        let mut second = task("second", None);
+        second.role = Some(crate::RoleName::new("reviewer").unwrap());
+        second.dependencies = vec![dependency("first")];
+        let deferred = TaskBundleImportRequest {
+            tasks: vec![first.clone(), second.clone()],
+        };
+        assert_eq!(deferred.validate(), Ok(()));
+
+        // Once the caller supplies an explicit Space, it already overrides the Role and can
+        // be checked without Hub-side Role lookup.
+        second.presence.space_id = true;
+        assert_eq!(
+            TaskBundleImportRequest {
+                tasks: vec![first, second],
+            }
+            .validate(),
+            Err(E::CrossSpaceDependency(1, reference("first")))
         );
     }
 }

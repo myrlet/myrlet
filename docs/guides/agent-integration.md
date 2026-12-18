@@ -79,7 +79,7 @@ myrlet --json submit \
 myrlet --json show '<task-id>'
 ```
 
-For a task tree, pass `--parent-task-id` and sibling `--depends-on` (Finish) or `--depends-on-idle` (durable idle Round or Finish) references, or import a bundle of up to 100 Tasks with local `clientRef` references. Readiness, `held`/`queued`, and `blockedBy` are owned by [Task model — Submission and readiness](../architecture/task-model.md#submission-and-readiness).
+For a task tree, pass `--parent-task-id` and sibling `--depends-on` (Finish) or `--depends-on-idle` (durable idle Round or Finish) references, or import a bundle of up to 100 Tasks with local `clientRef` or `@handle` references and optional YAML templates, `--var`, and `--dry-run` (see [CLI reference](../../skills/myrlet/references/cli.md#task-coordination)). Readiness, `held`/`queued`, and `blockedBy` are owned by [Task model — Submission and readiness](../architecture/task-model.md#submission-and-readiness); Bundle rules are owned by [Task model — Task Bundle Import](../architecture/task-model.md#task-bundle-import).
 
 ### 3. Diagnose blocked work
 

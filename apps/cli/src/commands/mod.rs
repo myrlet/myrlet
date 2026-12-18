@@ -10,12 +10,13 @@ use client::{Client, ClientError};
 
 use crate::args::{
     AnswerCommand, AuthCommand, Command, CreateCommand, DeleteCommand, ListCommand, ShowCommand,
-    UpdateCommand,
+    TasksCommand, UpdateCommand,
 };
 use crate::CliError;
 
 mod admin;
 mod auth;
+mod bundle;
 mod chat;
 mod control_retry;
 mod credential;
@@ -108,6 +109,12 @@ pub async fn execute_with_stdin<W: Write, E: Write>(
         Command::List(ListCommand::Credentials { local: false }) => {
             admin::credentials_list(env, json, stdout).await
         }
+        Command::Tasks(TasksCommand::Import {
+            file,
+            variables,
+            dry_run: true,
+            ..
+        }) => bundle::dry_run(file, variables, json, stdout),
         operation => {
             let client = authorize(env, operation.requires_admin()).await?;
             run_hub(&client, operation, json, stdout).await

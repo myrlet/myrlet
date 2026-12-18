@@ -40,8 +40,8 @@ pub use self::workers::{
     approved, enrollment, revoked, rotate, worker_detail, worker_list, worker_updated,
 };
 pub use tasks::{
-    bundle_import, round_detail, round_list, task_activity, task_eligibility, task_list, task_read,
-    task_receipt, task_record, task_tree, task_trigger,
+    bundle_dry_run, bundle_import, round_detail, round_list, task_activity, task_eligibility,
+    task_list, task_read, task_receipt, task_record, task_tree, task_trigger,
 };
 pub use watch::{
     watch_decision, WatchCondition, WatchDecision, WatchInboxMessage, WatchOutcome, WatchTerminal,

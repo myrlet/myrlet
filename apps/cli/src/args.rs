@@ -266,14 +266,20 @@ enum Verb {
     ///
     /// Credential: Owner or Admin.
     Submit(Box<task::SubmitArgs>),
-    /// Submit up to 100 Tasks from a --file Bundle, or store a Worker credential
+    /// Submit up to 100 Tasks from a JSON/YAML --file Bundle, or store a Worker credential
     ///
-    /// Credential: Owner or Admin for a Bundle; none for import worker.
+    /// Credential: Owner or Admin for a Bundle submission; none for --dry-run or import worker.
     #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
     Import {
-        /// Task Bundle JSON file
+        /// Task Bundle JSON or YAML file
         #[arg(long, required = true)]
         file: Option<String>,
+        /// Template variable KEY=VALUE for {key} and {{key}} placeholders (repeatable)
+        #[arg(long = "var", value_name = "KEY=VALUE")]
+        variables: Vec<String>,
+        /// Validate, expand, and order the Bundle without contacting the Hub
+        #[arg(long)]
+        dry_run: bool,
         /// Key that makes a retried import safe; generated when omitted
         #[arg(long)]
         idempotency_key: Option<String>,

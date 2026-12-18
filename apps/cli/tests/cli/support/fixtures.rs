@@ -312,15 +312,24 @@ pub(crate) fn summary_only_read(id: &str) -> Value {
     })
 }
 
-/// Write a JSON fixture file that is removed when the returned handle drops.
-pub(crate) fn temp_json(name: &str, contents: &str) -> tempfile::NamedTempFile {
+fn temp_fixture(name: &str, suffix: &str, contents: &str) -> tempfile::NamedTempFile {
     let mut file = tempfile::Builder::new()
         .prefix(&format!("myrlet-{name}-"))
-        .suffix(".json")
+        .suffix(suffix)
         .tempfile()
         .unwrap();
     file.write_all(contents.as_bytes()).unwrap();
     file
+}
+
+/// Write a JSON fixture file that is removed when the returned handle drops.
+pub(crate) fn temp_json(name: &str, contents: &str) -> tempfile::NamedTempFile {
+    temp_fixture(name, ".json", contents)
+}
+
+/// Write a YAML fixture file that is removed when the returned handle drops.
+pub(crate) fn temp_yaml(name: &str, contents: &str) -> tempfile::NamedTempFile {
+    temp_fixture(name, ".yaml", contents)
 }
 
 /// One `TaskControlReply` for a live append.

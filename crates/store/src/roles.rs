@@ -205,10 +205,10 @@ fn validate_role_targets(conn: &Connection, definition: &RoleDefinition) -> Resu
 /// Omitted fields inherit Role defaults, default tags merge with `role:<name>`, and a
 /// referenced Named Prompt composes with the Task's own prompt. The result is an ordinary
 /// immutable Task snapshot; no background reconciler exists.
-pub fn resolve_submit_definition(
+pub fn resolve_submit_definition<R: Clone>(
     conn: &Connection,
-    def: &TaskDefinition,
-) -> Result<TaskDefinition, StoreError> {
+    def: &TaskDefinition<R>,
+) -> Result<TaskDefinition<R>, StoreError> {
     let Some(role_name) = &def.role else {
         return Ok(def.clone());
     };

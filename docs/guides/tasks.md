@@ -128,13 +128,67 @@ Put reusable project conventions in the Space Prompt, and instruct Harnesses to 
 
 **Goal:** submit up to 100 related Tasks as one atomic transaction.
 
-A bundle submits up to 100 Tasks atomically, resolving bundle-local `clientRef` parent and sibling references:
+`myrlet import --file <bundle>` accepts a JSON Task Bundle or a YAML template
+(`.yaml`/`.yml`). Entries may use a stored
+[Role](../architecture/collaboration.md#roles-and-readable-handles) for defaults, set a readable
+`handle`, and declare bundle-local dependencies with `dependsOn` (`finished`) or
+`dependsOnIdle` (`idle`). A dependency value is either a `clientRef` or `@handle` from the same
+file:
 
-```bash
-myrlet --json import --file bundle.json --idempotency-key release-42-bundle-1
+```yaml
+tasks:
+  - clientRef: build
+    handle: build
+    title: Build {version}
+    prompt: Build and test release {version}.
+
+  - clientRef: verify
+    handle: verify
+    title: Verify {version}
+    prompt: Verify release {{version}}.
+    dependsOn: '@build'
+
+  - clientRef: gate
+    handle: gate
+    title: Release gate
+    prompt: Approve release {version}.
+
+  - clientRef: publish
+    handle: publish
+    role: release
+    spaceId: general
+    title: Publish {version}
+    prompt: Publish the verified build.
+    dependsOn: verify
+    dependsOnIdle: '@gate'
 ```
 
-The transaction applies the same readiness rules. Tasks whose dependency conditions are all satisfied after the transaction become `queued`; the rest stay `held`. Dependencies use the structured `{ taskId, condition }` shape and stay within one Space. It never picks a Worker or claims a Task. Bundle details are owned by [Task Bundle import](../architecture/task-model.md#task-bundle-import).
+Replace `release` with an existing Role on your Hub, or remove `role` if you do not use Roles.
+`clientRef` identifies an entry inside the file; `handle` is the readable Task handle created on
+the Hub. Entry fields override Role defaults, so the explicit `spaceId` keeps this example in one
+Space even if the Role defaults elsewhere.
+
+Expand variables and inspect the ordered plan without contacting the Hub:
+
+```bash
+myrlet import --file release.yaml --var version=1.4.0 --dry-run
+```
+
+`--var` is repeatable and replaces `{key}` and `{{key}}` in string values. A missing variable
+stops the command before submission. During a real import, the CLI orders prerequisites before
+dependents, rejects unresolved local references and cycles, and sends the Bundle atomically:
+
+```bash
+myrlet --json import --file release.yaml \
+  --var version=1.4.0 --idempotency-key release-1.4.0-1
+```
+
+The transaction applies the same readiness rules. Tasks whose dependency conditions are all
+satisfied after the transaction become `queued`; the rest stay `held`. It never picks a Worker or
+claims a Task. `--dry-run` checks only what is available locally; it does not resolve Role
+defaults or verify Hub Roles, Spaces, or external Task IDs. Exact flags are in the
+[CLI reference](../../skills/myrlet/references/cli.md#task-coordination), and Bundle behavior is
+owned by [Task Bundle import](../architecture/task-model.md#task-bundle-import).
 
 ## Inspect Tasks, Rounds, and blockers
 

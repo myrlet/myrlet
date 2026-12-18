@@ -128,13 +128,65 @@ myrlet --json submit \
 
 **目标：** 把最多 100 个相关任务作为一个原子事务提交。
 
-Bundle 原子地提交最多 100 个任务，并解析 bundle 内的 `clientRef` 父级和同级引用：
+`myrlet import --file <bundle>` 接受 JSON Task Bundle 或 YAML 模板（`.yaml`/`.yml`）。每个
+条目可以使用 Hub 上已存储的
+[Role](../../architecture/collaboration.md#roles-and-readable-handles) 提供默认值、设置可读
+`handle`，并用 `dependsOn`（`finished`）或 `dependsOnIdle`（`idle`）声明 bundle 内依赖。
+依赖值可以是同一文件内的 `clientRef` 或 `@handle`：
 
-```bash
-myrlet --json import --file bundle.json --idempotency-key release-42-bundle-1
+```yaml
+tasks:
+  - clientRef: build
+    handle: build
+    title: Build {version}
+    prompt: Build and test release {version}.
+
+  - clientRef: verify
+    handle: verify
+    title: Verify {version}
+    prompt: Verify release {{version}}.
+    dependsOn: '@build'
+
+  - clientRef: gate
+    handle: gate
+    title: Release gate
+    prompt: Approve release {version}.
+
+  - clientRef: publish
+    handle: publish
+    role: release
+    spaceId: general
+    title: Publish {version}
+    prompt: Publish the verified build.
+    dependsOn: verify
+    dependsOnIdle: '@gate'
 ```
 
-该事务应用相同的就绪规则。事务后所有依赖条件均已满足的任务变为 `queued`；其余保持 `held`。依赖使用结构化的 `{ taskId, condition }` 形式，并保持在同一 Space 内。它绝不选择 Worker 或领取任务。Bundle 细节由 [任务 Bundle 导入](../../architecture/task-model.md#task-bundle-import)定义。
+请把 `release` 替换为 Hub 上已存在的 Role；如果不使用 Role，请删除 `role` 行。`clientRef`
+用于标识模板文件内的条目，`handle` 则是创建在 Hub 上的可读 Task handle。条目字段会覆盖
+Role 默认值，因此这里的显式 `spaceId` 即使在该 Role 默认属于其他 Space 时也会让示例保持在
+同一个 Space 内。
+
+展开变量并检查排序后的计划，不联系 Hub：
+
+```bash
+myrlet import --file release.yaml --var version=1.4.0 --dry-run
+```
+
+`--var` 可重复使用，并替换字符串值中的 `{key}` 和 `{{key}}`。缺少变量时，命令会在提交前
+停止。实际导入时，CLI 会把前置任务排在依赖任务之前，拒绝未解析的本地引用和环，并原子地
+发送 Bundle：
+
+```bash
+myrlet --json import --file release.yaml \
+  --var version=1.4.0 --idempotency-key release-1.4.0-1
+```
+
+该事务应用相同的就绪规则。事务后所有依赖条件均已满足的任务变为 `queued`；其余保持
+`held`。它绝不选择 Worker 或领取任务。`--dry-run` 只检查本地可用信息；它不会解析 Role
+默认值，也不会校验 Hub 上的 Role、Space 或外部 Task ID。完整参数见
+[CLI 参考](../../../skills/myrlet/references/cli.md#task-coordination)，Bundle 行为由
+[任务 Bundle 导入](../../architecture/task-model.md#task-bundle-import)定义。
 
 ## 检查 Task、Round 与阻塞项
 
