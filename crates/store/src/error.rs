@@ -59,6 +59,8 @@ pub enum StoreError {
     InboxAlreadyAnswered,
     #[error("the Inbox decision request was withdrawn")]
     InboxWithdrawn,
+    #[error("the source Round does not belong to this Task")]
+    SourceRoundNotFound,
     #[error("invalid input: {0}")]
     InvalidInput(String),
     #[error("internal store failure: {0}")]

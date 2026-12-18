@@ -36,8 +36,19 @@ impl RuntimeCore {
             return;
         }
         let path = record.events_path();
-        let parsed =
-            execution::load_activity_checkpoint(&record.task_dir.join("activity.json")).offset;
+        let parsed = match execution::load_activity_checkpoint(
+            &record.task_dir.join("activity.json"),
+        ) {
+            Ok(checkpoint) => checkpoint.offset,
+            Err(error) => {
+                tracing::warn!(
+                    task = %record.task_id,
+                    %error,
+                    "Activity checkpoint is unreadable; uploading the archive without a parsed offset"
+                );
+                0
+            }
+        };
         let archive = match tokio::task::spawn_blocking(move || compress_events(&path)).await {
             Ok(Ok(archive)) if archive.raw_length >= parsed => archive,
             Ok(Err(error)) => {

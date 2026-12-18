@@ -168,6 +168,23 @@ fn claude_an_error_flag_wins_over_a_contradictory_completed_reason() {
 }
 
 #[test]
+fn claude_a_missing_terminal_reason_falls_back_to_the_error_flag() {
+    let completed =
+        [json!({"type":"result","subtype":"success","is_error":false,"session_id":"s"})];
+    assert_eq!(
+        outcome(HarnessKind::Claude, &completed),
+        Some(p::RunEndOutcome::Completed)
+    );
+    let failed = [
+        json!({"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"s"}),
+    ];
+    assert_eq!(
+        outcome(HarnessKind::Claude, &failed),
+        Some(p::RunEndOutcome::Failed)
+    );
+}
+
+#[test]
 fn codex_turn_statuses_map_to_completed_failed_and_interrupted() {
     let turn = |status: &str| json!({"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":status,"items":[],"error":null}}});
     for (status, expected) in [

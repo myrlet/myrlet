@@ -264,6 +264,38 @@ async fn a_restored_unresolved_tool_finalizes_incomplete_with_its_prior_payload(
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_corrupt_checkpoint_is_not_silently_reset_to_zero() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    let id = "CRPTCHKPT0000001";
+    seed_finished_claude_task(
+        &home,
+        id,
+        "prompt",
+        &[message_line(
+            "replayed only if the checkpoint were silently reset",
+        )],
+    );
+    let path = home.worker_tasks_dir().join(id).join("activity.json");
+    std::fs::write(&path, b"{corrupt").expect("corrupt checkpoint");
+    let (worker, shutdown) = start_worker(&mut hub, &home).await;
+    let reports = collect_until_finish(&mut hub).await;
+    support::stop_worker(worker, shutdown).await;
+
+    assert!(
+        reports
+            .iter()
+            .all(|report| !matches!(report, Report::Activity { .. })),
+        "a corrupt checkpoint must not silently reset offset and replay from seq 0"
+    );
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"{corrupt",
+        "the rejected checkpoint is preserved rather than overwritten"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn missing_observation_source_does_not_hold_finish_or_replace_the_archive() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();

@@ -367,6 +367,21 @@ fn claude_pre_snapshot_agent_fallback_ignores_generic_notifications() {
 }
 
 #[test]
+fn result_without_terminal_reason_settles_as_an_ordinary_result() {
+    let mut codec = Codec::default();
+    for raw in [
+        r#"{"type":"result","subtype":"success","is_error":false,"result":""}"#,
+        r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"because"}"#,
+    ] {
+        assert_eq!(
+            decode(&mut codec, raw).events,
+            vec![Native::Settled { interrupted: false }],
+            "{raw}"
+        );
+    }
+}
+
+#[test]
 fn empty_batched_task_notification_results_do_not_end_the_turn() {
     let mut codec = Codec::default();
     assert!(decode(

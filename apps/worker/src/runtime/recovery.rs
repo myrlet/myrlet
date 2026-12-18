@@ -41,12 +41,29 @@ impl RuntimeCore {
             }
             let entry = self.registry.entry(&record.task_id);
             // An observed exit or an accepted events prefix can outlive the execution reference.
-            let mut checkpoint =
-                execution::load_activity_checkpoint(&record.task_dir.join("activity.json"));
-            // Round boundary offsets are owned by the durable lifecycle Round record, not by
-            // whether an Activity upload happened to checkpoint after the transition. Drop any
-            // older Activity-only collector snapshot and rebuild from the durable observations.
-            checkpoint.rounds.clear();
+            // A corrupt or unreadable checkpoint is rejected instead of reset to offset/seq 0,
+            // which would replay or overwrite an accepted Activity prefix. Lifecycle recovery
+            // and the raw archive remain independent.
+            let checkpoint = match execution::load_activity_checkpoint(
+                &record.task_dir.join("activity.json"),
+            ) {
+                Ok(mut checkpoint) => {
+                    // Round boundary offsets are owned by the durable lifecycle Round record,
+                    // not by whether an Activity upload happened to checkpoint after the
+                    // transition. Drop any older Activity-only collector snapshot and rebuild
+                    // from the durable observations.
+                    checkpoint.rounds.clear();
+                    Some(checkpoint)
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        task = %record.task_id,
+                        %error,
+                        "Activity checkpoint is unreadable; refusing to reset its offset and skipping Activity capture"
+                    );
+                    None
+                }
+            };
             let boundaries = entry.activity_boundaries();
             for round in &record.rounds {
                 if round.number == 0 {
@@ -59,16 +76,18 @@ impl RuntimeCore {
                     }
                 }
             }
-            let submitted = record.execution_ref.is_some()
-                || record.group_observed_gone
-                || checkpoint.offset > 0;
-            if let Some(harness) = HarnessKind::for_kind(record.executor_kind)
-                .filter(|_| submitted && record.submit_error.is_none())
-            {
-                let tailer = ActivityTailer::new(harness, checkpoint)
-                    .with_task_id(record.task_id.clone())
-                    .with_boundaries(boundaries);
-                entry.seed_activity(ActivityTracker::new(tailer, record.events_path()));
+            if let Some(checkpoint) = checkpoint {
+                let submitted = record.execution_ref.is_some()
+                    || record.group_observed_gone
+                    || checkpoint.offset > 0;
+                if let Some(harness) = HarnessKind::for_kind(record.executor_kind)
+                    .filter(|_| submitted && record.submit_error.is_none())
+                {
+                    let tailer = ActivityTailer::new(harness, checkpoint)
+                        .with_task_id(record.task_id.clone())
+                        .with_boundaries(boundaries);
+                    entry.seed_activity(ActivityTracker::new(tailer, record.events_path()));
+                }
             }
             let Some(execution_ref) = record.execution_ref.clone() else {
                 // Registered without a durable execution identity. A start failure already

@@ -375,8 +375,9 @@ fn is_unresolved_source_round(error: &ReportError) -> bool {
         ReportError::Response {
             status: 400,
             code: Some(code),
-            message,
-        } if code == "InvalidInput" && message.contains("source Round")
+            field: Some(field),
+            ..
+        } if code == "InvalidInput" && field == "sourceRoundNumber"
     )
 }
 
@@ -402,22 +403,32 @@ mod tests {
         assert!(is_unresolved_source_round(&ReportError::Response {
             status: 400,
             code: Some("InvalidInput".into()),
-            message: "invalid input: the source Round does not belong to this Task".into(),
+            field: Some("sourceRoundNumber".into()),
+            message: "localized wording never participates in classification".into(),
         }));
         for error in [
             ReportError::Response {
                 status: 400,
                 code: Some("InvalidInput".into()),
+                field: Some("name".into()),
                 message: "invalid input: the Artifact name must be a display basename".into(),
+            },
+            ReportError::Response {
+                status: 400,
+                code: Some("InvalidInput".into()),
+                field: None,
+                message: "invalid input: the source Round does not belong to this Task".into(),
             },
             ReportError::Response {
                 status: 409,
                 code: Some("InvalidInput".into()),
+                field: Some("sourceRoundNumber".into()),
                 message: "invalid input: the source Round does not belong to this Task".into(),
             },
             ReportError::Response {
                 status: 400,
                 code: Some("ArtifactConflict".into()),
+                field: Some("sourceRoundNumber".into()),
                 message: "invalid input: the source Round does not belong to this Task".into(),
             },
         ] {

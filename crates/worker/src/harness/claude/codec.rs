@@ -10,6 +10,8 @@ use uuid::Uuid;
 use crate::harness::codec::{line, text, Decoded};
 use crate::harness::state::{Command, Native, NativeReply, Op};
 
+use super::activity::is_empty_task_notification_result;
+
 /// Capability names advertised by `system/init` for the protocol behavior this codec uses.
 const CAP_MSG_LIFECYCLE: &str = "msg_lifecycle_v1";
 const CAP_INTERRUPT_RECEIPT: &str = "interrupt_receipt_v1";
@@ -233,11 +235,9 @@ impl Codec {
                 // Batched background-task notifications emit one empty result per queued
                 // completion before the final result that actually carries the foreground
                 // turn. The empty result is not a native foreground-turn completion signal.
-                let task_notification_origin =
-                    record.get("origin").and_then(|origin| text(origin, "kind"))
-                        == Some("task-notification");
-                let num_turns = record.get("num_turns").and_then(Value::as_u64);
-                let empty_notification_result = task_notification_origin && num_turns == Some(0);
+                let empty_notification_result = record
+                    .as_object()
+                    .is_some_and(is_empty_task_notification_result);
                 if !empty_notification_result {
                     decoded.events.push(Native::Settled { interrupted });
                 }

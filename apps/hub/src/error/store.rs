@@ -161,6 +161,14 @@ impl From<StoreError> for ApiError {
                 "InboxWithdrawn",
                 "the Inbox decision request was withdrawn",
             ),
+            StoreError::SourceRoundNotFound => {
+                return Self::new(
+                    StatusCode::BAD_REQUEST,
+                    "InvalidInput",
+                    "the source Round does not belong to this Task",
+                )
+                .with_field("sourceRoundNumber");
+            }
             StoreError::InvalidInput(_) => {
                 unreachable!("handled before the fixed-message match")
             }

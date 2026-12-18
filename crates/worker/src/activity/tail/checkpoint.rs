@@ -93,11 +93,16 @@ pub fn save_activity_checkpoint(
     protocol::write_private_file_atomic(path, &bytes).map_err(|error| error.to_string())
 }
 
-/// Load an Activity checkpoint. A missing or corrupt file starts empty; it does not affect
-/// lifecycle recovery.
-pub fn load_activity_checkpoint(path: &Path) -> ActivityCheckpoint {
-    let Ok(bytes) = std::fs::read(path) else {
-        return ActivityCheckpoint::fresh();
+/// Load an Activity checkpoint. A missing file starts empty; an unreadable or corrupt file
+/// is rejected explicitly so recovery never silently resets its offset and sequence state.
+/// This never affects lifecycle recovery.
+pub fn load_activity_checkpoint(path: &Path) -> Result<ActivityCheckpoint, String> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(ActivityCheckpoint::fresh());
+        }
+        Err(error) => return Err(format!("could not read Activity checkpoint: {error}")),
     };
-    serde_json::from_slice(&bytes).unwrap_or_else(|_| ActivityCheckpoint::fresh())
+    serde_json::from_slice(&bytes).map_err(|error| format!("corrupt Activity checkpoint: {error}"))
 }

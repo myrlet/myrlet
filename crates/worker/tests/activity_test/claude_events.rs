@@ -604,6 +604,50 @@ fn snapshot_ignores_unknown_nonterminal_task_updates_but_keeps_terminal_only() {
 }
 
 #[test]
+fn empty_task_notification_results_do_not_close_the_active_turn() {
+    let stream = [
+        json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+        json!({"type":"result","subtype":"success","is_error":false,
+               "origin":{"kind":"task-notification"},"num_turns":0,"result":""}),
+        json!({"type":"result","subtype":"success","is_error":false,
+               "terminal_reason":"completed","result":"done","session_id":"s"}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, facts) = parse(execution::HarnessKind::Claude, &stream);
+    let turn_ends = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                &event.data,
+                p::ActivityData::Lifecycle(data)
+                    if data.scope == p::LifecycleScope::Turn
+                        && data.phase == p::LifecyclePhase::End
+            )
+        })
+        .count();
+    assert_eq!(turn_ends, 1, "only the foreground result closes the turn");
+    assert_eq!(facts.end_outcome, Some(p::RunEndOutcome::Completed));
+
+    let only_notification = [
+        json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+        json!({"type":"result","subtype":"success","is_error":false,
+               "origin":{"kind":"task-notification"},"num_turns":0,"result":""}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (_, facts) = parse(execution::HarnessKind::Claude, &only_notification);
+    assert_eq!(
+        facts.end_outcome, None,
+        "an ignored notification result leaves the open turn inconclusive"
+    );
+}
+
+#[test]
 fn legacy_task_events_without_flags_and_missing_ids_stay_honest() {
     let stream = [
         json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
