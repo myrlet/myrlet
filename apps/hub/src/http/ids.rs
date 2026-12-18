@@ -10,15 +10,13 @@ use crate::error::ApiError;
 
 /// Bound one path segment to a canonical Task identifier before it reaches the store.
 pub fn task_id(raw: String) -> Result<TaskId, ApiError> {
-    let id = TaskId::new(raw);
-    if id.is_canonical() {
-        return Ok(id);
-    }
-    Err(ApiError::invalid_param(
-        "taskId",
-        "taskId is not a canonical task identifier",
-        "task ids are 16 uppercase Crockford Base32 characters",
-    ))
+    TaskId::new(raw).map_err(|_| {
+        ApiError::invalid_param(
+            "taskId",
+            "taskId is not a canonical task identifier",
+            "task ids are 16 uppercase Crockford Base32 characters",
+        )
+    })
 }
 
 /// Bound one path segment to an opaque Inbox message identifier.
@@ -35,15 +33,13 @@ pub fn message_id(raw: String) -> Result<String, ApiError> {
 
 /// Bound one path segment to a canonical Worker identifier.
 pub fn worker_id(raw: String) -> Result<WorkerId, ApiError> {
-    let id = WorkerId::new(raw);
-    if id.is_canonical() {
-        return Ok(id);
-    }
-    Err(ApiError::invalid_param(
-        "workerId",
-        "workerId is not a canonical worker identifier",
-        "worker ids are 16 uppercase Crockford Base32 characters",
-    ))
+    WorkerId::new(raw).map_err(|_| {
+        ApiError::invalid_param(
+            "workerId",
+            "workerId is not a canonical worker identifier",
+            "worker ids are 16 uppercase Crockford Base32 characters",
+        )
+    })
 }
 
 /// Bound one path segment to a stable Space identifier.
@@ -82,13 +78,11 @@ fn deliverable_id(raw: String, param: &'static str) -> Result<String, ApiError> 
 
 /// Bound one path segment to a canonical Schedule identifier before it reaches the store.
 pub fn schedule_id(raw: String) -> Result<protocol::ScheduleId, ApiError> {
-    let id = protocol::ScheduleId::new(raw);
-    if id.is_canonical() {
-        return Ok(id);
-    }
-    Err(ApiError::invalid_param(
-        "scheduleId",
-        "scheduleId is not a canonical schedule identifier",
-        "schedule ids are 16 uppercase Crockford Base32 characters",
-    ))
+    protocol::ScheduleId::new(raw).map_err(|_| {
+        ApiError::invalid_param(
+            "scheduleId",
+            "scheduleId is not a canonical schedule identifier",
+            "schedule ids are 16 uppercase Crockford Base32 characters",
+        )
+    })
 }

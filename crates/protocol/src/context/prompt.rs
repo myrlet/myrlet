@@ -168,8 +168,7 @@ impl PromptScope {
             return id.is_canonical().then_some(Self::Space(id));
         }
         if let Some(id) = raw.strip_prefix("worker:") {
-            let id = WorkerId::new(id);
-            return id.is_canonical().then_some(Self::Worker(id));
+            return WorkerId::new(id).ok().map(Self::Worker);
         }
         is_named_prompt_key(raw).then(|| Self::Named(raw.to_string()))
     }

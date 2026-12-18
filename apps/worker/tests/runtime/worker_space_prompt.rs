@@ -80,7 +80,7 @@ fn context(home: &MyrletHome, task_id: &str) -> LocalReply {
     protocol::send(
         &home.worker_control_socket(),
         &LocalCommand::Context {
-            task_id: TaskId::new(task_id),
+            task_id: TaskId::new(task_id).unwrap(),
         },
     )
     .expect("control socket reachable")
@@ -92,7 +92,7 @@ async fn wait_for_socket(home: &MyrletHome) {
     while protocol::send(
         &home.worker_control_socket(),
         &LocalCommand::ResultCheck {
-            task_id: TaskId::new("8P49YYC9M3NRRYPK"),
+            task_id: TaskId::new("8P49YYC9M3NRRYPK").unwrap(),
         },
     )
     .is_err()
@@ -231,7 +231,7 @@ async fn context_is_identical_offline_and_after_a_worker_restart() {
         protocol::send(
             &socket,
             &LocalCommand::Context {
-                task_id: TaskId::new(TASK_ID),
+                task_id: TaskId::new(TASK_ID).unwrap(),
             },
         )
         .is_err(),

@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use rusqlite::Connection;
 
 use protocol::{
-    Dependency, TaskBundleImportRequest, TaskBundleImportResponse, TaskId, TaskStatus,
-    MAX_TREE_DEPTH,
+    Dependency, TaskBundleImportRequest, TaskBundleImportResponse, TaskDefinition, TaskId,
+    TaskReference, TaskStatus, MAX_TREE_DEPTH,
 };
 
 use crate::access::Coordinator;
@@ -61,25 +61,45 @@ pub fn import_bundle(
         }
         ids.push(id);
     }
-    let resolve = |reference: &TaskId| -> TaskId {
-        ref_to_id
-            .get(reference.as_str())
-            .cloned()
-            .unwrap_or_else(|| reference.clone())
+    let resolve = |reference: &TaskReference| -> Result<TaskId, StoreError> {
+        match reference {
+            TaskReference::TaskId(id) => Ok(id.clone()),
+            TaskReference::ClientRef(local) => ref_to_id
+                .get(local)
+                .cloned()
+                .ok_or_else(|| StoreError::invalid(format!("unknown bundle clientRef {local:?}"))),
+        }
     };
-    let mut resolved = Vec::with_capacity(ids.len());
+    let mut resolved: Vec<TaskDefinition> = Vec::with_capacity(request.tasks.len());
     for task in &request.tasks {
-        let mut def = task.clone();
-        def.parent_task_id = task.parent_task_id.as_ref().map(resolve);
-        def.dependencies = task
+        let parent_task_id = task.parent_task_id.as_ref().map(&resolve).transpose()?;
+        let dependencies = task
             .dependencies
             .iter()
-            .map(|dependency| Dependency {
-                task_id: resolve(&dependency.task_id),
-                condition: dependency.condition,
+            .map(|dependency| {
+                Ok(Dependency {
+                    task_id: resolve(&dependency.task_id)?,
+                    condition: dependency.condition,
+                })
             })
-            .collect();
-        resolved.push(def);
+            .collect::<Result<Vec<_>, StoreError>>()?;
+        resolved.push(TaskDefinition {
+            kind: task.kind,
+            client_ref: task.client_ref.clone(),
+            parent_task_id,
+            source_task_id: task.source_task_id.clone(),
+            dependencies,
+            space_id: task.space_id.clone(),
+            tags: task.tags.clone(),
+            title: task.title.clone(),
+            prompt: task.prompt.clone(),
+            input: task.input.clone(),
+            expected_output: task.expected_output.clone(),
+            external_references: task.external_references.clone(),
+            routing: task.routing.clone(),
+            execution: task.execution.clone(),
+            metadata: task.metadata.clone(),
+        });
     }
     let internal: HashMap<&TaskId, usize> = ids
         .iter()

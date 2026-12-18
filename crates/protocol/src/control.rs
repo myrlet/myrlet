@@ -8,7 +8,7 @@
 //! `append`, `interrupt`, and graceful `close` share the same envelope, correlation and
 //! authorization.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::id::TaskId;
 
@@ -126,20 +126,91 @@ pub enum ControlReason {
 }
 
 /// `POST /v1/tasks/{id}/control` body (Task write authority).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Internally tagged by `operation`: each variant carries only the fields that belong to
+/// that operation, so invalid combinations are rejected at the serde boundary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "operation", rename_all = "camelCase")]
+pub enum TaskControlRequest {
+    Append {
+        /// Client-chosen stable correlation ID (`[A-Za-z0-9_-]`, 1..=64). Repeating the same
+        /// request with the same ID returns the recorded answer instead of applying twice.
+        #[serde(rename = "requestId")]
+        request_id: String,
+        message: String,
+        /// Optional compare-and-act guard: the driver applies the request only while its
+        /// serialized state still matches this Round.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            rename = "afterRound"
+        )]
+        after_round: Option<u32>,
+    },
+    Interrupt {
+        /// Client-chosen stable correlation ID (`[A-Za-z0-9_-]`, 1..=64).
+        #[serde(rename = "requestId")]
+        request_id: String,
+    },
+    Close {
+        /// Client-chosen stable correlation ID (`[A-Za-z0-9_-]`, 1..=64).
+        #[serde(rename = "requestId")]
+        request_id: String,
+    },
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TaskControlRequest {
-    /// Client-chosen stable correlation ID (`[A-Za-z0-9_-]`, 1..=64). Repeating the same
-    /// request with the same ID returns the recorded answer instead of applying twice.
-    pub request_id: String,
-    pub operation: ControlOperation,
-    /// The message appended to the active execution. Present exactly for `append`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub message: Option<String>,
-    /// Optional compare-and-act guard: the driver applies the request only while its
-    /// serialized state still matches this Round. Present only for `append`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after_round: Option<u32>,
+struct RawTaskControlRequest {
+    request_id: String,
+    operation: ControlOperation,
+    #[serde(default)]
+    message: Option<String>,
+    #[serde(default)]
+    after_round: Option<u32>,
+}
+
+impl<'de> Deserialize<'de> for TaskControlRequest {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        use serde::de::Error as _;
+
+        let raw = RawTaskControlRequest::deserialize(deserializer)?;
+        match raw.operation {
+            ControlOperation::Append => {
+                let message = raw.message.ok_or_else(|| {
+                    D::Error::custom("invalid `message`: an append request must carry a message")
+                })?;
+                Ok(Self::Append {
+                    request_id: raw.request_id,
+                    message,
+                    after_round: raw.after_round,
+                })
+            }
+            ControlOperation::Interrupt => {
+                if raw.message.is_some() || raw.after_round.is_some() {
+                    return Err(D::Error::custom(
+                        "invalid `message`: an interrupt request must not carry a message or afterRound",
+                    ));
+                }
+                Ok(Self::Interrupt {
+                    request_id: raw.request_id,
+                })
+            }
+            ControlOperation::Close => {
+                if raw.message.is_some() || raw.after_round.is_some() {
+                    return Err(D::Error::custom(
+                        "invalid `message`: a close request must not carry a message or afterRound",
+                    ));
+                }
+                Ok(Self::Close {
+                    request_id: raw.request_id,
+                })
+            }
+        }
+    }
 }
 
 /// Why a control request is malformed before it is relayed.
@@ -151,8 +222,6 @@ pub enum ControlRequestError {
     BlankMessage,
     #[error("message exceeds {MAX_CONTROL_MESSAGE_BYTES} bytes")]
     MessageTooLarge,
-    #[error("an interrupt or close request must not carry a message or afterRound")]
-    UnexpectedMessage,
     #[error("afterRound is a positive Round number")]
     InvalidAfterRound,
 }
@@ -167,50 +236,81 @@ pub fn valid_control_request_id(id: &str) -> bool {
 }
 
 impl TaskControlRequest {
-    /// Validate the Client request shape. Execution-state checks happen at the Worker.
-    pub fn validate(&self) -> Result<(), ControlRequestError> {
-        if !valid_control_request_id(&self.request_id) {
-            return Err(ControlRequestError::RequestId);
+    pub fn request_id(&self) -> &str {
+        match self {
+            Self::Append { request_id, .. }
+            | Self::Interrupt { request_id }
+            | Self::Close { request_id } => request_id,
         }
-        self.validate_operation()
     }
 
-    fn validate_operation(&self) -> Result<(), ControlRequestError> {
-        match self.operation {
-            ControlOperation::Interrupt | ControlOperation::Close => {
-                // Interrupt and close name only the Task and their request ID.
-                if self.message.is_some() || self.after_round.is_some() {
-                    return Err(ControlRequestError::UnexpectedMessage);
-                }
-                Ok(())
+    pub fn operation(&self) -> ControlOperation {
+        match self {
+            Self::Append { .. } => ControlOperation::Append,
+            Self::Interrupt { .. } => ControlOperation::Interrupt,
+            Self::Close { .. } => ControlOperation::Close,
+        }
+    }
+
+    pub fn after_round(&self) -> Option<u32> {
+        match self {
+            Self::Append { after_round, .. } => *after_round,
+            Self::Interrupt { .. } | Self::Close { .. } => None,
+        }
+    }
+
+    /// Validate the Client request shape. Execution-state checks happen at the Worker.
+    pub fn validate(&self) -> Result<(), ControlRequestError> {
+        if !valid_control_request_id(self.request_id()) {
+            return Err(ControlRequestError::RequestId);
+        }
+        if let Self::Append {
+            message,
+            after_round,
+            ..
+        } = self
+        {
+            if *after_round == Some(0) {
+                return Err(ControlRequestError::InvalidAfterRound);
             }
-            ControlOperation::Append => {
-                if self.after_round == Some(0) {
-                    return Err(ControlRequestError::InvalidAfterRound);
-                }
-                let message = self
-                    .message
-                    .as_deref()
-                    .ok_or(ControlRequestError::BlankMessage)?;
-                if message.len() > MAX_CONTROL_MESSAGE_BYTES {
-                    return Err(ControlRequestError::MessageTooLarge);
-                }
-                if message.trim().is_empty() {
-                    return Err(ControlRequestError::BlankMessage);
-                }
-                Ok(())
+            if message.len() > MAX_CONTROL_MESSAGE_BYTES {
+                return Err(ControlRequestError::MessageTooLarge);
+            }
+            if message.trim().is_empty() {
+                return Err(ControlRequestError::BlankMessage);
             }
         }
+        Ok(())
     }
 
     /// The Hub → Worker payload for this request on `task_id`.
     pub fn into_payload(self, task_id: TaskId) -> TaskControlPayload {
-        TaskControlPayload {
-            task_id,
-            request_id: self.request_id,
-            operation: self.operation,
-            message: self.message,
-            after_round: self.after_round,
+        match self {
+            Self::Append {
+                request_id,
+                message,
+                after_round,
+            } => TaskControlPayload {
+                task_id,
+                request_id,
+                operation: ControlOperation::Append,
+                message: Some(message),
+                after_round,
+            },
+            Self::Interrupt { request_id } => TaskControlPayload {
+                task_id,
+                request_id,
+                operation: ControlOperation::Interrupt,
+                message: None,
+                after_round: None,
+            },
+            Self::Close { request_id } => TaskControlPayload {
+                task_id,
+                request_id,
+                operation: ControlOperation::Close,
+                message: None,
+                after_round: None,
+            },
         }
     }
 }
@@ -303,34 +403,27 @@ mod tests {
     use super::*;
 
     fn request() -> TaskControlRequest {
-        TaskControlRequest {
+        TaskControlRequest::Append {
             request_id: "req_1".into(),
-            operation: ControlOperation::Append,
-            message: Some("continue".into()),
+            message: "continue".into(),
             after_round: None,
         }
     }
 
     fn close() -> TaskControlRequest {
-        TaskControlRequest {
+        TaskControlRequest::Close {
             request_id: "req_close".into(),
-            operation: ControlOperation::Close,
-            message: None,
-            after_round: None,
         }
     }
 
     fn interrupt() -> TaskControlRequest {
-        TaskControlRequest {
+        TaskControlRequest::Interrupt {
             request_id: "req_pause".into(),
-            operation: ControlOperation::Interrupt,
-            message: None,
-            after_round: None,
         }
     }
 
     #[test]
-    fn wire_names_are_camel_case() {
+    fn wire_names_and_round_trips_match_the_operation_variant() {
         assert_eq!(
             serde_json::to_value(ControlOperation::Interrupt).unwrap(),
             "interrupt"
@@ -347,117 +440,128 @@ mod tests {
             serde_json::to_value(ControlReason::SupersededByInterrupt).unwrap(),
             "supersededByInterrupt"
         );
-        let value = serde_json::to_value(request()).unwrap();
+        let append = serde_json::to_value(request()).unwrap();
         assert_eq!(
-            value,
+            append,
             serde_json::json!({"requestId":"req_1","operation":"append","message":"continue"})
         );
-        let value = serde_json::to_value(close()).unwrap();
         assert_eq!(
-            value,
+            serde_json::from_value::<TaskControlRequest>(append).unwrap(),
+            request()
+        );
+        let close_value = serde_json::to_value(close()).unwrap();
+        assert_eq!(
+            close_value,
             serde_json::json!({"requestId":"req_close","operation":"close"}),
             "a close carries only its request ID and operation"
         );
-        let value = serde_json::to_value(interrupt()).unwrap();
         assert_eq!(
-            value,
+            serde_json::from_value::<TaskControlRequest>(close_value).unwrap(),
+            close()
+        );
+        let interrupt_value = serde_json::to_value(interrupt()).unwrap();
+        assert_eq!(
+            interrupt_value,
             serde_json::json!({"requestId":"req_pause","operation":"interrupt"})
         );
-        let guarded = serde_json::to_value(TaskControlRequest {
+        assert_eq!(
+            serde_json::from_value::<TaskControlRequest>(interrupt_value).unwrap(),
+            interrupt()
+        );
+        let guarded = TaskControlRequest::Append {
+            request_id: "req_1".into(),
+            message: "continue".into(),
             after_round: Some(2),
-            ..request()
-        })
-        .unwrap();
-        assert_eq!(guarded["afterRound"], 2);
-        let decoded: TaskControlRequest =
-            serde_json::from_str(r#"{"requestId":"r","operation":"close"}"#).unwrap();
-        assert_eq!(decoded.operation, ControlOperation::Close);
-        assert_eq!(decoded.message, None);
-        assert!(serde_json::from_str::<TaskControlRequest>(
-            r#"{"requestId":"r","operation":"append","message":"x","extra":1}"#
-        )
-        .is_err());
-        assert!(serde_json::from_str::<TaskControlRequest>(
-            r#"{"requestId":"r","operation":"append","message":"x","delivery":"followUp"}"#
-        )
-        .is_err());
+        };
+        let guarded_value = serde_json::to_value(&guarded).unwrap();
+        assert_eq!(guarded_value["afterRound"], 2);
+        assert_eq!(
+            serde_json::from_value::<TaskControlRequest>(guarded_value).unwrap(),
+            guarded
+        );
         assert!(serde_json::from_str::<ControlReason>(r#""somethingElse""#).is_err());
+    }
+
+    #[test]
+    fn serde_rejects_fields_that_do_not_belong_to_the_operation() {
+        for malformed in [
+            r#"{"requestId":"r","operation":"append"}"#,
+            r#"{"requestId":"r","operation":"append","message":"x","extra":1}"#,
+            r#"{"requestId":"r","operation":"append","message":"x","delivery":"followUp"}"#,
+            r#"{"requestId":"r","operation":"close","message":"x"}"#,
+            r#"{"requestId":"r","operation":"close","afterRound":1}"#,
+            r#"{"requestId":"r","operation":"interrupt","message":"x"}"#,
+            r#"{"requestId":"r","operation":"interrupt","afterRound":1}"#,
+            r#"{"requestId":"r","operation":"unknown"}"#,
+            r#"{"requestId":"r"}"#,
+            r#"{"operation":"close"}"#,
+            r#"{"requestId":"r","operation":"append","message":7}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<TaskControlRequest>(malformed).is_err(),
+                "{malformed} must be rejected"
+            );
+        }
     }
 
     #[test]
     fn validation_rejects_malformed_requests() {
         assert!(request().validate().is_ok());
         let mut blank = request();
-        blank.message = Some("  \n".into());
+        if let TaskControlRequest::Append { message, .. } = &mut blank {
+            *message = "  \n".into();
+        }
         assert_eq!(blank.validate(), Err(ControlRequestError::BlankMessage));
-        let mut missing = request();
-        missing.message = None;
-        assert_eq!(
-            missing.validate(),
-            Err(ControlRequestError::BlankMessage),
-            "an append always carries a message"
-        );
         let mut bad = request();
-        bad.request_id = "has space".into();
+        if let TaskControlRequest::Append { request_id, .. } = &mut bad {
+            *request_id = "has space".into();
+        }
         assert_eq!(bad.validate(), Err(ControlRequestError::RequestId));
-        bad.request_id = "x".repeat(65);
+        if let TaskControlRequest::Append { request_id, .. } = &mut bad {
+            *request_id = "x".repeat(65);
+        }
         assert_eq!(bad.validate(), Err(ControlRequestError::RequestId));
         let mut big = request();
-        big.message = Some("x".repeat(MAX_CONTROL_MESSAGE_BYTES + 1));
+        if let TaskControlRequest::Append { message, .. } = &mut big {
+            *message = "x".repeat(MAX_CONTROL_MESSAGE_BYTES + 1);
+        }
         assert_eq!(big.validate(), Err(ControlRequestError::MessageTooLarge));
 
         // Interrupt and close carry only their request ID and operation.
         assert!(close().validate().is_ok());
         assert!(interrupt().validate().is_ok());
-        let mut speaking = close();
-        speaking.message = Some("not a close".into());
-        assert_eq!(
-            speaking.validate(),
-            Err(ControlRequestError::UnexpectedMessage)
-        );
-        let mut paused_message = interrupt();
-        paused_message.message = Some("not an interrupt".into());
-        assert_eq!(
-            paused_message.validate(),
-            Err(ControlRequestError::UnexpectedMessage)
-        );
-        let mut guarded = close();
-        guarded.after_round = Some(1);
-        assert_eq!(
-            guarded.validate(),
-            Err(ControlRequestError::UnexpectedMessage),
-            "afterRound guards an append only"
-        );
-        let mut guarded_pause = interrupt();
-        guarded_pause.after_round = Some(1);
-        assert_eq!(
-            guarded_pause.validate(),
-            Err(ControlRequestError::UnexpectedMessage)
-        );
-        let mut zero_round = request();
-        zero_round.after_round = Some(0);
+        let mut zero_round = TaskControlRequest::Append {
+            request_id: "req_1".into(),
+            message: "continue".into(),
+            after_round: Some(0),
+        };
         assert_eq!(
             zero_round.validate(),
             Err(ControlRequestError::InvalidAfterRound)
         );
+        if let TaskControlRequest::Append { request_id, .. } = &mut zero_round {
+            *request_id = "bad id".into();
+        }
+        assert_eq!(zero_round.validate(), Err(ControlRequestError::RequestId));
     }
 
     #[test]
     fn reply_binds_the_answer_and_omits_absent_fields() {
-        let payload = request().into_payload(TaskId::new("task_1"));
+        let task_id = TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
+        let payload = request().into_payload(task_id.clone());
         let reply = TaskControlReply::answering(
             &payload,
             ControlAnswer::bare(ControlOutcome::Unavailable, ControlReason::WorkerOffline),
         );
         assert_eq!(
             serde_json::to_value(&reply).unwrap(),
-            serde_json::json!({"taskId":"task_1","requestId":"req_1","operation":"append","outcome":"unavailable","reason":"workerOffline","startsRound":false})
+            serde_json::json!({"taskId":"ABCDEFGHJKMNPQRS","requestId":"req_1","operation":"append","outcome":"unavailable","reason":"workerOffline","startsRound":false})
         );
     }
 
     #[test]
     fn an_accepted_idle_input_anticipates_a_round() {
-        let payload = request().into_payload(TaskId::new("task_1"));
+        let payload = request().into_payload(TaskId::new("ABCDEFGHJKMNPQRS").unwrap());
         let reply = TaskControlReply::answering(
             &payload,
             ControlAnswer {
@@ -486,7 +590,8 @@ mod tests {
 
     #[test]
     fn payload_carries_a_message_only_for_append() {
-        let payload = request().into_payload(TaskId::new("task_1"));
+        let task_id = TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
+        let payload = request().into_payload(task_id.clone());
         assert_eq!(payload.message.as_deref(), Some("continue"));
         let value = serde_json::to_value(&payload).unwrap();
         assert_eq!(value["message"], "continue");
@@ -496,7 +601,7 @@ mod tests {
         assert_eq!(decoded, payload);
 
         // A close payload omits the message and guard entirely.
-        let close = close().into_payload(TaskId::new("task_1"));
+        let close = close().into_payload(task_id.clone());
         assert_eq!(close.message, None);
         let value = serde_json::to_value(&close).unwrap();
         assert!(value.get("message").is_none());
@@ -506,7 +611,7 @@ mod tests {
         assert_eq!(decoded, close);
 
         // An interrupt payload likewise carries only its operation.
-        let pause = interrupt().into_payload(TaskId::new("task_1"));
+        let pause = interrupt().into_payload(task_id);
         let value = serde_json::to_value(&pause).unwrap();
         assert_eq!(value["operation"], "interrupt");
         assert!(value.get("message").is_none());

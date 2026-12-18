@@ -15,7 +15,7 @@ fn store(temp: &tempfile::TempDir) -> (TaskStore, TaskId, PathBuf) {
     ensure_private_dir(&temp.path().join("worker")).unwrap();
     let tasks = temp.path().join("worker/tasks");
     ensure_private_dir(&tasks).unwrap();
-    let task_id = TaskId::new("4QWFZ2T2MR7907R3");
+    let task_id = TaskId::new("4QWFZ2T2MR7907R3").unwrap();
     let dir = tasks.join(task_id.as_str());
     ensure_private_dir(&dir).unwrap();
     let record = LocalTaskRecord::new(
@@ -35,7 +35,7 @@ fn record(task: &str) -> LocalTaskRecord {
 
 fn record_with_kind(task: &str, kind: ExecutorKind) -> LocalTaskRecord {
     LocalTaskRecord::new(
-        TaskId::new(task),
+        TaskId::new(task).unwrap(),
         SlotId::new("slot-1"),
         kind,
         PathBuf::from(format!("/tmp/{task}")),
@@ -190,7 +190,7 @@ fn a_concluded_handling_can_never_accept_another_lifecycle_transition() {
         "local end of handling precedes the durable Finish"
     );
 
-    let mut acked = record("G7T6KLYLAA3AG6ZW");
+    let mut acked = record("G7T6KMXMAA3AG6ZW");
     acked.mark_finish_acked();
     assert!(
         acked.lifecycle_concluded(),
@@ -201,7 +201,7 @@ fn a_concluded_handling_can_never_accept_another_lifecycle_transition() {
 #[test]
 fn a_required_unconfirmed_archive_keeps_the_directory_even_after_finish_is_acked() {
     let mut record = LocalTaskRecord::new(
-        TaskId::new("0SEMD2FFR0CXJFQF"),
+        TaskId::new("0SEMD2FFR0CXJFQF").unwrap(),
         SlotId::new("slot-1"),
         ExecutorKind::Claude,
         PathBuf::from("/tmp/task_archive"),

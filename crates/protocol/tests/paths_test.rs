@@ -261,9 +261,9 @@ fn layout_and_task_directory_paths_match_contract() {
     for (actual, relative) in paths {
         assert_eq!(actual, dir.path().join(relative));
     }
-    let task = TaskId::new("ABCDEFGHJKMNPQRS");
+    let task = TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
     assert_eq!(
-        home.worker_task_dir(&task).expect("safe id"),
+        home.worker_task_dir(&task),
         dir.path().join("worker/tasks/ABCDEFGHJKMNPQRS")
     );
 }
@@ -287,15 +287,12 @@ fn structural_errors_name_the_offending_path() {
 }
 
 #[test]
-fn invalid_task_segments_carry_the_attempted_path() {
-    let dir = tempdir();
-    let home = MyrletHome::resolve(Some(dir.path())).expect("resolve root");
+fn invalid_task_ids_are_rejected_before_path_construction() {
     for raw in ["..", ".", "a/b", "", "a b", "é"] {
-        let attempted = home.worker_tasks_dir().join(raw);
-        match home.worker_task_dir(&TaskId::new(raw)) {
-            Err(PathError::InvalidSegment { path }) => assert_eq!(path, attempted),
-            other => panic!("{raw:?} must be an invalid segment, got {other:?}"),
-        }
+        assert!(
+            TaskId::new(raw).is_err(),
+            "{raw:?} must not construct a TaskId"
+        );
     }
 }
 

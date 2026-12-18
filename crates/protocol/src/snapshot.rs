@@ -130,7 +130,7 @@ mod tests {
 
     fn worker() -> SnapshotWorker {
         SnapshotWorker {
-            worker_id: WorkerId::new("0000000000000000"),
+            worker_id: WorkerId::new("0000000000000000").unwrap(),
             online: true,
             revoked: false,
             approval: WorkerApprovalStatus::Approved,
@@ -179,9 +179,9 @@ mod tests {
     #[test]
     fn task_summary_carries_claim_rounds_and_activity_count_not_bodies() {
         let summary = SnapshotTaskSummary {
-            id: TaskId::new("task_1"),
+            id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             parent_task_id: None,
-            root_task_id: TaskId::new("task_1"),
+            root_task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             depth: 1,
             source_task_id: None,
             dependencies: Vec::new(),
@@ -193,7 +193,7 @@ mod tests {
             updated_at_ms: 2,
             finished_at_ms: None,
             archived_at_ms: None,
-            claimed_worker_id: Some(WorkerId::new("0000000000000000")),
+            claimed_worker_id: Some(WorkerId::new("0000000000000000").unwrap()),
             slot_id: Some(SlotId::new("slot-1")),
             executor_kind: Some(ExecutorKind::Claude),
             claim_released_at_ms: None,
@@ -232,11 +232,11 @@ mod tests {
         let event = HubEventEnvelope {
             kind: "task.deliverable".into(),
             created_at_ms: 1_764_070_000_900,
-            payload: serde_json::json!({ "taskId": "task_01" }),
+            payload: serde_json::json!({ "taskId": "ABCDEFGHJKMNPQRS" }),
         };
         let value = serde_json::to_value(&event).unwrap();
         assert_eq!(value["createdAtMs"], 1_764_070_000_900_i64);
-        assert_eq!(value["payload"]["taskId"], "task_01");
+        assert_eq!(value["payload"]["taskId"], "ABCDEFGHJKMNPQRS");
         assert_eq!(
             serde_json::from_value::<HubEventEnvelope>(value).unwrap(),
             event

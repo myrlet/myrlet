@@ -75,7 +75,7 @@ async fn wait_finished(hub: &mut support::StubHub, home: &protocol::MyrletHome, 
             _ => continue,
         }
     }
-    let task_id = TaskId::new(task);
+    let task_id = TaskId::new(task).unwrap();
     let tasks_dir = home.worker_tasks_dir();
     assert!(
         eventually(
@@ -161,14 +161,14 @@ async fn a_linked_task_still_starts_a_fresh_session_with_one_bootstrap() {
     // Session preference: the bootstrap names B once and only B.
     let b_record = TaskStore::open(home.worker_tasks_dir())
         .expect("store")
-        .get(&TaskId::new("B1HVFTVC1MGC2PSK"))
+        .get(&TaskId::new("B1HVFTVC1MGC2PSK").unwrap())
         .expect("registered task B");
     assert_eq!(
         b_record
             .task_definition
             .as_ref()
             .and_then(|definition| definition.source_task_id.clone()),
-        Some(TaskId::new("VDEF9MW1430B91M0")),
+        Some(TaskId::new("VDEF9MW1430B91M0").unwrap()),
         "B links A through sourceTaskId"
     );
     let prompt = stdin_records(&b_dir).join("\n");

@@ -574,8 +574,8 @@ mod tests {
     #[test]
     fn unregister_drops_only_the_departing_presence_sample() {
         let (_home, state) = state();
-        let worker = WorkerId::new("0000000000000000");
-        let task = TaskId::new("0000000000000001");
+        let worker = WorkerId::new("0000000000000000").unwrap();
+        let task = TaskId::new("0000000000000001").unwrap();
         let (tx, _rx) = mpsc::channel(CONNECTION_QUEUE);
         state.install_connection(
             worker.clone(),
@@ -601,9 +601,9 @@ mod tests {
     #[test]
     fn live_control_is_keyed_by_the_reporting_worker() {
         let (_home, state) = state();
-        let owner = WorkerId::new("0000000000000000");
-        let stranger = WorkerId::new("0000000000000009");
-        let task = TaskId::new("0000000000000001");
+        let owner = WorkerId::new("0000000000000000").unwrap();
+        let stranger = WorkerId::new("0000000000000009").unwrap();
+        let task = TaskId::new("0000000000000001").unwrap();
         for (worker, connection) in [(&owner, "owner_conn"), (&stranger, "stranger_conn")] {
             let (tx, _rx) = mpsc::channel(CONNECTION_QUEUE);
             state.install_connection(
@@ -634,7 +634,7 @@ mod tests {
     #[test]
     fn poisoning_the_connection_lock_does_not_disable_disconnect() {
         let (_home, state) = state();
-        let worker_id = WorkerId::new("0000000000000000");
+        let worker_id = WorkerId::new("0000000000000000").unwrap();
         let (tx, _rx) = mpsc::channel::<Outbound>(CONNECTION_QUEUE);
         state.install_connection(
             worker_id.clone(),
@@ -662,7 +662,7 @@ mod tests {
     #[test]
     fn a_send_to_a_live_connection_keeps_it_online() {
         let (_home, state) = state();
-        let worker_id = WorkerId::new("0000000000000000");
+        let worker_id = WorkerId::new("0000000000000000").unwrap();
         let (tx, mut rx) = mpsc::channel::<Outbound>(CONNECTION_QUEUE);
         state.install_connection(
             worker_id.clone(),
@@ -683,7 +683,7 @@ mod tests {
     #[tokio::test]
     async fn a_full_outbound_queue_forces_the_connection_to_reconnect() {
         let (_home, state) = state();
-        let worker_id = WorkerId::new("0000000000000000");
+        let worker_id = WorkerId::new("0000000000000000").unwrap();
         let (tx, mut rx) = mpsc::channel::<Outbound>(1);
         state.install_connection(
             worker_id.clone(),
@@ -699,7 +699,7 @@ mod tests {
             .queue_control(
                 &worker_id,
                 &TaskControlPayload {
-                    task_id: TaskId::new("task_1"),
+                    task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
                     request_id: "req_1".to_string(),
                     operation: ControlOperation::Append,
                     message: Some("more".into()),

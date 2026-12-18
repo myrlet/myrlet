@@ -108,7 +108,7 @@ mod tests {
 
     fn credentials() -> WorkerCredentials {
         WorkerCredentials {
-            worker_id: WorkerId::new("0000000000000000"),
+            worker_id: WorkerId::new("0000000000000000").unwrap(),
             credential: "secret".to_owned(),
         }
     }
@@ -129,7 +129,7 @@ mod tests {
             }
         }
         let incomplete = WorkerCredentials {
-            worker_id: WorkerId::new("0000000000000000"),
+            worker_id: WorkerId::new("0000000000000000").unwrap(),
             credential: String::new(),
         };
         assert!(matches!(

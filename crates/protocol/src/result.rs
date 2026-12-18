@@ -199,18 +199,18 @@ mod tests {
     #[test]
     fn receipt_and_view_name_the_task() {
         let receipt = ResultReceipt {
-            task_id: TaskId::new("task_1"),
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             recorded_at_ms: Some(5),
             result_sha256: Some(result_sha256("x")),
             cleared: false,
             duplicate: true,
         };
         let value = serde_json::to_value(&receipt).unwrap();
-        assert_eq!(value["taskId"], "task_1");
+        assert_eq!(value["taskId"], "ABCDEFGHJKMNPQRS");
         assert_eq!(value["recordedAtMs"], 5);
         assert_eq!(value["duplicate"], true);
         let view = WorkerResultView {
-            task_id: TaskId::new("task_1"),
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             text: None,
             recorded_at_ms: None,
             result_sha256: None,
@@ -218,7 +218,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&view).unwrap(),
             serde_json::json!({
-                "taskId": "task_1", "text": null,
+                "taskId": "ABCDEFGHJKMNPQRS", "text": null,
                 "recordedAtMs": null, "resultSha256": null
             })
         );

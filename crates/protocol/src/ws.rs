@@ -193,7 +193,7 @@ mod tests {
         WorkerWireEnvelope {
             kind,
             message_id: "msg_1".into(),
-            worker_id: WorkerId::new("0000000000000000"),
+            worker_id: WorkerId::new("0000000000000000").unwrap(),
             slot_id: None,
             sent_at_ms: 1_764_070_000_000,
             reply_to: None,
@@ -224,7 +224,7 @@ mod tests {
     #[test]
     fn welcome_carries_worker_connection_and_timings() {
         let welcome = HubWelcomePayload {
-            worker_id: WorkerId::new("0000000000000000"),
+            worker_id: WorkerId::new("0000000000000000").unwrap(),
             connection_id: "conn_1".into(),
             heartbeat_interval_ms: 5_000,
             lease_ttl_ms: 15_000,
@@ -248,11 +248,11 @@ mod tests {
                 executors: vec![ExecutorKind::Claude.into()],
                 os_family: None,
             },
-            retained_task_ids: vec![TaskId::new("task_1")],
+            retained_task_ids: vec![TaskId::new("ABCDEFGHJKMNPQRS").unwrap()],
         };
         let value = serde_json::to_value(&hello).unwrap();
         assert_eq!(value["inventory"]["slots"], 2);
-        assert_eq!(value["retainedTaskIds"][0], "task_1");
+        assert_eq!(value["retainedTaskIds"][0], "ABCDEFGHJKMNPQRS");
         assert_eq!(
             serde_json::from_value::<WorkerHelloPayload>(value).unwrap(),
             hello
@@ -265,10 +265,11 @@ mod tests {
 
     #[test]
     fn wakeup_reserves_nothing_and_names_only_a_task() {
-        let wakeup: HubWakeupPayload = serde_json::from_str(r#"{"taskId":"task_1"}"#).unwrap();
-        assert_eq!(wakeup.task_id.as_str(), "task_1");
+        let wakeup: HubWakeupPayload =
+            serde_json::from_str(r#"{"taskId":"ABCDEFGHJKMNPQRS"}"#).unwrap();
+        assert_eq!(wakeup.task_id.as_str(), "ABCDEFGHJKMNPQRS");
         assert!(serde_json::from_str::<HubWakeupPayload>(
-            r#"{"taskId":"task_1","eligibleSlotIds":["slot-1"]}"#
+            r#"{"taskId":"ABCDEFGHJKMNPQRS","eligibleSlotIds":["slot-1"]}"#
         )
         .is_err());
     }
@@ -289,11 +290,11 @@ mod tests {
         );
 
         let sample = WorkerHeartbeatPayload {
-            live_task_ids: vec![TaskId::new("task_1")],
+            live_task_ids: vec![TaskId::new("ABCDEFGHJKMNPQRS").unwrap()],
             metrics: None,
         };
         let value = serde_json::to_value(&sample).unwrap();
-        assert_eq!(value["liveTaskIds"][0], "task_1");
+        assert_eq!(value["liveTaskIds"][0], "ABCDEFGHJKMNPQRS");
         assert!(
             value.get("executionStates").is_none(),
             "a heartbeat carries no business state"
@@ -305,18 +306,18 @@ mod tests {
     #[test]
     fn cancel_payloads_are_keyed_by_task_id() {
         let cancel = TaskCancelPayload {
-            task_id: TaskId::new("task_1"),
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             reason: Some("operator".into()),
         };
         let value = serde_json::to_value(&cancel).unwrap();
-        assert_eq!(value["taskId"], "task_1");
+        assert_eq!(value["taskId"], "ABCDEFGHJKMNPQRS");
         let ack = TaskCancelledAckPayload {
-            task_id: TaskId::new("task_1"),
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             recorded: true,
         };
         assert_eq!(
             serde_json::to_value(&ack).unwrap(),
-            serde_json::json!({ "taskId": "task_1", "recorded": true })
+            serde_json::json!({ "taskId": "ABCDEFGHJKMNPQRS", "recorded": true })
         );
         assert!(serde_json::from_str::<TaskCancelledPayload>(
             r#"{"taskId":"t","unknownField":"d","state":"confirmed","reason":null}"#

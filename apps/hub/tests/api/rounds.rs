@@ -46,7 +46,7 @@ async fn ordered_begin_settle_finish_opens_and_closes_rounds() {
     let (_worker_id, credential, _socket, task_id) = claimed(&hub).await;
     let connection = hub
         .state()
-        .current_connection(&WorkerId::new(&_worker_id))
+        .current_connection(&WorkerId::new(&_worker_id).unwrap())
         .expect("live connection");
 
     // A committed claim enters `starting` with no Round yet.
@@ -179,7 +179,7 @@ async fn cancellation_drains_the_open_round_without_authorizing_another() {
     let (worker_id, credential, _socket, task_id) = claimed(&hub).await;
     let connection = hub
         .state()
-        .current_connection(&WorkerId::new(&worker_id))
+        .current_connection(&WorkerId::new(&worker_id).unwrap())
         .expect("live connection");
     let (status, body) = lifecycle(
         &hub,
@@ -251,7 +251,7 @@ async fn a_stale_gap_or_conflicting_lifecycle_report_is_rejected() {
     let (_worker_id, credential, _socket, task_id) = claimed(&hub).await;
     let connection = hub
         .state()
-        .current_connection(&WorkerId::new(&_worker_id))
+        .current_connection(&WorkerId::new(&_worker_id).unwrap())
         .expect("live connection");
 
     // A gap (starting at 2) is refused and commits nothing.
@@ -500,7 +500,7 @@ async fn an_append_after_round_guard_is_forwarded_to_the_worker() {
     let (worker_id, _credential, mut socket, task_id) = claimed(&hub).await;
     let connection = hub
         .state()
-        .current_connection(&WorkerId::new(&worker_id))
+        .current_connection(&WorkerId::new(&worker_id).unwrap())
         .expect("live connection");
     lifecycle(
         &hub,
@@ -560,7 +560,7 @@ async fn an_oversized_round_result_is_rejected_before_commit() {
     let (_worker_id, credential, _socket, task_id) = claimed(&hub).await;
     let connection = hub
         .state()
-        .current_connection(&WorkerId::new(&_worker_id))
+        .current_connection(&WorkerId::new(&_worker_id).unwrap())
         .expect("live connection");
     lifecycle(
         &hub,
@@ -596,7 +596,7 @@ async fn an_oversized_progress_report_is_rejected() {
     let (_worker_id, credential, _socket, task_id) = claimed(&hub).await;
     let connection = hub
         .state()
-        .current_connection(&WorkerId::new(&_worker_id))
+        .current_connection(&WorkerId::new(&_worker_id).unwrap())
         .expect("live connection");
     lifecycle(
         &hub,
@@ -631,7 +631,7 @@ async fn lifecycle_is_fenced_to_the_current_claiming_connection() {
     let (worker_id, credential, _socket, task_id) = claimed(&hub).await;
     let stale_connection = hub
         .state()
-        .current_connection(&WorkerId::new(&worker_id))
+        .current_connection(&WorkerId::new(&worker_id).unwrap())
         .expect("live connection");
 
     // Reconnect: the original token is superseded.

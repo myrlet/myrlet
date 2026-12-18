@@ -9,7 +9,7 @@ use protocol::{
     WorkerApprovalStatus, WorkerCredentials, WorkerId,
 };
 
-use crate::error::StoreError;
+use crate::error::{stored_id, StoreError};
 use crate::events::invalidation;
 use crate::settings::load_settings;
 use crate::workers::{
@@ -62,9 +62,6 @@ pub fn create_enrollment_code(
     suggested_worker_id: Option<&WorkerId>,
     now_ms: i64,
 ) -> Result<CreateEnrollmentCodeResponse, StoreError> {
-    if suggested_worker_id.is_some_and(|worker_id| !worker_id.is_canonical()) {
-        return Err(StoreError::invalid("suggestedWorkerId is not canonical"));
-    }
     let ttl = ttl_secs.unwrap_or(DEFAULT_TTL_SECS).clamp(1, MAX_TTL_SECS);
     let code = random_hex(ENROLLMENT_CODE_BYTES);
     let expires_at_ms = now_ms + (ttl as i64) * 1_000;
@@ -146,14 +143,11 @@ pub fn redeem_pairing_code(
     if expires_at_ms <= now_ms {
         return Err(StoreError::Unauthorized);
     }
-    let suggested = suggested.map(WorkerId::new);
+    let suggested = suggested
+        .map(|raw| stored_id::<WorkerId>("suggested_worker_id", raw))
+        .transpose()?;
     let worker_id = match &request.worker_id {
-        Some(worker_id) => {
-            if !worker_id.is_canonical() {
-                return Err(StoreError::invalid("workerId is not canonical"));
-            }
-            worker_id.clone()
-        }
+        Some(worker_id) => worker_id.clone(),
         None => match suggested {
             Some(worker_id) => worker_id,
             None => generate_unused_worker_id(&tx)?,
@@ -254,7 +248,7 @@ pub fn authenticate_worker(
         let matches: bool = stored.as_bytes().ct_eq(presented.as_bytes()).into();
         if matches && revoked == 0 {
             authenticated = Some(AuthenticatedWorker {
-                worker_id: WorkerId::new(worker_id),
+                worker_id: stored_id("workers.worker_id", worker_id)?,
                 permission_tier: parse_permission_tier(&tier)?,
             });
         }

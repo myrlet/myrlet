@@ -9,11 +9,11 @@ pub const WORKER: &str = "0000000000000000";
 pub const OTHER: &str = "1111111111110000";
 
 pub fn worker() -> WorkerId {
-    WorkerId::from(WORKER)
+    WorkerId::new(WORKER).unwrap()
 }
 
 pub fn other() -> WorkerId {
-    WorkerId::from(OTHER)
+    WorkerId::new(OTHER).unwrap()
 }
 
 pub fn inventory(capabilities: &[&str]) -> WorkerInventory {

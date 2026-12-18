@@ -253,7 +253,7 @@ async fn draft_authority_is_the_owner_tier_regardless_of_owner_assignment() {
         .unwrap();
     // A Worker-tier credential is refused no matter that it holds the matching owner field.
     let worker_tier = Coordinator::worker(
-        protocol::WorkerId::new("1234567890ABCDEF"),
+        protocol::WorkerId::new("1234567890ABCDEF").unwrap(),
         &worker_tier_token,
     );
     assert!(matches!(

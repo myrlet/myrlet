@@ -329,7 +329,7 @@ mod tests {
     #[test]
     fn the_run_record_uses_the_observed_spawn_and_end_times_from_the_record() {
         let mut record = LocalTaskRecord::new(
-            protocol::TaskId::new("XQT72FK80NG5SHTW"),
+            protocol::TaskId::new("XQT72FK80NG5SHTW").unwrap(),
             protocol::SlotId::new("slot-1"),
             protocol::ExecutorKind::Claude,
             std::path::PathBuf::from("/tmp/task_run"),
@@ -348,7 +348,7 @@ mod tests {
     fn unchanged_live_polls_are_suppressed_only_after_settlement() {
         let mut tracker = tracker();
         let record = LocalTaskRecord::new(
-            protocol::TaskId::new("XQT72FK80NG5SHTW"),
+            protocol::TaskId::new("XQT72FK80NG5SHTW").unwrap(),
             protocol::SlotId::new("slot-1"),
             protocol::ExecutorKind::Claude,
             std::path::PathBuf::from("/tmp/task_run"),
@@ -541,7 +541,7 @@ mod outcome_tests {
 
     fn record(finish_pending: bool) -> LocalTaskRecord {
         let mut record = LocalTaskRecord::new(
-            TaskId::new("PHD3KXCHQHW7159E"),
+            TaskId::new("PHD3KXCHQHW7159E").unwrap(),
             protocol::SlotId::new("slot-1"),
             protocol::ExecutorKind::Codex,
             std::path::PathBuf::from("/tmp/task_outcome"),

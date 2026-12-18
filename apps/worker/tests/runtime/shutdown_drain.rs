@@ -259,7 +259,7 @@ async fn shutdown_records_no_cancel_answer_and_a_later_real_cancel_signals() {
     // probe alone decides the true state.
     let record = TaskStore::open(home.worker_tasks_dir())
         .expect("store")
-        .get(&protocol::TaskId::new("CDD5NYYMD1MVK3KK"))
+        .get(&protocol::TaskId::new("CDD5NYYMD1MVK3KK").unwrap())
         .expect("retained Task record");
     assert!(
         record.cancel.is_none(),

@@ -34,7 +34,7 @@ fn record(home: &MyrletHome, task_id: &str) -> LocalTaskRecord {
     let dir = tasks_dir(home).join(task_id);
     ensure_private_dir(&dir).expect("task dir");
     LocalTaskRecord::new(
-        TaskId::new(task_id),
+        TaskId::new(task_id).unwrap(),
         SlotId::new("slot-1"),
         protocol::ExecutorKind::Process,
         dir,
@@ -50,13 +50,13 @@ fn settled_requires_acknowledged_finish_and_no_pending_intent() {
     task.mark_finish_acked();
     store.register_if_absent(task).expect("register");
     assert!(store
-        .get(&TaskId::new("VNVTTHBDERW3RZQY"))
+        .get(&TaskId::new("VNVTTHBDERW3RZQY").unwrap())
         .expect("registered")
         .settled());
 
     // An outstanding Progress intent keeps it unsettled.
     store
-        .update(&TaskId::new("VNVTTHBDERW3RZQY"), |record| {
+        .update(&TaskId::new("VNVTTHBDERW3RZQY").unwrap(), |record| {
             record.round_progress_mut(1).pending = Some(PendingProgress {
                 round_number: 1,
                 observed_at_ms: 1,
@@ -66,19 +66,19 @@ fn settled_requires_acknowledged_finish_and_no_pending_intent() {
         })
         .expect("update");
     assert!(!store
-        .get(&TaskId::new("VNVTTHBDERW3RZQY"))
+        .get(&TaskId::new("VNVTTHBDERW3RZQY").unwrap())
         .expect("registered")
         .settled());
 
     store
-        .update(&TaskId::new("VNVTTHBDERW3RZQY"), |record| {
+        .update(&TaskId::new("VNVTTHBDERW3RZQY").unwrap(), |record| {
             record.round_progress_mut(1).pending = None;
             record.finish = None;
         })
         .expect("update");
     assert!(
         !store
-            .get(&TaskId::new("VNVTTHBDERW3RZQY"))
+            .get(&TaskId::new("VNVTTHBDERW3RZQY").unwrap())
             .expect("registered")
             .settled(),
         "an unacknowledged Finish is never settled"
@@ -98,13 +98,15 @@ fn prune_removes_the_record_and_the_task_directory() {
     assert!(dir.exists());
 
     assert!(store
-        .prune(&TaskId::new("9A6VXQSWS9MCZ1JH"))
+        .prune(&TaskId::new("9A6VXQSWS9MCZ1JH").unwrap())
         .expect("prune"));
     assert!(!dir.exists(), "the per-Task directory is removed");
-    assert!(store.get(&TaskId::new("9A6VXQSWS9MCZ1JH")).is_none());
+    assert!(store
+        .get(&TaskId::new("9A6VXQSWS9MCZ1JH").unwrap())
+        .is_none());
     // A second prune is a harmless no-op.
     assert!(!store
-        .prune(&TaskId::new("9A6VXQSWS9MCZ1JH"))
+        .prune(&TaskId::new("9A6VXQSWS9MCZ1JH").unwrap())
         .expect("prune again"));
 }
 
@@ -171,7 +173,7 @@ async fn a_harness_archive_is_retained_until_confirmed_then_pruned() {
         let dir = tasks_dir(&unconfirmed_home).join("M8H67437QMXBV6S9");
         ensure_private_dir(&dir).expect("task dir");
         let mut task = LocalTaskRecord::new(
-            TaskId::new("M8H67437QMXBV6S9"),
+            TaskId::new("M8H67437QMXBV6S9").unwrap(),
             SlotId::new("slot-1"),
             protocol::ExecutorKind::Claude,
             dir,
@@ -205,7 +207,7 @@ async fn a_harness_archive_is_retained_until_confirmed_then_pruned() {
         let dir = tasks_dir(&confirmed_home).join("3VYZTSMF5E13Z6DN");
         ensure_private_dir(&dir).expect("task dir");
         let mut task = LocalTaskRecord::new(
-            TaskId::new("3VYZTSMF5E13Z6DN"),
+            TaskId::new("3VYZTSMF5E13Z6DN").unwrap(),
             SlotId::new("slot-1"),
             protocol::ExecutorKind::Claude,
             dir,
@@ -255,7 +257,7 @@ async fn a_normally_completed_task_releases_its_start_and_prunes_in_the_same_pro
 
     // The Task finishes and the Worker releases its held start stamp once the Finish is
     // acknowledged, even though the directory is still inside the retention window.
-    let task_id = TaskId::new("JNGSJHBHP3H7KFHB");
+    let task_id = TaskId::new("JNGSJHBHP3H7KFHB").unwrap();
     let finish_acked = eventually(
         || {
             execution::TaskStore::open(tasks_dir(&home))
@@ -343,7 +345,7 @@ async fn a_settled_task_is_retained_until_the_hub_archives_it() {
     );
     let stored = TaskStore::open(tasks_dir(&home))
         .expect("store")
-        .get(&TaskId::new("J26Z4NDZXC5XA3XQ"))
+        .get(&TaskId::new("J26Z4NDZXC5XA3XQ").unwrap())
         .expect("record");
     assert_eq!(
         stored.archived_at_ms, None,

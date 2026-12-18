@@ -229,7 +229,7 @@ mod tests {
     #[test]
     fn update_response_and_event_use_the_camel_case_shape() {
         let response = WorkerUpdateResponse {
-            worker_id: WorkerId::new("0000000000000000"),
+            worker_id: WorkerId::new("0000000000000000").unwrap(),
             permission_tier: PermissionTier::Owner,
             name: Some("builder".into()),
             roles: vec!["gpu".into()],
@@ -238,7 +238,7 @@ mod tests {
         assert_eq!(value["permissionTier"], "owner");
         assert_eq!(value["name"], "builder");
         let event = WorkerUpdatedPayload {
-            worker_id: WorkerId::new("0000000000000000"),
+            worker_id: WorkerId::new("0000000000000000").unwrap(),
             changed_fields: vec!["name".into()],
         };
         assert_eq!(

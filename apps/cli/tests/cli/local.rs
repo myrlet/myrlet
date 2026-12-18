@@ -30,13 +30,13 @@ fn context_reply() -> TaskContext {
         serde_json::from_value(json!({ "title": "Review", "prompt": "TASK-PROMPT" })).unwrap();
     let snapshot = ClaimContextSnapshot {
         space_id: SpaceId::new("general"),
-        worker_id: WorkerId::new("0000000000000000"),
+        worker_id: WorkerId::new("0000000000000000").unwrap(),
         hub_prompt: Some("HUB-PROMPT".into()),
         space_prompt: None,
         worker_prompt: Some("WORKER-PROMPT".into()),
     };
     TaskContext::new(
-        TaskId::new("R1DX502S605EFK24"),
+        TaskId::new("R1DX502S605EFK24").unwrap(),
         &snapshot,
         definition,
         protocol::TaskRuntimeFacts::new("/tmp/R1DX502S605EFK24".into(), Some(1)),

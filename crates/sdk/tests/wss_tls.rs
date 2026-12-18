@@ -73,7 +73,7 @@ async fn verify_wss_tls() {
     assert_eq!(socket.get_config().max_message_size, limit);
     assert_eq!(socket.get_config().max_frame_size, limit);
     let (mut sink, mut source) = socket.split();
-    let hello = hello_envelope(WorkerId::new("0000000000000TLS"));
+    let hello = hello_envelope(WorkerId::new("0000000000000001").unwrap());
     wss::send(&mut sink, &hello)
         .await
         .expect("send worker.hello over the verified channel");
@@ -135,7 +135,7 @@ async fn verify_ipv6_wss() {
         .await
         .expect("an IPv6 literal Hub must accept the verified connection");
     let (mut sink, mut source) = socket.split();
-    let hello = hello_envelope(WorkerId::new("0000000000000IP6"));
+    let hello = hello_envelope(WorkerId::new("0000000000000002").unwrap());
     wss::send(&mut sink, &hello)
         .await
         .expect("send worker.hello over IPv6");
@@ -430,7 +430,7 @@ async fn safe_endpoint_binds_origin_and_enforces_transport_policy() {
         let pki = issue_cert(dir.path(), "endpoint", "DNS:localhost,IP:127.0.0.1");
         let (hub_url, mut observed, _hub) = spawn_hub("127.0.0.1:0", &pki).await;
         let credentials = WorkerCredentials {
-            worker_id: WorkerId::new("0000000000000T1S"),
+            worker_id: WorkerId::new("0000000000000003").unwrap(),
             credential: CREDENTIAL.to_owned(),
         };
 
@@ -490,7 +490,7 @@ async fn safe_endpoint_binds_origin_and_enforces_transport_policy() {
             .expect("redirect target is a valid origin");
         let error = redirect
             .reporter()
-            .get_task(&TaskId::new("BXEGG8W34WTZTRM8"))
+            .get_task(&TaskId::new("BXEGG8W34WTZTRM8").unwrap())
             .await
             .expect_err("a 302 is not a successful Task read");
         assert!(
@@ -543,7 +543,7 @@ async fn safe_endpoint_binds_origin_and_enforces_transport_policy() {
         .expect("closed loopback port is a valid origin");
         let error = direct
             .reporter()
-            .get_task(&TaskId::new("BXEGG8W34WTZTRM8"))
+            .get_task(&TaskId::new("BXEGG8W34WTZTRM8").unwrap())
             .await
             .expect_err("the closed direct target must fail");
         for (key, value) in saved {

@@ -84,7 +84,7 @@ fn seed_finished_claude_task_with(
     body.push('\n');
     std::fs::write(dir.join("events.jsonl"), body).expect("events");
     let mut record = LocalTaskRecord::new(
-        TaskId::new(task_id),
+        TaskId::new(task_id).unwrap(),
         protocol::SlotId::new("slot-1"),
         protocol::ExecutorKind::Claude,
         dir,

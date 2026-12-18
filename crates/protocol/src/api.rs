@@ -5,7 +5,7 @@
 
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::id::{SpaceId, TaskId, WorkerId};
 use crate::snapshot::{SnapshotTaskSummary, SnapshotWorker};
@@ -141,7 +141,7 @@ pub struct TaskRoutingUpdate {
     pub required_capabilities: Option<Vec<String>>,
     #[serde(
         default,
-        deserialize_with = "present",
+        deserialize_with = "present_preferred_worker_id",
         skip_serializing_if = "Option::is_none"
     )]
     pub preferred_worker_id: Option<Option<WorkerId>>,
@@ -223,10 +223,27 @@ pub struct PendingTaskUpdate {
 /// distinguishable from an omitted field. Shared by every optional tri-state wire field.
 pub(crate) fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
-    D: serde::Deserializer<'de>,
+    D: Deserializer<'de>,
     T: Deserialize<'de>,
 {
     Option::<T>::deserialize(deserializer).map(Some)
+}
+
+/// The tri-state `preferredWorkerId` update keeps the body field name in its error.
+fn present_preferred_worker_id<'de, D>(
+    deserializer: D,
+) -> Result<Option<Option<WorkerId>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    match Option::<String>::deserialize(deserializer)? {
+        None => Ok(Some(None)),
+        Some(raw) => WorkerId::new(raw)
+            .map(|id| Some(Some(id)))
+            .map_err(|error| {
+                serde::de::Error::custom(format!("invalid `preferredWorkerId`: {error}"))
+            }),
+    }
 }
 
 /// Maximum accepted [`CancelTaskRequest::reason`] length in UTF-8 bytes.
@@ -377,10 +394,7 @@ impl TaskCursor {
     pub fn decode(raw: &str) -> Option<Self> {
         let (created, id) = raw.split_once(':')?;
         let created_at_ms = created.parse::<i64>().ok()?;
-        let id = TaskId::new(id);
-        if !id.is_canonical() {
-            return None;
-        }
+        let id = TaskId::new(id).ok()?;
         Some(Self { created_at_ms, id })
     }
 }
@@ -492,7 +506,7 @@ mod tests {
     #[test]
     fn pair_and_rotate_responses_use_the_canonical_credentials_wire_shape() {
         let credentials = WorkerCredentials {
-            worker_id: WorkerId::new("0000000000000000"),
+            worker_id: WorkerId::new("0000000000000000").unwrap(),
             credential: "bearer-plaintext".into(),
         };
         let wire = serde_json::to_value(&credentials).unwrap();
@@ -541,9 +555,9 @@ mod tests {
         .unwrap();
         assert_eq!(
             request.dependencies,
-            Some(vec![crate::Dependency::idle(TaskId::new(
-                "ABCDEFGHJKMNPQRT"
-            ))])
+            Some(vec![crate::Dependency::idle(
+                TaskId::new("ABCDEFGHJKMNPQRT").unwrap()
+            )])
         );
         assert!(request.routing.is_none());
         assert!(serde_json::from_str::<PendingTaskUpdate>(
@@ -608,7 +622,7 @@ mod tests {
     #[test]
     fn task_read_response_has_one_wire_shape_per_visibility() {
         let summary = RelatedTaskSummary {
-            id: TaskId::new("task_2"),
+            id: TaskId::new("ABCDEFGHJKMNPQRT").unwrap(),
             parent_task_id: None,
             depth: 1,
             dependencies: Vec::new(),
@@ -620,7 +634,7 @@ mod tests {
             summary: summary.clone(),
         })
         .unwrap();
-        assert_eq!(value["summary"]["id"], "task_2");
+        assert_eq!(value["summary"]["id"], "ABCDEFGHJKMNPQRT");
         assert!(value.get("task").is_none());
         assert!(value.get("related").is_none());
         assert!(value.get("executionState").is_none());
@@ -657,7 +671,7 @@ mod tests {
         // The full variant carries only the record plus its related list now; live control
         // availability is a record fact (`controlAvailable`), not a separate sample.
         let summary = RelatedTaskSummary {
-            id: TaskId::new("task_1"),
+            id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             parent_task_id: None,
             depth: 1,
             dependencies: Vec::new(),

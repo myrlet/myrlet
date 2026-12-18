@@ -544,7 +544,7 @@ async fn a_re_adopted_manual_task_with_lost_control_is_never_observed_as_idle() 
     });
     {
         let store = execution::TaskStore::open(home.worker_tasks_dir()).unwrap();
-        let task_id = protocol::TaskId::new(TASK);
+        let task_id = protocol::TaskId::new(TASK).unwrap();
         let task_dir = store.task_dir(&task_id).unwrap();
         let mut record = execution::LocalTaskRecord::new(
             task_id,

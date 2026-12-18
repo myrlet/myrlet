@@ -31,7 +31,7 @@ pub fn progress_report(
 pub fn stored_record(home: &MyrletHome, task_id: &str) -> Option<execution::LocalTaskRecord> {
     TaskStore::open(home.worker_tasks_dir())
         .ok()
-        .and_then(|store| store.get(&TaskId::new(task_id)))
+        .and_then(|store| store.get(&TaskId::new(task_id).unwrap()))
 }
 
 /// Occupied Slots as recorded in the durable per-Task `task.json` files.

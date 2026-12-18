@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn credentials_debug_redacts_the_bearer() {
         let credentials = WorkerCredentials {
-            worker_id: WorkerId::new("0000000000000000"),
+            worker_id: WorkerId::new("0000000000000000").unwrap(),
             credential: "secret-token".into(),
         };
         let debug = format!("{credentials:?}");

@@ -235,7 +235,7 @@ async fn reporter_fences_progress_and_finish_with_the_connection_token() {
     let mut hub = support::start().await;
     let http = build_http_client(None).expect("http client");
     let reporter = HubReporter::new(hub.url.clone(), CREDENTIAL, http.clone());
-    let task_id = TaskId::new("Q8DVKZVVB8V065P9");
+    let task_id = TaskId::new("Q8DVKZVVB8V065P9").unwrap();
     let progress = support::progress_report(10, 1, "step one", 8);
 
     let receipt = reporter
@@ -300,7 +300,11 @@ async fn an_undecodable_success_reply_is_not_a_retryable_transport_failure() {
     };
 
     let error = reporter
-        .post_result(CONNECTION_ID, &TaskId::new("Q8DVKZVVB8V065P9"), &request)
+        .post_result(
+            CONNECTION_ID,
+            &TaskId::new("Q8DVKZVVB8V065P9").unwrap(),
+            &request,
+        )
         .await
         .expect_err("the reply body is not a Result receipt");
     assert!(matches!(error, ReportError::Decode(_)), "{error}");

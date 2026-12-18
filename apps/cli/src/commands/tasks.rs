@@ -8,7 +8,7 @@ use protocol::{
     TaskControlReply, TaskDefinition, TaskId, TaskListQuery, TaskReadResponse, TriggerTaskRequest,
 };
 
-use super::{new_key, read_json, render, runtime, runtime_idempotent};
+use super::{new_key, parse_task_id, read_json, render, runtime, runtime_idempotent};
 use crate::args::{CreateCommand, TasksCommand, UpdateCommand};
 use crate::output;
 use crate::CliError;
@@ -31,7 +31,10 @@ pub(super) async fn show<W: Write>(
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
-    let read = client.get_task(&TaskId::new(id)).await.map_err(runtime)?;
+    let read = client
+        .get_task(&parse_task_id(&id)?)
+        .await
+        .map_err(runtime)?;
     render(stdout, &read, json, |out| output::task_read(out, &read))
 }
 
@@ -44,7 +47,7 @@ pub(super) async fn show_round<W: Write>(
     stdout: &mut W,
 ) -> Result<(), CliError> {
     let detail = client
-        .round(&TaskId::new(id), number)
+        .round(&parse_task_id(&id)?, number)
         .await
         .map_err(runtime)?;
     render(stdout, &detail, json, |out| {
@@ -75,7 +78,7 @@ pub(super) async fn update<W: Write>(
             "internal error: non-Task update routed to Task execution".into(),
         ));
     };
-    let task_id = TaskId::new(id);
+    let task_id = parse_task_id(&id)?;
     // `--file` carries any editable field as a JSON `PendingTaskUpdate`; the dedicated flags
     // override the same fields from the file.
     let mut update: PendingTaskUpdate = match file {
@@ -182,28 +185,28 @@ pub(super) async fn coordinate<W: Write>(
             limit,
         } => {
             let tree = client
-                .get_task_tree(&TaskId::new(id), direction, max_depth, limit)
+                .get_task_tree(&parse_task_id(&id)?, direction, max_depth, limit)
                 .await
                 .map_err(runtime)?;
             render(stdout, &tree, json, |out| output::task_tree(out, &tree))
         }
         TasksCommand::Activity { id, after, limit } => {
             let page = client
-                .get_task_activity(&TaskId::new(id), after, limit)
+                .get_task_activity(&parse_task_id(&id)?, after, limit)
                 .await
                 .map_err(runtime)?;
             render(stdout, &page, json, |out| output::task_activity(out, &page))
         }
         TasksCommand::Rounds { id, after, limit } => {
             let page = client
-                .rounds(&TaskId::new(id), after, limit)
+                .rounds(&parse_task_id(&id)?, after, limit)
                 .await
                 .map_err(runtime)?;
             render(stdout, &page, json, |out| output::round_list(out, &page))
         }
         TasksCommand::Eligibility { id } => {
             let eligibility = client
-                .get_task_eligibility(&TaskId::new(id))
+                .get_task_eligibility(&parse_task_id(&id)?)
                 .await
                 .map_err(runtime)?;
             render(stdout, &eligibility, json, |out| {
@@ -237,7 +240,7 @@ pub(super) async fn coordinate<W: Write>(
             id,
             idempotency_key,
         } => {
-            let source_id = TaskId::new(id);
+            let source_id = parse_task_id(&id)?;
             let read = client.get_task(&source_id).await.map_err(runtime)?;
             let source = match read {
                 TaskReadResponse::Full { task, .. } => task,
@@ -286,7 +289,7 @@ pub(super) async fn coordinate<W: Write>(
         } => {
             let key = idempotency_key.unwrap_or_else(new_key);
             let response = client
-                .trigger_task(&key, &TaskId::new(id), &TriggerTaskRequest {})
+                .trigger_task(&key, &parse_task_id(&id)?, &TriggerTaskRequest {})
                 .await
                 .map_err(|error| runtime_idempotent(error, &key))?;
             render(stdout, &response, json, |out| {
@@ -301,7 +304,7 @@ pub(super) async fn coordinate<W: Write>(
             let key = idempotency_key.unwrap_or_else(new_key);
             let request = CancelTaskRequest { reason };
             let record = client
-                .cancel_task(&key, &TaskId::new(id), &request)
+                .cancel_task(&key, &parse_task_id(&id)?, &request)
                 .await
                 .map_err(|error| runtime_idempotent(error, &key))?;
             render(stdout, &record, json, |out| {
@@ -314,7 +317,7 @@ pub(super) async fn coordinate<W: Write>(
         } => {
             let key = idempotency_key.unwrap_or_else(new_key);
             let record = client
-                .take_ownership(&key, &TaskId::new(id))
+                .take_ownership(&key, &parse_task_id(&id)?)
                 .await
                 .map_err(|error| runtime_idempotent(error, &key))?;
             render(stdout, &record, json, |out| {
@@ -327,7 +330,7 @@ pub(super) async fn coordinate<W: Write>(
             wait,
             timeout_seconds,
         } => {
-            let task_id = TaskId::new(id);
+            let task_id = parse_task_id(&id)?;
             let reply = match super::control_retry::send_append(client, &task_id, &request).await {
                 Ok(reply) => reply,
                 // With --wait an ambiguous control failure is a machine-readable
@@ -335,7 +338,7 @@ pub(super) async fn coordinate<W: Write>(
                 Err(error) if wait => {
                     let receipt = output::AppendWaitReceipt {
                         task_id: task_id.to_string(),
-                        request_id: request.request_id.clone(),
+                        request_id: request.request_id().to_owned(),
                         outcome: output::AppendOutcome::Uncertain,
                         round: None,
                         reason: Some(error.to_string()),
@@ -344,7 +347,7 @@ pub(super) async fn coordinate<W: Write>(
                         .map_err(|error| CliError::Runtime(error.to_string()))?;
                     return Err(CliError::Runtime(format!(
                         "the control request outcome is uncertain; repeat it with --request-id {}",
-                        request.request_id
+                        request.request_id()
                     )));
                 }
                 Err(error) => return Err(runtime(error)),
@@ -356,10 +359,10 @@ pub(super) async fn coordinate<W: Write>(
             render(stdout, &reply, json, |out| {
                 output::task_control(out, &reply)
             })?;
-            control_exit(&reply, request.after_round, &task_id)
+            control_exit(&reply, request.after_round(), &task_id)
         }
         TasksCommand::Pause { id, request } => {
-            let task_id = TaskId::new(id);
+            let task_id = parse_task_id(&id)?;
             let reply = client
                 .control_task(&task_id, &request)
                 .await
@@ -371,7 +374,7 @@ pub(super) async fn coordinate<W: Write>(
             control_exit(&reply, None, &task_id)
         }
         TasksCommand::Close { id, request } => {
-            let task_id = TaskId::new(id);
+            let task_id = parse_task_id(&id)?;
             let reply = client
                 .control_task(&task_id, &request)
                 .await
@@ -437,8 +440,8 @@ fn validate_control_reply(
     request: &protocol::TaskControlRequest,
 ) -> Result<(), CliError> {
     if &reply.task_id != task_id
-        || reply.request_id != request.request_id
-        || reply.operation != request.operation
+        || reply.request_id != request.request_id()
+        || reply.operation != request.operation()
     {
         return Err(CliError::Runtime(
             "the Hub reply does not match the request and Task it answers".to_string(),

@@ -13,7 +13,7 @@ fn task_record(tasks: &Path, id: &str) -> LocalTaskRecord {
     let dir = tasks.join(id);
     ensure_private_dir(&dir).unwrap();
     LocalTaskRecord::new(
-        TaskId::new(id),
+        TaskId::new(id).unwrap(),
         SlotId::new("slot-1"),
         ExecutorKind::Process,
         dir,
@@ -130,7 +130,9 @@ fn recovery_releases_confirmed_copies_and_keeps_abandoned_staging() {
     let store = TaskStore::open(tasks).expect("reopen");
     store.reconcile_deliverables().expect("reconcile");
 
-    let loaded = store.get(&TaskId::new("5TAK5W8A35EV69NH")).expect("record");
+    let loaded = store
+        .get(&TaskId::new("5TAK5W8A35EV69NH").unwrap())
+        .expect("record");
     assert_eq!(
         loaded
             .deliverable_artifacts
@@ -166,11 +168,11 @@ fn a_confirmed_only_record_can_be_pruned_after_recovery() {
     let store = TaskStore::open(tasks).expect("reopen");
     store.reconcile_deliverables().expect("reconcile");
     assert!(store
-        .get(&TaskId::new("9A6VXQSWS9MCZ1JH"))
+        .get(&TaskId::new("9A6VXQSWS9MCZ1JH").unwrap())
         .is_some_and(|record| record.settled()));
     assert!(
         store
-            .prune(&TaskId::new("9A6VXQSWS9MCZ1JH"))
+            .prune(&TaskId::new("9A6VXQSWS9MCZ1JH").unwrap())
             .expect("prune"),
         "a settled Task directory is removable"
     );

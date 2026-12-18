@@ -138,7 +138,6 @@ mod tests {
     use axum::http::StatusCode;
     use axum::routing::post;
     use axum::{Json, Router};
-    use protocol::ControlOperation;
     use serde_json::{json, Value};
     use tokio::net::TcpListener;
 
@@ -151,10 +150,9 @@ mod tests {
     }
 
     fn request() -> TaskControlRequest {
-        TaskControlRequest {
+        TaskControlRequest::Append {
             request_id: "req_retry".into(),
-            operation: ControlOperation::Append,
-            message: Some("continue".into()),
+            message: "continue".into(),
             after_round: None,
         }
     }
@@ -209,7 +207,7 @@ mod tests {
         })
         .await;
         let client = Client::new(url, "token").unwrap();
-        let task_id = TaskId::new("R1DX502S605EFK24");
+        let task_id = TaskId::new("R1DX502S605EFK24").unwrap();
         let reply = send_append_with_policy(&client, &task_id, &request(), policy(300, 20))
             .await
             .expect("slow success");
@@ -239,7 +237,7 @@ mod tests {
         })
         .await;
         let client = Client::new(url, "token").unwrap();
-        let task_id = TaskId::new("R1DX502S605EFK24");
+        let task_id = TaskId::new("R1DX502S605EFK24").unwrap();
         let reply = send_append_with_policy(&client, &task_id, &request(), policy(300, 100))
             .await
             .expect("retried to accepted");
@@ -257,7 +255,7 @@ mod tests {
         })
         .await;
         let client = Client::new(url, "token").unwrap();
-        let task_id = TaskId::new("R1DX502S605EFK24");
+        let task_id = TaskId::new("R1DX502S605EFK24").unwrap();
         let error = send_append_with_policy(&client, &task_id, &request(), policy(300, 100))
             .await
             .expect_err("a non-Hub 503 is permanent");
@@ -288,7 +286,7 @@ mod tests {
         })
         .await;
         let client = Client::new(url, "token").unwrap();
-        let task_id = TaskId::new("R1DX502S605EFK24");
+        let task_id = TaskId::new("R1DX502S605EFK24").unwrap();
         let reply = send_append_with_policy(&client, &task_id, &request(), policy(300, 25))
             .await
             .expect("returns the proven busy reply");
@@ -306,7 +304,7 @@ mod tests {
         })
         .await;
         let client = Client::new(url, "token").unwrap();
-        let task_id = TaskId::new("R1DX502S605EFK24");
+        let task_id = TaskId::new("R1DX502S605EFK24").unwrap();
         let error = send_append_with_policy(&client, &task_id, &request(), policy(30, 100))
             .await
             .expect_err("timed out attempt is uncertain");

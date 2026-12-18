@@ -160,7 +160,7 @@ mod tests {
 
     fn summary(number: u32, ended: Option<i64>) -> RoundSummary {
         RoundSummary {
-            task_id: TaskId::new("ABCDEFGHJKMNPQRS"),
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             number,
             started_at_ms: 1_797_120_000_000,
             ended_at_ms: ended,

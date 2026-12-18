@@ -132,14 +132,14 @@ async fn a_replay_store_failure_closes_the_session() {
         .expect("break the replay read");
 
     let (mut socket, _) = hub
-        .connect_with_retained(&worker_id, &credential, vec!["task_pending".to_owned()])
+        .connect_with_retained(&worker_id, &credential, vec!["ABCDEFGHJKMNPQRS".to_owned()])
         .await;
 
     assert!(
         is_closed(&mut socket).await,
         "a failed cancel replay must close the session, not enter the lease loop"
     );
-    let worker = WorkerId::new(worker_id.clone());
+    let worker = WorkerId::new(worker_id.clone()).unwrap();
     let state = hub.state.as_ref().expect("the test Hub state");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     while state.is_online(&worker) {

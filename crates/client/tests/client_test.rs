@@ -114,7 +114,7 @@ async fn create_task_sends_bearer_and_idempotency_key() {
             .unwrap();
 
     let record = client.create_task("key-1", &def).await.unwrap();
-    assert_eq!(record.id, TaskId::new("ABCDEFGHJKMNPQRS"));
+    assert_eq!(record.id, TaskId::new("ABCDEFGHJKMNPQRS").unwrap());
     assert_eq!(
         *captured.0.lock().unwrap(),
         vec![("Bearer admin-token".to_string(), "key-1".to_string())]
@@ -154,7 +154,7 @@ async fn hub_errors_map_to_typed_client_errors() {
     assert!(!error.is_retryable());
 
     let error = client
-        .get_task(&TaskId::new("ABCDEFGHJKMNPQRS"))
+        .get_task(&TaskId::new("ABCDEFGHJKMNPQRS").unwrap())
         .await
         .unwrap_err();
     assert!(matches!(error, ClientError::Http { status: 410, .. }));
@@ -323,27 +323,13 @@ async fn path_segments_that_could_escape_the_route_are_rejected_client_side() {
     bad.push("a".repeat(129));
 
     for raw in bad {
+        assert!(TaskId::new(raw.as_str()).is_err(), "Task ID {raw:?}");
+        assert!(WorkerId::new(raw.as_str()).is_err(), "Worker ID {raw:?}");
         let rejected = || {
             Err(ClientError::InvalidArgument(
                 "the value is not a canonical identifier for its kind".to_string(),
             ))
         };
-        assert_eq!(
-            client
-                .get_task(&TaskId::new(raw.as_str()))
-                .await
-                .map(|_| ()),
-            rejected(),
-            "Task ID {raw:?}"
-        );
-        assert_eq!(
-            client
-                .get_worker(&WorkerId::new(raw.as_str()))
-                .await
-                .map(|_| ()),
-            rejected(),
-            "Worker ID {raw:?}"
-        );
         assert_eq!(
             client
                 .get_space(&SpaceId::new(raw.as_str()))
@@ -610,18 +596,21 @@ async fn valid_ids_and_capability_names_still_reach_the_hub() {
     let client = Client::new(spawn(app).await, "admin-token").unwrap();
 
     let read = client
-        .get_task(&TaskId::new("ABCDEFGHJKMNPQRT"))
+        .get_task(&TaskId::new("ABCDEFGHJKMNPQRT").unwrap())
         .await
         .unwrap();
     let protocol::TaskReadResponse::Full { task, .. } = read else {
         panic!("the stub returns a full Task");
     };
-    assert_eq!(task.id, TaskId::new("ABCDEFGHJKMNPQRS"));
+    assert_eq!(task.id, TaskId::new("ABCDEFGHJKMNPQRS").unwrap());
     let worker = client
-        .get_worker(&WorkerId::new("0000000000000000"))
+        .get_worker(&WorkerId::new("0000000000000000").unwrap())
         .await
         .unwrap();
-    assert_eq!(worker.worker.worker_id, WorkerId::new("0000000000000000"));
+    assert_eq!(
+        worker.worker.worker_id,
+        WorkerId::new("0000000000000000").unwrap()
+    );
     let space = client
         .get_space(&SpaceId::new("build+ops:prod"))
         .await
@@ -707,16 +696,16 @@ async fn ownership_and_activity_use_the_task_scoped_routes() {
     let client = Client::new(spawn(app).await, "admin-token").unwrap();
 
     let taken = client
-        .take_ownership("owner-key", &TaskId::new("ABCDEFGHJKMNPQRS"))
+        .take_ownership("owner-key", &TaskId::new("ABCDEFGHJKMNPQRS").unwrap())
         .await
         .unwrap();
-    assert_eq!(taken.id, TaskId::new("ABCDEFGHJKMNPQRS"));
+    assert_eq!(taken.id, TaskId::new("ABCDEFGHJKMNPQRS").unwrap());
 
     let page = client
-        .get_task_activity(&TaskId::new("ABCDEFGHJKMNPQRS"), Some(4), Some(10))
+        .get_task_activity(&TaskId::new("ABCDEFGHJKMNPQRS").unwrap(), Some(4), Some(10))
         .await
         .unwrap();
-    assert_eq!(page.task_id, TaskId::new("ABCDEFGHJKMNPQRS"));
+    assert_eq!(page.task_id, TaskId::new("ABCDEFGHJKMNPQRS").unwrap());
     assert_eq!(page.items.len(), 2);
     assert_eq!(page.next_seq, Some(2));
     assert!(page.truncated);
@@ -784,7 +773,7 @@ async fn worker_update_and_capabilities_use_the_contract_routes() {
 
     let updated = client
         .update_worker(
-            &WorkerId::new("0000000000000000"),
+            &WorkerId::new("0000000000000000").unwrap(),
             &WorkerUpdateRequest {
                 permission_tier: Some(PermissionTier::Owner),
                 name: Some("builder".into()),
@@ -874,7 +863,7 @@ async fn list_tasks_builds_a_filtered_cursor_query_and_reads_stats() {
     let query = protocol::TaskListQuery {
         status: Some(protocol::TaskStatus::Queued),
         space_id: Some(protocol::SpaceId::new("build+ops:prod")),
-        claimed_worker_id: Some(WorkerId::new("0000000000000000")),
+        claimed_worker_id: Some(WorkerId::new("0000000000000000").unwrap()),
         limit: Some(25),
         cursor: Some("1764070000000:ABCDEFGHJKMNPQRS".into()),
         ..Default::default()
@@ -939,7 +928,7 @@ async fn a_download_writer_failure_is_local_not_transport() {
 
     let error = client
         .download_artifact(
-            &TaskId::new("ABCDEFGHJKMNPQRS"),
+            &TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             "art_1",
             &mut FailingWriter,
         )

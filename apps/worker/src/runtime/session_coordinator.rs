@@ -236,7 +236,7 @@ mod tests {
 
     fn claim(task: &str) -> PendingClaim {
         PendingClaim::new(ClaimTaskRequest {
-            task_id: TaskId::new(task),
+            task_id: TaskId::new(task).unwrap(),
             slot_id: SlotId::new("slot-1"),
             executor_kind: None,
         })
@@ -344,7 +344,10 @@ mod tests {
         let replay = coordinator
             .begin_attempt()
             .expect("an unknown claim replays even while draining");
-        assert_eq!(replay.request.task_id, TaskId::new("GRRCC7P34AM59F7W"));
+        assert_eq!(
+            replay.request.task_id,
+            TaskId::new("GRRCC7P34AM59F7W").unwrap()
+        );
         assert_eq!(replay.connection_id, "conn_a");
     }
 }

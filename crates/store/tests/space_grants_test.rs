@@ -201,7 +201,7 @@ async fn grants_are_ordered_admin_managed_and_general_is_implicit() {
         store
             .put_space_grant(
                 ops.clone(),
-                WorkerId::new("ZZZZZZZZZZZZZZZZ"),
+                WorkerId::new("ZZZZZZZZZZZZZZZZ").unwrap(),
                 grant(SpaceAccessLevel::Read),
                 T0,
             )
@@ -252,7 +252,7 @@ async fn shared_space_capabilities_cannot_bypass_claim_admission() {
             .unwrap_err();
         assert!(matches!(error, StoreError::NotFound), "{error:?}");
     }
-    let missing = TaskId::new("0000000000000000");
+    let missing = TaskId::new("0000000000000000").unwrap();
     let error = store
         .claim_task(worker.clone(), claim(&missing), T0)
         .await

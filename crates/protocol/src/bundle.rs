@@ -1,7 +1,7 @@
 //! Atomic Task Bundle import: up to 100 Tasks with bundle-local references.
 
 use crate::id::TaskId;
-use crate::task::{TaskDefinition, TaskValidationError};
+use crate::task::{TaskDefinition, TaskReference, TaskValidationError};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use thiserror::Error;
@@ -16,7 +16,7 @@ pub const MAX_TREE_DEPTH: u8 = 5;
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TaskBundleImportRequest {
-    pub tasks: Vec<TaskDefinition>,
+    pub tasks: Vec<TaskDefinition<TaskReference>>,
 }
 
 /// Bundle import response with resolved local references and receipts in input order.
@@ -38,12 +38,12 @@ impl TaskBundleImportRequest {
         }
         let mut refs: HashMap<&str, usize> = HashMap::with_capacity(self.tasks.len());
         for (index, task) in self.tasks.iter().enumerate() {
-            task.validate()
+            task.validate_bundle()
                 .map_err(|source| BundleValidationError::InvalidTask(index, source))?;
             let Some(client_ref) = task.client_ref.as_deref() else {
                 continue;
             };
-            if TaskId::new(client_ref).is_canonical() {
+            if TaskId::new(client_ref).is_ok() {
                 return Err(BundleValidationError::ReservedClientRef(
                     client_ref.to_owned(),
                 ));
@@ -154,9 +154,9 @@ pub enum BundleValidationError {
     #[error("task at index {0} exceeds the maximum tree depth")]
     DepthExceeded(usize),
     #[error("task at index {0} depends on non-sibling task {1}")]
-    NonSiblingDependency(usize, TaskId),
+    NonSiblingDependency(usize, TaskReference),
     #[error("task at index {0} depends on task {1} in another Space")]
-    CrossSpaceDependency(usize, TaskId),
+    CrossSpaceDependency(usize, TaskReference),
     #[error("task at index {0} participates in a dependency cycle")]
     DependencyCycle(usize),
 }
@@ -164,14 +164,29 @@ pub enum BundleValidationError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::task::DependencyCondition;
     use BundleValidationError as E;
 
-    fn task(client_ref: &str, parent: Option<&str>) -> TaskDefinition {
-        let mut task: TaskDefinition = serde_json::from_value(serde_json::json!({
+    fn reference(raw: &str) -> TaskReference {
+        match TaskId::new(raw) {
+            Ok(id) => TaskReference::TaskId(id),
+            Err(_) => TaskReference::ClientRef(raw.to_owned()),
+        }
+    }
+
+    fn dependency(raw: &str) -> crate::Dependency<TaskReference> {
+        crate::Dependency {
+            task_id: reference(raw),
+            condition: DependencyCondition::Finished,
+        }
+    }
+
+    fn task(client_ref: &str, parent: Option<&str>) -> TaskDefinition<TaskReference> {
+        let mut task: TaskDefinition<TaskReference> = serde_json::from_value(serde_json::json!({
             "clientRef": client_ref, "title": client_ref, "prompt": "p"
         }))
         .unwrap();
-        task.parent_task_id = parent.map(TaskId::from);
+        task.parent_task_id = parent.map(reference);
         task
     }
 
@@ -183,7 +198,7 @@ mod tests {
     #[test]
     fn accepts_valid_and_rejects_bad_references_and_excess_depth() {
         let mut child = task("child", Some("root"));
-        child.dependencies = vec![crate::Dependency::finished(TaskId::from("sibling"))];
+        child.dependencies = vec![dependency("sibling")];
         let valid = vec![task("root", None), child, task("sibling", Some("root"))];
         assert_eq!(TaskBundleImportRequest { tasks: valid }.validate(), Ok(()));
         let duplicate = check(vec![("a", None), ("a", None)]);
@@ -201,7 +216,7 @@ mod tests {
     /// bundle reports it as an invalid task rather than carrying a second, redundant rule.
     #[test]
     fn an_empty_client_ref_is_reported_as_an_invalid_task() {
-        let mut blank: TaskDefinition = serde_json::from_value(serde_json::json!({
+        let mut blank: TaskDefinition<TaskReference> = serde_json::from_value(serde_json::json!({
             "title": "z", "prompt": "p"
         }))
         .unwrap();
@@ -227,15 +242,15 @@ mod tests {
     #[test]
     fn rejects_non_sibling_and_cyclic_dependencies() {
         let mut other = task("other", None);
-        other.dependencies = vec![crate::Dependency::finished(TaskId::from("child"))];
+        other.dependencies = vec![dependency("child")];
         let bundle = vec![task("root", None), task("child", Some("root")), other];
         let error = TaskBundleImportRequest { tasks: bundle }.validate();
-        let expected = E::NonSiblingDependency(2, TaskId::from("child"));
+        let expected = E::NonSiblingDependency(2, reference("child"));
         assert_eq!(error, Err(expected));
         let mut first = task("first", Some("root"));
         let mut second = task("second", Some("root"));
-        first.dependencies = vec![crate::Dependency::finished(TaskId::from("second"))];
-        second.dependencies = vec![crate::Dependency::finished(TaskId::from("first"))];
+        first.dependencies = vec![dependency("second")];
+        second.dependencies = vec![dependency("first")];
         let bundle = vec![task("root", None), first, second];
         let error = TaskBundleImportRequest { tasks: bundle }.validate();
         assert_eq!(error, Err(E::DependencyCycle(1)));
@@ -243,11 +258,11 @@ mod tests {
         // Dependencies must stay in the same Space even when both are siblings.
         let mut cross = task("cross", None);
         cross.space_id = crate::SpaceId::new("other");
-        cross.dependencies = vec![crate::Dependency::finished(TaskId::from("root"))];
+        cross.dependencies = vec![dependency("root")];
         let bundle = vec![task("root", None), cross];
         assert_eq!(
             TaskBundleImportRequest { tasks: bundle }.validate(),
-            Err(E::CrossSpaceDependency(1, TaskId::from("root")))
+            Err(E::CrossSpaceDependency(1, reference("root")))
         );
     }
 }

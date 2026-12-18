@@ -242,7 +242,7 @@ async fn a_revoked_worker_can_no_longer_report_on_its_claim() {
             .is_none(),
         "a revoked Worker's retained claim grants no read visibility"
     );
-    let missing = TaskId::new("0000000000000000");
+    let missing = TaskId::new("0000000000000000").unwrap();
     for id in [&task.id, &missing] {
         let claim = store.claim_task(worker_id.clone(), claim(id), T0).await;
         assert!(
@@ -317,7 +317,7 @@ async fn missing_tasks_and_foreign_claims_are_indistinguishable_for_reports() {
         .await
         .unwrap();
     let (other_worker, _) = pair_as(&store, OTHER).await;
-    let missing = TaskId::new("0000000000000000");
+    let missing = TaskId::new("0000000000000000").unwrap();
     let dir = tempfile::tempdir().unwrap();
     let artifact_root = dir.path().join("artifacts");
 

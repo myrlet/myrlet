@@ -315,7 +315,7 @@ mod tests {
 
     #[test]
     fn every_failure_outcome_is_logged_and_benign_outcomes_stay_silent() {
-        let task = TaskId::new("BXEGG8W34WTZTRM8");
+        let task = TaskId::new("BXEGG8W34WTZTRM8").unwrap();
         for outcome in [
             ProgressOutcome::Invalid("progress file is not a valid Progress document".into()),
             ProgressOutcome::Storage("disk full".into()),
@@ -339,7 +339,7 @@ mod tests {
 
     fn record() -> LocalTaskRecord {
         LocalTaskRecord::new(
-            TaskId::new("BXEGG8W34WTZTRM8"),
+            TaskId::new("BXEGG8W34WTZTRM8").unwrap(),
             SlotId::new("slot-1"),
             ExecutorKind::Process,
             PathBuf::from("/tmp/BXEGG8W34WTZTRM8"),

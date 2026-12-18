@@ -10,7 +10,7 @@ use crate::deliverable::Deliverable;
 use crate::id::{is_space_id, SlotId, SpaceId, TaskId, WorkerId};
 use crate::inventory::{ExecutorKind, WorkerInventory};
 use crate::round::RoundStats;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
 use thiserror::Error;
 
@@ -244,9 +244,22 @@ wire_tokens! {
 pub struct TaskRouting {
     #[serde(default)]
     pub required_capabilities: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_optional_worker_id")]
     pub preferred_worker_id: Option<WorkerId>,
     pub preferred_role: Option<String>,
     pub preferred_executor_kind: Option<ExecutorKind>,
+}
+
+fn deserialize_optional_worker_id<'de, D>(deserializer: D) -> Result<Option<WorkerId>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    match Option::<String>::deserialize(deserializer)? {
+        None => Ok(None),
+        Some(raw) => WorkerId::new(raw).map(Some).map_err(|error| {
+            serde::de::Error::custom(format!("invalid `preferredWorkerId`: {error}"))
+        }),
+    }
 }
 
 impl TaskRouting {
@@ -301,17 +314,75 @@ wire_tokens! {
     }
 }
 
+/// One reference to a Task on the wire.
+///
+/// A submitted Task names a canonical Hub [`TaskId`]; inside a Task Bundle, parent and
+/// sibling dependency references may instead name a bundle-local `clientRef`. Both use the
+/// same JSON string shape and are resolved before persistence.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TaskReference {
+    TaskId(TaskId),
+    ClientRef(String),
+}
+
+impl TaskReference {
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::TaskId(id) => id.as_str(),
+            Self::ClientRef(reference) => reference,
+        }
+    }
+}
+
+impl Serialize for TaskReference {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for TaskReference {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Ok(match TaskId::new(&raw) {
+            Ok(id) => Self::TaskId(id),
+            Err(_) => Self::ClientRef(raw),
+        })
+    }
+}
+
+impl std::fmt::Display for TaskReference {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl AsRef<str> for TaskReference {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
 /// One declared sibling dependency and the condition that satisfies it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Dependency {
-    pub task_id: TaskId,
+#[serde(
+    rename_all = "camelCase",
+    deny_unknown_fields,
+    bound(serialize = "R: Serialize", deserialize = "R: Deserialize<'de>")
+)]
+pub struct Dependency<R = TaskId> {
+    pub task_id: R,
     /// Omitted means `finished`, preserving the original dependency contract.
     #[serde(default)]
     pub condition: DependencyCondition,
 }
 
-impl Dependency {
+impl Dependency<TaskId> {
     pub fn finished(task_id: TaskId) -> Self {
         Self {
             task_id,
@@ -327,7 +398,7 @@ impl Dependency {
     }
 }
 
-impl std::fmt::Display for Dependency {
+impl<R: std::fmt::Display> std::fmt::Display for Dependency<R> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.condition {
             DependencyCondition::Finished => write!(formatter, "{}", self.task_id),
@@ -337,16 +408,23 @@ impl std::fmt::Display for Dependency {
 }
 
 /// Immutable client-supplied fields; Hub owns identity, status, and timestamps.
+///
+/// The reference parameter is `TaskId` for submitted definitions and `TaskReference` for
+/// raw bundle entries, whose parent and dependency fields may name a bundle-local `clientRef`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TaskDefinition {
+#[serde(
+    rename_all = "camelCase",
+    deny_unknown_fields,
+    bound(serialize = "R: Serialize", deserialize = "R: Deserialize<'de>")
+)]
+pub struct TaskDefinition<R = TaskId> {
     #[serde(default)]
     pub kind: TaskKind,
     pub client_ref: Option<String>,
-    pub parent_task_id: Option<TaskId>,
+    pub parent_task_id: Option<R>,
     pub source_task_id: Option<TaskId>,
     #[serde(default)]
-    pub dependencies: Vec<Dependency>,
+    pub dependencies: Vec<Dependency<R>>,
     #[serde(default = "default_space_id")]
     pub space_id: SpaceId,
     #[serde(default)]
@@ -368,19 +446,7 @@ pub struct TaskDefinition {
     pub metadata: serde_json::Map<String, serde_json::Value>,
 }
 
-impl TaskDefinition {
-    /// Validate an executable definition before the Hub authorizes execution.
-    pub fn validate(&self) -> Result<(), TaskValidationError> {
-        if self.kind == TaskKind::Coordination
-            && (!self.dependencies.is_empty()
-                || self.execution != TaskExecution::default()
-                || self.routing != TaskRouting::default())
-        {
-            return Err(TaskValidationError::InvalidCoordination);
-        }
-        self.validate_common(self.kind == TaskKind::Execution)
-    }
-
+impl<R> TaskDefinition<R> {
     /// The configured eligibility predicate for this definition's routing and completion
     /// policy: configured Slot capacity, every required capability, and a compatible
     /// Executor kind. Shared by wakeup, claim admission, eligibility diagnostics and the
@@ -391,14 +457,18 @@ impl TaskDefinition {
                 .routing
                 .is_supported_by(inventory, self.execution.completion_policy)
     }
+}
 
-    /// Validate a draft definition: every bound applies, but a draft may keep a blank prompt
-    /// until it is triggered. A triggered draft requires the complete executable definition.
-    pub fn validate_draft(&self) -> Result<(), TaskValidationError> {
-        if self.kind == TaskKind::Coordination {
+impl<R: AsRef<str>> TaskDefinition<R> {
+    fn validate_executable(&self) -> Result<(), TaskValidationError> {
+        if self.kind == TaskKind::Coordination
+            && (!self.dependencies.is_empty()
+                || self.execution != TaskExecution::default()
+                || self.routing != TaskRouting::default())
+        {
             return Err(TaskValidationError::InvalidCoordination);
         }
-        self.validate_common(false)
+        self.validate_common(self.kind == TaskKind::Execution)
     }
 
     fn validate_common(&self, require_prompt: bool) -> Result<(), TaskValidationError> {
@@ -442,7 +512,7 @@ impl TaskDefinition {
         if self
             .dependencies
             .iter()
-            .any(|dep| !seen.insert(&dep.task_id))
+            .any(|dep| !seen.insert(dep.task_id.as_ref()))
         {
             return Err(TaskValidationError::DuplicateDependency);
         }
@@ -465,17 +535,35 @@ impl TaskDefinition {
                 return Err(TaskValidationError::PreferredRoleTooLong);
             }
         }
-        if let Some(worker_id) = &self.routing.preferred_worker_id {
-            if !worker_id.is_canonical() {
-                return Err(TaskValidationError::InvalidPreferredWorkerId);
-            }
-        }
         if let Some(model) = &self.execution.preferred_model {
             if model.len() > MAX_PREFERRED_MODEL_BYTES {
                 return Err(TaskValidationError::PreferredModelTooLong);
             }
         }
         Ok(())
+    }
+}
+
+impl TaskDefinition<TaskId> {
+    /// Validate an executable definition before the Hub authorizes execution.
+    pub fn validate(&self) -> Result<(), TaskValidationError> {
+        self.validate_executable()
+    }
+
+    /// Validate a draft definition: every bound applies, but a draft may keep a blank prompt
+    /// until it is triggered. A triggered draft requires the complete executable definition.
+    pub fn validate_draft(&self) -> Result<(), TaskValidationError> {
+        if self.kind == TaskKind::Coordination {
+            return Err(TaskValidationError::InvalidCoordination);
+        }
+        self.validate_common(false)
+    }
+}
+
+impl TaskDefinition<TaskReference> {
+    /// Validate one raw bundle task before local `clientRef` resolution.
+    pub fn validate_bundle(&self) -> Result<(), TaskValidationError> {
+        self.validate_executable()
     }
 }
 
@@ -519,8 +607,6 @@ pub enum TaskValidationError {
     InvalidCapability,
     #[error("routing.preferredRole exceeds the maximum length")]
     PreferredRoleTooLong,
-    #[error("routing.preferredWorkerId must be a canonical Worker ID")]
-    InvalidPreferredWorkerId,
     #[error("execution.preferredModel exceeds the maximum size")]
     PreferredModelTooLong,
 }
@@ -893,21 +979,22 @@ mod tests {
         assert_eq!(task.validate(), Err(TaskValidationError::InvalidSpace));
         let mut task = definition();
         task.dependencies = vec![
-            Dependency::finished(TaskId::new("task_a")),
-            Dependency::idle(TaskId::new("task_a")),
+            Dependency::finished(TaskId::new("ABCDEFGHJKMNPQRS").unwrap()),
+            Dependency::idle(TaskId::new("ABCDEFGHJKMNPQRS").unwrap()),
         ];
         let duplicate = task.validate();
         assert_eq!(duplicate, Err(TaskValidationError::DuplicateDependency));
         let mut task = definition();
         task.dependencies = vec![Dependency {
-            task_id: TaskId::new("task_a"),
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             condition: DependencyCondition::Finished,
         }];
         assert!(task.validate().is_ok());
         let omitted: Dependency = serde_json::from_str(r#"{"taskId":"ABCDEFGHJKMNPQRS"}"#).unwrap();
         assert_eq!(omitted.condition, DependencyCondition::Finished);
         let structured =
-            serde_json::to_value(Dependency::idle(TaskId::new("ABCDEFGHJKMNPQRS"))).unwrap();
+            serde_json::to_value(Dependency::idle(TaskId::new("ABCDEFGHJKMNPQRS").unwrap()))
+                .unwrap();
         assert_eq!(structured["taskId"], "ABCDEFGHJKMNPQRS");
         assert_eq!(structured["condition"], "idle");
         assert!(serde_json::from_str::<Dependency>(r#""ABCDEFGHJKMNPQRS""#).is_err());
@@ -949,22 +1036,20 @@ mod tests {
 
     #[test]
     fn preferred_worker_ids_must_be_canonical_without_requiring_existence() {
-        let mut task = definition();
         for invalid in ["wkr_000000000000", "task_1", "not-a-worker-id", ""] {
-            task.routing.preferred_worker_id = Some(WorkerId::new(invalid));
-            assert_eq!(
-                task.validate(),
-                Err(TaskValidationError::InvalidPreferredWorkerId),
-                "{invalid:?} must be rejected"
-            );
-            assert_eq!(
-                task.validate_draft(),
-                Err(TaskValidationError::InvalidPreferredWorkerId),
-                "{invalid:?} must be rejected for a draft too"
+            let parsed = serde_json::from_value::<TaskDefinition>(serde_json::json!({
+                "title": "Route",
+                "prompt": "Do it.",
+                "routing": { "preferredWorkerId": invalid },
+            }));
+            assert!(
+                parsed.is_err(),
+                "{invalid:?} must be rejected at the DTO boundary"
             );
         }
         // A canonical but unregistered Worker remains a valid soft routing preference.
-        task.routing.preferred_worker_id = Some(WorkerId::new("ABCDEFGHJKMNPQRT"));
+        let mut task = definition();
+        task.routing.preferred_worker_id = Some(WorkerId::new("ABCDEFGHJKMNPQRT").unwrap());
         assert!(task.validate().is_ok());
         assert!(task.validate_draft().is_ok());
     }
@@ -1116,9 +1201,9 @@ mod tests {
     #[test]
     fn owner_changed_event_has_the_contract_shape() {
         let payload = TaskOwnerChangedPayload {
-            task_id: TaskId::new("ABCDEFGHJKMNPQRS"),
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             previous_owner_worker_id: None,
-            owner_worker_id: Some(WorkerId::new("0000000000000000")),
+            owner_worker_id: Some(WorkerId::new("0000000000000000").unwrap()),
             by_admin: true,
         };
         assert_eq!(

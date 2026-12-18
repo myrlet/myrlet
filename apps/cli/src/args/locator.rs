@@ -78,7 +78,12 @@ pub(super) fn create_target(raw: &str) -> Result<Target, String> {
 /// A bare Task ID for a Task-scoped argument; any other locator is refused.
 pub(super) fn task_target(raw: &str) -> Result<String, String> {
     match Target::parse(raw)? {
-        Target::Task(id) => Ok(id),
+        Target::Task(id) => {
+            protocol::TaskId::new(&id).map_err(|_| {
+                format!("a Task ID must be 16 Crockford Base32 characters, got {id:?}")
+            })?;
+            Ok(id)
+        }
         other => Err(format!(
             "expected a bare <task-id>, got a {} target",
             other.label()
@@ -88,24 +93,16 @@ pub(super) fn task_target(raw: &str) -> Result<String, String> {
 
 /// A canonical Task ID (16 Crockford Base32 characters).
 pub(super) fn task_id(raw: &str) -> Result<String, String> {
-    let id = protocol::TaskId::new(raw);
-    if !id.is_canonical() {
-        return Err(format!(
-            "a Task ID must be 16 Crockford Base32 characters, got {raw:?}"
-        ));
-    }
-    Ok(id.as_str().to_string())
+    protocol::TaskId::new(raw)
+        .map(|_| raw.to_string())
+        .map_err(|_| format!("a Task ID must be 16 Crockford Base32 characters, got {raw:?}"))
 }
 
 /// A canonical Worker ID (16 Crockford Base32 characters).
 pub(super) fn worker_id(raw: &str) -> Result<String, String> {
-    let id = protocol::WorkerId::new(raw);
-    if !id.is_canonical() {
-        return Err(format!(
-            "a Worker ID must be 16 Crockford Base32 characters, got {raw:?}"
-        ));
-    }
-    Ok(id.as_str().to_string())
+    protocol::WorkerId::new(raw)
+        .map(|_| raw.to_string())
+        .map_err(|_| format!("a Worker ID must be 16 Crockford Base32 characters, got {raw:?}"))
 }
 
 fn space_id(raw: &str) -> Result<String, String> {
@@ -119,13 +116,9 @@ fn space_id(raw: &str) -> Result<String, String> {
 
 /// A canonical Schedule ID (16 Crockford Base32 characters).
 fn schedule_id(raw: &str) -> Result<String, String> {
-    let id = protocol::ScheduleId::new(raw);
-    if !id.is_canonical() {
-        return Err(format!(
-            "a Schedule ID must be 16 Crockford Base32 characters, got {raw:?}"
-        ));
-    }
-    Ok(id.as_str().to_string())
+    protocol::ScheduleId::new(raw)
+        .map(|_| raw.to_string())
+        .map_err(|_| format!("a Schedule ID must be 16 Crockford Base32 characters, got {raw:?}"))
 }
 
 /// A scoped or named Prompt ID in its canonical form.
@@ -160,11 +153,13 @@ fn short_token(kind: &str, raw: &str) -> Result<String, String> {
 
 /// Typed canonical value parsers for clap fields declared with protocol ID newtypes.
 pub(super) fn canonical_task(raw: &str) -> Result<protocol::TaskId, String> {
-    task_id(raw).map(protocol::TaskId::new)
+    protocol::TaskId::new(raw)
+        .map_err(|_| format!("a Task ID must be 16 Crockford Base32 characters, got {raw:?}"))
 }
 
 pub(super) fn canonical_worker(raw: &str) -> Result<protocol::WorkerId, String> {
-    worker_id(raw).map(protocol::WorkerId::new)
+    protocol::WorkerId::new(raw)
+        .map_err(|_| format!("a Worker ID must be 16 Crockford Base32 characters, got {raw:?}"))
 }
 
 pub(super) fn canonical_space(raw: &str) -> Result<protocol::SpaceId, String> {

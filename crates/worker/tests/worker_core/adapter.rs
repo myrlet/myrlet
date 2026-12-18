@@ -18,7 +18,7 @@ fn expected_bootstrap(task_id: &str) -> String {
 
 #[test]
 fn startup_prompt_is_the_exact_minimal_bootstrap() {
-    let prompt = build_startup_prompt(&TaskId::new("R1DX502S605EFK24"));
+    let prompt = build_startup_prompt(&TaskId::new("R1DX502S605EFK24").unwrap());
     assert_eq!(prompt, expected_bootstrap("R1DX502S605EFK24"));
     assert_eq!(prompt.lines().count(), 1);
     assert!(
@@ -54,9 +54,9 @@ fn startup_prompt_is_the_exact_minimal_bootstrap() {
 
 #[test]
 fn startup_prompt_substitutes_the_task_id_byte_for_byte() {
-    let prompt = build_startup_prompt(&TaskId::new("task_other"));
-    assert_eq!(prompt, expected_bootstrap("task_other"));
-    assert_eq!(prompt.matches("task_other").count(), 1);
+    let prompt = build_startup_prompt(&TaskId::new("CCCC000000000001").unwrap());
+    assert_eq!(prompt, expected_bootstrap("CCCC000000000001"));
+    assert_eq!(prompt.matches("CCCC000000000001").count(), 1);
 }
 
 #[cfg(unix)]

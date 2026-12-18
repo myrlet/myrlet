@@ -46,7 +46,7 @@ async fn progress_is_monotonic_and_only_the_claiming_worker_writes() {
     assert!(duplicate.0.duplicate && duplicate.1.is_none());
     let foreign = store
         .record_progress(
-            WorkerId::new("ZZZZZZZZZZZZ0000"),
+            WorkerId::new("ZZZZZZZZZZZZ0000").unwrap(),
             record.id.clone(),
             progress(400, "x"),
             T0,

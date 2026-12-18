@@ -121,11 +121,11 @@ async fn a_worker_reads_only_a_result_for_a_task_it_claimed() {
     assert_eq!(view.task_id, record.id);
     assert!(view.text.is_none());
     let unknown = store
-        .worker_result(worker(), TaskId::new("task_missing"))
+        .worker_result(worker(), TaskId::new("DDDD000000000001").unwrap())
         .await;
     assert!(matches!(unknown, Err(StoreError::Unauthorized)));
     let foreign = store
-        .worker_result(WorkerId::new("ZZZZZZZZZZZZ0000"), record.id)
+        .worker_result(WorkerId::new("ZZZZZZZZZZZZ0000").unwrap(), record.id)
         .await;
     assert!(matches!(foreign, Err(StoreError::Unauthorized)));
 }

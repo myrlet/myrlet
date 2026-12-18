@@ -13,7 +13,7 @@ use protocol::{ArtifactMetadata, TaskId, TaskReadResponse};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use super::{render, runtime};
+use super::{parse_task_id, render, runtime};
 use crate::args::DownloadCommand;
 use crate::output::{self, DownloadReceipt};
 use crate::CliError;
@@ -30,7 +30,7 @@ pub(super) async fn execute<W: Write>(
         artifact_id,
         output,
     } = command;
-    let task_id = TaskId::new(task_id);
+    let task_id = parse_task_id(&task_id)?;
     let artifact = confirmed_artifact(client, &task_id, &artifact_id).await?;
     let destination = PathBuf::from(&output);
     if destination.exists() {

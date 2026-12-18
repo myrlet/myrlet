@@ -159,7 +159,7 @@ impl HubReporter {
 
     /// Read the Hub's current Result copy for one owned Task without writing.
     pub async fn get_result(&self, task_id: &TaskId) -> Result<WorkerResultView, ReportError> {
-        let url = self.task_url(task_id, "result")?;
+        let url = self.task_url(task_id, "result");
         let response = self.http.get(url).bearer_auth(&self.bearer);
         let (status, bytes) = receive(response).await?;
         if !status.is_success() {
@@ -174,9 +174,6 @@ impl HubReporter {
     /// This is the existing Worker-scoped Task read; the Hub returns the full Task only to
     /// its claimant. `None` means the Task is outside this Worker's visibility.
     pub async fn get_task(&self, task_id: &TaskId) -> Result<Option<TaskRecord>, ReportError> {
-        if !task_id.is_canonical() {
-            return Err(ReportError::InvalidTaskId(task_id.to_string()));
-        }
         let url = format!("{}/v1/tasks/{task_id}", self.base_url());
         let response = self.http.get(url).bearer_auth(&self.bearer);
         let (status, bytes) = receive(response).await?;
@@ -220,7 +217,7 @@ impl HubReporter {
         action: &str,
         body: Option<&B>,
     ) -> Result<bytes::Bytes, ReportError> {
-        let url = self.task_url(task_id, action)?;
+        let url = self.task_url(task_id, action);
         let mut builder = self
             .http
             .request(method, url)
@@ -254,7 +251,7 @@ impl HubReporter {
     ) -> Result<T, ReportError> {
         let request = self
             .http
-            .put(self.task_url(id, resource)?)
+            .put(self.task_url(id, resource))
             .timeout(protocol::UPLOAD_TIMEOUT)
             .query(meta)
             .bearer_auth(&self.bearer)
@@ -355,14 +352,8 @@ impl HubReporter {
         self.hub_url.trim_end_matches('/')
     }
 
-    fn task_url(&self, task_id: &TaskId, action: &str) -> Result<String, ReportError> {
-        if !task_id.is_canonical() {
-            return Err(ReportError::InvalidTaskId(task_id.to_string()));
-        }
-        Ok(format!(
-            "{}/v1/worker/tasks/{task_id}/{action}",
-            self.base_url()
-        ))
+    fn task_url(&self, task_id: &TaskId, action: &str) -> String {
+        format!("{}/v1/worker/tasks/{task_id}/{action}", self.base_url())
     }
 
     fn classify(&self, id: &str, status: u16, body: &[u8]) -> ReportError {

@@ -742,7 +742,7 @@ CREATE TABLE task_rounds (
     fn the_preceding_round_schema_migrates_with_typed_derived_columns() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(OLD_TASK_ROUNDS_DDL).unwrap();
-        let id = protocol::TaskId::new("ABCDEFGHJKMNPQRS");
+        let id = protocol::TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
         let progress = r#"{"progress":[
             {"index":1,"title":"a","status":"done","estimateMin":1},
             {"index":2,"title":"b","status":"running","estimateMin":2},
@@ -818,7 +818,13 @@ CREATE TABLE task_rounds (
             conn.execute(
                 "INSERT INTO task_rounds (task_id, number, started_at_ms, progress_json, usage_json) \
                  VALUES (?1, 1, 100, ?2, ?3)",
-                params![protocol::TaskId::new("ABCDEFGHJKMNPQRS").as_str(), progress, usage],
+                params![
+                    protocol::TaskId::new("ABCDEFGHJKMNPQRS")
+                        .unwrap()
+                        .as_str(),
+                    progress,
+                    usage
+                ],
             )
             .unwrap();
             let error = initialize(&conn, false).unwrap_err();

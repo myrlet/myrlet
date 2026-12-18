@@ -55,7 +55,7 @@ pub(super) async fn artifact_put(
         );
     }
     let receipt = ArtifactUploadReceipt {
-        task_id: TaskId::new(task_id),
+        task_id: TaskId::new(task_id).unwrap(),
         artifact_id,
         confirmed: true,
     };
@@ -95,7 +95,7 @@ pub(super) async fn link_put(
         return rejection;
     }
     let receipt = LinkRegistrationReceipt {
-        task_id: TaskId::new(task_id),
+        task_id: TaskId::new(task_id).unwrap(),
         link_id,
     };
     (

@@ -228,7 +228,7 @@ mod tests {
         let registry = Registry::default();
         let id = ExecutionRef::new("exec_1");
         let request = TaskControlPayload {
-            task_id: TaskId::new("task_1"),
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             request_id: "request_1".into(),
             operation: protocol::ControlOperation::Append,
             message: Some("follow up".into()),
@@ -249,7 +249,7 @@ mod tests {
             Live {
                 commands,
                 phase: observed,
-                task_id: TaskId::new("task_1"),
+                task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
                 control: available,
             },
         );
@@ -287,7 +287,7 @@ mod tests {
                 Live {
                     commands: mpsc::channel(1).0,
                     phase: phase.clone(),
-                    task_id: TaskId::new("task_live"),
+                    task_id: TaskId::new("AAAA000000000001").unwrap(),
                     control: live_control,
                 },
             );
@@ -296,12 +296,15 @@ mod tests {
                 Live {
                     commands: mpsc::channel(1).0,
                     phase,
-                    task_id: TaskId::new("task_closing"),
+                    task_id: TaskId::new("AAAA000000000002").unwrap(),
                     control: closing_control,
                 },
             );
         }
-        assert_eq!(registry.live_control(), vec![TaskId::new("task_live")]);
+        assert_eq!(
+            registry.live_control(),
+            vec![TaskId::new("AAAA000000000001").unwrap()]
+        );
         // A driver that loses durability or ends publishes `None` and drops out.
         live_tx.send_replace(None);
         assert!(registry.live_control().is_empty());

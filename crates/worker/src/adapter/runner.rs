@@ -472,7 +472,7 @@ mod tests {
         child.wait().await.expect("reap the child");
 
         deliver_startup_prompt(
-            TaskId::new("task_undelivered_prompt"),
+            TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             stdin,
             b"startup prompt".to_vec(),
         )
@@ -491,7 +491,7 @@ mod tests {
             "the failed delivery must be logged, captured: {logs:?}"
         );
         assert!(
-            logs.contains("task_undelivered_prompt"),
+            logs.contains("ABCDEFGHJKMNPQRS"),
             "the log must name the Task, captured: {logs:?}"
         );
     }

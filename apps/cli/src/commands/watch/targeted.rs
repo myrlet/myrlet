@@ -136,7 +136,7 @@ async fn observe(
     target: Target,
     baseline: Option<u32>,
 ) -> Result<Observation, CliError> {
-    let task_id = TaskId::new(id);
+    let task_id = crate::commands::parse_task_id(id)?;
     match target {
         Target::Terminal | Target::Idle => match client.get_task(&task_id).await {
             Ok(read) => Ok(state_observation(&read, target)),

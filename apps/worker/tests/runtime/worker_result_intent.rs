@@ -41,7 +41,7 @@ fn seed_task(
 ) {
     let dir = task_dir(home, task_id);
     let mut record = LocalTaskRecord::new(
-        TaskId::new(task_id),
+        TaskId::new(task_id).unwrap(),
         SlotId::new("slot-1"),
         protocol::ExecutorKind::Process,
         dir,
@@ -58,7 +58,7 @@ fn seed_task(
 fn stored(home: &MyrletHome, task_id: &str) -> Option<LocalTaskRecord> {
     TaskStore::open(home.worker_tasks_dir())
         .ok()
-        .and_then(|store| store.get(&TaskId::new(task_id)))
+        .and_then(|store| store.get(&TaskId::new(task_id).unwrap()))
 }
 
 /// Start the Worker against `hub` and answer the welcome handshake.
@@ -328,7 +328,7 @@ async fn result_sync_names_an_exhausted_observation_stamp() {
         let reply = match protocol::send(
             &socket,
             &protocol::LocalCommand::ResultSync {
-                task_id: TaskId::new("X77YG011BAXQHVFZ"),
+                task_id: TaskId::new("X77YG011BAXQHVFZ").unwrap(),
             },
         ) {
             Ok(reply) => reply,
@@ -385,7 +385,7 @@ async fn finish_is_acked_even_when_result_is_unreadable_and_explicit_sync_still_
     seed_task(&home, task_id, None, None, None);
     TaskStore::open(home.worker_tasks_dir())
         .expect("store")
-        .update(&TaskId::new(task_id), |record| {
+        .update(&TaskId::new(task_id).unwrap(), |record| {
             record.mark_finish_pending();
             record.group_observed_gone = true;
         })
@@ -430,7 +430,7 @@ async fn finish_is_acked_even_when_result_is_unreadable_and_explicit_sync_still_
         protocol::send(
             &socket,
             &protocol::LocalCommand::ResultSync {
-                task_id: TaskId::new(task_id),
+                task_id: TaskId::new(task_id).unwrap(),
             },
         )
     })
@@ -459,7 +459,7 @@ async fn finish_waits_for_the_final_result_intent_to_be_saved() {
     write_result_file(&home, task_id, "final result");
     let dir = task_dir(&home, task_id);
     let mut record = LocalTaskRecord::new(
-        TaskId::new(task_id),
+        TaskId::new(task_id).unwrap(),
         SlotId::new("slot-1"),
         protocol::ExecutorKind::Process,
         dir.clone(),

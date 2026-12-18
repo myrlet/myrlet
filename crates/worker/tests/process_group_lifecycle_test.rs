@@ -59,7 +59,7 @@ async fn a_surviving_same_group_child_keeps_handling_open_after_the_leader_exits
     let execution_ref = runner
         .spawn(
             "process",
-            &TaskId::new("EYFKX7YHX060SSXW"),
+            &TaskId::new("EYFKX7YHX060SSXW").unwrap(),
             spec(
                 surviving_child_script(),
                 &args,
@@ -90,7 +90,7 @@ async fn a_surviving_same_group_child_keeps_handling_open_after_the_leader_exits
         .await
         .expect("end of handling is reported once the group is gone")
         .expect("end-of-handling channel stays open");
-    assert_eq!(ended.task_id, TaskId::new("EYFKX7YHX060SSXW"));
+    assert_eq!(ended.task_id, TaskId::new("EYFKX7YHX060SSXW").unwrap());
     assert_eq!(ended.execution_ref, execution_ref);
 }
 
@@ -112,7 +112,7 @@ async fn a_spawned_child_inherits_the_operator_umask() {
     runner
         .spawn(
             "process",
-            &TaskId::new("ZBKP02NAK54Q74P0"),
+            &TaskId::new("ZBKP02NAK54Q74P0").unwrap(),
             spec(
                 std::path::Path::new("/bin/sh"),
                 &args,
@@ -145,7 +145,7 @@ async fn a_leader_exit_with_no_descendants_reports_handling_ended() {
     let execution_ref = runner
         .spawn(
             "process",
-            &TaskId::new("6PYD3JYR7KJHVVMM"),
+            &TaskId::new("6PYD3JYR7KJHVVMM").unwrap(),
             spec(
                 std::path::Path::new("/bin/sh"),
                 &args,

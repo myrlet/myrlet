@@ -311,7 +311,8 @@ async fn verify_idle(
     }
     let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
     let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
-    match tokio::time::timeout_at(end, client.get_task(&TaskId::new(id))).await {
+    let task_id = crate::commands::parse_task_id(id)?;
+    match tokio::time::timeout_at(end, client.get_task(&task_id)).await {
         Ok(Ok(TaskReadResponse::Full { task, .. }))
             if matches!(task.state, TaskState::Execution(protocol::TaskStatus::Idle))
                 && task.control_available =>
@@ -366,7 +367,8 @@ async fn verify_round(
     }
     let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
     let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
-    let read = tokio::time::timeout_at(end, client.round(&TaskId::new(id), number)).await;
+    let task_id = crate::commands::parse_task_id(id)?;
+    let read = tokio::time::timeout_at(end, client.round(&task_id, number)).await;
     match read {
         Ok(Ok(detail)) if detail.summary.ended_at_ms.is_some() => {
             Ok(Some(WatchTerminal::round(id.to_string(), number)))
@@ -416,7 +418,8 @@ async fn verify_settled(
     }
     let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
     let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
-    match tokio::time::timeout_at(end, client.get_task(&TaskId::new(id))).await {
+    let task_id = crate::commands::parse_task_id(id)?;
+    match tokio::time::timeout_at(end, client.get_task(&task_id)).await {
         Ok(Ok(TaskReadResponse::Full { task, .. })) if task.rounds.settled > baseline => Ok(Some(
             WatchTerminal::round(task.id.to_string(), task.rounds.settled),
         )),

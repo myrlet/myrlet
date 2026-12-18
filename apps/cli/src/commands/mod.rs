@@ -341,6 +341,33 @@ pub(super) fn new_key() -> String {
     format!("myrlet-{}", uuid::Uuid::new_v4().simple())
 }
 
+/// Parse one canonical Task ID at a CLI command boundary before any Hub call.
+pub(super) fn parse_task_id(raw: &str) -> Result<protocol::TaskId, CliError> {
+    protocol::TaskId::new(raw).map_err(|_| {
+        CliError::Usage(format!(
+            "a Task ID must be 16 Crockford Base32 characters, got {raw:?}"
+        ))
+    })
+}
+
+/// Parse one canonical Worker ID at a CLI command boundary before any Hub call.
+pub(super) fn parse_worker_id(raw: &str) -> Result<protocol::WorkerId, CliError> {
+    protocol::WorkerId::new(raw).map_err(|_| {
+        CliError::Usage(format!(
+            "a Worker ID must be 16 Crockford Base32 characters, got {raw:?}"
+        ))
+    })
+}
+
+/// Parse one canonical Schedule ID at a CLI command boundary before any Hub call.
+pub(super) fn parse_schedule_id(raw: &str) -> Result<protocol::ScheduleId, CliError> {
+    protocol::ScheduleId::new(raw).map_err(|_| {
+        CliError::Usage(format!(
+            "a Schedule ID must be 16 Crockford Base32 characters, got {raw:?}"
+        ))
+    })
+}
+
 pub(super) fn runtime(error: ClientError) -> CliError {
     CliError::Runtime(client_error_message(&error))
 }

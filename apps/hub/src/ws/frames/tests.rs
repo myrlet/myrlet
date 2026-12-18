@@ -30,7 +30,7 @@ async fn hub_with_worker() -> (tempfile::TempDir, HubState, WorkerId) {
         ui_enabled: false,
     };
     let state = HubState::new(config, Arc::new(HubStore::open_in_memory().unwrap()));
-    let worker_id = WorkerId::new(WORKER);
+    let worker_id = WorkerId::new(WORKER).unwrap();
     state
         .store
         .pair_with_credential(worker_id.clone(), "credential".to_string(), now_ms())
@@ -242,7 +242,7 @@ async fn concurrent_superseded_session_cannot_heartbeat_or_report_cancellation()
 /// instead of being treated as an ordinary ignored frame.
 #[test]
 fn malformed_and_foreign_frames_are_protocol_errors() {
-    let worker_id = WorkerId::new(WORKER);
+    let worker_id = WorkerId::new(WORKER).unwrap();
     assert_eq!(
         parse_envelope("not json", &worker_id),
         Err(FrameOutcome::ProtocolError(
@@ -448,7 +448,7 @@ async fn unexpected_frames_are_ignored_without_refreshing_the_lease() {
 /// neither acknowledges an uncommitted observation nor pretends authority was lost.
 #[test]
 fn transient_heartbeat_storage_errors_are_classified_separately() {
-    let worker_id = WorkerId::new(WORKER);
+    let worker_id = WorkerId::new(WORKER).unwrap();
     assert_eq!(
         heartbeat_outcome(Err(StoreError::Unauthorized), &worker_id, i64::MAX),
         Dispatched::Close
@@ -534,7 +534,7 @@ async fn heartbeats_store_last_seen_at_most_once_per_interval() {
 async fn a_heartbeat_live_presence_is_kept_as_reported_within_its_bound() {
     let (_home, state, worker_id) = hub_with_worker().await;
     let _conn = install(&state, &worker_id, "conn_live").await;
-    let unknown = TaskId::new("0000000000000009");
+    let unknown = TaskId::new("0000000000000009").unwrap();
     let sample = |count: usize| {
         json!({
             "liveTaskIds": vec![unknown.as_str(); count],
