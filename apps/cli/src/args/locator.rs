@@ -14,6 +14,7 @@ pub enum Target {
     Worker(String),
     Space(String),
     Prompt(String),
+    Document(String),
     Capability(String),
     Schedule(String),
     CredentialIssue,
@@ -34,6 +35,7 @@ impl Target {
             Some(("worker", id)) => worker_id(id).map(Self::Worker),
             Some(("space", id)) => space_id(id).map(Self::Space),
             Some(("prompt", id)) => prompt_id(id).map(Self::Prompt),
+            Some(("doc", id)) => document_id(id).map(Self::Document),
             Some(("capability", name)) => capability_name(name).map(Self::Capability),
             Some(("schedule", id)) => schedule_id(id).map(Self::Schedule),
             Some(("credential", id)) => short_token("credential ID", id).map(Self::Credential),
@@ -54,6 +56,7 @@ impl Target {
             Self::Worker(_) => "Worker",
             Self::Space(_) => "Space",
             Self::Prompt(_) => "Prompt",
+            Self::Document(_) => "document",
             Self::Capability(_) => "capability",
             Self::Schedule(_) => "schedule",
             Self::CredentialIssue => "credential",
@@ -126,6 +129,13 @@ fn prompt_id(raw: &str) -> Result<String, String> {
     protocol::PromptScope::parse(raw)
         .map(|scope| scope.id())
         .ok_or_else(|| format!("{}, got {raw:?}", protocol::PROMPT_ID_RULE))
+}
+
+/// A fixed coordinator Document ID in its canonical form.
+fn document_id(raw: &str) -> Result<String, String> {
+    protocol::DocumentSlot::parse(raw)
+        .map(|slot| slot.id())
+        .ok_or_else(|| format!("{}, got {raw:?}", protocol::DOCUMENT_ID_RULE))
 }
 
 /// A capability name with the protocol rule.

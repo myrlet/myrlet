@@ -4,6 +4,7 @@
 
 mod admin_auth;
 mod credentials;
+mod documents;
 mod download;
 mod grammar;
 mod inbox;

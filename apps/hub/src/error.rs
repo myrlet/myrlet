@@ -46,6 +46,8 @@ pub struct ApiError {
     required_tier: Option<&'static str>,
     /// The caller's authenticated tier for a `403`, when it is a tier denial.
     current_tier: Option<&'static str>,
+    /// The current Document revision on a `409 Conflict` optimistic-lock failure.
+    revision: Option<u64>,
 }
 
 impl ApiError {
@@ -57,6 +59,7 @@ impl ApiError {
             details: None,
             required_tier: None,
             current_tier: None,
+            revision: None,
         }
     }
 
@@ -110,6 +113,7 @@ impl ApiError {
             details: None,
             required_tier: Some(required_tier),
             current_tier: Some(current_tier),
+            revision: None,
         }
     }
 
@@ -155,6 +159,12 @@ impl ApiError {
 
     pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
         self.details_mut().hint = Some(hint.into());
+        self
+    }
+
+    /// Attach the current Document revision to a `409 Conflict` response.
+    pub fn with_revision(mut self, revision: u64) -> Self {
+        self.revision = Some(revision);
         self
     }
 
@@ -250,6 +260,7 @@ impl IntoResponse for ApiError {
             request_id,
             required_tier: self.required_tier.map(str::to_string),
             current_tier: self.current_tier.map(str::to_string),
+            revision: self.revision,
         };
         (status, Json(body)).into_response()
     }

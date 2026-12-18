@@ -19,7 +19,17 @@ pub(super) fn show(
     target: Target,
     round: Option<u32>,
     grants: bool,
+    revisions: bool,
+    revision: Option<u64>,
 ) -> Result<ShowCommand, CliError> {
+    if !matches!(target, Target::Document(_)) {
+        if revisions {
+            return Err(usage("--revisions applies only when showing a doc:<id>"));
+        }
+        if revision.is_some() {
+            return Err(usage("--revision applies only when showing a doc:<id>"));
+        }
+    }
     Ok(match (target, round) {
         (Target::Task(id), Some(number)) if !grants => ShowCommand::Round { id, number },
         (Target::Task(id), None) if !grants => ShowCommand::Task { id },
@@ -29,6 +39,11 @@ pub(super) fn show(
         (Target::Space(id), None) if grants => ShowCommand::SpaceGrants { id },
         (Target::Space(id), None) => ShowCommand::Space { id },
         (Target::Prompt(id), None) if !grants => ShowCommand::Prompt { id },
+        (Target::Document(id), None) if !grants => ShowCommand::Document {
+            id,
+            revisions,
+            revision,
+        },
         (Target::Schedule(id), None) if !grants => ShowCommand::Schedule { id },
         (Target::Policy, None) if !grants => ShowCommand::Policy,
         (_, None) if grants => return Err(usage("--grants applies only to space:<id>")),
@@ -36,7 +51,7 @@ pub(super) fn show(
             return Err(unsupported(
                 "show",
                 &other,
-                "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<id>, schedule:<id>, or policy",
+                "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<id>, doc:<id>, schedule:<id>, or policy",
             ))
         }
     })
@@ -286,6 +301,9 @@ impl CreateArgs {
             Target::Prompt(_) => Err(usage(
                 "Prompts are created or replaced with `update prompt:<id> --file <path>`",
             )),
+            Target::Document(_) => Err(usage(
+                "Documents are written with `update doc:<id> --file <path> --expected-revision <n>`",
+            )),
             other => Err(unsupported(
                 "create",
                 &other,
@@ -315,9 +333,12 @@ pub(super) struct UpdateArgs {
     /// Key for retrying a Task or message edit
     #[arg(long)]
     idempotency_key: Option<String>,
-    /// Task: JSON object of fields to change; prompt: UTF-8 Markdown file
+    /// Task: JSON object of fields to change; prompt or document: UTF-8 Markdown file
     #[arg(long, value_name = "PATH")]
     file: Option<String>,
+    /// Document: current revision required for an optimistic-lock write (0 on first write)
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64))]
+    expected_revision: Option<u64>,
     /// Worker or Space name
     #[arg(long)]
     name: Option<String>,
@@ -373,6 +394,7 @@ impl UpdateArgs {
         let grant_worker = ("--grant-worker", self.grant_worker.is_some());
         let access = ("--access", self.access.is_some());
         let revoke_worker = ("--revoke-worker", self.revoke_worker.is_some());
+        let expected_revision = ("--expected-revision", self.expected_revision.is_some());
         let schedule_flag = (
             "--next-trigger-at-ms",
             self.schedule_file.is_some()
@@ -388,6 +410,7 @@ impl UpdateArgs {
                     "update message:<id>",
                     vec![
                         file,
+                        expected_revision,
                         name,
                         tier,
                         auto_approve,
@@ -399,6 +422,7 @@ impl UpdateArgs {
                 Target::Task(_) => (
                     "update <task-id>",
                     vec![
+                        expected_revision,
                         name,
                         tier,
                         auto_approve,
@@ -409,14 +433,35 @@ impl UpdateArgs {
                 ),
                 Target::Worker(_) => (
                     "update worker:<id>",
-                    vec![key, file, auto_approve, grant_worker, access, revoke_worker],
+                    vec![
+                        key,
+                        file,
+                        expected_revision,
+                        auto_approve,
+                        grant_worker,
+                        access,
+                        revoke_worker,
+                    ],
                 ),
                 Target::Space(_) => (
                     "update space:<id>",
-                    vec![key, file, tier, auto_approve],
+                    vec![key, file, expected_revision, tier, auto_approve],
                 ),
                 Target::Prompt(_) => (
                     "update prompt:<id>",
+                    vec![
+                        key,
+                        expected_revision,
+                        name,
+                        tier,
+                        auto_approve,
+                        grant_worker,
+                        access,
+                        revoke_worker,
+                    ],
+                ),
+                Target::Document(_) => (
+                    "update doc:<id>",
                     vec![
                         key,
                         name,
@@ -432,6 +477,7 @@ impl UpdateArgs {
                     vec![
                         key,
                         file,
+                        expected_revision,
                         name,
                         tier,
                         grant_worker,
@@ -441,12 +487,19 @@ impl UpdateArgs {
                 ),
                 Target::Schedule(_) => (
                     "update schedule:<id>",
-                    vec![tier, auto_approve, grant_worker, access, revoke_worker],
+                    vec![
+                        expected_revision,
+                        tier,
+                        auto_approve,
+                        grant_worker,
+                        access,
+                        revoke_worker,
+                    ],
                 ),
                 other => return Err(unsupported(
                     "update",
                     other,
-                    "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<id>, schedule:<id>, or policy",
+                    "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<id>, doc:<id>, schedule:<id>, or policy",
                 )),
             };
         if !matches!(self.target, Target::Task(_)) {
@@ -586,6 +639,15 @@ impl UpdateArgs {
             Target::Prompt(id) => UpdateCommand::Prompt {
                 id,
                 file: required(self.file, form, "--file")?,
+            },
+            Target::Document(id) => UpdateCommand::Document {
+                id,
+                file: required(self.file, form, "--file")?,
+                expected_revision: required(
+                    self.expected_revision,
+                    form,
+                    "--expected-revision <n>",
+                )?,
             },
             _ => UpdateCommand::Policy {
                 auto_approve: required(self.auto_approve, form, "--auto-approve")?,

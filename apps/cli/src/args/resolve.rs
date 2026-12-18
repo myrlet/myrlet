@@ -33,7 +33,9 @@ impl Verb {
                 target,
                 round,
                 grants,
-            } => resource::show(target, round, grants).map(Command::Show),
+                revisions,
+                revision,
+            } => resource::show(target, round, grants, revisions, revision).map(Command::Show),
             Self::Download {
                 task_id,
                 artifact_id,

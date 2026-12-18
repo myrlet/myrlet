@@ -50,6 +50,8 @@ pub mod commands;
 pub mod context;
 pub mod context_api;
 pub mod deliverable;
+pub mod documents;
+pub mod documents_api;
 pub mod eligibility;
 pub mod enrollment;
 pub mod error;

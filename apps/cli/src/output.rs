@@ -9,6 +9,7 @@ use serde::Serialize;
 
 pub(crate) mod auth;
 mod control;
+mod documents;
 mod download;
 mod prompts;
 mod schedules;
@@ -23,6 +24,7 @@ pub use self::auth::{
 pub use self::control::{
     append_wait, control_outcome, task_control, AppendOutcome, AppendWaitReceipt,
 };
+pub use self::documents::{document_revision_list, document_saved};
 pub use self::download::{download_receipt, DownloadReceipt};
 pub use self::prompts::{prompt_list, prompt_removed, prompt_saved};
 pub use self::schedules::{schedule_list, schedule_record, schedule_removed};

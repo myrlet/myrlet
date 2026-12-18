@@ -26,8 +26,9 @@ pub const MAX_REQUEST_BODY_BYTES: usize = 2 * 1024 * 1024;
 ///
 /// `field`, `param`, and `hint` let a caller that never reads the documentation correct a
 /// rejected request without guessing: they name the offending body field, query/path/header
-/// parameter, and the next action. `requestId` is present only on `5xx`, where it correlates
-/// the response with the Hub log; it is never an authorization or lookup capability.
+/// parameter, and the next action. `revision` is present only on a Document optimistic-lock
+/// `409 Conflict`. `requestId` is present only on `5xx`, where it correlates the response
+/// with the Hub log; it is never an authorization or lookup capability.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ErrorResponse {
@@ -45,6 +46,9 @@ pub struct ErrorResponse {
     pub required_tier: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_tier: Option<String>,
+    /// The current Document revision on a `409 Conflict` optimistic-lock failure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u64>,
 }
 
 /// `GET /v1/health` body: process liveness.

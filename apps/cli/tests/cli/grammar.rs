@@ -45,6 +45,7 @@ fn label(command: &Command) -> &'static str {
         Command::Show(ShowCommand::Space { .. }) => "show space",
         Command::Show(ShowCommand::SpaceGrants { .. }) => "show space grants",
         Command::Show(ShowCommand::Prompt { .. }) => "show prompt",
+        Command::Show(ShowCommand::Document { .. }) => "show document",
         Command::Show(ShowCommand::Policy) => "show policy",
         Command::Download(_) => "download",
         Command::Create(CreateCommand::Task { .. }) => "create task",
@@ -59,6 +60,7 @@ fn label(command: &Command) -> &'static str {
         Command::Update(UpdateCommand::SpaceGrant { .. }) => "update space grant",
         Command::Update(UpdateCommand::SpaceRevoke { .. }) => "update space revoke",
         Command::Update(UpdateCommand::Prompt { .. }) => "update prompt",
+        Command::Update(UpdateCommand::Document { .. }) => "update document",
         Command::Update(UpdateCommand::Policy { .. }) => "update policy",
         Command::Delete(DeleteCommand::Space { .. }) => "delete space",
         Command::Delete(DeleteCommand::Prompt { .. }) => "delete prompt",
@@ -190,6 +192,16 @@ fn every_command_parses_to_its_operation() {
         (&["show", "prompt:hub"], "show prompt"),
         (&["show", "prompt:space:myrlet"], "show prompt"),
         (&["show", "prompt:review"], "show prompt"),
+        (&["show", "doc:hub:memory"], "show document"),
+        (&["show", "doc:space:myrlet:board"], "show document"),
+        (
+            &["show", "doc:space:myrlet:memory", "--revisions"],
+            "show document",
+        ),
+        (
+            &["show", "doc:hub:memory", "--revision", "2"],
+            "show document",
+        ),
         (&["show", "policy"], "show policy"),
         (
             &[
@@ -252,6 +264,17 @@ fn every_command_parses_to_its_operation() {
         (
             &["update", "prompt:review", "--file", "review.md"],
             "update prompt",
+        ),
+        (
+            &[
+                "update",
+                "doc:space:myrlet:board",
+                "--file",
+                "board.md",
+                "--expected-revision",
+                "2",
+            ],
+            "update document",
         ),
         (
             &["update", "policy", "--auto-approve", "true"],

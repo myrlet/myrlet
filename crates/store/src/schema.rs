@@ -351,6 +351,42 @@ CREATE TABLE IF NOT EXISTS prompts (
     updated_at_ms INTEGER NOT NULL
 );
 
+-- Fixed coordinator-only Markdown slots: hub:memory, space:<id>:board, and
+-- space:<id>:memory. Space-scoped rows cascade-delete with their Space.
+CREATE TABLE IF NOT EXISTS documents (
+    id                   TEXT PRIMARY KEY NOT NULL,
+    space_id             TEXT REFERENCES spaces(id) ON DELETE CASCADE,
+    markdown             TEXT NOT NULL,
+    revision             INTEGER NOT NULL CHECK (revision >= 1),
+    updated_by_kind      TEXT NOT NULL CHECK (updated_by_kind IN ('admin', 'worker')),
+    updated_by_worker_id TEXT REFERENCES workers(worker_id),
+    updated_at_ms        INTEGER NOT NULL,
+    CHECK (
+        (space_id IS NULL AND id = 'hub:memory')
+        OR (space_id IS NOT NULL AND (id = 'space:' || space_id || ':board' OR id = 'space:' || space_id || ':memory'))
+    ),
+    CHECK (
+        (updated_by_kind = 'admin' AND updated_by_worker_id IS NULL)
+        OR (updated_by_kind = 'worker' AND updated_by_worker_id IS NOT NULL)
+    )
+);
+
+-- Prior Document snapshots retained for rollback; pruning keeps at most the five most
+-- recent prior revisions per Document in the same write transaction.
+CREATE TABLE IF NOT EXISTS document_revisions (
+    doc_id               TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    revision             INTEGER NOT NULL CHECK (revision >= 1),
+    markdown             TEXT NOT NULL,
+    updated_by_kind      TEXT NOT NULL CHECK (updated_by_kind IN ('admin', 'worker')),
+    updated_by_worker_id TEXT REFERENCES workers(worker_id),
+    saved_at_ms          INTEGER NOT NULL,
+    PRIMARY KEY (doc_id, revision),
+    CHECK (
+        (updated_by_kind = 'admin' AND updated_by_worker_id IS NULL)
+        OR (updated_by_kind = 'worker' AND updated_by_worker_id IS NOT NULL)
+    )
+);
+
 CREATE TABLE IF NOT EXISTS tasks (
     id                     TEXT PRIMARY KEY NOT NULL,
     parent_task_id         TEXT,
@@ -716,6 +752,8 @@ mod tests {
         assert_eq!(general, 1);
         let names = table_names(&conn);
         for expected in [
+            "documents",
+            "document_revisions",
             "schedules",
             "schedule_occurrences",
             "tasks",
