@@ -135,7 +135,7 @@ fn local_reply_prints_the_deliverable_outcome_and_never_implies_confirmation() {
     use protocol::{DeliverableOutcome, LocalCommand, LocalReply, TaskId};
 
     let command = LocalCommand::Detach {
-        task_id: TaskId::new("BXEGG8W34WTZTRM8"),
+        task_id: TaskId::new("BXEGG8W34WTZTRM8").unwrap(),
         artifact_id: "art_1".into(),
     };
     let mut reply = LocalReply::accepted(&command, "the Hub permanently rejected the removal");
@@ -196,7 +196,7 @@ fn local_reply_neutralizes_dynamic_fields_in_human_output() {
     use protocol::{LocalCommand, LocalReply, TaskId};
 
     let command = LocalCommand::Detach {
-        task_id: TaskId::new("BXEGG8W34WTZTRM8"),
+        task_id: TaskId::new("BXEGG8W34WTZTRM8").unwrap(),
         artifact_id: "art_1".into(),
     };
     let mut reply = LocalReply::accepted(&command, "bad\u{1b}[31m outcome");

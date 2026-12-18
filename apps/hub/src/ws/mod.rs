@@ -408,7 +408,7 @@ mod tests {
     /// A valid handshake is accepted.
     #[test]
     fn a_valid_hello_is_accepted() {
-        let expected = WorkerId::new(WORKER);
+        let expected = WorkerId::new(WORKER).unwrap();
         assert!(parse_hello(&hello("worker.hello", WORKER, inventory()), &expected).is_ok());
     }
 
@@ -416,9 +416,9 @@ mod tests {
     /// the transport bound can never reject a cancellation the protocol accepted.
     #[test]
     fn a_maximum_length_cancel_reason_fits_one_wss_frame() {
-        let worker_id = WorkerId::new(WORKER);
+        let worker_id = WorkerId::new(WORKER).unwrap();
         let payload = protocol::TaskCancelPayload {
-            task_id: protocol::TaskId::new("task_1"),
+            task_id: protocol::TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             reason: Some("x".repeat(protocol::MAX_CANCEL_REASON_BYTES)),
         };
         let frame = build_hub_frame(WorkerWireKind::TaskCancel, &worker_id, 0, payload)
@@ -433,7 +433,7 @@ mod tests {
     /// Each rejection cause keeps a distinct reason for the close frame and the log.
     #[test]
     fn hello_rejections_keep_distinct_reasons() {
-        let expected = WorkerId::new(WORKER);
+        let expected = WorkerId::new(WORKER).unwrap();
         let cases = [
             ("not-json".to_string(), "worker.hello was not valid JSON"),
             (

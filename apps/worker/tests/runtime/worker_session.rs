@@ -514,7 +514,7 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     let unknown = protocol::send(
         &socket_path,
         &LocalCommand::Done {
-            task_id: TaskId::new("JP3NNY6X99SFGSGR"),
+            task_id: TaskId::new("JP3NNY6X99SFGSGR").unwrap(),
         },
     )
     .expect("control socket reachable");
@@ -524,7 +524,7 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     let done = protocol::send(
         &socket_path,
         &LocalCommand::Done {
-            task_id: TaskId::new("CDD5NYYMD1MVK3KK"),
+            task_id: TaskId::new("CDD5NYYMD1MVK3KK").unwrap(),
         },
     )
     .expect("control socket reachable");
@@ -539,7 +539,7 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     let check = protocol::send(
         &socket_path,
         &LocalCommand::ResultCheck {
-            task_id: TaskId::new("CDD5NYYMD1MVK3KK"),
+            task_id: TaskId::new("CDD5NYYMD1MVK3KK").unwrap(),
         },
     )
     .expect("control socket reachable");
@@ -549,7 +549,7 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     let status = protocol::send(
         &socket_path,
         &LocalCommand::ResultStatus {
-            task_id: TaskId::new("CDD5NYYMD1MVK3KK"),
+            task_id: TaskId::new("CDD5NYYMD1MVK3KK").unwrap(),
         },
     )
     .expect("control socket reachable");
@@ -605,7 +605,7 @@ async fn local_control_done_reports_unconfirmed_result_without_claiming_finish()
     let done = protocol::send(
         &socket_path,
         &LocalCommand::Done {
-            task_id: TaskId::new("CDD5NYYMD1MVK3KK"),
+            task_id: TaskId::new("CDD5NYYMD1MVK3KK").unwrap(),
         },
     )
     .expect("control socket reachable");
@@ -729,7 +729,7 @@ async fn a_reconnect_flush_keeps_heartbeating_during_a_slow_upload() {
     protocol::ensure_private_dir(&task_dir).expect("task dir");
     protocol::write_private_file_atomic(&task_dir.join("result.md"), b"A").expect("result file");
     let mut record = execution::LocalTaskRecord::new(
-        TaskId::new("DCN1GAJSBEDGBSX8"),
+        TaskId::new("DCN1GAJSBEDGBSX8").unwrap(),
         protocol::SlotId::new("slot-1"),
         protocol::ExecutorKind::Process,
         task_dir,

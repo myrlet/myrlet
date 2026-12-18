@@ -83,7 +83,7 @@ impl Client {
         worker_id: &WorkerId,
         request: &PutSpaceGrantRequest,
     ) -> Result<SpaceGrant, ClientError> {
-        if !id.is_canonical() || !worker_id.is_canonical() {
+        if !id.is_canonical() {
             return Err(invalid_id());
         }
         let path = format!("/v1/spaces/{id}/grants/{worker_id}");
@@ -106,7 +106,7 @@ impl Client {
         id: &SpaceId,
         worker_id: &WorkerId,
     ) -> Result<DeleteSpaceGrantResponse, ClientError> {
-        if !id.is_canonical() || !worker_id.is_canonical() {
+        if !id.is_canonical() {
             return Err(invalid_id());
         }
         let path = format!("/v1/spaces/{id}/grants/{worker_id}");

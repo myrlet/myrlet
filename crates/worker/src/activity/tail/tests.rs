@@ -854,7 +854,7 @@ fn nested_native_items_keep_their_parent_sequence() {
 fn late_round_one_activity_stays_on_round_one_after_round_two_begins() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
-    let task = protocol::TaskId::new("ABCDEFGHJKMNPQRS");
+    let task = protocol::TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
     let boundaries = Arc::new(RoundBoundaryStore::new());
     boundaries.begin(task.clone(), 1, 0);
     std::fs::write(&events, line("round one")).unwrap();
@@ -910,7 +910,7 @@ fn late_round_one_activity_stays_on_round_one_after_round_two_begins() {
 fn an_item_with_no_provable_round_stays_unattributed() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
-    let task = protocol::TaskId::new("ABCDEFGHJKMNPQRS");
+    let task = protocol::TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
     std::fs::write(&events, line("before any round")).unwrap();
     let before_len = std::fs::metadata(&events).unwrap().len();
     // A collector starts after this line, so the first item cannot be proven into a Round.
@@ -927,7 +927,11 @@ fn an_item_with_no_provable_round_stays_unattributed() {
     boundaries.settle(&task, 1, std::fs::metadata(&events).unwrap().len());
 
     // A collector bound to another Task is ignored entirely.
-    boundaries.begin(protocol::TaskId::new("ZZZZZZZZZZZZZZZZ"), 3, before_len);
+    boundaries.begin(
+        protocol::TaskId::new("ZZZZZZZZZZZZZZZZ").unwrap(),
+        3,
+        before_len,
+    );
 
     let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh())
         .with_task_id(task)
@@ -955,7 +959,7 @@ fn an_item_with_no_provable_round_stays_unattributed() {
 fn restart_preserves_a_pending_items_round_after_the_next_round_begins() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
-    let task = protocol::TaskId::new("ABCDEFGHJKMNPQRS");
+    let task = protocol::TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
     let boundaries = Arc::new(RoundBoundaryStore::new());
     boundaries.begin(task.clone(), 1, 0);
     append(
@@ -1028,7 +1032,7 @@ fn driver_boundary_publication_does_not_wait_for_activity_drain() {
     let (done_tx, done_rx) = std::sync::mpsc::channel();
     let publisher = Arc::clone(&store);
     std::thread::spawn(move || {
-        let task = protocol::TaskId::new("ABCDEFGHJKMNPQRS");
+        let task = protocol::TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
         publisher.begin(task.clone(), 1, 0);
         publisher.settle(&task, 1, 10);
         let _ = done_tx.send(());
@@ -1044,7 +1048,7 @@ fn driver_boundary_publication_does_not_wait_for_activity_drain() {
 fn malformed_utf8_does_not_shift_the_next_records_raw_boundary() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
-    let task = protocol::TaskId::new("ABCDEFGHJKMNPQRS");
+    let task = protocol::TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
     // One invalid byte becomes a 3-byte U+FFFD in lossy decoded text, so decoded lengths
     // exceed raw `events.jsonl` byte offsets.
     let malformed = b"{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"bad\xff\"}]},\"parent_tool_use_id\":null}\n";
@@ -1255,7 +1259,7 @@ fn tool_item(items: &[ActivityItem]) -> &ActivityItem {
 
 #[test]
 fn restored_tool_start_finalizes_incomplete_with_prior_payload_for_every_adapter() {
-    let task = protocol::TaskId::new("ABCDEFGHJKMNPQRS");
+    let task = protocol::TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
     for kind in [HarnessKind::Claude, HarnessKind::Codex, HarnessKind::Pi] {
         let temp = tempfile::tempdir().unwrap();
         let events = temp.path().join("events.jsonl");

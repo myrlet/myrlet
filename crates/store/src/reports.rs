@@ -6,7 +6,7 @@ use rusqlite::{params, Connection};
 
 use protocol::{HubEventEnvelope, TaskCancelledPayload, TaskStatus, WorkerId};
 
-use crate::error::StoreError;
+use crate::error::{stored_id, StoreError};
 use crate::events::invalidation;
 use crate::task_row::load_task;
 
@@ -89,7 +89,7 @@ pub fn unacknowledged_cancels(
     let mut cancels = Vec::new();
     for row in rows {
         let (id, reason) = row?;
-        let task_id = protocol::TaskId::new(id);
+        let task_id: protocol::TaskId = stored_id("tasks.id", id)?;
         if retained_task_ids
             .iter()
             .any(|retained| retained == &task_id)
@@ -119,7 +119,7 @@ mod tests {
     }
 
     fn worker_id() -> WorkerId {
-        WorkerId::new("0000000000000000")
+        WorkerId::new("0000000000000000").unwrap()
     }
 
     fn insert_task(conn: &Connection, task_id: &protocol::TaskId, status: &str) {
@@ -142,7 +142,7 @@ mod tests {
     #[test]
     fn a_missing_task_is_not_recorded() {
         let mut conn = connection_with_worker();
-        let payload = report(protocol::TaskId::new("task_missing"));
+        let payload = report(protocol::TaskId::new("DDDD000000000001").unwrap());
         assert_eq!(
             record_cancellation_report(&mut conn, &worker_id(), &payload, 1).unwrap(),
             (false, None)
@@ -152,7 +152,7 @@ mod tests {
     #[test]
     fn a_corrupt_task_row_surfaces_instead_of_reading_as_absent() {
         let mut conn = connection_with_worker();
-        let task_id = protocol::TaskId::new("task_corrupt");
+        let task_id = protocol::TaskId::new("DDDD000000000002").unwrap();
         insert_task(&conn, &task_id, "not-a-status");
         let error = record_cancellation_report(&mut conn, &worker_id(), &report(task_id), 1)
             .expect_err("a corrupt stored status must propagate");

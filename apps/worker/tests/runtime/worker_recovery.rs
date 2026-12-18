@@ -300,7 +300,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
     );
     std::fs::write(events_dir.join("events.jsonl"), accepted).expect("events prefix");
     let mut record = LocalTaskRecord::new(
-        TaskId::new("EBG07C41Z7BN7X9J"),
+        TaskId::new("EBG07C41Z7BN7X9J").unwrap(),
         SlotId::new("slot-1"),
         protocol::ExecutorKind::Claude,
         events_dir.clone(),
@@ -367,7 +367,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
             end_outcome: None,
         },
         rounds: vec![execution::ActivityRoundCollector {
-            task_id: TaskId::new("EBG07C41Z7BN7X9J"),
+            task_id: TaskId::new("EBG07C41Z7BN7X9J").unwrap(),
             round_number: 1,
             start_offset: 0,
             end_offset: None,
@@ -487,7 +487,7 @@ async fn restart_recovery_keeps_a_record_without_an_execution_reference_occupied
     ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
     ensure_private_dir(&events_dir).expect("task dir");
     let record = LocalTaskRecord::new(
-        TaskId::new("8CBKERDDK0E1S92X"),
+        TaskId::new("8CBKERDDK0E1S92X").unwrap(),
         SlotId::new("slot-1"),
         protocol::ExecutorKind::Process,
         events_dir,
@@ -566,7 +566,7 @@ async fn restart_recovery_does_not_upload_activity_for_a_failed_submission() {
     std::fs::write(task_dir.join("events.jsonl"), "").expect("events file");
 
     let mut record = LocalTaskRecord::new(
-        TaskId::new("JQTHCSNE7YRFEMTX"),
+        TaskId::new("JQTHCSNE7YRFEMTX").unwrap(),
         SlotId::new("slot-1"),
         protocol::ExecutorKind::Claude,
         task_dir,
@@ -616,7 +616,7 @@ async fn restart_recovery_does_not_upload_activity_for_an_unproven_execution() {
     std::fs::write(task_dir.join("events.jsonl"), "").expect("events file");
 
     let record = LocalTaskRecord::new(
-        TaskId::new("366TKB6QJPTHZN8C"),
+        TaskId::new("366TKB6QJPTHZN8C").unwrap(),
         SlotId::new("slot-1"),
         protocol::ExecutorKind::Claude,
         task_dir,

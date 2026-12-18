@@ -3,9 +3,9 @@
 use std::io::Write;
 
 use client::Client;
-use protocol::{DeleteScheduleResponse, Schedule, ScheduleId, ScheduleListResponse};
+use protocol::{DeleteScheduleResponse, Schedule, ScheduleListResponse};
 
-use super::{new_key, render, runtime, runtime_idempotent};
+use super::{new_key, parse_schedule_id, render, runtime, runtime_idempotent};
 use crate::args::{CreateCommand, UpdateCommand};
 use crate::output;
 use crate::CliError;
@@ -28,7 +28,7 @@ pub(super) async fn show<W: Write>(
     stdout: &mut W,
 ) -> Result<(), CliError> {
     let schedule: Schedule = client
-        .get_schedule(&ScheduleId::new(id))
+        .get_schedule(&parse_schedule_id(&id)?)
         .await
         .map_err(runtime)?;
     render(stdout, &schedule, json, |out| {
@@ -79,7 +79,7 @@ pub(super) async fn update<W: Write>(
     };
     let key = idempotency_key.unwrap_or_else(new_key);
     let schedule = client
-        .update_schedule(&key, &ScheduleId::new(id), &request)
+        .update_schedule(&key, &parse_schedule_id(&id)?, &request)
         .await
         .map_err(|error| runtime_idempotent(error, &key))?;
     render(stdout, &schedule, json, |out| {
@@ -96,7 +96,7 @@ pub(super) async fn delete<W: Write>(
 ) -> Result<(), CliError> {
     let key = idempotency_key.unwrap_or_else(new_key);
     let response: DeleteScheduleResponse = client
-        .delete_schedule(&key, &ScheduleId::new(id))
+        .delete_schedule(&key, &parse_schedule_id(&id)?)
         .await
         .map_err(|error| runtime_idempotent(error, &key))?;
     render(stdout, &response, json, |out| {

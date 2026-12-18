@@ -192,7 +192,7 @@ mod tests {
 
     fn welcome(worker: &str, connection: &str) -> HubWelcomePayload {
         HubWelcomePayload {
-            worker_id: WorkerId::new(worker),
+            worker_id: WorkerId::new(worker).unwrap(),
             connection_id: connection.to_owned(),
             heartbeat_interval_ms: 5_000,
             lease_ttl_ms: 15_000,
@@ -202,7 +202,7 @@ mod tests {
     #[test]
     fn a_welcome_naming_another_worker_is_fatal() {
         let error = validate_welcome(
-            &WorkerId::new("0000000000000000"),
+            &WorkerId::new("0000000000000000").unwrap(),
             &welcome("1111111111111111", "conn"),
         )
         .expect_err("a mismatched Worker is refused");
@@ -215,7 +215,7 @@ mod tests {
     #[test]
     fn a_welcome_without_a_connection_id_is_retryable_not_fatal() {
         let error = validate_welcome(
-            &WorkerId::new("0000000000000000"),
+            &WorkerId::new("0000000000000000").unwrap(),
             &welcome("0000000000000000", ""),
         )
         .expect_err("an empty connection id is refused");
@@ -225,7 +225,7 @@ mod tests {
     #[test]
     fn a_valid_welcome_passes_and_handshake_failures_classify() {
         validate_welcome(
-            &WorkerId::new("0000000000000000"),
+            &WorkerId::new("0000000000000000").unwrap(),
             &welcome("0000000000000000", "conn_1"),
         )
         .expect("a matching welcome with a token is accepted");
@@ -236,7 +236,7 @@ mod tests {
 
     #[test]
     fn an_envelope_carries_a_fresh_id() {
-        let worker = WorkerId::new("0000000000000000");
+        let worker = WorkerId::new("0000000000000000").unwrap();
         let first = envelope(&worker, WorkerWireKind::WorkerHeartbeat, None, ());
         let second = envelope(&worker, WorkerWireKind::WorkerHeartbeat, None, ());
         assert_eq!(first.worker_id, worker);

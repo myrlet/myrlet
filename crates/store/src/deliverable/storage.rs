@@ -47,11 +47,8 @@ pub(super) fn load_artifact(
     .map_err(StoreError::from)
 }
 
-pub(super) fn artifact_dir(root: &Path, task_id: &TaskId) -> Result<PathBuf, StoreError> {
-    if !task_id.is_canonical() {
-        return Err(StoreError::NotFound);
-    }
-    Ok(root.join(task_id.as_str()))
+pub(super) fn artifact_dir(root: &Path, task_id: &TaskId) -> PathBuf {
+    root.join(task_id.as_str())
 }
 
 pub(super) fn final_path(
@@ -62,7 +59,7 @@ pub(super) fn final_path(
     if !is_deliverable_id(artifact_id) {
         return Err(StoreError::NotFound);
     }
-    Ok(artifact_dir(root, task_id)?.join(artifact_id))
+    Ok(artifact_dir(root, task_id).join(artifact_id))
 }
 
 pub(super) fn io_error(path: &Path, source: std::io::Error) -> StoreError {
@@ -74,7 +71,7 @@ pub(super) fn io_error(path: &Path, source: std::io::Error) -> StoreError {
 
 pub(super) fn ensure_task_dir(root: &Path, task_id: &TaskId) -> Result<PathBuf, StoreError> {
     ensure_artifact_root(root)?;
-    let dir = artifact_dir(root, task_id)?;
+    let dir = artifact_dir(root, task_id);
     protocol::ensure_private_dir(&dir)?;
     Ok(dir)
 }

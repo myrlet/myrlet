@@ -173,7 +173,7 @@ async fn legacy_terminal_rows_without_a_stamp_are_never_archived() {
     let database = directory.path().join("hub.sqlite");
     let store = HubStore::open(&database).unwrap();
 
-    let legacy_id = TaskId::new("task_legacy");
+    let legacy_id = TaskId::new("EEEE000000000001").unwrap();
     let definition_json = serde_json::to_string(&definition("legacy")).unwrap();
     {
         let conn = rusqlite::Connection::open(&database).unwrap();

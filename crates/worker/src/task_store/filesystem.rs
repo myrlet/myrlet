@@ -30,14 +30,11 @@ pub(super) fn load_record(
     };
     // The directory name must be a valid Task ID segment, and the entry must never resolve
     // through a symlink nor be anything but an owner-only directory.
-    if !TaskId::new(name).is_canonical() {
-        return Err(StoreError::InvalidTaskId(name.to_string()));
-    }
+    let task_id = TaskId::new(name).map_err(|_| StoreError::InvalidTaskId(name.to_string()))?;
     verify_private_dir(dir).map_err(|error| StoreError::UnsafeTaskDir {
         path: dir.to_path_buf(),
         reason: error.to_string(),
     })?;
-    let task_id = TaskId::new(name);
     let expected = canonical_task_dir(tasks_dir, &task_id)?;
     if dir != expected {
         return Err(StoreError::TaskDirMismatch {
@@ -116,5 +113,5 @@ pub(super) fn canonical_task_dir(
             ),
         });
     }
-    Ok(home.worker_task_dir(task_id)?)
+    Ok(home.worker_task_dir(task_id))
 }

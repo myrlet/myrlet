@@ -467,7 +467,7 @@ mod tests {
             hub_url: None,
             hub_ca_file: None,
         };
-        let task_id = TaskId::new("task_blind");
+        let task_id = TaskId::new("BBBB000000000001").unwrap();
         let spawned = runner.spawn("sh", &task_id, spec, on_exit).unwrap();
         let execution_ref: ExecutionRef = spawned.execution_ref.clone();
         let registry = Arc::new(Registry::default());
@@ -525,7 +525,7 @@ mod tests {
             hub_url: None,
             hub_ca_file: None,
         };
-        let task_id = TaskId::new("task_blind_admission");
+        let task_id = TaskId::new("BBBB000000000002").unwrap();
         let spawned = runner.spawn("sh", &task_id, spec, on_exit).unwrap();
         let execution_ref: ExecutionRef = spawned.execution_ref.clone();
         let (control_tx, published) = watch::channel(Some(true));
@@ -631,7 +631,7 @@ mod tests {
             hub_url: None,
             hub_ca_file: None,
         };
-        let task_id = TaskId::new("task_offsets");
+        let task_id = TaskId::new("BBBB000000000003").unwrap();
         let spawned = runner.spawn("sh", &task_id, spec, on_exit).unwrap();
         let (control_tx, _published) = watch::channel(Some(true));
         let (_records_tx, lines) = mpsc::channel(1);

@@ -234,17 +234,20 @@ impl Verb {
             }
             Self::Stats => Ok(Command::Stats),
             Self::Context(task) => local(LocalCommand::Context {
-                task_id: TaskId::new(task.task_id),
+                task_id: TaskId::new(task.task_id)
+                    .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
             }),
             Self::Progress(task) => local(LocalCommand::Progress {
-                task_id: TaskId::new(task.task_id),
+                task_id: TaskId::new(task.task_id)
+                    .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
             }),
             Self::Result {
                 task_id,
                 check,
                 status,
             } => {
-                let task_id = TaskId::new(task_id);
+                let task_id = TaskId::new(task_id)
+                    .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?;
                 local(match (check, status) {
                     (true, _) => LocalCommand::ResultCheck { task_id },
                     (_, true) => LocalCommand::ResultStatus { task_id },
@@ -252,14 +255,16 @@ impl Verb {
                 })
             }
             Self::Attach { task_id, path } => local(LocalCommand::Attach {
-                task_id: TaskId::new(task_id),
+                task_id: TaskId::new(task_id)
+                    .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
                 path,
             }),
             Self::Detach {
                 task_id,
                 artifact_id,
             } => local(LocalCommand::Detach {
-                task_id: TaskId::new(task_id),
+                task_id: TaskId::new(task_id)
+                    .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
                 artifact_id,
             }),
             Self::Link {
@@ -267,16 +272,19 @@ impl Verb {
                 url,
                 title,
             } => local(LocalCommand::Link {
-                task_id: TaskId::new(task_id),
+                task_id: TaskId::new(task_id)
+                    .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
                 url,
                 title,
             }),
             Self::Unlink { task_id, link_id } => local(LocalCommand::Unlink {
-                task_id: TaskId::new(task_id),
+                task_id: TaskId::new(task_id)
+                    .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
                 link_id,
             }),
             Self::Done(task) => local(LocalCommand::Done {
-                task_id: TaskId::new(task.task_id),
+                task_id: TaskId::new(task.task_id)
+                    .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
             }),
             Self::Login { credential_id } => auth(AuthCommand::Login { credential_id }),
             Self::Logout => auth(AuthCommand::Logout),

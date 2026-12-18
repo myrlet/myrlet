@@ -204,9 +204,6 @@ impl TaskStore {
     /// Missing files are not an error; the record is dropped last so a failure leaves a
     /// retryable state.
     pub fn prune(&self, task_id: &TaskId) -> Result<bool, StoreError> {
-        if !task_id.is_canonical() {
-            return Err(StoreError::InvalidTaskId(task_id.to_string()));
-        }
         // Serialize the filesystem removal with every register/update. A concurrent `update`
         // must either finish before the directory disappears or observe the removed index.
         // Only this canonical runtime directory is removed; confirmed Deliverables/Artifacts
@@ -319,9 +316,6 @@ impl TaskStore {
 
     /// The private directory for one Task, verified `0700` and created if absent.
     pub fn task_dir(&self, task_id: &TaskId) -> Result<PathBuf, StoreError> {
-        if !task_id.is_canonical() {
-            return Err(StoreError::InvalidTaskId(task_id.to_string()));
-        }
         let dir = self.tasks_dir.join(task_id.as_str());
         ensure_private_dir(&dir)?;
         Ok(dir)

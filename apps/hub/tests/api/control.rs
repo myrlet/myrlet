@@ -262,7 +262,7 @@ async fn an_offline_claiming_worker_is_unavailable() {
     let hub = start().await;
     let (worker_id, _credential, socket, task_id) = claimed(&hub).await;
     drop(socket);
-    let worker = WorkerId::new(&worker_id);
+    let worker = WorkerId::new(&worker_id).unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while hub.state().is_online(&worker) && std::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -314,7 +314,9 @@ async fn a_correlated_reply_round_trips_and_nothing_is_persisted() {
     let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
     assert_eq!(shown.1["task"]["status"], "starting");
     assert_eq!(
-        hub.state().control.pending_for(&WorkerId::new(&worker_id)),
+        hub.state()
+            .control
+            .pending_for(&WorkerId::new(&worker_id).unwrap()),
         0
     );
 }
@@ -367,7 +369,9 @@ async fn a_second_request_for_a_busy_task_is_refused() {
     let (_, waiting_body, _) = waiting.await.unwrap();
     assert_eq!(waiting_body["outcome"], "accepted");
     assert_eq!(
-        hub.state().control.pending_for(&WorkerId::new(&worker_id)),
+        hub.state()
+            .control
+            .pending_for(&WorkerId::new(&worker_id).unwrap()),
         0
     );
     return;
@@ -400,7 +404,9 @@ async fn a_replaced_connection_answers_connection_changed() {
     )
     .await;
     assert_eq!(
-        hub.state().control.pending_for(&WorkerId::new(&worker_id)),
+        hub.state()
+            .control
+            .pending_for(&WorkerId::new(&worker_id).unwrap()),
         0
     );
 }
@@ -422,7 +428,7 @@ async fn mismatched_replies_are_ignored_until_the_reply_timeout() {
     let mut wrong_request = base.clone();
     wrong_request["requestId"] = json!("req_other");
     let mut wrong_task = base.clone();
-    wrong_task["taskId"] = json!("task_other");
+    wrong_task["taskId"] = json!("ABCDEFGHJKMNPQRT");
     for (reply_to, payload) in [
         (Some("msg_not_the_request"), base.clone()),
         (None, base.clone()),
@@ -450,7 +456,9 @@ async fn mismatched_replies_are_ignored_until_the_reply_timeout() {
         "the Hub waits its fixed reply timeout"
     );
     assert_eq!(
-        hub.state().control.pending_for(&WorkerId::new(&worker_id)),
+        hub.state()
+            .control
+            .pending_for(&WorkerId::new(&worker_id).unwrap()),
         0
     );
 }
@@ -651,7 +659,9 @@ async fn a_close_reply_on_a_superseded_connection_does_not_acknowledge() {
     )
     .await;
     assert_eq!(
-        hub.state().control.pending_for(&WorkerId::new(&worker_id)),
+        hub.state()
+            .control
+            .pending_for(&WorkerId::new(&worker_id).unwrap()),
         0
     );
 }
@@ -663,8 +673,8 @@ async fn a_close_reply_on_a_superseded_connection_does_not_acknowledge() {
 async fn a_superseded_connection_cannot_publish_live_presence() {
     let hub = start().await;
     let (worker_id, credential, mut old_socket, task_id) = claimed_policy(&hub, "manual").await;
-    let worker = WorkerId::new(&worker_id);
-    let target = TaskId::new(&task_id);
+    let worker = WorkerId::new(&worker_id).unwrap();
+    let target = TaskId::new(&task_id).unwrap();
 
     // The current connection reports a usable live control channel for the Task.
     let old_connection = hub

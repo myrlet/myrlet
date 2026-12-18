@@ -5,10 +5,9 @@ use std::io::Write;
 use client::Client;
 use protocol::{
     CreateSpaceRequest, PutSpaceGrantRequest, SpaceAccessLevel, SpaceId, UpdateSpaceRequest,
-    WorkerId,
 };
 
-use super::{render, runtime};
+use super::{parse_worker_id, render, runtime};
 use crate::args::UpdateCommand;
 use crate::output;
 use crate::CliError;
@@ -115,7 +114,7 @@ pub(super) async fn grant<W: Write>(
     let grant = client
         .put_space_grant(
             &SpaceId::new(id),
-            &WorkerId::new(worker_id),
+            &parse_worker_id(&worker_id)?,
             &PutSpaceGrantRequest { level },
         )
         .await
@@ -132,7 +131,7 @@ pub(super) async fn revoke<W: Write>(
     stdout: &mut W,
 ) -> Result<(), CliError> {
     let response = client
-        .delete_space_grant(&SpaceId::new(id), &WorkerId::new(worker_id))
+        .delete_space_grant(&SpaceId::new(id), &parse_worker_id(&worker_id)?)
         .await
         .map_err(runtime)?;
     render(stdout, &response, json, |out| {

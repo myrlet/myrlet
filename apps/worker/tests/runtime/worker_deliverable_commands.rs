@@ -31,7 +31,7 @@ fn seed_task(
 ) {
     let dir = task_dir(home, task_id);
     let mut record = LocalTaskRecord::new(
-        TaskId::new(task_id),
+        TaskId::new(task_id).unwrap(),
         SlotId::new("slot-1"),
         ExecutorKind::Process,
         dir,
@@ -47,7 +47,7 @@ fn seed_task(
 fn stored(home: &MyrletHome, task_id: &str) -> LocalTaskRecord {
     TaskStore::open(home.worker_tasks_dir())
         .expect("store")
-        .get(&TaskId::new(task_id))
+        .get(&TaskId::new(task_id).unwrap())
         .expect("record")
 }
 
@@ -116,21 +116,21 @@ fn command(socket: &Path, command: &LocalCommand) -> LocalReply {
 
 fn artifact_add(task_id: &str, path: &Path) -> LocalCommand {
     LocalCommand::Attach {
-        task_id: TaskId::new(task_id),
+        task_id: TaskId::new(task_id).unwrap(),
         path: path.to_string_lossy().into_owned(),
     }
 }
 
 fn artifact_remove(task_id: &str, artifact_id: &str) -> LocalCommand {
     LocalCommand::Detach {
-        task_id: TaskId::new(task_id),
+        task_id: TaskId::new(task_id).unwrap(),
         artifact_id: artifact_id.into(),
     }
 }
 
 fn link_add(task_id: &str) -> LocalCommand {
     LocalCommand::Link {
-        task_id: TaskId::new(task_id),
+        task_id: TaskId::new(task_id).unwrap(),
         url: "https://example.com/report".into(),
         title: Some("Report".into()),
     }
@@ -138,7 +138,7 @@ fn link_add(task_id: &str) -> LocalCommand {
 
 fn link_remove(task_id: &str, link_id: &str) -> LocalCommand {
     LocalCommand::Unlink {
-        task_id: TaskId::new(task_id),
+        task_id: TaskId::new(task_id).unwrap(),
         link_id: link_id.into(),
     }
 }
@@ -587,7 +587,7 @@ async fn commands_capture_the_open_round_and_keep_it_across_retry_and_restart() 
     let id = "D1A2B3C4E5F6G7H8";
     let dir = task_dir(&home, id);
     let mut record = LocalTaskRecord::new(
-        TaskId::new(id),
+        TaskId::new(id).unwrap(),
         SlotId::new("slot-1"),
         ExecutorKind::Process,
         dir,
@@ -644,7 +644,7 @@ async fn commands_capture_the_open_round_and_keep_it_across_retry_and_restart() 
 
     let reloaded = TaskStore::open(home.worker_tasks_dir())
         .expect("store")
-        .get(&TaskId::new(id))
+        .get(&TaskId::new(id).unwrap())
         .expect("record");
     let artifact = reloaded
         .deliverable_artifacts

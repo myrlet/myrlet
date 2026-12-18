@@ -7,7 +7,7 @@ use protocol::{
 };
 
 use crate::error::ClientError;
-use crate::ops::{decode_direct, invalid_id, Client};
+use crate::ops::{decode_direct, Client};
 use crate::wire::encode_json;
 
 impl Client {
@@ -29,9 +29,6 @@ impl Client {
 
     /// Read one Worker's detail, inventory, and claimable Task IDs (`GET /v1/workers/{id}`).
     pub async fn get_worker(&self, id: &WorkerId) -> Result<WorkerDetailView, ClientError> {
-        if !id.is_canonical() {
-            return Err(invalid_id());
-        }
         decode_direct(&self.get(&format!("/v1/workers/{id}")).await?)
     }
 
@@ -41,9 +38,6 @@ impl Client {
         id: &WorkerId,
         req: &WorkerUpdateRequest,
     ) -> Result<WorkerUpdateResponse, ClientError> {
-        if !id.is_canonical() {
-            return Err(invalid_id());
-        }
         let body = self
             .exchange(
                 reqwest::Method::PATCH,
@@ -58,9 +52,6 @@ impl Client {
 
     /// Rotate a Worker credential, fencing its WSS session (`POST /v1/workers/{id}/rotate`).
     pub async fn rotate_worker(&self, id: &WorkerId) -> Result<WorkerCredentials, ClientError> {
-        if !id.is_canonical() {
-            return Err(invalid_id());
-        }
         let body = self
             .exchange(
                 reqwest::Method::POST,
@@ -75,9 +66,6 @@ impl Client {
 
     /// Revoke a Worker credential and disconnect it (`POST /v1/workers/{id}/revoke`).
     pub async fn revoke_worker(&self, id: &WorkerId) -> Result<(), ClientError> {
-        if !id.is_canonical() {
-            return Err(invalid_id());
-        }
         self.exchange(
             reqwest::Method::POST,
             &format!("/v1/workers/{id}/revoke"),
@@ -91,9 +79,6 @@ impl Client {
 
     /// Approve a pending Worker (`POST /v1/workers/{id}/approve`).
     pub async fn approve_worker(&self, id: &WorkerId) -> Result<(), ClientError> {
-        if !id.is_canonical() {
-            return Err(invalid_id());
-        }
         self.exchange(
             reqwest::Method::POST,
             &format!("/v1/workers/{id}/approve"),

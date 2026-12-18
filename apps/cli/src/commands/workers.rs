@@ -3,9 +3,9 @@
 use std::io::Write;
 
 use client::Client;
-use protocol::{WorkerId, WorkerUpdateRequest};
+use protocol::WorkerUpdateRequest;
 
-use super::{render, runtime};
+use super::{parse_worker_id, render, runtime};
 use crate::args::UpdateCommand;
 use crate::output;
 use crate::CliError;
@@ -26,7 +26,7 @@ pub(super) async fn show<W: Write>(
     stdout: &mut W,
 ) -> Result<(), CliError> {
     let detail = client
-        .get_worker(&WorkerId::new(id))
+        .get_worker(&parse_worker_id(&id)?)
         .await
         .map_err(runtime)?;
     render(stdout, &detail, json, |out| {
@@ -57,7 +57,7 @@ pub(super) async fn update<W: Write>(
         roles,
     };
     let response = client
-        .update_worker(&WorkerId::new(id), &request)
+        .update_worker(&parse_worker_id(&id)?, &request)
         .await
         .map_err(runtime)?;
     render(stdout, &response, json, |out| {
@@ -75,7 +75,10 @@ pub(super) async fn enroll<W: Write>(
 ) -> Result<(), CliError> {
     let request = protocol::CreateEnrollmentCodeRequest {
         ttl_seconds,
-        suggested_worker_id: suggested_worker_id.map(WorkerId::new),
+        suggested_worker_id: suggested_worker_id
+            .as_deref()
+            .map(parse_worker_id)
+            .transpose()?,
     };
     let response = client
         .create_enrollment_code(&request)
@@ -93,7 +96,7 @@ pub(super) async fn approve<W: Write>(
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
-    let worker_id = WorkerId::new(id);
+    let worker_id = parse_worker_id(&id)?;
     client.approve_worker(&worker_id).await.map_err(runtime)?;
     super::render_result(output::approved(stdout, &worker_id, json))
 }
@@ -106,7 +109,7 @@ pub(super) async fn rotate<W: Write>(
     stdout: &mut W,
 ) -> Result<(), CliError> {
     let response = client
-        .rotate_worker(&WorkerId::new(id))
+        .rotate_worker(&parse_worker_id(&id)?)
         .await
         .map_err(runtime)?;
     render(stdout, &response, json, |out| {
@@ -121,7 +124,7 @@ pub(super) async fn revoke<W: Write>(
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
-    let worker_id = WorkerId::new(id);
+    let worker_id = parse_worker_id(&id)?;
     client.revoke_worker(&worker_id).await.map_err(runtime)?;
     super::render_result(output::revoked(stdout, &worker_id, json))
 }

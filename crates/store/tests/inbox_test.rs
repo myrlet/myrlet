@@ -293,7 +293,10 @@ async fn admin_and_owner_read_shared_inbox_while_worker_tier_cannot() {
             .inbox_create(
                 "o3".into(),
                 owner_caller.clone(),
-                create("missing", protocol::TaskId::new("ABCDEFGHJKMNPQRS")),
+                create(
+                    "missing",
+                    protocol::TaskId::new("ABCDEFGHJKMNPQRS").unwrap()
+                ),
                 T0
             )
             .await,

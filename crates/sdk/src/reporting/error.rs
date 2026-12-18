@@ -39,8 +39,6 @@ pub enum ReportError {
     StaleWrite(String),
     #[error("Hub rejected the Worker credential")]
     Unauthorized,
-    #[error("task id {0:?} is not a canonical task identifier")]
-    InvalidTaskId(String),
     /// The request could not be sent or its response body could not be read.
     #[error("Hub request failed: {0}")]
     Transport(String),
@@ -141,6 +139,5 @@ mod tests {
         assert!(!ReportError::Decode("bad body".into()).is_retryable());
         assert!(!ReportError::Unauthorized.is_retryable());
         assert!(!ReportError::StaleWrite("BXEGG8W34WTZTRM8".into()).is_retryable());
-        assert!(!ReportError::InvalidTaskId("../task_1".into()).is_retryable());
     }
 }

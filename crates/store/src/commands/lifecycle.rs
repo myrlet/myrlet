@@ -6,7 +6,7 @@ use protocol::{CancelTaskRequest, HubEventEnvelope, TaskId, TaskReceipt, TaskSta
 
 use super::queue_event;
 use crate::access::Coordinator;
-use crate::error::StoreError;
+use crate::error::{stored_id, StoreError};
 use crate::events::invalidation;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
@@ -104,7 +104,7 @@ pub fn promote_siblings(
     };
     let mut events = Vec::new();
     for raw_id in candidates {
-        let task_id = TaskId::new(raw_id);
+        let task_id: TaskId = stored_id("task_dependencies.task_id", raw_id)?;
         if !are_dependencies_satisfied(tx, &task_id)? {
             continue;
         }

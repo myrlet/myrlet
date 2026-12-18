@@ -109,6 +109,15 @@ fn count_traced_statements<T>(
     Ok((result?, ctx.count.load(Ordering::Relaxed)))
 }
 
+fn test_id(prefix: &str, index: usize) -> TaskId {
+    let width = 16 - prefix.len();
+    TaskId::new(format!("{prefix}{index:0width$}")).unwrap()
+}
+
+fn seed_id(prefix: usize, index: usize) -> TaskId {
+    test_id(&format!("S{prefix:02}"), index)
+}
+
 fn definition(title: &str) -> protocol::TaskDefinition {
     serde_json::from_value(serde_json::json!({ "title": title, "prompt": "p" })).unwrap()
 }
@@ -116,7 +125,7 @@ fn definition(title: &str) -> protocol::TaskDefinition {
 fn seed(conn: &Connection, prefix: usize, count: usize, now_ms: i64) {
     let tx = conn.unchecked_transaction().unwrap();
     for index in 0..count {
-        let id = TaskId::new(format!("task_{prefix:02}{index:06}"));
+        let id = seed_id(prefix, index);
         let definition = definition("seeded");
         crate::tasks::insert_task(
             &tx,
@@ -202,7 +211,7 @@ fn diagnostics_load_one_task_and_ignore_monitoring_tables() {
     let conn = Connection::open_in_memory().unwrap();
     schema::initialize(&conn, false).unwrap();
     seed(&conn, 0, 1, 1);
-    let worker = WorkerId::new("0000000000000001");
+    let worker = WorkerId::new("0000000000000001").unwrap();
     conn.execute(
         "INSERT INTO workers (worker_id, token_sha256, approval, inventory_json, created_at_ms) \
         VALUES (?1, 'fixture', 'approved', ?2, 1)",
@@ -213,9 +222,8 @@ fn diagnostics_load_one_task_and_ignore_monitoring_tables() {
     )
     .unwrap();
     let online = HashSet::from([worker]);
-    let diagnose = |conn: &Connection| {
-        crate::eligibility::diagnose(conn, &TaskId::new("task_00000000"), &online, 1)
-    };
+    let diagnose =
+        |conn: &Connection| crate::eligibility::diagnose(conn, &seed_id(0, 0), &online, 1);
     let (report, reads) = count_statements_containing(
         &conn,
         "FROM tasks t LEFT JOIN task_claims c ON c.task_id = t.id WHERE t.id =",
@@ -278,7 +286,7 @@ fn claimable_scan_propagates_a_corrupt_definition() {
     seed(&conn, 0, 1, 1);
     conn.execute("UPDATE tasks SET definition_json = 'not json'", [])
         .unwrap();
-    let worker = protocol::WorkerId::new("0000000000000000");
+    let worker = protocol::WorkerId::new("0000000000000000").unwrap();
     conn.execute(
         "INSERT INTO workers (worker_id, token_sha256, revoked, approval, permission_tier, roles_json, created_at_ms) \
          VALUES (?1, 'x', 0, 'approved', 'worker', '[]', 0)",
@@ -299,7 +307,7 @@ fn task_rows_are_read_by_column_name_not_position() {
     let conn = Connection::open_in_memory().unwrap();
     schema::initialize(&conn, false).unwrap();
     seed(&conn, 0, 1, 1);
-    let id = TaskId::new("task_00000000");
+    let id = seed_id(0, 0);
     let sql = format!("{} WHERE t.id = ?1", crate::task_row::full_select());
     let row = conn
         .query_row(&sql, [id.as_str()], crate::task_row::task_row)
@@ -317,7 +325,22 @@ fn corrupt_task_status_is_an_internal_storage_error() {
     seed(&conn, 0, 1, 1);
     conn.execute("UPDATE tasks SET status = 'bogus'", [])
         .unwrap();
-    let error = crate::task_row::load_task(&conn, &TaskId::new("task_00000000")).unwrap_err();
+    let error = crate::task_row::load_task(&conn, &seed_id(0, 0)).unwrap_err();
+    assert!(matches!(error, StoreError::Sqlite(_)), "{error:?}");
+}
+
+/// A stored identifier outside the canonical format is corrupt internal state, not input.
+#[test]
+fn corrupt_stored_task_id_is_an_internal_storage_error() {
+    let conn = Connection::open_in_memory().unwrap();
+    schema::initialize(&conn, false).unwrap();
+    seed(&conn, 0, 1, 1);
+    conn.execute(
+        "UPDATE tasks SET id = 'not-canonical', root_task_id = 'not-canonical'",
+        [],
+    )
+    .unwrap();
+    let error = list_tasks(&conn, &protocol::TaskListQuery::default()).unwrap_err();
     assert!(matches!(error, StoreError::Sqlite(_)), "{error:?}");
 }
 
@@ -330,7 +353,7 @@ fn records_batch_dependency_edges_across_chunk_boundaries() {
     schema::initialize(&conn, false).unwrap();
     let tx = conn.unchecked_transaction().unwrap();
 
-    let root = TaskId::new("task_root");
+    let root = test_id("TREE", 0);
     let root_def = definition("root");
     crate::tasks::insert_task(
         &tx,
@@ -347,7 +370,7 @@ fn records_batch_dependency_edges_across_chunk_boundaries() {
     .unwrap();
 
     // One unfinished sibling dependency, so every child's `blockedBy` is non-empty.
-    let dep = TaskId::new("task_dep");
+    let dep = test_id("DEP", 0);
     let dep_def: protocol::TaskDefinition = serde_json::from_value(serde_json::json!({
         "title": "dep",
         "prompt": "p",
@@ -378,7 +401,7 @@ fn records_batch_dependency_edges_across_chunk_boundaries() {
     // 600 children under the root: with the dependency and root the tree is 602 rows, two
     // 500-ID chunks.
     for index in 0..600 {
-        let id = TaskId::new(format!("task_c{index:04}"));
+        let id = test_id("CHDR", index);
         let def: protocol::TaskDefinition = serde_json::from_value(serde_json::json!({
             "title": "child",
             "prompt": "p",
@@ -417,13 +440,13 @@ fn records_batch_dependency_edges_across_chunk_boundaries() {
     let first_chunk = tree
         .tasks
         .iter()
-        .find(|task| task.id.as_str() == "task_c0000")
+        .find(|task| task.id == test_id("CHDR", 0))
         .expect("child record");
     let second_chunk = tree
         .tasks
         .iter()
         .enumerate()
-        .find(|(index, task)| *index >= 500 && task.id.as_str().starts_with("task_c"))
+        .find(|(index, task)| *index >= 500 && task.id.as_str().starts_with("CHDR"))
         .map(|(_index, task)| task)
         .expect("a child record in the second 500-ID chunk");
     for child in [first_chunk, second_chunk] {
@@ -438,7 +461,7 @@ fn records_batch_dependency_edges_across_chunk_boundaries() {
 
     let (record, dep_queries) =
         count_statements_containing(&conn, "FROM task_dependencies WHERE task_id IN", |conn| {
-            get_task(conn, &TaskId::new("task_c0000"))
+            get_task(conn, &test_id("CHDR", 0))
         })
         .unwrap();
     assert_eq!(dep_queries, 1, "one edge query for one record");
@@ -463,13 +486,13 @@ fn records_batch_dependency_edges_across_chunk_boundaries() {
     let summary = snapshot
         .tasks
         .iter()
-        .find(|task| task.id.as_str() == "task_c0000")
+        .find(|task| task.id == test_id("CHDR", 0))
         .expect("child summary");
     let second_summary = snapshot
         .tasks
         .iter()
         .enumerate()
-        .find(|(index, task)| *index >= 500 && task.id.as_str().starts_with("task_c"))
+        .find(|(index, task)| *index >= 500 && task.id.as_str().starts_with("CHDR"))
         .map(|(_index, task)| task)
         .expect("a child summary in the second 500-ID chunk");
     for child in [summary, second_summary] {
@@ -494,7 +517,7 @@ fn related_summary_statement_count_is_fixed_within_a_chunk() {
 
     // A parent with N children; each child also declares the parent as a dependency, so both
     // the dependency and blocked-dependency projections have real rows to bind.
-    let parent = TaskId::new("task_parent000000");
+    let parent = test_id("PRNT", 0);
     let parent_def = definition("parent");
     let tx = conn.unchecked_transaction().unwrap();
     crate::tasks::insert_task(
@@ -515,7 +538,7 @@ fn related_summary_statement_count_is_fixed_within_a_chunk() {
     let add_children = |range: std::ops::Range<usize>| {
         let tx = conn.unchecked_transaction().unwrap();
         for index in range {
-            let id = TaskId::new(format!("task_child{index:06}"));
+            let id = test_id("KD", index);
             let def: protocol::TaskDefinition = serde_json::from_value(serde_json::json!({
                 "title": "child",
                 "prompt": "p",
@@ -541,9 +564,7 @@ fn related_summary_statement_count_is_fixed_within_a_chunk() {
     };
 
     add_children(0..10);
-    let ids: Vec<TaskId> = (0..10)
-        .map(|index| TaskId::new(format!("task_child{index:06}")))
-        .collect();
+    let ids: Vec<TaskId> = (0..10).map(|index| test_id("KD", index)).collect();
     let (small, small_count) =
         count_statements(&conn, |conn| related_summaries(conn, &ids)).unwrap();
     assert_eq!(small.len(), 10);
@@ -558,9 +579,7 @@ fn related_summary_statement_count_is_fixed_within_a_chunk() {
     // Ten times as many relatives stay on the same statement count: the batched read is one
     // row statement plus one per derived lookup, not one per Task.
     add_children(10..100);
-    let ids: Vec<TaskId> = (0..100)
-        .map(|index| TaskId::new(format!("task_child{index:06}")))
-        .collect();
+    let ids: Vec<TaskId> = (0..100).map(|index| test_id("KD", index)).collect();
     let (large, large_count) =
         count_statements(&conn, |conn| related_summaries(conn, &ids)).unwrap();
     assert_eq!(large.len(), 100);
@@ -571,7 +590,7 @@ fn related_summary_statement_count_is_fixed_within_a_chunk() {
 
     // A full bounded page's worth of relatives keeps that same fixed count.
     let full: Vec<TaskId> = (0..crate::reads::PARAM_CHUNK)
-        .map(|index| TaskId::new(format!("task_page{index:06}")))
+        .map(|index| test_id("PG", index))
         .collect();
     let tx = conn.unchecked_transaction().unwrap();
     for id in &full {
@@ -603,7 +622,7 @@ fn related_summary_statement_count_is_fixed_within_a_chunk() {
     // Beyond one chunk the fixed lookups repeat per chunk, so the growth is linear in
     // chunks, never in Tasks.
     let beyond: Vec<TaskId> = (0..crate::reads::PARAM_CHUNK + 1)
-        .map(|index| TaskId::new(format!("task_page{index:06}")))
+        .map(|index| test_id("PG", index))
         .collect();
     let tx = conn.unchecked_transaction().unwrap();
     for id in beyond.iter().skip(crate::reads::PARAM_CHUNK) {
@@ -639,7 +658,7 @@ fn summary_reads_select_only_the_narrow_projection() {
     let conn = Connection::open_in_memory().unwrap();
     schema::initialize(&conn, false).unwrap();
     seed(&conn, 0, 2, 1);
-    let ids = vec![TaskId::new("task_00000000"), TaskId::new("task_00000001")];
+    let ids = vec![seed_id(0, 0), seed_id(0, 1)];
     for needle in ["definition_json", "run_json", "deliverable_result_markdown"] {
         let (snapshot, count) = count_statements_containing(&conn, needle, |conn| {
             list_snapshot(conn, &HashSet::new(), &Default::default(), 1_000, 1)
@@ -674,11 +693,11 @@ fn large_task_pages_resume_at_the_last_delivered_summary_and_clip_the_tree() {
     let conn = Connection::open_in_memory().unwrap();
     schema::initialize(&conn, false).unwrap();
     let tx = conn.unchecked_transaction().unwrap();
-    let root = TaskId::new("0000000000000000");
+    let root = TaskId::new("0000000000000000").unwrap();
     let mut def = definition(&"树".repeat(256));
     let mut expected = Vec::new();
     for index in 0..1800 {
-        let id = TaskId::new(format!("{index:016}"));
+        let id = TaskId::new(format!("{index:016}")).unwrap();
         def.parent_task_id = (index > 0).then(|| root.clone());
         def.prompt = if index < 40 {
             "p".repeat(64 * 1024)

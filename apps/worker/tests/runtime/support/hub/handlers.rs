@@ -33,7 +33,7 @@ pub(super) async fn progress(
     }
     let receipt = ProgressReceipt {
         round_number: body.round_number,
-        task_id: TaskId::new(task_id.clone()),
+        task_id: TaskId::new(task_id.clone()).unwrap(),
         accepted_at_ms: 2,
         first_accepted_at_ms: 1,
         duplicate: false,
@@ -101,7 +101,7 @@ pub(super) async fn lifecycle(
         );
     }
     let receipt = LifecycleReceipt {
-        task_id: TaskId::new(task_id),
+        task_id: TaskId::new(task_id).unwrap(),
         seq: body.seq,
         duplicate: false,
     };
@@ -154,7 +154,7 @@ pub(super) async fn activity(
         );
     }
     let receipt = ActivityUploadReceipt {
-        task_id: TaskId::new(task_id.clone()),
+        task_id: TaskId::new(task_id.clone()).unwrap(),
         stored: accepted as u64,
         changed: true,
     };
@@ -187,7 +187,7 @@ pub(super) async fn result(
         duplicate
     };
     let receipt = ResultReceipt {
-        task_id: TaskId::new(task_id.clone()),
+        task_id: TaskId::new(task_id.clone()).unwrap(),
         recorded_at_ms: text.as_ref().map(|_| 3),
         result_sha256: digest,
         cleared: text.is_none(),
@@ -234,7 +234,7 @@ pub(super) async fn read_result(
         task_id: task_id.clone(),
     });
     let view = WorkerResultView {
-        task_id: TaskId::new(task_id),
+        task_id: TaskId::new(task_id).unwrap(),
         text: None,
         recorded_at_ms: None,
         result_sha256: None,
@@ -257,7 +257,7 @@ pub(super) async fn task_read(
     let archived_at_ms = state.archived_at_ms.lock().unwrap().get(&task_id).copied();
     let mut task = state.committed.lock().await.clone().unwrap_or_else(|| {
         stub_task(
-            &TaskId::new(&task_id),
+            &TaskId::new(&task_id).unwrap(),
             &SlotId::new("slot-1"),
             protocol::ExecutorKind::Process,
         )
@@ -298,7 +298,7 @@ pub(super) fn stub_task(
         finished_at_ms: None,
         task: definition,
         blocked_by: Vec::new(),
-        claimed_worker_id: Some(protocol::WorkerId::new(crate::support::WORKER_ID)),
+        claimed_worker_id: Some(protocol::WorkerId::new(crate::support::WORKER_ID).unwrap()),
         slot_id: Some(slot_id.clone()),
         executor_kind: Some(executor_kind),
         claimed_at_ms: Some(2),

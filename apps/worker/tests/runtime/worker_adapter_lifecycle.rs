@@ -260,7 +260,7 @@ async fn a_committed_claim_runs_the_executor_kind_the_hub_resolved() {
     );
     let record = TaskStore::open(home.worker_tasks_dir())
         .expect("store")
-        .get(&TaskId::new("DV3PRNPCRA5E23M1"))
+        .get(&TaskId::new("DV3PRNPCRA5E23M1").unwrap())
         .expect("registered Task");
     assert_eq!(record.executor_kind, ExecutorKind::Claude);
 
@@ -494,7 +494,7 @@ async fn seed_record(
     let dir = tasks_dir.join(task_id);
     ensure_private_dir(&dir).expect("task dir");
     let mut record = LocalTaskRecord::new(
-        TaskId::new(task_id),
+        TaskId::new(task_id).unwrap(),
         SlotId::new(slot),
         ExecutorKind::Process,
         dir.clone(),
@@ -706,7 +706,7 @@ async fn activity_from_a_successful_submit_survives_an_identity_write_failure() 
     );
 
     restore.restore();
-    adapter.finish(TaskId::new(TASK)).await;
+    adapter.finish(TaskId::new(TASK).unwrap()).await;
     let finish = wait_for_report(&mut hub, Duration::from_secs(8), |report| {
         matches!(
             report,
@@ -783,7 +783,7 @@ async fn a_failed_submission_converges_through_finish_without_activity() {
         || {
             TaskStore::open(home.worker_tasks_dir())
                 .ok()
-                .and_then(|store| store.get(&TaskId::new("QFQRDA5W964XHN5D")))
+                .and_then(|store| store.get(&TaskId::new("QFQRDA5W964XHN5D").unwrap()))
                 .is_some_and(|record| record.finish_acked())
         },
         Duration::from_secs(5),
@@ -792,7 +792,7 @@ async fn a_failed_submission_converges_through_finish_without_activity() {
     assert!(acknowledged, "the Finish was acknowledged");
     let record = TaskStore::open(home.worker_tasks_dir())
         .expect("store")
-        .get(&TaskId::new("QFQRDA5W964XHN5D"))
+        .get(&TaskId::new("QFQRDA5W964XHN5D").unwrap())
         .expect("registered Task");
     assert!(record.finish_acked(), "the Finish was acknowledged");
     assert!(
@@ -876,7 +876,7 @@ async fn a_committed_kind_absent_from_the_snapshot_never_launches_another_adapte
 
     let record = TaskStore::open(home.worker_tasks_dir())
         .expect("store")
-        .get(&TaskId::new("N4QN64VB1EJ3TVSE"))
+        .get(&TaskId::new("N4QN64VB1EJ3TVSE").unwrap())
         .expect("registered Task");
     assert_eq!(record.executor_kind, ExecutorKind::Codex);
     assert!(

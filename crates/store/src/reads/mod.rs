@@ -17,7 +17,7 @@ use protocol::{
     TaskTreeDirection, TaskTreeResponse, WorkerId,
 };
 
-use crate::error::StoreError;
+use crate::error::{stored_id, StoreError};
 use crate::inventory;
 use crate::task_row::{list_task_rows, load_task, TaskRow};
 use list::count_filtered_tasks_for;
@@ -149,7 +149,7 @@ pub fn get_task_tree(
                     truncated = true;
                     break;
                 }
-                ids.push(TaskId::new(raw_id));
+                ids.push(stored_id("tasks.id", raw_id)?);
                 if parent_id.is_none() {
                     break;
                 }
@@ -186,7 +186,7 @@ pub fn get_task_tree(
                     truncated = true;
                     continue;
                 }
-                ids.push(TaskId::new(raw_id));
+                ids.push(stored_id("tasks.id", raw_id)?);
             }
         }
     }
@@ -344,7 +344,7 @@ pub fn claimable_for_worker(
         let exhausted = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch;
         for (id, created_at_ms, definition_json) in rows {
             let definition: protocol::TaskDefinition = serde_json::from_str(&definition_json)?;
-            let task_id = TaskId::new(id);
+            let task_id: TaskId = stored_id("tasks.id", id)?;
             let allowed = match accessible.get(&definition.space_id) {
                 Some(allowed) => *allowed,
                 None => {
@@ -408,7 +408,7 @@ pub fn list_queued_tasks(
         page.push((
             TaskCursor {
                 created_at_ms,
-                id: TaskId::new(id),
+                id: stored_id("tasks.id", id)?,
             },
             serde_json::from_str::<protocol::TaskDefinition>(&definition_json)?,
         ));

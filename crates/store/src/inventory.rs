@@ -14,7 +14,7 @@ use protocol::{
     WorkerUpdatedPayload,
 };
 
-use crate::error::StoreError;
+use crate::error::{stored_id, StoreError};
 use crate::events::invalidation;
 use crate::workers::{
     list_worker_rows, load_worker, WorkerRow, EVENT_WORKER_INVENTORY_REPORTED, EVENT_WORKER_UPDATED,
@@ -163,7 +163,7 @@ fn claimed_task_counts(conn: &rusqlite::Connection) -> Result<HashMap<WorkerId, 
     )?;
     let rows = stmt.query_map([], |row| {
         Ok((
-            WorkerId::new(row.get::<_, String>(0)?),
+            stored_id::<WorkerId>("workers.worker_id", row.get::<_, String>(0)?)?,
             u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0),
         ))
     })?;

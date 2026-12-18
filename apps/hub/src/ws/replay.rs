@@ -207,7 +207,7 @@ mod replay_tests {
         let mut sql = format!("INSERT INTO workers (worker_id,token_sha256,revoked,approval,permission_tier,roles_json,created_at_ms) VALUES ('{REPLAY_WORKER}','fixture',0,'approved','worker','[]',1);");
         let mut ids = Vec::with_capacity(count);
         for index in 0..count {
-            let id = format!("task_replay_{index:04}");
+            let id = format!("RPY{index:013}");
             sql.push_str(&format!(
                 "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
                  status, cancel_state, created_at_ms, updated_at_ms) \
@@ -215,7 +215,7 @@ mod replay_tests {
                  INSERT INTO task_claims(task_id, worker_id, slot_id, executor_kind, claimed_at_ms, claimed_context_json) \
                  VALUES ('{id}', '{REPLAY_WORKER}', 'slot-{}', 'process', 1, '{{}}');", index+1
             ));
-            ids.push(TaskId::new(id));
+            ids.push(TaskId::new(id).unwrap());
         }
         state.store.execute_test_sql(sql).await.unwrap();
         ids
@@ -329,7 +329,7 @@ mod replay_tests {
     #[tokio::test]
     async fn a_store_failure_is_reported_instead_of_admitting_the_session() {
         let (_home, state) = replay_state();
-        let worker = WorkerId::new(REPLAY_WORKER);
+        let worker = WorkerId::new(REPLAY_WORKER).unwrap();
         let rx = install(&state, &worker, "conn_replay");
         state
             .store
@@ -344,7 +344,7 @@ mod replay_tests {
             &worker,
             "conn_replay",
             &rx,
-            vec![TaskId::new("task_pending")],
+            vec![TaskId::new("ABCDEFGHJKMNPQRT").unwrap()],
             &mut sink,
         )
         .await
@@ -358,7 +358,7 @@ mod replay_tests {
     #[tokio::test]
     async fn a_large_backlog_is_delivered_beyond_the_outbound_queue_depth() {
         let (_home, state) = replay_state();
-        let worker = WorkerId::new(REPLAY_WORKER);
+        let worker = WorkerId::new(REPLAY_WORKER).unwrap();
         let rx = install(&state, &worker, "conn_replay");
         let backlog = CONNECTION_QUEUE + 44;
         let ids = seed_cancels(&state, backlog).await;
@@ -376,7 +376,7 @@ mod replay_tests {
     #[tokio::test]
     async fn a_superseded_session_stops_replay_promptly() {
         let (_home, state) = replay_state();
-        let worker = WorkerId::new(REPLAY_WORKER);
+        let worker = WorkerId::new(REPLAY_WORKER).unwrap();
         let rx = install(&state, &worker, "conn_old");
         let backlog = CONNECTION_QUEUE + 44;
         let ids = seed_cancels(&state, backlog).await;
@@ -423,7 +423,7 @@ mod replay_tests {
     #[tokio::test]
     async fn a_failed_replay_unregisters_before_a_stalled_close() {
         let (_home, state) = replay_state();
-        let worker = WorkerId::new(REPLAY_WORKER);
+        let worker = WorkerId::new(REPLAY_WORKER).unwrap();
         let _rx = install(&state, &worker, "conn_replay");
         let gate = Gate::closed_at(0);
         let mut sink = RecordingSink::new(gate.clone());
@@ -469,7 +469,7 @@ mod replay_tests {
     #[tokio::test]
     async fn a_stalled_socket_is_bounded() {
         let (_home, state) = replay_state();
-        let worker = WorkerId::new(REPLAY_WORKER);
+        let worker = WorkerId::new(REPLAY_WORKER).unwrap();
         let rx = install(&state, &worker, "conn_replay");
         let ids = seed_cancels(&state, 1).await;
         let gate = Gate::closed_at(0);

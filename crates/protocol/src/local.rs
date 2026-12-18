@@ -305,9 +305,10 @@ mod tests {
 
     #[test]
     fn commands_are_tagged_by_task_id_and_use_canonical_kind_names() {
-        let command: LocalCommand = parse_request(r#"{"operation":"done","taskId":"task_1"}"#)
-            .expect("task-scoped request");
-        assert_eq!(command.task_id(), &TaskId::new("task_1"));
+        let command: LocalCommand =
+            parse_request(r#"{"operation":"done","taskId":"ABCDEFGHJKMNPQRS"}"#)
+                .expect("task-scoped request");
+        assert_eq!(command.task_id(), &TaskId::new("ABCDEFGHJKMNPQRS").unwrap());
         assert_eq!(command.kind(), "done");
         for operation in [
             "context",
@@ -316,24 +317,25 @@ mod tests {
             "result_sync",
             "result_status",
         ] {
-            let raw = format!(r#"{{"operation":"{operation}","taskId":"task_1"}}"#);
+            let raw = format!(r#"{{"operation":"{operation}","taskId":"ABCDEFGHJKMNPQRS"}}"#);
             let command = parse_request(&raw).unwrap();
-            assert_eq!(command.task_id(), &TaskId::new("task_1"));
+            assert_eq!(command.task_id(), &TaskId::new("ABCDEFGHJKMNPQRS").unwrap());
             assert_eq!(command.kind(), operation);
         }
-        let attach = parse_request(r#"{"operation":"attach","taskId":"task_1","path":"/a"}"#)
-            .expect("attach");
+        let attach =
+            parse_request(r#"{"operation":"attach","taskId":"ABCDEFGHJKMNPQRS","path":"/a"}"#)
+                .expect("attach");
         assert_eq!(attach.kind(), "attach");
         assert_eq!(
             serde_json::to_value(LocalCommand::Done {
-                task_id: TaskId::new("task_1")
+                task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap()
             })
             .unwrap(),
-            serde_json::json!({ "operation": "done", "taskId": "task_1" })
+            serde_json::json!({ "operation": "done", "taskId": "ABCDEFGHJKMNPQRS" })
         );
         assert!(parse_request(r#"{"operation":"done","unknownField":true}"#).is_err());
         for removed in ["context_show", "context_prompts_read", "progress_sync"] {
-            let raw = format!(r#"{{"operation":"{removed}","taskId":"task_1"}}"#);
+            let raw = format!(r#"{{"operation":"{removed}","taskId":"ABCDEFGHJKMNPQRS"}}"#);
             assert!(parse_request(&raw).is_err(), "{removed}");
         }
     }
@@ -341,13 +343,13 @@ mod tests {
     #[test]
     fn replies_name_the_task_and_keep_the_operation_label() {
         let command = LocalCommand::ResultStatus {
-            task_id: TaskId::new("task_1"),
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
         };
         let reply = LocalReply::accepted(&command, "equal");
         assert_eq!(reply.operation, "result_status");
-        assert_eq!(reply.task_id, "task_1");
+        assert_eq!(reply.task_id, "ABCDEFGHJKMNPQRS");
         let value = serde_json::to_value(&reply).unwrap();
-        assert_eq!(value["taskId"], "task_1");
+        assert_eq!(value["taskId"], "ABCDEFGHJKMNPQRS");
         assert_eq!(value["localReceipt"], true);
         assert!(value.get("context").is_none());
         let rejected = LocalReply::rejected_unknown("bad");
@@ -358,7 +360,7 @@ mod tests {
     #[test]
     fn encode_reply_rejects_an_oversized_complete_reply() {
         let command = LocalCommand::Done {
-            task_id: TaskId::new("task_1"),
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
         };
         let reply = LocalReply {
             outcome: "x".repeat(MAX_LOCAL_REPLY_BYTES),
@@ -392,7 +394,7 @@ mod tests {
         let error = send_with(
             &socket,
             &LocalCommand::Done {
-                task_id: TaskId::new("task_1"),
+                task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             },
             Duration::from_millis(25),
             MAX_LOCAL_REPLY_BYTES,
@@ -427,7 +429,7 @@ mod tests {
         let error = send_with(
             &socket,
             &LocalCommand::Done {
-                task_id: TaskId::new("task_1"),
+                task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             },
             Duration::from_secs(1),
             32,

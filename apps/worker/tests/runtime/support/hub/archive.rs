@@ -49,7 +49,7 @@ pub(super) async fn archive_put(
         });
         if body.raw_length == archive.raw_length && body.raw_sha256 == archive.raw_sha256 {
             let receipt = ArchiveReceipt {
-                task_id: TaskId::new(task_id),
+                task_id: TaskId::new(task_id).unwrap(),
                 confirmed: true,
             };
             return (
@@ -73,7 +73,7 @@ pub(super) async fn archive_put(
         raw_sha256: body.raw_sha256.clone(),
     });
     let receipt = ArchiveReceipt {
-        task_id: TaskId::new(task_id),
+        task_id: TaskId::new(task_id).unwrap(),
         confirmed: true,
     };
     (

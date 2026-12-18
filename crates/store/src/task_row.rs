@@ -11,7 +11,7 @@ use protocol::{
     WorkerId,
 };
 
-use crate::error::StoreError;
+use crate::error::{stored_id, StoreError};
 
 macro_rules! task_columns {
     ($($extra:literal),* $(,)?) => {
@@ -188,15 +188,17 @@ fn read_row(row: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<TaskRow> {
         .transpose()?;
     let claim = read_claim(row, full)?;
     Ok(TaskRow {
-        id: TaskId::new(row.get::<_, String>("id")?),
+        id: stored_id("tasks.id", row.get::<_, String>("id")?)?,
         parent_task_id: row
             .get::<_, Option<String>>("parent_task_id")?
-            .map(TaskId::new),
-        root_task_id: TaskId::new(row.get::<_, String>("root_task_id")?),
+            .map(|raw| stored_id("tasks.parent_task_id", raw))
+            .transpose()?,
+        root_task_id: stored_id("tasks.root_task_id", row.get::<_, String>("root_task_id")?)?,
         depth,
         source_task_id: row
             .get::<_, Option<String>>("source_task_id")?
-            .map(TaskId::new),
+            .map(|raw| stored_id("tasks.source_task_id", raw))
+            .transpose()?,
         space_id: SpaceId::new(row.get::<_, String>("space_id")?),
         title: row.get("title")?,
         definition_json: if full {
@@ -207,10 +209,12 @@ fn read_row(row: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<TaskRow> {
         status,
         owner_worker_id: row
             .get::<_, Option<String>>("owner_worker_id")?
-            .map(WorkerId::new),
+            .map(|raw| stored_id("tasks.owner_worker_id", raw))
+            .transpose()?,
         created_by_worker_id: row
             .get::<_, Option<String>>("created_by_worker_id")?
-            .map(WorkerId::new),
+            .map(|raw| stored_id("tasks.created_by_worker_id", raw))
+            .transpose()?,
         claim,
         cancel_state,
         cancel_reason: row.get("cancel_reason")?,
@@ -252,7 +256,7 @@ fn read_claim(row: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<Option<Cl
         None
     };
     Ok(Some(ClaimRow {
-        worker_id: WorkerId::new(worker_id),
+        worker_id: stored_id("task_claims.worker_id", worker_id)?,
         slot_id: SlotId::new(row.get::<_, String>("slot_id")?),
         executor_kind,
         claimed_at_ms: row.get("claimed_at_ms")?,

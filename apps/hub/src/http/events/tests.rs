@@ -17,7 +17,7 @@ fn test_state() -> (HubState, WorkerId) {
     };
     let store = Arc::new(store::HubStore::open_in_memory().unwrap());
     let state = HubState::new(config, store);
-    let worker_id = WorkerId::new("0000000000000000");
+    let worker_id = WorkerId::new("0000000000000000").unwrap();
     (state, worker_id)
 }
 
@@ -177,7 +177,7 @@ async fn lagged_readers_disconnect_instead_of_accumulating_history() {
 
 #[test]
 fn task_and_telemetry_hints_do_not_trigger_a_credential_read() {
-    let worker_id = WorkerId::new("0000000000000000");
+    let worker_id = WorkerId::new("0000000000000000").unwrap();
     let owner = StreamAuth::Worker {
         worker_id: worker_id.clone(),
         token: String::new(),

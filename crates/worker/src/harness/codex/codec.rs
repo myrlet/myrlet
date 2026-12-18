@@ -1181,7 +1181,7 @@ mod tests {
         assert_eq!(machine.open_round(), None);
         // Close drains the genuinely idle execution.
         let close = protocol::TaskControlPayload {
-            task_id: protocol::TaskId::new("N4B7A84A56W85H5E"),
+            task_id: protocol::TaskId::new("N4B7A84A56W85H5E").unwrap(),
             request_id: "close".into(),
             operation: ControlOperation::Close,
             message: None,
@@ -1448,7 +1448,7 @@ mod tests {
         // per-Round count while the Codec keeps child1's identity and pending membership until
         // the next outbound Round-starting prompt.
         let interrupt = TaskControlPayload {
-            task_id: TaskId::new("task_1"),
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             request_id: "interrupt-round-1".into(),
             operation: ControlOperation::Interrupt,
             message: None,
@@ -1467,7 +1467,7 @@ mod tests {
 
         // Round 2 appends into the same live Session and starts a fresh parent turn.
         let append = TaskControlPayload {
-            task_id: TaskId::new("task_1"),
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             request_id: "append-round-2".into(),
             operation: ControlOperation::Append,
             message: Some("send input to child".into()),
@@ -1575,7 +1575,7 @@ mod tests {
 
         // Interrupt settles Round 1 while childA is still active.
         let interrupt = TaskControlPayload {
-            task_id: TaskId::new("task_1"),
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             request_id: "interrupt-round-1".into(),
             operation: ControlOperation::Interrupt,
             message: None,
@@ -1594,7 +1594,7 @@ mod tests {
 
         // Round 2 appends into the same live Session and starts a fresh parent turn.
         let append = TaskControlPayload {
-            task_id: TaskId::new("task_1"),
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             request_id: "append-round-2".into(),
             operation: ControlOperation::Append,
             message: Some("start another child".into()),

@@ -300,11 +300,32 @@ pub(super) fn control(
     if (wait || timeout_seconds.is_some()) && operation != ControlOperation::Append {
         return Err(usage("--wait and --timeout apply only to a live append"));
     }
-    let request = TaskControlRequest {
-        request_id: request_id.unwrap_or_else(|| format!("cli_{}", uuid::Uuid::new_v4().simple())),
-        operation,
-        message,
-        after_round,
+    let request_id = request_id.unwrap_or_else(|| format!("cli_{}", uuid::Uuid::new_v4().simple()));
+    let request = match operation {
+        ControlOperation::Append => {
+            let message = message.ok_or_else(|| usage("an append request must carry a message"))?;
+            TaskControlRequest::Append {
+                request_id,
+                message,
+                after_round,
+            }
+        }
+        ControlOperation::Interrupt => {
+            if message.is_some() || after_round.is_some() {
+                return Err(usage(
+                    "an interrupt request must not carry a message or afterRound",
+                ));
+            }
+            TaskControlRequest::Interrupt { request_id }
+        }
+        ControlOperation::Close => {
+            if message.is_some() || after_round.is_some() {
+                return Err(usage(
+                    "a close request must not carry a message or afterRound",
+                ));
+            }
+            TaskControlRequest::Close { request_id }
+        }
     };
     request
         .validate()

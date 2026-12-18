@@ -17,7 +17,7 @@ use protocol::{
 };
 
 use crate::access::Coordinator;
-use crate::error::StoreError;
+use crate::error::{stored_id, StoreError};
 use crate::events::invalidation;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
@@ -41,13 +41,16 @@ fn parse_schedule(row: &rusqlite::Row<'_>) -> rusqlite::Result<Schedule> {
         rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(error))
     })?;
     Ok(Schedule {
-        id: ScheduleId::new(row.get::<_, String>(0)?),
+        id: stored_id("schedules.id", row.get::<_, String>(0)?)?,
         name: row.get(1)?,
         definition,
         next_trigger_at_ms: row.get(3)?,
         repeat_every_seconds: row.get(4)?,
         enabled: row.get::<_, i64>(5)? != 0,
-        created_by_worker_id: row.get::<_, Option<String>>(6)?.map(WorkerId::new),
+        created_by_worker_id: row
+            .get::<_, Option<String>>(6)?
+            .map(|raw| stored_id("schedules.created_by_worker_id", raw))
+            .transpose()?,
         created_at_ms: row.get(7)?,
         updated_at_ms: row.get(8)?,
     })
@@ -358,7 +361,7 @@ pub fn due_schedule_ids(
     let after_id = after.map(|cursor| cursor.schedule_id.as_str());
     let rows = stmt.query_map(params![now_ms, after_at, after_id, limit], |row| {
         Ok((
-            ScheduleId::new(row.get::<_, String>(0)?),
+            stored_id::<ScheduleId>("schedules.id", row.get::<_, String>(0)?)?,
             row.get::<_, i64>(1)?,
         ))
     })?;
@@ -487,5 +490,6 @@ pub fn occurrence_task(
             |row| row.get::<_, String>(0),
         )
         .optional()?
-        .map(TaskId::new))
+        .map(|raw| stored_id("schedule_occurrences.task_id", raw))
+        .transpose()?)
 }

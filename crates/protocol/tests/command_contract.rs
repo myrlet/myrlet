@@ -93,9 +93,9 @@ fn request_examples_decode_and_validate() {
     let invalid = Err(TaskValidationError::InvalidCoordination);
     assert_eq!(group.validate_draft(), invalid);
     let mut dependent = group.clone();
-    dependent.dependencies = vec![protocol::Dependency::finished(TaskId::new(
-        "ABCDEFGHJKMNPQ01",
-    ))];
+    dependent.dependencies = vec![protocol::Dependency::finished(
+        TaskId::new("ABCDEFGHJKMNPQ01").unwrap(),
+    )];
     assert_eq!(dependent.validate(), invalid);
 
     // `kind` defaults to `execution`.
@@ -132,10 +132,10 @@ fn request_examples_decode_and_validate() {
     assert_eq!(import.tasks[0].kind, TaskKind::Coordination);
 
     let controls: Vec<TaskControlRequest> = round_trip("control", part("control"));
-    assert_eq!(controls[0].operation, ControlOperation::Append);
-    assert_eq!(controls[0].after_round, Some(2));
-    assert_eq!(controls[1].operation, ControlOperation::Interrupt);
-    assert_eq!(controls[2].operation, ControlOperation::Close);
+    assert_eq!(controls[0].operation(), ControlOperation::Append);
+    assert_eq!(controls[0].after_round(), Some(2));
+    assert_eq!(controls[1].operation(), ControlOperation::Interrupt);
+    assert_eq!(controls[2].operation(), ControlOperation::Close);
     for control in &controls {
         assert_eq!(control.validate(), Ok(()));
     }
@@ -236,7 +236,7 @@ fn lifecycle_reports_and_receipts_have_one_closed_wire_shape() {
     assert_eq!(decoded.digest(), report.digest());
 
     let receipt = LifecycleReceipt {
-        task_id: TaskId::new("ABCDEFGHJKMNPQRS"),
+        task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
         seq: 1,
         duplicate: true,
     };

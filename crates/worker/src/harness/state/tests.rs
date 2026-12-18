@@ -8,7 +8,7 @@ use crate::harness::HarnessKind;
 
 fn append(id: &str, message: &str) -> TaskControlPayload {
     TaskControlPayload {
-        task_id: TaskId::new("task_1"),
+        task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
         request_id: id.to_owned(),
         operation: ControlOperation::Append,
         message: Some(message.to_owned()),
@@ -22,7 +22,7 @@ fn follow(id: &str, message: &str) -> TaskControlPayload {
 
 fn interrupt(id: &str) -> TaskControlPayload {
     TaskControlPayload {
-        task_id: TaskId::new("task_1"),
+        task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
         request_id: id.to_owned(),
         operation: ControlOperation::Interrupt,
         message: None,
@@ -32,7 +32,7 @@ fn interrupt(id: &str) -> TaskControlPayload {
 
 fn close(id: &str) -> TaskControlPayload {
     TaskControlPayload {
-        task_id: TaskId::new("task_1"),
+        task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
         request_id: id.to_owned(),
         operation: ControlOperation::Close,
         message: None,

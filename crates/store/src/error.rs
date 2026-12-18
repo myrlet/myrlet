@@ -101,3 +101,16 @@ impl StoreError {
         Self::Sqlite(rusqlite::Error::InvalidParameterName(message.into()))
     }
 }
+
+/// Decode one stored canonical identifier, treating a noncanonical row value as a corrupt
+/// SQLite conversion rather than a client input error.
+pub(crate) fn stored_id<T>(column: &str, raw: String) -> rusqlite::Result<T>
+where
+    T: TryFrom<String, Error = protocol::InvalidId>,
+{
+    T::try_from(raw).map_err(|_| {
+        rusqlite::Error::InvalidParameterName(format!(
+            "stored {column} is not a canonical identifier"
+        ))
+    })
+}

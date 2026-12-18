@@ -6,7 +6,7 @@
 //! Task ownership or execution; it only controls Space discovery, reads, claims, and live
 //! cross-Task collaboration. Every change emits `space.changed` so catalogs refresh.
 
-use crate::error::StoreError;
+use crate::error::{stored_id, StoreError};
 use crate::events::invalidation;
 use crate::space::GENERAL_SPACE_ID;
 use crate::workers::load_worker;
@@ -146,7 +146,7 @@ pub fn workers_with_access(
             .prepare("SELECT worker_id FROM workers WHERE revoked = 0 AND approval = 'approved'")?;
         let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
         for row in rows {
-            workers.insert(WorkerId::new(row?));
+            workers.insert(stored_id::<WorkerId>("workers.worker_id", row?)?);
         }
     }
     let mut stmt = conn.prepare(
@@ -160,7 +160,10 @@ pub fn workers_with_access(
     for row in rows {
         let (worker, raw) = row?;
         if parse_level(&raw)?.covers(required) {
-            workers.insert(WorkerId::new(worker));
+            workers.insert(stored_id::<WorkerId>(
+                "space_worker_grants.worker_id",
+                worker,
+            )?);
         }
     }
     Ok(workers)
@@ -213,7 +216,7 @@ pub fn list_grants(
         let (worker, raw, created_at_ms, updated_at_ms) = row?;
         grants.push(SpaceGrant {
             space_id: space_id.clone(),
-            worker_id: WorkerId::new(worker),
+            worker_id: stored_id("space_worker_grants.worker_id", worker)?,
             level: parse_level(&raw)?,
             created_at_ms,
             updated_at_ms,

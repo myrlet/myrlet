@@ -148,9 +148,6 @@ impl Client {
         id: &TaskId,
         request: &TriggerTaskRequest,
     ) -> Result<TriggerTaskResponse, ClientError> {
-        if !id.is_canonical() {
-            return Err(invalid_id());
-        }
         let path = format!("/v1/tasks/{id}/trigger");
         let body = self
             .post(&path, Some(idempotency_key), encode_json(request))
@@ -176,9 +173,6 @@ impl Client {
     /// A global reader receives the full record; a `worker`-tier Worker may receive a
     /// one-hop related summary instead.
     pub async fn get_task(&self, id: &TaskId) -> Result<TaskReadResponse, ClientError> {
-        if !id.is_canonical() {
-            return Err(invalid_id());
-        }
         decode_direct(&self.get(&format!("/v1/tasks/{id}")).await?)
     }
 
@@ -212,7 +206,7 @@ impl Client {
     where
         W: tokio::io::AsyncWrite + Unpin,
     {
-        if !id.is_canonical() || !protocol::is_deliverable_id(artifact_id) {
+        if !protocol::is_deliverable_id(artifact_id) {
             return Err(invalid_id());
         }
         let url = format!(
@@ -258,9 +252,6 @@ impl Client {
         max_depth: Option<u8>,
         limit: Option<usize>,
     ) -> Result<TaskTreeResponse, ClientError> {
-        if !id.is_canonical() {
-            return Err(invalid_id());
-        }
         let direction = direction.as_str();
         let mut path = format!("/v1/tasks/{id}/tree?direction={direction}");
         if let Some(depth) = max_depth {
@@ -274,9 +265,6 @@ impl Client {
 
     /// Read one Task's claimability diagnostics (`GET /v1/tasks/{id}/eligibility`).
     pub async fn get_task_eligibility(&self, id: &TaskId) -> Result<TaskEligibility, ClientError> {
-        if !id.is_canonical() {
-            return Err(invalid_id());
-        }
         decode_direct(&self.get(&format!("/v1/tasks/{id}/eligibility")).await?)
     }
 
@@ -287,9 +275,6 @@ impl Client {
         id: &TaskId,
         req: &PendingTaskUpdate,
     ) -> Result<TaskReceipt, ClientError> {
-        if !id.is_canonical() {
-            return Err(invalid_id());
-        }
         let path = format!("/v1/tasks/{id}");
         let body = self
             .exchange(
@@ -310,9 +295,6 @@ impl Client {
         id: &TaskId,
         req: &CancelTaskRequest,
     ) -> Result<TaskReceipt, ClientError> {
-        if !id.is_canonical() {
-            return Err(invalid_id());
-        }
         let path = format!("/v1/tasks/{id}/cancel");
         let body = self
             .post(&path, Some(idempotency_key), encode_json(req))
@@ -326,9 +308,6 @@ impl Client {
         idempotency_key: &str,
         id: &TaskId,
     ) -> Result<TaskReceipt, ClientError> {
-        if !id.is_canonical() {
-            return Err(invalid_id());
-        }
         let path = format!("/v1/tasks/{id}/owner");
         let body = self
             .post(
@@ -350,9 +329,6 @@ impl Client {
         after: Option<u64>,
         limit: Option<usize>,
     ) -> Result<ActivityPage, ClientError> {
-        if !id.is_canonical() {
-            return Err(invalid_id());
-        }
         let mut path = format!("/v1/tasks/{id}/activity");
         let mut separator = '?';
         if let Some(after) = after {
@@ -375,9 +351,6 @@ impl Client {
         after: Option<u32>,
         limit: Option<u32>,
     ) -> Result<RoundPage, ClientError> {
-        if !id.is_canonical() {
-            return Err(invalid_id());
-        }
         let mut path = format!("/v1/tasks/{id}/rounds");
         let mut separator = '?';
         if let Some(after) = after {
@@ -393,9 +366,6 @@ impl Client {
     /// Read one Round with its latest Progress and optional Result
     /// (`GET /v1/tasks/{id}/rounds/{number}`).
     pub async fn round(&self, id: &TaskId, number: u32) -> Result<RoundDetail, ClientError> {
-        if !id.is_canonical() {
-            return Err(invalid_id());
-        }
         decode_direct(&self.get(&format!("/v1/tasks/{id}/rounds/{number}")).await?)
     }
 
@@ -578,7 +548,7 @@ mod tests {
         )
         .await;
         let client = Client::new(format!("http://{address}"), "token").unwrap();
-        let task_id = TaskId::new("ABCDEFGHJKMNPQRS");
+        let task_id = TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
         let started = Instant::now();
         let error = client
             .download_artifact_with_timeout(
@@ -604,7 +574,7 @@ mod tests {
         )
         .await;
         let client = Client::new(format!("http://{address}"), "token").unwrap();
-        let task_id = TaskId::new("ABCDEFGHJKMNPQRS");
+        let task_id = TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
         let error = client
             .download_artifact(&task_id, "art_1", &mut tokio::io::sink())
             .await

@@ -282,7 +282,7 @@ async fn a_colliding_admin_token_never_authenticates_as_a_worker() {
     state
         .store
         .pair_with_credential(
-            WorkerId::new("0000000000000000"),
+            WorkerId::new("0000000000000000").unwrap(),
             COLLIDING_TOKEN.to_string(),
             protocol::now_ms(),
         )

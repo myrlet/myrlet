@@ -22,7 +22,7 @@ fn record(tasks: &Path, task: &str) -> LocalTaskRecord {
     let dir = tasks.join(task);
     ensure_private_dir(&dir).unwrap();
     LocalTaskRecord::new(
-        TaskId::new(task),
+        TaskId::new(task).unwrap(),
         SlotId::new("slot-1"),
         ExecutorKind::Process,
         dir,
@@ -50,7 +50,7 @@ fn definition() -> TaskDefinition {
 fn snapshot() -> ClaimContextSnapshot {
     ClaimContextSnapshot {
         space_id: SpaceId::new("ops"),
-        worker_id: WorkerId::new("0000000000010000"),
+        worker_id: WorkerId::new("0000000000010000").unwrap(),
         hub_prompt: Some("HUB: shared rules.".into()),
         space_prompt: Some("SPACE: ops rules.".into()),
         worker_prompt: None,
@@ -68,7 +68,7 @@ fn claim_context_snapshot_and_definition_survive_a_worker_restart() {
 
     let store = TaskStore::open(tasks).expect("restart loads the Task record");
     let loaded = store
-        .get(&TaskId::new("ATC5C286WMBREYHP"))
+        .get(&TaskId::new("ATC5C286WMBREYHP").unwrap())
         .expect("Task remains registered");
     assert_eq!(loaded.claim_context_snapshot, task.claim_context_snapshot);
     assert_eq!(loaded.task_definition, task.task_definition);
@@ -209,7 +209,7 @@ fn a_directory_name_and_stored_task_id_mismatch_fails_closed() {
     let canonical = tasks.join("PE2AJFQ4G14W562Z");
     ensure_private_dir(&canonical).unwrap();
     let mut task = LocalTaskRecord::new(
-        TaskId::new("98ZF416GQVVX3R7S"),
+        TaskId::new("98ZF416GQVVX3R7S").unwrap(),
         SlotId::new("slot-1"),
         ExecutorKind::Process,
         canonical.clone(),
@@ -248,7 +248,9 @@ fn a_canonical_directory_without_a_record_is_a_defined_recovery_case() {
 
     let store = TaskStore::open(tasks).expect("an empty canonical Task directory is skipped");
     assert!(
-        store.get(&TaskId::new("YQRR8NF48XJJF5GS")).is_none(),
+        store
+            .get(&TaskId::new("YQRR8NF48XJJF5GS").unwrap())
+            .is_none(),
         "a directory with no task.json retains no record"
     );
 }
@@ -265,7 +267,9 @@ fn prune_removes_only_the_canonical_directory() {
     let marker = external.join("keep");
     std::fs::write(&marker, b"keep").unwrap();
 
-    assert!(store.prune(&TaskId::new("9A6VXQSWS9MCZ1JH")).unwrap());
+    assert!(store
+        .prune(&TaskId::new("9A6VXQSWS9MCZ1JH").unwrap())
+        .unwrap());
     assert!(
         !task.task_dir.exists(),
         "the canonical directory is removed"
@@ -290,7 +294,7 @@ fn prune_refuses_a_symlinked_canonical_entry() {
     symlink(&external, &task.task_dir).unwrap();
 
     let error = store
-        .prune(&TaskId::new("MHCK6BTAZD5WRWHB"))
+        .prune(&TaskId::new("MHCK6BTAZD5WRWHB").unwrap())
         .expect_err("prune must refuse");
     assert!(
         matches!(error, StoreError::UnsafeTaskDir { .. }),
@@ -309,7 +313,7 @@ fn prune_refuses_an_over_permissive_canonical_directory_without_chmod() {
     std::fs::set_permissions(&task.task_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
 
     let error = store
-        .prune(&TaskId::new("6D8RRNK137TRAKED"))
+        .prune(&TaskId::new("6D8RRNK137TRAKED").unwrap())
         .expect_err("prune must refuse a widened Task directory");
     assert!(
         matches!(error, StoreError::UnsafeTaskDir { .. }),

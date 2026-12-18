@@ -8,7 +8,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use protocol::{PermissionTier, WorkerApprovalStatus, WorkerId, WorkerInventory};
 
-use crate::error::StoreError;
+use crate::error::{stored_id, StoreError};
 use crate::idempotency::hex;
 
 pub(crate) const CREDENTIAL_BYTES: usize = 32;
@@ -123,7 +123,7 @@ pub(crate) fn parse_permission_tier(raw: &str) -> Result<PermissionTier, StoreEr
 
 fn to_worker_row(raw: RawWorker) -> Result<WorkerRow, StoreError> {
     Ok(WorkerRow {
-        worker_id: WorkerId::new(raw.0),
+        worker_id: stored_id("workers.worker_id", raw.0)?,
         revoked: raw.1 != 0,
         approval: parse_approval(&raw.2)?,
         permission_tier: parse_permission_tier(&raw.3)?,

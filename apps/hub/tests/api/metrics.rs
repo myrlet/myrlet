@@ -131,7 +131,7 @@ async fn the_latest_snapshot_is_in_memory_and_cleared_when_the_connection_ends()
     // Ending the connection drops the snapshot: the next connection has none until it
     // reports a heartbeat, and nothing is reconstructed or replayed.
     drop(socket);
-    let worker = WorkerId::new(&worker_id);
+    let worker = WorkerId::new(&worker_id).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while hub.state().is_online(&worker) && std::time::Instant::now() < deadline {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;

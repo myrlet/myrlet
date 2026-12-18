@@ -1,6 +1,6 @@
 //! Only interrupted publications need startup inspection. Never discard confirmed evidence.
 use super::storage::{final_path, verifies};
-use crate::StoreError;
+use crate::error::{stored_id, StoreError};
 use protocol::{verify_private_dir, TaskId};
 use rusqlite::{params, Connection};
 use std::path::Path;
@@ -39,7 +39,8 @@ pub fn reconcile_artifacts(
     })?;
     for row in rows {
         let (task, id, size, digest) = row?;
-        let path = final_path(root, &TaskId::new(&task), &id)?;
+        let task_id: TaskId = stored_id("task_artifacts.task_id", task.clone())?;
+        let path = final_path(root, &task_id, &id)?;
         if verifies(&path, size, &digest).unwrap_or(false) {
             conn.execute(
                 "UPDATE task_artifacts SET confirmed_at_ms=?1 WHERE task_id=?2 AND artifact_id=?3",
@@ -70,7 +71,8 @@ pub fn prune_artifacts(
     };
     let mut removed = 0;
     for (task_id, artifact_id) in &expired {
-        let path = final_path(root, &TaskId::new(task_id), artifact_id)?;
+        let task_id: TaskId = stored_id("task_artifacts.task_id", task_id.clone())?;
+        let path = final_path(root, &task_id, artifact_id)?;
         if verify_private_dir(root).is_err()
             || !matches!(std::fs::symlink_metadata(path), Err(error) if error.kind()==std::io::ErrorKind::NotFound)
         {
@@ -78,7 +80,7 @@ pub fn prune_artifacts(
         }
         removed += conn.execute(
             "DELETE FROM task_artifacts WHERE task_id = ?1 AND artifact_id = ?2",
-            params![task_id, artifact_id],
+            params![task_id.as_str(), artifact_id],
         )?;
     }
     Ok(removed)

@@ -42,7 +42,7 @@ fn sample(seq: u64, sampled_at_ms: i64) -> WorkerMetricSample {
 #[test]
 fn latest_sample_wins_by_sequence_and_freshness_is_hub_derived() {
     let snapshots = MetricSnapshots::default();
-    let worker = WorkerId::new("0000000000000000");
+    let worker = WorkerId::new("0000000000000000").unwrap();
     assert_eq!(
         MetricsFreshness::derive(None, T0),
         MetricsFreshness::NeverReported

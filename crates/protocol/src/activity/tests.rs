@@ -337,7 +337,7 @@ fn upload_body_defaults_items_and_round_trips() {
 #[test]
 fn activity_page_and_receipt_serialize_camel_case() {
     let page = ActivityPage {
-        task_id: TaskId::new("task_1"),
+        task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
         items: vec![ActivityItem::new(
             0,
             ActivityData::Message(MessageData {
@@ -351,17 +351,17 @@ fn activity_page_and_receipt_serialize_camel_case() {
         truncated: true,
     };
     let value = serde_json::to_value(&page).unwrap();
-    assert_eq!(value["taskId"], "task_1");
+    assert_eq!(value["taskId"], "ABCDEFGHJKMNPQRS");
     assert_eq!(value["nextSeq"], 1);
     assert_eq!(value["truncated"], true);
     let receipt = ActivityUploadReceipt {
-        task_id: TaskId::new("task_1"),
+        task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
         stored: 3,
         changed: true,
     };
     assert_eq!(
         serde_json::to_value(receipt).unwrap(),
-        serde_json::json!({ "taskId": "task_1", "stored": 3, "changed": true })
+        serde_json::json!({ "taskId": "ABCDEFGHJKMNPQRS", "stored": 3, "changed": true })
     );
 }
 

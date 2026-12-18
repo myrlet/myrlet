@@ -160,7 +160,7 @@ async fn task_list_filters_paginates_and_validates_input() {
 async fn task_list_archive_filter_selects_rows_and_agrees_with_total_tasks() {
     let hub = start().await;
     let (worker_id, _credential) = hub.pair().await;
-    let worker = WorkerId::new(&worker_id);
+    let worker = WorkerId::new(&worker_id).unwrap();
     let inventory: protocol::WorkerInventory = serde_json::from_value(json!({
         "slots": 1,
         "capabilities": [],
@@ -204,7 +204,7 @@ async fn task_list_archive_filter_selects_rows_and_agrees_with_total_tasks() {
     hub.store()
         .report_lifecycle(
             worker.clone(),
-            protocol::TaskId::new(&terminal_id),
+            protocol::TaskId::new(&terminal_id).unwrap(),
             protocol::LifecycleReport {
                 seq: 1,
                 observed_at_ms: now_ms,
@@ -217,7 +217,7 @@ async fn task_list_archive_filter_selects_rows_and_agrees_with_total_tasks() {
     hub.store()
         .report_lifecycle(
             worker,
-            protocol::TaskId::new(&terminal_id),
+            protocol::TaskId::new(&terminal_id).unwrap(),
             protocol::LifecycleReport {
                 seq: 2,
                 observed_at_ms: now_ms,

@@ -15,7 +15,7 @@ use protocol::{
     RoundStats, RoundSummary, TaskId, Usage,
 };
 
-use crate::error::StoreError;
+use crate::error::{stored_id, StoreError};
 use crate::reads::PARAM_CHUNK;
 
 /// One stored Round's raw columns, before Progress decoding.
@@ -170,7 +170,7 @@ fn round_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RoundRow> {
     let result_text: Option<String> = row.get("result_text")?;
     let progress_observed_at_ms: Option<i64> = row.get("progress_observed_at_ms")?;
     Ok(RoundRow {
-        task_id: TaskId::new(row.get::<_, String>("task_id")?),
+        task_id: stored_id("task_rounds.task_id", row.get::<_, String>("task_id")?)?,
         number: round_number(row)?,
         started_at_ms: row.get("started_at_ms")?,
         ended_at_ms: row.get("ended_at_ms")?,
@@ -627,7 +627,7 @@ struct RoundStatsRow {
 
 fn round_stats_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RoundStatsRow> {
     Ok(RoundStatsRow {
-        task_id: TaskId::new(row.get::<_, String>("task_id")?),
+        task_id: stored_id("task_rounds.task_id", row.get::<_, String>("task_id")?)?,
         number: round_number(row)?,
         started_at_ms: row.get("started_at_ms")?,
         ended_at_ms: row.get("ended_at_ms")?,
@@ -694,7 +694,7 @@ mod tests {
     fn task_connection() -> (Connection, TaskId) {
         let conn = Connection::open_in_memory().unwrap();
         crate::schema::initialize(&conn, false).unwrap();
-        let id = TaskId::new("ABCDEFGHJKMNPQRS");
+        let id = TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
         conn.execute(
             "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
                                 status, created_at_ms, updated_at_ms) \

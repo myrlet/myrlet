@@ -37,7 +37,7 @@ fn config_file(home: &MyrletHome, text: &str) {
 
 fn credentials(worker_id: &str, credential: &str) -> WorkerCredentials {
     WorkerCredentials {
-        worker_id: WorkerId::new(worker_id),
+        worker_id: WorkerId::new(worker_id).unwrap(),
         credential: credential.into(),
     }
 }

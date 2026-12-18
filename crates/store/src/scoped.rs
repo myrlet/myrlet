@@ -17,7 +17,7 @@ use protocol::{
 };
 
 use crate::activity;
-use crate::error::StoreError;
+use crate::error::{stored_id, StoreError};
 use crate::grants;
 use crate::reads::{self, Freshness};
 use crate::task_row::load_task;
@@ -131,7 +131,7 @@ fn related_ids_for_worker(
     )?;
     let mut ids = Vec::new();
     for row in rows {
-        ids.push(TaskId::new(row?));
+        ids.push(stored_id::<TaskId>("tasks.id", row?)?);
     }
     let truncated = ids.len() > limit;
     ids.truncate(limit);

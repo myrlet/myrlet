@@ -44,7 +44,7 @@ async fn a_burst_of_wakeups_is_coalesced_into_one_signal() {
 
 fn worker(id: &str) -> SchedulingWorker {
     SchedulingWorker {
-        worker_id: WorkerId::new(id),
+        worker_id: WorkerId::new(id).unwrap(),
         inventory: Some(WorkerInventory {
             slots: 1,
             capabilities: Vec::new(),
@@ -77,7 +77,7 @@ fn preferred_worker_id_wins_first() {
     });
     let eligible = [&a, &b];
     let mut def = definition();
-    def.routing.preferred_worker_id = Some(WorkerId::new("00000000000B0000"));
+    def.routing.preferred_worker_id = Some(WorkerId::new("00000000000B0000").unwrap());
     def.routing.preferred_role = Some("builder".into());
     def.routing.preferred_executor_kind = Some(ExecutorKind::Claude);
     assert_eq!(first_choice(&eligible, &def), 1);
@@ -129,7 +129,7 @@ fn unmatched_preferences_fall_back_to_id_order() {
     let eligible = [&a, &b];
     assert_eq!(first_choice(&eligible, &definition()), 0);
     let mut def = definition();
-    def.routing.preferred_worker_id = Some(WorkerId::new("1111111111110000"));
+    def.routing.preferred_worker_id = Some(WorkerId::new("1111111111110000").unwrap());
     assert_eq!(first_choice(&eligible, &def), 0);
 }
 
@@ -189,7 +189,7 @@ fn later_hints_rotate_in_id_order_and_wrap() {
 fn named_prompt_writes_preserve_claim_refusals_and_scoped_writes_clear_them() {
     let (_home, state) = test_state();
     let workers = [worker("00000000000A0000"), worker("00000000000B0000")];
-    let task = TaskId::new("0000000000000001");
+    let task = TaskId::new("0000000000000001").unwrap();
     context_refused(&state, &task, &workers[0].worker_id);
     let mut scheduler = Scheduler::default();
     scheduler.absorb(std::mem::take(&mut *signals(&state)));
@@ -233,7 +233,7 @@ fn named_prompt_writes_preserve_claim_refusals_and_scoped_writes_clear_them() {
 #[test]
 fn a_refused_pair_is_skipped_until_the_context_changes() {
     let workers = [worker("00000000000A0000"), worker("00000000000B0000")];
-    let task = TaskId::new("0000000000000001");
+    let task = TaskId::new("0000000000000001").unwrap();
     let mut scheduler = Scheduler::default();
     let refuse = |refused: bool, changed: bool| WakeupSignals {
         refused: refused
@@ -278,8 +278,8 @@ fn a_recent_hint_is_not_repeated() {
 /// sweep did not find queued, including off-page Tasks that left the queue.
 #[test]
 fn a_wrap_forgets_only_tasks_the_sweep_did_not_find() {
-    let first = TaskId::new("0000000000000001");
-    let second = TaskId::new("0000000000000002");
+    let first = TaskId::new("0000000000000001").unwrap();
+    let second = TaskId::new("0000000000000002").unwrap();
     let cursor = TaskCursor {
         created_at_ms: 1,
         id: first.clone(),

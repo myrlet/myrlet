@@ -47,7 +47,7 @@ impl ClaimFixture {
     fn snapshot(&self) -> ClaimContextSnapshot {
         ClaimContextSnapshot {
             space_id: self.space_id().into(),
-            worker_id: WorkerId::new(WORKER_ID),
+            worker_id: WorkerId::new(WORKER_ID).unwrap(),
             hub_prompt: self.hub_prompt.clone(),
             space_prompt: self.space_prompt.clone(),
             worker_prompt: self.worker_prompt.clone(),
@@ -68,7 +68,7 @@ impl ClaimFixture {
             .source_task_id
             .as_ref()
             .filter(|source| source.as_str() != task.id.as_str())
-            .map(|id| protocol::TaskId::new(id.clone()));
+            .map(|id| protocol::TaskId::new(id.clone()).unwrap());
         if let Some(policy) = self.completion_policy {
             task.task.execution.completion_policy = policy;
         }
@@ -91,7 +91,7 @@ fn reply(task: TaskRecord, context: ClaimContextSnapshot) -> ClaimTaskResponse {
 fn empty_context() -> ClaimContextSnapshot {
     ClaimContextSnapshot {
         space_id: protocol::SpaceId::new("general"),
-        worker_id: WorkerId::new(WORKER_ID),
+        worker_id: WorkerId::new(WORKER_ID).unwrap(),
         hub_prompt: None,
         space_prompt: None,
         worker_prompt: None,
@@ -149,7 +149,7 @@ pub(super) async fn claim(
         let committed = stub_task(&body.task_id, &body.slot_id, state.executor_kind);
         *state.committed.lock().await = Some(committed);
         let mismatched = stub_task(
-            &protocol::TaskId::new("QWPJ9SG6W8EZNC2Y"),
+            &protocol::TaskId::new("QWPJ9SG6W8EZNC2Y").unwrap(),
             &body.slot_id,
             state.executor_kind,
         );

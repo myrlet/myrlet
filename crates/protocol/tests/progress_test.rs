@@ -430,16 +430,17 @@ fn normalized_limit_counts_the_required_step_estimate_text() {
 
 #[test]
 fn local_progress_command_is_task_scoped() {
-    let command = protocol::parse_request(r#"{"operation":"progress","taskId":"task_01"}"#)
-        .expect("progress request");
-    assert_eq!(command.task_id(), &TaskId::new("task_01"));
+    let command =
+        protocol::parse_request(r#"{"operation":"progress","taskId":"ABCDEFGHJKMNPQRS"}"#)
+            .expect("progress request");
+    assert_eq!(command.task_id(), &TaskId::new("ABCDEFGHJKMNPQRS").unwrap());
     assert_eq!(command.kind(), "progress");
     assert_eq!(
         serde_json::to_value(LocalCommand::Progress {
-            task_id: TaskId::new("task_01")
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap()
         })
         .unwrap(),
-        serde_json::json!({ "operation": "progress", "taskId": "task_01" })
+        serde_json::json!({ "operation": "progress", "taskId": "ABCDEFGHJKMNPQRS" })
     );
 }
 

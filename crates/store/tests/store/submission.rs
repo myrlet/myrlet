@@ -169,7 +169,7 @@ async fn an_unmet_listed_capability_keeps_the_task_queued() {
 async fn a_retrying_task_must_reference_an_existing_source() {
     let store = HubStore::open_in_memory().unwrap();
     let mut dangling = definition("dangling source");
-    dangling.source_task_id = Some(TaskId::new("task_missing"));
+    dangling.source_task_id = Some(TaskId::new("DDDD000000000001").unwrap());
     let refused = store
         .create_task(
             "dangling".into(),
@@ -180,12 +180,15 @@ async fn a_retrying_task_must_reference_an_existing_source() {
         .await;
     assert!(matches!(refused, Err(StoreError::InvalidInput(_))));
     assert!(
-        store.get_task(TaskId::new("task_missing")).await.is_err(),
+        store
+            .get_task(TaskId::new("DDDD000000000001").unwrap())
+            .await
+            .is_err(),
         "the refused submission persisted nothing"
     );
 
     let bad_bundle: TaskBundleImportRequest = serde_json::from_value(serde_json::json!({
-        "tasks": [{ "title": "retry", "prompt": "p", "sourceTaskId": "task_missing" }]
+        "tasks": [{ "title": "retry", "prompt": "p", "sourceTaskId": "DDDD000000000001" }]
     }))
     .unwrap();
     let refused_bundle = store
@@ -258,7 +261,7 @@ async fn bundle_import_is_atomic_and_authorizes_within_one_transaction() {
     assert!(replay && events.is_empty());
     assert_eq!(replayed.client_ref_to_task_id["b"], blocked.id);
     let bad: TaskBundleImportRequest = serde_json::from_value(serde_json::json!({
-        "tasks": [{ "title": "orphan", "prompt": "p", "parentTaskId": "task_missing" }]
+        "tasks": [{ "title": "orphan", "prompt": "p", "parentTaskId": "DDDD000000000001" }]
     }))
     .unwrap();
     let failed = store
@@ -425,9 +428,10 @@ async fn bundle_rejects_a_client_ref_that_shadows_a_stored_task_id() {
     let existing = submit(&store, "existing", definition("existing")).await;
     let mut alias = definition("shadow");
     alias.client_ref = Some(existing.id.as_str().to_owned());
-    let request = TaskBundleImportRequest {
-        tasks: vec![alias, definition("other")],
-    };
+    let request: TaskBundleImportRequest = serde_json::from_value(serde_json::json!({
+        "tasks": [alias, definition("other")],
+    }))
+    .unwrap();
     let result = store
         .import_bundle(
             "shadow".into(),

@@ -10,9 +10,24 @@ fn relay(timeout_ms: u64) -> Arc<ControlRelay> {
     Arc::new(ControlRelay::new(Duration::from_millis(timeout_ms)))
 }
 
+fn test_task_id(label: &str) -> TaskId {
+    let mut value: u64 = 14_695_981_039_346_656_037;
+    for byte in label.bytes() {
+        value ^= u64::from(byte);
+        value = value.wrapping_mul(1_099_511_628_211);
+    }
+    let alphabet = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let mut raw = String::with_capacity(16);
+    for _ in 0..16 {
+        raw.push(char::from(alphabet[(value & 0x1f) as usize]));
+        value >>= 5;
+    }
+    TaskId::new(raw).unwrap()
+}
+
 fn request(task: &str, request_id: &str) -> TaskControlPayload {
     TaskControlPayload {
-        task_id: TaskId::new(task),
+        task_id: test_task_id(task),
         request_id: request_id.to_owned(),
         operation: ControlOperation::Append,
         message: Some("more".into()),
@@ -22,7 +37,7 @@ fn request(task: &str, request_id: &str) -> TaskControlPayload {
 
 fn interrupt(task: &str, request_id: &str) -> TaskControlPayload {
     TaskControlPayload {
-        task_id: TaskId::new(task),
+        task_id: test_task_id(task),
         request_id: request_id.to_owned(),
         operation: ControlOperation::Interrupt,
         message: None,
@@ -70,7 +85,7 @@ fn next_written(rx: &mut mpsc::Receiver<Outbound>) -> String {
 #[tokio::test]
 async fn a_matching_reply_on_the_same_connection_answers_the_waiter() {
     let relay = relay(5_000);
-    let worker = WorkerId::new(WORKER);
+    let worker = WorkerId::new(WORKER).unwrap();
     let (tx, mut rx) = mpsc::channel(8);
     let append = request("task_1", "req_1");
     let waiter = submit(&relay, &worker, "conn_a", &tx, &append, "msg_1").unwrap();
@@ -92,7 +107,7 @@ async fn a_matching_reply_on_the_same_connection_answers_the_waiter() {
 #[tokio::test]
 async fn a_reply_that_does_not_match_is_ignored() {
     let relay = relay(100);
-    let worker = WorkerId::new(WORKER);
+    let worker = WorkerId::new(WORKER).unwrap();
     let (tx, mut rx) = mpsc::channel(8);
     let append = request("task_1", "req_1");
     let waiter = submit(&relay, &worker, "conn_a", &tx, &append, "msg_1").unwrap();
@@ -114,7 +129,7 @@ async fn a_reply_that_does_not_match_is_ignored() {
 #[tokio::test]
 async fn concurrent_appends_wait_and_relay_individually_in_order() {
     let relay = relay(5_000);
-    let worker = WorkerId::new(WORKER);
+    let worker = WorkerId::new(WORKER).unwrap();
     let (tx, mut rx) = mpsc::channel(8);
     let first = request("task_1", "req_1");
     let second = request("task_1", "req_2");
@@ -156,7 +171,7 @@ async fn concurrent_appends_wait_and_relay_individually_in_order() {
 #[tokio::test]
 async fn a_duplicate_request_id_in_flight_is_uncertain_and_waiters_are_bounded() {
     let relay = relay(5_000);
-    let worker = WorkerId::new(WORKER);
+    let worker = WorkerId::new(WORKER).unwrap();
     let (tx, mut rx) = mpsc::channel(16);
     let first = request("task_1", "req_1");
     let _w1 = submit(&relay, &worker, "conn_a", &tx, &first, "msg_1").unwrap();
@@ -222,7 +237,7 @@ async fn a_duplicate_request_id_in_flight_is_uncertain_and_waiters_are_bounded()
 #[tokio::test]
 async fn a_timed_out_active_frame_is_never_written_and_promotes_the_next() {
     let relay = relay(20);
-    let worker = WorkerId::new(WORKER);
+    let worker = WorkerId::new(WORKER).unwrap();
     let (tx, mut rx) = mpsc::channel(8);
     let first = request("task_1", "req_1");
     let second = request("task_1", "req_2");
@@ -252,7 +267,7 @@ async fn an_abandoned_written_active_request_does_not_promote_a_waiter() {
     // a queued waiter must be rejected without a frame instead of creating a second
     // outstanding request for the same Task.
     let drop_relay = relay(5_000);
-    let worker = WorkerId::new(WORKER);
+    let worker = WorkerId::new(WORKER).unwrap();
     let (tx, mut rx) = mpsc::channel(8);
     let first = request("task_1", "req_1");
     let second = request("task_1", "req_2");
@@ -273,7 +288,7 @@ async fn an_abandoned_written_active_request_does_not_promote_a_waiter() {
 
     // The same holds when the active waiter times out after its frame was written.
     let timed_relay = relay(30);
-    let worker = WorkerId::new(WORKER);
+    let worker = WorkerId::new(WORKER).unwrap();
     let (tx, mut rx) = mpsc::channel(8);
     let third = request("task_3", "req_3");
     let fourth = request("task_3", "req_4");
@@ -298,7 +313,7 @@ async fn abandoning_a_written_active_request_fails_a_queued_interrupts_barrier()
     for drop_active in [true, false] {
         let timeout = if drop_active { 5_000 } else { 30 };
         let relay = relay(timeout);
-        let worker = WorkerId::new(WORKER);
+        let worker = WorkerId::new(WORKER).unwrap();
         let (tx, mut rx) = mpsc::channel(8);
         let active = request("task_1", "req_active");
         let paused = interrupt("task_1", "req_pause");
@@ -348,7 +363,7 @@ async fn abandoning_a_written_active_request_fails_a_queued_interrupts_barrier()
 #[tokio::test]
 async fn a_cancelled_waiter_is_removed_and_never_delivered_later() {
     let relay = relay(5_000);
-    let worker = WorkerId::new(WORKER);
+    let worker = WorkerId::new(WORKER).unwrap();
     let (tx, mut rx) = mpsc::channel(8);
     let first = request("task_1", "req_1");
     let second = request("task_1", "req_2");
@@ -374,7 +389,7 @@ async fn a_cancelled_waiter_is_removed_and_never_delivered_later() {
 #[tokio::test]
 async fn an_ended_connection_splits_unwritten_from_written_requests() {
     let relay = relay(5_000);
-    let worker = WorkerId::new(WORKER);
+    let worker = WorkerId::new(WORKER).unwrap();
     let (tx_a, mut rx_a) = mpsc::channel(8);
     let (tx_b, mut rx_b) = mpsc::channel(8);
     let unwritten = request("task_1", "req_1");
@@ -456,7 +471,7 @@ async fn an_ended_connection_splits_unwritten_from_written_requests() {
 #[tokio::test]
 async fn an_interrupt_preempts_unwritten_queued_appends_and_bars_later_ones() {
     let relay = relay(5_000);
-    let worker = WorkerId::new(WORKER);
+    let worker = WorkerId::new(WORKER).unwrap();
     let (tx, mut rx) = mpsc::channel(8);
     let first = request("task_1", "req_1");
     let queued = request("task_1", "req_2");
@@ -518,7 +533,7 @@ async fn an_unconfirmed_interrupt_fails_queued_appends_without_delivery() {
         ControlOutcome::Uncertain,
     ] {
         let relay = relay(5_000);
-        let worker = WorkerId::new(WORKER);
+        let worker = WorkerId::new(WORKER).unwrap();
         let (tx, mut rx) = mpsc::channel(8);
         let active = request("task_1", "req_1");
         let paused = interrupt("task_1", "req_pause");
@@ -556,7 +571,7 @@ async fn an_unconfirmed_interrupt_fails_queued_appends_without_delivery() {
 #[tokio::test]
 async fn an_interrupt_preempts_an_active_unwritten_append_frame() {
     let relay = relay(5_000);
-    let worker = WorkerId::new(WORKER);
+    let worker = WorkerId::new(WORKER).unwrap();
     let (tx, mut rx) = mpsc::channel(8);
     let append = request("task_1", "req_1");
     let paused = interrupt("task_1", "req_pause");
@@ -590,7 +605,7 @@ async fn an_abandoned_or_timed_out_interrupt_fails_barrier_appends() {
     // Timeout of the active Interrupt's reply: Appends waiting behind it must fail
     // interruptFailed and never receive a frame.
     let r = relay(30);
-    let worker = WorkerId::new(WORKER);
+    let worker = WorkerId::new(WORKER).unwrap();
     let (tx, mut rx) = mpsc::channel(8);
     let paused = interrupt("task_1", "req_pause");
     let later = request("task_1", "req_after");
@@ -613,7 +628,7 @@ async fn an_abandoned_or_timed_out_interrupt_fails_barrier_appends() {
     // A cancelled (dropped) waiting Interrupt fails its barrier Appends even while the
     // request ahead of it is still active.
     let r = relay(5_000);
-    let worker = WorkerId::new(WORKER);
+    let worker = WorkerId::new(WORKER).unwrap();
     let (tx, mut rx) = mpsc::channel(8);
     let active = request("task_1", "req_active");
     let paused = interrupt("task_1", "req_pause");
@@ -646,7 +661,7 @@ async fn an_abandoned_or_timed_out_interrupt_fails_barrier_appends() {
 async fn a_connection_end_or_cancelled_active_interrupt_fails_barrier_appends() {
     // Connection loss while an Interrupt is active or waiting fails its barrier Appends.
     let r = relay(5_000);
-    let worker = WorkerId::new(WORKER);
+    let worker = WorkerId::new(WORKER).unwrap();
     let (tx, mut rx) = mpsc::channel(8);
     let active = request("task_1", "req_active");
     let paused = interrupt("task_1", "req_pause");
@@ -685,7 +700,7 @@ async fn a_connection_end_or_cancelled_active_interrupt_fails_barrier_appends() 
 
     // Dropping a written active Interrupt (HTTP client cancelled) also fails its barrier.
     let r = relay(5_000);
-    let worker = WorkerId::new(WORKER);
+    let worker = WorkerId::new(WORKER).unwrap();
     let (tx, mut rx) = mpsc::channel(8);
     let paused = interrupt("task_2", "req_pause");
     let later = request("task_2", "req_after");
@@ -707,7 +722,7 @@ async fn a_connection_end_or_cancelled_active_interrupt_fails_barrier_appends() 
 #[tokio::test]
 async fn a_refused_interrupt_never_preempts_existing_appends() {
     let r = relay(5_000);
-    let worker = WorkerId::new(WORKER);
+    let worker = WorkerId::new(WORKER).unwrap();
     let (tx, mut rx) = mpsc::channel(16);
     let active = interrupt("task_1", "req_active_pause");
     let _wa = submit(&r, &worker, "conn_a", &tx, &active, "msg_a").unwrap();
@@ -717,7 +732,7 @@ async fn a_refused_interrupt_never_preempts_existing_appends() {
         let _ = &waiters;
         // Close waiters occupy the waiting queue without being preempted by an Interrupt.
         let payload = TaskControlPayload {
-            task_id: TaskId::new("task_1"),
+            task_id: test_task_id("task_1"),
             request_id: format!("req_close_{index}"),
             operation: ControlOperation::Close,
             message: None,

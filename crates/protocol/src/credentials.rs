@@ -34,7 +34,7 @@ impl fmt::Debug for WorkerCredentials {
 impl WorkerCredentials {
     /// A complete binding names a canonical Worker and a bearer credential.
     pub fn is_complete(&self) -> bool {
-        !self.credential.is_empty() && self.worker_id.is_canonical()
+        !self.credential.is_empty()
     }
 }
 

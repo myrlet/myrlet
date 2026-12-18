@@ -109,7 +109,7 @@ mod tests {
 
     fn snapshot_worker() -> SnapshotWorker {
         SnapshotWorker {
-            worker_id: WorkerId::new("0000000000000000"),
+            worker_id: WorkerId::new("0000000000000000").unwrap(),
             online: true,
             revoked: false,
             approval: WorkerApprovalStatus::Approved,
@@ -126,9 +126,10 @@ mod tests {
 
     #[test]
     fn claim_request_uses_executor_kind_and_rejects_unknown_fields() {
-        let request: ClaimTaskRequest =
-            serde_json::from_str(r#"{"taskId":"task_1","slotId":"slot-1","executorKind":"codex"}"#)
-                .unwrap();
+        let request: ClaimTaskRequest = serde_json::from_str(
+            r#"{"taskId":"ABCDEFGHJKMNPQRS","slotId":"slot-1","executorKind":"codex"}"#,
+        )
+        .unwrap();
         assert_eq!(request.executor_kind, Some(ExecutorKind::Codex));
         assert!(serde_json::from_str::<ClaimTaskRequest>(
             r#"{"taskId":"t","slotId":"slot-1","unknownField":true}"#
@@ -139,13 +140,13 @@ mod tests {
     #[test]
     fn claim_response_only_carries_launch_inputs() {
         let value = serde_json::to_value(ClaimTaskResponse {
-            task_id: TaskId::new("task_01"),
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             slot_id: "slot-1".into(),
             executor_kind: ExecutorKind::Claude,
             task: serde_json::from_value(serde_json::json!({"title":"test","prompt":"p"})).unwrap(),
             context: ClaimContextSnapshot {
                 space_id: SpaceId::new("general"),
-                worker_id: crate::id::WorkerId::new("0123456789AB0000"),
+                worker_id: crate::id::WorkerId::new("0123456789AB0000").unwrap(),
                 hub_prompt: Some("hub".into()),
                 space_prompt: None,
                 worker_prompt: None,
@@ -162,14 +163,14 @@ mod tests {
     #[test]
     fn eligibility_uses_wire_names() {
         let eligibility = TaskEligibility {
-            task_id: TaskId::new("task_1"),
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             claimable: false,
             blocked_by: Vec::new(),
             diagnostics: EligibilityDiagnostics::default(),
         };
         assert_eq!(
             serde_json::to_value(&eligibility).unwrap()["taskId"],
-            "task_1"
+            "ABCDEFGHJKMNPQRS"
         );
     }
 
@@ -179,13 +180,13 @@ mod tests {
             worker: snapshot_worker(),
             created_at_ms: Some(10),
             rotated_at_ms: Some(20),
-            claimable_task_ids: vec![TaskId::new("task_1")],
+            claimable_task_ids: vec![TaskId::new("ABCDEFGHJKMNPQRS").unwrap()],
         };
         let value = serde_json::to_value(&admin).unwrap();
         assert_eq!(value["worker"]["permissionTier"], "worker");
         assert!(value.get("permissionTier").is_none());
         assert_eq!(value["createdAtMs"], 10);
-        assert_eq!(value["claimableTaskIds"][0], "task_1");
+        assert_eq!(value["claimableTaskIds"][0], "ABCDEFGHJKMNPQRS");
         let owner = WorkerDetailView {
             worker: snapshot_worker(),
             created_at_ms: None,

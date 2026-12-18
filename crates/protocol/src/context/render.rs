@@ -163,13 +163,13 @@ mod tests {
     ) -> TaskContext {
         let snapshot = ClaimContextSnapshot {
             space_id: SpaceId::new("myrlet"),
-            worker_id: WorkerId::new("0123456789AB0000"),
+            worker_id: WorkerId::new("0123456789AB0000").unwrap(),
             hub_prompt: hub.map(str::to_string),
             space_prompt: space.map(str::to_string),
             worker_prompt: worker.map(str::to_string),
         };
         TaskContext::new(
-            TaskId::new("task_1"),
+            TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             &snapshot,
             definition,
             TaskRuntimeFacts::new(ROOT.to_string(), Some(1)),

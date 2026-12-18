@@ -6,15 +6,15 @@ use protocol::{
     inbox_answer_request_id, AnswerMessageRequest, ControlOperation, CreateMessageRequest,
     HubEventEnvelope, InboxAnswer, InboxCursor, InboxDecision, InboxMessage, InboxPage,
     InboxResponder, InboxSummaryCursor, InboxSummaryPage, InboxTaskSummary, TaskControlReply,
-    TaskId, UpdateMessageRequest, WorkerId, MAX_INBOX_LIMIT, MAX_INBOX_SUMMARY_LIMIT,
+    UpdateMessageRequest, MAX_INBOX_LIMIT, MAX_INBOX_SUMMARY_LIMIT,
 };
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
 
 use crate::access::Coordinator;
+use crate::error::{stored_id, StoreError};
 use crate::events::invalidation;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::inbox_api::InboxMutation;
-use crate::StoreError;
 
 pub const EVENT_INBOX_CHANGED: &str = "inbox.changed";
 
@@ -49,7 +49,7 @@ fn map_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<InboxMessage> {
         let answered_by = match (kind.as_str(), worker_id) {
             ("admin", None) => InboxResponder::Admin,
             ("worker", Some(worker_id)) => InboxResponder::Worker {
-                worker_id: WorkerId::new(worker_id),
+                worker_id: stored_id("inbox_answers.responder_worker_id", worker_id)?,
             },
             _ => {
                 return Err(rusqlite::Error::InvalidColumnType(
@@ -72,8 +72,8 @@ fn map_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<InboxMessage> {
     };
     Ok(InboxMessage {
         id: row.get(0)?,
-        sender_worker_id: WorkerId::new(row.get::<_, String>(1)?),
-        task_id: TaskId::new(row.get::<_, String>(2)?),
+        sender_worker_id: stored_id("inbox_messages.sender_worker_id", row.get::<_, String>(1)?)?,
+        task_id: stored_id("inbox_messages.task_id", row.get::<_, String>(2)?)?,
         markdown: row.get(3)?,
         created_at_ms: row.get(4)?,
         read_at_ms: row.get(5)?,
@@ -209,7 +209,7 @@ pub(crate) fn summary(
         let pending: i64 = row.get(1)?;
         let unread: i64 = row.get(2)?;
         tasks.push(InboxTaskSummary {
-            task_id: TaskId::new(task_id),
+            task_id: stored_id("inbox_messages.task_id", task_id)?,
             pending_decision_count: pending.max(0) as u64,
             unread_notice_count: unread.max(0) as u64,
         });

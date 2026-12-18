@@ -165,9 +165,6 @@ impl CreateMessageRequest {
     /// Validate the content bound, canonical Task reference, and optional decision payload.
     pub fn validate(&self) -> Result<(), InboxValidationError> {
         validate_markdown(&self.markdown, InboxValidationError::EmptyMarkdown)?;
-        if !self.task_id.is_canonical() {
-            return Err(InboxValidationError::InvalidTaskId);
-        }
         if let Some(decision) = &self.decision {
             decision.validate()?;
         }
@@ -242,8 +239,6 @@ pub enum InboxValidationError {
     EmptyMarkdown,
     #[error("content exceeds the 64 KiB UTF-8 limit")]
     MarkdownTooLong,
-    #[error("taskId is not a canonical task identifier")]
-    InvalidTaskId,
     #[error("a decision request has at most {MAX_INBOX_CHOICES} choices")]
     TooManyChoices,
     #[error("a choice ID must be 1..={MAX_INBOX_CHOICE_ID_LEN} characters of [A-Za-z0-9_-]")]
@@ -362,8 +357,8 @@ impl InboxSummaryCursor {
 
     /// Decode a cursor previously produced by [`InboxSummaryCursor::encode`]; `None` when malformed.
     pub fn decode(raw: &str) -> Option<Self> {
-        let task_id = TaskId::new(raw);
-        task_id.is_canonical().then_some(Self { task_id })
+        let task_id = TaskId::new(raw).ok()?;
+        Some(Self { task_id })
     }
 }
 
@@ -428,7 +423,7 @@ mod tests {
         let oversized = "x".repeat(MAX_INBOX_MARKDOWN_BYTES + 1);
         let request = CreateMessageRequest {
             markdown: oversized,
-            task_id: TaskId::new("ABCDEFGHJKMNPQRS"),
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             decision: None,
         };
         assert_eq!(
@@ -467,7 +462,7 @@ mod tests {
 
         let duplicate = CreateMessageRequest {
             markdown: "q".into(),
-            task_id: TaskId::new("ABCDEFGHJKMNPQRS"),
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             decision: Some(InboxDecision {
                 choices: vec![
                     InboxChoice {
@@ -554,7 +549,7 @@ mod tests {
         assert_eq!(InboxCursor::decode("nope"), None);
         assert_eq!(InboxCursor::decode("1:task_1"), None);
         let summary = InboxSummaryCursor {
-            task_id: TaskId::new("ABCDEFGHJKMNPQRS"),
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
         };
         assert_eq!(InboxSummaryCursor::decode(&summary.encode()), Some(summary));
         assert_eq!(InboxSummaryCursor::decode("not-a-task"), None);
@@ -563,7 +558,7 @@ mod tests {
     #[test]
     fn a_decision_message_round_trips_camel_case() {
         let append_result = TaskControlReply {
-            task_id: TaskId::new("ABCDEFGHJKMNPQRS"),
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             request_id: inbox_answer_request_id(&generate_message_id()),
             operation: ControlOperation::Append,
             outcome: ControlOutcome::Accepted,
@@ -573,8 +568,8 @@ mod tests {
         };
         let message = InboxMessage {
             id: generate_message_id(),
-            sender_worker_id: WorkerId::new("0000000000000000"),
-            task_id: TaskId::new("ABCDEFGHJKMNPQRS"),
+            sender_worker_id: WorkerId::new("0000000000000000").unwrap(),
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             markdown: "Which build?".into(),
             created_at_ms: 1,
             read_at_ms: None,
@@ -588,7 +583,7 @@ mod tests {
                 choice_id: Some("publish".into()),
                 text: None,
                 answered_by: InboxResponder::Worker {
-                    worker_id: WorkerId::new("0000000000000001"),
+                    worker_id: WorkerId::new("0000000000000001").unwrap(),
                 },
                 answered_at_ms: 2,
                 append_result,
@@ -617,8 +612,8 @@ mod tests {
     fn a_notice_omits_decision_lifecycle_fields_and_an_admin_responder_is_tagged() {
         let message = InboxMessage {
             id: generate_message_id(),
-            sender_worker_id: WorkerId::new("0000000000000000"),
-            task_id: TaskId::new("ABCDEFGHJKMNPQRS"),
+            sender_worker_id: WorkerId::new("0000000000000000").unwrap(),
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             markdown: "note".into(),
             created_at_ms: 1,
             read_at_ms: None,

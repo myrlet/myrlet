@@ -127,7 +127,7 @@ pub(crate) fn short_worker_home(credential: &str, hub: &str) -> tempfile::TempDi
 /// Store a complete Worker credential through the protocol's private atomic writer.
 pub(crate) fn save_credentials(path: &Path, credential: &str, hub: &str) {
     let credentials = WorkerCredentials {
-        worker_id: WorkerId::new("0000000000000000"),
+        worker_id: WorkerId::new("0000000000000000").unwrap(),
         credential: credential.into(),
     };
     let bytes = serde_json::to_vec(&protocol::WorkerBinding {

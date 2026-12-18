@@ -191,8 +191,8 @@ mod tests {
     #[tokio::test]
     async fn unrelated_tasks_do_not_share_a_reconciliation_lock() {
         let registry = ActiveTaskRegistry::default();
-        let first = registry.entry(&TaskId::new("VDEF9MW1430B91M0"));
-        let second = registry.entry(&TaskId::new("B1HVFTVC1MGC2PSK"));
+        let first = registry.entry(&TaskId::new("VDEF9MW1430B91M0").unwrap());
+        let second = registry.entry(&TaskId::new("B1HVFTVC1MGC2PSK").unwrap());
         let _first_guard = first.reconcile.lock().await;
         let _second_guard =
             tokio::time::timeout(Duration::from_millis(100), second.reconcile.lock())
@@ -204,7 +204,7 @@ mod tests {
     #[tokio::test]
     async fn the_same_task_reconciles_exclusively() {
         let registry = ActiveTaskRegistry::default();
-        let entry = registry.entry(&TaskId::new("VDEF9MW1430B91M0"));
+        let entry = registry.entry(&TaskId::new("VDEF9MW1430B91M0").unwrap());
         let _guard = entry.reconcile.lock().await;
         assert!(
             entry.reconcile.try_lock().is_err(),
@@ -216,7 +216,7 @@ mod tests {
     /// an execution with no driver never waits at all.
     #[tokio::test]
     async fn finalization_cannot_overtake_a_live_driver() {
-        let entry = Arc::new(TaskEntry::new(TaskId::new("VDEF9MW1430B91M0")));
+        let entry = Arc::new(TaskEntry::new(TaskId::new("VDEF9MW1430B91M0").unwrap()));
         entry.driver_started();
         let (started_tx, started) = tokio::sync::oneshot::channel();
         let waiter = {
@@ -237,7 +237,7 @@ mod tests {
             .expect("the finish wakes the waiter")
             .expect("the waiter completed");
 
-        let idle = TaskEntry::new(TaskId::new("B1HVFTVC1MGC2PSK"));
+        let idle = TaskEntry::new(TaskId::new("B1HVFTVC1MGC2PSK").unwrap());
         tokio::time::timeout(
             Duration::from_secs(1),
             idle.await_driver_finished(Duration::from_secs(5)),
@@ -252,7 +252,7 @@ mod tests {
     #[tokio::test]
     async fn a_task_with_pending_activity_is_not_ready_to_prune() {
         let registry = ActiveTaskRegistry::default();
-        let entry = registry.entry(&TaskId::new("VDEF9MW1430B91M0"));
+        let entry = registry.entry(&TaskId::new("VDEF9MW1430B91M0").unwrap());
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("events.jsonl");
         std::fs::write(

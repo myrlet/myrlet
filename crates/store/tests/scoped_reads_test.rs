@@ -458,8 +458,8 @@ async fn a_worker_read_of_a_finished_task_stays_visible() {
 #[tokio::test]
 async fn unknown_worker_reads_fail_closed() {
     let store = HubStore::open_in_memory().unwrap();
-    let missing = WorkerId::new("9999999999990000");
-    let task = TaskId::new("task_missing");
+    let missing = WorkerId::new("9999999999990000").unwrap();
+    let task = TaskId::new("DDDD000000000001").unwrap();
     assert!(store
         .worker_task_read(missing, task)
         .await

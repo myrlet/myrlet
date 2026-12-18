@@ -75,7 +75,7 @@ fn label(command: &Command) -> &'static str {
         Command::Tasks(TasksCommand::Eligibility { .. }) => "eligibility",
         Command::Tasks(TasksCommand::Append { request, .. })
         | Command::Tasks(TasksCommand::Pause { request, .. })
-        | Command::Tasks(TasksCommand::Close { request, .. }) => request.operation.as_str(),
+        | Command::Tasks(TasksCommand::Close { request, .. }) => request.operation().as_str(),
         Command::Watch { .. } => "watch",
         Command::Stats => "stats",
         Command::Auth(AuthCommand::Login { .. }) => "login",

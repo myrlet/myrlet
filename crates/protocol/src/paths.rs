@@ -42,8 +42,6 @@ pub enum PathError {
     RelativePath,
     #[error("path must not contain parent-directory (`..`) components")]
     ParentTraversal,
-    #[error("managed path {path:?} is not a single safe path segment")]
-    InvalidSegment { path: PathBuf },
     #[error("path must not be inside a Git repository")]
     InsideGitRepo,
     #[error("managed path {path:?} must not be a symlink")]
@@ -138,13 +136,9 @@ impl MyrletHome {
         worker_control_socket => "worker"."control.sock";
     }
 
-    /// `worker/tasks/<task_id>/` (`0700`); the Task ID must be canonical.
-    pub fn worker_task_dir(&self, task_id: &TaskId) -> Result<PathBuf, PathError> {
-        let path = self.worker_tasks_dir().join(task_id.as_str());
-        if !task_id.is_canonical() {
-            return Err(PathError::InvalidSegment { path });
-        }
-        Ok(path)
+    /// `worker/tasks/<taskId>/` (`0700`); the validated Task ID is one safe segment.
+    pub fn worker_task_dir(&self, task_id: &TaskId) -> PathBuf {
+        self.worker_tasks_dir().join(task_id.as_str())
     }
 }
 

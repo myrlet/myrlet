@@ -17,7 +17,7 @@ use protocol::{
     TaskId, TaskRecord, TaskStatus,
 };
 
-use crate::error::StoreError;
+use crate::error::{stored_id, StoreError};
 use crate::reads::PARAM_CHUNK;
 use crate::rounds::load_round_stats;
 use crate::task_row::{summary_row, task_row, TaskRow, TASK_COLUMNS, TASK_SUMMARY_COLUMNS};
@@ -345,10 +345,10 @@ pub(crate) fn load_dependencies(
                     "unknown stored dependency condition {raw_condition}"
                 ))
             })?;
-            map.entry(TaskId::new(task_id))
+            map.entry(stored_id::<TaskId>("task_dependencies.task_id", task_id)?)
                 .or_default()
                 .push(Dependency {
-                    task_id: TaskId::new(depends_on),
+                    task_id: stored_id("task_dependencies.depends_on_task_id", depends_on)?,
                     condition,
                 });
         }
@@ -404,10 +404,10 @@ fn load_blocked_dependencies(
                 DependencyCondition::Idle => status == TaskStatus::Finished || idle_round,
             };
             if !satisfied {
-                map.entry(TaskId::new(task_id))
+                map.entry(stored_id::<TaskId>("task_dependencies.task_id", task_id)?)
                     .or_default()
                     .push(BlockingDependency {
-                        task_id: TaskId::new(dependency),
+                        task_id: stored_id("task_dependencies.depends_on_task_id", dependency)?,
                         status,
                         condition,
                     });
@@ -435,7 +435,10 @@ fn load_activity_counts(
         })?;
         for row in rows {
             let (task_id, count) = row?;
-            map.insert(TaskId::new(task_id), u64::try_from(count).unwrap_or(0));
+            map.insert(
+                stored_id("task_activity.task_id", task_id)?,
+                u64::try_from(count).unwrap_or(0),
+            );
         }
     }
     Ok(map)
@@ -500,7 +503,7 @@ fn load_artifacts(
                         .map_err(|_| StoreError::corrupt("stored Artifact source Round is invalid"))
                 })
                 .transpose()?;
-            map.entry(TaskId::new(task_id))
+            map.entry(stored_id::<TaskId>("task_artifacts.task_id", task_id)?)
                 .or_default()
                 .push(ArtifactMetadata {
                     id,
@@ -545,7 +548,7 @@ fn load_links(
                         .map_err(|_| StoreError::corrupt("stored Link source Round is invalid"))
                 })
                 .transpose()?;
-            map.entry(TaskId::new(task_id))
+            map.entry(stored_id::<TaskId>("task_links.task_id", task_id)?)
                 .or_default()
                 .push(LinkMetadata {
                     id,
@@ -602,7 +605,10 @@ fn coordination_states(
             } else {
                 CoordinationState::Pending
             };
-            Ok((TaskId::new(r.get::<_, String>(0)?), state))
+            Ok((
+                stored_id("coordination_states.root_id", r.get::<_, String>(0)?)?,
+                state,
+            ))
         })?;
         for item in values {
             let (id, state) = item?;
@@ -659,7 +665,7 @@ fn load_subtree_counts(
         for row in rows {
             let (root_id, counts) = row?;
             map.insert(
-                TaskId::new(root_id),
+                stored_id("subtree.root_id", root_id)?,
                 SubtreeCounts {
                     total: u64::try_from(counts[0]).unwrap_or(0),
                     draft: u64::try_from(counts[1]).unwrap_or(0),

@@ -45,7 +45,7 @@ fn assert_progress_unavailable(home: &MyrletHome) {
         protocol::send(
             &home.worker_control_socket(),
             &LocalCommand::Progress {
-                task_id: TaskId::new("CDD5NYYMD1MVK3KK"),
+                task_id: TaskId::new("CDD5NYYMD1MVK3KK").unwrap(),
             },
         )
         .is_err(),
@@ -58,7 +58,7 @@ fn sync(home: &MyrletHome, task_id: &str) -> LocalReply {
     protocol::send(
         &home.worker_control_socket(),
         &LocalCommand::Progress {
-            task_id: TaskId::new(task_id),
+            task_id: TaskId::new(task_id).unwrap(),
         },
     )
     .expect("control socket reachable")
@@ -70,7 +70,7 @@ fn seed_task(home: &MyrletHome, task_id: &str) {
     let dir = home.worker_tasks_dir().join(task_id);
     ensure_private_dir(&dir).expect("task dir");
     let mut record = LocalTaskRecord::new(
-        TaskId::new(task_id),
+        TaskId::new(task_id).unwrap(),
         protocol::SlotId::new("slot-1"),
         protocol::ExecutorKind::Process,
         dir.clone(),
@@ -148,7 +148,7 @@ async fn start_worker(
     let store_path = home.worker_tasks_dir();
     while execution::TaskStore::open(store_path.clone())
         .unwrap()
-        .get(&TaskId::new("CDD5NYYMD1MVK3KK"))
+        .get(&TaskId::new("CDD5NYYMD1MVK3KK").unwrap())
         .unwrap()
         .lifecycle
         .head()
@@ -493,7 +493,7 @@ async fn a_local_persistence_failure_sends_nothing_and_reports_it() {
     assert!(matches!(hub.next_report().await, Report::Progress { .. }));
     let stored = execution::TaskStore::open(home.worker_tasks_dir())
         .expect("store")
-        .get(&TaskId::new("CDD5NYYMD1MVK3KK"))
+        .get(&TaskId::new("CDD5NYYMD1MVK3KK").unwrap())
         .expect("record");
     assert!(stored.round_progress(1).unwrap().last_observed_ms.is_some());
     assert!(stored.progress_pending().is_none());
@@ -562,7 +562,7 @@ async fn a_failed_ack_save_keeps_the_exact_intent_for_an_idempotent_replay() {
     }
     let stored = execution::TaskStore::open(home.worker_tasks_dir())
         .expect("store")
-        .get(&TaskId::new("CDD5NYYMD1MVK3KK"))
+        .get(&TaskId::new("CDD5NYYMD1MVK3KK").unwrap())
         .expect("record");
     assert!(stored.progress_pending().is_none());
     assert!(stored.round_progress(1).unwrap().acked_sha256.is_some());
@@ -644,7 +644,7 @@ async fn an_offline_sync_receipts_locally_and_keeps_the_file_for_the_next_flush(
     );
     let stored = execution::TaskStore::open(home.worker_tasks_dir())
         .expect("store")
-        .get(&TaskId::new("CDD5NYYMD1MVK3KK"))
+        .get(&TaskId::new("CDD5NYYMD1MVK3KK").unwrap())
         .expect("record");
     assert!(
         stored.progress_pending().is_some(),
@@ -857,7 +857,7 @@ async fn retention_across_a_restart_replays_the_pending_snapshot() {
     let intent = execution::PendingProgress::new(1, 4_000, &snapshot);
     execution::TaskStore::open(home.worker_tasks_dir())
         .expect("store")
-        .update(&TaskId::new("CDD5NYYMD1MVK3KK"), |record| {
+        .update(&TaskId::new("CDD5NYYMD1MVK3KK").unwrap(), |record| {
             record.round_progress_mut(1).pending = Some(intent.clone());
             record.round_progress_mut(1).last_observed_ms = Some(4_000);
         })

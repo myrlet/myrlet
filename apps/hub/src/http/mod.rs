@@ -181,9 +181,26 @@ pub(crate) async fn read_bounded_json<T: DeserializeOwned>(
             if let Some(field) = serde_field_name(&message) {
                 api = api.with_field(field);
             }
+            if let Some(field) = invalid_id_field(&message) {
+                api = ApiError::invalid_field(
+                    field,
+                    format!(
+                        "the request body is not valid JSON: {}",
+                        truncate_message(&message)
+                    ),
+                    "correct the named field to the documented identifier format",
+                );
+            }
             Err(api)
         }
     }
+}
+
+/// The field named by a validated-newtype decode error (``invalid `field` ``).
+fn invalid_id_field(message: &str) -> Option<String> {
+    let rest = message.strip_prefix("invalid `")?;
+    let (field, _) = rest.split_once('`')?;
+    Some(field.to_string())
 }
 
 /// The body field serde names in an `unknown field` or `missing field` message.

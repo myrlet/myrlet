@@ -80,7 +80,7 @@ fn request_with_timeout(
     }))
     .unwrap();
     SubmitRequest {
-        task_id: TaskId::new("N4B7A84A56W85H5E"),
+        task_id: TaskId::new("N4B7A84A56W85H5E").unwrap(),
         task,
         task_dir: task_dir.to_path_buf(),
         startup_prompt: prompt.to_owned(),
@@ -154,7 +154,7 @@ async fn launch_with_timeout(
 
 fn append(id: &str, message: &str) -> TaskControlPayload {
     TaskControlPayload {
-        task_id: TaskId::new("N4B7A84A56W85H5E"),
+        task_id: TaskId::new("N4B7A84A56W85H5E").unwrap(),
         request_id: id.to_owned(),
         operation: ControlOperation::Append,
         message: Some(message.to_owned()),
@@ -164,7 +164,7 @@ fn append(id: &str, message: &str) -> TaskControlPayload {
 
 fn interrupt(id: &str) -> TaskControlPayload {
     TaskControlPayload {
-        task_id: TaskId::new("N4B7A84A56W85H5E"),
+        task_id: TaskId::new("N4B7A84A56W85H5E").unwrap(),
         request_id: id.to_owned(),
         operation: ControlOperation::Interrupt,
         message: None,
@@ -757,7 +757,7 @@ async fn assert_idle_append_then_close(
     );
     // An explicit Close drains and ends the same execution.
     let close = TaskControlPayload {
-        task_id: TaskId::new("N4B7A84A56W85H5E"),
+        task_id: TaskId::new("N4B7A84A56W85H5E").unwrap(),
         request_id: "close-1".into(),
         operation: ControlOperation::Close,
         message: None,
@@ -854,7 +854,7 @@ async fn claude_local_bash_settles_immediately_and_late_completion_cannot_reopen
         "a manual Round settlement keeps the Session live"
     );
     let close = TaskControlPayload {
-        task_id: TaskId::new("N4B7A84A56W85H5E"),
+        task_id: TaskId::new("N4B7A84A56W85H5E").unwrap(),
         request_id: "close-background".into(),
         operation: ControlOperation::Close,
         message: None,
@@ -906,7 +906,7 @@ async fn claude_agent_child_keeps_round_open_until_terminal() {
     })
     .await;
     let close = TaskControlPayload {
-        task_id: TaskId::new("N4B7A84A56W85H5E"),
+        task_id: TaskId::new("N4B7A84A56W85H5E").unwrap(),
         request_id: "close-agent".into(),
         operation: ControlOperation::Close,
         message: None,
@@ -944,7 +944,7 @@ async fn claude_long_lived_local_bash_does_not_block_idle_close() {
     })
     .await;
     let close = TaskControlPayload {
-        task_id: TaskId::new("N4B7A84A56W85H5E"),
+        task_id: TaskId::new("N4B7A84A56W85H5E").unwrap(),
         request_id: "close-while-background".into(),
         operation: ControlOperation::Close,
         message: None,
@@ -996,7 +996,7 @@ async fn codex_managed_child_completion_drains_same_round_without_parent_wake() 
     .await;
     assert!(events_contain(&task_dir, "CHILD ONLY"));
     let close = TaskControlPayload {
-        task_id: TaskId::new("N4B7A84A56W85H5E"),
+        task_id: TaskId::new("N4B7A84A56W85H5E").unwrap(),
         request_id: "close-child".into(),
         operation: ControlOperation::Close,
         message: None,
@@ -1031,7 +1031,7 @@ async fn claude_terminal_local_bash_update_needs_no_closing_turn() {
     .await;
     assert!(events_contain(&fixture.task_dir, "bg-killed"));
     let close = TaskControlPayload {
-        task_id: TaskId::new("N4B7A84A56W85H5E"),
+        task_id: TaskId::new("N4B7A84A56W85H5E").unwrap(),
         request_id: "close-killed".into(),
         operation: ControlOperation::Close,
         message: None,

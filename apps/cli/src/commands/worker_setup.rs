@@ -3,11 +3,11 @@
 use std::io::{Read, Write};
 
 use execution::WorkerConfig;
-use protocol::{InstanceLock, MyrletHome, WorkerCredentials, WorkerId};
+use protocol::{InstanceLock, MyrletHome, WorkerCredentials};
 use worker_sdk::credentials;
 
 use super::credential::resolve_home;
-use super::{render, Env};
+use super::{parse_worker_id, render, Env};
 use crate::CliError;
 
 pub(super) fn check_config<W: Write>(
@@ -63,7 +63,7 @@ pub(super) async fn pair<W: Write, E: Write>(
                 )
             })?,
     };
-    let worker_id = worker_id.map(WorkerId::new);
+    let worker_id = worker_id.as_deref().map(parse_worker_id).transpose()?;
     let ca_file = config.and_then(|config| config.hub_ca_file);
     // The daemon logs this through tracing, but the CLI installs no subscriber, so without
     // this the warning would be silently lost. It goes to `stderr` before the code is read

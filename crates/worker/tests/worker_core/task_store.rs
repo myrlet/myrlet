@@ -9,7 +9,7 @@ fn record(root: &Path, task: &str, slot: &str) -> LocalTaskRecord {
     let dir = root.join(task);
     protocol::ensure_private_dir(&dir).unwrap();
     LocalTaskRecord::new(
-        TaskId::new(task),
+        TaskId::new(task).unwrap(),
         SlotId::new(slot),
         ExecutorKind::Process,
         dir,
@@ -31,11 +31,15 @@ fn task_store_registration_is_idempotent_durable_and_write_through() {
         !store.register_if_absent(first.clone()).unwrap(),
         "a replayed claim must not re-register"
     );
-    assert!(store.get(&TaskId::new("R1DX502S605EFK24")).is_some());
-    assert!(store.get(&TaskId::new("JP3NNY6X99SFGSGR")).is_none());
+    assert!(store
+        .get(&TaskId::new("R1DX502S605EFK24").unwrap())
+        .is_some());
+    assert!(store
+        .get(&TaskId::new("JP3NNY6X99SFGSGR").unwrap())
+        .is_none());
 
     store
-        .update(&TaskId::new("R1DX502S605EFK24"), |record| {
+        .update(&TaskId::new("R1DX502S605EFK24").unwrap(), |record| {
             record.mark_finish_pending();
             record.executor_kind = ExecutorKind::Claude;
         })
@@ -79,12 +83,14 @@ fn a_failed_disk_write_leaves_the_in_memory_record_unchanged() {
     // A non-empty directory at the destination makes the atomic `rename` fail for real.
     std::fs::remove_file(&record_path).unwrap();
     std::fs::create_dir(&record_path).unwrap();
-    let result = store.update(&TaskId::new("R1DX502S605EFK24"), |record| {
+    let result = store.update(&TaskId::new("R1DX502S605EFK24").unwrap(), |record| {
         record.mark_finish_pending();
         record.round_progress_mut(1).acked_sha256 = Some("deadbeef".to_owned());
     });
     assert!(result.is_err(), "a failed write is reported, not ignored");
-    let unchanged = store.get(&TaskId::new("R1DX502S605EFK24")).unwrap();
+    let unchanged = store
+        .get(&TaskId::new("R1DX502S605EFK24").unwrap())
+        .unwrap();
     assert!(
         !unchanged.finish_pending(),
         "memory never claims state that was not durably written"
@@ -100,14 +106,14 @@ fn a_failed_disk_write_leaves_the_in_memory_record_unchanged() {
     std::fs::remove_dir(&record_path).unwrap();
     protocol::write_private_file_atomic(&record_path, &before).unwrap();
     store
-        .update(&TaskId::new("R1DX502S605EFK24"), |record| {
+        .update(&TaskId::new("R1DX502S605EFK24").unwrap(), |record| {
             record.round_progress_mut(1).acked_sha256 = Some("cafebabe".to_owned())
         })
         .unwrap()
         .expect("registered Task");
     assert_eq!(
         store
-            .get(&TaskId::new("R1DX502S605EFK24"))
+            .get(&TaskId::new("R1DX502S605EFK24").unwrap())
             .unwrap()
             .round_progress(1)
             .and_then(|state| state.acked_sha256.as_deref()),
@@ -134,7 +140,7 @@ fn a_no_op_update_does_not_rewrite_task_json() {
     };
 
     let unchanged = store
-        .update(&TaskId::new("R1DX502S605EFK24"), |_record| {})
+        .update(&TaskId::new("R1DX502S605EFK24").unwrap(), |_record| {})
         .unwrap()
         .expect("registered Task");
     assert!(!unchanged.finish_pending());
@@ -165,7 +171,7 @@ fn a_slot_stays_occupied_until_finish_is_acked_or_the_group_is_gone() {
 
     // A local observation that the group is gone frees the Slot before any Finish ack.
     store
-        .update(&TaskId::new("R1DX502S605EFK24"), |record| {
+        .update(&TaskId::new("R1DX502S605EFK24").unwrap(), |record| {
             record.group_observed_gone = true
         })
         .unwrap();
@@ -176,14 +182,14 @@ fn a_slot_stays_occupied_until_finish_is_acked_or_the_group_is_gone() {
 
     // An unacknowledged Finish alone does not free it.
     store
-        .update(&TaskId::new("R1DX502S605EFK24"), |record| {
+        .update(&TaskId::new("R1DX502S605EFK24").unwrap(), |record| {
             record.group_observed_gone = false;
             record.mark_finish_pending();
         })
         .unwrap();
     assert_eq!(store.occupied_slots(), vec![SlotId::new("slot-1")]);
     store
-        .update(&TaskId::new("R1DX502S605EFK24"), |record| {
+        .update(&TaskId::new("R1DX502S605EFK24").unwrap(), |record| {
             record.mark_finish_acked()
         })
         .unwrap();

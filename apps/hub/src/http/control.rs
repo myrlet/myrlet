@@ -43,7 +43,7 @@ pub async fn task_control(
             .store
             .control_target(task_id.clone(), credential)
             .await?;
-        if request.operation == ControlOperation::Interrupt {
+        if request.operation() == ControlOperation::Interrupt {
             interrupt_state(&target)?;
         }
         let payload = request.into_payload(task_id);
@@ -57,9 +57,7 @@ fn invalid_request(error: ControlRequestError) -> ApiError {
     let field = match error {
         ControlRequestError::RequestId => "requestId",
         ControlRequestError::InvalidAfterRound => "afterRound",
-        ControlRequestError::BlankMessage
-        | ControlRequestError::MessageTooLarge
-        | ControlRequestError::UnexpectedMessage => "message",
+        ControlRequestError::BlankMessage | ControlRequestError::MessageTooLarge => "message",
     };
     ApiError::invalid_field(
         field,
@@ -193,7 +191,7 @@ mod tests {
     fn target(status: TaskStatus, kind: Option<ExecutorKind>) -> ControlTarget {
         ControlTarget {
             status,
-            claimed_worker_id: Some(WorkerId::new("0000000000000000")),
+            claimed_worker_id: Some(WorkerId::new("0000000000000000").unwrap()),
             executor_kind: kind,
         }
     }

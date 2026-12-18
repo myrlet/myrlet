@@ -97,7 +97,7 @@ pub async fn stop_worker(
 /// [`crate::support::CREDENTIAL`].
 pub fn credentials() -> WorkerCredentials {
     WorkerCredentials {
-        worker_id: WorkerId::new(WORKER_ID),
+        worker_id: WorkerId::new(WORKER_ID).unwrap(),
         credential: CREDENTIAL.to_owned(),
     }
 }
