@@ -3,15 +3,16 @@
 //! before a revoke, rotate, or demotion cannot commit afterwards.
 
 use protocol::{
-    ActivityItem, ActivityUploadRequest, LifecycleEvent, LifecycleReport, PermissionTier,
-    ProgressReportRequest, ResultReportRequest, TaskCancelledPayload, TaskDefinition, TaskId,
-    WorkerUpdateRequest,
+    ActivityItem, ActivityUploadRequest, LifecycleEvent, LifecycleReport, LinkRegistrationRequest,
+    PermissionTier, ProgressReportRequest, ResultReportRequest, RoundResultReport,
+    TaskCancelledPayload, TaskDefinition, TaskId, WorkerUpdateRequest,
 };
 use store::{HubStore, StoreError};
 
 use super::helpers::{
     approve, claim, connect, definition, inventory, list_capability, pair, set_policy, T0,
 };
+use crate::common::worker::{pair_as, OTHER};
 
 fn tier(tier: PermissionTier) -> WorkerUpdateRequest {
     WorkerUpdateRequest {
@@ -233,6 +234,27 @@ async fn a_revoked_worker_can_no_longer_report_on_its_claim() {
         .worker_result(worker_id.clone(), task.id.clone())
         .await;
     assert!(matches!(read, Err(StoreError::Unauthorized)), "{read:?}");
+    assert!(
+        store
+            .worker_task_read(worker_id.clone(), task.id.clone())
+            .await
+            .unwrap()
+            .is_none(),
+        "a revoked Worker's retained claim grants no read visibility"
+    );
+    let missing = TaskId::new("0000000000000000");
+    for id in [&task.id, &missing] {
+        let claim = store.claim_task(worker_id.clone(), claim(id), T0).await;
+        assert!(
+            matches!(claim, Err(StoreError::Unauthorized)),
+            "{id}: {claim:?}"
+        );
+        let upload = store.require_upload(worker_id.clone(), id.clone()).await;
+        assert!(
+            matches!(upload, Err(StoreError::Unauthorized)),
+            "{id}: {upload:?}"
+        );
+    }
 
     // Nothing was committed after revocation.
     let stored = store.get_task(task.id).await.unwrap();
@@ -271,4 +293,126 @@ async fn queued_coordination_with_rotated_credential_cannot_write_or_replay() {
         .unwrap();
     assert!(replay.2);
     assert_eq!(replay.0.id, task.id);
+}
+
+#[tokio::test]
+async fn missing_tasks_and_foreign_claims_are_indistinguishable_for_reports() {
+    let store = HubStore::open_in_memory().unwrap();
+    set_policy(&store, false).await;
+    list_capability(&store, "shell").await;
+    let (worker_id, _credential) = pair(&store).await;
+    connect(&store, inventory(&["shell"])).await;
+    approve(&store).await;
+    let (task, _, _) = store
+        .create_task(
+            "execute".into(),
+            definition("shell"),
+            store::access::Coordinator::Admin,
+            T0,
+        )
+        .await
+        .unwrap();
+    store
+        .claim_task(worker_id, claim(&task.id), T0)
+        .await
+        .unwrap();
+    let (other_worker, _) = pair_as(&store, OTHER).await;
+    let missing = TaskId::new("0000000000000000");
+    let dir = tempfile::tempdir().unwrap();
+    let artifact_root = dir.path().join("artifacts");
+
+    for id in [&task.id, &missing] {
+        let call = store
+            .record_progress(other_worker.clone(), id.clone(), progress(1), T0)
+            .await;
+        assert!(
+            matches!(call, Err(StoreError::Unauthorized)),
+            "{id}: {call:?}"
+        );
+        let call = store
+            .record_result(other_worker.clone(), id.clone(), result(1), T0)
+            .await;
+        assert!(
+            matches!(call, Err(StoreError::Unauthorized)),
+            "{id}: {call:?}"
+        );
+        let call = store
+            .report_lifecycle(other_worker.clone(), id.clone(), finish(), T0)
+            .await;
+        assert!(
+            matches!(call, Err(StoreError::Unauthorized)),
+            "{id}: {call:?}"
+        );
+        let call = store
+            .record_activity(other_worker.clone(), id.clone(), activity(), T0)
+            .await;
+        assert!(
+            matches!(call, Err(StoreError::Unauthorized)),
+            "{id}: {call:?}"
+        );
+        let call = store
+            .record_round_result(
+                other_worker.clone(),
+                id.clone(),
+                1,
+                RoundResultReport {
+                    observed_at_ms: T0,
+                    text: Some("x".into()),
+                    usage: None,
+                },
+                T0,
+            )
+            .await;
+        assert!(
+            matches!(call, Err(StoreError::Unauthorized)),
+            "{id}: {call:?}"
+        );
+        let call = store.worker_result(other_worker.clone(), id.clone()).await;
+        assert!(
+            matches!(call, Err(StoreError::Unauthorized)),
+            "{id}: {call:?}"
+        );
+        let call = store.require_upload(other_worker.clone(), id.clone()).await;
+        assert!(
+            matches!(call, Err(StoreError::Unauthorized)),
+            "{id}: {call:?}"
+        );
+        let call = store
+            .register_link(
+                other_worker.clone(),
+                id.clone(),
+                "lnk_1".into(),
+                LinkRegistrationRequest {
+                    title: None,
+                    url: "https://example.com".into(),
+                    source_round_number: None,
+                },
+                T0,
+            )
+            .await;
+        assert!(
+            matches!(call, Err(StoreError::Unauthorized)),
+            "{id}: {call:?}"
+        );
+        let call = store
+            .delete_link(other_worker.clone(), id.clone(), "lnk_1".into(), T0)
+            .await;
+        assert!(
+            matches!(call, Err(StoreError::Unauthorized)),
+            "{id}: {call:?}"
+        );
+        let call = store
+            .delete_artifact(
+                artifact_root.clone(),
+                other_worker.clone(),
+                id.clone(),
+                "art_1".into(),
+                T0,
+            )
+            .await;
+        assert!(
+            matches!(call, Err(StoreError::Unauthorized)),
+            "{id}: {call:?}"
+        );
+    }
 }

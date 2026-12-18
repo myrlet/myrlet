@@ -32,13 +32,13 @@ pub fn record_lifecycle(
     report: &LifecycleReport,
     now_ms: i64,
 ) -> Result<(LifecycleReceipt, Vec<HubEventEnvelope>), StoreError> {
+    let tx = conn.transaction()?;
+    crate::access::require_claimant(&tx, worker_id, task_id)?;
     report
         .validate()
         .map_err(|error| StoreError::invalid(error.to_string()))?;
     let digest = report.digest();
-    let tx = conn.transaction()?;
     let task = load_task(&tx, task_id)?;
-    crate::access::require_claimant(&tx, &task, worker_id)?;
     let claim = task.claim.as_ref().ok_or(StoreError::InvalidTransition)?;
     // Exact retry first: a lost ACK must be recoverable even after Finish released the claim.
     if report.seq == claim.lifecycle_seq

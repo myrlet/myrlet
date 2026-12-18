@@ -17,7 +17,6 @@ use crate::error::StoreError;
 use crate::events::invalidation;
 use crate::task_row::load_task;
 use crate::tasks::{are_dependencies_satisfied, EVENT_TASK_LIFECYCLE};
-use crate::workers::load_worker;
 
 /// Resolve the Executor kind a claim runs: the requested kind (when compatible), else the
 /// Task's soft preference among compatible kinds, else the Worker's first compatible kind.
@@ -80,11 +79,19 @@ pub fn claim_task(
     now_ms: i64,
 ) -> Result<(ClaimTaskResponse, Option<HubEventEnvelope>), StoreError> {
     let tx = conn.transaction()?;
-    let worker = load_worker(&tx, worker_id)?;
-    if worker.revoked {
-        return Err(StoreError::Unauthorized);
+    let worker = crate::access::require_active_worker(&tx, worker_id)?;
+    // Refuse an unapproved Worker before loading the Task so a pending Worker cannot probe
+    // Task existence through a different error for an existing Task.
+    if !worker.may_claim() {
+        return Err(StoreError::InvalidTransition);
     }
     let row = load_task(&tx, &request.task_id)?;
+    // A Task outside the Worker's read visibility is concealed as missing, including one
+    // already claimed by another Worker. The Worker's own retained claim stays readable so
+    // replay remains recoverable after a grant revocation.
+    if !crate::scoped::can_read_task(&tx, worker_id, &request.task_id)? {
+        return Err(StoreError::NotFound);
+    }
     if let Some(claim) = &row.claim {
         // A lost claim acknowledgement is recovered by replaying the same claim: the
         // owning Worker gets its committed Task and byte-identical context back. An active
@@ -110,11 +117,9 @@ pub fn claim_task(
         }
         return Err(StoreError::AlreadyClaimed);
     }
-    if !worker.may_claim() {
-        return Err(StoreError::InvalidTransition);
-    }
-    // Execution requires the Space `execute` grant even when capabilities match. A claim
-    // replay above stays recoverable after a grant is revoked so the claim is never stranded.
+    // Execution requires the Space `collaborate` grant even when capabilities match. A
+    // claim replay above stays recoverable after a grant is revoked so the claim is never
+    // stranded.
     if !crate::grants::has_access(
         &tx,
         worker_id,
