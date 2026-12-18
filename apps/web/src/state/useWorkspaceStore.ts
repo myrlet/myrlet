@@ -3,12 +3,12 @@ import type { WorkspaceProjection } from "../model/workspaceMode";
 
 export interface ReadingSession {
   readonly id: string;
-  readonly origin: "Topology" | "History" | "By Worker" | "List" | "Workers" | "Inbox";
+  readonly origin: "Topology" | "History" | "By Worker" | "List" | "Workers" | "Inbox" | "Chat";
   readonly order: readonly string[];
   readonly stack: readonly string[];
 }
 
-type Overlay = "inbox" | "list" | "prompts" | "capabilities" | "spaces" | "adminAccess" | "shortcuts";
+type Overlay = "inbox" | "chat" | "documents" | "roles" | "list" | "prompts" | "capabilities" | "spaces" | "adminAccess" | "shortcuts";
 type Surface =
   { kind: Overlay } | { kind: "task"; reading: ReadingSession } | { kind: "workers"; workerId: string | null; spaceId?: string };
 

@@ -40,6 +40,9 @@ export function taskCardAriaParts(
   } = {},
 ): string[] {
   const parts = [presentation.title, presentation.statusLabel];
+  if (presentation.handle) {
+    parts.push(`@${presentation.handle}`);
+  }
   if (extras.descendants !== undefined && extras.descendants > 0) {
     parts.push(`${formatCount(extras.descendants)} ${extras.descendants === 1 ? "descendant" : "descendants"}`);
   }
@@ -211,14 +214,16 @@ function CapabilityDiff({ model }: { model: TaskPresentation }) {
   );
 }
 
-function CardCopy({ id }: { id: string }) {
+function CardCopy({ id, handle }: { id: string; handle?: string | null }) {
   const [feedback, setFeedback] = useState("");
   const timer = useRef<number>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   return (
     <span className="triage-swap">
-      <span className="mono">#{id.slice(-6)}</span>
-      <Tooltip label="Copy ID">
+      <span className={handle ? "mono triage-handle" : "mono"} title={handle ? `@${handle} · #${id.slice(-6)}` : undefined}>
+        {handle ? `@${handle}` : `#${id.slice(-6)}`}
+      </span>
+      <Tooltip label={handle ? `Copy ID · @${handle}` : "Copy ID"}>
         <button
           type="button"
           aria-label="Copy ID"
@@ -412,7 +417,7 @@ export const TaskCard = memo(function TaskCard({
       </div>
       {showMetrics && <CardMetrics model={m} detailed={detailed} planShown={planShown} />}
       <div className="triage-footer flex items-center gap-1 text-muted">
-        <CardCopy id={m.id} />
+        <CardCopy id={m.id} handle={m.handle} />
         {!showOutputs && m.kind === "execution" && (status !== "finished" || summaryOnly) && (
           <CardPullRequests links={m.links} limit={summaryOnly ? 1 : expanded && !tileSize ? 4 : 2} />
         )}

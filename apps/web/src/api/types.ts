@@ -194,6 +194,8 @@ export interface TaskDefinition {
   sourceTaskId: TaskId | null;
   dependencies: Dependency[];
   spaceId: SpaceId;
+  /** Optional readable per-Space handle (unique across non-terminal Tasks). */
+  handle?: string | null;
   tags: string[];
   title: string;
   prompt: string;
@@ -566,6 +568,8 @@ export interface SnapshotTaskSummaryFields {
   /** Dependencies that are not `finished`, so `held` has a visible reason. */
   blockedBy: BlockingDependency[];
   spaceId: SpaceId;
+  /** Optional readable per-Space handle, unique across non-terminal Tasks. */
+  handle?: string | null;
   title: string;
   createdAtMs: number;
   updatedAtMs: number;
@@ -992,6 +996,116 @@ export interface RemovePromptResponse {
 }
 
 /* --------------------------------------------------------------------- */
+/* Roles (static Task blueprints)                                         */
+/* --------------------------------------------------------------------- */
+
+/** Static Role blueprint returned by `GET /v1/roles` and `GET`/`PUT /v1/roles/{name}`. */
+export interface RoleRecord {
+  name: string;
+  description: string;
+  promptKey: string | null;
+  spaceId: SpaceId | null;
+  tags: string[];
+  routing: TaskRoutingHints;
+  execution: TaskExecutionHints;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface RoleListResponse {
+  roles: RoleRecord[];
+}
+
+export interface PutRoleRequest {
+  description?: string;
+  promptKey?: string | null;
+  spaceId?: SpaceId | null;
+  tags?: string[];
+  routing?: TaskRoutingHints;
+  execution?: TaskExecutionHints;
+}
+
+export interface DeleteRoleResponse {
+  name: string;
+  removed: true;
+}
+
+/* --------------------------------------------------------------------- */
+/* Coordinator Documents & Space Board                                    */
+/* --------------------------------------------------------------------- */
+
+export type DocumentAuthor =
+  | { kind: "admin" }
+  | { kind: "worker"; workerId: WorkerId };
+
+/** Coordinator-only Markdown slot (`hub:memory`, `space:<id>:board`, `space:<id>:memory`). */
+export interface DocumentRecord {
+  id: string;
+  spaceId: SpaceId | null;
+  markdown: string;
+  revision: number;
+  updatedBy: DocumentAuthor | null;
+  updatedAtMs: number | null;
+}
+
+export interface PutDocumentRequest {
+  markdown: string;
+  expectedRevision: number;
+}
+
+export interface DocumentRevision {
+  revision: number;
+  markdown: string;
+  updatedBy: DocumentAuthor | null;
+  savedAtMs: number;
+}
+
+export interface DocumentRevisionsResponse {
+  revisions: DocumentRevision[];
+}
+
+/* --------------------------------------------------------------------- */
+/* Space Chat & Unified Messages                                          */
+/* --------------------------------------------------------------------- */
+
+export type MessageSenderKind = "task" | "owner" | "admin";
+export type MessageVisibility = "space" | "inbox_only";
+export type ChatDeliveryOutcome = "appended" | "skipped_finished" | "inbox" | "rate_limited" | "rejected";
+
+export interface ChatDelivery {
+  target: string;
+  outcome: ChatDeliveryOutcome;
+  requestId?: string | null;
+}
+
+/** Space Chat message row (`visibility === "space"`) from the unified `messages` table. */
+export interface SpaceMessage {
+  id: string;
+  spaceId: SpaceId;
+  senderKind: MessageSenderKind;
+  senderWorkerId?: WorkerId | null;
+  taskId?: TaskId | null;
+  markdown: string;
+  createdAtMs: number;
+  decision?: InboxDecision | null;
+  answer?: InboxAnswer | null;
+  withdrawnAtMs?: number | null;
+  mentions: string[];
+  deliveries: ChatDelivery[];
+  inInbox: boolean;
+  visibility: MessageVisibility;
+}
+
+export interface SpaceMessagesPage {
+  messages: SpaceMessage[];
+  nextCursor: string | null;
+}
+
+export interface PostSpaceMessageRequest {
+  markdown: string;
+}
+
+/* --------------------------------------------------------------------- */
 /* Task commands                                                          */
 /* --------------------------------------------------------------------- */
 
@@ -1041,6 +1155,8 @@ export interface ErrorResponse {
   /** Present only on a permission-tier denial. */
   requiredTier?: PermissionTier | "admin";
   currentTier?: PermissionTier | "admin";
+  /** Present on a Document optimistic-locking `409 Conflict`. */
+  revision?: number;
 }
 
 /** One newly issued per-device Admin CLI credential; the secret is returned once. */

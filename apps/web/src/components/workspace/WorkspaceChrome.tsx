@@ -1,7 +1,7 @@
 /** Workspace navigation chrome: one 48px row with brand, Space scope, projection switcher, filters, fleet, List, and Settings. */
 
 import { isPlainKey } from "../../shared/ui/isPlainKey";
-import { CircleAlert, GitBranch, Inbox, Layers, ListTree, Server, WifiOff } from "lucide-react";
+import { BookOpen, CircleAlert, GitBranch, Inbox, Layers, ListTree, MessageSquare, Server, WifiOff } from "lucide-react";
 import { useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
@@ -44,6 +44,8 @@ export interface WorkspaceChromeProps {
   readonly onChangeSecurityTrust: (request: UpdateSecurityTrustRequest) => Promise<void>;
   readonly settingsTriggerRef?: RefObject<HTMLButtonElement | null>;
   readonly inboxTriggerRef?: RefObject<HTMLButtonElement | null>;
+  readonly chatTriggerRef?: RefObject<HTMLButtonElement | null>;
+  readonly docsTriggerRef?: RefObject<HTMLButtonElement | null>;
   readonly hasUnread?: boolean;
   readonly listTriggerRef?: RefObject<HTMLButtonElement | null>;
   readonly perspective: TaskPerspective;
@@ -81,6 +83,8 @@ export function WorkspaceChrome({
   settingsTriggerRef,
   listTriggerRef,
   inboxTriggerRef,
+  chatTriggerRef,
+  docsTriggerRef,
   hasUnread,
   perspective,
   activeCount,
@@ -266,6 +270,32 @@ export function WorkspaceChrome({
             </button>
           </div>
 
+          {chatTriggerRef && (
+            <button
+              type="button"
+              ref={chatTriggerRef}
+              className="icon-button"
+              title="Space Chat"
+              aria-label="Space Chat"
+              aria-haspopup="dialog"
+              onClick={() => openOverlay("chat")}
+            >
+              <MessageSquare size={15} strokeWidth={1.8} aria-hidden />
+            </button>
+          )}
+          {docsTriggerRef && (
+            <button
+              type="button"
+              ref={docsTriggerRef}
+              className="icon-button"
+              title="Board & Memory"
+              aria-label="Board and Memory"
+              aria-haspopup="dialog"
+              onClick={() => openOverlay("documents")}
+            >
+              <BookOpen size={15} strokeWidth={1.8} aria-hidden />
+            </button>
+          )}
           {inboxTriggerRef && (
             <button type="button" ref={inboxTriggerRef} className="icon-button inbox-trigger"
               title={hasUnread ? "Inbox · Unread messages" : "Inbox"} aria-label="Inbox"
@@ -283,6 +313,9 @@ export function WorkspaceChrome({
             onOpenWorkers={onToggleWorkers}
             onOpenSpaces={() => openOverlay("spaces")}
             onOpenPrompts={() => openOverlay("prompts")}
+            onOpenRoles={() => openOverlay("roles")}
+            onOpenDocuments={() => openOverlay("documents")}
+            onOpenChat={() => openOverlay("chat")}
             onOpenCapabilities={() => openOverlay("capabilities")}
             onOpenAdminAccess={() => openOverlay("adminAccess")}
             settings={settings}

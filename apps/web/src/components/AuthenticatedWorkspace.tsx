@@ -15,6 +15,9 @@ import { useInbox } from "../state/useInbox";
 import { InboxWorkbench } from "./InboxWorkbench";
 import { TaskWorkbench } from "./TaskWorkbench";
 import { PromptsModal } from "./prompts/PromptsModal";
+import { RolesModal } from "./roles/RolesModal";
+import { DocumentsModal } from "./documents/DocumentsModal";
+import { SpaceChatWorkbench } from "./chat/SpaceChatWorkbench";
 import { ShortcutsModal } from "./ShortcutsModal";
 
 import type { TaskGraphControls } from "./TaskGraphView";
@@ -46,10 +49,14 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const [inspection, setInspection] = useState<typeof reading>(null);
   const inspectingTask = !!inspection && (reading === inspection || fromWorkers || surface === "workers");
   const fromInbox = reading?.origin === "Inbox" || (inspectingTask && inspection?.origin === "Inbox");
+  const fromChat = reading?.origin === "Chat" || (inspectingTask && inspection?.origin === "Chat");
   const inboxEnabled = hub.adminAuthorization === "confirmed";
   const inboxOpen = surface === "inbox" || fromInbox;
+  const chatOpen = surface === "chat" || fromChat;
   const inbox = useInbox(inboxEnabled ? hub.clientRef.current : null, hub.inboxRevision, inboxOpen, hub.failSession);
   const inboxTriggerRef = useRef<HTMLButtonElement>(null);
+  const chatTriggerRef = useRef<HTMLButtonElement>(null);
+  const docsTriggerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!inspectingTask) setInspection(null);
   }, [inspectingTask]);
@@ -238,6 +245,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             settingsTriggerRef={settingsTriggerRef}
             listTriggerRef={listTriggerRef}
             inboxTriggerRef={inboxEnabled ? inboxTriggerRef : undefined}
+            chatTriggerRef={chatTriggerRef}
+            docsTriggerRef={docsTriggerRef}
             hasUnread={inbox.hasUnread}
             perspective={perspective}
             activeCount={activeCount}
@@ -285,7 +294,23 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             listTriggerRef={listTriggerRef}
             relationTasks={tasks}
           />
-          {!fromWorkers && !fromInbox && taskPanel}
+          {!fromWorkers && !fromInbox && !fromChat && taskPanel}
+          {chatOpen && (
+            <SpaceChatWorkbench
+              clientRef={hub.clientRef}
+              spaces={spaces}
+              currentSpace={currentSpace}
+              tasks={tasks}
+              workers={workers}
+              canPost={hub.adminAuthorization === "confirmed"}
+              fallbackRef={chatTriggerRef}
+              onOpenTask={(id) => navigation.open(id, "Chat")}
+              onOpenInbox={() => openOverlay("inbox")}
+              onClose={closeSurface}
+            >
+              {fromChat && !fromWorkers && taskPanel}
+            </SpaceChatWorkbench>
+          )}
           {inboxEnabled && inboxOpen && (
             <InboxWorkbench
               inbox={inbox}
@@ -307,6 +332,32 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               spaces={spaces}
               workers={workers}
               returnFocusRef={settingsTriggerRef}
+              onClose={closeSurface}
+              onCopyText={copyText}
+            />
+          ) : null}
+
+          {surface === "roles" ? (
+            <RolesModal
+              clientRef={hub.clientRef}
+              spaces={spaces}
+              workers={workers}
+              capabilities={hub.capabilities.capabilities ?? []}
+              canManage={hub.adminAuthorization === "confirmed"}
+              returnFocusRef={settingsTriggerRef}
+              onClose={closeSurface}
+              onCopyText={copyText}
+            />
+          ) : null}
+
+          {surface === "documents" ? (
+            <DocumentsModal
+              clientRef={hub.clientRef}
+              spaces={spaces}
+              currentSpace={currentSpace}
+              workers={workers}
+              canManage={hub.adminAuthorization === "confirmed"}
+              returnFocusRef={docsTriggerRef}
               onClose={closeSurface}
               onCopyText={copyText}
             />

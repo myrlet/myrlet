@@ -11,6 +11,7 @@ export interface HubApiErrorDetails {
   field?: string;
   param?: string;
   requestId?: string;
+  revision?: number;
 }
 
 /** Stable failure shape for every Hub call (network failures use status `0`). */
@@ -25,6 +26,8 @@ export class HubApiError extends Error {
   readonly param?: string;
   /** Correlation id, present only on a Hub `5xx` response. */
   readonly requestId?: string;
+  /** Current document revision, present on `409 Conflict` document writes. */
+  readonly revision?: number;
 
   constructor(
     status: number,
@@ -40,6 +43,7 @@ export class HubApiError extends Error {
     this.field = details.field;
     this.param = details.param;
     this.requestId = details.requestId;
+    this.revision = details.revision;
   }
 
   /** One human-readable line adding the correction and correlation details, if present. */
@@ -131,6 +135,7 @@ export function readErrorFields(value: unknown): ErrorFields {
     field: typeof record.field === "string" ? record.field : undefined,
     param: typeof record.param === "string" ? record.param : undefined,
     requestId: typeof record.requestId === "string" ? record.requestId : undefined,
+    revision: typeof record.revision === "number" ? record.revision : undefined,
   };
 }
 
