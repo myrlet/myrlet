@@ -1,5 +1,5 @@
 import { WorkerMark } from "./workers/WorkerMark";
-import { ModelGlyph } from "./workers/ModelGlyph";
+import { ModelGlyph, modelFamily } from "./workers/ModelGlyph";
 import { Tooltip } from "../shared/ui/Tooltip";
 import { Activity, ArrowUpRight, CalendarClock, Check, Copy, CornerDownRight, FileText, Layers, Lock, Timer, X, ZoomIn, ZoomOut } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
@@ -79,15 +79,25 @@ export function taskCardAriaParts(
   return parts;
 }
 
+function isSameVendorRuntime(executorKind: string, runModel: string): boolean {
+  const family = modelFamily(runModel);
+  return (
+    (executorKind === "claude" && family === "claude") ||
+    (executorKind === "codex" && family === "openai")
+  );
+}
+
 /** A card keeps the runtime pair together, separate from the assigned Worker. */
 export function CardRuntime({ model }: { model: TaskPresentation }) {
   const { executorKind, executorPreferred, runModel } = model;
   if (!executorKind) return <ModelGlyph model={runModel} />;
   const name = harnessName(executorKind);
   const label = `${executorPreferred ? "Preferred harness" : "Harness"} · ${name}`;
-  const paired = !executorPreferred && !!runModel?.trim();
+  const trimmedModel = runModel?.trim() ?? "";
+  const paired = !executorPreferred && !!trimmedModel;
+  const sameVendor = paired && isSameVendorRuntime(executorKind, trimmedModel);
   const harness = (
-    <span className="triage-executor" role="img" aria-label={label} title={paired ? undefined : label}>
+    <span className="triage-executor" role="img" aria-label={sameVendor ? `${label} · Model · ${trimmedModel}` : label} title={paired ? undefined : label}>
       {executorPreferred && <span className="triage-preference">Pref</span>}
       <HarnessGlyph kind={executorKind} />
       {!paired && <span className="triage-harness-name" aria-hidden><span>{name}</span></span>}
@@ -98,13 +108,24 @@ export function CardRuntime({ model }: { model: TaskPresentation }) {
     <Tooltip label={
       <span className="runtime-key">
         <span>Harness</span><strong>{name}</strong>
-        <span>Model</span><strong>{runModel}</strong>
+        <span>Model</span><strong>{trimmedModel}</strong>
       </span>
     }>
-      <span className="card-runtime">
-        {harness}
-        <ModelGlyph model={runModel} />
-      </span>
+      {sameVendor ? (
+        <span className="card-runtime" data-harness={executorKind} data-same-vendor="true">
+          {harness}
+        </span>
+      ) : (
+        <span className="card-runtime" data-harness={executorKind}>
+          <span className="card-runtime-reveal">
+            <span className="card-runtime-cap">{harness}</span>
+          </span>
+          <span className="card-runtime-model">
+            <ModelGlyph model={trimmedModel} />
+            <span className="card-runtime-dock" aria-hidden />
+          </span>
+        </span>
+      )}
     </Tooltip>
   );
 }
