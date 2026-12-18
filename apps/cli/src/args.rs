@@ -29,7 +29,7 @@ pub const DEFAULT_HUB_URL: &str = "http://127.0.0.1:4140";
 
 const AFTER_HELP: &str = "\
 Targets: a bare target is a Task ID; other resources use worker:<id>, space:<id>,
-prompt:hub | prompt:space:<id> | prompt:worker:<id> | prompt:<key>,
+prompt:hub | prompt:space:<id> | prompt:worker:<id> | prompt:<key>, role:<name>,
 doc:hub:memory | doc:space:<id>:board | doc:space:<id>:memory,
 capability:<name>, credential:<id>, schedule:<id>, message:<id>, policy, webtoken, or
 password. --local selects Hub-local Root and never uses HTTP. Results go to stdout; diagnostics go to stderr.
@@ -40,6 +40,7 @@ Examples:
   myrlet rounds <task-id>
   myrlet show prompt:hub
   myrlet show prompt:review
+  myrlet show role:pr-reviewer
   myrlet update prompt:space:myrlet --file prompts/spaces/myrlet.md
   myrlet show doc:space:myrlet:board
   myrlet update doc:hub:memory --file memory.md --expected-revision 0
@@ -92,10 +93,10 @@ struct LocalTask {
 
 #[derive(Subcommand)]
 enum Verb {
-    /// List tasks, messages, workers, spaces, prompts, capabilities, or schedules
+    /// List tasks, messages, workers, spaces, prompts, roles, capabilities, or schedules
     #[command(subcommand, arg_required_else_help = false)]
     List(ListCommand),
-    /// Show one Task, one Round, worker:<id>, message:<id>, space:<id>, prompt:<id>, doc:<id>, or policy
+    /// Show one Task, one Round, worker:<id>, message:<id>, space:<id>, prompt:<id>, role:<name>, doc:<id>, or policy
     ///
     /// A prompt or document prints its Markdown, or the full record with --json.
     /// `--round <n>` prints that Round's summary, latest Progress, and Result.
@@ -104,7 +105,7 @@ enum Verb {
     ///
     /// Credential: Worker, Owner, or Admin for a Task or Space; Owner or Admin for an Inbox message; Owner or Admin otherwise (document targets require Owner-tier or Admin).
     Show {
-        /// <task-id>, worker:<id>, message:<id>, space:<id>, prompt:<id>, doc:<id>, schedule:<id>, or policy
+        /// <task-id>, worker:<id>, message:<id>, space:<id>, prompt:<id>, role:<name>, doc:<id>, schedule:<id>, or policy
         #[arg(value_parser = Target::parse)]
         target: Target,
         /// With a Task target, show this Round number
@@ -135,7 +136,7 @@ enum Verb {
         #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
         output: String,
     },
-    /// Create a draft Task, Inbox message, space:<id>, capability:<name>, schedule, credential, webtoken, or password
+    /// Create a draft Task, Inbox message, space:<id>, capability:<name>, role:<name>, schedule, credential, webtoken, or password
     ///
     /// create task --title <t> saves a draft for manual release.
     /// create message --task-id <id> --message <text> [--intent notice|decision] [--choice <id>=<label>]...
@@ -150,7 +151,7 @@ enum Verb {
     /// Admin for schedule; Admin for space or capability; Local Root with --local for
     /// credential, webtoken, or password.
     Create(Box<resource::CreateArgs>),
-    /// Edit a Task, message:<id> read state, worker:<id>, space:<id>, schedule:<id>, prompt:<id>, doc:<id>, or the approval policy
+    /// Edit a Task, message:<id> read state, worker:<id>, space:<id>, schedule:<id>, prompt:<id>, role:<name>, doc:<id>, or the approval policy
     ///
     /// update <task-id> edits an unclaimed Task; omitted fields stay unchanged and at least
     /// one edit is required. update worker:<id> sets --permission-tier or --name;
@@ -196,11 +197,11 @@ enum Verb {
         #[arg(long)]
         idempotency_key: Option<String>,
     },
-    /// Delete space:<id>, prompt:<id>, capability:<name>, or schedule:<id>
+    /// Delete space:<id>, prompt:<id>, role:<name>, capability:<name>, or schedule:<id>
     ///
     /// Credential: Admin, or Owner-tier for schedule:<id>.
     Delete {
-        /// space:<id>, prompt:<id>, capability:<name>, or schedule:<id>
+        /// space:<id>, prompt:<id>, role:<name>, capability:<name>, or schedule:<id>
         #[arg(value_parser = Target::parse)]
         target: Target,
         /// Key that makes a retried Schedule deletion safe; generated when omitted

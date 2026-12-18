@@ -4,7 +4,7 @@
 //! a syntactically valid but out-of-scope one still follows the handler's concealment rule
 //! (`404` for a Worker outside its read boundary). Every helper runs after authentication.
 
-use protocol::{is_deliverable_id, is_message_id, is_space_id, TaskId, WorkerId};
+use protocol::{is_deliverable_id, is_message_id, is_space_id, RoleName, TaskId, WorkerId};
 
 use crate::error::ApiError;
 
@@ -74,6 +74,17 @@ fn deliverable_id(raw: String, param: &'static str) -> Result<String, ApiError> 
         format!("{param} is not a valid Artifact or Link identifier"),
         "ids are 1-64 lowercase letters, digits, '_' or '-', starting with a letter",
     ))
+}
+
+/// Bound one path segment to a canonical Role name.
+pub fn role_name(raw: String) -> Result<RoleName, ApiError> {
+    RoleName::new(&raw).map_err(|error| {
+        ApiError::invalid_param(
+            "name",
+            format!("name is not a valid Role name: {error}"),
+            "Role names are 1-64 lowercase ASCII letters, digits, '.', '_', or '-'",
+        )
+    })
 }
 
 /// Bound one path segment to a canonical Schedule identifier before it reaches the store.

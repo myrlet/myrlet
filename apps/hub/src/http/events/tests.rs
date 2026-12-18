@@ -96,6 +96,9 @@ fn task_definition(title: &str) -> protocol::TaskDefinition {
         routing: Default::default(),
         execution: Default::default(),
         metadata: Default::default(),
+        role: None,
+        handle: None,
+        presence: Default::default(),
     }
 }
 

@@ -5,8 +5,8 @@ use std::collections::HashSet;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use protocol::{
-    BlockingDependency, TaskDefinition, TaskId, TaskStatus, TaskValidationError, WorkerId,
-    MAX_TREE_DEPTH,
+    BlockingDependency, SpaceId, TaskDefinition, TaskHandle, TaskId, TaskStatus,
+    TaskValidationError, WorkerId, MAX_TREE_DEPTH,
 };
 
 pub use crate::capability::validate_required_capabilities as validate_capabilities;
@@ -149,6 +149,7 @@ pub(crate) fn insert_task_row(
     status: TaskStatus,
     now_ms: i64,
 ) -> Result<(), StoreError> {
+    ensure_handle_available(tx, &def.space_id, def.handle.as_ref(), None)?;
     let (id, root_task_id, depth, owner_worker_id, created_by_worker_id) = (
         new.id,
         new.root_task_id,
@@ -158,8 +159,9 @@ pub(crate) fn insert_task_row(
     );
     tx.execute(
         "INSERT INTO tasks (id, parent_task_id, root_task_id, depth, source_task_id, space_id, \
-         title, definition_json, status, owner_worker_id, created_by_worker_id, created_at_ms, \
-         updated_at_ms, finished_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, NULL)",
+         handle, title, definition_json, status, owner_worker_id, created_by_worker_id, \
+         created_at_ms, updated_at_ms, finished_at_ms) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, NULL)",
         params![
             id.as_str(),
             def.parent_task_id.as_ref().map(TaskId::as_str),
@@ -167,6 +169,7 @@ pub(crate) fn insert_task_row(
             i64::from(depth),
             def.source_task_id.as_ref().map(TaskId::as_str),
             def.space_id.as_str(),
+            def.handle.as_ref().map(TaskHandle::as_str),
             def.title,
             definition_payload(def)?,
             (def.kind == protocol::TaskKind::Execution).then(|| status.as_str()),
@@ -175,6 +178,39 @@ pub(crate) fn insert_task_row(
             now_ms
         ],
     )?;
+    Ok(())
+}
+
+/// Reject a handle that is still held by another non-terminal Task in the same Space.
+pub(crate) fn ensure_handle_available(
+    conn: &Connection,
+    space_id: &SpaceId,
+    handle: Option<&TaskHandle>,
+    excluding: Option<&TaskId>,
+) -> Result<(), StoreError> {
+    let Some(handle) = handle else {
+        return Ok(());
+    };
+    let conflict: Option<String> = conn
+        .query_row(
+            "SELECT id FROM tasks WHERE space_id = ?1 AND handle = ?2 \
+             AND status NOT IN ('finished', 'cancelled') \
+             AND (?3 IS NULL OR id != ?3) LIMIT 1",
+            params![
+                space_id.as_str(),
+                handle.as_str(),
+                excluding.map(TaskId::as_str)
+            ],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if conflict.is_some() {
+        return Err(StoreError::invalid(format!(
+            "handle {:?} is already in use in Space {:?}",
+            handle.as_str(),
+            space_id.as_str()
+        )));
+    }
     Ok(())
 }
 

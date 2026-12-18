@@ -18,8 +18,9 @@ use protocol::DEFAULT_HUB_PROMPT;
 /// An existing database with the preceding `task_rounds` shape is migrated in one transaction
 /// to the typed derived Round Summary columns, backfilling from the stored JSON before
 /// dropping `usage_json`. An existing database with the preceding Tasks `definition_json`
-/// shape has the duplicated definition fields removed in one transaction so the dedicated
-/// columns are the single authoritative source. A failed migration rolls back and leaves the
+/// shape gains the `handle` column, the `roles` table and partial handle index, and has the
+/// duplicated definition fields removed in one transaction so the dedicated columns are the
+/// single authoritative source. A failed migration rolls back and leaves the
 /// old database untouched. Any other non-empty database is opened as-is: no schema is
 /// created, migrated, or validated, so an incompatible pre-release or foreign database fails
 /// at first use and must be exported and recreated by the operator. Persistent journal mode
@@ -65,6 +66,7 @@ const TASKS_TABLE_COLUMNS: &[&str] = &[
     "depth",
     "source_task_id",
     "space_id",
+    "handle",
     "title",
     "definition_json",
     "status",
@@ -92,10 +94,20 @@ fn migrate_task_definition_payload(conn: &Connection) -> Result<(), rusqlite::Er
         .query_map([], |row| row.get::<_, String>(1))?
         .collect::<Result<Vec<_>, _>>()?;
     drop(stmt);
-    let matches_shape = columns.len() == TASKS_TABLE_COLUMNS.len()
+    let current_shape = columns.len() == TASKS_TABLE_COLUMNS.len()
         && TASKS_TABLE_COLUMNS
             .iter()
             .all(|column| columns.iter().any(|present| present == column));
+    let preceding_columns: Vec<&str> = TASKS_TABLE_COLUMNS
+        .iter()
+        .copied()
+        .filter(|column| *column != "handle")
+        .collect();
+    let preceding_shape = columns.len() == preceding_columns.len()
+        && preceding_columns
+            .iter()
+            .all(|column| columns.iter().any(|present| present == column));
+    let matches_shape = current_shape || preceding_shape;
     if !matches_shape {
         return Ok(());
     }
@@ -103,12 +115,32 @@ fn migrate_task_definition_payload(conn: &Connection) -> Result<(), rusqlite::Er
          OR json_type(definition_json, '$.spaceId') IS NOT NULL \
          OR json_type(definition_json, '$.parentTaskId') IS NOT NULL \
          OR json_type(definition_json, '$.sourceTaskId') IS NOT NULL \
-         OR json_type(definition_json, '$.dependencies') IS NOT NULL";
+         OR json_type(definition_json, '$.dependencies') IS NOT NULL \
+         OR json_type(definition_json, '$.handle') IS NOT NULL";
     let tx = conn.unchecked_transaction()?;
+    if preceding_shape {
+        tx.execute_batch(
+            "ALTER TABLE tasks ADD COLUMN handle TEXT; \
+             CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_space_active_handle \
+                 ON tasks(space_id, handle) \
+                 WHERE handle IS NOT NULL AND status NOT IN ('finished', 'cancelled'); \
+             CREATE TABLE IF NOT EXISTS roles ( \
+                 name TEXT PRIMARY KEY NOT NULL, \
+                 description TEXT NOT NULL DEFAULT '', \
+                 prompt_key TEXT, \
+                 space_id TEXT REFERENCES spaces(id), \
+                 tags_json TEXT NOT NULL DEFAULT '[]', \
+                 routing_json TEXT NOT NULL DEFAULT '{}', \
+                 execution_json TEXT NOT NULL DEFAULT '{}', \
+                 created_at_ms INTEGER NOT NULL, \
+                 updated_at_ms INTEGER NOT NULL \
+             );",
+        )?;
+    }
     tx.execute(
         &format!(
             "UPDATE tasks SET definition_json = json_remove(definition_json, \
-             '$.dependencies', '$.title', '$.spaceId', '$.parentTaskId', '$.sourceTaskId') \
+             '$.dependencies', '$.title', '$.spaceId', '$.parentTaskId', '$.sourceTaskId', '$.handle') \
              WHERE {legacy_keys}"
         ),
         [],
@@ -387,6 +419,18 @@ CREATE TABLE IF NOT EXISTS document_revisions (
     )
 );
 
+CREATE TABLE IF NOT EXISTS roles (
+    name          TEXT PRIMARY KEY NOT NULL,
+    description   TEXT NOT NULL DEFAULT '',
+    prompt_key    TEXT,
+    space_id      TEXT REFERENCES spaces(id),
+    tags_json     TEXT NOT NULL DEFAULT '[]',
+    routing_json  TEXT NOT NULL DEFAULT '{}',
+    execution_json TEXT NOT NULL DEFAULT '{}',
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS tasks (
     id                     TEXT PRIMARY KEY NOT NULL,
     parent_task_id         TEXT,
@@ -394,6 +438,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     depth                  INTEGER NOT NULL,
     source_task_id         TEXT REFERENCES tasks(id),
     space_id               TEXT NOT NULL REFERENCES spaces(id),
+    handle                 TEXT,
     title                  TEXT NOT NULL,
     definition_json        TEXT NOT NULL,
     status                 TEXT,
@@ -646,6 +691,10 @@ CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_task_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_root ON tasks(root_task_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_status_created ON tasks(status, created_at_ms);
 CREATE INDEX IF NOT EXISTS idx_tasks_space ON tasks(space_id);
+-- Readable handles are unique per Space only while the Task is non-terminal.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_space_active_handle
+    ON tasks(space_id, handle)
+    WHERE handle IS NOT NULL AND status NOT IN ('finished', 'cancelled');
 -- The global Task List and Snapshot page read newest first with no filter; this index
 -- supplies their exact `(created_at_ms DESC, id DESC)` order without a temporary B-tree.
 CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at_ms, id);

@@ -1,0 +1,67 @@
+//! Role (Task Blueprint) management routes (`collaboration.md#roles-and-readable-handles`).
+//!
+//! Admin manages writes; Admin and Owner-tier Workers read. Authentication and tier checks
+//! run before path validation or store lookup so existence is never probed unauthorized.
+
+use axum::body::Body;
+use axum::extract::{Path, State};
+use axum::http::HeaderMap;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+
+use protocol::PutRoleRequest;
+
+use crate::auth::{require_admin, require_global_reader};
+use crate::config::MAX_BODY_BYTES;
+use crate::error::ApiError;
+use crate::http::ids;
+use crate::http::{read_bounded_json, run_bounded};
+use crate::state::{now_ms, HubState};
+
+pub async fn list_roles(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    require_global_reader(&state, &headers).await?;
+    Ok(Json(state.store.list_roles().await?).into_response())
+}
+
+pub async fn get_role(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> Result<Response, ApiError> {
+    require_global_reader(&state, &headers).await?;
+    let name = ids::role_name(name)?;
+    Ok(Json(state.store.get_role(name).await?).into_response())
+}
+
+pub async fn put_role(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+    body: Body,
+) -> Result<Response, ApiError> {
+    require_admin(&state, &headers).await?;
+    run_bounded(state.clone(), async move {
+        let name = ids::role_name(name)?;
+        let request: PutRoleRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
+        let role = state.store.put_role(name, request, now_ms()).await?;
+        Ok(Json(role).into_response())
+    })
+    .await
+}
+
+pub async fn delete_role(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> Result<Response, ApiError> {
+    require_admin(&state, &headers).await?;
+    run_bounded(state.clone(), async move {
+        let name = ids::role_name(name)?;
+        let response = state.store.delete_role(name).await?;
+        Ok(Json(response).into_response())
+    })
+    .await
+}

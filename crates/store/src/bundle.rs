@@ -72,6 +72,11 @@ pub fn import_bundle(
     };
     let mut resolved: Vec<TaskDefinition> = Vec::with_capacity(request.tasks.len());
     for task in &request.tasks {
+        if task.role.is_some() {
+            return Err(StoreError::invalid(
+                "role applies only to single Task submission, not bundle import",
+            ));
+        }
         let parent_task_id = task.parent_task_id.as_ref().map(&resolve).transpose()?;
         let dependencies = task
             .dependencies
@@ -99,6 +104,9 @@ pub fn import_bundle(
             routing: task.routing.clone(),
             execution: task.execution.clone(),
             metadata: task.metadata.clone(),
+            role: None,
+            handle: task.handle.clone(),
+            presence: Default::default(),
         });
     }
     let internal: HashMap<&TaskId, usize> = ids

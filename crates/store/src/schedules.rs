@@ -132,6 +132,11 @@ pub fn create_schedule(
         let schedule: Schedule = serde_json::from_str(&hit.response_json)?;
         return Ok((schedule, None));
     }
+    if request.definition.role.is_some() {
+        return Err(StoreError::invalid(
+            "role applies only to Task submission, not Schedule capture",
+        ));
+    }
     require_space_and_capabilities(&tx, &request.definition)?;
     crate::tasks::validate_definition(&request.definition)?;
     crate::tasks::validate_source_task(&tx, &request.definition)?;
@@ -218,6 +223,11 @@ pub fn update_schedule(
         .clone()
         .unwrap_or(current.definition.clone());
     if request.definition.is_some() {
+        if definition.role.is_some() {
+            return Err(StoreError::invalid(
+                "role applies only to Task submission, not Schedule capture",
+            ));
+        }
         crate::tasks::validate_definition(&definition)?;
         require_space_and_capabilities(&tx, &definition)?;
         crate::tasks::validate_source_task(&tx, &definition)?;

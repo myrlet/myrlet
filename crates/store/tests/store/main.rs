@@ -12,6 +12,7 @@ mod graph;
 mod lifecycle;
 mod reports;
 mod result;
+mod roles;
 mod scheduled;
 mod submission;
 

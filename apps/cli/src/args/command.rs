@@ -170,6 +170,10 @@ pub enum ListCommand {
     ///
     /// Credential: Owner or Admin.
     Prompts,
+    /// Static Role (Task Blueprint) definitions
+    ///
+    /// Credential: Owner or Admin.
+    Roles,
     /// The Hub's Admin-managed capability list
     ///
     /// Credential: any authenticated tier.
@@ -219,6 +223,9 @@ pub enum ShowCommand {
         revisions: bool,
         revision: Option<u64>,
     },
+    Role {
+        name: String,
+    },
     Schedule {
         id: String,
     },
@@ -251,6 +258,11 @@ pub enum CreateCommand {
         title: String,
         prompt: Option<String>,
         space_id: Option<protocol::SpaceId>,
+    },
+    /// One Role blueprint read from --file or built from role flags.
+    Role {
+        name: String,
+        request: Box<protocol::PutRoleRequest>,
     },
     /// One standalone Schedule with a Task Definition template.
     Schedule {
@@ -296,6 +308,10 @@ pub enum UpdateCommand {
         id: String,
         idempotency_key: Option<String>,
         request: Box<protocol::UpdateScheduleRequest>,
+    },
+    Role {
+        name: String,
+        request: Box<protocol::PutRoleRequest>,
     },
     Worker {
         id: String,
@@ -346,6 +362,9 @@ pub enum DeleteCommand {
         id: String,
         idempotency_key: Option<String>,
     },
+    Role {
+        name: String,
+    },
 }
 
 /// Task coordination operations (`submit` … `eligibility`).
@@ -374,6 +393,8 @@ pub enum TasksCommand {
         file: Option<String>,
         idempotency_key: Option<String>,
         definition: Option<Box<protocol::TaskDefinition>>,
+        role: Option<protocol::RoleName>,
+        handle: Option<protocol::TaskHandle>,
     },
     /// Manually release an existing draft Task.
     Trigger {

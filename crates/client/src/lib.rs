@@ -12,6 +12,7 @@ mod documents;
 mod error;
 mod inbox;
 mod ops;
+mod roles;
 mod spaces;
 mod sse;
 mod stream;

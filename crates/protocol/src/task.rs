@@ -12,6 +12,8 @@ use crate::inventory::{ExecutorKind, WorkerInventory};
 use crate::round::RoundStats;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
+use std::fmt;
+use std::str::FromStr;
 use thiserror::Error;
 
 /// How long a terminal Task stays unarchived before the Hub marks it Archived.
@@ -30,6 +32,101 @@ pub const MAX_CLIENT_REF_BYTES: usize = 128;
 /// Upper bound on the soft `execution.preferredModel` string, in bytes; matches the
 /// reported model-name bound.
 pub const MAX_PREFERRED_MODEL_BYTES: usize = 128;
+pub const MAX_TASK_HANDLE_CHARS: usize = 32;
+/// Handles that would shadow reserved Space Chat routing names.
+pub const RESERVED_TASK_HANDLES: &[&str] = &["owner", "admin", "all", "task"];
+
+/// Validation failure for a Task handle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("{0}")]
+pub struct InvalidTaskHandle(&'static str);
+
+/// Whether `raw` is a syntactically valid Task handle, without checking reserved words.
+pub fn is_task_handle_format(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    let Some(&first) = bytes.first() else {
+        return false;
+    };
+    let Some(&last) = bytes.last() else {
+        return false;
+    };
+    bytes.len() <= MAX_TASK_HANDLE_CHARS
+        && first.is_ascii_alphanumeric()
+        && last.is_ascii_alphanumeric()
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-')
+}
+
+/// Whether `raw` is a valid, non-reserved readable Task handle.
+pub fn is_task_handle(raw: &str) -> bool {
+    is_task_handle_format(raw) && !RESERVED_TASK_HANDLES.contains(&raw)
+}
+
+/// A validated readable Task handle.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TaskHandle(String);
+
+impl TaskHandle {
+    pub fn new(value: impl AsRef<str>) -> Result<Self, InvalidTaskHandle> {
+        let value = value.as_ref();
+        if !is_task_handle_format(value) {
+            return Err(InvalidTaskHandle(
+                "task handle must be 1-32 lowercase ASCII letters, digits, or hyphens, starting and ending with a letter or digit",
+            ));
+        }
+        if RESERVED_TASK_HANDLES.contains(&value) {
+            return Err(InvalidTaskHandle("task handle is reserved"));
+        }
+        Ok(Self(value.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for TaskHandle {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl AsRef<str> for TaskHandle {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl FromStr for TaskHandle {
+    type Err = InvalidTaskHandle;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::new(value)
+    }
+}
+
+impl TryFrom<String> for TaskHandle {
+    type Error = InvalidTaskHandle;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl Serialize for TaskHandle {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for TaskHandle {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Self::new(raw)
+            .map_err(|error| serde::de::Error::custom(format!("invalid `handle`: {error}")))
+    }
+}
 
 /// Submission chooses the kind once. Parentage never determines it.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -403,16 +500,122 @@ impl<R: std::fmt::Display> std::fmt::Display for Dependency<R> {
     }
 }
 
+/// Wire-presence facts needed only by submit-time Role resolution.
+///
+/// These are never serialized and compare equal so a stored definition reconstructed from
+/// JSON equals the submitted definition it came from.
+#[derive(Debug, Clone, Default)]
+pub struct TaskDefinitionPresence {
+    pub space_id: bool,
+    pub routing_required_capabilities: bool,
+    pub routing_preferred_worker_id: bool,
+    pub routing_preferred_executor_kind: bool,
+    pub execution_preferred_model: bool,
+    pub execution_timeout_seconds: bool,
+    pub execution_completion_policy: bool,
+    pub execution_parameters: bool,
+}
+
+impl PartialEq for TaskDefinitionPresence {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for TaskDefinitionPresence {}
+
+impl TaskDefinitionPresence {
+    /// Mark every Role-resolvable field as explicitly present, as on a resolved snapshot.
+    pub fn all_present() -> Self {
+        Self {
+            space_id: true,
+            routing_required_capabilities: true,
+            routing_preferred_worker_id: true,
+            routing_preferred_executor_kind: true,
+            execution_preferred_model: true,
+            execution_timeout_seconds: true,
+            execution_completion_policy: true,
+            execution_parameters: true,
+        }
+    }
+}
+
+/// Deserialize a present field as the non-null inner type; an explicit null is rejected.
+fn present_non_null<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RawTaskRouting {
+    #[serde(default, deserialize_with = "present_non_null")]
+    required_capabilities: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "crate::api::present_preferred_worker_id")]
+    preferred_worker_id: Option<Option<WorkerId>>,
+    #[serde(default, deserialize_with = "crate::api::present")]
+    preferred_executor_kind: Option<Option<ExecutorKind>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RawTaskExecution {
+    #[serde(default, deserialize_with = "crate::api::present")]
+    preferred_model: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::api::present")]
+    timeout_seconds: Option<Option<u64>>,
+    #[serde(default, deserialize_with = "present_non_null")]
+    completion_policy: Option<CompletionPolicy>,
+    #[serde(default, deserialize_with = "present_non_null")]
+    parameters: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    rename_all = "camelCase",
+    deny_unknown_fields,
+    bound(deserialize = "R: Deserialize<'de>")
+)]
+struct TaskDefinitionWire<R> {
+    #[serde(default)]
+    kind: TaskKind,
+    client_ref: Option<String>,
+    parent_task_id: Option<R>,
+    source_task_id: Option<TaskId>,
+    #[serde(default)]
+    dependencies: Vec<Dependency<R>>,
+    #[serde(default, deserialize_with = "present_non_null")]
+    space_id: Option<SpaceId>,
+    #[serde(default)]
+    tags: Vec<String>,
+    title: String,
+    #[serde(default)]
+    prompt: String,
+    input: Option<serde_json::Value>,
+    expected_output: Option<serde_json::Value>,
+    #[serde(default)]
+    external_references: Vec<String>,
+    #[serde(default, deserialize_with = "present_non_null")]
+    routing: Option<RawTaskRouting>,
+    #[serde(default, deserialize_with = "present_non_null")]
+    execution: Option<RawTaskExecution>,
+    #[serde(default)]
+    metadata: serde_json::Map<String, serde_json::Value>,
+    #[serde(default)]
+    role: Option<String>,
+    #[serde(default)]
+    handle: Option<TaskHandle>,
+}
+
 /// Immutable client-supplied fields; Hub owns identity, status, and timestamps.
 ///
 /// The reference parameter is `TaskId` for submitted definitions and `TaskReference` for
 /// raw bundle entries, whose parent and dependency fields may name a bundle-local `clientRef`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(
-    rename_all = "camelCase",
-    deny_unknown_fields,
-    bound(serialize = "R: Serialize", deserialize = "R: Deserialize<'de>")
-)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", bound(serialize = "R: Serialize"))]
 pub struct TaskDefinition<R = TaskId> {
     #[serde(default)]
     pub kind: TaskKind,
@@ -440,6 +643,86 @@ pub struct TaskDefinition<R = TaskId> {
     pub execution: TaskExecution,
     #[serde(default)]
     pub metadata: serde_json::Map<String, serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<crate::role::RoleName>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<TaskHandle>,
+    #[serde(skip)]
+    pub presence: TaskDefinitionPresence,
+}
+
+impl<'de, R> Deserialize<'de> for TaskDefinition<R>
+where
+    R: Deserialize<'de>,
+{
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = TaskDefinitionWire::<R>::deserialize(deserializer)?;
+        let role = wire
+            .role
+            .map(|raw| {
+                crate::role::RoleName::new(raw)
+                    .map_err(|error| serde::de::Error::custom(format!("invalid `role`: {error}")))
+            })
+            .transpose()?;
+        let mut presence = TaskDefinitionPresence {
+            space_id: wire.space_id.is_some(),
+            ..Default::default()
+        };
+        let mut routing = TaskRouting::default();
+        if let Some(raw) = wire.routing {
+            if let Some(value) = raw.required_capabilities {
+                routing.required_capabilities = value;
+                presence.routing_required_capabilities = true;
+            }
+            if let Some(value) = raw.preferred_worker_id {
+                routing.preferred_worker_id = value;
+                presence.routing_preferred_worker_id = true;
+            }
+            if let Some(value) = raw.preferred_executor_kind {
+                routing.preferred_executor_kind = value;
+                presence.routing_preferred_executor_kind = true;
+            }
+        }
+        let mut execution = TaskExecution::default();
+        if let Some(raw) = wire.execution {
+            if let Some(value) = raw.preferred_model {
+                execution.preferred_model = value;
+                presence.execution_preferred_model = true;
+            }
+            if let Some(value) = raw.timeout_seconds {
+                execution.timeout_seconds = value;
+                presence.execution_timeout_seconds = true;
+            }
+            if let Some(value) = raw.completion_policy {
+                execution.completion_policy = value;
+                presence.execution_completion_policy = true;
+            }
+            if let Some(value) = raw.parameters {
+                execution.parameters = value;
+                presence.execution_parameters = true;
+            }
+        }
+        Ok(Self {
+            kind: wire.kind,
+            client_ref: wire.client_ref,
+            parent_task_id: wire.parent_task_id,
+            source_task_id: wire.source_task_id,
+            dependencies: wire.dependencies,
+            space_id: wire.space_id.unwrap_or_else(default_space_id),
+            tags: wire.tags,
+            title: wire.title,
+            prompt: wire.prompt,
+            input: wire.input,
+            expected_output: wire.expected_output,
+            external_references: wire.external_references,
+            routing,
+            execution,
+            metadata: wire.metadata,
+            role,
+            handle: wire.handle,
+            presence,
+        })
+    }
 }
 
 impl<R> TaskDefinition<R> {
@@ -452,6 +735,87 @@ impl<R> TaskDefinition<R> {
             && self
                 .routing
                 .is_supported_by(inventory, self.execution.completion_policy)
+    }
+}
+
+impl<R: Serialize> TaskDefinition<R> {
+    /// Serialize a Task submission request while preserving which Role-resolvable fields the
+    /// caller actually sent. Omitted fields stay absent so Hub can resolve Role defaults;
+    /// an explicitly supplied default (for example completionPolicy auto) stays present.
+    pub fn submission_json(&self) -> serde_json::Value {
+        let mut value = serde_json::to_value(self).expect("TaskDefinition always serializes");
+        if self.role.is_none() {
+            return value;
+        }
+        let Some(object) = value.as_object_mut() else {
+            return value;
+        };
+        if !self.presence.space_id {
+            object.remove("spaceId");
+        }
+        let routing_empty = match object
+            .get_mut("routing")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            Some(routing) => {
+                if !self.presence.routing_required_capabilities {
+                    routing.remove("requiredCapabilities");
+                }
+                if !self.presence.routing_preferred_worker_id {
+                    routing.remove("preferredWorkerId");
+                }
+                if !self.presence.routing_preferred_executor_kind {
+                    routing.remove("preferredExecutorKind");
+                }
+                routing.is_empty()
+            }
+            None => false,
+        };
+        if routing_empty {
+            object.remove("routing");
+        }
+        let execution_empty = match object
+            .get_mut("execution")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            Some(execution) => {
+                if self.presence.execution_preferred_model {
+                    execution.insert(
+                        "preferredModel".to_string(),
+                        self.execution
+                            .preferred_model
+                            .as_ref()
+                            .map_or(serde_json::Value::Null, |model| {
+                                serde_json::Value::String(model.clone())
+                            }),
+                    );
+                } else {
+                    execution.remove("preferredModel");
+                }
+                if self.presence.execution_completion_policy {
+                    execution.insert(
+                        "completionPolicy".to_string(),
+                        serde_json::Value::String(
+                            self.execution.completion_policy.as_str().to_string(),
+                        ),
+                    );
+                } else {
+                    execution.remove("completionPolicy");
+                }
+                if !self.presence.execution_timeout_seconds {
+                    execution.remove("timeoutSeconds");
+                }
+                if !self.presence.execution_parameters {
+                    execution.remove("parameters");
+                }
+                execution.is_empty()
+            }
+            None => false,
+        };
+        if execution_empty {
+            object.remove("execution");
+        }
+        value
     }
 }
 
@@ -491,16 +855,7 @@ impl<R: AsRef<str>> TaskDefinition<R> {
                 return Err(TaskValidationError::ClientRefTooLong);
             }
         }
-        if self.tags.len() > MAX_TAGS {
-            return Err(TaskValidationError::TooManyTags);
-        }
-        if self
-            .tags
-            .iter()
-            .any(|tag| tag.chars().count() > MAX_TAG_CHARS)
-        {
-            return Err(TaskValidationError::TagTooLong);
-        }
+        validate_tag_list(&self.tags)?;
         if self.dependencies.len() > MAX_DEPENDENCIES {
             return Err(TaskValidationError::TooManyDependencies);
         }
@@ -556,6 +911,17 @@ impl TaskDefinition<TaskReference> {
     pub fn validate_bundle(&self) -> Result<(), TaskValidationError> {
         self.validate_executable()
     }
+}
+
+/// Validate the shared Task/Role tag list bounds.
+pub(crate) fn validate_tag_list(tags: &[String]) -> Result<(), TaskValidationError> {
+    if tags.len() > MAX_TAGS {
+        return Err(TaskValidationError::TooManyTags);
+    }
+    if tags.iter().any(|tag| tag.chars().count() > MAX_TAG_CHARS) {
+        return Err(TaskValidationError::TagTooLong);
+    }
+    Ok(())
 }
 
 /// The default Space for a Task definition that omits `spaceId`.
@@ -780,6 +1146,9 @@ mod tests {
             routing: TaskRouting::default(),
             execution: TaskExecution::default(),
             metadata: serde_json::Map::new(),
+            role: None,
+            handle: None,
+            presence: Default::default(),
         };
         assert!(draft.validate_draft().is_ok());
         assert_eq!(draft.validate(), Err(TaskValidationError::EmptyPrompt));
@@ -1165,6 +1534,83 @@ mod tests {
             vec![ExecutorKind::Pi],
             "the incompatible process kind is filtered out"
         );
+    }
+
+    #[test]
+    fn readable_handles_validate_and_reject_reserved_names() {
+        for valid in ["a", "review-a", "pr-reviewer-1", "a-b-c"] {
+            assert!(is_task_handle(valid), "{valid}");
+            assert_eq!(TaskHandle::new(valid).unwrap().as_str(), valid);
+        }
+        for invalid in [
+            "", "-a", "a-", "a--", "Review", "a_b", "a.b", "a/b", "owner", "admin", "all", "task",
+        ] {
+            assert!(!is_task_handle(invalid), "{invalid}");
+            assert!(TaskHandle::new(invalid).is_err(), "{invalid}");
+        }
+        let too_long = "a".repeat(MAX_TASK_HANDLE_CHARS + 1);
+        assert!(TaskHandle::new(&too_long).is_err());
+        let error = serde_json::from_str::<TaskDefinition>(
+            r#"{"title":"t","prompt":"p","handle":"owner"}"#,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("invalid `handle`"), "{error}");
+    }
+
+    #[test]
+    fn definition_presence_tracks_explicit_fields_without_wire_output() {
+        let omitted: TaskDefinition =
+            serde_json::from_str(r#"{"title":"t","prompt":"p","role":"reviewer"}"#).unwrap();
+        assert!(!omitted.presence.space_id);
+        assert!(!omitted.presence.routing_preferred_executor_kind);
+        assert!(!omitted.presence.execution_completion_policy);
+        let encoded = serde_json::to_value(&omitted).unwrap();
+        assert!(encoded.get("presence").is_none());
+        assert!(encoded.get("handle").is_none());
+        assert_eq!(encoded["role"], "reviewer");
+
+        let explicit: TaskDefinition = serde_json::from_str(
+            r#"{"title":"t","prompt":"p","spaceId":"general",
+                "routing":{"requiredCapabilities":[],"preferredExecutorKind":null},
+                "execution":{"completionPolicy":"auto","timeoutSeconds":null}}"#,
+        )
+        .unwrap();
+        assert!(explicit.presence.space_id);
+        assert!(explicit.presence.routing_required_capabilities);
+        assert!(explicit.presence.routing_preferred_executor_kind);
+        assert!(explicit.presence.execution_completion_policy);
+        assert!(explicit.presence.execution_timeout_seconds);
+    }
+
+    #[test]
+    fn submission_json_keeps_only_explicit_role_fields() {
+        let sparse: TaskDefinition = serde_json::from_str(
+            r#"{"title":"t","prompt":"p","role":"reviewer","spaceId":"general",
+                "routing":{"preferredExecutorKind":null},
+                "execution":{"completionPolicy":"auto","preferredModel":null}}"#,
+        )
+        .unwrap();
+        let value = sparse.submission_json();
+        assert_eq!(value["spaceId"], "general");
+        assert_eq!(
+            value["routing"]["preferredExecutorKind"],
+            serde_json::Value::Null
+        );
+        assert!(value["routing"].get("requiredCapabilities").is_none());
+        assert_eq!(value["execution"]["completionPolicy"], "auto");
+        assert_eq!(
+            value["execution"]["preferredModel"],
+            serde_json::Value::Null
+        );
+        assert!(value["execution"].get("timeoutSeconds").is_none());
+
+        let omitted: TaskDefinition =
+            serde_json::from_str(r#"{"title":"t","prompt":"p","role":"reviewer"}"#).unwrap();
+        let value = omitted.submission_json();
+        assert!(value.get("spaceId").is_none());
+        assert!(value.get("routing").is_none());
+        assert!(value.get("execution").is_none());
     }
 
     #[test]

@@ -2,7 +2,10 @@
 
 use rusqlite::{params, Connection, Transaction};
 
-use protocol::{PendingTaskUpdate, TaskDefinition, TaskId, TaskReceipt, TaskStatus};
+use protocol::{
+    PendingTaskUpdate, TaskDefinition, TaskDefinitionPresence, TaskId, TaskReceipt, TaskStatus,
+};
+use serde::Serialize;
 
 use super::{created_event, insert_new_task, queue_event, task_status_events};
 use crate::access::Coordinator;
@@ -27,8 +30,7 @@ pub fn create_task(
     credential: &Coordinator,
     now_ms: i64,
 ) -> Result<TaskMutation, StoreError> {
-    validate_definition(def)?;
-    let digest = digest_request(def)?;
+    let digest = submit_digest(def)?;
     let tx = conn.transaction()?;
     credential.authenticate(&tx)?;
     let owner_worker_id = credential.owner();
@@ -40,7 +42,9 @@ pub fn create_task(
         let response: TaskReceipt = serde_json::from_str(&hit.response_json)?;
         return Ok((response, Vec::new(), true));
     }
-    let row = insert_new_task(&tx, def, credential, TaskStatus::Held, now_ms)?;
+    let resolved = crate::roles::resolve_submit_definition(&tx, def)?;
+    validate_definition(&resolved)?;
+    let row = insert_new_task(&tx, &resolved, credential, TaskStatus::Held, now_ms)?;
     // Submission itself authorizes execution: the new rows decide `held` vs `queued`.
     let row = recompute_readiness(&tx, &row, now_ms)?;
     let mut events = vec![created_event(&row, now_ms)];
@@ -57,6 +61,39 @@ pub fn create_task(
     )?;
     tx.commit()?;
     Ok((response, events, false))
+}
+
+/// Digest a submission with its wire-presence facts, so an omitted field and an explicit
+/// default that resolve differently under a Role never collide under one Idempotency-Key.
+fn submit_digest(def: &TaskDefinition) -> Result<String, StoreError> {
+    #[derive(Serialize)]
+    struct SubmitDigest<'a> {
+        definition: &'a TaskDefinition,
+        presence: [bool; 8],
+    }
+    let presence = TaskDefinitionPresence {
+        space_id: def.presence.space_id,
+        routing_required_capabilities: def.presence.routing_required_capabilities,
+        routing_preferred_worker_id: def.presence.routing_preferred_worker_id,
+        routing_preferred_executor_kind: def.presence.routing_preferred_executor_kind,
+        execution_preferred_model: def.presence.execution_preferred_model,
+        execution_timeout_seconds: def.presence.execution_timeout_seconds,
+        execution_completion_policy: def.presence.execution_completion_policy,
+        execution_parameters: def.presence.execution_parameters,
+    };
+    digest_request(&SubmitDigest {
+        definition: def,
+        presence: [
+            presence.space_id,
+            presence.routing_required_capabilities,
+            presence.routing_preferred_worker_id,
+            presence.routing_preferred_executor_kind,
+            presence.execution_preferred_model,
+            presence.execution_timeout_seconds,
+            presence.execution_completion_policy,
+            presence.execution_parameters,
+        ],
+    })
 }
 
 /// Apply pending edits to an unclaimed Task that the caller has authority over.
@@ -126,6 +163,7 @@ pub fn update_task(
             ));
         }
     }
+    crate::tasks::ensure_handle_available(&tx, &def.space_id, def.handle.as_ref(), Some(task_id))?;
     if edges_changed {
         connect_dependencies(
             &tx,
@@ -136,11 +174,12 @@ pub fn update_task(
         )?;
     }
     tx.execute(
-        "UPDATE tasks SET definition_json = ?1, space_id = ?2, title = ?3, updated_at_ms = ?4 \
-         WHERE id = ?5",
+        "UPDATE tasks SET definition_json = ?1, space_id = ?2, handle = ?3, title = ?4, \
+         updated_at_ms = ?5 WHERE id = ?6",
         params![
             definition_payload(&def)?,
             def.space_id.as_str(),
+            def.handle.as_ref().map(protocol::TaskHandle::as_str),
             def.title,
             now_ms,
             task_id.as_str()
@@ -218,6 +257,9 @@ fn apply_pending_update(def: &mut TaskDefinition, update: &PendingTaskUpdate) {
     }
     if let Some(value) = update.metadata {
         def.metadata = value;
+    }
+    if let Some(value) = update.handle {
+        def.handle = value;
     }
 }
 

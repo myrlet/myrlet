@@ -266,7 +266,7 @@ pub(crate) fn eligibility(
 /// The oldest `queued` Tasks in `(created_at_ms, id)` order, starting strictly after a
 /// cursor. Both the claimable scan and the wakeup scan page over exactly this order.
 const QUEUED_KEYSET_SQL: &str =
-    "SELECT id, created_at_ms, definition_json, title, space_id, parent_task_id, source_task_id \
+    "SELECT id, created_at_ms, definition_json, title, space_id, parent_task_id, source_task_id, handle \
      FROM tasks WHERE status = 'queued' \
      AND created_at_ms >= ?1 AND (created_at_ms > ?1 OR id > ?2) \
      ORDER BY created_at_ms ASC, id ASC LIMIT ?3";
@@ -285,6 +285,7 @@ fn queued_definition(
     space_id: String,
     parent_task_id: Option<String>,
     source_task_id: Option<String>,
+    handle: Option<String>,
 ) -> Result<protocol::TaskDefinition, StoreError> {
     let parent_task_id = parent_task_id
         .map(|raw| stored_id("tasks.parent_task_id", raw))
@@ -292,11 +293,18 @@ fn queued_definition(
     let source_task_id = source_task_id
         .map(|raw| stored_id("tasks.source_task_id", raw))
         .transpose()?;
+    let handle = handle
+        .map(|raw| {
+            protocol::TaskHandle::new(raw)
+                .map_err(|_| StoreError::corrupt("stored queued Task handle is invalid"))
+        })
+        .transpose()?;
     let space_id = protocol::SpaceId::new(space_id);
     crate::task_row::stored_definition(
         raw,
         title,
         &space_id,
+        handle.as_ref(),
         parent_task_id.as_ref(),
         source_task_id.as_ref(),
     )
@@ -339,13 +347,15 @@ pub fn claimable_for_worker(
                     row.get::<_, String>(4)?,
                     row.get::<_, Option<String>>(5)?,
                     row.get::<_, Option<String>>(6)?,
+                    row.get::<_, Option<String>>(7)?,
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
         let exhausted = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch;
-        for (id, created_at_ms, definition_json, title, space_id, parent, source) in rows {
+        for (id, created_at_ms, definition_json, title, space_id, parent, source, handle) in rows {
             let task_id: TaskId = stored_id("tasks.id", id)?;
-            let definition = queued_definition(&definition_json, &title, space_id, parent, source)?;
+            let definition =
+                queued_definition(&definition_json, &title, space_id, parent, source, handle)?;
             let allowed = match accessible.get(&definition.space_id) {
                 Some(allowed) => *allowed,
                 None => {
@@ -404,14 +414,16 @@ pub fn list_queued_tasks(
                 row.get::<_, String>(4)?,
                 row.get::<_, Option<String>>(5)?,
                 row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<String>>(7)?,
             ))
         },
     )?;
     let mut page: Vec<(TaskCursor, protocol::TaskDefinition)> = Vec::new();
     for row in rows {
-        let (id, created_at_ms, definition_json, title, space_id, parent, source) = row?;
+        let (id, created_at_ms, definition_json, title, space_id, parent, source, handle) = row?;
         let id = stored_id("tasks.id", id)?;
-        let definition = queued_definition(&definition_json, &title, space_id, parent, source)?;
+        let definition =
+            queued_definition(&definition_json, &title, space_id, parent, source, handle)?;
         page.push((TaskCursor { created_at_ms, id }, definition));
     }
     let more = page.len() > limit;

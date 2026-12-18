@@ -15,6 +15,7 @@ pub enum Target {
     Space(String),
     Prompt(String),
     Document(String),
+    Role(String),
     Capability(String),
     Schedule(String),
     CredentialIssue,
@@ -36,6 +37,7 @@ impl Target {
             Some(("space", id)) => space_id(id).map(Self::Space),
             Some(("prompt", id)) => prompt_id(id).map(Self::Prompt),
             Some(("doc", id)) => document_id(id).map(Self::Document),
+            Some(("role", name)) => role_name(name).map(Self::Role),
             Some(("capability", name)) => capability_name(name).map(Self::Capability),
             Some(("schedule", id)) => schedule_id(id).map(Self::Schedule),
             Some(("credential", id)) => short_token("credential ID", id).map(Self::Credential),
@@ -57,6 +59,7 @@ impl Target {
             Self::Space(_) => "Space",
             Self::Prompt(_) => "Prompt",
             Self::Document(_) => "document",
+            Self::Role(_) => "Role",
             Self::Capability(_) => "capability",
             Self::Schedule(_) => "schedule",
             Self::CredentialIssue => "credential",
@@ -138,6 +141,13 @@ fn document_id(raw: &str) -> Result<String, String> {
         .ok_or_else(|| format!("{}, got {raw:?}", protocol::DOCUMENT_ID_RULE))
 }
 
+/// A canonical Role name.
+pub(super) fn role_name(raw: &str) -> Result<String, String> {
+    protocol::RoleName::new(raw)
+        .map(|name| name.as_str().to_owned())
+        .map_err(|error| format!("{error}, got {raw:?}"))
+}
+
 /// A capability name with the protocol rule.
 pub(super) fn capability_name(raw: &str) -> Result<String, String> {
     if !protocol::is_capability_name(raw) {
@@ -174,6 +184,14 @@ pub(super) fn canonical_worker(raw: &str) -> Result<protocol::WorkerId, String> 
 
 pub(super) fn canonical_space(raw: &str) -> Result<protocol::SpaceId, String> {
     space_id(raw).map(protocol::SpaceId::new)
+}
+
+pub(super) fn canonical_role(raw: &str) -> Result<protocol::RoleName, String> {
+    protocol::RoleName::new(raw).map_err(|error| format!("{error}, got {raw:?}"))
+}
+
+pub(super) fn task_handle(raw: &str) -> Result<protocol::TaskHandle, String> {
+    protocol::TaskHandle::new(raw).map_err(|error| format!("{error}, got {raw:?}"))
 }
 
 /// A value parser for one closed protocol token set; clap lists the tokens in help.
