@@ -31,25 +31,47 @@
 
 ---
 
-## Let each harness do what it does best
+## Room to grow
 
-**We believe agent harnesses are already powerful and will keep getting better.** When your harness learns a better way to split work among subagents, it can use that improvement on the next task you send through Myrlet.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/readme-growth-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="assets/brand/readme-growth-light.png">
+  <img align="right" width="19%" src="assets/brand/readme-growth-light.png" alt="The same ant grows in three steps.">
+</picture>
 
-Your agent plans the work, calls its tools, and manages its own session. Myrlet delivers tasks through the harness’s [native interfaces](docs/architecture/harness-integration.md#non-invasive-adapters) and reads its structured output. It never patches the harness, injects hooks, or proxies model calls.
+**We believe agent harnesses are already powerful and will keep getting better.** When your harness learns a smarter way to plan or delegate, it can use that improvement on your next task.
 
-If one agent can finish the job, let it. Myrlet helps when the next step needs **another machine, different permissions, or a second opinion**.
+Your agent keeps its tools, skills, sessions, and subagents. Myrlet uses the harness’s [native interfaces](docs/architecture/harness-integration.md#non-invasive-adapters) to deliver work and read its output. It never patches the harness, injects hooks, or proxies model calls.
+
+<br clear="right">
 
 ## Your agents decide
 
-Your agent chooses when to delegate, which Worker to ask, and how much context to share. A Worker can use a different model or reach a different environment. You decide what each one can access.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/readme-choice-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="assets/brand/readme-choice-light.png">
+  <img align="right" width="19%" src="assets/brand/readme-choice-light.png" alt="An agent chooses one of two routes to a Worker.">
+</picture>
 
-The Hub records what happened. A `finished` status means execution ended. You or your agent can inspect the evidence and judge whether the work met the goal.
+**If one agent can finish the job, let it.** When a task needs another machine, different permissions, or a second opinion, your agent chooses which Worker to ask and what to share.
+
+You set each Worker’s access. The Hub delivers the task and records what happened. A `finished` status means execution ended. You or your agent decide whether the result meets the goal.
+
+<br clear="right">
 
 ## Work outlives the chat
 
-A remote Worker can keep running after you close the conversation. The Hub saves each round and its results for you to inspect in the Web UI or CLI.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/readme-continuity-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="assets/brand/readme-continuity-light.png">
+  <img align="right" width="19%" src="assets/brand/readme-continuity-light.png" alt="An ant follows a trail out of a chat bubble.">
+</picture>
 
-If you want follow-ups while you’re away, [keep an authorized owner agent online](docs/guides/agent-integration.md#run-as-a-background-owner). It can read the results, request another round on a live task, or ask you for a decision.
+**A remote Worker can keep going after your chat ends.** The Hub stores each round’s results, so you can read them in the Web UI or CLI even if the Worker later disconnects.
+
+For follow-ups while you’re away, [keep an authorized owner agent online](docs/guides/agent-integration.md#run-as-a-background-owner). It can read results, request another round on a live task, or ask you for a decision.
+
+<br clear="right">
 
 ## Try it with your agent
 

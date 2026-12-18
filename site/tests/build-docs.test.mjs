@@ -179,10 +179,13 @@ test('README themes and social card reference published artwork', async () => {
   const readme = await readFile(new URL('../../README.md', import.meta.url), 'utf8');
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
   const config = JSON.parse(await readFile(new URL('../docs-config.json', import.meta.url), 'utf8'));
-  for (const theme of ['light', 'dark']) {
-    const file = `assets/brand/readme-${theme}.png`;
-    assert.ok(readme.includes(`media="(prefers-color-scheme: ${theme})" srcset="${file}"`));
-    await readFile(new URL(`../../${file}`, import.meta.url));
+  for (const name of ['readme', 'readme-growth', 'readme-choice', 'readme-continuity']) {
+    for (const theme of ['light', 'dark']) {
+      const file = `assets/brand/${name}-${theme}.png`;
+      assert.ok(readme.includes(`media="(prefers-color-scheme: ${theme})" srcset="${file}"`), file);
+      await readFile(new URL(`../../${file}`, import.meta.url));
+    }
+    assert.ok(readme.includes(`src="assets/brand/${name}-light.png"`), `Missing fallback for ${name}`);
   }
   const card = await readFile(new URL('../assets/myrlet-social.png', import.meta.url));
   assert.ok(html.includes(`property="og:image" content="${config.siteOrigin}/assets/myrlet-social.png"`));
