@@ -38,12 +38,16 @@ A running Worker reloads `worker.yaml` on `SIGHUP` using the same schema and val
 
 The wakeup scan visits ready `queued` Tasks in [claim order](task-model.md#task-priority) (`priority DESC, created_at_ms ASC, id ASC`): a higher-priority ready Task is hinted before lower-priority ones, and one priority keeps FIFO arrival order. Priority never overrides dependency readiness, Worker approval, Space grants, capability fit, or Slot capacity; a `held` Task is never hinted.
 
-1. For a `queued` Task whose dependency conditions are all satisfied, the Hub selects one online, approved, and unrevoked Worker that holds `collaborate` on the Task's [Space](spaces.md), has compatible inventory, and has a free Slot.
+1. For a `queued` Task whose dependency conditions are all satisfied, the Hub selects one online, approved, unrevoked, and non-draining Worker that holds `collaborate` on the Task's [Space](spaces.md), has compatible inventory, and has a free Slot.
 2. The hint leaves the Task queued and creates neither a reservation nor a claim. The Worker takes any locally free Slot and explicitly claims with the Task ID, Slot ID, and optional Executor kind (`POST /v1/worker/claim`).
-3. Before committing the claim the Hub atomically rechecks approval, a live Worker connection, readiness, the Task Space's `collaborate` grant, Slot range (`slot-1`…`slot-N`), capability and Executor compatibility, and no blocked Capability.
+3. Before committing the claim the Hub atomically rechecks approval, non-draining state, a live Worker connection, readiness, the Task Space's `collaborate` grant, Slot range (`slot-1`…`slot-N`), capability and Executor compatibility, and no blocked Capability.
 4. The winning Worker durably registers `taskId` in its per-Task directory before invoking the Harness. A replay for a registered Task does not invoke the Harness again. If the Worker process itself is lost before registration, the Hub retains the claim and exposes the outstanding Task.
 
 Slot range, Capability and completion-policy Executor compatibility are hard constraints. Manual completion filters configured kinds to `claude`, `codex`, and `pi` before applying the preference/order; the Worker must have at least one compatible kind. Space `collaborate` access is a hard admission constraint.
+
+### Hub-configured draining
+
+Separate from the Worker-local `SIGUSR1` drain in [Drain mode](#drain-mode), Admin may set the Hub-stored `draining` attribute on a Worker through `PATCH /v1/workers/{id}`. While `draining: true`, wakeup skips the Worker and claim admission refuses any new Task for it; queued Tasks remain available to other eligible Workers. The Worker stays online and its already-claimed `starting`, `running`, `closing`, and `idle` Tasks keep receiving live control (`append`, `interrupt`, `close`), lifecycle reports, reporting writes, and settlement normally. Clearing `draining` restores new claims immediately. The attribute survives Worker reconnect and credential rotation and is reset by re-pairing a revoked Worker. It is never sent in `worker.hello` and does not change the Worker's local configuration.
 
 ## Current Connection
 
@@ -210,7 +214,7 @@ A Worker that restarts after a crash (or a normal restart) runs recovery **befor
 - keeps its WSS session, heartbeats, and cancellation handling, so it stays online and reachable for its already-claimed Tasks;
 - lets every currently running Slot finish its execution and converge its ordered lifecycle reports, Round-scoped Progress, Task Result, Deliverable, and Activity reports normally.
 
-Drain is in-memory and process-lifetime only: it is never persisted, never reported in `worker.hello`, and a restart clears it. It is a lighter operator step than shutdown for retiring a Worker from rotation while its in-flight work completes. An operator who wants the Worker to stop entirely still sends `SIGTERM` / `SIGINT`.
+Drain is in-memory and process-lifetime only: it is never persisted, never reported in `worker.hello`, and a restart clears it. It is a lighter operator step than shutdown for retiring a Worker from rotation while its in-flight work completes. An operator who wants the Worker to stop entirely still sends `SIGTERM` / `SIGINT`. The Hub-stored `draining` attribute in [Hub-configured draining](#hub-configured-draining) is a separate Admin-controlled switch that keeps the Worker process unchanged while the Hub refuses new claims for it.
 
 ### Progress sync
 

@@ -55,7 +55,7 @@ authority.
 The Admin principal can perform all global Task reads and ordinary Task coordination operations, including editing, cancelling, and manually triggering any draft and managing standalone Schedules. It can also:
 - Enroll, approve, and revoke Workers through the supported trust operations.
 - Issue, rotate, and revoke Worker credentials.
-- Set a Worker's permission tier to `worker` or `owner`, and set its display `name`, through `PATCH /v1/workers/{id}`.
+- Set a Worker's permission tier to `worker` or `owner`, set its display `name`, and toggle its Hub-side `draining` switch, through `PATCH /v1/workers/{id}`.
 - Read Worker-reported scheduling inventory; this does not write to the Worker's local `worker.yaml` or manage Harness configuration.
 - Manage the [Capability list](#capability-list): add, list, and remove capabilities.
 - Manage the [Space](spaces.md) catalog: create, update, and safely delete logical Spaces. `general` is protected, and a Space any Task references cannot be deleted. Manage the [scoped Prompts](context.md#management): create or replace and delete the one Prompt of the `hub`, a Space, or a Worker scope.
@@ -149,7 +149,7 @@ Owner and Admin may read all Task records and their full supported coordination/
 
 Owner and Admin may read Worker status, scheduling inventory (including the self-reported
 display-only `osFamily`), the latest accepted resource-metric sample with its freshness, bounded
-metric history, and the server-assigned `permissionTier`
+metric history, the server-assigned `permissionTier`, and the Hub-stored `draining` switch
 (observational information, not a credential). Metric reads are served from Hub storage and never
 contact the Worker. The current protocol defines no separate Agent or Session runtime-state frame or
 read field, so no such observations are exposed; richer Agent telemetry requires its own approved
@@ -183,7 +183,8 @@ A settings write takes effect for subsequent decisions and leaves existing decis
 
 - A pending Worker can connect, send heartbeats, report its inventory, and perform ordinary reads, but it **claims nothing**. Admin may approve or revoke it.
 - **Inventory is latest-only**: the Hub stores only the Worker's latest reported inventory from `worker.hello`. A `worker.yaml` change takes effect when the operator restarts the Worker and it reports the startup inventory; the Hub schedules against that latest report. The Worker `name` is a Hub-stored attribute set by Admin through `PATCH /v1/workers/{id}` and is never sent to the Worker. `name` is an optional display name (at most 64 characters, not unique) and is never used for identity, authorization, or routing; readers show `workerId` when it is absent. An Admin can set or change `name`, but omitting it preserves the stored value and there is no way to clear it back to absent.
-- **Scheduling**: the Hub offers new work, and accepts a claim, only when the Worker is approved. It reads the Worker's `capabilities`, `slots`, and Executor kinds (with each Executor's advisory model list, never used for routing) from the latest reported inventory. The inventory's optional `osFamily` is self-reported display metadata only: missing, unknown, or different values never affect eligibility, claims, capabilities, permissions, or trust.
+- **Scheduling**: the Hub offers new work, and accepts a claim, only when the Worker is approved, unrevoked, and not draining. It reads the Worker's `capabilities`, `slots`, and Executor kinds (with each Executor's advisory model list, never used for routing) from the latest reported inventory. The inventory's optional `osFamily` is self-reported display metadata only: missing, unknown, or different values never affect eligibility, claims, capabilities, permissions, or trust.
+- **Draining**: `draining` is a Hub-stored operational switch set by Admin through `PATCH /v1/workers/{id}` (default `false`) and never sent to the Worker or read from `worker.yaml`. While `draining: true`, the Hub excludes the Worker from wakeup hints and refuses its new claims, so queued Tasks can be claimed by another eligible Worker; existing claims, including `idle` Tasks, keep reporting, live control, and settlement normally. Setting `draining: false` restores new claims immediately, and a Worker with zero active Tasks can be safely stopped or restarted for maintenance or upgrade. The switch survives reconnect and credential rotation; re-pairing a revoked Worker resets it to `false` with the fresh trust decision.
 - **Re-pairing** a revoked Worker ID clears its stored inventory.
 - Configuration changes arrive only by reconnect. There is no separate inventory frame or exchange, no pause-until-ack, and no revision number.
 

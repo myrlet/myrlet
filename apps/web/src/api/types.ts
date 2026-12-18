@@ -756,6 +756,8 @@ export interface WorkerRecord {
   revoked: boolean;
   approval: WorkerApprovalStatus;
   permissionTier: PermissionTier;
+  /** Hub-stored operational switch: while `true` this Worker claims no new Tasks. */
+  draining: boolean;
   /** Active claims reported by the Hub; authoritative even when Snapshot tasks are truncated. */
   activeTasks: number;
   /** Admin-set display name; readers show a short `workerId` when it is absent. */
@@ -783,6 +785,7 @@ export interface WorkerDetail {
 export interface WorkerUpdateRequest {
   permissionTier?: PermissionTier;
   name?: string;
+  draining?: boolean;
 }
 
 /** `PATCH /v1/workers/{id}` response: the stored values, not a full Worker record. */
@@ -790,6 +793,7 @@ export interface WorkerUpdateResponse {
   workerId: WorkerId;
   permissionTier: PermissionTier;
   name: string | null;
+  draining: boolean;
 }
 
 export interface TaskEligibility {

@@ -427,6 +427,7 @@ describe("protocol fixtures match the Web wire interfaces", () => {
     expect(keysOf(snapshot.workers[0])).toEqual([
       "activeTasks",
       "approval",
+      "draining",
       "inventory",
       "lastSeenAtMs",
       "metrics",

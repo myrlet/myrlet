@@ -40,6 +40,7 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
         apply(conn, pragma)?;
     }
     if !empty {
+        migrate_worker_draining_column(conn)?;
         migrate_round_summary_columns(conn)?;
         migrate_task_definition_payload(conn)?;
         migrate_failed_handle_index(conn)?;
@@ -61,6 +62,43 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
             rusqlite::params![DEFAULT_HUB_PROMPT, now_ms],
         )?;
     }
+    tx.commit()
+}
+
+/// Columns of the immediately preceding `workers` shape before the Hub-side `draining`
+/// operational switch was added.
+const PRECEDING_WORKERS_COLUMNS: &[&str] = &[
+    "worker_id",
+    "token_sha256",
+    "revoked",
+    "approval",
+    "permission_tier",
+    "name",
+    "inventory_json",
+    "last_seen_at_ms",
+    "created_at_ms",
+    "rotated_at_ms",
+];
+
+/// Add the Hub-side `draining` switch to a database carrying the immediately preceding
+/// `workers` shape. Every existing Worker starts non-draining.
+fn migrate_worker_draining_column(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let columns = table_columns(conn, "workers")?;
+    if columns.is_empty() || columns.iter().any(|present| present == "draining") {
+        return Ok(());
+    }
+    let is_preceding_shape = columns.len() == PRECEDING_WORKERS_COLUMNS.len()
+        && PRECEDING_WORKERS_COLUMNS
+            .iter()
+            .all(|column| columns.iter().any(|present| present == column));
+    if !is_preceding_shape {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(
+        "ALTER TABLE workers ADD COLUMN draining INTEGER NOT NULL DEFAULT 0 \
+         CHECK (draining IN (0, 1));",
+    )?;
     tx.commit()
 }
 
@@ -805,6 +843,7 @@ CREATE TABLE IF NOT EXISTS workers (
     revoked          INTEGER NOT NULL DEFAULT 0,
     approval         TEXT NOT NULL DEFAULT 'pending',
     permission_tier  TEXT NOT NULL DEFAULT 'worker',
+    draining         INTEGER NOT NULL DEFAULT 0 CHECK (draining IN (0, 1)),
     name             TEXT,
     inventory_json   TEXT,
     last_seen_at_ms  INTEGER,

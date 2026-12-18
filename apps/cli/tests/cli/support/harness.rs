@@ -1299,6 +1299,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                         "workerId": "0000000000000000",
                         "permissionTier": permission_tier,
                         "name": body.get("name").cloned().unwrap_or(Value::Null),
+                        "draining": body.get("draining").cloned().unwrap_or(Value::Bool(false)),
                     }))
                 },
             ),

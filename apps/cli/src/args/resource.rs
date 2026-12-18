@@ -476,6 +476,9 @@ pub(super) struct UpdateArgs {
     name: Option<String>,
     #[arg(long, value_name = "TIER", value_parser = tokens(&["worker", "owner"], PermissionTier::parse), help_heading = "Worker")]
     permission_tier: Option<PermissionTier>,
+    /// Stop assigning new Tasks to this Worker while existing Tasks finish
+    #[arg(long, value_name = "BOOL", value_parser = BoolishValueParser::new(), help_heading = "Worker")]
+    draining: Option<bool>,
     /// Enable or disable automatic Worker approval
     #[arg(long, value_name = "BOOL", value_parser = BoolishValueParser::new(), help_heading = "Policy")]
     auto_approve: Option<bool>,
@@ -522,6 +525,7 @@ impl UpdateArgs {
         let file = ("--file", self.file.is_some());
         let name = ("--name", self.name.is_some());
         let tier = ("--permission-tier", self.permission_tier.is_some());
+        let draining = ("--draining", self.draining.is_some());
         let auto_approve = ("--auto-approve", self.auto_approve.is_some());
         let grant_worker = ("--grant-worker", self.grant_worker.is_some());
         let access = ("--access", self.access.is_some());
@@ -545,6 +549,7 @@ impl UpdateArgs {
                         expected_revision,
                         name,
                         tier,
+                        draining,
                         auto_approve,
                         grant_worker,
                         access,
@@ -557,6 +562,7 @@ impl UpdateArgs {
                         expected_revision,
                         name,
                         tier,
+                        draining,
                         auto_approve,
                         grant_worker,
                         access,
@@ -577,7 +583,7 @@ impl UpdateArgs {
                 ),
                 Target::Space(_) => (
                     "update space:<id>",
-                    vec![key, file, expected_revision, tier, auto_approve],
+                    vec![key, file, expected_revision, tier, draining, auto_approve],
                 ),
                 Target::Prompt(_) => (
                     "update prompt:<id>",
@@ -586,6 +592,7 @@ impl UpdateArgs {
                         expected_revision,
                         name,
                         tier,
+                        draining,
                         auto_approve,
                         grant_worker,
                         access,
@@ -598,6 +605,7 @@ impl UpdateArgs {
                         key,
                         name,
                         tier,
+                        draining,
                         auto_approve,
                         grant_worker,
                         access,
@@ -612,6 +620,7 @@ impl UpdateArgs {
                         expected_revision,
                         name,
                         tier,
+                        draining,
                         grant_worker,
                         access,
                         revoke_worker,
@@ -622,6 +631,7 @@ impl UpdateArgs {
                     vec![
                         expected_revision,
                         tier,
+                        draining,
                         auto_approve,
                         grant_worker,
                         access,
@@ -630,7 +640,7 @@ impl UpdateArgs {
                 ),
                 Target::Role(_) => (
                     "update role:<name>",
-                    vec![key, name, tier, auto_approve, grant_worker, access, revoke_worker],
+                    vec![key, name, tier, draining, auto_approve, grant_worker, access, revoke_worker],
                 ),
                 other => return Err(unsupported(
                     "update",
@@ -724,15 +734,16 @@ impl UpdateArgs {
             }
             Target::Task(id) => self.task.into_update(id, self.idempotency_key, self.file)?,
             Target::Worker(id) => {
-                if !(name.1 || tier.1) {
+                if !(name.1 || tier.1 || draining.1) {
                     return Err(usage(
-                        "update worker requires --permission-tier and/or --name",
+                        "update worker requires --permission-tier, --name, and/or --draining",
                     ));
                 }
                 UpdateCommand::Worker {
                     id,
                     permission_tier: self.permission_tier,
                     name: self.name,
+                    draining: self.draining,
                 }
             }
             Target::Space(id) => {

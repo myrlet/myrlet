@@ -104,7 +104,7 @@ To retain or inspect a Space before cleanup, `myrlet export --space <id> --outpu
 
 ## Drain and shutdown
 
-**Drain** retires a Worker from rotation without stopping it. Send `SIGUSR1` to the Worker process. In drain the Worker ignores wakeups and admits no new claims, but keeps its WSS session, heartbeats, cancellation handling, and in-flight Tasks (including idle manual executions) until they finish. Drain is in-memory only; a restart clears it. The rule is owned by [Drain mode](../architecture/worker-protocol.md#drain-mode).
+**Drain** retires a Worker from rotation without stopping it. Two independent switches do this: the Hub-side `myrlet update worker:<worker-id> --draining true` (shown by `list workers` and `show worker:<id>`, cleared with `--draining false`; see [Hub and Worker management](hub-worker-management.md#drain-a-worker-before-maintenance)) stops the Hub from waking that Worker or accepting its new claims while existing Tasks continue, and the Worker-local `SIGUSR1` ignores wakeups and admits no new claims inside the process. In both cases the Worker keeps its WSS session, heartbeats, cancellation handling, and in-flight Tasks (including idle manual executions) until they finish. The Worker-local signal is in-memory only; a restart clears it, while the Hub-side switch persists until Admin clears it or a revoked Worker is re-paired. The rules are owned by [Drain mode](../architecture/worker-protocol.md#drain-mode) and [Hub-configured draining](../architecture/worker-protocol.md#hub-configured-draining).
 
 **Shutdown** stops the process. On `SIGTERM` or `SIGINT`, the Hub stops admitting mutations and drains in-flight requests up to `shutdownTimeoutMs`; the Worker closes WSS, stops admitting claims, drains active work up to `shutdownTimeoutMs`, reaps owned process groups, persists any pending lifecycle reports before network submission, and exits without fabricating `finished` reports. A drain is the gentler step when you only want to stop taking new work.
 
@@ -153,4 +153,4 @@ Missing Activity items are accepted loss and never block Finish. The complete st
 
 ## Keep Hub and Workers aligned
 
-Pre-release releases carry no mixed-version wire compatibility. Upgrade Hub and Workers together: stop Workers, stop the Hub, back up state, deploy the new binaries, start the Hub then the Workers, and verify the handshake plus one submitted Task being claimed, opening a Round, and reaching `finished`. See [Backup and recovery](backup-and-recovery.md).
+Pre-release releases carry no mixed-version wire compatibility. Upgrade Hub and Workers together: drain each Worker (`--draining true`, then wait for `activeTasks` to reach `0`), stop Workers, stop the Hub, back up state, deploy the new binaries, start the Hub then the Workers, clear draining, and verify the handshake plus one submitted Task being claimed, opening a Round, and reaching `finished`. See [Backup and recovery](backup-and-recovery.md).

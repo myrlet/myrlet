@@ -79,10 +79,11 @@ pub fn touch_worker_seen(
     Ok(())
 }
 
-/// Apply the present Admin-set attributes (`permissionTier`, `name`).
+/// Apply the present Hub-stored attributes (`permissionTier`, `name`, `draining`).
 ///
 /// Each changed field is named in one `worker.updated` event; omitted fields keep their
-/// stored values.
+/// stored values. `draining` affects only new claim admission and wakeup hints: existing
+/// claims keep reporting, live control, and settlement normally.
 pub fn update_worker_attributes(
     conn: &mut rusqlite::Connection,
     worker_id: &WorkerId,
@@ -99,6 +100,7 @@ pub fn update_worker_attributes(
     }
     let permission_tier = request.permission_tier.unwrap_or(worker.permission_tier);
     let name = request.name.clone().or_else(|| worker.name.clone());
+    let draining = request.draining.unwrap_or(worker.draining);
     let mut changed_fields = Vec::new();
     if permission_tier != worker.permission_tier {
         changed_fields.push("permissionTier".to_string());
@@ -106,10 +108,19 @@ pub fn update_worker_attributes(
     if name != worker.name {
         changed_fields.push("name".to_string());
     }
+    if draining != worker.draining {
+        changed_fields.push("draining".to_string());
+    }
     if !changed_fields.is_empty() {
         tx.execute(
-            "UPDATE workers SET permission_tier = ?1, name = ?2 WHERE worker_id = ?3",
-            params![permission_tier.as_str(), name, worker_id.as_str()],
+            "UPDATE workers SET permission_tier = ?1, name = ?2, draining = ?3 \
+             WHERE worker_id = ?4",
+            params![
+                permission_tier.as_str(),
+                name,
+                draining as i64,
+                worker_id.as_str()
+            ],
         )?;
     }
     let event = if changed_fields.is_empty() {
@@ -130,6 +141,7 @@ pub fn update_worker_attributes(
             worker_id: worker_id.clone(),
             permission_tier,
             name,
+            draining,
         },
         event,
     ))
@@ -207,6 +219,7 @@ fn into_snapshot(
         revoked: row.revoked,
         approval: row.status(),
         permission_tier: row.permission_tier,
+        draining: row.draining,
         last_seen_at_ms: row.last_seen_at_ms,
         active_tasks: active_tasks(conn, &row.worker_id)?,
         inventory,
@@ -246,6 +259,7 @@ fn into_snapshot_projected(
         revoked: row.revoked,
         approval: row.status(),
         permission_tier: row.permission_tier,
+        draining: row.draining,
         last_seen_at_ms: row.last_seen_at_ms,
         active_tasks: claimed.get(&row.worker_id).copied().unwrap_or(0),
         inventory,
