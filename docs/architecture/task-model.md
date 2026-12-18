@@ -87,7 +87,7 @@ The claim spans every Round and Idle boundary. Capacity follows unreleased claim
 - `queued -> starting` (a Worker's committed claim) or `queued -> cancelled`.
 - `starting -> running` when actual execution begins and a Round opens; `starting -> idle` when input was conclusively rejected and no Round opened but native control remains usable; `starting -> finished` on a definite no-launch, or once the Worker has proven the claimed execution gone.
 - `starting -> closing` on Close before any Round opens; `running -> idle` on an explicit Interrupt (regardless of completion policy) or on Round settlement under manual completion; `running -> closing` on Close or on ordinary automatic settlement that closes; `idle -> closing` on Close. A proven exit while Idle permits `idle -> finished` without another Round.
-- `idle -> starting` when an accepted idle input is handed to the serialized driver; a rejected idle input returns `starting -> idle` without opening a Round.
+- `idle -> running` when an accepted idle input starts a Round, including Round 1 for a zero-Round Idle Task; a rejected idle input remains `idle` without opening a Round.
 - `closing -> finished` when every accepted item is drained, any open Round is settled, and the Worker confirms the execution is gone. Automatic settlement enters `closing` without exposing an intermediate `idle`.
 - Any non-terminal state (`draft | held | queued | starting | running | idle | closing`) `-> cancelled`.
 - `finished` and `cancelled` are terminal. **`cancelled` is never overwritten or reopened by a later report.** A `draft` is never directly finished and is never claimed.

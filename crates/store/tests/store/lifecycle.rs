@@ -533,21 +533,113 @@ async fn a_round_output_from_another_task_is_never_associated() {
 }
 
 #[tokio::test]
-async fn automatic_completion_cannot_enter_idle_or_reuse_the_claim() {
+async fn zero_round_idle_task_begins_round_one_with_accepted_idle_input() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
-    let task = claimed(&store, definition("auto"), "auto").await;
-    let err = store
-        .report_lifecycle(worker(), task.id.clone(), settle_idle(2, 1, T0 + 1), T0 + 2)
+    let task = submit(&store, "idle-zero-round", manual_definition("idle-zero")).await;
+    store
+        .claim_task(worker(), claim(&task.id), T0)
         .await
-        .unwrap_err();
-    assert!(matches!(err, StoreError::InvalidTransition));
-    let still_running = store.get_task(task.id.clone()).await.unwrap();
-    assert_eq!(still_running.rounds.current, Some(1));
-    settle(&store, &task.id, T0 + 5).await;
-    let finished = store.get_task(task.id).await.unwrap();
-    assert_eq!(finished.rounds.settled, 1);
-    assert!(finished.claim_released_at_ms.is_some());
+        .unwrap();
+    // A manual startup rejection leaves the Task Idle with zero Rounds.
+    store
+        .report_lifecycle(worker(), task.id.clone(), rejected(1, None, T0 + 1), T0 + 1)
+        .await
+        .unwrap();
+    let idle = store.get_task(task.id.clone()).await.unwrap();
+    assert_eq!(idle.state, protocol::TaskState::Execution(TaskStatus::Idle));
+    assert_eq!(idle.rounds.observed, 0);
+
+    // Round 1 from a zero-Round Idle Task requires the accepted idle request id.
+    let missing = store
+        .report_lifecycle(worker(), task.id.clone(), begin(2, 1, None, T0 + 2), T0 + 2)
+        .await;
+    assert!(matches!(missing, Err(StoreError::InvalidTransition)));
+    store
+        .report_lifecycle(
+            worker(),
+            task.id.clone(),
+            begin(2, 1, Some("req-first"), T0 + 2),
+            T0 + 2,
+        )
+        .await
+        .unwrap();
+    let running = store.get_task(task.id.clone()).await.unwrap();
+    assert_eq!(
+        running.state,
+        protocol::TaskState::Execution(TaskStatus::Running)
+    );
+    let round = store.task_round(task.id, 1).await.unwrap();
+    assert_eq!(round.summary.request_id.as_deref(), Some("req-first"));
+}
+
+#[tokio::test]
+async fn auto_round_completion_settles_idle_closes_and_promotes_idle_dependents() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let prereq = submit(&store, "auto-prereq", definition("auto-prereq")).await;
+    let dependent = submit(&store, "idle-dependent", {
+        let mut def = definition("idle-dependent");
+        def.dependencies = vec![protocol::Dependency::idle(prereq.id.clone())];
+        def
+    })
+    .await;
+    assert_eq!(
+        store.get_task(dependent.clone()).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Held)
+    );
+    store
+        .claim_task(worker(), claim(&prereq.id), T0)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(worker(), prereq.id.clone(), begin_first(T0), T0)
+        .await
+        .unwrap();
+
+    let (_, events) = store
+        .report_lifecycle(
+            worker(),
+            prereq.id.clone(),
+            settle_idle(2, 1, T0 + 1),
+            T0 + 2,
+        )
+        .await
+        .unwrap();
+    let closing = store.get_task(prereq.id.clone()).await.unwrap();
+    assert_eq!(
+        closing.state,
+        protocol::TaskState::Execution(TaskStatus::Closing),
+        "auto completion settles idle but closes without exposing Task status idle"
+    );
+    assert!(
+        closing.claim_released_at_ms.is_none(),
+        "Closing retains the claim until Finish"
+    );
+    let round = store.task_round(prereq.id.clone(), 1).await.unwrap();
+    assert_eq!(round.summary.reason, Some(RoundEndReason::Idle));
+    let promoted = store.get_task(dependent.clone()).await.unwrap();
+    assert_eq!(
+        promoted.state,
+        protocol::TaskState::Execution(TaskStatus::Queued)
+    );
+    assert!(promoted.blocked_by.is_empty());
+    assert!(
+        events.iter().any(|event| {
+            event.kind == "task.queued" && event.payload["taskId"] == dependent.as_str()
+        }),
+        "the durable idle Round promotes the idle-dependent Task: {events:?}"
+    );
+    store
+        .report_lifecycle(worker(), prereq.id.clone(), finish_at(3, T0 + 3), T0 + 3)
+        .await
+        .unwrap();
+    let finished = store.get_task(prereq.id).await.unwrap();
+    assert_eq!(
+        finished.state,
+        protocol::TaskState::Execution(TaskStatus::Finished)
+    );
+    assert_eq!(finished.claim_released_at_ms, Some(T0 + 3));
 }
 
 #[tokio::test]

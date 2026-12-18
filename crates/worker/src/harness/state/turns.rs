@@ -90,7 +90,9 @@ impl Machine {
             return;
         }
         if self.completion_policy == CompletionPolicy::Auto && !self.interrupted_idle {
-            self.settle_round(protocol::RoundEndReason::Closed);
+            // Ordinary completion is a genuine Idle settlement; Auto then closes instead
+            // of exposing an intermediate Idle Task status.
+            self.settle_round(protocol::RoundEndReason::Idle);
             self.start_closing();
         } else {
             // Manual and not closed, or an Auto Task still in post-Interrupt idle: settle the

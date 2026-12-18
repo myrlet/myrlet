@@ -119,8 +119,10 @@ impl TaskStatus {
     /// `finished`, and leaves it `held` otherwise. An explicit manual trigger releases a
     /// `draft` to `queued` or `held` by the same readiness rule. A committed claim moves a
     /// `queued` Task to `starting`; the serialized Worker lifecycle then opens a Round
-    /// (`running`). A later Manual Round begins directly from `idle`. Settlement returns a
-    /// Manual Task to `idle` or accepts a graceful Close (`closing`). An edit
+    /// (`running`). A later Round, or Round 1 from a zero-Round `idle` Task with accepted
+    /// idle input, begins directly from `idle`. An `idle` settlement returns a Manual Task
+    /// to `idle` and moves an Auto Task to `closing`; an `interrupted` settlement returns
+    /// either policy to `idle`. An edit
     /// that makes a `queued` Task wait on a non-`finished` dependency moves it back to
     /// `held`. Cancellation is allowed from every non-terminal state and is never
     /// overwritten. Finish is reachable only from `starting` (no launch happened), `idle`,

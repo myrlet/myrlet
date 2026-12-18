@@ -160,7 +160,7 @@ async fn cross_process_hub_worker_cli_end_to_end() {
     );
     assert_eq!(record["progress"][0]["status"], "done");
     assert_eq!(record["number"], 1);
-    assert_eq!(record["reason"], "closed");
+    assert_eq!(record["reason"], "idle");
     let summary = cli.run(&["--json", "list", "tasks"]);
     let listed = summary["tasks"]
         .as_array()
