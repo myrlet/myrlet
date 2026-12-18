@@ -15,7 +15,7 @@ use crate::CliError;
 pub(super) enum ChatPoll {
     /// At least one Space has more pages newer than its baseline to scan.
     Progress,
-    /// All newer messages across the tracked Spaces; matches are filtered by the caller.
+    /// One or more confirmed messages that mention `@owner` or `@admin`.
     Ready(Vec<SpaceMessage>),
     /// A transient read failed; the wait retries with bounded backoff.
     Retry,
@@ -26,8 +26,10 @@ pub(super) enum ChatPoll {
 enum ChatSpaceOutcome {
     Progress,
     Ready(Vec<SpaceMessage>),
-    Retry,
-    TimedOut,
+    /// The read failed transiently; any confirmed mentions from earlier pages are retained.
+    Retry(Vec<SpaceMessage>),
+    /// The deadline interrupted reading; any confirmed mentions from earlier pages are retained.
+    TimedOut(Vec<SpaceMessage>),
 }
 
 #[derive(Default)]
@@ -39,6 +41,23 @@ struct SpaceState {
     /// Continuation cursor while walking pages newer than the baseline.
     scan_before: Option<String>,
     scan_messages: Vec<SpaceMessage>,
+}
+
+impl SpaceState {
+    /// Take confirmed Owner mentions from pages already scanned before a failure or deadline.
+    fn take_scanned_mentions(&mut self) -> Vec<SpaceMessage> {
+        let mut mentions = Vec::new();
+        let mut remaining = Vec::with_capacity(self.scan_messages.len());
+        for message in self.scan_messages.drain(..) {
+            if mentions_owner_or_admin(&message) {
+                mentions.push(message);
+            } else {
+                remaining.push(message);
+            }
+        }
+        self.scan_messages = remaining;
+        mentions
+    }
 }
 
 /// Space Chat mention polling over the authoritative `GET /v1/spaces/{id}/messages` route.
@@ -58,14 +77,29 @@ impl ChatWatch {
         }
     }
 
+    /// Confirmed Space Chat mentions from partially scanned pages.
+    ///
+    /// A wait ending because another source matched or its deadline elapsed must not lose
+    /// mentions already confirmed on earlier pages.
+    pub(super) fn take_confirmed_mentions(&mut self) -> Vec<SpaceMessage> {
+        self.spaces
+            .values_mut()
+            .flat_map(SpaceState::take_scanned_mentions)
+            .collect()
+    }
+
     pub(super) async fn poll(
         &mut self,
         client: &Client,
         deadline: Option<Instant>,
     ) -> Result<ChatPoll, CliError> {
+        // Bound the whole multi-Space poll to one interval so slow Spaces cannot delay
+        // evaluating the other attention sources (for example an Inbox decision).
+        let cycle_end = Instant::now() + TARGET_POLL_INTERVAL;
+        let end = deadline.map_or(cycle_end, |deadline| deadline.min(cycle_end));
         let space_ids = match &self.fixed_space {
             Some(space) => vec![space.clone()],
-            None => match list_space_ids(client, deadline).await? {
+            None => match list_space_ids(client, end, deadline).await? {
                 SpaceListStep::Ready(ids) => ids,
                 SpaceListStep::Retry => return Ok(ChatPoll::Retry),
                 SpaceListStep::TimedOut => return Ok(ChatPoll::TimedOut),
@@ -84,7 +118,7 @@ impl ChatWatch {
         let results = stream::iter(items)
             .map(|(space, state)| async move {
                 let (state, outcome) =
-                    chat_space_step(client, &space, state, deadline, fixed).await;
+                    chat_space_step(client, &space, state, end, deadline, fixed).await;
                 (space.as_str().to_owned(), state, outcome)
             })
             .buffer_unordered(TARGET_READ_CONCURRENCY)
@@ -105,8 +139,14 @@ impl ChatWatch {
                     }
                     matches.extend(messages.into_iter().filter(mentions_owner_or_admin));
                 }
-                Ok(ChatSpaceOutcome::Retry) => retry = true,
-                Ok(ChatSpaceOutcome::TimedOut) => timed_out = true,
+                Ok(ChatSpaceOutcome::Retry(confirmed)) => {
+                    retry = true;
+                    matches.extend(confirmed);
+                }
+                Ok(ChatSpaceOutcome::TimedOut(confirmed)) => {
+                    timed_out = true;
+                    matches.extend(confirmed);
+                }
                 Err(error) => return Err(error),
             }
             self.spaces.insert(id, state);
@@ -142,10 +182,18 @@ enum SpaceListStep {
 
 async fn list_space_ids(
     client: &Client,
+    end: Instant,
     deadline: Option<Instant>,
 ) -> Result<SpaceListStep, CliError> {
-    let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
-    let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
+    if Instant::now() >= end {
+        return Ok(
+            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                SpaceListStep::TimedOut
+            } else {
+                SpaceListStep::Retry
+            },
+        );
+    }
     match tokio::time::timeout_at(end, client.list_spaces()).await {
         Ok(Ok(response)) => Ok(SpaceListStep::Ready(
             response.spaces.into_iter().map(|space| space.id).collect(),
@@ -162,15 +210,27 @@ async fn list_space_ids(
     }
 }
 
+fn failed_step(state: &mut SpaceState, deadline: Option<Instant>) -> ChatSpaceOutcome {
+    let mentions = state.take_scanned_mentions();
+    if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+        ChatSpaceOutcome::TimedOut(mentions)
+    } else {
+        ChatSpaceOutcome::Retry(mentions)
+    }
+}
+
 async fn chat_space_step(
     client: &Client,
     space: &SpaceId,
     mut state: SpaceState,
+    end: Instant,
     deadline: Option<Instant>,
     fixed: bool,
 ) -> (SpaceState, Result<ChatSpaceOutcome, CliError>) {
-    let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
-    let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
+    if Instant::now() >= end {
+        let outcome = failed_step(&mut state, deadline);
+        return (state, Ok(outcome));
+    }
     let read = tokio::time::timeout_at(
         end,
         client.list_space_messages(
@@ -183,17 +243,17 @@ async fn chat_space_step(
     let page = match read {
         Ok(Ok(page)) => page,
         Ok(Err(error)) if error.is_retryable() => {
-            return (state, Ok(ChatSpaceOutcome::Retry));
+            let outcome = failed_step(&mut state, deadline);
+            return (state, Ok(outcome));
         }
         Ok(Err(error)) if !fixed && is_not_found(&error) => {
-            return (state, Ok(ChatSpaceOutcome::Retry));
+            let outcome = failed_step(&mut state, deadline);
+            return (state, Ok(outcome));
         }
         Ok(Err(error)) => return (state, Err(runtime(error))),
         Err(_) => {
-            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-                return (state, Ok(ChatSpaceOutcome::TimedOut));
-            }
-            return (state, Ok(ChatSpaceOutcome::Retry));
+            let outcome = failed_step(&mut state, deadline);
+            return (state, Ok(outcome));
         }
     };
 

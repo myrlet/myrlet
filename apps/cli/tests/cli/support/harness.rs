@@ -58,6 +58,16 @@ pub(crate) struct Hub {
     pub(crate) inbox_messages: Arc<Mutex<Vec<Value>>>,
     /// Space Chat messages returned by `GET /v1/spaces/:id/messages` when set.
     pub(crate) chat_messages: Arc<Mutex<Option<Vec<Value>>>>,
+    /// Space catalog returned by `GET /v1/spaces` when set.
+    pub(crate) spaces: Arc<Mutex<Option<Vec<Value>>>>,
+    /// Override page size for `GET /v1/spaces/:id/messages`.
+    pub(crate) chat_page_size: Arc<Mutex<Option<usize>>>,
+    /// Upcoming retryable `503` replies for Space Chat cursor (later-page) reads.
+    pub(crate) chat_page_failures: Arc<Mutex<usize>>,
+    /// Delay Space Chat cursor (later-page) reads to exercise deadlines.
+    pub(crate) chat_page_delay: Arc<Mutex<Option<std::time::Duration>>>,
+    /// Delay every Space Chat read to exercise slow multi-Space polling.
+    pub(crate) chat_delay: Arc<Mutex<Option<std::time::Duration>>>,
     /// Workers returned by `GET /v1/workers` when set.
     pub(crate) workers: Arc<Mutex<Option<Vec<Value>>>>,
     /// Override page size for `GET /v1/inbox` to simulate byte-shortened pages.
@@ -263,6 +273,11 @@ pub(crate) fn router(hub: Hub) -> Router {
     let inbox_messages = Arc::clone(&hub.inbox_messages);
     let inbox_messages_by_id = Arc::clone(&hub.inbox_messages);
     let chat_messages = Arc::clone(&hub.chat_messages);
+    let spaces = Arc::clone(&hub.spaces);
+    let chat_page_size = Arc::clone(&hub.chat_page_size);
+    let chat_page_failures = Arc::clone(&hub.chat_page_failures);
+    let chat_page_delay = Arc::clone(&hub.chat_page_delay);
+    let chat_delay = Arc::clone(&hub.chat_delay);
     let workers = Arc::clone(&hub.workers);
     let inbox_page_size = Arc::clone(&hub.inbox_page_size);
     let inbox_page_delay = Arc::clone(&hub.inbox_page_delay);
@@ -510,8 +525,14 @@ pub(crate) fn router(hub: Hub) -> Router {
         )
         .route(
             "/v1/spaces",
-            get(|| async {
-                Json(json!({ "spaces": [space_value("general", "General")] }))
+            get(move || {
+                let spaces = Arc::clone(&spaces);
+                async move {
+                    match spaces.lock().unwrap().clone() {
+                        Some(spaces) => Json(json!({ "spaces": spaces })),
+                        None => Json(json!({ "spaces": [space_value("general", "General")] })),
+                    }
+                }
             })
             .post(|| async { Json(space_value("ops", "Operations")) }),
         )
@@ -533,17 +554,79 @@ pub(crate) fn router(hub: Hub) -> Router {
                 move |axum::extract::Path(id): axum::extract::Path<String>,
                       axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>| {
                     let chat_messages = Arc::clone(&chat_messages);
+                    let chat_page_size = Arc::clone(&chat_page_size);
+                    let chat_page_failures = Arc::clone(&chat_page_failures);
+                    let chat_page_delay = Arc::clone(&chat_page_delay);
+                    let chat_delay = Arc::clone(&chat_delay);
                     async move {
-                        let _ = query;
+                        let delay = *chat_delay.lock().unwrap();
+                        if let Some(delay) = delay {
+                            tokio::time::sleep(delay).await;
+                        }
+                        if query.contains_key("before") {
+                            let failed = {
+                                let mut failures = chat_page_failures.lock().unwrap();
+                                if *failures > 0 {
+                                    *failures -= 1;
+                                    true
+                                } else {
+                                    false
+                                }
+                            };
+                            if failed {
+                                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                            }
+                            let delay = *chat_page_delay.lock().unwrap();
+                            if let Some(delay) = delay {
+                                tokio::time::sleep(delay).await;
+                            }
+                        }
                         if let Some(messages) = chat_messages.lock().unwrap().clone() {
                             let filtered: Vec<Value> = messages
                                 .into_iter()
                                 .filter(|message| message["spaceId"].as_str() == Some(id.as_str()))
                                 .collect();
+                            let start = query
+                                .get("before")
+                                .and_then(|cursor| cursor.split_once(':'))
+                                .and_then(|(_, message_id)| {
+                                    filtered.iter().position(|message| {
+                                        message["id"].as_str() == Some(message_id)
+                                    })
+                                })
+                                .map_or(0, |index| index + 1);
+                            let page_size = chat_page_size
+                                .lock()
+                                .unwrap()
+                                .or_else(|| {
+                                    query
+                                        .get("limit")
+                                        .and_then(|limit| limit.parse::<usize>().ok())
+                                })
+                                .unwrap_or(50)
+                                .max(1);
+                            let end = (start + page_size).min(filtered.len());
+                            let page = if start >= filtered.len() {
+                                Vec::new()
+                            } else {
+                                filtered[start..end].to_vec()
+                            };
+                            let next_cursor = if end < filtered.len() {
+                                page.last().map(|message| {
+                                    format!(
+                                        "{}:{}",
+                                        message["createdAtMs"].as_i64().unwrap_or_default(),
+                                        message["id"].as_str().unwrap_or_default()
+                                    )
+                                })
+                            } else {
+                                None
+                            };
                             return Json(json!({
-                                "messages": filtered,
-                                "nextCursor": null
-                            }));
+                                "messages": page,
+                                "nextCursor": next_cursor
+                            }))
+                            .into_response();
                         }
                         Json(json!({
                             "messages": [{
@@ -561,6 +644,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                             }],
                             "nextCursor": null
                         }))
+                        .into_response()
                     }
                 },
             )

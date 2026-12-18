@@ -95,6 +95,17 @@ impl WorkerWatch {
                             WatchWorkerEventKind::Offline,
                         ));
                     }
+                    // A revoked Worker re-pairing with the same ID starts a new pending
+                    // approval decision and must wake like any other pending Worker.
+                    if !current.revoked
+                        && current.approval == WorkerApprovalStatus::Pending
+                        && (previous.revoked || previous.approval != WorkerApprovalStatus::Pending)
+                    {
+                        events.push(WatchWorkerEvent::new(
+                            worker.worker_id.clone(),
+                            WatchWorkerEventKind::PendingApproval,
+                        ));
+                    }
                 }
                 None => {
                     if !current.revoked && current.approval == WorkerApprovalStatus::Pending {
