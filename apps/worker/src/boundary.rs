@@ -112,6 +112,7 @@ fn hub_footprint(home: &MyrletHome) -> Result<HubFootprint, String> {
         home.hub_config(),
         home.hub_lock(),
         home.hub_artifacts_dir(),
+        home.hub_archives_dir(),
     ];
     for path in markers {
         match fs::symlink_metadata(&path) {
@@ -181,11 +182,12 @@ mod tests {
 
     #[test]
     fn every_canonical_hub_marker_counts_as_a_footprint() {
-        let markers: [fn(&MyrletHome) -> PathBuf; 4] = [
+        let markers: [fn(&MyrletHome) -> PathBuf; 5] = [
             MyrletHome::hub_database,
             MyrletHome::hub_config,
             MyrletHome::hub_lock,
             MyrletHome::hub_artifacts_dir,
+            MyrletHome::hub_archives_dir,
         ];
         for marker in markers {
             let (_directory, home) = temp_home();

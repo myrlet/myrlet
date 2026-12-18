@@ -1,8 +1,8 @@
 //! Hub configuration: `MYRLET_HOME` and the optional `hub/hub.yaml`.
 //!
-//! Only `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs` are configurable, and they come
-//! from `hub/hub.yaml` alone; every other bound is a fixed constant from
-//! `storage.md#fixed-constants`. Environment variables never override the file.
+//! Only `bindAddr`, `uiEnabled`, `shutdownTimeoutMs`, and optional `archiveRetentionDays`
+//! are configurable, and they come from `hub/hub.yaml` alone; every other bound is a fixed
+//! constant from `storage.md#fixed-constants`. Environment variables never override the file.
 
 use std::net::SocketAddr;
 use std::path::Path;
@@ -39,15 +39,18 @@ pub struct HubConfig {
     pub home: MyrletHome,
     pub shutdown_timeout_ms: u64,
     pub ui_enabled: bool,
+    /// Optional archive file retention in days; `None` keeps confirmed archives forever.
+    pub archive_retention_days: Option<u64>,
 }
 
-/// The three keys `hub/hub.yaml` accepts; any other key is rejected.
+/// The keys `hub/hub.yaml` accepts; any other key is rejected.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct FileConfig {
     bind_addr: Option<String>,
     shutdown_timeout_ms: Option<u64>,
     ui_enabled: Option<bool>,
+    archive_retention_days: Option<u64>,
 }
 
 impl HubConfig {
@@ -65,11 +68,15 @@ impl HubConfig {
             Some(raw) => parse_addr(&raw)?,
             None => parse_addr(BIND_ADDR)?,
         };
+        if file.archive_retention_days == Some(0) {
+            return Err(ConfigError::InvalidArchiveRetentionDays);
+        }
         Ok(Self {
             bind_addr,
             home,
             shutdown_timeout_ms: file.shutdown_timeout_ms.unwrap_or(SHUTDOWN_TIMEOUT_MS),
             ui_enabled: file.ui_enabled.unwrap_or(true),
+            archive_retention_days: file.archive_retention_days,
         })
     }
 }
@@ -121,18 +128,29 @@ mod tests {
         HubConfig::load(Some(root))
     }
 
-    /// A file that carries exactly the three accepted keys resolves every override.
+    /// A file that carries the accepted keys resolves every override.
     #[test]
-    fn accepts_the_three_keys() {
-        let home =
-            write_home("bindAddr: 127.0.0.1:5150\nuiEnabled: false\nshutdownTimeoutMs: 4500\n");
+    fn accepts_the_accepted_keys() {
+        let home = write_home(
+            "bindAddr: 127.0.0.1:5150\nuiEnabled: false\nshutdownTimeoutMs: 4500\narchiveRetentionDays: 30\n",
+        );
         let config = load(home.path()).unwrap();
         assert_eq!(config.bind_addr, "127.0.0.1:5150".parse().unwrap());
         assert!(!config.ui_enabled);
         assert_eq!(config.shutdown_timeout_ms, 4_500);
+        assert_eq!(config.archive_retention_days, Some(30));
     }
 
-    /// Any key outside the three is a startup error, not silently ignored.
+    #[test]
+    fn rejects_zero_archive_retention_days() {
+        let home = write_home("archiveRetentionDays: 0\n");
+        assert!(matches!(
+            load(home.path()),
+            Err(ConfigError::InvalidArchiveRetentionDays)
+        ));
+    }
+
+    /// Any key outside the accepted set is a startup error, not silently ignored.
     #[test]
     fn rejects_unknown_keys() {
         let home = write_home("bindAddr: 127.0.0.1:5150\nmaxBodyBytes: 1024\n");

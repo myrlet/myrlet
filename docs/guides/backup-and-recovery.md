@@ -8,21 +8,22 @@ By the end of this guide you will be able to back up a Hub and its Workers, rest
 | --- | --- | --- |
 | Hub `hub/hub.sqlite` | Tasks, Rounds, Progress, Task Result, Workers, credentials (as hashes), Spaces, scoped Prompts, Activity, standalone Schedules and occurrences | Back up online; treat as sensitive. Metrics are in-memory only (latest heartbeat sample per connected Worker) and are not in SQLite. |
 | Hub `hub/artifacts/` | Confirmed Artifact files | Must be restored with the database. See the warning below. |
+| Hub `hub/archives/` | Confirmed compressed Task archives | Must be restored with the database to keep raw archive downloads working. |
 | Hub and Worker YAML | Reproducible configuration | `hub/hub.yaml`, `worker/worker.yaml`. |
 | Worker `worker/credentials.json` | Preserves Worker identity | Mode `0600`; back up separately. |
 | Worker `worker/tasks/` | Local Task records, pending lifecycle reports, per-Round Progress, Task Result | Needed to reconcile after a restore. |
 
 The Hub database contains token verifiers, so protect backups with the same care as the live data root.
 
-**Confirmed Artifacts are database rows plus files.** The Hub keeps Artifact metadata in `hub.sqlite` and the confirmed bytes under `hub/artifacts/<taskId>/<artifactId>`. A database restored without its files keeps the Artifact metadata, but every download of a missing or corrupt file answers `404`. Back up and restore the directory with the database.
+**Confirmed Artifacts and Task archives are database rows plus files.** The Hub keeps Artifact metadata in `hub.sqlite` and the confirmed bytes under `hub/artifacts/<taskId>/<artifactId>`, and Task archive metadata in `hub.sqlite` with the confirmed compressed bytes under `hub/archives/<taskId>.gz`. A database restored without its files keeps the metadata, but every download of a missing or corrupt file answers `404`. Back up and restore both directories with the database.
 
 ## Back up the Hub database and Artifacts
 
-Use SQLite's online backup while the Hub is running, then copy the Artifact directory:
+Use SQLite's online backup while the Hub is running, then copy the Artifact and Archive directories:
 
 ```bash
 sqlite3 /var/lib/myrlet/hub/hub.sqlite ".backup '/path/to/backup.sqlite'"
-tar -C /var/lib/myrlet -czf /path/to/hub-artifacts.tar.gz hub/artifacts
+tar -C /var/lib/myrlet -czf /path/to/hub-files.tar.gz hub/artifacts hub/archives
 ```
 
 Back up each Worker's `credentials.json` separately with mode `0600`:
@@ -37,10 +38,10 @@ Copy `worker/tasks/` or snapshot the Worker data volume. It holds `task.json`, t
 
 Restoring each Worker's `worker/tasks/` directory matters for Result and Round reconciliation. A missing volume, failed read, or incomplete restore cannot establish that an operator cleared a Result, so it preserves the Hub copy; only confirmed absence or emptiness after recovery clears it. A restored old Round directory must not be attributed to a newer Round; the Worker resolves the current Round from its own serialized state, not from file ordering.
 
-Order: stop Workers, stop the Hub, restore the Hub database and Artifact directory, restore Worker data roots, start the Hub, then start the Workers. Restore the database and `hub/artifacts/` together; Artifacts whose files were not restored stay listed but cannot be downloaded.
+Order: stop Workers, stop the Hub, restore the Hub database and Artifact/Archive directories, restore Worker data roots, start the Hub, then start the Workers. Restore the database and `hub/artifacts/` and `hub/archives/` together; files that were not restored stay listed but cannot be downloaded.
 
 1. Stop Workers and the Hub cleanly (`SIGTERM`).
-2. Restore `hub/hub.sqlite` and the `hub/artifacts/` directory into `$MYRLET_HOME/hub/`.
+2. Restore `hub/hub.sqlite`, the `hub/artifacts/` directory, and the `hub/archives/` directory into `$MYRLET_HOME/hub/`.
 3. Restore each Worker's `worker/` directory, including `credentials.json` and `tasks/`.
 4. Restore `hub.yaml` and `worker.yaml`, keeping file modes private.
 5. Start the Hub, then the Workers.

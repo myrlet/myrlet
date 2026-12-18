@@ -14,7 +14,7 @@ use protocol::{TaskId, TaskReadResponse};
 use crate::auth::authenticate;
 use crate::error::ApiError;
 use crate::http::ids;
-use crate::http::{download_response, run_download, Download};
+use crate::http::{download_response, run_download, Download, DownloadBody};
 use crate::state::HubState;
 
 /// `GET /v1/tasks/{id}/archive`: the exact uncompressed Harness stdout bytes.
@@ -36,7 +36,7 @@ pub async fn task_archive(
 }
 
 async fn archive_response(state: HubState, task_id: TaskId) -> Result<Download, ApiError> {
-    let Some(archive) = state.store.read_archive(task_id).await? else {
+    let Some(archive) = state.store.open_archive(task_id).await? else {
         return Err(ApiError::not_found());
     };
     let mut headers = HeaderMap::new();
@@ -54,7 +54,7 @@ async fn archive_response(state: HubState, task_id: TaskId) -> Result<Download, 
             .map_err(|_| ApiError::internal())?,
     );
     Ok(Download {
-        bytes: archive.bytes,
+        body: DownloadBody::Archive(archive),
         headers,
     })
 }
@@ -143,7 +143,7 @@ async fn artifact_response(
             .map_err(|_| ApiError::internal())?,
     );
     Ok(Download {
-        bytes: artifact.bytes,
+        body: DownloadBody::Bytes(artifact.bytes),
         headers,
     })
 }

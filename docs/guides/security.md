@@ -16,7 +16,7 @@ The boundary is owned by [Non-Invasive Harness Boundary](../architecture/authori
 
 A Worker that uses the same `MYRLET_HOME` as a Hub is a shared-host deployment: the Hub and its Worker typically run under one OS identity, so every Harness the Worker launches can read Hub-managed files. Prefer a Worker on its own VM or Host with its own `MYRLET_HOME` for anything untrusted.
 
-The Worker refuses to start when it finds Hub state (`hub/hub.sqlite`, `hub/hub.yaml`, `hub/hub.lock`, or `hub/artifacts/`) under its own data root and the operator has not accepted the risk. Accept it explicitly:
+The Worker refuses to start when it finds Hub state (`hub/hub.sqlite`, `hub/hub.yaml`, `hub/hub.lock`, `hub/artifacts/`, or `hub/archives/`) under its own data root and the operator has not accepted the risk. Accept it explicitly:
 
 ```bash
 export MYRLET_WORKER_EXECUTION_BOUNDARY=shared

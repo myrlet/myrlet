@@ -26,6 +26,11 @@ pub fn spawn_maintenance(state: &HubState) -> JoinHandle<()> {
         // failing earliest Schedule cannot starve later due work. The cursor is not
         // durable: a restart simply starts a fresh pass.
         let mut due_cursor: Option<DueScheduleCursor> = None;
+        let artifacts_root = state.config.home.hub_artifacts_dir();
+        let archives_root = state.config.home.hub_archives_dir();
+        let archive_retention_ms = state.config.archive_retention_days.map(|days| {
+            i64::try_from(days.saturating_mul(24 * 60 * 60 * 1_000)).unwrap_or(i64::MAX)
+        });
         while !state.is_shutting_down() {
             tokio::select! {
                 biased;
@@ -41,11 +46,13 @@ pub fn spawn_maintenance(state: &HubState) -> JoinHandle<()> {
             }
             if let Err(error) = state
                 .store
-                .prune_retained(
+                .prune_retained_with_archive(
                     PAIRING_CODE_RETENTION_MS,
                     IDEMPOTENCY_RETENTION_MS,
-                    state.config.home.hub_artifacts_dir(),
+                    artifacts_root.clone(),
                     ARTIFACT_UPLOAD_RETENTION_MS,
+                    archives_root.clone(),
+                    archive_retention_ms,
                     now_ms(),
                 )
                 .await

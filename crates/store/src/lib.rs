@@ -1,6 +1,6 @@
 //! Hub SQLite persistence: one blocking writer, typed store calls.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
@@ -91,7 +91,7 @@ pub mod workers;
 
 pub use admin::AuthenticatedAdmin;
 pub use api_tasks::RetentionSweep;
-pub use archive::ArchiveDownload;
+pub use archive::{ArchiveDownload, ArchiveFile};
 pub use deliverable::ArtifactDownload;
 pub use enrollment::AuthenticatedWorker;
 pub use error::StoreError;
@@ -127,6 +127,9 @@ pub type TriggerOutcome = (
 /// Single-writer Hub SQLite store behind a one-permit async facade.
 pub struct HubStore {
     db: BlockingSqlite,
+    archives_root: PathBuf,
+    /// Keeps the private temp root alive for in-memory test stores.
+    _archives_temp: Option<tempfile::TempDir>,
 }
 
 impl HubStore {
@@ -138,13 +141,18 @@ impl HubStore {
         ensure_private_dir(parent)?;
         verify_sqlite_sidecars(db_path)?;
         let existed = std::fs::symlink_metadata(db_path).is_ok();
-        let connection = Connection::open(db_path)?;
+        let mut connection = Connection::open(db_path)?;
         if !existed {
             restrict_database_mode(db_path)?;
         }
         schema::initialize(&connection, !existed)?;
+        let archives_root = parent.join("archives");
+        archive::migrate_legacy_blobs(&mut connection, &archives_root)?;
+        archive::cleanup_partials(&archives_root);
         Ok(Self {
             db: BlockingSqlite::new(connection),
+            archives_root,
+            _archives_temp: None,
         })
     }
 
@@ -152,9 +160,19 @@ impl HubStore {
     pub fn open_in_memory() -> Result<Self, StoreError> {
         let connection = Connection::open_in_memory()?;
         schema::initialize(&connection, false)?;
+        let temp = tempfile::tempdir()
+            .map_err(|error| StoreError::internal(format!("archive temp root failed: {error}")))?;
+        let archives_root = temp.path().join("archives");
         Ok(Self {
             db: BlockingSqlite::new(connection),
+            archives_root,
+            _archives_temp: Some(temp),
         })
+    }
+
+    /// Canonical private directory holding compressed Task archives for this store.
+    pub fn archives_root(&self) -> &Path {
+        &self.archives_root
     }
 }
 

@@ -48,6 +48,7 @@ fn config(ui_enabled: bool, home: &tempfile::TempDir) -> HubConfig {
         home: MyrletHome::resolve(Some(home.path())).unwrap(),
         shutdown_timeout_ms: 1_000,
         ui_enabled,
+        archive_retention_days: None,
     }
 }
 

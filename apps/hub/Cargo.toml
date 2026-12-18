@@ -14,6 +14,7 @@ tempfile.workspace = true
 async-stream.workspace = true
 axum.workspace = true
 futures.workspace = true
+flate2.workspace = true
 protocol.workspace = true
 store.workspace = true
 serde.workspace = true
@@ -28,7 +29,6 @@ uuid.workspace = true
 [dev-dependencies]
 libc.workspace = true
 tower.workspace = true
-flate2.workspace = true
 # Integration tests import explicit Worker credentials to prove principal separation.
 store = { workspace = true, features = ["test-support"] }
 reqwest.workspace = true

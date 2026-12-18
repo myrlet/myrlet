@@ -8,21 +8,22 @@
 | --- | --- | --- |
 | Hub 的 `hub/hub.sqlite` | 任务、Round、Progress、Task Result、Worker、凭据（哈希形式）、Space、作用域 Prompt、Activity、独立 Schedule 与 occurrence | 在线备份；按敏感数据对待。指标仅存在于内存中（每个已连接 Worker 的最新心跳采样），不保存在 SQLite 中。 |
 | Hub 的 `hub/artifacts/` | 已确认的 Artifact 文件 | 必须与数据库一起恢复。参见下面的警告。 |
+| Hub 的 `hub/archives/` | 已确认的压缩任务归档 | 必须与数据库一起恢复，才能保持原始归档下载可用。 |
 | Hub 与 Worker 的 YAML | 可复现的配置 | `hub/hub.yaml`、`worker/worker.yaml`。 |
 | Worker 的 `worker/credentials.json` | 保留 Worker 身份 | 模式 `0600`；单独备份。 |
 | Worker 的 `worker/tasks/` | 本地任务记录、待发送的生命周期报告、每轮 Progress、Task Result | 恢复后同步所需。 |
 
 Hub 数据库包含 token 验证器，因此请以与在线数据根相同的谨慎程度保护备份。
 
-**已确认的 Artifact 是数据库行加文件。** Hub 把 Artifact 元数据保存在 `hub.sqlite` 中，把已确认的字节保存在 `hub/artifacts/<taskId>/<artifactId>` 下。只恢复数据库而不恢复文件时，Artifact 元数据会保留，但缺失或损坏文件的下载都会返回 `404`。请把该目录与数据库一起备份和恢复。
+**已确认的 Artifact 和任务归档都是数据库行加文件。** Hub 把 Artifact 元数据保存在 `hub.sqlite` 中，把已确认的字节保存在 `hub/artifacts/<taskId>/<artifactId>` 下；任务归档元数据保存在 `hub.sqlite` 中，已确认的压缩字节保存在 `hub/archives/<taskId>.gz` 下。只恢复数据库而不恢复文件时，元数据会保留，但缺失或损坏文件的下载都会返回 `404`。请把这些目录与数据库一起备份和恢复。
 
 ## 备份 Hub 数据库与 Artifact
 
-Hub 运行时使用 SQLite 的在线备份，然后复制 Artifact 目录：
+Hub 运行时使用 SQLite 的在线备份，然后复制 Artifact 和归档目录：
 
 ```bash
 sqlite3 /var/lib/myrlet/hub/hub.sqlite ".backup '/path/to/backup.sqlite'"
-tar -C /var/lib/myrlet -czf /path/to/hub-artifacts.tar.gz hub/artifacts
+tar -C /var/lib/myrlet -czf /path/to/hub-files.tar.gz hub/artifacts hub/archives
 ```
 
 以模式 `0600` 单独备份每个 Worker 的 `credentials.json`：
@@ -37,10 +38,10 @@ install -m 0600 /var/lib/myrlet-worker/worker/credentials.json /path/to/worker-c
 
 恢复每个 Worker 的 `worker/tasks/` 目录对 Result 与 Round 同步很重要。卷缺失、读取失败或不完整恢复都无法证明操作者清除了 Result，因此它会保留 Hub 副本；只有恢复后确认缺失或为空才会清除它。旧的 Round 目录在恢复后绝不能归到更新的 Round；Worker 从自己的串行化状态解析当前 Round，而不是按文件顺序。
 
-顺序：停止 Worker、停止 Hub、恢复 Hub 数据库和 Artifact 目录、恢复 Worker 数据根、启动 Hub，然后启动 Worker。请把数据库和 `hub/artifacts/` 一起恢复；未恢复文件的 Artifact 仍会列出，但无法下载。
+顺序：停止 Worker、停止 Hub、恢复 Hub 数据库和 Artifact 与归档目录、恢复 Worker 数据根、启动 Hub，然后启动 Worker。请把数据库和 `hub/artifacts/`、`hub/archives/` 一起恢复；未恢复文件的元数据仍会列出，但无法下载。
 
 1. 干净地停止 Worker 和 Hub（`SIGTERM`）。
-2. 把 `hub/hub.sqlite` 和 `hub/artifacts/` 目录恢复到 `$MYRLET_HOME/hub/`。
+2. 把 `hub/hub.sqlite`、`hub/artifacts/` 目录和 `hub/archives/` 目录恢复到 `$MYRLET_HOME/hub/`。
 3. 恢复每个 Worker 的 `worker/` 目录，包括 `credentials.json` 和 `tasks/`。
 4. 恢复 `hub.yaml` 和 `worker.yaml`，并保持文件模式为私有。
 5. 启动 Hub，然后启动 Worker。
