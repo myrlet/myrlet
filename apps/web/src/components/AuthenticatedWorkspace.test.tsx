@@ -437,15 +437,27 @@ describe("AuthenticatedWorkspace projection tabs", () => {
   it("keeps one roving tab stop and moves selection with arrow keys", () => {
     render(<Harness calls={[]} />);
     const topology = screen.getByRole("tab", { name: "Topology" });
+    const flow = screen.getByRole("tab", { name: "Flow" });
+    const board = screen.getByRole("tab", { name: "Board" });
     const workers = screen.getByRole("tab", { name: "By Worker" });
     expect(topology.tabIndex).toBe(0);
+    expect(flow.tabIndex).toBe(-1);
+    expect(board.tabIndex).toBe(-1);
     expect(workers.tabIndex).toBe(-1);
 
     topology.focus();
     fireEvent.keyDown(topology, { key: "ArrowRight" });
-    expect(workers.getAttribute("aria-selected")).toBe("true");
-    expect(workers.tabIndex).toBe(0);
+    expect(flow.getAttribute("aria-selected")).toBe("true");
+    expect(flow.tabIndex).toBe(0);
     expect(topology.tabIndex).toBe(-1);
+    expect(document.activeElement).toBe(flow);
+
+    fireEvent.keyDown(flow, { key: "ArrowRight" });
+    expect(board.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(board);
+
+    fireEvent.keyDown(board, { key: "ArrowRight" });
+    expect(workers.getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(workers);
 
     fireEvent.keyDown(workers, { key: "ArrowRight" });

@@ -21,6 +21,7 @@ const Facts = createContext<{
   factsById: CardFactsMap;
   roundsById: CardRoundsMap;
   inboxSummaryByTask: ReadonlyMap<string, InboxTaskSummary>;
+  onOpenInboxForTask?: (taskId: string) => void;
 }>({
   workers: [],
   workerById: new Map(),
@@ -54,6 +55,7 @@ export function TaskCardFactsProvider({
   invalidateCardsRef,
   workers,
   inboxSummaryByTask = EMPTY_INBOX_SUMMARY,
+  onOpenInboxForTask,
   children,
 }: {
   readonly graph: TaskRelationIndex;
@@ -65,6 +67,7 @@ export function TaskCardFactsProvider({
   readonly client: HubClient | null;
   readonly invalidateCardsRef?: CardInvalidationRef;
   readonly inboxSummaryByTask?: ReadonlyMap<string, InboxTaskSummary>;
+  readonly onOpenInboxForTask?: (taskId: string) => void;
   readonly children: ReactNode;
 }) {
   const { factsById, roundsById, observeCard } = useCardFactReads(client, tasks, readingId, selected, tree, invalidateCardsRef);
@@ -75,8 +78,8 @@ export function TaskCardFactsProvider({
     return () => window.clearInterval(timer);
   }, []);
   const context = useMemo(
-    () => ({ graph, nowMs, workers, workerById, factsById, roundsById, observeCard, inboxSummaryByTask }),
-    [graph, nowMs, workers, workerById, factsById, roundsById, observeCard, inboxSummaryByTask],
+    () => ({ graph, nowMs, workers, workerById, factsById, roundsById, observeCard, inboxSummaryByTask, onOpenInboxForTask }),
+    [graph, nowMs, workers, workerById, factsById, roundsById, observeCard, inboxSummaryByTask, onOpenInboxForTask],
   );
   return <Facts.Provider value={context}>{children}</Facts.Provider>;
 }

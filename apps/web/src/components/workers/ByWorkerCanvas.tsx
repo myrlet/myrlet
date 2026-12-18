@@ -3,6 +3,7 @@ import { useMemo, useRef, useState } from "react";
 import { ArrowUpRight, ChevronDown, ChevronRight, Layers } from "lucide-react";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { compareSlotOrder } from "../../model/taskRouting";
+import { cardRelationState, dependencyPeersOf } from "../../model/taskDependencyHighlight";
 import { holdsClaim, isLiveState } from "../../model/taskState";
 import { workerLabel } from "../../model/workerPresence";
 import { useTaskCardFacts, useTaskPresentation } from "../../state/TaskCardFacts";
@@ -22,7 +23,19 @@ interface Props {
   onSelectTask: (taskId: string, order: string[]) => void;
 }
 
-function LaneTask({ task, selected, onOpen }: { task: SnapshotTaskSummary; selected: boolean; onOpen: () => void }) {
+function LaneTask({
+  task,
+  selected,
+  relation,
+  onHover,
+  onOpen,
+}: {
+  task: SnapshotTaskSummary;
+  selected: boolean;
+  relation: "self" | "upstream" | "downstream" | "dimmed" | undefined;
+  onHover: (id: string | null) => void;
+  onOpen: () => void;
+}) {
   const presentation = useTaskPresentation(task);
   const { observeCard } = useTaskCardFacts();
   const slot = slotLabel(task.slotId);
@@ -33,6 +46,9 @@ function LaneTask({ task, selected, onOpen }: { task: SnapshotTaskSummary; selec
       style={{ minHeight: nodeHeightFor(task) }}
       data-task-id={task.id}
       data-status={task.status}
+      data-relation={relation}
+      onMouseEnter={() => onHover(task.id)}
+      onMouseLeave={() => onHover(null)}
       onClick={(event) => {
         // Text and metrics share the card hit area. Always restore focus to
         // this card after closing a workbench opened from any of them.
@@ -45,6 +61,8 @@ function LaneTask({ task, selected, onOpen }: { task: SnapshotTaskSummary; selec
         type="button"
         aria-pressed={selected}
         aria-label={taskCardAriaParts(presentation, { slotLabel: slot }).join(" — ")}
+        onFocus={() => onHover(task.id)}
+        onBlur={() => onHover(null)}
       />
       <TaskCard presentation={presentation} slot={slot} density={isLiveState(task) ? "detail" : "regular"} />
     </div>
@@ -54,7 +72,9 @@ function LaneTask({ task, selected, onOpen }: { task: SnapshotTaskSummary; selec
 export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, onSelectTask }: Props) {
   const sections = useRef<HTMLDivElement>(null);
   const [stagingOpen, setStagingOpen] = useState(false);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
   const onSelectWorker = useWorkspaceStore((s) => s.openWorkersWorkbench);
+  const peers = useMemo(() => dependencyPeersOf(hoveredId, relationTasks ?? tasks), [hoveredId, relationTasks, tasks]);
   const { staging, lanes, order } = useMemo(() => {
     const staging = ["held", "queued", "draft"].flatMap((status) => tasks.filter((task) => task.status === status));
     const active = new Map<string, SnapshotTaskSummary[]>();
@@ -78,6 +98,8 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
       key={task.id}
       task={task}
       selected={task.id === selectedTaskId}
+      relation={cardRelationState(task.id, hoveredId, peers)}
+      onHover={setHoveredId}
       onOpen={() => onSelectTask(task.id, order)}
     />
   );

@@ -83,6 +83,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     return () => window.clearTimeout(timer);
   }, [metricsVisible, connection, lastSyncedAtMs, workers, refreshSnapshot]);
   const inspectSpace = useWorkspaceStore(s => s.surface?.kind === "workers" ? s.surface.spaceId : undefined);
+  const inboxTaskId = useWorkspaceStore((s) => (s.surface?.kind === "inbox" ? s.surface.taskId ?? null : null));
+  const openInbox = useWorkspaceStore((s) => s.openInbox);
   const openOverlay = useWorkspaceStore((s) => s.openOverlay);
   const closeSurface = useWorkspaceStore((s) => s.closeSurface);
   useEffect(() => {
@@ -228,6 +230,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       client={hub.clientRef.current}
       invalidateCardsRef={hub.invalidateCardsRef}
       inboxSummaryByTask={inbox.summaryByTask}
+      onOpenInboxForTask={inboxEnabled ? (taskId) => openInbox(taskId) : undefined}
     >
       <ActivityUiCacheProvider>
         <div className="workspace-root" data-hub-offline={hub.connection !== "connected" ? "true" : undefined}>
@@ -317,6 +320,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               workers={workers}
               tasks={tasks}
               connected={hub.connection === "connected"}
+              focusTaskId={inboxTaskId}
               fallbackRef={inboxTriggerRef}
               onOpenTask={id => navigation.open(id, "Inbox")}
               onClose={closeSurface}

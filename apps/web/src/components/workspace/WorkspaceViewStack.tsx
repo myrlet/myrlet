@@ -14,6 +14,8 @@ import { partitionTopologyTasks } from "../../model/topologyPartition";
 import { TaskGraphView } from "../TaskGraphView";
 import type { TaskGraphControls } from "../TaskGraphView";
 import { ByWorkerCanvas } from "../workers/ByWorkerCanvas";
+import { FlowView } from "../views/FlowView";
+import { AttentionBoardView } from "../views/AttentionBoardView";
 import { StandaloneHistoryLedger } from "./StandaloneHistoryLedger";
 import { TaskListPanel, type FinderPosition } from "./TaskListPanel";
 
@@ -133,6 +135,20 @@ export function WorkspaceViewStack({
                     standaloneHistoryCount={standaloneHistoryCount}
                     onOpenHistory={historyOpen ? undefined : () => setHistoryOpen(true)}
                   />
+                ) : projection === "flow" ? (
+                  <FlowView
+                    tasks={scopedTasks}
+                    workers={workers}
+                    selectedTaskId={selectedTaskId}
+                    onSelectTask={(id, order) => nav.open(id, "Flow", order)}
+                  />
+                ) : projection === "board" ? (
+                  <AttentionBoardView
+                    tasks={scopedTasks}
+                    workers={workers}
+                    selectedTaskId={selectedTaskId}
+                    onSelectTask={(id, order) => nav.open(id, "Board", order)}
+                  />
                 ) : (
                   <ByWorkerCanvas
                     tasks={scopedTasks}
@@ -143,17 +159,19 @@ export function WorkspaceViewStack({
                   />
                 )}
               </div>
-              <StandaloneHistoryLedger
-                key={currentSpace}
-                archiveOnly={model.archiveOnly}
-                workers={workers}
-                finished={history.standaloneFinished}
-                cancelled={history.standaloneCancelled}
-                selectedTaskId={selectedTaskId}
-                onSelectTask={(id, order) => nav.open(id, "History", order)}
-                open={historyOpen}
-                onToggleOpen={setHistoryOpen}
-              />
+              {projection !== "flow" && projection !== "board" && (
+                <StandaloneHistoryLedger
+                  key={currentSpace}
+                  archiveOnly={model.archiveOnly}
+                  workers={workers}
+                  finished={history.standaloneFinished}
+                  cancelled={history.standaloneCancelled}
+                  selectedTaskId={selectedTaskId}
+                  onSelectTask={(id, order) => nav.open(id, "History", order)}
+                  open={historyOpen}
+                  onToggleOpen={setHistoryOpen}
+                />
+              )}
             </div>
           </div>
           {!boardMode ? (

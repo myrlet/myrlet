@@ -1,7 +1,7 @@
 import { WorkerMark } from "./workers/WorkerMark";
 import { ModelGlyph, modelFamily } from "./workers/ModelGlyph";
 import { Tooltip } from "../shared/ui/Tooltip";
-import { Activity, ArrowUpRight, CalendarClock, Check, Copy, CornerDownRight, FileText, Layers, Lock, Timer, X, ZoomIn, ZoomOut } from "lucide-react";
+import { Activity, ArrowUpRight, CalendarClock, Check, Copy, CornerDownRight, FileText, Layers, Lock, Mail, Timer, X, ZoomIn, ZoomOut } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import type { TileSize } from "./atlas/tiledLayout";
 import type { AtlasDensity } from "./atlas/atlasViewport";
@@ -361,9 +361,16 @@ export const TaskCard = memo(function TaskCard({
   }
   if (status === "cancelled" && showHistory) facts = m.signal.text;
   if (status === "held") facts = m.requiredCapabilities[0];
-  const { inboxSummaryByTask } = useTaskCardFacts();
+  const { inboxSummaryByTask, onOpenInboxForTask } = useTaskCardFacts();
   const inboxSummary = inboxSummaryByTask.get(m.id);
   const pendingDecisions = inboxSummary?.pendingDecisionCount ?? 0;
+  const unreadNotices = inboxSummary?.unreadNoticeCount ?? 0;
+  const openInbox = onOpenInboxForTask
+    ? (event: React.MouseEvent) => {
+        event.stopPropagation();
+        onOpenInboxForTask(m.id);
+      }
+    : undefined;
   return (
     <div
       className="triage flex min-w-0 flex-1 flex-col text-secondary"
@@ -374,13 +381,48 @@ export const TaskCard = memo(function TaskCard({
       <div className="triage-head">
         <TaskCardStatus state={m} stale={m.signal.tone === "stale"} />
         {pendingDecisions > 0 && (
-          <span
-            className="inbox-decision-pill"
-            data-state="pending"
-            title={`${pendingDecisions} pending ${pendingDecisions === 1 ? "decision" : "decisions"} in Inbox`}
-          >
-            {pendingDecisions === 1 ? "Decision" : `${pendingDecisions} decisions`}
-          </span>
+          openInbox ? (
+            <button
+              type="button"
+              className="inbox-decision-pill inbox-card-action"
+              data-state="pending"
+              title={`${pendingDecisions} pending ${pendingDecisions === 1 ? "decision" : "decisions"} · Open in Inbox`}
+              aria-label={`Open ${pendingDecisions} pending ${pendingDecisions === 1 ? "decision" : "decisions"} in Inbox`}
+              onClick={openInbox}
+            >
+              {pendingDecisions === 1 ? "Decision" : `${pendingDecisions} decisions`}
+            </button>
+          ) : (
+            <span
+              className="inbox-decision-pill"
+              data-state="pending"
+              title={`${pendingDecisions} pending ${pendingDecisions === 1 ? "decision" : "decisions"} in Inbox`}
+            >
+              {pendingDecisions === 1 ? "Decision" : `${pendingDecisions} decisions`}
+            </span>
+          )
+        )}
+        {unreadNotices > 0 && (
+          openInbox ? (
+            <button
+              type="button"
+              className="inbox-unread-pill inbox-card-action"
+              title={`${unreadNotices} unread Inbox ${unreadNotices === 1 ? "notice" : "notices"} · Open in Inbox`}
+              aria-label={`Open ${unreadNotices} unread Inbox ${unreadNotices === 1 ? "notice" : "notices"}`}
+              onClick={openInbox}
+            >
+              <Mail size={11} aria-hidden="true" />
+              <span className="tabular">{unreadNotices}</span>
+            </button>
+          ) : (
+            <span
+              className="inbox-unread-pill"
+              title={`${unreadNotices} unread Inbox ${unreadNotices === 1 ? "notice" : "notices"}`}
+            >
+              <Mail size={11} aria-hidden="true" />
+              <span className="tabular">{unreadNotices}</span>
+            </span>
+          )
         )}
         <span className="triage-agent">
           <CardRuntime model={m} />

@@ -31,6 +31,7 @@ interface Props {
   workers: readonly WorkerRecord[];
   tasks: readonly SnapshotTaskSummary[];
   connected: boolean;
+  focusTaskId?: string | null;
   fallbackRef: RefObject<HTMLButtonElement | null>;
   onOpenTask: (id: string) => void;
   onClose: () => void;
@@ -55,7 +56,7 @@ function appendOutcomeLabel(outcome: string): string {
   }
 }
 
-export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, onOpenTask, onClose, children }: Props) {
+export function InboxWorkbench({ inbox, workers, tasks, connected, focusTaskId, fallbackRef, onOpenTask, onClose, children }: Props) {
   const {
     messages: loaded,
     marker,
@@ -69,7 +70,12 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
     withdrawMessage,
   } = inbox;
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [taskFilter, setTaskFilter] = useState<string | null>(focusTaskId ?? null);
   const [selected, setSelected] = useState<string | null>(null);
+  useEffect(() => {
+    setTaskFilter(focusTaskId ?? null);
+    setSelected(null);
+  }, [focusTaskId]);
   const [reading, setReading] = useState(false);
   const [selectedChoiceId, setSelectedChoiceId] = useState<string | null>(null);
   const [freeTextAnswer, setFreeTextAnswer] = useState("");
@@ -80,9 +86,12 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
   const filter = useRef<HTMLButtonElement>(null);
   const paging = useRef<{ button: HTMLButtonElement; last: string } | null>(null);
   // Never replace a message under the reader when its shared marker changes.
-  const messages = useMemo(() => unreadOnly
-    ? loaded.filter(message => message.readAtMs === null || message.id === selected)
-    : loaded, [loaded, unreadOnly, selected]);
+  const messages = useMemo(() => {
+    let list = loaded;
+    if (taskFilter) list = list.filter((message) => message.taskId === taskFilter);
+    if (unreadOnly) list = list.filter((message) => message.readAtMs === null || message.id === selected);
+    return list;
+  }, [loaded, taskFilter, unreadOnly, selected]);
   const current = messages.find(message => message.id === selected) ?? messages[0];
   const index = messages.indexOf(current);
   // A confirmed unread marker can be beyond the current page. Only advance
@@ -214,6 +223,17 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
         }}><ArrowLeft size={16} aria-hidden /></button>
         <h2>Inbox</h2>
         <span className="text-muted inbox-shared">{connected ? "Shared" : "Reconnecting…"}</span>
+        {taskFilter && (
+          <button
+            type="button"
+            className="hub-pill hub-pill-accent inbox-task-filter-chip"
+            title={`Filtered to ${taskTitle(taskFilter)} · Click to show all Inbox messages`}
+            onClick={() => setTaskFilter(null)}
+          >
+            <span className="truncate">{taskTitle(taskFilter)}</span>
+            <span aria-hidden="true">×</span>
+          </button>
+        )}
       </div>}
     >
       {error === "refresh" && <div className="alert alert-error" role="alert">Could not refresh Inbox.
