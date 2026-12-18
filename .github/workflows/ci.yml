@@ -275,7 +275,10 @@ jobs:
   build-macos-binary:
     name: Build macOS ARM64 binary
     needs: [changes, build-web]
-    if: needs.changes.outputs.binary == 'true' && github.ref == 'refs/heads/main' && needs.build-web.result == 'success'
+    if: >-
+      needs.changes.outputs.binary == 'true' &&
+      needs.build-web.result == 'success' &&
+      (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
     concurrency:
       group: ci-macos-${{ github.ref }}
       cancel-in-progress: true
@@ -302,6 +305,9 @@ jobs:
 
       - name: Build binaries
         run: cargo build --release --locked --target aarch64-apple-darwin -p hub -p worker -p myrlet
+
+      - name: Smoke-test native macOS metrics
+        run: cargo test --locked --release --target aarch64-apple-darwin -p worker --lib metrics::macos::tests -- --nocapture
 
       - name: Stage binaries
         shell: bash
