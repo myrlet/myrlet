@@ -1220,6 +1220,12 @@ fn append_tool_start(events: &Path, kind: HarnessKind) {
                     "item":{"id":"t1","type":"commandExecution","command":"sleep 5","status":"inProgress"}}}),
             );
         }
+        HarnessKind::Acp => append(
+            events,
+            &json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+                "update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Bash",
+                    "kind":"execute","status":"in_progress","rawInput":{"command":"sleep 5"}}}}),
+        ),
     }
 }
 
@@ -1235,6 +1241,13 @@ fn append_tool_progress(events: &Path, kind: HarnessKind) {
                 "partialResult":{"content":[{"type":"text","text":"waiting"}]}}),
         ),
         HarnessKind::Codex => {}
+        HarnessKind::Acp => append(
+            events,
+            &json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+                "update":{"sessionUpdate":"tool_call_update","toolCallId":"t1",
+                    "status":"in_progress","content":[{"type":"content",
+                        "content":{"type":"text","text":"waiting"}}]}}}),
+        ),
     }
 }
 
@@ -1259,6 +1272,13 @@ fn append_tool_completion(events: &Path, kind: HarnessKind, is_error: bool, outp
                     "aggregatedOutput":output,"exitCode": if is_error {1} else {0},
                     "durationMs":5}}}),
         ),
+        HarnessKind::Acp => append(
+            events,
+            &json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+                "update":{"sessionUpdate":"tool_call_update","toolCallId":"t1",
+                    "status": if is_error {"failed"} else {"completed"},
+                    "rawOutput":output}}}),
+        ),
     }
 }
 
@@ -1267,6 +1287,7 @@ fn expected_tool(kind: HarnessKind) -> (&'static str, serde_json::Value, Option<
         HarnessKind::Claude => ("Bash", json!({"command":"sleep 5"}), Some("elapsed 3s")),
         HarnessKind::Pi => ("bash", json!({"command":"sleep 5"}), Some("waiting")),
         HarnessKind::Codex => ("commandExecution", json!({"command":"sleep 5"}), None),
+        HarnessKind::Acp => ("Bash", json!({"command":"sleep 5"}), None),
     }
 }
 
@@ -1644,4 +1665,63 @@ fn pi_bounded_progress_is_preserved_in_the_checkpoint_and_restored_incomplete_it
         &item.data,
         ActivityData::ToolCall(data) if data.progress.as_deref() == Some(progress.as_str())
     ));
+}
+
+#[test]
+fn acp_checkpoint_restore_suppresses_session_load_replay() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = test_tailer(HarnessKind::Acp, ActivityCheckpoint::fresh());
+    for record in [
+        json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,
+            "agentCapabilities":{"loadSession":true}}}),
+        json!({"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}),
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+            "update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"one"}}}}),
+        json!({"jsonrpc":"2.0","id":5,"result":{"stopReason":"end_turn"}}),
+    ] {
+        append(&events, &record);
+    }
+    let first = tailer.poll(&events);
+    assert!(first
+        .items
+        .iter()
+        .any(|item| matches!(&item.data, ActivityData::Message(data) if data.text == "one")));
+    assert_eq!(
+        tailer.facts().end_outcome,
+        Some(protocol::RunEndOutcome::Completed)
+    );
+    let checkpoint = persist_checkpoint(&tailer.checkpoint());
+    assert!(checkpoint.parser_state.is_some());
+
+    let mut restored = test_tailer(HarnessKind::Acp, checkpoint);
+    for record in [
+        // Replayed history before the empty session/load response.
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+            "update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"one"}}}}),
+        json!({"jsonrpc":"2.0","id":7,"result":{}}),
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+            "update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"two"}}}}),
+        json!({"jsonrpc":"2.0","id":8,"result":{"stopReason":"end_turn"}}),
+    ] {
+        append(&events, &record);
+    }
+    let second = restored.poll(&events);
+    let messages: Vec<_> = second
+        .items
+        .iter()
+        .filter_map(|item| match &item.data {
+            ActivityData::Message(data) => Some(data.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        messages,
+        ["two"],
+        "replayed history is excluded after restore"
+    );
+    assert_eq!(
+        restored.facts().end_outcome,
+        Some(protocol::RunEndOutcome::Completed)
+    );
 }

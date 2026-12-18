@@ -239,7 +239,7 @@ fn enums() -> Vec<Schema> {
         ),
         (
             "ExecutorKind",
-            &["claude", "codex", "pi", "process"],
+            &["claude", "codex", "pi", "acp", "process"],
             "Configured Harness Executor kind.",
         ),
         (

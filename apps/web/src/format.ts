@@ -172,6 +172,7 @@ export const EXECUTOR_KIND_LABELS: Readonly<Record<ExecutorKind, string>> = {
   claude: "Claude",
   codex: "Codex",
   pi: "Pi",
+  acp: "ACP",
   process: "Process",
 };
 

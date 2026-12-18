@@ -185,12 +185,10 @@ pub fn build_adapters(
         .iter()
         .map(|executor| {
             let path = executor.path.clone();
+            let args = executor.args.clone().unwrap_or_default();
             let adapter: Arc<dyn ExecutorAdapter> = match HarnessKind::for_kind(executor.kind) {
-                Some(kind) => Arc::new(HarnessCliAdapter::new(kind, path)),
-                None => Arc::new(ProcessAdapter::new(
-                    path,
-                    executor.args.clone().unwrap_or_default(),
-                )),
+                Some(kind) => Arc::new(HarnessCliAdapter::with_args(kind, path, args)),
+                None => Arc::new(ProcessAdapter::new(path, args)),
             };
             (executor.kind, adapter)
         })

@@ -169,6 +169,8 @@ async fn open_session(
                 return Err(open::OpenFailure::Undelivered);
             }
         }
+        // ACP opens a Session before the startup prompt so later Round prompts reuse it.
+        crate::harness::Handshake::Acp => open::acp(driver, task_dir, model).await?,
     }
     // Handing over the startup prompt is not execution evidence: only a native record opens
     // the first Round, so no `Starting` lifecycle signal is emitted for the launch itself.
@@ -263,6 +265,15 @@ impl Driver {
             let actions = self.machine.control_lost();
             self.perform(actions).await;
         }
+        for (op, bytes) in decoded.followups {
+            let written = if self.write(&bytes).await {
+                Written::Ok
+            } else {
+                Written::Failed
+            };
+            let actions = self.machine.written(op, written);
+            self.perform(actions).await;
+        }
         for event in decoded.events {
             let actions = self.machine.native(event);
             self.perform(actions).await;
@@ -292,7 +303,13 @@ impl Driver {
                     }
                     let result = match self.codec.encode(op, &command) {
                         None => Written::NoActiveTurn,
-                        Some(bytes) if self.write(&bytes).await => Written::Ok,
+                        Some(encoded) if self.write(&encoded.bytes).await => {
+                            if encoded.staged {
+                                Written::Staged
+                            } else {
+                                Written::Ok
+                            }
+                        }
                         Some(_) => Written::Failed,
                     };
                     queue.extend(self.machine.written(op, result));

@@ -576,6 +576,7 @@ fn native_session_from_records(events: &str, kind: HarnessKind) -> Result<Option
             HarnessKind::Pi => record["data"]["sessionId"]
                 .as_str()
                 .filter(|_| record["type"] == "response" && record["command"] == "get_state"),
+            HarnessKind::Acp => record["result"]["sessionId"].as_str(),
         };
         if let Some(session) = found {
             match &identity {
@@ -623,6 +624,12 @@ fn terminal_from(
             Some("stop") => Some(TurnTerminal::Completed),
             Some("error") => Some(TurnTerminal::Failed),
             Some("aborted") => Some(TurnTerminal::Interrupted),
+            _ => None,
+        },
+        HarnessKind::Acp => match stop_reason {
+            Some("end_turn" | "max_tokens" | "max_turn_requests") => Some(TurnTerminal::Completed),
+            Some("refusal") => Some(TurnTerminal::Failed),
+            Some("cancelled") => Some(TurnTerminal::Interrupted),
             _ => None,
         },
     }

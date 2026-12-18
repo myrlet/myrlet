@@ -5151,6 +5151,7 @@ components:
         - "claude"
         - "codex"
         - "pi"
+        - "acp"
         - "process"
       description: "Configured Harness Executor kind."
     GlobalSnapshot:

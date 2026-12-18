@@ -9,11 +9,24 @@ use super::{
 
 impl Machine {
     pub(super) fn on_written(&mut self, op: Op, result: Written) {
-        let Some(flight) = self.inflight.get(&op) else {
+        let Some((purpose, timed_out)) = self
+            .inflight
+            .get(&op)
+            .map(|flight| (flight.purpose.clone(), flight.timed_out))
+        else {
             return;
         };
-        let purpose = flight.purpose.clone();
+        if result == Written::Staged {
+            if let Some(flight) = self.inflight.get_mut(&op) {
+                flight.staged = true;
+            }
+            self.arm(Timer::Staged(op), RESPONSE_BOUND);
+            return;
+        }
         if result == Written::Ok {
+            if let Some(flight) = self.inflight.get_mut(&op) {
+                flight.staged = false;
+            }
             match purpose {
                 Purpose::Prompt if !self.profile.acks_prompt => {
                     // Claude acknowledges no user message, and handing the message to the pipe
@@ -32,6 +45,22 @@ impl Machine {
                         None,
                         super::anticipated_correlation(self.open_round.or(Some(self.next_round))),
                     );
+                }
+                Purpose::IdleAppend { call, .. } if self.profile.prompt_ack_on_write => {
+                    // The actual prompt frame is on the pipe: delivery is acceptance, while
+                    // the native terminal response still reconciles the turn. A staged
+                    // `session/load` write never reaches this branch.
+                    if !timed_out {
+                        self.reply(
+                            call,
+                            ControlOutcome::Accepted,
+                            None,
+                            super::anticipated_correlation(
+                                self.open_round.or(Some(self.next_round)),
+                            ),
+                        );
+                    }
+                    self.arm(Timer::Response(op), RESPONSE_BOUND);
                 }
                 _ => self.arm(Timer::Response(op), RESPONSE_BOUND),
             }
@@ -112,6 +141,7 @@ impl Machine {
             purpose,
             timed_out,
             consumed,
+            staged,
         }) = self.inflight.remove(&op)
         else {
             return;
@@ -218,12 +248,22 @@ impl Machine {
                     tracing::warn!(%error, "the Harness rejected an idle append; no turn started");
                     self.release_owned_turn(op);
                     self.reject_idle(op, Some(request_id));
-                    self.reply(
-                        call,
-                        ControlOutcome::Uncertain,
-                        Some(ControlReason::NativeRejected),
-                        running_correlation(self.open_round),
-                    );
+                    if staged {
+                        // The staged session/load was refused before the prompt was sent.
+                        self.reply(
+                            call,
+                            ControlOutcome::Rejected,
+                            Some(ControlReason::NativeRejected),
+                            running_correlation(self.open_round),
+                        );
+                    } else {
+                        self.reply(
+                            call,
+                            ControlOutcome::Uncertain,
+                            Some(ControlReason::NativeRejected),
+                            running_correlation(self.open_round),
+                        );
+                    }
                     // The input never started a run: report the no-start without a Round.
                     self.advance();
                 }

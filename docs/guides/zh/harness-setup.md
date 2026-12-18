@@ -8,7 +8,7 @@
 
 ## Worker 需要什么
 
-1. Worker 可以启动的 Harness 可执行文件：Claude Code（`claude`）、Codex（`codex`）或 Pi（`pi`）。
+1. Worker 可以启动的 Harness 可执行文件：Claude Code（`claude`）、Codex（`codex`）、Pi（`pi`）或 ACP 兼容 Agent（例如 `dsh --profile acp` 或 `opencode acp`）。
 2. 该可执行文件可通过 Worker 进程的 `PATH` 访问，或在 `worker.yaml` 中给出绝对 `path`。
 3. 该 Harness 可用的模型或服务配置。
 4. `worker.yaml` 中一个 `kind` 匹配的 `executors` 条目。
@@ -35,6 +35,36 @@ executors:
 把占位 Hub URL 替换为 Worker 的真实 Hub。示例随后符合要求的 `worker.yaml` 结构，并且在具名可执行文件存在后即可运行 `myrlet check config`。
 
 每种 kind 最多出现一次。`process` kind 用于测试、演示和自定义桥接；它不捕获 Activity，也没有 session。
+
+### ACP Agent
+
+`kind: acp` 通过 stdio JSON-RPC 2.0 运行任意 Agent Client Protocol Agent。用 `path` 给出可执行文件，用 `args` 给出调用参数；省略 `path` 时会从 `PATH` 解析 `acp`。一个 Worker 最多配置一个 `kind: acp` Executor，`worker.yaml` 不支持用 `name`/别名命名多个实例，因此要在同一 Worker 上挂载两个 ACP Agent 目前需要拆成不同 Worker。Task 的 `preferredModel` 会通过 `session/set_model` 原样传给 Agent；省略则使用 Agent 默认模型。
+
+DeepSeek Harness（`dsh --profile acp`）：
+
+```yaml
+hub: https://hub.example.invalid
+slots: 2
+executors:
+  - kind: acp
+    path: /usr/local/bin/dsh
+    args: ["--profile", "acp"]
+    models: [deepseek-chat]
+```
+
+OpenCode（`opencode acp`）：
+
+```yaml
+hub: https://hub.example.invalid
+slots: 2
+executors:
+  - kind: acp
+    path: /usr/local/bin/opencode
+    args: ["acp"]
+    models: [anthropic/claude-sonnet-4]
+```
+
+ACP 支持空闲时的 `append`、通过 `session/cancel` 实现的 `pause` 以及 `manual` 结束策略。运行中的 `append` 返回 `unsupported`，因为 ACP 没有 Steer 操作。完整生命周期参见 [Harness 集成](../../architecture/harness-integration.md#interactive-execution)。
 
 ## Harness 在 Task 内做什么
 

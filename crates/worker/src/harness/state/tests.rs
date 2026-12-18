@@ -2328,3 +2328,83 @@ fn interrupt_keeps_its_existing_contract_while_a_child_is_active() {
     assert!(machine.is_usable_idle());
     let _ = op;
 }
+
+// ---------------------------------------------------------------------------
+// ACP staged session/load acknowledgement (idle Append delivery boundary).
+// ---------------------------------------------------------------------------
+
+#[test]
+fn acp_staged_load_defers_idle_append_ack_until_the_prompt_write() {
+    let mut machine = idle_manual(HarnessKind::Acp);
+    let actions = machine.control(1, &follow("a", "second"));
+    let (op, command) = commands(&actions)[0].clone();
+    assert_eq!(command, Command::Prompt("second".into()));
+    let staged = machine.written(op, Written::Staged);
+    assert!(
+        !staged
+            .iter()
+            .any(|action| matches!(action, Action::Reply { call: 1, .. })),
+        "the staged load write must not acknowledge the Append: {staged:?}"
+    );
+    assert!(staged.iter().any(|action| matches!(
+        action,
+        Action::Arm {
+            timer: Timer::Staged(armed),
+            ..
+        } if *armed == op
+    )));
+    let delivered = machine.written(op, Written::Ok);
+    let answer = reply(&delivered, 1);
+    assert_eq!(answer.outcome, ControlOutcome::Accepted);
+    assert_eq!(answer.round_number, Some(2));
+    assert!(answer.starts_round);
+    assert_eq!(
+        machine.open_round(),
+        None,
+        "delivery is not execution evidence"
+    );
+    let timed = machine.timer(Timer::Staged(op));
+    assert!(
+        timed.is_empty(),
+        "a stale staged timer cannot disturb the delivered prompt"
+    );
+}
+
+#[test]
+fn acp_staged_load_rejection_and_timeout_are_never_accepted() {
+    let mut machine = idle_manual(HarnessKind::Acp);
+    let actions = machine.control(1, &follow("a", "second"));
+    let (op, _) = commands(&actions)[0].clone();
+    let _ = machine.written(op, Written::Staged);
+    let rejected = machine.native(Native::Response {
+        op,
+        result: Err("load refused".into()),
+    });
+    let answer = reply(&rejected, 1);
+    assert_eq!(answer.outcome, ControlOutcome::Rejected);
+    assert_eq!(answer.reason, Some(ControlReason::NativeRejected));
+    assert_eq!(machine.open_round(), None);
+    assert!(machine.control_available());
+
+    let actions = machine.control(2, &follow("b", "third"));
+    let (op, _) = commands(&actions)[0].clone();
+    let _ = machine.written(op, Written::Staged);
+    let timed_out = machine.timer(Timer::Staged(op));
+    let answer = reply(&timed_out, 2);
+    assert_eq!(answer.outcome, ControlOutcome::Uncertain);
+    assert_eq!(answer.reason, Some(ControlReason::NativeDeliveryUnknown));
+    // A late real start record still belongs to this accepted work and settles normally.
+    let started = machine.native(Native::TurnStarted);
+    assert_eq!(machine.open_round(), Some(2));
+    assert!(settles(&started).is_empty());
+    let settled = machine.native(Native::Settled { interrupted: false });
+    assert_eq!(settles(&settled), vec![(2, RoundEndReason::Idle, 0)]);
+
+    let actions = machine.control(3, &follow("c", "fourth"));
+    let (op, _) = commands(&actions)[0].clone();
+    let _ = machine.written(op, Written::Staged);
+    let failed = machine.written(op, Written::Failed);
+    let answer = reply(&failed, 3);
+    assert_eq!(answer.outcome, ControlOutcome::Uncertain);
+    assert_eq!(answer.reason, Some(ControlReason::NativeDeliveryUnknown));
+}

@@ -137,6 +137,7 @@ myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
 | Pi | 原生 `steer` | 支持 |
 | Codex | 带 `expectedTurnId` 的 `turn/steer` | 支持（`turn/interrupt`） |
 | Claude Code | 带 `priority: "next"` 和 UUID 的 stream-json `user` 消息 | 具备原生能力时支持（回执 + 撤回排队输入） |
+| ACP | `unsupported`（无 Steer） | 支持（`session/cancel`） |
 
 如果已安装的 Harness 版本返回 `unsupported`（例如旧版 Claude Code 缺少所需能力），请等待可操作的 idle 或明确保留 unsupported 结果；不要把运行中的 Steer 主动降级到之后的轮次；Claude Code 的原生 `priority: "next"` 续接例外见上文。`myrlet pause` 是保留 session 的中断：在支持时停止当前原生轮次，将该 Round 结算为 `interrupted`，保留 claim、Slot 和 Session 并保持 idle，之后的 `append` 会在同一 Session 中恢复。暂停/中断与 Close 沿用各自独立的控制契约，不会因普通后台工作而变成排空屏障；`cancel` 与执行超时仍是硬停止。不要为规则或措辞变更而取消并重新提交。
 

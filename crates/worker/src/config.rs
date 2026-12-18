@@ -56,9 +56,9 @@ pub struct WorkerConfig {
     pub executors: Vec<ExecutorConfig>,
 }
 
-/// One configured Harness adapter: `kind`, an optional local `path`, `args` only for
-/// the plain `process` Executor, an optional operator-maintained `models` list.
-/// There is no Executor `id` and no Executor timeout.
+/// One configured Harness adapter: `kind`, an optional local `path`, `args` for the plain
+/// `process` Executor and the generic `acp` Executor, an optional operator-maintained
+/// `models` list. There is no Executor `id` and no Executor timeout.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExecutorConfig {
@@ -67,7 +67,7 @@ pub struct ExecutorConfig {
     /// `process`).
     #[serde(default)]
     pub path: Option<PathBuf>,
-    /// Only `process` accepts `args`; any other kind naming `args` is rejected.
+    /// Only `process` and `acp` accept `args`; any other kind naming `args` is rejected.
     #[serde(default)]
     pub args: Option<Vec<String>>,
     /// Advisory native CLI model strings for this Executor. Missing or empty means the
@@ -102,7 +102,7 @@ impl WorkerConfig {
     }
 
     /// Fail-closed structural checks: usable Hub URL, bounded Slots and capability names,
-    /// unique Executor kinds, `args` only for `process`, and a valid derived inventory.
+    /// unique Executor kinds, `args` only for `process`/`acp`, and a valid derived inventory.
     pub fn validate(&self) -> Result<(), ConfigError> {
         let url = Url::parse(self.hub.trim()).map_err(|error| ConfigError::InvalidHubUrl {
             message: error.to_string(),
@@ -137,7 +137,9 @@ impl WorkerConfig {
                     kind: executor.kind.as_str(),
                 });
             }
-            if executor.args.is_some() && executor.kind != ExecutorKind::Process {
+            if executor.args.is_some()
+                && !matches!(executor.kind, ExecutorKind::Process | ExecutorKind::Acp)
+            {
                 return Err(ConfigError::UnexpectedArgs {
                     kind: executor.kind.as_str(),
                 });
@@ -263,7 +265,7 @@ pub enum ConfigError {
     TooManyExecutors { reported: usize },
     #[error("worker.yaml configures the executor kind {kind:?} more than once")]
     DuplicateKind { kind: &'static str },
-    #[error("executor kind {kind:?} must not declare args; only process does")]
+    #[error("executor kind {kind:?} must not declare args; only process and acp do")]
     UnexpectedArgs { kind: &'static str },
     #[error("executor kind {kind:?} has an empty path")]
     EmptyPath { kind: &'static str },

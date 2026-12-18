@@ -8,6 +8,7 @@ use protocol::CancelState;
 use serde_json::Value;
 use tokio::time::Instant;
 
+use super::acp::codec::Codec as AcpCodec;
 use super::codec::Codec;
 use super::codex::codec::Codec as CodexCodec;
 use super::driver::{stopped, Driver};
@@ -71,16 +72,54 @@ pub async fn codex(
         .ok_or_else(|| OpenFailure::Rejected(format!("{method} returned no thread id")))
 }
 
+/// ACP `initialize` → `session/new` in the Task directory, then the requested model on
+/// the opened Session when one was given.
+pub async fn acp(driver: &mut Driver, cwd: &Path, model: Option<&str>) -> Result<(), OpenFailure> {
+    let initialized = request(driver, "initialize", AcpCodec::initialize_params()).await?;
+    {
+        let Codec::Acp(codec) = &mut driver.codec else {
+            return Err(OpenFailure::Rejected("not an ACP execution".to_owned()));
+        };
+        codec
+            .negotiated(&initialized)
+            .map_err(OpenFailure::Rejected)?;
+    }
+    let result = request(driver, "session/new", AcpCodec::new_session_params(cwd)).await?;
+    let session = {
+        let Codec::Acp(codec) = &mut driver.codec else {
+            return Err(OpenFailure::Rejected("not an ACP execution".to_owned()));
+        };
+        codec
+            .opened(&result, cwd)
+            .map(str::to_owned)
+            .ok_or_else(|| OpenFailure::Rejected("session/new returned no sessionId".to_owned()))?
+    };
+    if let Some(model) = model {
+        request(
+            driver,
+            "session/set_model",
+            serde_json::json!({"sessionId": session, "modelId": model}),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 /// Send one handshake request and await its answer, declining server requests meanwhile.
 async fn request(
     driver: &mut Driver,
     method: &'static str,
     params: Value,
 ) -> Result<Value, OpenFailure> {
-    let Codec::Codex(codec) = &mut driver.codec else {
-        return Err(OpenFailure::Rejected("not a Codex execution".to_owned()));
+    let (id, bytes) = match &mut driver.codec {
+        Codec::Codex(codec) => codec.request(method, params),
+        Codec::Acp(codec) => codec.request(method, params),
+        _ => {
+            return Err(OpenFailure::Rejected(
+                "not a JSON-RPC handshake execution".to_owned(),
+            ));
+        }
     };
-    let (id, bytes) = codec.request(method, params);
     if !driver.write(&bytes).await {
         return Err(OpenFailure::Exited);
     }

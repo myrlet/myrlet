@@ -2,7 +2,7 @@
 
 This guide takes you from a source checkout to your first Task running on a Worker you control. You will build the binaries and Web UI, start a Hub, create the first Admin, pair and approve one Worker, and submit one Task. When you finish, the Task will be visible from the CLI and the Web UI, and the Worker will be ready for more work.
 
-The pieces you will use: the **Hub** stores Tasks and coordinates Workers; a **Worker** is an enrolled machine that runs one Task per Slot; a **Harness** is the coding agent (Claude Code, Codex, or Pi) that a Worker launches for a Task; your **Owner Agent** is the coding agent you already use, driving Myrlet through the `myrlet` CLI. The Hub records what happened but never decides whether the work succeeded; you or your Owner Agent do.
+The pieces you will use: the **Hub** stores Tasks and coordinates Workers; a **Worker** is an enrolled machine that runs one Task per Slot; a **Harness** is the coding agent (Claude Code, Codex, Pi, or an ACP-compatible agent) that a Worker launches for a Task; your **Owner Agent** is the coding agent you already use, driving Myrlet through the `myrlet` CLI. The Hub records what happened but never decides whether the work succeeded; you or your Owner Agent do.
 
 For containers, TLS, and multi-host deployment, continue with [Deployment](deployment.md). For every command and flag, see the [CLI reference](../../skills/myrlet/references/cli.md).
 

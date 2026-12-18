@@ -22,7 +22,7 @@ use super::{
 };
 use crate::CliError;
 
-const ROLE_EXECUTOR_KINDS: &[&str] = &["claude", "codex", "pi", "process"];
+const ROLE_EXECUTOR_KINDS: &[&str] = &["claude", "codex", "pi", "acp", "process"];
 const ROLE_COMPLETION_POLICIES: &[&str] = &["auto", "manual"];
 
 pub(super) fn show(

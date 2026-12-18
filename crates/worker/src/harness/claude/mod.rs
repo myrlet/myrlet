@@ -11,6 +11,7 @@ pub(super) fn harness() -> Harness {
         launch: &LAUNCH,
         profile: super::state::Profile {
             acks_prompt: false,
+            prompt_ack_on_write: false,
             native_steer: true,
             capability_gated: true,
             steer_fallback_next_turn: true,

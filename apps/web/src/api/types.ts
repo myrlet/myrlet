@@ -79,7 +79,7 @@ export interface SubtreeCounts {
 }
 
 /** Harness adapter kinds shipped in V1; the first configured kind is the default. */
-export type ExecutorKind = "claude" | "codex" | "pi" | "process";
+export type ExecutorKind = "claude" | "codex" | "pi" | "acp" | "process";
 
 /**
  * Routing constraints (`TaskRouting` on the wire): required capabilities are a
