@@ -255,6 +255,7 @@ These bounds are fixed and are not configurable.
 | Round output text | 64 KiB UTF-8 | The independent Round Result report uses the existing Activity text bound; it is not an Activity reference. |
 | Reasoning text | 64 KiB | Maximum `reasoning.text` bytes per Activity item, including its explicit truncation marker; the Worker truncates at a UTF-8 boundary. The raw archive keeps the exact emitted bytes. |
 | Tool call output preview | 4 KiB UTF-8 | Maximum `toolCall.output` bytes persisted per Activity item, including its explicit head+tail truncation marker; the Worker bounds it at emission and the Hub repeats the guardrail before persistence, setting `truncated: true` and `originalBytes`. The raw archive keeps the exact emitted bytes. |
+| Tool call payload JSON | 8 KiB | Maximum serialized `payload_json` bytes persisted for one `toolCall` Activity item. When JSON escaping expands a within-4 KiB preview past the budget, the Hub re-shrinks the preview with one marker while preserving the true `originalBytes` (then clears `output` if only marker-less output fits); when non-output fields alone exceed the budget, the canonical `omitted` placeholder is stored with `omittedBytes` equal to the original encoded size and immutable Round attribution preserved. |
 | Artifacts per Task | 32 | Maximum confirmed or publishing Artifact entries. |
 | Links per Task | 32 | Maximum Links in one Deliverable. |
 | Artifact file size | 128 MiB | Maximum size of one Artifact. |

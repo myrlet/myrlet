@@ -598,3 +598,48 @@ fn plain_per_step_lifecycle_boundaries_are_distinguished_from_substantive_ones()
     )
     .is_plain_step_boundary());
 }
+
+#[test]
+fn fit_output_preview_reshrinks_an_existing_preview_without_double_marking() {
+    let original = format!("HEAD{}TAIL", "\u{1b}".repeat(120_000));
+    let original_len = original.len() as u64;
+    let mut data = ToolCallData {
+        status: ActivityStatus::Completed,
+        duration_ms: None,
+        is_error: None,
+        progress: None,
+        name: "Bash".into(),
+        input: None,
+        output: Some(original),
+        truncated: None,
+        original_bytes: None,
+    };
+    data.bound_output_preview();
+    let bounded = data.output.as_deref().expect("worker preview");
+    assert_eq!(bounded.matches("[truncated ").count(), 1);
+    assert_eq!(data.original_bytes, Some(original_len));
+
+    assert!(data.fit_output_preview(1024));
+    let fitted = data.output.as_deref().expect("fitted preview");
+    assert!(fitted.len() <= 1024, "{} bytes", fitted.len());
+    assert!(fitted.starts_with("HEAD"));
+    assert!(fitted.ends_with("TAIL"));
+    assert_eq!(fitted.matches("[truncated ").count(), 1, "{fitted:?}");
+    assert_eq!(data.truncated, Some(true));
+    assert_eq!(data.original_bytes, Some(original_len));
+
+    // Re-fitting at an equal budget is a no-op; an impossible budget leaves it untouched.
+    let once = data.clone();
+    assert!(data.fit_output_preview(1024));
+    assert_eq!(data, once);
+    assert!(!data.fit_output_preview(4));
+    assert_eq!(data, once);
+
+    let item = ActivityItem::new(0, ActivityData::ToolCall(data));
+    let serialized = serde_json::to_string(&item).unwrap();
+    assert!(
+        serialized.len() <= crate::MAX_TOOL_CALL_PAYLOAD_BYTES,
+        "serialized item is {} bytes",
+        serialized.len()
+    );
+}

@@ -15,7 +15,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use protocol::{
     ActivityData, ActivityItem, ActivityPage, ActivityUploadReceipt, ActivityUploadRequest,
-    HubEventEnvelope, RunRecord, TaskId, WorkerId,
+    HubEventEnvelope, OmittedData, RunRecord, TaskId, WorkerId, MAX_TOOL_CALL_PAYLOAD_BYTES,
 };
 
 use crate::error::StoreError;
@@ -31,35 +31,121 @@ fn stored_i64(value: u64, field: &str) -> Result<i64, StoreError> {
         .map_err(|_| StoreError::invalid(format!("activity {field} is out of range")))
 }
 
+fn serialize_item(item: &ActivityItem) -> Result<String, StoreError> {
+    serde_json::to_string(item)
+        .map_err(|error| StoreError::corrupt(format!("activity item could not be stored: {error}")))
+}
+
 /// The canonical stored form of one item. `receivedAtMs` is a Hub-owned column, never part
 /// of the stored payload.
 fn payload_json(item: &ActivityItem) -> Result<String, StoreError> {
+    let original_payload_bytes = serialize_item(item)?.len() as u64;
     // Persistence guardrail: an older or buggy Worker may upload an unbounded tool output.
     // Bound the preview before serializing so one row cannot exceed its stored size budget.
     let mut bounded = item.clone();
     if let ActivityData::ToolCall(data) = &mut bounded.data {
         data.bound_output_preview();
     }
-    serde_json::to_string(&bounded)
-        .map_err(|error| StoreError::corrupt(format!("activity item could not be stored: {error}")))
+    let payload = serialize_item(&bounded)?;
+    if payload.len() <= MAX_TOOL_CALL_PAYLOAD_BYTES
+        || !matches!(bounded.data, ActivityData::ToolCall(_))
+    {
+        return Ok(payload);
+    }
+    let original_output_bytes = match &bounded.data {
+        ActivityData::ToolCall(data) => data.original_output_bytes(),
+        _ => None,
+    };
+    fit_tool_call_payload(bounded, original_payload_bytes, original_output_bytes)
 }
 
-/// Upsert one item by `(task_id, seq)`; returns whether the stored row changed.
+/// Enforce [`MAX_TOOL_CALL_PAYLOAD_BYTES`] on the complete serialized `toolCall` item.
 ///
-/// Attribution is bound at first observation and immutable on upsert. The first insert also
-/// records the Hub receipt time; a conflict update never rewrites it, so an update, retry,
-/// replay, reconnection or restart sees the original receipt, and a historical NULL stays
-/// NULL. A replay with the same optional attribution replaces the payload; a different
-/// optional attribution or a Worker-supplied receipt is refused without overwriting.
-pub(crate) fn upsert_item(
+/// JSON escaping can expand a valid 4 KiB raw preview beyond 8 KiB. Re-shrink the preview
+/// (preserving its true `originalBytes` and a single marker) until the serialized row fits.
+/// When only the marker-less/absent output fits, keep the item with `output` cleared. When
+/// non-output fields alone exceed the budget, store the canonical `omitted` placeholder with
+/// the original encoded byte count.
+fn fit_tool_call_payload(
+    item: ActivityItem,
+    original_payload_bytes: u64,
+    original_output_bytes: Option<u64>,
+) -> Result<String, StoreError> {
+    let max_raw = match &item.data {
+        ActivityData::ToolCall(data) => data.output.as_ref().map_or(0, String::len),
+        _ => 0,
+    };
+    let mut low = 0usize;
+    let mut high = max_raw;
+    let mut best: Option<ActivityItem> = None;
+    while low <= high {
+        let mid = low + (high - low) / 2;
+        let mut candidate = item.clone();
+        let fits = match &mut candidate.data {
+            ActivityData::ToolCall(data) => {
+                data.fit_output_preview(mid)
+                    && serialize_item(&candidate)?.len() <= MAX_TOOL_CALL_PAYLOAD_BYTES
+            }
+            _ => false,
+        };
+        if fits {
+            best = Some(candidate);
+            low = mid.saturating_add(1);
+        } else if mid == 0 {
+            break;
+        } else {
+            high = mid - 1;
+        }
+    }
+    if let Some(best) = best {
+        return serialize_item(&best);
+    }
+
+    // No preview fits; keep the tool item with its output cleared if the rest fits.
+    let mut no_output = item.clone();
+    if let ActivityData::ToolCall(data) = &mut no_output.data {
+        data.output = None;
+        data.truncated = Some(true);
+        data.original_bytes = original_output_bytes;
+    }
+    let payload = serialize_item(&no_output)?;
+    if payload.len() <= MAX_TOOL_CALL_PAYLOAD_BYTES {
+        return Ok(payload);
+    }
+
+    // Non-output fields alone exceed the budget: use the canonical omitted placeholder while
+    // preserving the immutable provenance needed for attribution checks.
+    let mut omitted = ActivityItem {
+        seq: item.seq,
+        data: ActivityData::Omitted(OmittedData {
+            omitted_bytes: original_payload_bytes,
+        }),
+        round_number: item.round_number,
+        source_type: item.source_type,
+        source_subtype: item.source_subtype,
+        source_id: item.source_id,
+        parent_seq: item.parent_seq,
+        timestamp_ms: item.timestamp_ms,
+        received_at_ms: None,
+    };
+    let mut payload = serialize_item(&omitted)?;
+    if payload.len() > MAX_TOOL_CALL_PAYLOAD_BYTES {
+        omitted.source_type = None;
+        omitted.source_subtype = None;
+        omitted.source_id = None;
+        omitted.parent_seq = None;
+        payload = serialize_item(&omitted)?;
+    }
+    Ok(payload)
+}
+
+/// Reject a repeated `(task_id, seq)` whose stored optional Round attribution differs from
+/// the incoming item, without overwriting anything.
+fn check_existing_attribution(
     conn: &Connection,
     task_id: &TaskId,
     item: &ActivityItem,
-    received_at_ms: i64,
-) -> Result<bool, StoreError> {
-    item.validate_round_number().map_err(StoreError::invalid)?;
-    item.validate_received_at_ms()
-        .map_err(StoreError::invalid)?;
+) -> Result<(), StoreError> {
     let seq = stored_i64(item.seq, "sequence")?;
     if let Some(existing) = conn
         .query_row(
@@ -78,6 +164,27 @@ pub(crate) fn upsert_item(
             ));
         }
     }
+    Ok(())
+}
+
+/// Upsert one item by `(task_id, seq)`; returns whether the stored row changed.
+///
+/// Attribution is bound at first observation and immutable on upsert. The first insert also
+/// records the Hub receipt time; a conflict update never rewrites it, so an update, retry,
+/// replay, reconnection or restart sees the original receipt, and a historical NULL stays
+/// NULL. A replay with the same optional attribution replaces the payload; a different
+/// optional attribution or a Worker-supplied receipt is refused without overwriting.
+pub(crate) fn upsert_item(
+    conn: &Connection,
+    task_id: &TaskId,
+    item: &ActivityItem,
+    received_at_ms: i64,
+) -> Result<bool, StoreError> {
+    item.validate_round_number().map_err(StoreError::invalid)?;
+    item.validate_received_at_ms()
+        .map_err(StoreError::invalid)?;
+    check_existing_attribution(conn, task_id, item)?;
+    let seq = stored_i64(item.seq, "sequence")?;
     let payload = payload_json(item)?;
     let changed = conn.execute(
         "INSERT INTO task_activity (task_id, seq, parent_seq, payload_json, received_at_ms) \
@@ -150,6 +257,7 @@ pub fn record_activity(
         item.validate_round_number().map_err(StoreError::invalid)?;
         item.validate_received_at_ms()
             .map_err(StoreError::invalid)?;
+        check_existing_attribution(&tx, task_id, item)?;
         if item.data.is_plain_step_boundary() {
             continue;
         }

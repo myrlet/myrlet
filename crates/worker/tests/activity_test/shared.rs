@@ -439,3 +439,99 @@ fn plain_per_step_lifecycle_is_filtered_while_round_level_boundaries_remain() {
         1
     );
 }
+
+#[test]
+fn claude_authoritative_failure_keeps_the_turn_end_boundary() {
+    use protocol::{ActivityData, LifecyclePhase, LifecycleScope, RunEndOutcome};
+
+    let failure_results = [
+        json!({"type":"result","subtype":"success","is_error":true,
+            "terminal_reason":"completed","result":"failed","session_id":"s"}),
+        json!({"type":"result","subtype":"success","is_error":false,
+            "stop_reason":"end_turn","terminal_reason":"api_error",
+            "result":"failed","session_id":"s"}),
+    ];
+    for result in failure_results {
+        let records = [
+            json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+            result,
+        ];
+        let (events, facts) = parse(HarnessKind::Claude, &stream(&records));
+        let ends: Vec<_> = events
+            .iter()
+            .filter_map(|event| match &event.data {
+                ActivityData::Lifecycle(data)
+                    if data.scope == LifecycleScope::Turn && data.phase == LifecyclePhase::End =>
+                {
+                    Some(data)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            ends.len(),
+            1,
+            "an explicitly failed turn keeps its Turn End boundary"
+        );
+        assert_eq!(ends[0].stop_reason.as_deref(), Some("failed"));
+        assert_eq!(facts.end_outcome, Some(RunEndOutcome::Failed));
+    }
+}
+
+#[test]
+fn pi_turn_end_projects_failed_and_aborted_final_stops() {
+    use protocol::{ActivityData, LifecyclePhase, LifecycleScope};
+
+    for (stop_reason, expected, expected_aborted) in [
+        ("error", "failed", None),
+        ("aborted", "interrupted", Some(true)),
+    ] {
+        let records = [
+            json!({"type":"message_start","message":{"role":"assistant"}}),
+            json!({"type":"message_end","message":{
+                "role":"assistant",
+                "content":[{"type":"text","text":"x"}],
+                "stopReason":stop_reason
+            }}),
+            json!({"type":"turn_end"}),
+        ];
+        let (events, _) = parse(HarnessKind::Pi, &stream(&records));
+        let ends: Vec<_> = events
+            .iter()
+            .filter_map(|event| match &event.data {
+                ActivityData::Lifecycle(data)
+                    if data.scope == LifecycleScope::Turn && data.phase == LifecyclePhase::End =>
+                {
+                    Some(data)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ends.len(), 1, "{stop_reason}: Turn End must survive");
+        assert_eq!(ends[0].stop_reason.as_deref(), Some(expected));
+        assert_eq!(ends[0].aborted, expected_aborted);
+    }
+
+    // A normal completed turn and an intermediate toolUse step still filter as plain steps.
+    for stop_reason in ["stop", "toolUse", "pending"] {
+        let records = [
+            json!({"type":"message_start","message":{"role":"assistant"}}),
+            json!({"type":"message_end","message":{
+                "role":"assistant",
+                "content":[{"type":"text","text":"x"}],
+                "stopReason":stop_reason
+            }}),
+            json!({"type":"turn_end"}),
+        ];
+        let (events, _) = parse(HarnessKind::Pi, &stream(&records));
+        assert!(
+            events.iter().all(|event| !matches!(
+                &event.data,
+                ActivityData::Lifecycle(data)
+                    if data.scope == LifecycleScope::Turn
+                        && data.phase == LifecyclePhase::End
+            )),
+            "{stop_reason}: plain Turn End must stay filtered"
+        );
+    }
+}

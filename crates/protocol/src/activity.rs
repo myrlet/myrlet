@@ -27,6 +27,13 @@ pub const MAX_OUTPUT_TEXT_BYTES: usize = 64 * 1024;
 /// and the item records `truncated: true` with `originalBytes`.
 pub const MAX_TOOL_OUTPUT_PREVIEW_BYTES: usize = 4 * 1024;
 
+/// Maximum serialized `payload_json` bytes for one persisted `toolCall` Activity item.
+///
+/// JSON escaping can make a 4 KiB raw preview larger on disk, so the Hub guardrail enforces
+/// this whole-row byte budget and shrinks the preview (or stores the canonical `omitted`
+/// placeholder when non-output fields alone exceed it).
+pub const MAX_TOOL_CALL_PAYLOAD_BYTES: usize = 8 * 1024;
+
 /// One Activity timeline item. `seq` is assigned in order of first observation.
 ///
 /// The request path identifies the Task. `seq` and `kind` are always present; `data` is the
@@ -274,14 +281,128 @@ impl ToolCallData {
         if output.len() <= MAX_TOOL_OUTPUT_PREVIEW_BYTES {
             return;
         }
-        let original = self
-            .original_bytes
-            .unwrap_or(output.len() as u64)
-            .max(output.len() as u64);
+        let original = self.original_output_bytes().unwrap_or(output.len() as u64);
         self.output = Some(truncate_head_tail(output, MAX_TOOL_OUTPUT_PREVIEW_BYTES));
         self.truncated = Some(true);
         self.original_bytes = Some(original);
     }
+
+    /// The true original output byte count when known, otherwise the current output length.
+    pub fn original_output_bytes(&self) -> Option<u64> {
+        self.output.as_ref().map(|output| {
+            self.original_bytes
+                .unwrap_or(output.len() as u64)
+                .max(output.len() as u64)
+        })
+    }
+
+    /// Re-fit `output` to at most `raw_budget` UTF-8 bytes while preserving the original
+    /// output's head and tail and a single truncation marker.
+    ///
+    /// Returns `false` when the budget cannot even hold the explicit marker. An already
+    /// bounded preview is split back into its retained head and tail before re-rendering, so
+    /// repeated guardrail passes never double-mark and keep the true `originalBytes`.
+    pub fn fit_output_preview(&mut self, raw_budget: usize) -> bool {
+        let Some(current) = self.output.as_ref() else {
+            return true;
+        };
+        if current.len() <= raw_budget {
+            return true;
+        }
+        let split = if self.truncated == Some(true) {
+            split_output_preview(current, self.original_bytes)
+        } else {
+            None
+        };
+        let (head_source, tail_source, original_len) = match split {
+            Some((head, tail, original)) => (head, tail, original),
+            None => {
+                let original = self
+                    .original_bytes
+                    .unwrap_or(current.len() as u64)
+                    .max(current.len() as u64);
+                (current.as_str(), current.as_str(), original)
+            }
+        };
+        let Some(preview) =
+            render_output_preview(head_source, tail_source, original_len, raw_budget)
+        else {
+            return false;
+        };
+        self.output = Some(preview);
+        self.truncated = Some(true);
+        self.original_bytes = Some(original_len);
+        true
+    }
+}
+
+const PREVIEW_MARKER_PREFIX: &str = "\n... [truncated ";
+const PREVIEW_MARKER_SUFFIX: &str = " bytes] ...\n";
+
+/// Split a previously rendered head+tail preview back into its retained head, retained tail,
+/// and true original byte count. The marker's omitted count must agree with the retained
+/// content so incidental marker-like text in the original output is not mistaken for ours.
+fn split_output_preview(output: &str, declared_original: Option<u64>) -> Option<(&str, &str, u64)> {
+    let mut search = 0usize;
+    while let Some(relative) = output[search..].find(PREVIEW_MARKER_PREFIX) {
+        let start = search + relative;
+        let count_start = start + PREVIEW_MARKER_PREFIX.len();
+        if let Some(suffix_relative) = output[count_start..].find(PREVIEW_MARKER_SUFFIX) {
+            let count_end = count_start + suffix_relative;
+            let count = &output[count_start..count_end];
+            if !count.is_empty() && count.bytes().all(|byte| byte.is_ascii_digit()) {
+                if let Ok(omitted) = count.parse::<u64>() {
+                    let tail_start = count_end + PREVIEW_MARKER_SUFFIX.len();
+                    let head = &output[..start];
+                    let tail = &output[tail_start..];
+                    let retained = (head.len() + tail.len()) as u64;
+                    let original =
+                        declared_original.unwrap_or_else(|| retained.saturating_add(omitted));
+                    if retained.saturating_add(omitted) == original {
+                        return Some((head, tail, original));
+                    }
+                }
+            }
+        }
+        search = start + 1;
+    }
+    None
+}
+
+/// Render a UTF-8-safe head+tail preview no larger than `raw_budget` bytes from the retained
+/// head and tail sources, reporting omitted bytes relative to `original_bytes`.
+fn render_output_preview(
+    head_source: &str,
+    tail_source: &str,
+    original_bytes: u64,
+    raw_budget: usize,
+) -> Option<String> {
+    let marker_reserve = format!("\n... [truncated {original_bytes} bytes] ...\n");
+    if raw_budget < marker_reserve.len() {
+        return None;
+    }
+    let available = raw_budget - marker_reserve.len();
+    let head_budget = available / 2;
+    let tail_budget = available - head_budget;
+    let mut head_end = head_budget.min(head_source.len());
+    while head_end > 0 && !head_source.is_char_boundary(head_end) {
+        head_end -= 1;
+    }
+    let mut tail_start = tail_source.len().saturating_sub(tail_budget);
+    while tail_start < tail_source.len() && !tail_source.is_char_boundary(tail_start) {
+        tail_start += 1;
+    }
+    if std::ptr::eq(head_source.as_ptr(), tail_source.as_ptr()) && head_end > tail_start {
+        return None;
+    }
+    let retained = head_end + (tail_source.len() - tail_start);
+    let omitted = original_bytes.saturating_sub(retained as u64);
+    let preview = format!(
+        "{}\n... [truncated {omitted} bytes] ...\n{}",
+        &head_source[..head_end],
+        &tail_source[tail_start..]
+    );
+    (preview.len() <= raw_budget).then_some(preview)
 }
 
 /// Truncate `text` to at most `limit` UTF-8 bytes, keeping a head and tail around an explicit
