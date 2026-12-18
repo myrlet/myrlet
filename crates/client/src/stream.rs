@@ -33,7 +33,9 @@ pub fn connect(mut response: reqwest::Response) -> EventStream {
                     Ok(Some(chunk)) => chunk,
                     Ok(None) => return,
                     Err(error) => {
-                        let _ = tx.send(Err(ClientError::Transport(error.to_string()))).await;
+                        let _ = tx
+                            .send(Err(ClientError::Transport(http_transport::transport_message(error))))
+                            .await;
                         return;
                     }
                 }

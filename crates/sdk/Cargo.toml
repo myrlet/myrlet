@@ -9,6 +9,7 @@ repository.workspace = true
 bytes = "1"
 futures.workspace = true
 protocol.workspace = true
+http-transport.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 rustls-pki-types.workspace = true
@@ -21,7 +22,6 @@ tokio-tungstenite.workspace = true
 tracing.workspace = true
 url.workspace = true
 uuid.workspace = true
-webpki-roots.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
