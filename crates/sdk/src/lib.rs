@@ -4,7 +4,9 @@
 //!
 //! For third-party use, construct transports through [`setup::HubEndpoint`], which validates
 //! the Hub URL, binds one Worker credential to that origin, and builds verified TLS/HTTP
-//! policy with no redirects or environment proxy. The lower-level `HubReporter::new`,
+//! policy with no redirects or environment proxy. It logs the non-loopback plaintext warning
+//! through `tracing` and exposes [`setup::HubEndpoint::plaintext_warning`] for embedders
+//! without a subscriber. The lower-level `HubReporter::new`,
 //! `session::connect_and_register`, and `tls` builders are raw primitives whose callers must
 //! enforce those same origin, credential, and transport preconditions themselves.
 //!
