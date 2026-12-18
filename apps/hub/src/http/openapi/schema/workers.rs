@@ -169,6 +169,7 @@ fn snapshot_worker() -> Node {
             "revoked",
             "approval",
             "permissionTier",
+            "draining",
             "lastSeenAtMs",
             "activeTasks",
             "inventory",
@@ -182,6 +183,7 @@ fn snapshot_worker() -> Node {
             ("revoked", boolean_schema()),
             ("approval", ref_("WorkerApprovalStatus")),
             ("permissionTier", ref_("PermissionTier")),
+            ("draining", boolean_schema()),
             ("lastSeenAtMs", nullable_uint64()),
             ("activeTasks", uint64()),
             ("inventory", nullable_ref("WorkerInventory")),
@@ -206,6 +208,7 @@ fn snapshot_task_summary() -> Node {
                     "dependencies",
                     "blockedBy",
                     "spaceId",
+                    "priority",
                     "title",
                     "createdAtMs",
                     "updatedAtMs",
@@ -231,6 +234,7 @@ fn snapshot_task_summary() -> Node {
                     ("dependencies", array_of(ref_("Dependency"))),
                     ("blockedBy", array_of(ref_("BlockingDependency"))),
                     ("spaceId", ref_("SpaceId")),
+                    ("priority", ref_("TaskPriority")),
                     ("title", string_schema()),
                     ("createdAtMs", int64()),
                     ("updatedAtMs", int64()),
@@ -452,17 +456,19 @@ fn worker_update_request() -> Node {
         &[
             ("permissionTier", ref_("PermissionTier")),
             ("name", string_schema()),
+            ("draining", boolean_schema()),
         ],
     )
 }
 
 fn worker_update_response() -> Node {
     object(
-        &["workerId", "permissionTier", "name"],
+        &["workerId", "permissionTier", "name", "draining"],
         &[
             ("workerId", ref_("WorkerId")),
             ("permissionTier", ref_("PermissionTier")),
             ("name", nullable_string()),
+            ("draining", boolean_schema()),
         ],
     )
 }

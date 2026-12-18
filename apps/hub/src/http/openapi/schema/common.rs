@@ -213,6 +213,11 @@ fn enums() -> Vec<Schema> {
             "Whether a Task executes work or groups sibling Tasks.",
         ),
         (
+            "TaskPriority",
+            &["low", "normal", "high"],
+            "Claim ordering priority; omitted means `normal`.",
+        ),
+        (
             "CoordinationState",
             &["pending", "active", "finished"],
             "Derived state of a coordination Task.",

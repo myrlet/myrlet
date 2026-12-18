@@ -340,6 +340,20 @@ fn tool_call_data() -> Node {
             ("name", string_schema()),
             ("input", json_value()),
             ("output", string_schema()),
+            (
+                "truncated",
+                describe(
+                    boolean_schema(),
+                    "Set when `output` is a bounded preview of oversized tool output.",
+                ),
+            ),
+            (
+                "originalBytes",
+                describe(
+                    uint64(),
+                    "Original UTF-8 byte length of the tool output before preview truncation.",
+                ),
+            ),
         ],
     )
 }

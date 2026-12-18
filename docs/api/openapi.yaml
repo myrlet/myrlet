@@ -5697,6 +5697,9 @@ components:
             "$ref": "#/components/schemas/Dependency"
         spaceId:
           "$ref": "#/components/schemas/SpaceId"
+        priority:
+          "$ref": "#/components/schemas/TaskPriority"
+          description: "Claim ordering priority; omitted means unchanged."
         tags:
           type: "array"
           items:
@@ -5905,6 +5908,9 @@ components:
               "$ref": "#/components/schemas/SpaceId"
             -
               type: "null"
+        priority:
+          "$ref": "#/components/schemas/TaskPriority"
+          description: "Default claim priority a Task submitted from this Role inherits when it omits one."
         tags:
           type: "array"
           items:
@@ -6069,6 +6075,7 @@ components:
         - "description"
         - "promptKey"
         - "spaceId"
+        - "priority"
         - "tags"
         - "routing"
         - "execution"
@@ -6089,6 +6096,9 @@ components:
               "$ref": "#/components/schemas/SpaceId"
             -
               type: "null"
+        priority:
+          "$ref": "#/components/schemas/TaskPriority"
+          description: "Default claim priority a Task submitted from this Role inherits when it omits one."
         tags:
           type: "array"
           items:
@@ -6438,6 +6448,7 @@ components:
             - "dependencies"
             - "blockedBy"
             - "spaceId"
+            - "priority"
             - "title"
             - "createdAtMs"
             - "updatedAtMs"
@@ -6484,6 +6495,8 @@ components:
                 "$ref": "#/components/schemas/BlockingDependency"
             spaceId:
               "$ref": "#/components/schemas/SpaceId"
+            priority:
+              "$ref": "#/components/schemas/TaskPriority"
             title:
               type: "string"
             createdAtMs:
@@ -6555,6 +6568,7 @@ components:
         - "revoked"
         - "approval"
         - "permissionTier"
+        - "draining"
         - "lastSeenAtMs"
         - "activeTasks"
         - "inventory"
@@ -6572,6 +6586,8 @@ components:
           "$ref": "#/components/schemas/WorkerApprovalStatus"
         permissionTier:
           "$ref": "#/components/schemas/PermissionTier"
+        draining:
+          type: "boolean"
         lastSeenAtMs:
           type:
             - "integer"
@@ -6996,6 +7012,9 @@ components:
             "$ref": "#/components/schemas/Dependency"
         spaceId:
           "$ref": "#/components/schemas/SpaceId"
+        priority:
+          "$ref": "#/components/schemas/TaskPriority"
+          description: "Claim ordering priority; omitted means `normal`."
         tags:
           type: "array"
           items:
@@ -7138,6 +7157,13 @@ components:
             - "string"
             - "null"
           description: "Opaque continuation cursor; `null` on the last page."
+    TaskPriority:
+      type: "string"
+      enum:
+        - "low"
+        - "normal"
+        - "high"
+      description: "Claim ordering priority; omitted means `normal`."
     TaskReadResponse:
       oneOf:
         -
@@ -7552,6 +7578,14 @@ components:
           description: "Any JSON value."
         output:
           type: "string"
+        truncated:
+          type: "boolean"
+          description: "Set when `output` is a bounded preview of oversized tool output."
+        originalBytes:
+          type: "integer"
+          format: "int64"
+          minimum: 0
+          description: "Original UTF-8 byte length of the tool output before preview truncation."
     TriggerTaskRequest:
       type: "object"
       properties: {}
@@ -7926,12 +7960,15 @@ components:
           "$ref": "#/components/schemas/PermissionTier"
         name:
           type: "string"
+        draining:
+          type: "boolean"
     WorkerUpdateResponse:
       type: "object"
       required:
         - "workerId"
         - "permissionTier"
         - "name"
+        - "draining"
       properties:
         workerId:
           "$ref": "#/components/schemas/WorkerId"
@@ -7941,6 +7978,8 @@ components:
           type:
             - "string"
             - "null"
+        draining:
+          type: "boolean"
     WorkerUsage:
       type: "object"
       required:

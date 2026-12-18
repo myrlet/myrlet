@@ -189,6 +189,13 @@ fn task_definition() -> Node {
                 ("sourceTaskId", nullable_ref("TaskId")),
                 ("dependencies", array_of(ref_("Dependency"))),
                 ("spaceId", ref_("SpaceId")),
+                (
+                    "priority",
+                    describe(
+                        ref_("TaskPriority"),
+                        "Claim ordering priority; omitted means `normal`.",
+                    ),
+                ),
                 ("tags", array_of(string_schema())),
                 (
                     "title",
@@ -293,6 +300,13 @@ fn pending_task_update() -> Node {
             &[
                 ("dependencies", array_of(ref_("Dependency"))),
                 ("spaceId", ref_("SpaceId")),
+                (
+                    "priority",
+                    describe(
+                        ref_("TaskPriority"),
+                        "Claim ordering priority; omitted means unchanged.",
+                    ),
+                ),
                 ("tags", array_of(string_schema())),
                 ("title", string_schema()),
                 ("prompt", string_schema()),

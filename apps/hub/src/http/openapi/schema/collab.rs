@@ -635,6 +635,7 @@ fn role_record() -> Node {
             "description",
             "promptKey",
             "spaceId",
+            "priority",
             "tags",
             "routing",
             "execution",
@@ -646,6 +647,13 @@ fn role_record() -> Node {
             ("description", string_schema()),
             ("promptKey", nullable_string()),
             ("spaceId", nullable_ref("SpaceId")),
+            (
+                "priority",
+                describe(
+                    ref_("TaskPriority"),
+                    "Default claim priority a Task submitted from this Role inherits when it omits one.",
+                ),
+            ),
             ("tags", array_of(string_schema())),
             ("routing", ref_("TaskRouting")),
             ("execution", ref_("TaskExecution")),
@@ -667,6 +675,13 @@ fn put_role_request() -> Node {
             ("description", string_schema()),
             ("promptKey", nullable_string()),
             ("spaceId", nullable_ref("SpaceId")),
+            (
+                "priority",
+                describe(
+                    ref_("TaskPriority"),
+                    "Default claim priority a Task submitted from this Role inherits when it omits one.",
+                ),
+            ),
             ("tags", array_of(string_schema())),
             ("routing", ref_("TaskRouting")),
             ("execution", ref_("TaskExecution")),

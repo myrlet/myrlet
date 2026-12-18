@@ -48,6 +48,10 @@ const NON_HTTP_WIRE_TYPES: &[(&str, &str)] = &[
         "decoded query parameters, documented on uploadArtifact",
     ),
     (
+        "BackupSummary",
+        "compact Hub-local backup receipt in the local Admin CLI reply",
+    ),
+    (
         "CapabilityChangedPayload",
         "SSE/WS invalidation event payload",
     ),
