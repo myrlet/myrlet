@@ -225,6 +225,16 @@ myrlet --json close <修复 ID> 和 myrlet --json close <评审 ID>，继续等�
 - **Worker 离线或缺少 Progress**：缺少 Progress 不是失败或终止。检查任务的 `updatedAtMs` 和 `activityCount`（`myrlet --json show <task-id>`），或读取 Activity 时间线（`myrlet --json activity <task-id>`），然后决定是等待、取消，还是创建一个单独的重试任务。
 - **取消**：`cancelled` 对任务立即成为终态，不证明远程进程或副作用已停止。它之后也绝不会变成 `finished`，claim 会保留到 Worker 确认 Finish。
 
+## 低噪 Owner 协调与 Space 协作
+
+在并发任务较多的车队里（例如并行只读审计或多轮开发/审查交接），如果 Owner 在每一次 Round 结算时都被唤醒并重读全量任务列表，会话上下文会迅速膨胀。建议把 Owner 循环收口到高信噪比事件上：
+
+- **点对点协作就绪时优先等待 Inbox**：当开发与审查任务通过 `append` 直接交接、且 `auto` 任务通过 `--depends-on` 自动接力时，活跃 Owner 回合可优先阻塞在 `myrlet --json watch --until inbox --timeout 300`（配合 `--after <inboxCursor>`）。仅将真正需要 Owner 或维护者介入的事件（`[merged]`、`[blocked]`、`[partial]`、`[decision-needed]` 或执行器硬故障）发入 Inbox。
+- **把超时作为轻量兜底，避免全量刷屏**：有界等待超时且无新 Inbox 消息时，仅核对未终结任务（`myrlet --json list tasks --status running,idle,held,closing`），不要反复拉取几十条历史 `finished` 任务。
+- **要求 `auto` 任务对部分完成/环境受阻显式上报**：`finished` 只表示执行结束，不代表外部验收全部通过。在任务或 Space Prompt 中约定：只要遇到环境或登录阻断导致核心验收未完成，即使 `completionPolicy` 为 `auto`，也必须发 `[blocked]` 或 `[partial]` 到 Inbox，方便 Owner 及时介入。
+- **按波次重置长 Owner 会话**：一个协调批次全部排空、只剩空闲常驻审查任务时，整理简洁交接并开启新的 Owner 会话，避免长上下文漂移。
+- **规划中的 Space 协作架构**：静态 **Role**（岗位模板）与可读 `@handle`、**Space Chat**（日常同行交接留在群聊、仅 `@owner` 进入 Inbox）以及协调层专属 **`Hub Memory` / `Space Memory` / `Space Board`** 的目标契约见 [Space 协作、Role 与协调文档](../../architecture/collaboration.md)。
+
 ## 最小操作规则
 
 - 一个任务在 `prompt` 中承载一个目标；可复用的指令属于作用域 Prompt，并在 claim 时被捕获，而不是复制到每个任务中。用 `myrlet update prompt:<id> --file <file>`（需要 Admin 凭据）编辑 Prompt，并用 `myrlet show prompt:<id>` 确认；已领取任务保留其快照，因此要给活动任务发送规则变更，应使用 `append`。独立命名 key（例如 `review`）可由 Owner 显式用 `myrlet show prompt:review` 读取并在提交时写入 prompt，但永远不会被自动捕获或注入。要求执行 Harness（在 Hub 或 Space Prompt 中）把确切的文件坐标、分支/提交引用和结论写入 `result.md`，并用 `myrlet attach` 注册补丁或文件，以便后续工作在全新 Session 中快速开始。参见[作用域 Prompt 与 Context](../../architecture/context.md)和 [Hub 与 Worker 管理](hub-worker-management.md)。

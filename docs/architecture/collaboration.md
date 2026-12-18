@@ -1,0 +1,98 @@
+# Space Collaboration, Roles, and Coordinator Documents
+
+> **Status: Target architecture contract (approved directions awaiting implementation).**
+>
+> This chapter owns the normative target design for three closely related Space-level capabilities tracked in [#389](https://github.com/myrlet/myrlet/issues/389) (Roles & handles), [#386](https://github.com/myrlet/myrlet/issues/386) (Space Chat & unified `messages`), and [#391](https://github.com/myrlet/myrlet/issues/391) (Coordinator-only Hub Memory, Space Memory, and Space Board). Commands, routes, and tables defined here take effect only as their corresponding implementation PRs land; current shipped behavior remains governed by [Hub API](hub-api.md) and the [CLI reference](../../skills/myrlet/references/cli.md).
+
+## Roles and Readable Handles
+
+Track: [#389](https://github.com/myrlet/myrlet/issues/389).
+
+### Retirement of legacy Worker `roles` / `preferredRole`
+
+The legacy Hub-stored `workers.roles_json` attribute and `TaskRouting.preferredRole` (`--preferred-role`) soft-routing field are retired and removed. A single term **Role** now means a static **Task Blueprint / Profile**, avoiding dual meanings.
+
+### Model: `Named Prompt → Role → Task Instance`
+
+A **Role** is a static, Hub-stored Task creation template that bundles reusable submission defaults so operators and Owners can instantiate or scale standing roles (for example, a PR reviewer or engineering developer) in one command without repeating routing, executor, model, completion policy, and prompt flags:
+
+| Field | Meaning |
+| --- | --- |
+| `name` | Canonical slug primary key (e.g., `pr-reviewer`, `rust-dev`). |
+| `description` | Optional human-readable summary. |
+| `promptKey` | Optional reference to an independent [Named Prompt](context.md#scoped-prompts) in `prompts` (e.g., `review-web`). |
+| `spaceId` | Optional default Space (`spaces.id`). |
+| `tags` | Default tags merged at submit time (automatically includes `role:<name>`). |
+| `routing` | Default `TaskRouting` (`requiredCapabilities`, `preferredWorkerId`, `preferredExecutorKind`, `preferredModel`). |
+| `execution` | Default `TaskExecution` (`completionPolicy`, `timeoutSeconds`). |
+
+- **Submit-time resolution only:** When a Task is submitted with `role`, Hub fills omitted fields from the Role and composes the Task prompt from `promptKey` plus any task-specific prompt body. Once created, the Task is an ordinary Task with its own immutable snapshot; later edits to the Role affect only newly submitted Tasks.
+- **No reconciler or replica manager:** Roles never manage replica counts, auto-respawn Tasks on Worker restart, or perform Hub-side stateful load balancing across instances. Scaling capacity simply submits another Task from the same Role.
+
+### Readable Task Handles
+
+- `TaskDefinition` and `tasks` gain an optional `handle` (e.g., `review-a`, `pr-reviewer-1`).
+- Uniqueness is enforced per Space across **non-terminal** Tasks only (`WHERE handle IS NOT NULL AND status NOT IN ('finished', 'cancelled')`), so a handle may be cleanly reused once its prior Task finishes or is cancelled.
+- Handles provide human- and Agent-friendly addressing in Space Chat without replacing canonical 16-character `taskId` values as the durable identity.
+
+## Space Chat and Unified `messages`
+
+Track: [#386](https://github.com/myrlet/myrlet/issues/386).
+
+### Single Source of Truth (Zero Dual-Write)
+
+Rather than adding a second message table beside `inbox_messages`, `inbox_messages` evolves into one unified **`messages`** table (`msg_...` IDs) with two filtered views:
+
+| View | Filter | Audience |
+| --- | --- | --- |
+| **Space Chat** | `WHERE space_id = ? AND visibility = 'space'` | Admin, Owner-tier, and Workers with `read` / `collaborate` on that Space. |
+| **Shared Inbox** | `WHERE in_inbox = 1` | Admin and Owner-tier only (unchanged from [Authorization — Inbox authority](authorization.md#inbox-authority)). |
+
+Key additions on `messages`:
+- `space_id` (`NOT NULL REFERENCES spaces(id) ON DELETE CASCADE`)
+- `sender_kind` (`'task' | 'admin'`, with `CHECK` enforcing `task_id` + `sender_worker_id` presence iff `sender_kind = 'task'`)
+- `mentions_json` and `deliveries_json` (per-mention receipt: `appended`, `skipped_finished`, `inbox`, `rate_limited`, `rejected`, plus optional `requestId`)
+- `in_inbox` (`0 | 1`) and `visibility` (`'space' | 'inbox_only'`, default `'space'`)
+- `inbox_answers` keeps its foreign key to `messages(id)` unchanged, so `#353` one-shot decision responses work seamlessly for `@owner` messages posted in Space Chat.
+
+### Three Hard Routing Rules
+
+1. **No `@mention` (passive log only):** Persists to the Space timeline (`in_inbox = 0`, `deliveries = []`) and wakes no Task. **`@all` / broadcast is explicitly excluded** to prevent broadcast storms and runaway token spend.
+2. **`@task:<id>` or `@<handle>` (Task-to-Task delivery):** Resolves the target Task within the same Space.
+   - If the target is `finished` or `cancelled`, records `skipped_finished` without failing the post.
+   - If the target is live (`starting`, `running`, `idle`, `closing`), applies a lightweight anti-ping-pong rate guard and forwards through the existing `control_relay` `append` path with deterministic `requestId = chat_<msg_id>_<target_id>` and a Hub-verified provenance header (`[from task:<id> (@<handle>)]`).
+3. **`@owner` / `@admin` (Inbox projection):** Sets `in_inbox = 1` on the same row. Preserves [#326](https://github.com/myrlet/myrlet/issues/326) (no automatic Owner process wake-up) and [#353](https://github.com/myrlet/myrlet/issues/353) (no threaded Inbox chat; optional one-shot decision/answer).
+
+### Guardrails and Owner Context Reduction
+
+- **No automatic full-history injection:** A mentioned Task receives only the specific message that mentioned it. Reading recent Space Chat history is an explicit, bounded read (`GET /v1/spaces/{id}/messages?limit=N&before=...`, default 20, max 50).
+- **Task sender provenance:** Task-originated posts require an active Worker claim on `task_id` and Space `collaborate` authority, matching [#342](https://github.com/myrlet/myrlet/pull/342).
+- **Low-noise Owner coordination:** Routine peer handoffs (e.g., Dev ↔ Reviewer `[review-requested]`, `[changes-requested]`, `[approved]`) and autonomous `auto` DAG progress stay in Space Chat without `@owner`, keeping them out of the shared Inbox. Only escalation events (`[merged]`, `[blocked]`, `[partial]`, `[decision-needed]`, hard failures) mention `@owner` so an online Owner can run on `myrlet --json watch --until inbox --timeout 300` instead of waking on every fleet Round settlement.
+
+## Coordinator-Only Memory and Space Board
+
+Track: [#391](https://github.com/myrlet/myrlet/issues/391).
+
+### Three Fixed Markdown Slots
+
+To keep living project views and cross-session Owner continuity inside Hub without building a multi-page Wiki or tying Hub to any single domain (coding, writing, research, ops), Hub provides three fixed, bounded Markdown document slots (`≤ 64 KiB` UTF-8 each):
+
+| Slot ID | Scope | Purpose |
+| --- | --- | --- |
+| `hub:memory` | Hub-wide (`space_id IS NULL`) | Cross-Space coordinator memory, operational observations, and Owner continuity across sessions/machines. |
+| `space:<id>:board` | Per-Space | One living Markdown status/overview board per Space (first-class Space Dashboard view). |
+| `space:<id>:memory` | Per-Space | Distilled long-term Space decisions, facts, and lessons (not raw execution logs). |
+
+### Authorization, Optimistic Locking, and 5-Revision History
+
+- **Coordinator-only access:** Both reads and writes require **`Admin` or `Owner-tier` Worker** (authorized before DB lookup to avoid 403/404 existence oracles). Ordinary execution Workers receive `403 Forbidden`, and these documents are **never** auto-injected into Task Context.
+- **Optimistic locking:** `PUT /v1/documents/{id}` requires `expectedRevision` (with `0` for an uninitialized slot). A stale revision returns `409 Conflict` with the current revision so concurrent coordinator edits never silently overwrite each other.
+- **Bounded 5-revision rollback:** Inside the same SQLite write transaction, the previous revision (when present) is archived into `document_revisions` and pruned to retain at most the **5 most recent prior revisions** per document (`GET /v1/documents/{id}/revisions`).
+- **Lifecycle & wakeup hygiene:** Space-scoped documents cascade-delete with their Space (`ON DELETE CASCADE`). Document writes never invalidate Worker claim refusals.
+
+## Explicit Non-Goals
+
+- No Worker-to-Worker mailboxes (all addressing is Task-level or Owner/Admin Inbox).
+- No `@all` or implicit Space-wide broadcast wake-ups.
+- No Hub-managed Role replica pools, auto-respawn reconcilers, or stateful load balancing.
+- No multi-page Space Wiki, arbitrary file trees, or automatic injection of Board/Memory into ordinary execution Tasks.
