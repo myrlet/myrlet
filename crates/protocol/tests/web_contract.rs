@@ -8,10 +8,13 @@
 use std::path::PathBuf;
 
 use protocol::{
-    ActivityItem, ActivityPage, CancelState, CoordinationState, ExecutorKind, GlobalSnapshot,
-    HubEventEnvelope, PermissionTier, RoundDetail, RoundEndReason, RoundPage, RoundStats,
-    RoundSummary, RunEndOutcome, SnapshotTaskSummary, TaskCursor, TaskKind, TaskListResponse,
-    TaskReadResponse, TaskRecord, TaskState, TaskStatus, WorkerApprovalStatus, WorkerInventory,
+    ActivityItem, ActivityPage, CancelState, CapabilityListResponse, CoordinationState,
+    ErrorResponse, ExecutorKind, GlobalSnapshot, HubEventEnvelope, InboxCursor, InboxPage,
+    PermissionTier, Prompt, PromptListResponse, RoundDetail, RoundEndReason, RoundPage, RoundStats,
+    RoundSummary, RunEndOutcome, SecurityTrustSettings, SnapshotTaskSummary, SpaceAccessLevel,
+    SpaceGrantListResponse, SpaceListResponse, TaskCursor, TaskEligibility, TaskKind,
+    TaskListResponse, TaskReadResponse, TaskRecord, TaskState, TaskStatus, WorkerApprovalStatus,
+    WorkerDetailView, WorkerInventory,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -294,4 +297,113 @@ fn round_detail_fixture_matches_the_flattened_rust_wire_shape() {
         detail.result.as_deref(),
         Some("# Round 1\n\nVerification complete.")
     );
+}
+
+#[test]
+fn inbox_page_fixture_matches_the_rust_wire_shape() {
+    let page: InboxPage = assert_round_trip("inbox-page.json");
+    assert_eq!(page.messages.len(), 2);
+    assert!(page.messages[0].read_at_ms.is_none());
+    assert_eq!(page.messages[1].read_at_ms, Some(1_797_120_350_000));
+    for message in &page.messages {
+        // The current Web contract covers shared notice messages only; decision
+        // lifecycle fields stay absent until the Web response surface is added.
+        assert!(message.decision.is_none());
+        assert!(message.answer.is_none());
+        assert!(message.withdrawn_at_ms.is_none());
+    }
+    let cursor = InboxCursor::decode(page.next_cursor.as_deref().expect("a next cursor"))
+        .expect("the Inbox cursor decodes");
+    let last = page.messages.last().expect("a last message");
+    assert_eq!(cursor.created_at_ms, last.created_at_ms);
+    assert_eq!(cursor.id, last.id);
+}
+
+#[test]
+fn task_eligibility_fixture_matches_the_rust_wire_shape() {
+    let eligibility: TaskEligibility = assert_round_trip("task-eligibility.json");
+    assert!(!eligibility.claimable);
+    assert_eq!(eligibility.blocked_by.len(), 1);
+    assert_eq!(eligibility.blocked_by[0].status, TaskStatus::Running);
+    assert_eq!(eligibility.diagnostics.online_eligible_worker_count, 1);
+    assert_eq!(eligibility.diagnostics.missing_capabilities, ["docker"]);
+    assert_eq!(
+        eligibility.diagnostics.worker_with_preferred_role_online,
+        Some(false)
+    );
+    assert_eq!(
+        eligibility
+            .diagnostics
+            .worker_with_preferred_executor_kind_online,
+        Some(true)
+    );
+    assert_eq!(eligibility.diagnostics.queued_for_ms, Some(120_000));
+}
+
+#[test]
+fn worker_detail_fixture_matches_the_rust_wire_shape() {
+    let detail: WorkerDetailView = assert_round_trip("worker-detail.json");
+    assert_eq!(detail.worker.worker_id.as_str(), "0123456789ABCDEF");
+    assert_eq!(detail.worker.permission_tier, PermissionTier::Owner);
+    assert_eq!(detail.worker.name.as_deref(), Some("builder"));
+    assert_eq!(detail.created_at_ms, Some(1_797_110_000_000));
+    assert_eq!(detail.rotated_at_ms, Some(1_797_120_000_000));
+    assert_eq!(
+        detail.claimable_task_ids,
+        [protocol::TaskId::new("ABCDEFGHJKMNPQ03").unwrap()]
+    );
+}
+
+#[test]
+fn space_fixtures_match_the_rust_wire_shape() {
+    let spaces: SpaceListResponse = assert_round_trip("space-list.json");
+    assert_eq!(spaces.spaces.len(), 2);
+    assert_eq!(spaces.spaces[0].id.as_str(), "general");
+    assert_eq!(spaces.spaces[1].name, "Release");
+
+    let grants: SpaceGrantListResponse = assert_round_trip("space-grants.json");
+    assert_eq!(grants.space_id.as_str(), "release");
+    assert_eq!(grants.grants.len(), 2);
+    assert_eq!(grants.grants[0].level, SpaceAccessLevel::Collaborate);
+    assert_eq!(grants.grants[1].level, SpaceAccessLevel::Read);
+    assert!(grants
+        .grants
+        .iter()
+        .all(|grant| grant.space_id == grants.space_id));
+}
+
+#[test]
+fn management_fixtures_match_the_rust_wire_shape() {
+    let capabilities: CapabilityListResponse = assert_round_trip("capabilities.json");
+    assert_eq!(capabilities.capabilities.len(), 2);
+    assert_eq!(capabilities.capabilities[0].name, "docker");
+
+    let prompts: PromptListResponse = assert_round_trip("prompts.json");
+    assert_eq!(prompts.prompts.len(), 2);
+    assert_eq!(prompts.prompts[0].id, "hub");
+    assert!(prompts.prompts[0].is_default);
+    assert_eq!(prompts.prompts[1].byte_length, 64);
+    assert!(!prompts.prompts[1].is_default);
+
+    let prompt: Prompt = assert_round_trip("prompt-record.json");
+    assert_eq!(prompt.id, "space:release");
+    assert_eq!(prompt.text, "Follow the release checklist.");
+
+    let trust: SecurityTrustSettings = assert_round_trip("security-trust.json");
+    assert!(trust.require_worker_approval);
+}
+
+#[test]
+fn error_fixture_matches_the_rust_wire_shape() {
+    let error: ErrorResponse = assert_round_trip("error.json");
+    assert_eq!(error.error, "Forbidden");
+    assert_eq!(
+        error.hint.as_deref(),
+        Some("Sign in with an Admin credential")
+    );
+    assert_eq!(error.required_tier.as_deref(), Some("admin"));
+    assert_eq!(error.current_tier.as_deref(), Some("owner"));
+    assert!(error.field.is_none());
+    assert!(error.param.is_none());
+    assert!(error.request_id.is_none());
 }

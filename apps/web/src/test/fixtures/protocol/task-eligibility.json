@@ -1,0 +1,18 @@
+{
+  "taskId": "ABCDEFGHJKMNPQ03",
+  "claimable": false,
+  "blockedBy": [
+    {
+      "taskId": "ABCDEFGHJKMNPQ02",
+      "status": "running",
+      "condition": "finished"
+    }
+  ],
+  "diagnostics": {
+    "onlineEligibleWorkerCount": 1,
+    "missingCapabilities": ["docker"],
+    "workerWithPreferredRoleOnline": false,
+    "workerWithPreferredExecutorKindOnline": true,
+    "queuedForMs": 120000
+  }
+}

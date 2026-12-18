@@ -1,0 +1,20 @@
+{
+  "prompts": [
+    {
+      "id": "hub",
+      "name": "myrlet",
+      "byteLength": 2048,
+      "isDefault": true,
+      "createdAtMs": 1797120000000,
+      "updatedAtMs": 1797120000000
+    },
+    {
+      "id": "space:release",
+      "name": "release",
+      "byteLength": 64,
+      "isDefault": false,
+      "createdAtMs": 1797120001000,
+      "updatedAtMs": 1797120002000
+    }
+  ]
+}

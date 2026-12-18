@@ -20,37 +20,58 @@ import { describe, expect, it } from "vitest";
 import type {
   ActivityKind,
   CancelState,
+  CapabilityListResponse,
   CoordinationState,
+  ErrorResponse,
   ExecutorKind,
   GlobalSnapshot,
   HubEventEnvelope,
   HubEventKind,
+  InboxPage,
   MetricScope,
   MetricsFreshness,
   PermissionTier,
+  PromptListResponse,
+  PromptRecord,
   RoundDetail,
   RoundEndReason,
   RoundPage,
+  SecurityTrustSettings,
   SnapshotTaskSummary,
+  SpaceAccessLevel,
+  SpaceGrantList,
+  SpaceListResponse,
   TaskActivityResponse,
+  TaskEligibility,
   TaskListResponse,
   TaskReadResponse,
   TaskRecord,
   TaskStatus,
   WorkerApprovalStatus,
+  WorkerDetail,
   WorkerInventory,
 } from "../api/types";
 
 import activityFixture from "./fixtures/protocol/activity-page.json";
+import capabilitiesFixture from "./fixtures/protocol/capabilities.json";
+import errorFixture from "./fixtures/protocol/error.json";
 import hubEventFixtures from "./fixtures/protocol/hub-event.json";
+import inboxPageFixture from "./fixtures/protocol/inbox-page.json";
+import promptRecordFixture from "./fixtures/protocol/prompt-record.json";
+import promptsFixture from "./fixtures/protocol/prompts.json";
 import roundDetailFixture from "./fixtures/protocol/round-detail.json";
 import roundPageFixture from "./fixtures/protocol/round-page.json";
+import securityTrustFixture from "./fixtures/protocol/security-trust.json";
 import snapshotFixture from "./fixtures/protocol/snapshot.json";
 import snapshotTaskSummaryFixture from "./fixtures/protocol/snapshot-task-summary.json";
+import spaceGrantsFixture from "./fixtures/protocol/space-grants.json";
+import spaceListFixture from "./fixtures/protocol/space-list.json";
+import taskEligibilityFixture from "./fixtures/protocol/task-eligibility.json";
 import taskListFixture from "./fixtures/protocol/task-list.json";
 import taskReadFixtures from "./fixtures/protocol/task-read.json";
 import coordinationFixture from "./fixtures/protocol/task-record-coordination.json";
 import taskRecordFixture from "./fixtures/protocol/task-record.json";
+import workerDetailFixture from "./fixtures/protocol/worker-detail.json";
 import workerInventoryFixture from "./fixtures/protocol/worker-inventory.json";
 
 /** The target interface with every leaf widened for a JSON import. */
@@ -79,6 +100,16 @@ const workerInventory: WireShape<WorkerInventory> = workerInventoryFixture;
 const taskReads: readonly WireShape<TaskReadResponse>[] = taskReadFixtures;
 const roundPage: WireShape<RoundPage> = roundPageFixture;
 const roundDetail: WireShape<RoundDetail> = roundDetailFixture;
+const inboxPage: WireShape<InboxPage> = inboxPageFixture;
+const taskEligibility: WireShape<TaskEligibility> = taskEligibilityFixture;
+const workerDetail: WireShape<WorkerDetail> = workerDetailFixture;
+const spaceList: WireShape<SpaceListResponse> = spaceListFixture;
+const spaceGrants: WireShape<SpaceGrantList> = spaceGrantsFixture;
+const capabilities: WireShape<CapabilityListResponse> = capabilitiesFixture;
+const prompts: WireShape<PromptListResponse> = promptsFixture;
+const promptRecord: WireShape<PromptRecord> = promptRecordFixture;
+const securityTrust: WireShape<SecurityTrustSettings> = securityTrustFixture;
+const errorBody: WireShape<ErrorResponse> = errorFixture;
 
 /**
  * Every Hub event kind the store can publish. The typed record fails
@@ -195,6 +226,11 @@ const ACTIVITY_KINDS: Record<ActivityKind, true> = {
   error: true,
   unknown: true,
   output: true,
+};
+
+const SPACE_ACCESS_LEVELS: Record<SpaceAccessLevel, true> = {
+  read: true,
+  collaborate: true,
 };
 
 function expectLiteral<T extends string>(
@@ -494,5 +530,106 @@ describe("protocol fixtures match the Web wire interfaces", () => {
     expect(kinds.has("task.lifecycle")).toBe(true);
     expect(kinds.has("task.archive")).toBe(true);
     expect(kinds.has("settings.security_trust")).toBe(true);
+  });
+
+  it("InboxPage keeps the shared notice contract and opaque cursor", () => {
+    expect(keysOf(inboxPage)).toEqual(["messages", "nextCursor"]);
+    for (const message of inboxPage.messages) {
+      expect(keysOf(message)).toEqual([
+        "createdAtMs",
+        "id",
+        "markdown",
+        "readAtMs",
+        "senderWorkerId",
+        "taskId",
+      ]);
+      expect(typeof message.createdAtMs).toBe("number");
+      expect(typeof message.markdown).toBe("string");
+    }
+    expect(inboxPage.messages[0].readAtMs).toBeNull();
+    expect(inboxPage.messages[1].readAtMs).toBe(1797120350000);
+    expect(inboxPage.nextCursor).toBe("1797120300000:msg_fedcba9876543210fedcba9876543210");
+  });
+
+  it("TaskEligibility carries blocking dependencies and advisory diagnostics", () => {
+    expect(keysOf(taskEligibility)).toEqual(["blockedBy", "claimable", "diagnostics", "taskId"]);
+    expect(keysOf(taskEligibility.blockedBy[0])).toEqual(["condition", "status", "taskId"]);
+    expect(keysOf(taskEligibility.diagnostics)).toEqual([
+      "missingCapabilities",
+      "onlineEligibleWorkerCount",
+      "queuedForMs",
+      "workerWithPreferredExecutorKindOnline",
+      "workerWithPreferredRoleOnline",
+    ]);
+    expect(taskEligibility.claimable).toBe(false);
+    expect(taskEligibility.diagnostics.queuedForMs).toBe(120000);
+  });
+
+  it("WorkerDetail wraps the shared Worker record with admin-only fields", () => {
+    expect(keysOf(workerDetail)).toEqual([
+      "claimableTaskIds",
+      "createdAtMs",
+      "rotatedAtMs",
+      "worker",
+    ]);
+    expect(keysOf(workerDetail.worker)).toEqual(keysOf(snapshot.workers[0]));
+    expect(keysOf(workerDetail.worker.inventory!)).toEqual(keysOf(workerInventory));
+    expect(workerDetail.claimableTaskIds).toEqual(["ABCDEFGHJKMNPQ03"]);
+  });
+
+  it("Space catalog and grants keep their camelCase wire shapes", () => {
+    expect(keysOf(spaceList)).toEqual(["spaces"]);
+    expect(keysOf(spaceList.spaces[0])).toEqual(["createdAtMs", "id", "name", "updatedAtMs"]);
+    expect(keysOf(spaceGrants)).toEqual(["grants", "spaceId"]);
+    expect(keysOf(spaceGrants.grants[0])).toEqual([
+      "createdAtMs",
+      "level",
+      "spaceId",
+      "updatedAtMs",
+      "workerId",
+    ]);
+    for (const grant of spaceGrants.grants) {
+      expectLiteral(SPACE_ACCESS_LEVELS, grant.level, "SpaceGrant.level");
+    }
+  });
+
+  it("Capability, Prompt and Security Trust DTOs match the Rust wire names", () => {
+    expect(keysOf(capabilities)).toEqual(["capabilities"]);
+    expect(keysOf(capabilities.capabilities[0])).toEqual([
+      "createdAtMs",
+      "description",
+      "name",
+    ]);
+    expect(keysOf(prompts)).toEqual(["prompts"]);
+    expect(keysOf(prompts.prompts[0])).toEqual([
+      "byteLength",
+      "createdAtMs",
+      "id",
+      "isDefault",
+      "name",
+      "updatedAtMs",
+    ]);
+    expect(keysOf(promptRecord)).toEqual([
+      "createdAtMs",
+      "id",
+      "isDefault",
+      "name",
+      "text",
+      "updatedAtMs",
+    ]);
+    expect(keysOf(securityTrust)).toEqual(["requireWorkerApproval"]);
+    expect(promptRecord.text).toBe("Follow the release checklist.");
+  });
+
+  it("ErrorResponse keeps the stable error body and optional correction fields", () => {
+    expect(keysOf(errorBody)).toEqual([
+      "currentTier",
+      "error",
+      "hint",
+      "message",
+      "requiredTier",
+    ]);
+    expect(errorBody.requiredTier).toBe("admin");
+    expect(errorBody.currentTier).toBe("owner");
   });
 });
