@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode, RefCallback } from "react";
 import type { HubClient } from "../api/client";
-import type { SnapshotTaskSummary, TaskRecord, WorkerRecord } from "../api/types";
+import type { InboxTaskSummary, SnapshotTaskSummary, TaskRecord, WorkerRecord } from "../api/types";
 
 import type { TaskRelationIndex } from "../model/taskRelations";
 import { selectTaskPresentation } from "../model/taskPresentation";
@@ -9,6 +9,7 @@ import { useCardFactReads, type CardInvalidationRef } from "./useCardFactReads";
 import type { CardFactsMap, CardRoundsMap } from "./cardFactReads";
 import type { TaskTreeSource } from "../model/taskIndex";
 
+const EMPTY_INBOX_SUMMARY: ReadonlyMap<string, InboxTaskSummary> = new Map();
 const NO_RECORDS: readonly TaskRecord[] = [];
 // Absent means pending. A null entry is a failed read, retried on the next snapshot.
 const Facts = createContext<{
@@ -19,7 +20,14 @@ const Facts = createContext<{
   workerById: ReadonlyMap<string, WorkerRecord>;
   factsById: CardFactsMap;
   roundsById: CardRoundsMap;
-}>({ workers: [], workerById: new Map(), factsById: new Map(), roundsById: new Map() });
+  inboxSummaryByTask: ReadonlyMap<string, InboxTaskSummary>;
+}>({
+  workers: [],
+  workerById: new Map(),
+  factsById: new Map(),
+  roundsById: new Map(),
+  inboxSummaryByTask: EMPTY_INBOX_SUMMARY,
+});
 export const useTaskCardFacts = () => useContext(Facts);
 
 export function useTaskPresentation(task: TaskTreeSource, worker?: WorkerRecord) {
@@ -45,6 +53,7 @@ export function TaskCardFactsProvider({
   client,
   invalidateCardsRef,
   workers,
+  inboxSummaryByTask = EMPTY_INBOX_SUMMARY,
   children,
 }: {
   readonly graph: TaskRelationIndex;
@@ -55,6 +64,7 @@ export function TaskCardFactsProvider({
   readonly selected: TaskRecord | null;
   readonly client: HubClient | null;
   readonly invalidateCardsRef?: CardInvalidationRef;
+  readonly inboxSummaryByTask?: ReadonlyMap<string, InboxTaskSummary>;
   readonly children: ReactNode;
 }) {
   const { factsById, roundsById, observeCard } = useCardFactReads(client, tasks, readingId, selected, tree, invalidateCardsRef);
@@ -65,8 +75,8 @@ export function TaskCardFactsProvider({
     return () => window.clearInterval(timer);
   }, []);
   const context = useMemo(
-    () => ({ graph, nowMs, workers, workerById, factsById, roundsById, observeCard }),
-    [graph, nowMs, workers, workerById, factsById, roundsById, observeCard],
+    () => ({ graph, nowMs, workers, workerById, factsById, roundsById, observeCard, inboxSummaryByTask }),
+    [graph, nowMs, workers, workerById, factsById, roundsById, observeCard, inboxSummaryByTask],
   );
   return <Facts.Provider value={context}>{children}</Facts.Provider>;
 }

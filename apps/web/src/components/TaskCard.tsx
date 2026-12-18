@@ -15,6 +15,7 @@ import { HarnessGlyph, harnessName } from "./workers/WorkerInventory";
 import { DEPENDENCY_LABELS, formatCount, formatDuration, formatRoundStepCounts, formatTimestamp, slotLabel, taskStateMeta } from "../format";
 import { tokenCount } from "../model/triage";
 import type { TaskPresentation } from "../model/taskPresentation";
+import { useTaskCardFacts } from "../state/TaskCardFacts";
 
 export interface TaskCardProps {
   readonly presentation: TaskPresentation;
@@ -334,6 +335,9 @@ export const TaskCard = memo(function TaskCard({
   }
   if (status === "cancelled" && showHistory) facts = m.signal.text;
   if (status === "held") facts = m.requiredCapabilities[0];
+  const { inboxSummaryByTask } = useTaskCardFacts();
+  const inboxSummary = inboxSummaryByTask.get(m.id);
+  const pendingDecisions = inboxSummary?.pendingDecisionCount ?? 0;
   return (
     <div
       className="triage flex min-w-0 flex-1 flex-col text-secondary"
@@ -343,6 +347,15 @@ export const TaskCard = memo(function TaskCard({
     >
       <div className="triage-head">
         <TaskCardStatus state={m} stale={m.signal.tone === "stale"} />
+        {pendingDecisions > 0 && (
+          <span
+            className="inbox-decision-pill"
+            data-state="pending"
+            title={`${pendingDecisions} pending ${pendingDecisions === 1 ? "decision" : "decisions"} in Inbox`}
+          >
+            {pendingDecisions === 1 ? "Decision" : `${pendingDecisions} decisions`}
+          </span>
+        )}
         <span className="triage-agent">
           <CardRuntime model={m} />
           {!slot && worker.kind === "assigned" && worker.workerId && <WorkerMark id={worker.workerId} label={worker.label} osFamily={worker.osFamily} />}

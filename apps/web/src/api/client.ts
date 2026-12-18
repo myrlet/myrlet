@@ -9,6 +9,7 @@
 
 import type {
   AdminCredentialListResponse,
+  AnswerInboxRequest,
   IssueAdminCredentialResponse,
   CapabilityListResponse,
   CreateCapabilityRequest,
@@ -21,6 +22,7 @@ import type {
   GlobalSnapshot,
   InboxMessage,
   InboxPage,
+  InboxSummaryPage,
   PromptListResponse,
   PromptRecord,
   PutSpaceGrantRequest,
@@ -87,8 +89,37 @@ export class HubClient {
     return this.request("GET", "/v1/inbox", { query: { cursor: cursor ?? undefined, limit }, signal });
   }
 
+  getInboxMessage(id: string, signal?: AbortSignal): Promise<InboxMessage> {
+    return this.request("GET", `/v1/inbox/${encodeURIComponent(id)}`, { signal });
+  }
+
+  getInboxSummary(cursor: string | null = null, signal?: AbortSignal, limit?: number): Promise<InboxSummaryPage> {
+    return this.request("GET", "/v1/inbox/summary", { query: { cursor: cursor ?? undefined, limit }, signal });
+  }
+
   setInboxRead(id: string, read: boolean, idempotencyKey: string, signal?: AbortSignal): Promise<InboxMessage> {
     return this.request("PATCH", `/v1/inbox/${encodeURIComponent(id)}`, { body: { read }, idempotencyKey, signal });
+  }
+
+  answerInboxMessage(
+    id: string,
+    request: AnswerInboxRequest,
+    idempotencyKey: string,
+    signal?: AbortSignal,
+  ): Promise<InboxMessage> {
+    return this.request("POST", `/v1/inbox/${encodeURIComponent(id)}/answer`, {
+      body: request,
+      idempotencyKey,
+      signal,
+    });
+  }
+
+  withdrawInboxMessage(id: string, idempotencyKey: string, signal?: AbortSignal): Promise<InboxMessage> {
+    return this.request("PATCH", `/v1/inbox/${encodeURIComponent(id)}`, {
+      body: { withdraw: true },
+      idempotencyKey,
+      signal,
+    });
   }
 
   /* -------------------------------- Reads ------------------------------ */

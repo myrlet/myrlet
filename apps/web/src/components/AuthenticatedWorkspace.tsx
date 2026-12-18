@@ -220,6 +220,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       selected={hub.selectedTask}
       client={hub.clientRef.current}
       invalidateCardsRef={hub.invalidateCardsRef}
+      inboxSummaryByTask={inbox.summaryByTask}
     >
       <ActivityUiCacheProvider>
         <div className="workspace-root" data-hub-offline={hub.connection !== "connected" ? "true" : undefined}>

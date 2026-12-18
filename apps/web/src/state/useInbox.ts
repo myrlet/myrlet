@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { HubClient } from "../api/client";
+import { describeHubError } from "../api/errors";
 import { HubApiError } from "../api/http";
-import type { InboxMessage, InboxPage } from "../api/types";
+import type { AnswerInboxRequest, InboxMessage, InboxPage, InboxTaskSummary } from "../api/types";
 
 interface LoadedInbox extends InboxPage {
   client: HubClient;
@@ -15,6 +16,18 @@ interface Marker {
   error?: string;
 }
 
+interface DecisionAction {
+  id: string;
+  kind: "answer" | "withdraw";
+  payloadKey: string;
+  key: string;
+  error?: string;
+}
+
+function randomIdempotencyKey(): string {
+  return crypto.getRandomValues(new Uint32Array(4)).join("-");
+}
+
 /** The list already contains the full Markdown. Keep a single copy in memory
  * and refresh only the loaded range when the Hub invalidates it. */
 export function useInbox(client: HubClient | null, revision: number, open: boolean, failSession: (client: HubClient) => void) {
@@ -25,6 +38,8 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
   const [error, setError] = useState<"refresh" | "more" | null>(null);
   const [loading, setLoading] = useState(false);
   const [marker, setMarker] = useState<Marker | null>(null);
+  const [decisionAction, setDecisionAction] = useState<DecisionAction | null>(null);
+  const [summaryByTask, setSummaryByTask] = useState<ReadonlyMap<string, InboxTaskSummary>>(() => new Map());
   const write = useRef<AbortController | null>(null);
   const request = useRef<{ controller: AbortController; again: boolean } | null>(null);
 
@@ -34,6 +49,8 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
     setError(null);
     setLoading(false);
     setMarker(null);
+    setDecisionAction(null);
+    setSummaryByTask(new Map());
     return () => {
       request.current?.controller.abort();
       write.current?.abort();
@@ -57,6 +74,8 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
       latest.current = null;
       setPage(null);
       setMarker(null);
+      setDecisionAction(null);
+      setSummaryByTask(new Map());
       setLoading(false);
       setError("refresh");
       return true;
@@ -133,7 +152,7 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
     const read = message.readAtMs === null;
     // getRandomValues is also available when a local Hub is served over HTTP.
     const key = marker?.id === message.id && marker.read === read
-      ? marker.key : crypto.getRandomValues(new Uint32Array(4)).join("-");
+      ? marker.key : randomIdempotencyKey();
     const controller = new AbortController();
     write.current = controller;
     const attempt = { id: message.id, read, key };
@@ -152,14 +171,127 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
     }
   }
 
+  async function answerMessage(message: InboxMessage, payload: AnswerInboxRequest): Promise<boolean> {
+    if (!client || write.current || (decisionAction && !decisionAction.error)) return false;
+    const payloadKey = payload.choiceId != null ? `choice:${payload.choiceId}` : `text:${payload.text ?? ""}`;
+    const key =
+      decisionAction?.id === message.id &&
+      decisionAction.kind === "answer" &&
+      decisionAction.payloadKey === payloadKey
+        ? decisionAction.key
+        : randomIdempotencyKey();
+    const controller = new AbortController();
+    write.current = controller;
+    const attempt: DecisionAction = { id: message.id, kind: "answer", payloadKey, key };
+    setDecisionAction(attempt);
+    try {
+      const updated = await client.answerInboxMessage(message.id, payload, key, controller.signal);
+      if (!controller.signal.aborted && latest.current) {
+        latest.current = {
+          ...latest.current,
+          messages: latest.current.messages.map((item) => (item.id === updated.id ? updated : item)),
+          version: Symbol(),
+        };
+        setPage(latest.current);
+      }
+      setDecisionAction(null);
+      return true;
+    } catch (cause) {
+      if (controller.signal.aborted || rejected(cause)) return false;
+      setDecisionAction({
+        ...attempt,
+        error: describeHubError(cause, "Could not submit the decision answer."),
+      });
+      return false;
+    } finally {
+      if (write.current === controller) {
+        write.current = null;
+        if (!controller.signal.aborted && latest.current) void load();
+      }
+    }
+  }
+
+  async function withdrawMessage(message: InboxMessage): Promise<boolean> {
+    if (!client || write.current || (decisionAction && !decisionAction.error)) return false;
+    const key =
+      decisionAction?.id === message.id && decisionAction.kind === "withdraw"
+        ? decisionAction.key
+        : randomIdempotencyKey();
+    const controller = new AbortController();
+    write.current = controller;
+    const attempt: DecisionAction = { id: message.id, kind: "withdraw", payloadKey: "withdraw", key };
+    setDecisionAction(attempt);
+    try {
+      const updated = await client.withdrawInboxMessage(message.id, key, controller.signal);
+      if (!controller.signal.aborted && latest.current) {
+        latest.current = {
+          ...latest.current,
+          messages: latest.current.messages.map((item) => (item.id === updated.id ? updated : item)),
+          version: Symbol(),
+        };
+        setPage(latest.current);
+      }
+      setDecisionAction(null);
+      return true;
+    } catch (cause) {
+      if (controller.signal.aborted || rejected(cause)) return false;
+      setDecisionAction({
+        ...attempt,
+        error: describeHubError(cause, "Could not withdraw the decision request."),
+      });
+      return false;
+    } finally {
+      if (write.current === controller) {
+        write.current = null;
+        if (!controller.signal.aborted && latest.current) void load();
+      }
+    }
+  }
+
   const visible = page?.client === client ? page : null;
   const unreadHere = visible?.messages.some(message => message.readAtMs === null) ?? false;
   const [olderUnread, setOlderUnread] = useState<{ client: HubClient; version?: symbol } | null>(null);
-  // The Hub has no unread count. Probe only until the first unread message,
-  // independently of the visible cursor. Never keep older Markdown or let
-  // a background read block the reader, paging, or a shared marker write.
+  const [summaryAvailable, setSummaryAvailable] = useState(false);
+
+  // Prefer the bounded `/v1/inbox/summary` endpoint over scanning full history.
   useEffect(() => {
-    if (!client || !visible?.nextCursor || unreadHere) {
+    if (!client || typeof client.getInboxSummary !== "function") {
+      setSummaryAvailable(false);
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function loadSummary(activeClient: HubClient) {
+      const map = new Map<string, InboxTaskSummary>();
+      let cursor: string | null = null;
+      try {
+        while (!signal.aborted) {
+          const next = await activeClient.getInboxSummary(cursor, signal, 100);
+          if (signal.aborted) return;
+          for (const entry of next.tasks) {
+            map.set(entry.taskId, entry);
+          }
+          if (!next.nextCursor || next.nextCursor === cursor || !next.tasks.length) break;
+          cursor = next.nextCursor;
+        }
+        if (!signal.aborted) {
+          setSummaryByTask(map);
+          setSummaryAvailable(true);
+        }
+      } catch (cause) {
+        if (!signal.aborted) {
+          rejected(cause);
+          setSummaryAvailable(false);
+        }
+      }
+    }
+    void loadSummary(client);
+    return () => controller.abort();
+  }, [client, revision, page?.version, rejected]);
+
+  // Fallback probe only when `/v1/inbox/summary` is unavailable (e.g. older mocks).
+  useEffect(() => {
+    if (summaryAvailable || !client || !visible?.nextCursor || unreadHere) {
       setOlderUnread(client && unreadHere ? { client } : null);
       return;
     }
@@ -188,8 +320,35 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
     }
     void check(visible, visible.nextCursor);
     return () => controller.abort();
-  }, [client, visible, unreadHere, rejected]);
-  const hasUnread = unreadHere || (!!visible?.nextCursor && olderUnread?.client === client);
-  const olderMatch = !!visible && olderUnread?.version === visible.version;
-  return { hasUnread, olderMatch, messages: visible?.messages ?? [], hasMore: visible?.nextCursor != null, loading, error, load, marker, toggleRead };
+  }, [summaryAvailable, client, visible, unreadHere, rejected]);
+
+  const summaryHasPending = Array.from(summaryByTask.values()).some((entry) => entry.pendingDecisionCount > 0);
+  const summaryHasUnread = Array.from(summaryByTask.values()).some(
+    (entry) => entry.unreadNoticeCount > 0 || entry.pendingDecisionCount > 0,
+  );
+  const hasPendingDecisions =
+    summaryHasPending ||
+    (visible?.messages.some((m) => Boolean(m.decision) && !m.answer && m.withdrawnAtMs == null) ?? false);
+  const hasUnread = summaryAvailable
+    ? unreadHere || summaryHasUnread
+    : unreadHere || (!!visible?.nextCursor && olderUnread?.client === client);
+  const olderMatch = summaryAvailable
+    ? !unreadHere && summaryHasUnread
+    : !!visible && olderUnread?.version === visible.version;
+  return {
+    hasUnread,
+    hasPendingDecisions,
+    summaryByTask,
+    olderMatch,
+    messages: visible?.messages ?? [],
+    hasMore: visible?.nextCursor != null,
+    loading,
+    error,
+    load,
+    marker,
+    toggleRead,
+    decisionAction,
+    answerMessage,
+    withdrawMessage,
+  };
 }
