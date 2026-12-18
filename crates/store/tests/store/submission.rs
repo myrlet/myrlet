@@ -310,7 +310,7 @@ async fn bundle_import_allows_dependent_before_dependency_and_preserves_receipt_
     let receipt_ids: Vec<_> = response.tasks.iter().map(|task| task.id.clone()).collect();
     assert_eq!(
         receipt_ids,
-        vec![root, dependent.clone(), prerequisite.clone()]
+        vec![root.clone(), dependent.clone(), prerequisite.clone()]
     );
     assert_eq!(response.eligible_task_ids, vec![root, prerequisite.clone()]);
 
