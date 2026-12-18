@@ -208,6 +208,42 @@ fn codex_mcp_preserves_bounded_display_safe_result_content_and_failure() {
 }
 
 #[test]
+fn codex_mcp_standard_result_is_error_marks_failure_and_keeps_bounded_text() {
+    let oversized = format!("MCP tool failed: {}", "e".repeat(70 * 1024));
+    let records = [
+        json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}),
+        json!({"method":"item/completed","params":{"threadId":"th","turnId":"tu",
+            "item":{"id":"m_err","type":"mcpToolCall","server":"srv","tool":"fail",
+                "status":"completed","arguments":{},
+                "result":{"isError":true,"content":[
+                    {"type":"text","text":"MCP tool failed: denied"},
+                    {"type":"text","text":oversized}
+                ]},
+                "error":null,"durationMs":9}}}),
+    ];
+    let (events, _) = parse(execution::HarnessKind::Codex, &stream(&records));
+    let tool = events
+        .iter()
+        .find_map(|event| match &event.data {
+            p::ActivityData::ToolCall(data) if event.source_id.as_deref() == Some("m_err") => {
+                Some(data)
+            }
+            _ => None,
+        })
+        .expect("MCP tool event");
+    assert_eq!(tool.status, p::ActivityStatus::Completed);
+    assert_eq!(tool.is_error, Some(true));
+    let output = tool.output.as_deref().expect("bounded error text");
+    assert!(
+        output.starts_with("MCP tool failed: denied\nMCP tool failed: "),
+        "{output:?}"
+    );
+    assert!(output.len() <= 64 * 1024, "{} bytes", output.len());
+    assert!(output.contains("…[truncated "), "{output:?}");
+    assert_eq!(tool.duration_ms, Some(9));
+}
+
+#[test]
 fn codex_mcp_progress_survives_completion_and_late_events_do_not_downgrade() {
     let mut parser = execution::ActivityParser::new(execution::HarnessKind::Codex);
     let started = [

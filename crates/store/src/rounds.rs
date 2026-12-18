@@ -852,6 +852,38 @@ mod tests {
     }
 
     #[test]
+    fn latest_settlement_receipt_aggregates_across_multiple_settled_rounds() {
+        let (conn, id) = task_connection();
+        for (number, receipt) in [(1_i64, 1_400_i64), (2, 2_400), (3, 1_900)] {
+            let started = number * 1_000;
+            insert_open_round(&conn, &id, number as u32, None, started).unwrap();
+            close_round(
+                &conn,
+                &id,
+                number as u32,
+                RoundEndReason::Idle,
+                started + 500,
+                receipt,
+            )
+            .unwrap();
+        }
+        let stats = load_round_stats(&conn, std::slice::from_ref(&id)).unwrap();
+        let stats = stats.get(&id).expect("task statistics");
+        assert_eq!(stats.settled, 3);
+        assert_eq!(stats.settled_received_at_ms, Some(2_400));
+        let rounds = read_rounds(&conn, &id, None, 20).unwrap().rounds;
+        let receipts: Vec<Option<i64>> = rounds
+            .iter()
+            .map(|round| round.settled_received_at_ms)
+            .collect();
+        assert_eq!(
+            receipts,
+            vec![Some(1_400), Some(2_400), Some(1_900)],
+            "the latest receipt is the maximum, not the last Round"
+        );
+    }
+
+    #[test]
     fn corrupt_progress_json_is_still_rejected_by_the_detail_reader() {
         let (conn, id) = task_connection();
         insert_open_round(&conn, &id, 1, None, 100).unwrap();

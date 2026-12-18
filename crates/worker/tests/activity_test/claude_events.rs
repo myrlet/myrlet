@@ -555,6 +555,55 @@ fn snapshot_reconciles_background_tasks_without_reviving_terminal_rows() {
 }
 
 #[test]
+fn snapshot_ignores_unknown_nonterminal_task_updates_but_keeps_terminal_only() {
+    let stream = [
+        json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+        json!({"type":"system","subtype":"background_tasks_changed","tasks":[]}),
+        json!({"type":"system","subtype":"task_updated","task_id":"meta",
+               "patch":{"description":"metadata only after snapshot"}}),
+        json!({"type":"system","subtype":"task_updated","task_id":"running",
+               "patch":{"status":"running"}}),
+        json!({"type":"system","subtype":"task_updated","task_id":"in-progress",
+               "patch":{"status":"in_progress"}}),
+        json!({"type":"system","subtype":"task_updated","task_id":"killed",
+               "patch":{"status":"killed"}}),
+        json!({"type":"system","subtype":"task_updated","task_id":"failed",
+               "patch":{"status":"failed"}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Claude, &stream);
+    let background = background_events(&events);
+    for ignored in ["bg:meta", "bg:running", "bg:in-progress"] {
+        assert!(
+            background
+                .iter()
+                .all(|event| event.key.as_deref() != Some(ignored)),
+            "unknown non-terminal task_updated created {ignored}: {background:?}"
+        );
+    }
+    let killed = background_last(&events, "bg:killed");
+    assert!(matches!(
+        &killed.data,
+        p::ActivityData::BackgroundTask(data)
+            if data.status == p::ActivityStatus::Completed
+                && data.reported_status.as_deref() == Some("killed")
+    ));
+    let failed = background_last(&events, "bg:failed");
+    assert!(matches!(
+        &failed.data,
+        p::ActivityData::BackgroundTask(data)
+            if data.status == p::ActivityStatus::Completed
+                && data.reported_status.as_deref() == Some("failed")
+    ));
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event.data, p::ActivityData::Unknown(_))));
+}
+
+#[test]
 fn legacy_task_events_without_flags_and_missing_ids_stay_honest() {
     let stream = [
         json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),

@@ -1,5 +1,6 @@
 //! Unit tests for the Activity tailer.
 
+use super::reader::{read_new_lines, POLL_READ_LIMIT};
 use super::*;
 use protocol::{ActivityData, ActivityStatus, ActivityUploadRequest};
 use serde_json::json;
@@ -42,6 +43,22 @@ fn assert_file_read(item: &ActivityItem) {
 
 fn test_tailer(kind: HarnessKind, checkpoint: ActivityCheckpoint) -> ActivityTailer {
     ActivityTailer::new(kind, checkpoint)
+}
+
+fn persist_checkpoint(checkpoint: &ActivityCheckpoint) -> ActivityCheckpoint {
+    let directory = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let path = directory.path().join("activity.json");
+    save_activity_checkpoint(&path, checkpoint).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(!bytes.is_empty(), "checkpoint file is empty");
+    let restored = load_activity_checkpoint(&path);
+    assert_eq!(&restored, checkpoint);
+    restored
 }
 
 #[test]
@@ -1491,8 +1508,11 @@ fn pi_restart_keeps_terminal_correlation_tombstone_for_duplicate_start() {
         }]
     );
 
-    // Restart and observe a duplicate start plus late progress for the terminal tool.
-    let mut resumed = test_tailer(HarnessKind::Pi, checkpoint.clone());
+    let restored = persist_checkpoint(&checkpoint);
+
+    // Restart from the persisted JSON checkpoint and observe a duplicate start plus late
+    // progress for the terminal tool.
+    let mut resumed = test_tailer(HarnessKind::Pi, restored);
     append(
         &events,
         &json!({"type":"tool_execution_start","toolCallId":"t1","toolName":"bash","args":{"command":"duplicate"}}),
@@ -1526,8 +1546,9 @@ fn pi_restart_keeps_terminal_correlation_tombstone_for_snapshot_result() {
     assert_eq!(first.items.len(), 1);
     let seq = first.items[0].seq;
     let checkpoint = tailer.checkpoint();
+    let restored = persist_checkpoint(&checkpoint);
 
-    let mut resumed = test_tailer(HarnessKind::Pi, checkpoint);
+    let mut resumed = test_tailer(HarnessKind::Pi, restored);
     append(
         &events,
         &json!({"type":"agent_end","messages":[{

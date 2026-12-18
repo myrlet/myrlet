@@ -18,110 +18,28 @@
 //! after all read entries have been accepted, so a failed upload is retried from the same place.
 
 use std::collections::{HashMap, HashSet};
-use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
-use protocol::{ActivityData, ActivityItem, ActivityStatus, TaskId, MAX_OUTPUT_TEXT_BYTES};
-use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use protocol::{ActivityItem, ActivityStatus, TaskId};
 
-use super::{message_event, ActivityEvent, ActivityParser, RunFacts};
+use super::{ActivityEvent, ActivityParser, RunFacts};
 use crate::HarnessKind;
 
-/// One immutable Round boundary the serialized driver observed in `events.jsonl`.
-///
-/// The driver creates it with the bound `task_id`, `round_number`, and `start_offset` when it
-/// opens the Round, and closes it with `end_offset` when the Round settles. Later observations
-/// consume it one way for provenance only; no Activity read or failure feeds back into Round
-/// or Lifecycle handling.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ActivityRoundCollector {
-    pub task_id: TaskId,
-    pub round_number: u32,
-    pub start_offset: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub end_offset: Option<u64>,
-}
+mod boundaries;
+mod checkpoint;
+mod payload;
+mod reader;
 
-impl ActivityRoundCollector {
-    fn covers(&self, offset: u64) -> bool {
-        offset > self.start_offset && self.end_offset.is_none_or(|end| offset <= end)
-    }
-}
+pub use boundaries::RoundBoundaryStore;
+pub use checkpoint::{
+    load_activity_checkpoint, save_activity_checkpoint, ActivityCheckpoint, ActivityRoundCollector,
+    PendingCorrelation, TerminalCorrelation,
+};
+pub use reader::process_output;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum RoundBoundaryUpdate {
-    Begin(ActivityRoundCollector),
-    Settle {
-        task_id: TaskId,
-        round_number: u32,
-        end_offset: u64,
-    },
-}
-
-/// One-way boundary publication from the driver to Activity.
-///
-/// The driver only pushes immutable updates into a lock-free unbounded channel; it never takes
-/// a lock or waits for Activity. The receive-side mutex is touched only when the Activity
-/// tailer drains queued updates, so a slow or failed Activity poll cannot block `begin`/`settle`.
-/// Durable recovery reads the same boundary offsets from the Task's lifecycle Round record
-/// instead of depending on Activity uploads.
-#[derive(Debug)]
-pub struct RoundBoundaryStore {
-    updates: UnboundedSender<RoundBoundaryUpdate>,
-    received: Mutex<UnboundedReceiver<RoundBoundaryUpdate>>,
-}
-
-impl RoundBoundaryStore {
-    pub fn new() -> Self {
-        let (updates, received) = mpsc::unbounded_channel();
-        Self {
-            updates,
-            received: Mutex::new(received),
-        }
-    }
-
-    /// Bind one immutable collector for a Round at its observed start offset.
-    pub fn begin(&self, task_id: TaskId, round_number: u32, start_offset: u64) {
-        if round_number == 0 {
-            return;
-        }
-        let _ = self
-            .updates
-            .send(RoundBoundaryUpdate::Begin(ActivityRoundCollector {
-                task_id,
-                round_number,
-                start_offset,
-                end_offset: None,
-            }));
-    }
-
-    /// Close an existing collector at the Round's observed settlement offset.
-    pub fn settle(&self, task_id: &TaskId, round_number: u32, end_offset: u64) {
-        let _ = self.updates.send(RoundBoundaryUpdate::Settle {
-            task_id: task_id.clone(),
-            round_number,
-            end_offset,
-        });
-    }
-
-    /// Drain queued updates without touching any lock the driver uses.
-    fn drain_updates(&self) -> Vec<RoundBoundaryUpdate> {
-        let mut received = self.received.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut updates = Vec::new();
-        while let Ok(update) = received.try_recv() {
-            updates.push(update);
-        }
-        updates
-    }
-}
-
-impl Default for RoundBoundaryStore {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+use boundaries::RoundBoundaryUpdate;
+use payload::{mark_incomplete, merge_missing_payload, omitted_record_event};
 
 /// One poll's worth of newly observed Activity plus the state to persist after upload.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -145,62 +63,6 @@ pub struct ActivityBatch {
 impl ActivityBatch {
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
-    }
-}
-
-/// A display checkpoint. Restart resumes from the observed offset with the last run facts and
-/// the outstanding open items, including their last observed wire payload. Never replay
-/// historical bytes.
-#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ActivityCheckpoint {
-    /// Bytes of `events.jsonl` the tailer has parsed.
-    pub offset: u64,
-    /// The next free sequence number (monotonic; never reused).
-    pub next_seq: u64,
-    /// Logical items started but not yet completed, with the seq, payload and optional Round
-    /// attribution they already hold.
-    pub pending: Vec<PendingCorrelation>,
-    /// Minimal tombstones for terminal correlation keys with a native `sourceId`: only the
-    /// key and assigned `seq`, so late duplicates after restart cannot allocate another row or
-    /// rewrite the terminal one.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub terminal: Vec<TerminalCorrelation>,
-    /// Run facts observed so far (model, session). Usage is not an Activity concern.
-    pub facts: RunFacts,
-    /// Immutable Round collectors persisted with their observed byte intervals.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub rounds: Vec<ActivityRoundCollector>,
-}
-
-/// One started-but-unpaired logical item with its last observed wire payload, so a
-/// completion or a restart finalization keeps its seq, attribution and prior evidence.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PendingCorrelation {
-    pub key: String,
-    pub item: ActivityItem,
-}
-
-/// One completed or interrupted correlation key retained after its item is terminal.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TerminalCorrelation {
-    pub key: String,
-    pub seq: u64,
-}
-
-impl ActivityCheckpoint {
-    /// The checkpoint of a Task that has not uploaded anything yet.
-    pub fn fresh() -> Self {
-        Self {
-            offset: 0,
-            next_seq: 0,
-            pending: Vec::new(),
-            terminal: Vec::new(),
-            facts: RunFacts::default(),
-            rounds: Vec::new(),
-        }
     }
 }
 
@@ -427,7 +289,7 @@ impl ActivityTailer {
         self.poll_chunk(events_path, u64::MAX).0
     }
 
-    fn apply_chunk(&mut self, chunk: ReadChunk) -> ActivityBatch {
+    fn apply_chunk(&mut self, chunk: reader::ReadChunk) -> ActivityBatch {
         let mut batch = ActivityBatch::default();
         let mut events: Vec<(ActivityEvent, u64)> = Vec::new();
         if let Some(end) = chunk.oversized_end {
@@ -452,7 +314,7 @@ impl ActivityTailer {
     }
 
     fn poll_chunk(&mut self, events_path: &Path, end: u64) -> (ActivityBatch, bool) {
-        match read_new_lines(events_path, &mut self.offset, &mut self.oversized_scan, end) {
+        match reader::read_new_lines(events_path, &mut self.offset, &mut self.oversized_scan, end) {
             Ok(chunk) => {
                 if chunk.oversized_end.is_some() {
                     tracing::warn!(path = %events_path.display(), offset = self.offset, "oversized events.jsonl record omitted");
@@ -634,230 +496,5 @@ impl ActivityTailer {
     }
 }
 
-/// Mark a restored or interrupted item incomplete without changing its retained payload.
-fn mark_incomplete(item: &mut ActivityItem) {
-    match &mut item.data {
-        ActivityData::Message(data) => data.status = ActivityStatus::Incomplete,
-        ActivityData::Reasoning(data) => data.status = ActivityStatus::Incomplete,
-        ActivityData::ToolCall(data) => data.status = ActivityStatus::Incomplete,
-        ActivityData::BackgroundTask(data) => data.status = ActivityStatus::Incomplete,
-        _ => {}
-    }
-}
-
-/// Keep prior observed display-safe payload fields when a later observation (for example a
-/// completion after restart, whose parser state was not persisted) omits them.
-fn merge_missing_payload(previous: &ActivityData, current: &mut ActivityData) {
-    match (previous, current) {
-        (ActivityData::Message(previous), ActivityData::Message(current)) => {
-            if current.text.trim().is_empty() && !previous.text.trim().is_empty() {
-                current.text = previous.text.clone();
-            }
-            if current.is_synthetic.is_none() {
-                current.is_synthetic = previous.is_synthetic;
-            }
-        }
-        (ActivityData::Reasoning(previous), ActivityData::Reasoning(current)) => {
-            if current.text.is_none() {
-                current.text = previous.text.clone();
-            }
-            if current.display_summary.is_none() {
-                current.display_summary = previous.display_summary.clone();
-            }
-            if current.duration_ms.is_none() {
-                current.duration_ms = previous.duration_ms;
-            }
-            if current.estimated_tokens.is_none() {
-                current.estimated_tokens = previous.estimated_tokens;
-            }
-        }
-        (ActivityData::ToolCall(previous), ActivityData::ToolCall(current)) => {
-            if placeholder_tool_name(&current.name) {
-                current.name = previous.name.clone();
-            }
-            if current.input.is_none() {
-                current.input = previous.input.clone();
-            }
-            if current.output.is_none() {
-                current.output = previous.output.clone();
-            }
-            if current.progress.is_none() {
-                current.progress = previous.progress.clone();
-            }
-            if current.duration_ms.is_none() {
-                current.duration_ms = previous.duration_ms;
-            }
-            if current.is_error.is_none() {
-                current.is_error = previous.is_error;
-            }
-        }
-        (ActivityData::BackgroundTask(previous), ActivityData::BackgroundTask(current)) => {
-            if current.task_id.is_empty() || current.task_id == "unknown" {
-                current.task_id = previous.task_id.clone();
-            }
-            if current.description.is_none() {
-                current.description = previous.description.clone();
-            }
-            if current.reported_status.is_none() {
-                current.reported_status = previous.reported_status.clone();
-            }
-            if current.summary.is_none() {
-                current.summary = previous.summary.clone();
-            }
-            if current.duration_ms.is_none() {
-                current.duration_ms = previous.duration_ms;
-            }
-        }
-        _ => {}
-    }
-}
-
-fn placeholder_tool_name(name: &str) -> bool {
-    matches!(name, "" | "unknown" | "mcp_tool_call" | "web_search")
-}
-
-/// The explicit, diagnosable item replacing a stream record larger than the read chunk.
-fn omitted_record_event() -> ActivityEvent {
-    let mut event = message_event(
-        None,
-        protocol::MessageRole::System,
-        "[record omitted by Worker: exceeds the 4 MiB event read limit]".to_owned(),
-    );
-    event.source_type = Some("worker".to_owned());
-    event.source_subtype = Some("oversized_record".to_owned());
-    event
-}
-
-/// Only a complete UTF-8 output inside the reporting limit can be a process Round Result.
-pub fn process_output(path: &Path) -> Option<String> {
-    let mut text = String::new();
-    let file = crate::private_file::open_private_readonly(path).ok()?;
-    if !file.metadata().ok()?.is_file() {
-        return None;
-    }
-    file.take(MAX_OUTPUT_TEXT_BYTES as u64 + 1)
-        .read_to_string(&mut text)
-        .ok()?;
-    (text.len() <= MAX_OUTPUT_TEXT_BYTES && !text.trim().is_empty()).then_some(text)
-}
-
-/// Maximum bytes one poll may read, so a large or continuously growing file never turns a
-/// single reconciliation tick into an unbounded read.
-const POLL_READ_LIMIT: u64 = 4 * 1024 * 1024;
-
-#[derive(Debug, Default)]
-struct ReadChunk {
-    text: Option<String>,
-    /// Raw byte length of each complete line in `text`, including its trailing newline.
-    line_lengths: Vec<u64>,
-    /// Byte offset the chunk's first line starts at.
-    base: u64,
-    more: bool,
-    /// Byte offset just past an oversized record's newline, when one was scanned.
-    oversized_end: Option<u64>,
-}
-
-/// Read at most one chunk, advancing the candidate offset only past complete lines.
-/// If a raw line exceeds the chunk, scan it incrementally without buffering it. Keep the
-/// checkpoint at the start of that line until its newline is found, so a restart can
-/// reproduce the omission and sequence number. `end` bounds the read: no byte at or past it is
-/// consumed.
-fn read_new_lines(
-    path: &Path,
-    offset: &mut u64,
-    oversized_scan: &mut Option<u64>,
-    end: u64,
-) -> std::io::Result<ReadChunk> {
-    let mut file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(error)
-            if error.kind() == std::io::ErrorKind::NotFound
-                && *offset == 0
-                && oversized_scan.is_none() =>
-        {
-            return Ok(ReadChunk::default());
-        }
-        Err(error) => return Err(error),
-    };
-    let start = oversized_scan.unwrap_or(*offset);
-    // The safe boundary never extends past a byte the driver has not proven. A short file at
-    // `end` means the settlement record has not yet been flushed; retry on the next poll.
-    let required = if end == u64::MAX { start } else { end };
-    if required > 0 && file.metadata()?.len() < required {
-        return Err(std::io::ErrorKind::UnexpectedEof.into());
-    }
-    file.seek(SeekFrom::Start(start))?;
-    let mut bytes = Vec::new();
-    file.take(POLL_READ_LIMIT.min(end.saturating_sub(start)))
-        .read_to_end(&mut bytes)?;
-    let full = bytes.len() as u64 == POLL_READ_LIMIT;
-
-    if oversized_scan.is_some() {
-        if let Some(newline) = bytes.iter().position(|byte| *byte == b'\n') {
-            *offset = start + newline as u64 + 1;
-            *oversized_scan = None;
-            return Ok(ReadChunk {
-                base: *offset,
-                more: true,
-                oversized_end: Some(*offset),
-                ..ReadChunk::default()
-            });
-        }
-        *oversized_scan = Some(start + bytes.len() as u64);
-        return Ok(ReadChunk {
-            base: *offset,
-            more: full,
-            ..ReadChunk::default()
-        });
-    }
-
-    if let Some(newline) = bytes.iter().rposition(|byte| *byte == b'\n') {
-        let complete = &bytes[..=newline];
-        let base = start;
-        let mut line_lengths = Vec::new();
-        let mut line_start = 0usize;
-        for (index, byte) in complete.iter().enumerate() {
-            if *byte == b'\n' {
-                line_lengths.push((index - line_start + 1) as u64);
-                line_start = index + 1;
-            }
-        }
-        *offset += complete.len() as u64;
-        return Ok(ReadChunk {
-            text: Some(String::from_utf8_lossy(complete).into_owned()),
-            line_lengths,
-            base,
-            more: full,
-            oversized_end: None,
-        });
-    }
-    if full {
-        *oversized_scan = Some(start + bytes.len() as u64);
-    }
-    Ok(ReadChunk {
-        base: start,
-        more: full,
-        ..ReadChunk::default()
-    })
-}
-
 #[cfg(test)]
 mod tests;
-
-/// Persist the Activity checkpoint beside the Task record. Lifecycle never writes this file.
-pub fn save_activity_checkpoint(
-    path: &std::path::Path,
-    checkpoint: &ActivityCheckpoint,
-) -> Result<(), String> {
-    let bytes = serde_json::to_vec(checkpoint).map_err(|error| error.to_string())?;
-    protocol::write_private_file_atomic(path, &bytes).map_err(|error| error.to_string())
-}
-
-/// Load an Activity checkpoint. A missing or corrupt file starts empty; it does not affect
-/// lifecycle recovery.
-pub fn load_activity_checkpoint(path: &std::path::Path) -> ActivityCheckpoint {
-    let Ok(bytes) = std::fs::read(path) else {
-        return ActivityCheckpoint::fresh();
-    };
-    serde_json::from_slice(&bytes).unwrap_or_else(|_| ActivityCheckpoint::fresh())
-}

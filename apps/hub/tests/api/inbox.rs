@@ -1579,3 +1579,137 @@ async fn slow_body_delivery_does_not_cancel_written_append_before_recording() {
     assert_eq!(replay.0, 200, "{}", replay.1);
     assert_no_control_frame(&mut socket).await;
 }
+
+#[tokio::test]
+async fn dropped_answer_http_future_still_records_uncertain_outcome_and_replays() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, _connection, task_id) =
+        worker_with_claimed_task(&hub).await;
+    let decision = create_decision(
+        &hub,
+        &credential,
+        &task_id,
+        "dropped-future-decision",
+        json!([]),
+    )
+    .await;
+    assert_eq!(decision.0, 201, "{}", decision.1);
+    let message_id = decision.1["id"].as_str().unwrap().to_owned();
+
+    let request = spawn_inbox_request(
+        &hub,
+        "POST",
+        format!("/v1/inbox/{message_id}/answer"),
+        ADMIN.to_owned(),
+        Some("dropped-future-answer".to_owned()),
+        Some(r#"{"text":"answer after client cancellation"}"#.to_owned()),
+    );
+    let frame = next_control(&mut socket).await;
+    assert_eq!(frame["payload"]["operation"], "append");
+    assert_eq!(frame["payload"]["requestId"], format!("inbox_{message_id}"));
+
+    // The Append frame is written; drop the client HTTP future without replying.
+    request.abort();
+    let _ = request.await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    // Keep the Worker connection alive while the fixed control reply timeout expires.
+    let mut detail = Value::Null;
+    for attempt in 0..200 {
+        if attempt > 0 && attempt % 30 == 0 {
+            send_json(
+                &mut socket,
+                json!({
+                    "kind": "worker.heartbeat",
+                    "messageId": format!("msg_hb_{}", rand_suffix()),
+                    "workerId": worker_id,
+                    "sentAtMs": 1,
+                    "payload": {},
+                }),
+            )
+            .await;
+        }
+        let shown = hub.get_admin(&format!("/v1/inbox/{message_id}")).await;
+        assert_eq!(shown.0, 200, "{}", shown.1);
+        if shown.1.get("answer").is_some() {
+            detail = shown.1;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        detail.get("answer").is_some(),
+        "the detached answer task persisted its outcome after the HTTP future was dropped"
+    );
+    assert_eq!(detail["answer"]["text"], "answer after client cancellation");
+    assert_eq!(detail["answer"]["appendResult"]["outcome"], "uncertain");
+    assert_eq!(detail["answer"]["appendResult"]["reason"], "replyTimeout");
+
+    // Same-key retry replays the committed uncertain outcome and sends no second Append.
+    let replay = hub
+        .post_admin(
+            &format!("/v1/inbox/{message_id}/answer"),
+            Some("dropped-future-answer"),
+            Some(r#"{"text":"answer after client cancellation"}"#),
+        )
+        .await;
+    assert_eq!(replay.0, 200, "{}", replay.1);
+    assert_eq!(replay.1, detail);
+    assert_no_control_frame(&mut socket).await;
+}
+
+#[tokio::test]
+async fn answer_connection_loss_after_written_append_records_uncertain_and_replays() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, _connection, task_id) =
+        worker_with_claimed_task(&hub).await;
+    let decision = create_decision(
+        &hub,
+        &credential,
+        &task_id,
+        "connection-loss-decision",
+        json!([]),
+    )
+    .await;
+    assert_eq!(decision.0, 201, "{}", decision.1);
+    let message_id = decision.1["id"].as_str().unwrap().to_owned();
+
+    let request = spawn_inbox_request(
+        &hub,
+        "POST",
+        format!("/v1/inbox/{message_id}/answer"),
+        ADMIN.to_owned(),
+        Some("connection-loss-answer".to_owned()),
+        Some(r#"{"text":"answer after connection loss"}"#.to_owned()),
+    );
+    let frame = next_control(&mut socket).await;
+    assert_eq!(frame["payload"]["operation"], "append");
+
+    // The Append frame was written; replacing the Worker connection loses that session.
+    let (mut newer, _new_connection) = hub.connect(&worker_id, &credential).await;
+    let (status, answered) = request.await.unwrap();
+    assert_eq!(status, 200, "{}", answered);
+    assert_eq!(answered["answer"]["text"], "answer after connection loss");
+    assert_eq!(answered["answer"]["appendResult"]["outcome"], "uncertain");
+    assert_eq!(
+        answered["answer"]["appendResult"]["reason"],
+        "connectionChanged"
+    );
+
+    let detail = hub.get_admin(&format!("/v1/inbox/{message_id}")).await;
+    assert_eq!(detail.0, 200, "{}", detail.1);
+    assert_eq!(detail.1["answer"], answered["answer"]);
+
+    // Same-key retry replays the committed uncertain outcome and never sends another Append
+    // on the replacement connection.
+    let replay = hub
+        .post_admin(
+            &format!("/v1/inbox/{message_id}/answer"),
+            Some("connection-loss-answer"),
+            Some(r#"{"text":"answer after connection loss"}"#),
+        )
+        .await;
+    assert_eq!(replay.0, 200, "{}", replay.1);
+    assert_eq!(replay.1, answered);
+    assert_no_control_frame(&mut newer).await;
+}

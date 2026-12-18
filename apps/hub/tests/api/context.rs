@@ -652,3 +652,65 @@ async fn explicit_named_prompt_use_is_frozen_in_the_submitted_task() {
     assert_eq!(replay.1["task"], claimed.1["task"]);
     assert_eq!(replay.1["context"], claimed.1["context"]);
 }
+
+#[tokio::test]
+async fn named_prompt_retries_keep_one_row_and_preserve_scoped_collision() {
+    let hub = start().await;
+    let created_space = hub
+        .post_admin(
+            "/v1/spaces",
+            None,
+            Some(r#"{"id":"review","name":"Review"}"#),
+        )
+        .await;
+    assert_eq!(created_space.0, 201, "{}", created_space.1);
+    let body = json!({ "text": "Named retry prompt." }).to_string();
+    let created = put(&hub, "/v1/prompts/review", &body).await;
+    assert_eq!(created.0, 200, "{}", created.1);
+    let scoped = put(
+        &hub,
+        "/v1/prompts/space:review",
+        r#"{"text":"Scoped review prompt."}"#,
+    )
+    .await;
+    assert_eq!(scoped.0, 200, "{}", scoped.1);
+
+    // Retrying the same named PUT keeps one row, exact text, and the original created time.
+    let repeated = put(&hub, "/v1/prompts/review", &body).await;
+    assert_eq!(repeated.0, 200, "{}", repeated.1);
+    assert_eq!(repeated.1["id"], "review");
+    assert_eq!(repeated.1["text"], "Named retry prompt.");
+    assert_eq!(repeated.1["createdAtMs"], created.1["createdAtMs"]);
+    assert_eq!(repeated.1["isDefault"], false);
+    let list = hub.get_admin("/v1/prompts").await;
+    assert_eq!(list.0, 200);
+    let prompts = list.1["prompts"].as_array().unwrap();
+    assert_eq!(prompts.len(), 2);
+    assert_eq!(
+        prompts
+            .iter()
+            .filter(|prompt| prompt["id"] == "review")
+            .count(),
+        1
+    );
+    assert_eq!(
+        hub.get_admin("/v1/prompts/review").await.1["text"],
+        "Named retry prompt."
+    );
+    assert_eq!(
+        hub.get_admin("/v1/prompts/space:review").await.1["text"],
+        "Scoped review prompt."
+    );
+
+    // Retrying DELETE after success returns 404 and keeps the colliding Space Prompt.
+    let removed = delete(&hub, "/v1/prompts/review", common::ADMIN).await;
+    assert_eq!(removed.0, 200, "{}", removed.1);
+    assert_eq!(removed.1["id"], "review");
+    assert_eq!(removed.1["removed"], true);
+    let repeated_delete = delete(&hub, "/v1/prompts/review", common::ADMIN).await;
+    assert_eq!(repeated_delete.0, 404, "{}", repeated_delete.1);
+    assert_eq!(repeated_delete.1["error"], "NotFound");
+    let retained = hub.get_admin("/v1/prompts/space:review").await;
+    assert_eq!(retained.0, 200, "{}", retained.1);
+    assert_eq!(retained.1["text"], "Scoped review prompt.");
+}

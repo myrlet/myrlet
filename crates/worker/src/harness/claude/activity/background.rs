@@ -170,8 +170,8 @@ impl BackgroundActivity {
             return;
         }
         let fields = TaskFields::from_event(obj);
+        let status = event_status(&fields, false, true);
         let Some(id) = id else {
-            let status = event_status(&fields, false, true);
             out.push(keyless_event(
                 fields,
                 status,
@@ -181,6 +181,13 @@ impl BackgroundActivity {
             ));
             return;
         };
+        // After an authoritative live-set snapshot, a delayed per-task update for an
+        // unknown id must not create a ghost row unless it explicitly reports a terminal
+        // outcome; the next snapshot is the evidence that creates a new live row.
+        if !self.tasks.contains_key(id) && self.snapshot_seen && status != ActivityStatus::Completed
+        {
+            return;
+        }
         self.record(
             id,
             fields,
