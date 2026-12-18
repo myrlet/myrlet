@@ -15,25 +15,20 @@ async fn update_worker_sets_each_present_attribute() {
             "owner",
             "--name",
             "Builder",
-            "--role",
-            "gpu",
-            "--role",
-            "coding",
         ],
         &url,
     )
     .await;
     assert!(human.contains("PermissionTier: owner"), "{human}");
     assert!(human.contains("Name: Builder"), "{human}");
-    assert!(human.contains("Roles: gpu, coding"), "{human}");
     let patch = hub.all().pop().unwrap();
     assert_eq!(patch.method, "PATCH");
     assert_eq!(patch.path, "/v1/workers/0000000000000000");
     assert_eq!(patch.body["permissionTier"], "owner");
     assert_eq!(patch.body["name"], "Builder");
-    assert_eq!(patch.body["roles"], json!(["gpu", "coding"]));
+    assert!(patch.body.get("roles").is_none());
 
-    // `--name` alone leaves the tier and roles untouched (absent, not null).
+    // `--name` alone leaves the tier untouched (absent, not null).
     let _ = ok(
         &["update", "worker:0000000000000000", "--name", "Rename"],
         &url,
@@ -59,6 +54,12 @@ async fn update_worker_sets_each_present_attribute() {
     .await;
     assert_eq!(code, ExitCode::from(2u8));
     assert!(err.contains("possible values: worker, owner"), "{err}");
+    let (code, _, _) = ok_err(
+        &["update", "worker:0000000000000000", "--role", "gpu"],
+        &url,
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(2u8), "--role is removed");
 }
 
 #[tokio::test]

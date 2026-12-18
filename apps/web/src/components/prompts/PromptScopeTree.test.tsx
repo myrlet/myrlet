@@ -22,7 +22,6 @@ function worker(workerId: string, name: string): WorkerRecord {
     permissionTier: "worker",
     activeTasks: 0,
     name,
-    roles: [],
     inventory: null,
     unknownCapabilities: [],
     lastSeenAtMs: null,

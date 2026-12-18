@@ -143,7 +143,7 @@ enum Verb {
     /// Edit a Task, message:<id> read state, worker:<id>, space:<id>, schedule:<id>, prompt:<id>, or the approval policy
     ///
     /// update <task-id> edits an unclaimed Task; omitted fields stay unchanged and at least
-    /// one edit is required. update worker:<id> sets --permission-tier, --name, or --role;
+    /// one edit is required. update worker:<id> sets --permission-tier or --name;
     /// update space:<id> sets --name, --grant-worker <id> --access read|collaborate,
     /// or --revoke-worker <id>; update prompt:<id> --file <path> creates or replaces the
     /// scope's Prompt; update schedule:<id> edits the Schedule record; update policy

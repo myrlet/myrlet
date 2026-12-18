@@ -67,9 +67,6 @@ struct InlineTask {
     /// Soft Worker preference
     #[arg(long, value_name = "WORKER_ID", value_parser = canonical_worker)]
     preferred_worker_id: Option<WorkerId>,
-    /// Soft role preference
-    #[arg(long, value_name = "ROLE", value_parser = role)]
-    preferred_role: Option<String>,
     /// Soft Executor preference
     #[arg(long, value_name = "KIND", value_parser = tokens(EXECUTOR_KINDS, ExecutorKind::parse))]
     preferred_executor_kind: Option<ExecutorKind>,
@@ -122,7 +119,6 @@ impl InlineTask {
             routing: TaskRouting {
                 required_capabilities: bounded(self.capabilities)?,
                 preferred_worker_id: self.preferred_worker_id,
-                preferred_role: self.preferred_role,
                 preferred_executor_kind: self.preferred_executor_kind,
             },
             execution: TaskExecution {
@@ -162,10 +158,6 @@ pub(super) struct TaskEdit {
     preferred_worker_id: Option<WorkerId>,
     #[arg(long, conflicts_with = "preferred_worker_id")]
     clear_preferred_worker: bool,
-    #[arg(long, value_name = "ROLE", value_parser = role)]
-    preferred_role: Option<String>,
-    #[arg(long, conflicts_with = "preferred_role")]
-    clear_preferred_role: bool,
     #[arg(long, value_name = "KIND", value_parser = tokens(EXECUTOR_KINDS, ExecutorKind::parse))]
     preferred_executor_kind: Option<ExecutorKind>,
     #[arg(long, conflicts_with = "preferred_executor_kind")]
@@ -176,7 +168,7 @@ pub(super) struct TaskEdit {
 
 impl TaskEdit {
     /// Every edit flag and whether it was given, for target checks.
-    pub(super) fn given(&self) -> [(&'static str, bool); 14] {
+    pub(super) fn given(&self) -> [(&'static str, bool); 12] {
         [
             ("--title", self.title.is_some()),
             ("--prompt", self.prompt.is_some()),
@@ -187,8 +179,6 @@ impl TaskEdit {
             ("--clear-capabilities", self.clear_capabilities),
             ("--preferred-worker-id", self.preferred_worker_id.is_some()),
             ("--clear-preferred-worker", self.clear_preferred_worker),
-            ("--preferred-role", self.preferred_role.is_some()),
-            ("--clear-preferred-role", self.clear_preferred_role),
             (
                 "--preferred-executor-kind",
                 self.preferred_executor_kind.is_some(),
@@ -249,7 +239,6 @@ impl TaskEdit {
                     self.preferred_worker_id,
                     self.clear_preferred_worker,
                 ),
-                preferred_role: clearable(self.preferred_role, self.clear_preferred_role),
                 preferred_executor_kind: clearable(
                     self.preferred_executor_kind,
                     self.clear_preferred_executor_kind,
@@ -366,13 +355,6 @@ pub(super) fn distinct(targets: &[String]) -> Result<(), CliError> {
 pub(super) fn request_id(raw: &str) -> Result<String, String> {
     if !valid_control_request_id(raw) {
         return Err("must be 1-64 characters of [A-Za-z0-9_-]".to_string());
-    }
-    Ok(raw.to_string())
-}
-
-fn role(raw: &str) -> Result<String, String> {
-    if raw.trim().is_empty() {
-        return Err("must not be empty; use --clear-preferred-role to clear it".to_string());
     }
     Ok(raw.to_string())
 }

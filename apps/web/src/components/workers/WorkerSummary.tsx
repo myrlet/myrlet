@@ -116,8 +116,6 @@ export function WorkerDetailCanvas({
   }, [detail.loadOnce]);
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState(worker.name ?? "");
-  const [draftRoles, setDraftRoles] = useState<string[]>(worker.roles);
-  const [draftRole, setDraftRole] = useState("");
   const [draftTier, setDraftTier] = useState<PermissionTier>(worker.permissionTier);
 
   const capacity = workerSlots(worker);
@@ -130,8 +128,6 @@ export function WorkerDetailCanvas({
 
   const openEdit = (): void => {
     setDraftName(worker.name ?? "");
-    setDraftRoles(worker.roles);
-    setDraftRole("");
     setDraftTier(worker.permissionTier);
     cancel();
     setEditing((current) => !current);
@@ -139,7 +135,7 @@ export function WorkerDetailCanvas({
 
   const saveEdit = async (): Promise<void> => {
     const name = draftName.trim();
-    const body: WorkerUpdateRequest = { roles: draftRoles };
+    const body: WorkerUpdateRequest = {};
     if (name !== "") {
       body.name = name;
     }
@@ -278,10 +274,6 @@ export function WorkerDetailCanvas({
             workerId={worker.workerId}
             draftName={draftName}
             onDraftNameChange={setDraftName}
-            draftRoles={draftRoles}
-            onDraftRolesChange={setDraftRoles}
-            draftRole={draftRole}
-            onDraftRoleChange={setDraftRole}
             draftTier={draftTier}
             onDraftTierChange={setDraftTier}
             busy={busy}

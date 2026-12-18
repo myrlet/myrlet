@@ -150,7 +150,6 @@ async fn submit_show_and_update() {
             "not-a-worker",
             "--preferred-worker-id",
         ),
-        ("--preferred-role", "", "--preferred-role"),
     ] {
         let (code, _, err) = ok_err(
             &["submit", "--title", "T", "--prompt", "P", flag, value],

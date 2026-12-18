@@ -197,7 +197,6 @@ export function makeWorker(workerId: string, overrides: Partial<WorkerRecord> = 
     permissionTier: "worker",
     activeTasks: 0,
     name: null,
-    roles: [],
     inventory: { slots: 2, capabilities: [], executors: [{ kind: "claude", models: [] }], osFamily: null },
     unknownCapabilities: [],
     lastSeenAtMs: 1,

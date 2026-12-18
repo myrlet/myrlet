@@ -282,7 +282,7 @@ export class HubClient {
     );
   }
 
-  /** Update a Worker's permission tier, display name, or roles (Admin only). */
+  /** Update a Worker's permission tier or display name (Admin only). */
   async updateWorker(
     workerId: string,
     request: WorkerUpdateRequest,

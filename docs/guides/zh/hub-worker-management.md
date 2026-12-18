@@ -49,10 +49,10 @@ Worker 凭据认证一个 `workerId`；Hub 分配由服务端控制的 `worker` 
 
 ```bash
 myrlet --json update worker:<worker-id> \
-  --permission-tier owner --name 'Builder' --role coding
+  --permission-tier owner --name 'Builder'
 ```
 
-`--name` 是可选的显示名称；`roles` 只用于软性的 `preferredRole` 匹配。两者都不改变 Worker 身份，也不创建 Agent 凭据。完整的层级权限表由[主体与权限层级](../../architecture/authorization.md#principals-and-permission-tiers)定义。
+`--name` 是可选的显示名称。它不改变 Worker 身份，也不创建 Agent 凭据。完整的层级权限表由[主体与权限层级](../../architecture/authorization.md#principals-and-permission-tiers)定义。
 
 ## 轮换与吊销凭据
 

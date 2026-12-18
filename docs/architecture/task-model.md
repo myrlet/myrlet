@@ -129,7 +129,7 @@ Client-supplied fields may be changed only by the pending edits above. `kind`, `
 - **Relationships**: `parentTaskId`, `sourceTaskId`, `dependencies` (structured sibling edges `{ taskId, condition }`, each condition `finished` or `idle`).
 - **Classification**: `spaceId` (stable identifier of an existing [Space](spaces.md), default `"general"`, retrieval/filter and Prompt scope), `tags` (unchanged, independent free-form labels).
 - **Instruction**: `title`, `prompt`, optional `input`, `expectedOutput`, `externalReferences`, `metadata`.
-- **Routing**: `requiredCapabilities` (each must name a Hub-listed capability, see [Authorization — Capability list](authorization.md#capability-list)) and Slot choice are **hard** constraints; `preferredWorkerId`, `preferredRole`, `preferredExecutorKind` are **soft** preferences the Hub never uses to block a claim.
+- **Routing**: `requiredCapabilities` (each must name a Hub-listed capability, see [Authorization — Capability list](authorization.md#capability-list)) and Slot choice are **hard** constraints; `preferredWorkerId` and `preferredExecutorKind` are **soft** preferences the Hub never uses to block a claim.
 - **Execution**: optional `preferredModel` (soft pass-through only; omitted when unset, and passed as the Harness's native model flag when that Harness supports one), optional `timeoutSeconds`, optional `completionPolicy` (`auto` or `manual`, default `auto`), opaque `parameters`. A Worker's reported Executor `models` lists are advisory submitter choices; the Hub neither validates `preferredModel` against them nor uses it for routing.
 
 

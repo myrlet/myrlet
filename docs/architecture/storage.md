@@ -73,14 +73,14 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 | `schedules` | Standalone Schedule records: canonical `id`, `name`, `enabled`, nullable `next_trigger_at_ms`, nullable `repeat_every_seconds`, stored TaskDefinition template JSON, creator provenance, and creation/update timestamps. Owned by [Task model — Standalone Schedules](task-model.md#standalone-schedules). |
 | `schedule_occurrences` | One row per fired occurrence keyed by `(schedule_id, occurrence_at_ms)`, recording the created `task_id`. The unique identity guarantees duplicate trigger recovery creates at most one Task per occurrence. |
 | `admin_credentials` | Independently revocable remote Admin CLI credentials (`credential_id`, SHA-256 `token_hash`, `created_at_ms`). Revocation deletes the credential row; no plaintext token is stored. Owned by [Admin credential lifecycle](authorization.md#admin-credential-lifecycle). |
-| `workers` | Server-controlled `permission_tier` (`worker` or `owner`), Admin-set `name` and `roles`, approval and revoked state, latest `worker.hello` inventory (including optional display-only `osFamily` in the stored inventory JSON), token hash, and lifecycle timestamps. |
+| `workers` | Server-controlled `permission_tier` (`worker` or `owner`), Admin-set `name`, approval and revoked state, latest `worker.hello` inventory (including optional display-only `osFamily` in the stored inventory JSON), token hash, and lifecycle timestamps. |
 | `capabilities` | Hub-maintained capability list (`name`, `description`, `created_at_ms`). |
 | `hub_settings` | Singleton row with `require_worker_approval` and the single shared Web login credential verifier (`web_admin_token_hash`); Local Root is an operating-system capability with no database credential row. |
 | `web_admin_sessions` | One row per successful Web login, storing only the SHA-256 verifier of that browser's opaque session credential. The plaintext session exists only in the browser cookie. Rotating or clearing the shared credential deletes every row in the same transaction; sessions have no application expiry. |
 | `enrollment_codes` | Short-lived one-time pairing codes. |
 | `idempotency_keys` | Replayed submit/import/coordination requests, keyed by `(op, caller, key)` so one caller cannot replay another's committed result. |
 
-The `workers` table's tier, `name`, `roles`, approval, and inventory fields are written only through the paths owned by [Authorization](authorization.md). The `capabilities` table is owned by [Authorization — Capability list](authorization.md#capability-list), the `spaces` table and its `general` seed row by [Spaces](spaces.md), and the `prompts` table by [Scoped Prompts and Context](context.md).
+The `workers` table's tier, `name`, approval, and inventory fields are written only through the paths owned by [Authorization](authorization.md). The `capabilities` table is owned by [Authorization — Capability list](authorization.md#capability-list), the `spaces` table and its `general` seed row by [Spaces](spaces.md), and the `prompts` table by [Scoped Prompts and Context](context.md).
 
 Binary PUTs share the large-transfer permits. Each attempt is bounded to ten minutes and a thirty-second idle read timeout. A concurrent DELETE of an uploading Artifact returns a retryable 503 until the publication finishes.
 
@@ -134,7 +134,7 @@ Accepts only `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs`. The keys and defa
 - `capabilities` — a list of Worker-level capability names, chosen from the Hub's [Capability list](authorization.md#capability-list); at most 16 per Worker. Myrlet never installs or probes them.
 - `executors` — ordered adapters, each a `kind` (`claude`, `codex`, `pi`, or `process`) plus an optional local `path` (default: resolve the kind's binary from `PATH`). Only `process` takes `args`. An Executor may also declare an optional `models` list of native CLI model strings, bounded to 32 entries of 128 UTF-8 bytes each (see [Fixed constants](#fixed-constants)). Only Harness Executors launch with a model; the list is operator-maintained, advisory metadata for Task submitters, and Myrlet never probes, installs, or validates against it. A missing or empty list means the Harness default. The first Executor is the default; each kind appears at most once. There is no Executor `id` or per-Executor execution timeout; the Task's `execution.timeoutSeconds` governs handling. At least one Executor is required when `slots > 0`. A configured `path` that is empty is rejected, and within one Executor's `models` list a blank or duplicate name is rejected. `myrlet check config` validates these rules locally and never resolves a binary, reads native files, or contacts the Hub.
 
-The Worker identity `workerId` is not configured in YAML: it is Hub-assigned at pairing and stored in `worker/credentials.json` (see [Worker protocol](worker-protocol.md#worker-topology-enrollment-and-inventory)). The Worker display `name` and its `roles` are Hub-stored Worker attributes set by Admin, not `worker.yaml` fields (see [Authorization — Worker trust and approval](authorization.md#worker-trust-and-approval)). The optional display-only `osFamily` is derived from the execution environment running the Worker process, not configured in `worker.yaml`. `hub`, `hubCaFile`, `shutdownTimeoutMs`, and Executor `path` / `args` stay local and are never reported; Executor kinds and their `models` lists are reported in the Worker inventory.
+The Worker identity `workerId` is not configured in YAML: it is Hub-assigned at pairing and stored in `worker/credentials.json` (see [Worker protocol](worker-protocol.md#worker-topology-enrollment-and-inventory)). The Worker display `name` is a Hub-stored Worker attribute set by Admin, not a `worker.yaml` field (see [Authorization — Worker trust and approval](authorization.md#worker-trust-and-approval)). The optional display-only `osFamily` is derived from the execution environment running the Worker process, not configured in `worker.yaml`. `hub`, `hubCaFile`, `shutdownTimeoutMs`, and Executor `path` / `args` stay local and are never reported; Executor kinds and their `models` lists are reported in the Worker inventory.
 
 Example:
 
@@ -207,10 +207,8 @@ These bounds are fixed and are not configurable.
 | Task external references | 32 | Maximum external references. |
 | Task required capabilities | 16 | Same bound and name syntax as Worker inventory. |
 | Task `clientRef` | 128 UTF-8 bytes | Maximum optional bundle-local Task reference. |
-| Task `preferredRole` | 64 chars | Maximum optional soft Worker-role preference. |
 | Task `preferredModel` | 128 UTF-8 bytes | Maximum optional pass-through Harness model string. |
 | Cancel reason | 4 KiB UTF-8 | Maximum `reason` in `POST /v1/tasks/{id}/cancel`; a longer value is `400 InvalidInput`. |
-| Worker roles | 16 roles, 64 chars each | Maximum roles and role length. |
 | Bundle size | 100 Tasks | Maximum Tasks in one atomic import. |
 | Related-summary page | 200 summaries | One-hop related-Task page, ordered by `(createdAtMs, id)`. |
 | WSS frame size | 512 KiB | Maximum size of one WSS frame. |

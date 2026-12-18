@@ -8,9 +8,8 @@
 //! an optimization; the claim transaction remains the final eligibility guard.
 //!
 //! The first hint for a Task honors the soft routing preferences in this order:
-//! `preferredWorkerId`, then a Worker whose Hub-stored `roles` include `preferredRole`,
-//! then a Worker whose reported inventory includes `preferredExecutorKind`, then plain
-//! Worker-ID order. A preference never blocks a claim: an unanswered hint rotates to the
+//! `preferredWorkerId`, then a Worker whose reported inventory includes
+//! `preferredExecutorKind`, then plain Worker-ID order. A preference never blocks a claim: an unanswered hint rotates to the
 //! next eligible Worker in ID order and wraps around while the Task stays queued.
 //!
 //! The bounded scan itself also advances: each pass reads the next page of queued Tasks in
@@ -249,23 +248,14 @@ impl TaskHints {
     }
 }
 
-/// The first Worker to hint: an exact `preferredWorkerId`, else a `roles` match for
-/// `preferredRole`, else a reported-inventory match for `preferredExecutorKind`, else the
-/// first eligible Worker in ID order.
+/// The first Worker to hint: an exact `preferredWorkerId`, else a reported-inventory
+/// match for `preferredExecutorKind`, else the first eligible Worker in ID order.
 fn first_choice(eligible: &[&SchedulingWorker], definition: &TaskDefinition) -> usize {
     let routing = &definition.routing;
     if let Some(preferred) = &routing.preferred_worker_id {
         if let Some(index) = eligible
             .iter()
             .position(|worker| &worker.worker_id == preferred)
-        {
-            return index;
-        }
-    }
-    if let Some(role) = routing.preferred_role.as_deref() {
-        if let Some(index) = eligible
-            .iter()
-            .position(|worker| worker.roles.iter().any(|stored| stored == role))
         {
             return index;
         }

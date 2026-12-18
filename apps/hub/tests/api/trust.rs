@@ -45,13 +45,13 @@ async fn only_admin_changes_worker_attributes() {
     assert_eq!(denied.1["requiredTier"], "admin");
     assert_eq!(denied.1["currentTier"], "worker");
 
-    // Admin may assign `worker` or `owner`, a display name, and roles — never `admin`.
-    let body = r#"{"permissionTier":"owner","name":"builder","roles":["gpu"]}"#;
+    // Admin may assign `worker` or `owner` and a display name — never `admin`.
+    let body = r#"{"permissionTier":"owner","name":"builder"}"#;
     let updated = hub.patch_admin(&path, Some(body)).await;
     assert_eq!(updated.0, 200, "{}", updated.1);
     assert_eq!(updated.1["permissionTier"], "owner");
     assert_eq!(updated.1["name"], "builder");
-    assert_eq!(updated.1["roles"][0], "gpu");
+    assert!(updated.1.get("roles").is_none());
     let rejected = hub
         .patch_admin(&path, Some(r#"{"permissionTier":"admin"}"#))
         .await;
@@ -59,7 +59,7 @@ async fn only_admin_changes_worker_attributes() {
     assert_eq!(rejected.1["error"], "BadRequest");
     let detail = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
     assert_eq!(detail.1["worker"]["name"], "builder");
-    assert_eq!(detail.1["worker"]["roles"][0], "gpu");
+    assert!(detail.1["worker"].get("roles").is_none());
     assert_eq!(detail.1["worker"]["permissionTier"], "owner");
 }
 
@@ -125,10 +125,9 @@ async fn worker_eligibility_reports_real_fleet_diagnostics() {
         .unwrap()
         .is_empty());
     assert_eq!(body["diagnostics"]["queuedForMs"], serde_json::Value::Null);
-    assert_eq!(
-        body["diagnostics"]["workerWithPreferredRoleOnline"],
-        serde_json::Value::Null
-    );
+    assert!(body["diagnostics"]
+        .get("workerWithPreferredRoleOnline")
+        .is_none());
     let _ = worker_id;
 }
 
@@ -369,7 +368,7 @@ async fn a_worker_attribute_change_is_observable_by_another_connected_client() {
     let patched = hub
         .patch_admin(
             &format!("/v1/workers/{worker_id}"),
-            Some(r#"{"name":"builder","roles":["gpu"]}"#),
+            Some(r#"{"name":"builder"}"#),
         )
         .await;
     assert_eq!(patched.0, 200, "{}", patched.1);
@@ -386,7 +385,7 @@ async fn a_worker_attribute_change_is_observable_by_another_connected_client() {
         }
     };
     assert_eq!(event["payload"]["workerId"], worker_id);
-    assert_eq!(event["payload"]["changedFields"], json!(["name", "roles"]));
+    assert_eq!(event["payload"]["changedFields"], json!(["name"]));
 }
 
 #[tokio::test]

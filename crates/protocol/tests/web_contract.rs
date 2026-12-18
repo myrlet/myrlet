@@ -328,10 +328,6 @@ fn task_eligibility_fixture_matches_the_rust_wire_shape() {
     assert_eq!(eligibility.diagnostics.online_eligible_worker_count, 1);
     assert_eq!(eligibility.diagnostics.missing_capabilities, ["docker"]);
     assert_eq!(
-        eligibility.diagnostics.worker_with_preferred_role_online,
-        Some(false)
-    );
-    assert_eq!(
         eligibility
             .diagnostics
             .worker_with_preferred_executor_kind_online,

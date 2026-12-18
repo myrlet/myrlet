@@ -10,7 +10,7 @@ afterEach(cleanup);
 const task = makeTaskRecord("waiting", { status: "queued", task: { spaceId: "review" } });
 const response: TaskEligibility = { taskId: task.id, claimable: true, blockedBy: [], diagnostics: {
   onlineEligibleWorkerCount: 0, missingCapabilities: [], workerWithPreferredExecutorKindOnline: null,
-  workerWithPreferredRoleOnline: null, queuedForMs: 12000,
+  queuedForMs: 12000,
 } };
 
 it("refreshes only on relevant changes and never equates configured capacity with free slots", async () => {

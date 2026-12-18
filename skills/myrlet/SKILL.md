@@ -218,7 +218,7 @@ myrlet --json retry '<task-id>'    # new Task linked by sourceTaskId
   coordinates, and the next goal.
 
 Cancelling a prerequisite does **not** release dependents. Slot choice and
-`requiredCapabilities` are hard constraints; `preferredWorkerId`, `preferredRole`, and
+`requiredCapabilities` are hard constraints; `preferredWorkerId` and
 `preferredExecutorKind` are soft and never block a claim.
 
 ## Administration
@@ -228,7 +228,7 @@ approves it ([Worker trust](https://github.com/myrlet/myrlet/blob/main/docs/arch
 
 ```bash
 myrlet --json approve worker:<worker-id>
-myrlet --json update worker:<worker-id> --permission-tier owner --name 'Builder' --role coding
+myrlet --json update worker:<worker-id> --permission-tier owner --name 'Builder'
 myrlet --json list capabilities
 myrlet --json list spaces
 myrlet --json update space:release-1 --grant-worker '<worker-id>' --access collaborate

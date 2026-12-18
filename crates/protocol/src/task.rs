@@ -27,9 +27,6 @@ pub const MAX_DEPENDENCIES: usize = 64;
 pub const MAX_EXTERNAL_REFERENCES: usize = 32;
 /// Upper bound on the optional immutable `clientRef` correlation string, in bytes.
 pub const MAX_CLIENT_REF_BYTES: usize = 128;
-/// Upper bound on the soft `routing.preferredRole` string, in characters; matches the
-/// documented Worker role bound.
-pub const MAX_PREFERRED_ROLE_CHARS: usize = 64;
 /// Upper bound on the soft `execution.preferredModel` string, in bytes; matches the
 /// reported model-name bound.
 pub const MAX_PREFERRED_MODEL_BYTES: usize = 128;
@@ -246,7 +243,6 @@ pub struct TaskRouting {
     pub required_capabilities: Vec<String>,
     #[serde(default, deserialize_with = "deserialize_optional_worker_id")]
     pub preferred_worker_id: Option<WorkerId>,
-    pub preferred_role: Option<String>,
     pub preferred_executor_kind: Option<ExecutorKind>,
 }
 
@@ -530,11 +526,6 @@ impl<R: AsRef<str>> TaskDefinition<R> {
         {
             return Err(TaskValidationError::InvalidCapability);
         }
-        if let Some(role) = &self.routing.preferred_role {
-            if role.chars().count() > MAX_PREFERRED_ROLE_CHARS {
-                return Err(TaskValidationError::PreferredRoleTooLong);
-            }
-        }
         if let Some(model) = &self.execution.preferred_model {
             if model.len() > MAX_PREFERRED_MODEL_BYTES {
                 return Err(TaskValidationError::PreferredModelTooLong);
@@ -605,8 +596,6 @@ pub enum TaskValidationError {
     TooManyRequiredCapabilities,
     #[error("invalid capability name")]
     InvalidCapability,
-    #[error("routing.preferredRole exceeds the maximum length")]
-    PreferredRoleTooLong,
     #[error("execution.preferredModel exceeds the maximum size")]
     PreferredModelTooLong,
 }
@@ -1011,18 +1000,6 @@ mod tests {
         assert_eq!(task.validate(), Err(TaskValidationError::EmptyClientRef));
         task.client_ref = None;
 
-        task.routing.preferred_role = Some("r".repeat(MAX_PREFERRED_ROLE_CHARS));
-        assert!(task.validate().is_ok());
-        // The role bound counts characters, not bytes.
-        task.routing.preferred_role = Some("é".repeat(MAX_PREFERRED_ROLE_CHARS));
-        assert!(task.validate().is_ok());
-        task.routing.preferred_role = Some("r".repeat(MAX_PREFERRED_ROLE_CHARS + 1));
-        assert_eq!(
-            task.validate(),
-            Err(TaskValidationError::PreferredRoleTooLong)
-        );
-        task.routing.preferred_role = None;
-
         task.execution.preferred_model = Some("m".repeat(MAX_PREFERRED_MODEL_BYTES));
         assert!(task.validate().is_ok());
         task.execution.preferred_model = Some("m".repeat(MAX_PREFERRED_MODEL_BYTES + 1));
@@ -1060,6 +1037,7 @@ mod tests {
             serde_json::from_str(r#"{"preferredExecutorKind":"codex"}"#).unwrap();
         assert_eq!(routing.preferred_executor_kind, Some(ExecutorKind::Codex));
         assert!(serde_json::from_str::<TaskRouting>(r#"{"preferredExecutorId":"x"}"#).is_err());
+        assert!(serde_json::from_str::<TaskRouting>(r#"{"preferredRole":"builder"}"#).is_err());
         assert_eq!(
             serde_json::to_value(TaskRouting::default()).unwrap()["preferredExecutorKind"],
             serde_json::Value::Null

@@ -340,7 +340,6 @@ mod tests {
             "routing": {
                 "requiredCapabilities": ["CAP-MARKER"],
                 "preferredWorkerId": "PREFERREDMARKER0",
-                "preferredRole": "ROLE-MARKER",
                 "preferredExecutorKind": "codex",
             },
             "execution": {"preferredModel": "MODEL-MARKER"},
@@ -353,7 +352,6 @@ mod tests {
             "CLIENT-REF-MARKER",
             "CAP-MARKER",
             "PREFERREDMARKER0",
-            "ROLE-MARKER",
             "MODEL-MARKER",
         ] {
             assert!(!rendered.contains(marker), "{marker} leaked into Markdown");
@@ -370,7 +368,6 @@ mod tests {
             definition["routing"]["preferredWorkerId"],
             "PREFERREDMARKER0"
         );
-        assert_eq!(definition["routing"]["preferredRole"], "ROLE-MARKER");
         assert_eq!(definition["routing"]["preferredExecutorKind"], "codex");
         assert_eq!(definition["execution"]["preferredModel"], "MODEL-MARKER");
     }

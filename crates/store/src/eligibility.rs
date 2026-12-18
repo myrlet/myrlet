@@ -31,7 +31,7 @@ pub fn diagnose(
 ///
 /// `missingCapabilities` is judged across every **online** Worker (not just fully eligible
 /// ones): a capability is missing only if no online Worker reports it, so capability coverage
-/// is not under-reported when no single Worker matches the whole Task. Role and Executor-kind
+/// is not under-reported when no single Worker matches the whole Task. Executor-kind
 /// preference matches are likewise checked across online Workers. Only
 /// `onlineEligibleWorkerCount` requires a Worker that satisfies the full Task.
 fn diagnostics(
@@ -67,12 +67,6 @@ fn diagnostics(
         .cloned()
         .collect();
 
-    let worker_with_preferred_role_online =
-        definition.routing.preferred_role.as_deref().map(|role| {
-            online
-                .iter()
-                .any(|worker| worker.roles.iter().any(|stored| stored == role))
-        });
     let policy = definition.execution.completion_policy;
     let worker_with_preferred_executor_kind_online =
         definition.routing.preferred_executor_kind.map(|kind| {
@@ -90,7 +84,6 @@ fn diagnostics(
     Ok(EligibilityDiagnostics {
         online_eligible_worker_count: u64::try_from(eligible_count).unwrap_or(u64::MAX),
         missing_capabilities,
-        worker_with_preferred_role_online,
         worker_with_preferred_executor_kind_online,
         queued_for_ms,
     })

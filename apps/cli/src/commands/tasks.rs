@@ -105,9 +105,6 @@ pub(super) async fn update<W: Write>(
         if routing.preferred_worker_id.is_some() {
             patch.preferred_worker_id = routing.preferred_worker_id;
         }
-        if routing.preferred_role.is_some() {
-            patch.preferred_role = routing.preferred_role;
-        }
         if routing.preferred_executor_kind.is_some() {
             patch.preferred_executor_kind = routing.preferred_executor_kind;
         }

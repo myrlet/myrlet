@@ -292,7 +292,6 @@ pub enum UpdateCommand {
         id: String,
         permission_tier: Option<PermissionTier>,
         name: Option<String>,
-        roles: Option<Vec<String>>,
     },
     Space {
         id: String,

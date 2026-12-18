@@ -2,7 +2,7 @@
  * Local confirmation + request lifecycle for one enrolled Worker card.
  *
  * Rotate and Revoke are destructive, so each one arms an inline confirmation before any
- * Hub command runs. Attributes (permission tier, display name, roles) are an Admin
+ * Hub command runs. Attributes (permission tier and display name) are an Admin
  * `PATCH /v1/workers/{id}`; the form owns its draft, this hook owns the in-flight flag and
  * the honest error. The card owns only presentation. A response that lands after unmount
  * is dropped.

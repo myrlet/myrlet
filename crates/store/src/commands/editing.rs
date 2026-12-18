@@ -198,9 +198,6 @@ fn apply_pending_update(def: &mut TaskDefinition, update: &PendingTaskUpdate) {
         if let Some(worker) = value.preferred_worker_id {
             def.routing.preferred_worker_id = worker;
         }
-        if let Some(role) = value.preferred_role {
-            def.routing.preferred_role = role;
-        }
         if let Some(kind) = value.preferred_executor_kind {
             def.routing.preferred_executor_kind = kind;
         }

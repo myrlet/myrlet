@@ -64,10 +64,6 @@ pub struct EligibilityDiagnostics {
     /// Coverage is judged across the whole online pool, not only fully eligible Workers.
     #[serde(default)]
     pub missing_capabilities: Vec<String>,
-    /// Whether any online, approved, unrevoked Worker carries the Task's soft
-    /// `preferredRole`; `null` when the Task sets no such preference.
-    #[serde(default)]
-    pub worker_with_preferred_role_online: Option<bool>,
     /// Whether any online, approved, unrevoked Worker reports the soft
     /// `preferredExecutorKind`; `null` when the Task sets no such preference.
     #[serde(default)]
@@ -80,14 +76,14 @@ pub struct EligibilityDiagnostics {
 /// The Hub's authoritative view of one Worker on the wire.
 ///
 /// Owner and Admin views share this shape: `worker` carries operational status, the
-/// reported inventory with derived `unknownCapabilities`, the Hub-stored `name`, `roles`,
+/// reported inventory with derived `unknownCapabilities`, the Hub-stored `name`,
 /// and permission tier. `createdAtMs` and `rotatedAtMs` are administration-only and are
 /// omitted when unset. `claimableTaskIds` is always serialized: empty in the Owner view,
 /// and a bounded list of claimable Task IDs in the Admin view.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkerDetailView {
-    /// Connectivity, approval, inventory, permission tier, and `name` / `roles`.
+    /// Connectivity, approval, inventory, permission tier, and `name`.
     pub worker: SnapshotWorker,
     /// Administration-only: when the Worker was enrolled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -119,7 +115,6 @@ mod tests {
             inventory: None,
             unknown_capabilities: Vec::new(),
             name: None,
-            roles: Vec::new(),
             metrics: Default::default(),
         }
     }

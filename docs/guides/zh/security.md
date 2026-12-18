@@ -103,7 +103,6 @@ Web UI 由 Hub 从同一来源提供，带有严格的 CSP，并使用共享 Web
 
 - 保持 `requireWorkerApproval` 启用，除非你有意信任自动登记。只批准你认识的 Worker。
 - 为环境约束发布 capability 名称，而不是为 Harness 可以自行安装的软件发布。
-- 把 Worker 的 `roles` 和 `preferredRole` 仅视为软调度提示；它们不是授权。
 
 操作命令参见 [Hub 与 Worker 管理](hub-worker-management.md)，策略语义参见 [Worker 信任与批准](../../architecture/authorization.md#worker-trust-and-approval)。
 

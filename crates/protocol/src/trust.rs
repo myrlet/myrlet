@@ -10,11 +10,6 @@ use crate::id::WorkerId;
 
 /// Maximum accepted Worker display `name` length in characters.
 pub const MAX_WORKER_NAME_CHARS: usize = 64;
-/// Maximum number of `roles` stored on one Worker.
-pub const MAX_WORKER_ROLES: usize = 16;
-/// Maximum accepted `role` token length in characters.
-pub const MAX_ROLE_CHARS: usize = 64;
-
 /// Effective trust state of one enrolled Worker.
 ///
 /// A revoked credential is reported as `revoked`; otherwise the stored approval
@@ -58,8 +53,8 @@ wire_tokens! {
 
 /// `PATCH /v1/workers/{id}` request; omitted fields retain their stored values.
 ///
-/// Admin only. `name` and `roles` are Worker attributes; `permissionTier` cannot be
-/// `admin`, which has no Worker representation.
+/// Admin only. `name` is a Worker attribute; `permissionTier` cannot be `admin`,
+/// which has no Worker representation.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkerUpdateRequest {
@@ -67,8 +62,6 @@ pub struct WorkerUpdateRequest {
     pub permission_tier: Option<PermissionTier>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub roles: Option<Vec<String>>,
 }
 
 impl WorkerUpdateRequest {
@@ -77,17 +70,6 @@ impl WorkerUpdateRequest {
         if let Some(name) = &self.name {
             if name.trim().is_empty() || name.chars().count() > MAX_WORKER_NAME_CHARS {
                 return Err(WorkerAttributeError::InvalidName);
-            }
-        }
-        if let Some(roles) = &self.roles {
-            if roles.len() > MAX_WORKER_ROLES {
-                return Err(WorkerAttributeError::TooManyRoles);
-            }
-            if roles
-                .iter()
-                .any(|role| role.trim().is_empty() || role.chars().count() > MAX_ROLE_CHARS)
-            {
-                return Err(WorkerAttributeError::InvalidRole);
             }
         }
         Ok(())
@@ -101,8 +83,6 @@ pub struct WorkerUpdateResponse {
     pub worker_id: WorkerId,
     pub permission_tier: PermissionTier,
     pub name: Option<String>,
-    #[serde(default)]
-    pub roles: Vec<String>,
 }
 
 /// `worker.updated` event payload: the Worker and which fields changed.
@@ -110,7 +90,7 @@ pub struct WorkerUpdateResponse {
 #[serde(rename_all = "camelCase")]
 pub struct WorkerUpdatedPayload {
     pub worker_id: WorkerId,
-    /// Present field names, e.g. `permissionTier`, `name`, `roles`.
+    /// Present field names, e.g. `permissionTier`, `name`.
     pub changed_fields: Vec<String>,
 }
 
@@ -153,10 +133,6 @@ impl UpdateSecurityTrustRequest {
 pub enum WorkerAttributeError {
     #[error("worker name must be non-empty and at most 64 characters")]
     InvalidName,
-    #[error("too many roles")]
-    TooManyRoles,
-    #[error("a role must be non-empty and at most 64 characters")]
-    InvalidRole,
 }
 
 #[cfg(test)]
@@ -195,8 +171,7 @@ mod tests {
         assert_eq!(empty, WorkerUpdateRequest::default());
         assert_eq!(empty.validate(), Ok(()));
         let request: WorkerUpdateRequest =
-            serde_json::from_str(r#"{"permissionTier":"owner","name":"builder","roles":["gpu"]}"#)
-                .unwrap();
+            serde_json::from_str(r#"{"permissionTier":"owner","name":"builder"}"#).unwrap();
         assert_eq!(request.permission_tier, Some(PermissionTier::Owner));
         assert_eq!(request.validate(), Ok(()));
         assert!(
@@ -216,14 +191,7 @@ mod tests {
             ..WorkerUpdateRequest::default()
         };
         assert_eq!(long_name.validate(), Err(WorkerAttributeError::InvalidName));
-        let blank_role = WorkerUpdateRequest {
-            roles: Some(vec![" ".into()]),
-            ..WorkerUpdateRequest::default()
-        };
-        assert_eq!(
-            blank_role.validate(),
-            Err(WorkerAttributeError::InvalidRole)
-        );
+        assert!(serde_json::from_str::<WorkerUpdateRequest>(r#"{"roles":["gpu"]}"#).is_err());
     }
 
     #[test]
@@ -232,7 +200,6 @@ mod tests {
             worker_id: WorkerId::new("0000000000000000").unwrap(),
             permission_tier: PermissionTier::Owner,
             name: Some("builder".into()),
-            roles: vec!["gpu".into()],
         };
         let value = serde_json::to_value(&response).unwrap();
         assert_eq!(value["permissionTier"], "owner");

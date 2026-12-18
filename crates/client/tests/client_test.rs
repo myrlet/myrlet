@@ -557,8 +557,7 @@ async fn valid_ids_and_capability_names_still_reach_the_hub() {
                         "lastSeenAtMs": 1,
                         "activeTasks": 0,
                         "inventory": null,
-                        "name": null,
-                        "roles": []
+                        "name": null
                     }}))
                 },
             ),
@@ -737,8 +736,7 @@ async fn worker_update_and_capabilities_use_the_contract_routes() {
                     Json(json!({
                         "workerId": "0000000000000000",
                         "permissionTier": "owner",
-                        "name": "builder",
-                        "roles": ["gpu"]
+                        "name": "builder"
                     }))
                 },
             ),
@@ -777,7 +775,6 @@ async fn worker_update_and_capabilities_use_the_contract_routes() {
             &WorkerUpdateRequest {
                 permission_tier: Some(PermissionTier::Owner),
                 name: Some("builder".into()),
-                roles: Some(vec!["gpu".into()]),
             },
         )
         .await
@@ -790,7 +787,7 @@ async fn worker_update_and_capabilities_use_the_contract_routes() {
     let body: Value = serde_json::from_str(recorded.2.as_deref().unwrap()).unwrap();
     assert_eq!(body["permissionTier"], "owner");
     assert_eq!(body["name"], "builder");
-    assert_eq!(body["roles"], json!(["gpu"]));
+    assert!(body.get("roles").is_none());
 
     let list = client.list_capabilities().await.unwrap();
     assert_eq!(list.capabilities[0].name, "docker");

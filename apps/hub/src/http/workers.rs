@@ -105,7 +105,7 @@ pub async fn get_worker(
     .await
 }
 
-/// `PATCH /v1/workers/{id}`: update the present `permissionTier`, `name`, or `roles`.
+/// `PATCH /v1/workers/{id}`: update the present `permissionTier` or `name`.
 pub async fn update_worker(
     State(state): State<HubState>,
     headers: HeaderMap,

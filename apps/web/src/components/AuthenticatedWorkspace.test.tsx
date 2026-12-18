@@ -107,7 +107,6 @@ function Harness({
       workerId,
       permissionTier: "worker" as const,
       name: null,
-      roles: [],
     }),
     fetchWorkerDetail: async (workerId: string) => workerDetail(makeWorker(workerId)),
     capabilities: [],
@@ -697,8 +696,7 @@ it("returns from worker inspection to the same queued task, tab and keyboard tar
   const client = new HubClient({ baseUrl: "" });
   vi.spyOn(client, "listInbox").mockResolvedValue({ messages: [], nextCursor: null });
   vi.spyOn(client, "getTaskEligibility").mockResolvedValue({ taskId: OTHER.id, claimable: true, blockedBy: [], diagnostics: {
-    onlineEligibleWorkerCount: 0, missingCapabilities: [], workerWithPreferredRoleOnline: null,
-    workerWithPreferredExecutorKindOnline: null, queuedForMs: 3200,
+    onlineEligibleWorkerCount: 0, missingCapabilities: [], workerWithPreferredExecutorKindOnline: null, queuedForMs: 3200,
   } });
   render(<Harness calls={calls} client={client} tasks={[OTHER, TARGET]} />);
   fireEvent.click(screen.getByRole("button", { name: /Other visible — Queued/ }));

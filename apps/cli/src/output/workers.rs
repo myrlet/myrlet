@@ -51,19 +51,18 @@ fn inventory_line(inventory: Option<&WorkerInventory>) -> String {
 pub fn worker_list<W: Write>(out: &mut W, response: &WorkerListResponse) -> io::Result<()> {
     writeln!(
         out,
-        "WORKER | TIER | APPROVAL | ONLINE | ACTIVE | NAME | ROLES | UNKNOWN-CAPABILITIES"
+        "WORKER | TIER | APPROVAL | ONLINE | ACTIVE | NAME | UNKNOWN-CAPABILITIES"
     )?;
     for worker in &response.workers {
         writeln!(
             out,
-            "{:<20} {:<6} {:<8} {:<6} {:>6}  {}  {}  {}",
+            "{:<20} {:<6} {:<8} {:<6} {:>6}  {}  {}",
             worker.worker_id,
             worker.permission_tier.as_str(),
             approval_label(worker.approval),
             worker.online,
             worker.active_tasks,
             optional(worker.name.as_ref()),
-            list(&worker.roles),
             list(&worker.unknown_capabilities)
         )?;
     }
@@ -75,7 +74,6 @@ pub fn worker_detail<W: Write>(out: &mut W, detail: &WorkerDetailView) -> io::Re
     let worker = &detail.worker;
     writeln!(out, "Worker: {}", worker.worker_id)?;
     writeln!(out, "Name: {}", optional(worker.name.as_ref()))?;
-    writeln!(out, "Roles: {}", list(&worker.roles))?;
     writeln!(out, "PermissionTier: {}", worker.permission_tier.as_str())?;
     writeln!(out, "Approval: {}", approval_label(worker.approval))?;
     writeln!(out, "Online: {}", worker.online)?;
@@ -123,7 +121,7 @@ pub fn worker_updated<W: Write>(out: &mut W, response: &WorkerUpdateResponse) ->
     writeln!(out, "Worker: {}", response.worker_id)?;
     writeln!(out, "PermissionTier: {}", response.permission_tier.as_str())?;
     writeln!(out, "Name: {}", optional(response.name.as_ref()))?;
-    writeln!(out, "Roles: {}", list(&response.roles))
+    Ok(())
 }
 
 /// Print a newly issued enrollment code (operator bootstrap).

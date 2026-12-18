@@ -183,7 +183,6 @@ myrlet --json update '<task-id>' --depends-on '<other-id>'
 myrlet --json update '<task-id>' --title 'New title'
 myrlet --json update '<task-id>' --capability gpu --capability docker
 myrlet --json update '<task-id>' --clear-capabilities
-myrlet --json update '<task-id>' --preferred-role builder
 myrlet --json update '<task-id>' --clear-preferred-worker
 ```
 

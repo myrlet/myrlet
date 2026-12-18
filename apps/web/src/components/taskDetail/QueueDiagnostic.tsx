@@ -20,12 +20,11 @@ export function QueueDiagnostic({ task, hub, onInspect }: {
     </div>
   );
   const { onlineEligibleWorkerCount: count, missingCapabilities, queuedForMs,
-    workerWithPreferredExecutorKindOnline, workerWithPreferredRoleOnline } = value.diagnostics;
+    workerWithPreferredExecutorKindOnline } = value.diagnostics;
   const { spaceId, routing } = task.task;
   const space = hub.spaces?.find(item => item.id === spaceId)?.name ?? spaceId;
   const title = count === 0 ? "No eligible workers online" : `${count} eligible ${count === 1 ? "worker" : "workers"} online`;
   const preferences = [
-    { label: "Preferred role", name: routing.preferredRole, online: workerWithPreferredRoleOnline },
     { label: "Preferred harness", name: routing.preferredExecutorKind, online: workerWithPreferredExecutorKindOnline },
   ].filter(item => item.name && item.online != null);
   return (

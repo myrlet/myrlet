@@ -36,8 +36,6 @@ pub struct WorkerRow {
     pub permission_tier: PermissionTier,
     /// Admin-set optional display name; never part of `worker.yaml`.
     pub name: Option<String>,
-    /// Admin-set roles; only the soft `preferredRole` match reads them.
-    pub roles: Vec<String>,
     pub inventory_json: Option<String>,
     pub last_seen_at_ms: Option<i64>,
     pub created_at_ms: i64,
@@ -74,14 +72,13 @@ type RawWorker = (
     String,
     String,
     Option<String>,
-    String,
     Option<String>,
     Option<i64>,
     i64,
     Option<i64>,
 );
 
-const WORKER_COLUMNS: &str = "worker_id, revoked, approval, permission_tier, name, roles_json, \
+const WORKER_COLUMNS: &str = "worker_id, revoked, approval, permission_tier, name, \
      inventory_json, last_seen_at_ms, created_at_ms, rotated_at_ms";
 
 fn map_worker(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawWorker> {
@@ -95,7 +92,6 @@ fn map_worker(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawWorker> {
         row.get(6)?,
         row.get(7)?,
         row.get(8)?,
-        row.get(9)?,
     ))
 }
 
@@ -128,11 +124,10 @@ fn to_worker_row(raw: RawWorker) -> Result<WorkerRow, StoreError> {
         approval: parse_approval(&raw.2)?,
         permission_tier: parse_permission_tier(&raw.3)?,
         name: raw.4,
-        roles: serde_json::from_str(&raw.5)?,
-        inventory_json: raw.6,
-        last_seen_at_ms: raw.7,
-        created_at_ms: raw.8,
-        rotated_at_ms: raw.9,
+        inventory_json: raw.5,
+        last_seen_at_ms: raw.6,
+        created_at_ms: raw.7,
+        rotated_at_ms: raw.8,
     })
 }
 

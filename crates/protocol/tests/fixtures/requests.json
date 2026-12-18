@@ -26,7 +26,6 @@
     },
     {
       "routing": {
-        "preferredRole": null,
         "preferredExecutorKind": "codex"
       },
       "execution": {

@@ -82,7 +82,6 @@ pub(crate) fn routing_value() -> Value {
     json!({
         "requiredCapabilities": ["docker"],
         "preferredWorkerId": "00000000000A0000",
-        "preferredRole": "builder",
         "preferredExecutorKind": "claude",
     })
 }
@@ -234,7 +233,7 @@ pub(crate) fn worker_value() -> Value {
         "permissionTier":"worker","lastSeenAtMs":null,"activeTasks":0,
         "inventory":{"slots":4,"capabilities":["docker"],"executors":[{"kind":"claude","models":["claude-sonnet-5-5"]},{"kind":"codex","models":[]}],"osFamily":"linux"},
         "unknownCapabilities":["gone"],
-        "name":"builder","roles":["gpu"]
+        "name":"builder"
     })
 }
 

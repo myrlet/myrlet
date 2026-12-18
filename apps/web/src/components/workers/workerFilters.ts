@@ -4,8 +4,8 @@
  * A Worker's filter state is derived from live Hub facts only: `revoked` wins
  * over everything, an unapproved Worker is `pending`, and only an approved,
  * connected Worker is `online`. Search matches the Worker ID, the Hub-stored
- * name and roles, and the reported inventory (capabilities, unknown
- * capabilities, and executor kinds). Nothing here infers health or a verdict.
+ * name, and the reported inventory (capabilities, unknown capabilities, and
+ * executor kinds). Nothing here infers health or a verdict.
  */
 
 import type { WorkerRecord } from "../../api/types";

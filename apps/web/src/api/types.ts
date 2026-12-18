@@ -85,7 +85,6 @@ export type ExecutorKind = "claude" | "codex" | "pi" | "process";
 export interface TaskRoutingHints {
   requiredCapabilities?: string[];
   preferredWorkerId?: WorkerId | null;
-  preferredRole?: string | null;
   preferredExecutorKind?: ExecutorKind | null;
 }
 
@@ -698,8 +697,6 @@ export interface WorkerRecord {
   activeTasks: number;
   /** Admin-set display name; readers show a short `workerId` when it is absent. */
   name: string | null;
-  /** Admin-set roles; used only for soft `preferredRole` matching. */
-  roles: string[];
   /** Latest reported inventory, or `null` before the first report. */
   inventory: WorkerInventory | null;
   unknownCapabilities: string[];
@@ -723,7 +720,6 @@ export interface WorkerDetail {
 export interface WorkerUpdateRequest {
   permissionTier?: PermissionTier;
   name?: string;
-  roles?: string[];
 }
 
 /** `PATCH /v1/workers/{id}` response: the stored values, not a full Worker record. */
@@ -731,7 +727,6 @@ export interface WorkerUpdateResponse {
   workerId: WorkerId;
   permissionTier: PermissionTier;
   name: string | null;
-  roles: string[];
 }
 
 export interface TaskEligibility {
@@ -741,7 +736,6 @@ export interface TaskEligibility {
   diagnostics: {
     onlineEligibleWorkerCount: number;
     missingCapabilities: string[];
-    workerWithPreferredRoleOnline: boolean | null;
     workerWithPreferredExecutorKindOnline: boolean | null;
     queuedForMs: number | null;
   };

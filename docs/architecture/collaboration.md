@@ -8,9 +8,9 @@
 
 Track: [#389](https://github.com/myrlet/myrlet/issues/389).
 
-### Retirement of legacy Worker `roles` / `preferredRole`
+### Meaning of Role
 
-The legacy Hub-stored `workers.roles_json` attribute and `TaskRouting.preferredRole` (`--preferred-role`) soft-routing field are retired and removed. A single term **Role** now means a static **Task Blueprint / Profile**, avoiding dual meanings.
+**Role** means a static **Task Blueprint / Profile**, never a Worker attribute or soft-routing preference.
 
 ### Model: `Named Prompt → Role → Task Instance`
 

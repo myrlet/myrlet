@@ -79,7 +79,7 @@ pub fn touch_worker_seen(
     Ok(())
 }
 
-/// Apply the present Admin-set attributes (`permissionTier`, `name`, `roles`).
+/// Apply the present Admin-set attributes (`permissionTier`, `name`).
 ///
 /// Each changed field is named in one `worker.updated` event; omitted fields keep their
 /// stored values.
@@ -99,10 +99,6 @@ pub fn update_worker_attributes(
     }
     let permission_tier = request.permission_tier.unwrap_or(worker.permission_tier);
     let name = request.name.clone().or_else(|| worker.name.clone());
-    let roles = request
-        .roles
-        .clone()
-        .unwrap_or_else(|| worker.roles.clone());
     let mut changed_fields = Vec::new();
     if permission_tier != worker.permission_tier {
         changed_fields.push("permissionTier".to_string());
@@ -110,18 +106,10 @@ pub fn update_worker_attributes(
     if name != worker.name {
         changed_fields.push("name".to_string());
     }
-    if roles != worker.roles {
-        changed_fields.push("roles".to_string());
-    }
     if !changed_fields.is_empty() {
         tx.execute(
-            "UPDATE workers SET permission_tier = ?1, name = ?2, roles_json = ?3 WHERE worker_id = ?4",
-            params![
-                permission_tier.as_str(),
-                name,
-                serde_json::to_string(&roles)?,
-                worker_id.as_str()
-            ],
+            "UPDATE workers SET permission_tier = ?1, name = ?2 WHERE worker_id = ?3",
+            params![permission_tier.as_str(), name, worker_id.as_str()],
         )?;
     }
     let event = if changed_fields.is_empty() {
@@ -142,7 +130,6 @@ pub fn update_worker_attributes(
             worker_id: worker_id.clone(),
             permission_tier,
             name,
-            roles,
         },
         event,
     ))
@@ -225,7 +212,6 @@ fn into_snapshot(
         inventory,
         unknown_capabilities: unknown,
         name: row.name,
-        roles: row.roles,
         metrics,
     })
 }
@@ -265,7 +251,6 @@ fn into_snapshot_projected(
         inventory,
         unknown_capabilities: unknown,
         name: row.name,
-        roles: row.roles,
         metrics,
     })
 }
@@ -273,7 +258,6 @@ fn into_snapshot_projected(
 /// Inputs shared by wakeup and eligibility. No metric, task-count or catalog queries.
 pub struct SchedulingWorker {
     pub worker_id: WorkerId,
-    pub roles: Vec<String>,
     pub inventory: Option<WorkerInventory>,
 }
 
@@ -297,7 +281,6 @@ pub fn scheduling_workers(
             Ok(SchedulingWorker {
                 inventory: row.inventory()?,
                 worker_id: row.worker_id,
-                roles: row.roles,
             })
         })
         .collect()
@@ -342,7 +325,7 @@ pub fn get_worker(
     into_snapshot(conn, row, online_map, latest_metrics, protocol::now_ms())
 }
 
-/// One Worker's detail. The Owner view carries status, inventory, `name`/`roles`, and
+/// One Worker's detail. The Owner view carries status, inventory, `name`, and
 /// permission tier; the Admin view adds credential lifecycle times and claimable Task IDs.
 ///
 pub fn worker_detail_view(
