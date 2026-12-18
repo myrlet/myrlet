@@ -16,6 +16,7 @@ axum.workspace = true
 futures.workspace = true
 flate2.workspace = true
 hmac.workspace = true
+http-transport.workspace = true
 protocol.workspace = true
 reqwest.workspace = true
 sha2.workspace = true

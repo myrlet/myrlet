@@ -688,6 +688,7 @@ dependencies = [
  "flate2",
  "futures",
  "hmac",
+ "http-transport",
  "libc",
  "protocol",
  "reqwest",

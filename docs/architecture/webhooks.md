@@ -71,6 +71,11 @@ occurrence out to every enabled webhook subscribed to that event.
 - **Success:** any 2xx response. Anything else — a non-2xx status, a transport failure, or a
   10 s per-attempt timeout — is retried after the fixed delays 1 s, 5 s, and 15 s (three
   retries; four attempts in total).
+- **Transport policy:** delivery uses the shared verified-TLS HTTP transport policy:
+  certificates are verified, environment proxy variables are ignored, and redirects are
+  never followed. A 3xx answer fails the attempt and is retried against the same configured
+  URL; its `Location` target is never contacted, so a receiver cannot bounce a signed POST
+  to a scheme or host the `hub.yaml` URL rule rejects.
 - **Failure:** after the last attempt the delivery is dropped and one structured warning logs
   the webhook `id`, event name, `eventId`, attempt count, and a coarse reason. Neither the
   secret nor the URL is logged.

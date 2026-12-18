@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
-use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{OriginalUri, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::Router;
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, watch};
@@ -152,6 +153,7 @@ fn yaml_defaults_enabled_true_and_rejects_unknown_keys() {
 }
 
 struct Captured {
+    path: String,
     headers: HeaderMap,
     body: Vec<u8>,
 }
@@ -168,43 +170,74 @@ impl Captured {
 
 struct MockState {
     seen: mpsc::UnboundedSender<Captured>,
-    statuses: Mutex<VecDeque<u16>>,
+    /// Queued `(status, Location)` replies; `(200, None)` once the queue is empty.
+    replies: Mutex<VecDeque<(u16, Option<String>)>>,
     delay: Duration,
 }
 
-async fn hook(State(state): State<Arc<MockState>>, headers: HeaderMap, body: Bytes) -> StatusCode {
-    let status = state.statuses.lock().unwrap().pop_front().unwrap_or(200);
+async fn hook(
+    State(state): State<Arc<MockState>>,
+    OriginalUri(uri): OriginalUri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let (status, location) = state
+        .replies
+        .lock()
+        .unwrap()
+        .pop_front()
+        .unwrap_or((200, None));
     let _ = state.seen.send(Captured {
+        path: uri.path().to_owned(),
         headers,
         body: body.to_vec(),
     });
     if !state.delay.is_zero() {
         tokio::time::sleep(state.delay).await;
     }
-    StatusCode::from_u16(status).unwrap()
+    let mut response = StatusCode::from_u16(status).unwrap().into_response();
+    if let Some(location) = location {
+        response
+            .headers_mut()
+            .insert("location", HeaderValue::from_str(&location).unwrap());
+    }
+    response
 }
 
-/// Start one loopback mock receiver that records each request and answers with the queued
-/// statuses (200 once the queue is empty).
-async fn start_mock(
-    statuses: &[u16],
+/// Start one loopback mock receiver that records each request path and answers with the
+/// queued `(status, Location)` replies.
+async fn start_mock_replies(
+    replies: &[(u16, Option<&str>)],
     delay: Duration,
 ) -> (mpsc::UnboundedReceiver<Captured>, String) {
     let (tx, rx) = mpsc::unbounded_channel();
     let state = Arc::new(MockState {
         seen: tx,
-        statuses: Mutex::new(statuses.iter().copied().collect()),
+        replies: Mutex::new(
+            replies
+                .iter()
+                .map(|(status, location)| (*status, location.map(str::to_owned)))
+                .collect(),
+        ),
         delay,
     });
-    let router = Router::new()
-        .route("/hook", axum::routing::post(hook))
-        .with_state(state);
+    let router = Router::new().fallback(hook).with_state(state);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move {
         axum::serve(listener, router).await.unwrap();
     });
-    (rx, format!("http://{address}/hook"))
+    (rx, format!("http://{address}"))
+}
+
+/// Start one loopback mock receiver answering with the queued statuses and no `Location`.
+async fn start_mock(
+    statuses: &[u16],
+    delay: Duration,
+) -> (mpsc::UnboundedReceiver<Captured>, String) {
+    let replies: Vec<_> = statuses.iter().map(|status| (*status, None)).collect();
+    let (rx, base) = start_mock_replies(&replies, delay).await;
+    (rx, format!("{base}/hook"))
 }
 
 struct Running {
@@ -397,6 +430,52 @@ async fn a_timed_out_delivery_retries_and_notify_never_blocks() {
 
     recv(&mut seen).await;
     recv(&mut seen).await;
+    assert_quiet(&mut seen).await;
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn redirects_are_refused_and_retried_on_the_configured_url_only() {
+    let (mut seen, base) = start_mock_replies(
+        &[
+            (307, Some("/target")),
+            (308, Some("http://169.254.169.254/latest")),
+            (200, None),
+        ],
+        Duration::ZERO,
+    )
+    .await;
+    let url = format!("{base}/hook");
+    let running = running(
+        vec![webhook(
+            "ops",
+            &url,
+            &[WebhookEvent::TaskFailed],
+            None,
+            true,
+        )],
+        Timing {
+            timeout_ms: 1_000,
+            retry_delays_ms: &[5, 5],
+        },
+    )
+    .await;
+    running
+        .webhooks
+        .notify(WebhookEvent::TaskFailed, json!({"taskId": "T1"}));
+
+    let first = recv(&mut seen).await;
+    let second = recv(&mut seen).await;
+    let third = recv(&mut seen).await;
+    // Both redirect answers are failed attempts retried against the configured URL; the
+    // `Location` targets are never contacted.
+    for captured in [&first, &second, &third] {
+        assert_eq!(captured.path, "/hook");
+        assert_eq!(
+            captured.header("x-myrlet-event-id"),
+            first.header("x-myrlet-event-id")
+        );
+    }
     assert_quiet(&mut seen).await;
     running.stop().await;
 }

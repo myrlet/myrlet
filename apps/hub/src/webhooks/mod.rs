@@ -83,12 +83,17 @@ impl Webhooks {
 
     pub(crate) fn with_timing(webhooks: Vec<Webhook>, timing: Timing) -> Self {
         let (tx, rx) = mpsc::channel(QUEUE_DEPTH);
+        // Shared transport policy: verified TLS, no environment proxies, and redirects are
+        // never followed. A subscribed receiver therefore cannot bounce a signed POST to a
+        // host or scheme the `hub.yaml` URL rule rejects.
+        let client = http_transport::build_http_client(None, None)
+            .expect("the shared HTTP transport client policy builds");
         Self {
             webhooks: Arc::new(webhooks),
             tx,
             rx: Mutex::new(Some(rx)),
             in_flight: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
-            client: reqwest::Client::new(),
+            client,
             timing,
         }
     }
@@ -214,6 +219,9 @@ impl Webhooks {
         }
         match request.send().await {
             Ok(response) if response.status().is_success() => Ok(()),
+            // Redirects are never followed; a 3xx answer fails the attempt and is retried
+            // against the same configured URL, never against the `Location` target.
+            Ok(response) if response.status().is_redirection() => Err("redirect refused"),
             Ok(_) => Err("non-2xx response"),
             Err(error) if error.is_timeout() => Err("timed out"),
             Err(_) => Err("request failed"),

@@ -68,7 +68,7 @@ Each delivery is a JSON `POST` carrying `X-Myrlet-Event`, `X-Myrlet-Event-Id`, a
 printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | cut -d' ' -f1
 ```
 
-A receiver that answers 2xx within 10 s is done; otherwise the Hub retries after 1 s, 5 s, and 15 s and then drops the event with a warning in the Hub log. Delivery is asynchronous, best-effort, and unordered: a slow or failing receiver never blocks a Hub request, and nothing is queued across a Hub restart. Use the Hub API (`show`, `list`, or `watch`) as the authoritative source for state.
+A receiver that answers 2xx within 10 s is done; otherwise the Hub retries after 1 s, 5 s, and 15 s and then drops the event with a warning in the Hub log. Delivery verifies TLS, ignores proxy environment variables, and never follows redirects: a 3xx answer is retried on the same configured URL, never on its `Location` target. Delivery is asynchronous, best-effort, and unordered: a slow or failing receiver never blocks a Hub request, and nothing is queued across a Hub restart. Use the Hub API (`show`, `list`, or `watch`) as the authoritative source for state.
 
 ## Recover Admin access
 
