@@ -11,8 +11,8 @@ use protocol::{
     LinkRegistrationReceipt, LinkRegistrationRequest, PendingTaskUpdate, RoundDetail, RoundPage,
     RoundResultReceipt, RoundResultReport, StatsResponse, TaskBundleImportRequest, TaskCursor,
     TaskDefinition, TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskReadResponse,
-    TaskRecord, TaskTreeDirection, TaskTreeResponse, TriggerTaskRequest, WorkerId,
-    WorkerMetricSampleRecord,
+    TaskRecord, TaskTreeDirection, TaskTreeResponse, TriggerTaskRequest, UsageStatsQuery,
+    UsageStatsResponse, WorkerId, WorkerMetricSampleRecord,
 };
 
 use crate::access::Coordinator;
@@ -98,6 +98,12 @@ store_facade! {
     }
     stats(online_map: HashSet<WorkerId>, now_ms: i64) -> StatsResponse {
         crate::stats::stats(conn, &online_map, now_ms)
+    }
+    usage_stats(query: UsageStatsQuery, now_ms: i64) -> UsageStatsResponse {
+        crate::usage_stats::usage_stats(conn, &query, now_ms)
+    }
+    prometheus_counts() -> crate::stats::PrometheusCounts {
+        crate::stats::prometheus_counts(conn)
     }
     list_queued_tasks(after: Option<TaskCursor>, limit: usize) -> reads::QueuedPage {
         reads::list_queued_tasks(conn, after.as_ref(), limit)

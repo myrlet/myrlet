@@ -86,7 +86,8 @@ fn label(command: &Command) -> &'static str {
         | Command::Tasks(TasksCommand::Pause { request, .. })
         | Command::Tasks(TasksCommand::Close { request, .. }) => request.operation().as_str(),
         Command::Watch { .. } => "watch",
-        Command::Stats => "stats",
+        Command::Stats { usage: false, .. } => "stats",
+        Command::Stats { usage: true, .. } => "stats --usage",
         Command::Auth(AuthCommand::Login { .. }) => "login",
         Command::Auth(AuthCommand::Logout) => "logout",
         Command::Auth(AuthCommand::Whoami) => "whoami",
@@ -389,6 +390,11 @@ fn every_command_parses_to_its_operation() {
         ),
         (&["watch", "--limit", "0"], "watch"),
         (&["stats"], "stats"),
+        (&["stats", "--usage"], "stats --usage"),
+        (
+            &["stats", "--usage", "--space", "ops", "--since", "24h"],
+            "stats --usage",
+        ),
         (&["context", "R1DX502S605EFK24"], "context"),
         (&["progress", "R1DX502S605EFK24"], "progress"),
         (&["result", "R1DX502S605EFK24"], "result"),

@@ -6,8 +6,8 @@ use axum::routing::{delete, get, post, put};
 use axum::Router;
 
 use super::{
-    auth, capabilities, chat, context, control, documents, downloads, events, inbox, reports,
-    roles, schedules, settings, spaces, stats, tasks, ui, workers,
+    auth, capabilities, chat, context, control, documents, downloads, events, inbox, prometheus,
+    reports, roles, schedules, settings, spaces, stats, tasks, ui, usage_stats, workers,
 };
 use crate::{error::ApiError, state::HubState};
 
@@ -66,6 +66,8 @@ pub fn build_router(state: HubState) -> Router {
         "/v1/admin/web-token/rotate" => post(auth::rotate_web_token),
         "/v1/snapshot" => get(events::snapshot),
         "/v1/stats" => get(stats::stats),
+        "/v1/stats/usage" => get(usage_stats::usage_stats),
+        "/metrics" => get(prometheus::metrics),
         "/v1/events" => get(events::events),
         "/v1/inbox" => get(inbox::list_messages).post(inbox::create_message),
         "/v1/inbox/summary" => get(inbox::summary),

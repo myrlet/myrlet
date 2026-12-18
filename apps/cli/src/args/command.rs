@@ -29,7 +29,11 @@ pub enum Command {
     Chat(ChatCommand),
     Delete(DeleteCommand),
     Tasks(TasksCommand),
-    Stats,
+    Stats {
+        usage: bool,
+        space_id: Option<protocol::SpaceId>,
+        since: Option<String>,
+    },
     Watch {
         limit: Option<usize>,
         /// Bare Task IDs to wait for; empty follows the global event stream unless a wait
@@ -62,7 +66,7 @@ impl Command {
             Self::List(_)
             | Self::Show(_)
             | Self::Download(_)
-            | Self::Stats
+            | Self::Stats { .. }
             | Self::Watch { .. } => false,
             Self::Create(
                 CreateCommand::Task { .. }

@@ -32,7 +32,7 @@ pub use self::roles::{role_list, role_record, role_removed};
 pub use self::schedules::{schedule_list, schedule_record, schedule_removed};
 pub use self::setup::{
     capability_added, capability_list, capability_removed, policy, space_grant, space_grant_list,
-    space_grant_removed, space_list, space_record, space_removed, stats,
+    space_grant_removed, space_list, space_record, space_removed, stats, usage_stats,
 };
 pub use self::workers::{
     approved, enrollment, revoked, rotate, worker_detail, worker_list, worker_updated,

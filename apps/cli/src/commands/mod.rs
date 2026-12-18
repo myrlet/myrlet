@@ -292,7 +292,11 @@ async fn run_hub<W: Write>(
             setup::capability_delete(client, name, json, stdout).await
         }
         Command::Tasks(command) => tasks::coordinate(client, command, json, stdout).await,
-        Command::Stats => setup::stats(client, json, stdout).await,
+        Command::Stats {
+            usage,
+            space_id,
+            since,
+        } => setup::stats(client, usage, space_id, since, json, stdout).await,
         Command::Watch {
             limit,
             targets,

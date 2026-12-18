@@ -100,6 +100,33 @@ pub(crate) fn stats_value() -> Value {
     })
 }
 
+pub(crate) fn usage_stats_value() -> Value {
+    json!({
+        "generatedAtMs": 100,
+        "sinceMs": 86_400_100,
+        "spaceId": "general",
+        "tasks": { "total": 4, "finished": 2, "failed": 1, "cancelled": 1 },
+        "rounds": {
+            "total": 5,
+            "durationMs": { "median": 2_000, "p90": 4_000, "max": 4_000 }
+        },
+        "tokens": {
+            "inputTokens": 300, "outputTokens": 100,
+            "cacheReadTokens": 700, "cacheWriteTokens": 0,
+            "reasoningTokens": null, "cacheHitRate": 0.7
+        },
+        "workers": [{
+            "workerId": "0000000000000000",
+            "tasks": 2,
+            "tokens": {
+                "inputTokens": 300, "outputTokens": 100,
+                "cacheReadTokens": 700, "cacheWriteTokens": 0,
+                "reasoningTokens": null, "cacheHitRate": 0.7
+            }
+        }]
+    })
+}
+
 /// One Snapshot/List Task summary for fleet-wait stub scenarios.
 pub(crate) fn fleet_task_summary(
     id: &str,

@@ -354,6 +354,10 @@ pub(crate) fn router(hub: Hub) -> Router {
             }),
         )
         .route(
+            "/v1/stats/usage",
+            get(|| async { Json(usage_stats_value()).into_response() }),
+        )
+        .route(
             "/v1/prompts",
             get(|| async {
                 Json(json!({ "prompts": [{

@@ -4,10 +4,10 @@ use std::fmt;
 
 use protocol::{
     ActivityPage, CancelTaskRequest, GlobalSnapshot, HealthResponse, PendingTaskUpdate,
-    RoundDetail, RoundPage, StatsResponse, TakeOwnershipRequest, TaskArchiveFilter,
+    RoundDetail, RoundPage, SpaceId, StatsResponse, TakeOwnershipRequest, TaskArchiveFilter,
     TaskBundleImportRequest, TaskBundleImportResponse, TaskDefinition, TaskEligibility, TaskId,
     TaskListQuery, TaskListResponse, TaskReadResponse, TaskReceipt, TaskTreeDirection,
-    TaskTreeResponse, TriggerTaskRequest, TriggerTaskResponse,
+    TaskTreeResponse, TriggerTaskRequest, TriggerTaskResponse, UsageStatsResponse,
 };
 use serde::de::DeserializeOwned;
 use tokio::io::AsyncWriteExt;
@@ -111,6 +111,31 @@ impl Client {
     /// Read the Hub operations overview (`GET /v1/stats`).
     pub async fn stats(&self) -> Result<StatsResponse, ClientError> {
         decode_direct(&self.get("/v1/stats").await?)
+    }
+
+    /// Read usage and latency analytics (`GET /v1/stats/usage`).
+    ///
+    /// `space_id` restricts the Task cohort to one Space; `since` is the raw duration
+    /// (for example `24h`) or RFC3339 timestamp the Hub resolves against its own clock.
+    pub async fn stats_usage(
+        &self,
+        space_id: Option<&SpaceId>,
+        since: Option<&str>,
+    ) -> Result<UsageStatsResponse, ClientError> {
+        let mut pairs = url::form_urlencoded::Serializer::new(String::new());
+        if let Some(space_id) = space_id {
+            pairs.append_pair("spaceId", space_id.as_str());
+        }
+        if let Some(since) = since {
+            pairs.append_pair("since", since);
+        }
+        let query = pairs.finish();
+        let path = if query.is_empty() {
+            "/v1/stats/usage".to_owned()
+        } else {
+            format!("/v1/stats/usage?{query}")
+        };
+        decode_direct(&self.get(&path).await?)
     }
 
     /// Submit one Task, authorizing it for execution (`POST /v1/tasks`).

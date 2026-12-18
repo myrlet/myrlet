@@ -1,0 +1,495 @@
+#![allow(unused_imports)]
+
+//! Usage and latency aggregation over HTTP: cohort filters, token totals, Round duration
+//! percentiles, per-Worker breakdown, validation, and read authorization.
+
+use std::sync::Arc;
+
+use crate::common::*;
+
+use protocol::{
+    CancelTaskRequest, ClaimTaskRequest, LifecycleEvent, LifecycleReport, RoundEndReason,
+    RoundResultReport, SpaceAccessLevel, SpaceId, TaskDefinition, TaskId, Usage, WorkerId,
+    WorkerInventory,
+};
+use store::access::Coordinator;
+use store::HubStore;
+
+const T0: i64 = 1_764_070_000_000;
+const WORKER_A: &str = "000000000000000A";
+const WORKER_B: &str = "1111111111111111";
+
+async fn submit_at(hub: &Hub, key: &str, space: &str, created_at_ms: i64) -> TaskId {
+    let definition: TaskDefinition = serde_json::from_value(json!({
+        "title": "Task",
+        "prompt": "p",
+        "spaceId": space,
+    }))
+    .unwrap();
+    hub.store()
+        .create_task(
+            key.to_string(),
+            definition,
+            Coordinator::Admin,
+            created_at_ms,
+        )
+        .await
+        .unwrap()
+        .0
+        .id
+}
+
+async fn claim(store: &HubStore, worker: &WorkerId, task_id: &TaskId, slot: &str, now_ms: i64) {
+    store
+        .claim_task(
+            worker.clone(),
+            ClaimTaskRequest {
+                task_id: task_id.clone(),
+                slot_id: slot.into(),
+                executor_kind: None,
+            },
+            now_ms,
+        )
+        .await
+        .unwrap();
+}
+
+async fn lifecycle(
+    store: &HubStore,
+    worker: &WorkerId,
+    task_id: &TaskId,
+    seq: u64,
+    observed_at_ms: i64,
+    event: LifecycleEvent,
+) {
+    store
+        .report_lifecycle(
+            worker.clone(),
+            task_id.clone(),
+            LifecycleReport {
+                seq,
+                observed_at_ms,
+                event,
+            },
+            observed_at_ms,
+        )
+        .await
+        .unwrap();
+}
+
+async fn usage(
+    store: &HubStore,
+    worker: &WorkerId,
+    task_id: &TaskId,
+    round: u32,
+    observed_at_ms: i64,
+    usage: Usage,
+) {
+    store
+        .record_round_result(
+            worker.clone(),
+            task_id.clone(),
+            round,
+            RoundResultReport {
+                observed_at_ms,
+                text: None,
+                usage: Some(usage),
+            },
+            observed_at_ms,
+        )
+        .await
+        .unwrap();
+}
+
+/// Seed two Workers and five execution Tasks across two Spaces at controlled timestamps.
+async fn seed_fixture(hub: &Hub) -> (TaskId, TaskId, TaskId, TaskId, TaskId) {
+    let created_space = hub
+        .post_admin("/v1/spaces", None, Some(r#"{"id":"ops","name":"Ops"}"#))
+        .await;
+    assert_eq!(created_space.0, 201, "{}", created_space.1);
+
+    let worker_a = WorkerId::new(WORKER_A).unwrap();
+    let worker_b = WorkerId::new(WORKER_B).unwrap();
+    for (worker, token) in [(&worker_a, "worker-a-token"), (&worker_b, "worker-b-token")] {
+        hub.store()
+            .pair_with_credential(worker.clone(), token.to_string(), T0)
+            .await
+            .unwrap();
+        let inventory: WorkerInventory = serde_json::from_value(json!({
+            "slots": 2,
+            "capabilities": [],
+            "executors": [{ "kind": "claude", "models": [] }],
+        }))
+        .unwrap();
+        hub.store()
+            .record_inventory(worker.clone(), inventory, T0)
+            .await
+            .unwrap();
+        hub.store()
+            .approve_worker(worker.clone(), T0)
+            .await
+            .unwrap();
+        hub.store()
+            .put_space_grant(
+                SpaceId::new("ops"),
+                worker.clone(),
+                protocol::PutSpaceGrantRequest {
+                    level: SpaceAccessLevel::Collaborate,
+                },
+                T0,
+            )
+            .await
+            .unwrap();
+    }
+
+    // T1: finished in general, old, Worker A, two settled Rounds.
+    let t1 = submit_at(hub, "t1", "general", T0).await;
+    claim(hub.store(), &worker_a, &t1, "slot-1", T0).await;
+    lifecycle(
+        hub.store(),
+        &worker_a,
+        &t1,
+        1,
+        T0 + 1_000,
+        LifecycleEvent::Begin {
+            round_number: 1,
+            request_id: None,
+        },
+    )
+    .await;
+    lifecycle(
+        hub.store(),
+        &worker_a,
+        &t1,
+        2,
+        T0 + 11_000,
+        LifecycleEvent::Settle {
+            round_number: 1,
+            reason: RoundEndReason::Idle,
+        },
+    )
+    .await;
+    usage(
+        hub.store(),
+        &worker_a,
+        &t1,
+        1,
+        T0 + 11_000,
+        Usage {
+            input_tokens: Some(100),
+            output_tokens: Some(50),
+            cache_read_tokens: Some(300),
+            cache_write_tokens: Some(10),
+            reasoning_tokens: None,
+        },
+    )
+    .await;
+    lifecycle(
+        hub.store(),
+        &worker_a,
+        &t1,
+        3,
+        T0 + 11_000,
+        LifecycleEvent::Finish,
+    )
+    .await;
+
+    // T2: failed in ops, Worker A, one settled Round plus one open Round, partial usage.
+    let t2 = submit_at(hub, "t2", "ops", T0 + 1_000).await;
+    claim(hub.store(), &worker_a, &t2, "slot-1", T0 + 1_000).await;
+    lifecycle(
+        hub.store(),
+        &worker_a,
+        &t2,
+        1,
+        T0 + 2_000,
+        LifecycleEvent::Begin {
+            round_number: 1,
+            request_id: None,
+        },
+    )
+    .await;
+    lifecycle(
+        hub.store(),
+        &worker_a,
+        &t2,
+        2,
+        T0 + 5_000,
+        LifecycleEvent::Settle {
+            round_number: 1,
+            reason: RoundEndReason::Terminated,
+        },
+    )
+    .await;
+    usage(
+        hub.store(),
+        &worker_a,
+        &t2,
+        1,
+        T0 + 5_000,
+        Usage {
+            input_tokens: None,
+            output_tokens: Some(10),
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+            reasoning_tokens: None,
+        },
+    )
+    .await;
+    lifecycle(
+        hub.store(),
+        &worker_a,
+        &t2,
+        3,
+        T0 + 5_000,
+        LifecycleEvent::Finish,
+    )
+    .await;
+
+    // T3: cancelled in ops, Worker B, one settled Round with observed zeroes.
+    let t3 = submit_at(hub, "t3", "ops", T0 + 2_000).await;
+    claim(hub.store(), &worker_b, &t3, "slot-1", T0 + 2_000).await;
+    lifecycle(
+        hub.store(),
+        &worker_b,
+        &t3,
+        1,
+        T0 + 7_000,
+        LifecycleEvent::Begin {
+            round_number: 1,
+            request_id: None,
+        },
+    )
+    .await;
+    hub.store()
+        .cancel_task(
+            "cancel-t3".into(),
+            t3.clone(),
+            CancelTaskRequest { reason: None },
+            Coordinator::Admin,
+            T0 + 7_500,
+        )
+        .await
+        .unwrap();
+    lifecycle(
+        hub.store(),
+        &worker_b,
+        &t3,
+        2,
+        T0 + 9_000,
+        LifecycleEvent::Settle {
+            round_number: 1,
+            reason: RoundEndReason::Cancelled,
+        },
+    )
+    .await;
+    usage(
+        hub.store(),
+        &worker_b,
+        &t3,
+        1,
+        T0 + 9_000,
+        Usage {
+            input_tokens: Some(0),
+            output_tokens: Some(0),
+            cache_read_tokens: Some(0),
+            cache_write_tokens: Some(0),
+            reasoning_tokens: Some(0),
+        },
+    )
+    .await;
+    lifecycle(
+        hub.store(),
+        &worker_b,
+        &t3,
+        3,
+        T0 + 9_000,
+        LifecycleEvent::Finish,
+    )
+    .await;
+
+    // T4: queued in ops, unclaimed.
+    let t4 = submit_at(hub, "t4", "ops", T0 + 3_000).await;
+
+    // T5: finished in general, Worker B, zero Rounds (definite no-launch).
+    let t5 = submit_at(hub, "t5", "general", T0 + 4_000).await;
+    claim(hub.store(), &worker_b, &t5, "slot-1", T0 + 4_000).await;
+    lifecycle(
+        hub.store(),
+        &worker_b,
+        &t5,
+        1,
+        T0 + 4_500,
+        LifecycleEvent::Rejected { request_id: None },
+    )
+    .await;
+    lifecycle(
+        hub.store(),
+        &worker_b,
+        &t5,
+        2,
+        T0 + 4_500,
+        LifecycleEvent::Finish,
+    )
+    .await;
+
+    (t1, t2, t3, t4, t5)
+}
+
+#[tokio::test]
+async fn empty_database_returns_zero_safe_analytics() {
+    let hub = start().await;
+    let (status, body) = hub.get_admin("/v1/stats/usage").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body["tasks"],
+        json!({"total": 0, "finished": 0, "failed": 0, "cancelled": 0})
+    );
+    assert_eq!(
+        body["rounds"],
+        json!({"total": 0, "durationMs": {"median": null, "p90": null, "max": null}})
+    );
+    assert_eq!(body["tokens"]["inputTokens"], Value::Null);
+    assert_eq!(body["tokens"]["cacheHitRate"], Value::Null);
+    assert_eq!(body["workers"], json!([]));
+}
+
+#[tokio::test]
+async fn aggregates_tasks_rounds_tokens_durations_and_workers() {
+    let hub = start().await;
+    let (_t1, _t2, _t3, _t4, _t5) = seed_fixture(&hub).await;
+
+    let (status, body) = hub.get_admin("/v1/stats/usage").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["sinceMs"], Value::Null);
+    assert_eq!(body["spaceId"], Value::Null);
+    assert_eq!(
+        body["tasks"],
+        json!({"total": 5, "finished": 2, "failed": 1, "cancelled": 1})
+    );
+    assert_eq!(
+        body["rounds"],
+        json!({
+            "total": 3,
+            "durationMs": {"median": 3_000, "p90": 10_000, "max": 10_000}
+        })
+    );
+    assert_eq!(
+        body["tokens"],
+        json!({
+            "inputTokens": 100,
+            "outputTokens": 60,
+            "cacheReadTokens": 300,
+            "cacheWriteTokens": 10,
+            "reasoningTokens": 0,
+            "cacheHitRate": 0.75
+        })
+    );
+    let workers = body["workers"].as_array().unwrap();
+    assert_eq!(workers.len(), 2);
+    assert_eq!(workers[0]["workerId"], WORKER_A);
+    assert_eq!(workers[0]["tasks"], 2);
+    assert_eq!(workers[0]["tokens"]["inputTokens"], 100);
+    assert_eq!(workers[0]["tokens"]["cacheHitRate"], 0.75);
+    assert_eq!(workers[1]["workerId"], WORKER_B);
+    assert_eq!(workers[1]["tasks"], 2);
+    assert_eq!(workers[1]["tokens"]["inputTokens"], 0);
+    assert_eq!(workers[1]["tokens"]["cacheHitRate"], Value::Null);
+}
+
+#[tokio::test]
+async fn space_and_since_filters_select_the_same_task_cohort() {
+    let hub = start().await;
+    let (_t1, _t2, _t3, _t4, _t5) = seed_fixture(&hub).await;
+
+    let (status, ops) = hub.get_admin("/v1/stats/usage?spaceId=ops").await;
+    assert_eq!(status, 200, "{ops}");
+    assert_eq!(ops["spaceId"], "ops");
+    assert_eq!(
+        ops["tasks"],
+        json!({"total": 3, "finished": 0, "failed": 1, "cancelled": 1})
+    );
+    assert_eq!(ops["rounds"]["total"], 2);
+    assert_eq!(ops["rounds"]["durationMs"]["median"], 2_000);
+    assert_eq!(ops["rounds"]["durationMs"]["p90"], 3_000);
+    assert_eq!(ops["tokens"]["inputTokens"], 0);
+    assert_eq!(ops["tokens"]["outputTokens"], 10);
+    assert_eq!(ops["tokens"]["cacheHitRate"], Value::Null);
+    assert_eq!(ops["workers"].as_array().unwrap().len(), 2);
+
+    // The RFC3339 bound is T0 + 2000, inclusive, selecting T3, T4, and T5.
+    let (status, recent) = hub
+        .get_admin("/v1/stats/usage?since=2025-11-25T11:26:42Z")
+        .await;
+    assert_eq!(status, 200, "{recent}");
+    assert_eq!(recent["sinceMs"], T0 + 2_000);
+    assert_eq!(
+        recent["tasks"],
+        json!({"total": 3, "finished": 1, "failed": 0, "cancelled": 1})
+    );
+    assert_eq!(recent["rounds"]["total"], 1);
+    assert_eq!(recent["rounds"]["durationMs"]["median"], 2_000);
+    let workers = recent["workers"].as_array().unwrap();
+    assert_eq!(workers.len(), 1);
+    assert_eq!(workers[0]["workerId"], WORKER_B);
+    assert_eq!(workers[0]["tasks"], 2);
+
+    let (status, combined) = hub
+        .get_admin("/v1/stats/usage?spaceId=ops&since=2025-11-25T11:26:42Z")
+        .await;
+    assert_eq!(status, 200, "{combined}");
+    assert_eq!(combined["tasks"]["total"], 2);
+    assert_eq!(combined["tasks"]["cancelled"], 1);
+    assert_eq!(combined["rounds"]["total"], 1);
+
+    // A relative duration is resolved against the Hub clock; the old fixture is outside it.
+    let (status, empty) = hub.get_admin("/v1/stats/usage?since=24h").await;
+    assert_eq!(status, 200, "{empty}");
+    let since_ms = empty["sinceMs"].as_i64().unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    assert!((now - since_ms - 86_400_000).abs() < 5_000, "{since_ms}");
+    assert_eq!(empty["tasks"]["total"], 0);
+    assert_eq!(empty["tokens"]["cacheHitRate"], Value::Null);
+}
+
+#[tokio::test]
+async fn requires_global_reader_and_validates_query_parameters() {
+    let hub = start().await;
+    let worker_id = WorkerId::new("000000000000000B").unwrap();
+    hub.store()
+        .pair_with_credential(worker_id.clone(), "worker-token".into(), T0)
+        .await
+        .unwrap();
+
+    let unauth = hub
+        .request("GET", "/v1/stats/usage", None, None, None)
+        .await;
+    assert_eq!(unauth.0, 401, "{}", unauth.1);
+    let worker = hub
+        .request("GET", "/v1/stats/usage", Some("worker-token"), None, None)
+        .await;
+    assert_eq!(worker.0, 403, "{}", worker.1);
+    assert_eq!(worker.1["requiredTier"], "owner");
+
+    hub.set_tier(worker_id.as_str(), "owner").await;
+    let owner = hub
+        .request("GET", "/v1/stats/usage", Some("worker-token"), None, None)
+        .await;
+    assert_eq!(owner.0, 200, "{}", owner.1);
+
+    for (query, param) in [
+        ("spaceId=bad%20space", "spaceId"),
+        ("since=bogus", "since"),
+        ("since=0h", "since"),
+        ("spaceId=ops&spaceId=general", "spaceId"),
+        ("bogus=1", "bogus"),
+    ] {
+        let (status, body) = hub.get_admin(&format!("/v1/stats/usage?{query}")).await;
+        assert_eq!(status, 400, "{query}: {body}");
+        assert_eq!(body["error"], "InvalidInput", "{query}: {body}");
+        assert_eq!(body["param"], param, "{query}: {body}");
+    }
+}

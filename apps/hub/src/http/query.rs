@@ -7,9 +7,10 @@ use std::collections::HashSet;
 
 use protocol::{
     InboxCursor, InboxSummaryCursor, SpaceMessageCursor, TaskArchiveFilter, TaskCursor,
-    TaskListQuery, TaskStatus, TaskTreeDirection, DEFAULT_INBOX_LIMIT, DEFAULT_INBOX_SUMMARY_LIMIT,
-    DEFAULT_ROUNDS_LIMIT, DEFAULT_SPACE_MESSAGE_LIMIT, MAX_INBOX_LIMIT, MAX_INBOX_SUMMARY_LIMIT,
-    MAX_ROUNDS_LIMIT, MAX_SPACE_MESSAGE_LIMIT, MAX_TREE_DEPTH,
+    TaskListQuery, TaskStatus, TaskTreeDirection, UsageStatsQuery, DEFAULT_INBOX_LIMIT,
+    DEFAULT_INBOX_SUMMARY_LIMIT, DEFAULT_ROUNDS_LIMIT, DEFAULT_SPACE_MESSAGE_LIMIT,
+    MAX_INBOX_LIMIT, MAX_INBOX_SUMMARY_LIMIT, MAX_ROUNDS_LIMIT, MAX_SPACE_MESSAGE_LIMIT,
+    MAX_TREE_DEPTH,
 };
 
 use crate::error::ApiError;
@@ -33,6 +34,34 @@ pub(crate) struct TreeQuery {
 pub(crate) struct ActivityQuery {
     pub after: Option<u64>,
     pub limit: usize,
+}
+
+/// Parse `spaceId` and `since` for `GET /v1/stats/usage`.
+///
+/// `since` accepts a positive duration (`24h`) or an RFC3339 timestamp and is resolved
+/// against the Hub clock `now_ms`.
+pub(crate) fn usage_stats(
+    query: Vec<(String, String)>,
+    now_ms: i64,
+) -> Result<UsageStatsQuery, ApiError> {
+    let mut request = UsageStatsQuery::default();
+    for (name, value) in unique_pairs(query)? {
+        match name.as_str() {
+            "spaceId" => request.space_id = Some(ids::space_id(value)?),
+            "since" => {
+                request.since_ms =
+                    Some(protocol::parse_since(&value, now_ms).map_err(|message| {
+                        ApiError::invalid_param(
+                            "since",
+                            message,
+                            "pass a positive duration such as 24h or an RFC3339 timestamp",
+                        )
+                    })?)
+            }
+            _ => return Err(unknown_query_parameter(&name)),
+        }
+    }
+    Ok(request)
 }
 
 /// Parse every filter and pagination field of `GET /v1/tasks`.

@@ -58,6 +58,7 @@ mod space;
 mod task;
 mod time;
 mod trust;
+mod usage_stats;
 mod worker_api;
 mod ws;
 
@@ -93,5 +94,6 @@ pub use space::*;
 pub use task::*;
 pub use time::*;
 pub use trust::*;
+pub use usage_stats::*;
 pub use worker_api::*;
 pub use ws::*;
