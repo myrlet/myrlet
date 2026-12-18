@@ -19,7 +19,7 @@ use protocol::{
 use crate::activity;
 use crate::error::{stored_id, StoreError};
 use crate::grants;
-use crate::reads::{self, Freshness};
+use crate::reads;
 use crate::task_row::load_task;
 
 /// Maximum number of one-hop related Tasks returned with a Worker-scoped read.
@@ -155,7 +155,6 @@ pub fn task_read_for_worker(
     conn: &Connection,
     worker_id: &WorkerId,
     task_id: &TaskId,
-    freshness: &Freshness,
 ) -> Result<Option<TaskReadResponse>, StoreError> {
     if !can_read_task(conn, worker_id, task_id)? {
         return Ok(None);
@@ -163,7 +162,7 @@ pub fn task_read_for_worker(
     let row = load_task(conn, task_id)?;
     let (related, related_truncated) = related_summaries(conn, worker_id, task_id)?;
     Ok(Some(TaskReadResponse::Full {
-        task: reads::record(conn, &row, Some(freshness))?,
+        task: reads::record(conn, &row)?,
         related,
         related_truncated,
     }))
@@ -175,7 +174,6 @@ pub fn task_tree_for_worker(
     conn: &Connection,
     worker_id: &WorkerId,
     task_id: &TaskId,
-    freshness: &Freshness,
 ) -> Result<Option<TaskTreeResponse>, StoreError> {
     if !can_read_task(conn, worker_id, task_id)? {
         return Ok(None);
@@ -184,7 +182,7 @@ pub fn task_tree_for_worker(
     let (related, related_truncated) = related_summaries(conn, worker_id, task_id)?;
     Ok(Some(TaskTreeResponse {
         root_task_id: row.root_task_id.clone(),
-        tasks: vec![reads::record(conn, &row, Some(freshness))?],
+        tasks: vec![reads::record(conn, &row)?],
         related,
         related_truncated,
         truncated: false,

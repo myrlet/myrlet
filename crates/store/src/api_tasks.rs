@@ -104,10 +104,10 @@ store_facade! {
 
     // Worker-scoped reads.
     worker_task_read(worker_id: WorkerId, task_id: TaskId) -> Option<TaskReadResponse> {
-        scoped::task_read_for_worker(conn, &worker_id, &task_id, &reads::Freshness::default())
+        scoped::task_read_for_worker(conn, &worker_id, &task_id)
     }
     worker_task_tree(worker_id: WorkerId, task_id: TaskId) -> Option<TaskTreeResponse> {
-        scoped::task_tree_for_worker(conn, &worker_id, &task_id, &reads::Freshness::default())
+        scoped::task_tree_for_worker(conn, &worker_id, &task_id)
     }
     worker_task_activity(
         worker_id: WorkerId,

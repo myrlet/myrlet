@@ -12,7 +12,7 @@ use protocol::{
 pub use crate::capability::validate_required_capabilities as validate_capabilities;
 use crate::error::StoreError;
 use crate::reads;
-use crate::task_row::{load_task, TaskRow};
+use crate::task_row::{definition_payload, load_task, TaskRow};
 
 pub const EVENT_TASK_CREATED: &str = "task.created";
 pub const EVENT_TASK_QUEUED: &str = "task.queued";
@@ -159,7 +159,7 @@ pub(crate) fn insert_task_row(
     tx.execute(
         "INSERT INTO tasks (id, parent_task_id, root_task_id, depth, source_task_id, space_id, \
          title, definition_json, status, owner_worker_id, created_by_worker_id, created_at_ms, \
-         updated_at_ms, finished_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, json_remove(?8,'$.dependencies'), ?9, ?10, ?11, ?12, ?12, NULL)",
+         updated_at_ms, finished_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, NULL)",
         params![
             id.as_str(),
             def.parent_task_id.as_ref().map(TaskId::as_str),
@@ -168,7 +168,7 @@ pub(crate) fn insert_task_row(
             def.source_task_id.as_ref().map(TaskId::as_str),
             def.space_id.as_str(),
             def.title,
-            serde_json::to_string(def)?,
+            definition_payload(def)?,
             (def.kind == protocol::TaskKind::Execution).then(|| status.as_str()),
             owner_worker_id.map(WorkerId::as_str),
             created_by_worker_id.map(WorkerId::as_str),

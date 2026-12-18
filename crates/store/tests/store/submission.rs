@@ -121,6 +121,111 @@ async fn an_unclaimed_task_accepts_edits_to_any_mutable_field() {
     assert_eq!(edited.task.parent_task_id, None, "parent stays unchanged");
 }
 
+/// The dedicated Task columns are the single authoritative source for `title`, `spaceId`,
+/// `parentTaskId`, `sourceTaskId`, and dependency edges. The stored JSON never duplicates
+/// them, while full records, summaries, and queued scans still reconstruct the complete
+/// definition after submit and edit.
+#[tokio::test]
+async fn task_definition_round_trips_without_column_dual_write() {
+    let dir = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let path = dir.path().join("hub.sqlite");
+    let store = HubStore::open(&path).unwrap();
+    let root = submit(&store, "root", definition("root title")).await;
+
+    let mut child_definition = child("child title", &root.id);
+    child_definition.prompt = "child prompt".into();
+    child_definition.source_task_id = Some(root.id.clone());
+    child_definition.tags = vec!["urgent".into()];
+    let child_id = submit(&store, "child", child_definition).await.id;
+
+    let raw_definition = || {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.query_row(
+            "SELECT definition_json FROM tasks WHERE id = ?1",
+            [child_id.as_str()],
+            |row| row.get::<_, String>(0),
+        )
+        .unwrap()
+    };
+    let value: serde_json::Value = serde_json::from_str(&raw_definition()).unwrap();
+    for duplicated in [
+        "title",
+        "spaceId",
+        "parentTaskId",
+        "sourceTaskId",
+        "dependencies",
+    ] {
+        assert!(
+            value.get(duplicated).is_none(),
+            "stored definition must not duplicate column-backed {duplicated}: {value}"
+        );
+    }
+    assert_eq!(value["prompt"], "child prompt");
+    assert_eq!(value["tags"][0], "urgent");
+
+    let record = store.get_task(child_id.clone()).await.unwrap();
+    assert_eq!(record.task.title, "child title");
+    assert_eq!(record.task.parent_task_id, Some(root.id.clone()));
+    assert_eq!(record.task.source_task_id, Some(root.id.clone()));
+    assert_eq!(record.task.space_id, protocol::SpaceId::new("general"));
+    assert_eq!(record.task.prompt, "child prompt");
+
+    let snapshot = store
+        .list_snapshot(HashSet::new(), Default::default(), 100, T0)
+        .await
+        .unwrap();
+    let summary = snapshot
+        .tasks
+        .iter()
+        .find(|task| task.id == child_id)
+        .unwrap();
+    assert_eq!(summary.title, "child title");
+    assert_eq!(summary.parent_task_id, Some(root.id.clone()));
+    assert_eq!(summary.source_task_id, Some(root.id.clone()));
+    let queued = store.list_queued_tasks(None, 100).await.unwrap();
+    let (_, queued_definition) = queued.tasks.iter().find(|(id, _)| *id == child_id).unwrap();
+    assert_eq!(queued_definition.title, "child title");
+    assert_eq!(queued_definition.parent_task_id, Some(root.id.clone()));
+    assert_eq!(queued_definition.source_task_id, Some(root.id.clone()));
+
+    let request: PendingTaskUpdate = serde_json::from_value(serde_json::json!({
+        "title": "renamed",
+        "prompt": "edited prompt"
+    }))
+    .unwrap();
+    store
+        .update_task(
+            "edit".into(),
+            child_id.clone(),
+            request,
+            store::access::Coordinator::Admin,
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_str(&raw_definition()).unwrap();
+    assert!(value.get("title").is_none());
+    assert_eq!(value["prompt"], "edited prompt");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let stored_title: String = conn
+        .query_row(
+            "SELECT title FROM tasks WHERE id = ?1",
+            [child_id.as_str()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored_title, "renamed");
+    let edited = store.get_task(child_id).await.unwrap();
+    assert_eq!(edited.task.title, "renamed");
+    assert_eq!(edited.task.prompt, "edited prompt");
+    assert_eq!(edited.task.parent_task_id, Some(root.id));
+}
+
 #[tokio::test]
 async fn an_unlisted_required_capability_is_rejected_on_submission() {
     let store = HubStore::open_in_memory().unwrap();

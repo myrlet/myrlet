@@ -8,7 +8,7 @@ use rusqlite::{params, Connection};
 use protocol::DEFAULT_HUB_PROMPT;
 
 /// Apply the connection pragmas, create the current schema on an empty database, or migrate
-/// the immediately preceding Round schema in place.
+/// the immediately preceding shapes in place.
 ///
 /// There is no format or schema version marker. The fresh DDL runs in one SQLite transaction:
 /// a database that cannot accept the schema fails without leaving a partially created catalog
@@ -17,11 +17,13 @@ use protocol::DEFAULT_HUB_PROMPT;
 ///
 /// An existing database with the preceding `task_rounds` shape is migrated in one transaction
 /// to the typed derived Round Summary columns, backfilling from the stored JSON before
-/// dropping `usage_json`; a failed migration rolls back and leaves the old database untouched.
-/// Any other non-empty database is opened as-is: no schema is created, migrated, or validated,
-/// so an incompatible pre-release or foreign database fails at first use and must be exported
-/// and recreated by the operator. Persistent journal mode is not changed on such a database,
-/// so a foreign file is not rewritten.
+/// dropping `usage_json`. An existing database with the preceding Tasks `definition_json`
+/// shape has the duplicated definition fields removed in one transaction so the dedicated
+/// columns are the single authoritative source. A failed migration rolls back and leaves the
+/// old database untouched. Any other non-empty database is opened as-is: no schema is
+/// created, migrated, or validated, so an incompatible pre-release or foreign database fails
+/// at first use and must be exported and recreated by the operator. Persistent journal mode
+/// is not changed on such a database, so a foreign file is not rewritten.
 pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqlite::Error> {
     let empty: bool = conn.query_row(
         "SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)",
@@ -37,6 +39,7 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
     }
     if !empty {
         migrate_round_summary_columns(conn)?;
+        migrate_task_definition_payload(conn)?;
         return Ok(());
     }
     apply(conn, "PRAGMA journal_mode = WAL")?;
@@ -52,6 +55,65 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
             rusqlite::params![DEFAULT_HUB_PROMPT, now_ms],
         )?;
     }
+    tx.commit()
+}
+
+const TASKS_TABLE_COLUMNS: &[&str] = &[
+    "id",
+    "parent_task_id",
+    "root_task_id",
+    "depth",
+    "source_task_id",
+    "space_id",
+    "title",
+    "definition_json",
+    "status",
+    "owner_worker_id",
+    "created_by_worker_id",
+    "cancel_state",
+    "cancel_reason",
+    "deliverable_result_markdown",
+    "deliverable_result_sha256",
+    "deliverable_result_observed_at_ms",
+    "deliverable_result_recorded_at_ms",
+    "created_at_ms",
+    "updated_at_ms",
+    "finished_at_ms",
+    "terminal_at_ms",
+    "archived_at_ms",
+];
+
+/// Remove Task-definition fields that are also written to dedicated Task columns from older
+/// stored JSON payloads. The update is idempotent and runs only for the exact Tasks table
+/// shape so foreign databases are left untouched; malformed JSON errors and rolls back.
+fn migrate_task_definition_payload(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let mut stmt = conn.prepare("PRAGMA table_info(tasks)")?;
+    let columns: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(stmt);
+    let matches_shape = columns.len() == TASKS_TABLE_COLUMNS.len()
+        && TASKS_TABLE_COLUMNS
+            .iter()
+            .all(|column| columns.iter().any(|present| present == column));
+    if !matches_shape {
+        return Ok(());
+    }
+    let legacy_keys = "json_type(definition_json, '$.title') IS NOT NULL \
+         OR json_type(definition_json, '$.spaceId') IS NOT NULL \
+         OR json_type(definition_json, '$.parentTaskId') IS NOT NULL \
+         OR json_type(definition_json, '$.sourceTaskId') IS NOT NULL \
+         OR json_type(definition_json, '$.dependencies') IS NOT NULL";
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        &format!(
+            "UPDATE tasks SET definition_json = json_remove(definition_json, \
+             '$.dependencies', '$.title', '$.spaceId', '$.parentTaskId', '$.sourceTaskId') \
+             WHERE {legacy_keys}"
+        ),
+        [],
+    )
+    .map_err(|error| migration_error(format!("stored Task definition is unreadable: {error}")))?;
     tx.commit()
 }
 
@@ -801,6 +863,120 @@ CREATE TABLE task_rounds (
         assert!(!second.summary.has_result);
         assert!(second.summary.usage.is_none());
         assert!(second.result.is_none());
+    }
+
+    const TASKS_DDL: &str = r#"
+CREATE TABLE tasks (
+    id                     TEXT PRIMARY KEY NOT NULL,
+    parent_task_id         TEXT,
+    root_task_id           TEXT NOT NULL,
+    depth                  INTEGER NOT NULL,
+    source_task_id         TEXT,
+    space_id               TEXT NOT NULL,
+    title                  TEXT NOT NULL,
+    definition_json        TEXT NOT NULL,
+    status                 TEXT,
+    owner_worker_id        TEXT,
+    created_by_worker_id   TEXT,
+    cancel_state           TEXT,
+    cancel_reason          TEXT,
+    deliverable_result_markdown TEXT,
+    deliverable_result_sha256 TEXT,
+    deliverable_result_observed_at_ms INTEGER,
+    deliverable_result_recorded_at_ms INTEGER,
+    created_at_ms          INTEGER NOT NULL,
+    updated_at_ms          INTEGER NOT NULL,
+    finished_at_ms         INTEGER,
+    terminal_at_ms         INTEGER,
+    archived_at_ms         INTEGER
+);
+"#;
+
+    fn insert_task_definition_row(conn: &Connection, id: &str, definition_json: &str) {
+        conn.execute(
+            "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
+             created_at_ms, updated_at_ms) VALUES (?1, ?1, 1, 'general', 'title', ?2, 1, 1)",
+            params![id, definition_json],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn the_preceding_task_definition_json_migrates_to_columns_only_payload() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(TASKS_DDL).unwrap();
+        let legacy = r#"{"title":"Old","prompt":"p","spaceId":"general",
+            "parentTaskId":null,"sourceTaskId":null,"dependencies":[],
+            "tags":["a"],"metadata":{}}"#;
+        insert_task_definition_row(&conn, "ABCDEFGHJKMNPQRS", legacy);
+
+        initialize(&conn, false).unwrap();
+        let raw: String = conn
+            .query_row(
+                "SELECT definition_json FROM tasks WHERE id = 'ABCDEFGHJKMNPQRS'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        for removed in [
+            "title",
+            "spaceId",
+            "parentTaskId",
+            "sourceTaskId",
+            "dependencies",
+        ] {
+            assert!(value.get(removed).is_none(), "{removed} remains in {value}");
+        }
+        assert_eq!(value["prompt"], "p");
+        assert_eq!(value["tags"][0], "a");
+
+        // Reopening an already migrated database is idempotent.
+        initialize(&conn, false).unwrap();
+        let after: String = conn
+            .query_row(
+                "SELECT definition_json FROM tasks WHERE id = 'ABCDEFGHJKMNPQRS'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(after, raw);
+    }
+
+    #[test]
+    fn a_failed_task_definition_migration_rolls_back_and_preserves_legacy_json() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(TASKS_DDL).unwrap();
+        let legacy = r#"{"title":"Old","prompt":"p","spaceId":"general"}"#;
+        insert_task_definition_row(&conn, "ABCDEFGHJKMNPQRS", legacy);
+        insert_task_definition_row(&conn, "ABCDEFGHJKMNPQRT", "not json");
+
+        let error = initialize(&conn, false).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("stored Task definition is unreadable"),
+            "{error}"
+        );
+        let kept: String = conn
+            .query_row(
+                "SELECT definition_json FROM tasks WHERE id = 'ABCDEFGHJKMNPQRS'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            kept, legacy,
+            "the valid row was rolled back with the failure"
+        );
+        let corrupt: String = conn
+            .query_row(
+                "SELECT definition_json FROM tasks WHERE id = 'ABCDEFGHJKMNPQRT'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(corrupt, "not json");
     }
 
     #[test]

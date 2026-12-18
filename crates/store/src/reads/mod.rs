@@ -40,30 +40,6 @@ const CLAIM_SCAN_BATCH: usize = 256;
 /// One Task record assembled from the same batched derived data as every other read.
 pub(crate) use batch::record;
 
-/// Current-connection freshness keyed by identity, never by a bare Task ID.
-///
-/// `live` pairs exactly the `(workerId, taskId)` associations a current connection reported
-/// among its live interactive executions, so a Task is controllable only when the Worker that
-/// actually claims it proves a live control channel for it. A live ID from another Worker is
-/// ignored. This is freshness data only and never selects a business transition.
-#[derive(Debug, Clone, Default)]
-pub struct Freshness {
-    pub online: HashSet<WorkerId>,
-    pub live: HashSet<(WorkerId, TaskId)>,
-}
-
-impl Freshness {
-    pub fn is_online(&self, worker: &WorkerId) -> bool {
-        self.online.contains(worker)
-    }
-
-    /// Whether this exact claiming Worker proves a live control channel for the Task.
-    pub fn is_live(&self, row: &TaskRow) -> bool {
-        row.claimed_worker_id()
-            .is_some_and(|worker| self.live.contains(&(worker.clone(), row.id.clone())))
-    }
-}
-
 pub(crate) fn dependencies(conn: &Connection, id: &TaskId) -> Result<Vec<Dependency>, StoreError> {
     Ok(batch::load_dependencies(conn, std::slice::from_ref(id))?
         .remove(id)
@@ -82,7 +58,7 @@ pub(crate) use batch::related_summaries;
 /// One authoritative Task record with its claim, blocking dependencies, latest Result,
 /// and subtree counts. Snapshot and list reads never attach the Result text.
 pub fn get_task(conn: &Connection, task_id: &TaskId) -> Result<TaskRecord, StoreError> {
-    batch::record(conn, &load_task(conn, task_id)?, None)
+    batch::record(conn, &load_task(conn, task_id)?)
 }
 
 /// Count bytes after JSON escaping, including the array brackets and separators.
@@ -194,7 +170,7 @@ pub fn get_task_tree(
     // small batch at a time, stopping as soon as the page is full.
     let tasks = bounded_page(&ids, RECORD_BATCH, |ids| {
         let rows = batch::load_rows_by_ids(conn, ids, batch::Projection::Record)?;
-        batch::records(conn, &rows, None)
+        batch::records(conn, &rows)
     })?;
     truncated |= tasks.len() < ids.len();
     Ok(TaskTreeResponse {
@@ -217,9 +193,7 @@ pub fn list_snapshot(
     let total: i64 = conn.query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))?;
     let total_tasks = u64::try_from(total).unwrap_or(0);
     let rows = list_task_rows(conn, max_tasks)?;
-    let tasks = bounded_page(&rows, PARAM_CHUNK, |chunk| {
-        batch::summaries(conn, chunk, online_map)
-    })?;
+    let tasks = bounded_page(&rows, PARAM_CHUNK, |chunk| batch::summaries(conn, chunk))?;
     Ok(GlobalSnapshot {
         generated_at_ms: now_ms,
         tasks_truncated: total_tasks > tasks.len() as u64,
@@ -252,9 +226,7 @@ pub fn list_tasks_for_worker(
 ) -> Result<TaskListResponse, StoreError> {
     let total_tasks = count_filtered_tasks_for(conn, query, worker)?;
     let (rows, truncated) = list::list_filtered_task_rows_for(conn, query, worker)?;
-    let tasks = bounded_page(&rows, PARAM_CHUNK, |chunk| {
-        batch::summaries(conn, chunk, &HashSet::new())
-    })?;
+    let tasks = bounded_page(&rows, PARAM_CHUNK, |chunk| batch::summaries(conn, chunk))?;
     let truncated = truncated || tasks.len() < rows.len();
     let next_cursor = tasks.last().filter(|_| truncated).map(|task| {
         TaskCursor {
@@ -294,7 +266,8 @@ pub(crate) fn eligibility(
 /// The oldest `queued` Tasks in `(created_at_ms, id)` order, starting strictly after a
 /// cursor. Both the claimable scan and the wakeup scan page over exactly this order.
 const QUEUED_KEYSET_SQL: &str =
-    "SELECT id, created_at_ms, definition_json FROM tasks WHERE status = 'queued' \
+    "SELECT id, created_at_ms, definition_json, title, space_id, parent_task_id, source_task_id \
+     FROM tasks WHERE status = 'queued' \
      AND created_at_ms >= ?1 AND (created_at_ms > ?1 OR id > ?2) \
      ORDER BY created_at_ms ASC, id ASC LIMIT ?3";
 
@@ -303,6 +276,30 @@ fn queued_keyset_bounds(after: Option<&TaskCursor>) -> (i64, &str) {
     after.map_or((i64::MIN, ""), |cursor| {
         (cursor.created_at_ms, cursor.id.as_str())
     })
+}
+
+/// Rebuild one queued Task's definition from the stored payload and its dedicated columns.
+fn queued_definition(
+    raw: &str,
+    title: &str,
+    space_id: String,
+    parent_task_id: Option<String>,
+    source_task_id: Option<String>,
+) -> Result<protocol::TaskDefinition, StoreError> {
+    let parent_task_id = parent_task_id
+        .map(|raw| stored_id("tasks.parent_task_id", raw))
+        .transpose()?;
+    let source_task_id = source_task_id
+        .map(|raw| stored_id("tasks.source_task_id", raw))
+        .transpose()?;
+    let space_id = protocol::SpaceId::new(space_id);
+    crate::task_row::stored_definition(
+        raw,
+        title,
+        &space_id,
+        parent_task_id.as_ref(),
+        source_task_id.as_ref(),
+    )
 }
 
 /// Oldest `queued` Tasks this Worker's latest inventory could run, bounded by `limit`.
@@ -338,13 +335,17 @@ pub fn claimable_for_worker(
                     row.get::<_, String>(0)?,
                     row.get::<_, i64>(1)?,
                     row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, Option<String>>(6)?,
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
         let exhausted = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch;
-        for (id, created_at_ms, definition_json) in rows {
-            let definition: protocol::TaskDefinition = serde_json::from_str(&definition_json)?;
+        for (id, created_at_ms, definition_json, title, space_id, parent, source) in rows {
             let task_id: TaskId = stored_id("tasks.id", id)?;
+            let definition = queued_definition(&definition_json, &title, space_id, parent, source)?;
             let allowed = match accessible.get(&definition.space_id) {
                 Some(allowed) => *allowed,
                 None => {
@@ -399,19 +400,19 @@ pub fn list_queued_tasks(
                 row.get::<_, String>(0)?,
                 row.get::<_, i64>(1)?,
                 row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
             ))
         },
     )?;
     let mut page: Vec<(TaskCursor, protocol::TaskDefinition)> = Vec::new();
     for row in rows {
-        let (id, created_at_ms, definition_json) = row?;
-        page.push((
-            TaskCursor {
-                created_at_ms,
-                id: stored_id("tasks.id", id)?,
-            },
-            serde_json::from_str::<protocol::TaskDefinition>(&definition_json)?,
-        ));
+        let (id, created_at_ms, definition_json, title, space_id, parent, source) = row?;
+        let id = stored_id("tasks.id", id)?;
+        let definition = queued_definition(&definition_json, &title, space_id, parent, source)?;
+        page.push((TaskCursor { created_at_ms, id }, definition));
     }
     let more = page.len() > limit;
     page.truncate(limit);
