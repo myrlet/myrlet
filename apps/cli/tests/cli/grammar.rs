@@ -52,6 +52,8 @@ fn label(command: &Command) -> &'static str {
         Command::Show(ShowCommand::Role { .. }) => "show role",
         Command::Show(ShowCommand::Policy) => "show policy",
         Command::Download(_) => "download",
+        Command::Backup { .. } => "backup",
+        Command::Export(_) => "export",
         Command::Create(CreateCommand::Task { .. }) => "create task",
         Command::Create(CreateCommand::Role { .. }) => "create role",
         Command::Create(CreateCommand::Space { .. }) => "create space",

@@ -52,9 +52,10 @@ tempfile = "3.27"
 clap = { version = "4.5", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 tower = { version = "0.5", features = ["util"] }
 flate2 = "1.0"
+tar = { version = "0.4", default-features = false }
 
 # Storage
-rusqlite = { version = "0.41.1", features = ["bundled"] }
+rusqlite = { version = "0.41.1", features = ["bundled", "backup"] }
 
 # HTTP / WSS / TLS
 axum = { version = "0.7", features = ["ws"] }

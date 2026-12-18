@@ -42,6 +42,7 @@ pub mod api_schedules;
 pub mod api_tasks;
 pub mod api_workers;
 pub mod archive;
+pub mod backup;
 pub mod blocking;
 pub mod bundle;
 pub mod capability;
@@ -129,6 +130,8 @@ pub type TriggerOutcome = (
 pub struct HubStore {
     db: BlockingSqlite,
     archives_root: PathBuf,
+    /// The Hub data directory (`MYRLET_HOME/hub`) for a file-backed store; `None` in memory.
+    hub_dir: Option<PathBuf>,
     /// Keeps the private temp root alive for in-memory test stores.
     _archives_temp: Option<tempfile::TempDir>,
 }
@@ -153,6 +156,7 @@ impl HubStore {
         Ok(Self {
             db: BlockingSqlite::new(connection),
             archives_root,
+            hub_dir: Some(parent.to_path_buf()),
             _archives_temp: None,
         })
     }
@@ -167,6 +171,7 @@ impl HubStore {
         Ok(Self {
             db: BlockingSqlite::new(connection),
             archives_root,
+            hub_dir: None,
             _archives_temp: Some(temp),
         })
     }
@@ -174,6 +179,11 @@ impl HubStore {
     /// Canonical private directory holding compressed Task archives for this store.
     pub fn archives_root(&self) -> &Path {
         &self.archives_root
+    }
+
+    /// The Hub data directory for a file-backed store; absent for an in-memory store.
+    pub fn hub_dir(&self) -> Option<&Path> {
+        self.hub_dir.as_deref()
     }
 }
 

@@ -187,8 +187,33 @@ pub(super) fn run_local_admin<W: Write>(
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
+    let command = resolve_backup_output(command)?;
     let home = local_admin_home(env)?;
     send_local(&home, command, json, stdout)
+}
+
+/// Resolve a relative backup destination against the CLI's cwd before sending it to the Hub,
+/// whose own working directory is unrelated to the caller's.
+fn resolve_backup_output(command: LocalAdminCommand) -> Result<LocalAdminCommand, CliError> {
+    match command {
+        LocalAdminCommand::Backup { output } => {
+            let path = std::path::Path::new(&output);
+            let absolute = if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                std::env::current_dir()
+                    .map_err(|error| {
+                        CliError::Runtime(format!("cannot resolve {output}: {error}"))
+                    })?
+                    .join(path)
+            };
+            let absolute = absolute.into_os_string().into_string().map_err(|_| {
+                CliError::Usage("the backup output path is not valid UTF-8".to_string())
+            })?;
+            Ok(LocalAdminCommand::Backup { output: absolute })
+        }
+        other => Ok(other),
+    }
 }
 
 /// Prompt for a Web login passphrase, derive its verifier, and dispatch the Local Root

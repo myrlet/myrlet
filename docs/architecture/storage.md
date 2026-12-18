@@ -107,6 +107,19 @@ The Task archive lifecycle never deletes a Task row or any Task-associated metad
 
 Retention deletes only rows that can no longer be observed or replayed; it never rewrites Task, Worker, or capability facts. A released claim row is retained for as long as the Task is retained; release records only the safe release time and never erases the claim history.
 
+## Backup archive and Space export
+
+`myrlet backup --local --output <path.tar.gz>` is a Hub-local Root operation executed by the Hub. The Hub writes a private (`0600`) gzip-compressed tar archive atomically and never overwrites an existing destination; a relative `--output` resolves against the CLI's working directory before it reaches the Hub, whose service identity writes the file. The archive's paths are relative to `$MYRLET_HOME/hub/`:
+
+- `hub.sqlite` — a point-in-time copy taken with the SQLite Online Backup API from a separate read-only connection. The snapshot retains WAL journal mode and copies a consistent snapshot while live Hub writes continue; the Hub's single writer connection is not held for the copy.
+- `hub.yaml` — when present.
+- `archives/<taskId>.gz` and `artifacts/<taskId>/<artifactId>` — every regular file under those roots; reserved in-progress upload staging names (`.myrlet-upload-*`) are excluded.
+- `manifest.json` — `{ formatVersion, createdAtMs, hubVersion, files: [{ path, sizeBytes, sha256 }], excluded }`. `files` lists every archived file except the manifest itself; `excluded` explicitly names `admin.sock` and `hub.lock`.
+
+The Hub never archives `admin.sock`, `hub.lock`, or live SQLite sidecars (`hub.sqlite-wal`, `hub.sqlite-shm`). Restore extracts the archive into a stopped Hub's `$MYRLET_HOME/hub/` after removing pre-existing SQLite sidecars.
+
+`myrlet export --space <id> [--since <ms>] --output <path>` is a read-only Space export composed only from authenticated Hub read endpoints. It writes Tasks, Rounds, Usage, Links, Space Chat, and the per-Task Inbox summary as JSONL or Markdown (selected by `--format` or the `.jsonl`/`.md` output extension) and never includes credential tables, tokens, or secret material. `--since <ms>` keeps Tasks updated, Rounds started, and Space Chat messages created at or after the Unix-millisecond timestamp; included Tasks carry their Rounds, Usage, Links, and Inbox summary rows.
+
 ## Worker Per-Task Directory and `task.json`
 
 The Worker uses **one versioned lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` — atomic per-Task JSON, loaded into an in-memory index — for task correlation, the claimed `TaskDefinition` and the first-claim Context snapshot (`claimContextSnapshot`), the current Round number, each observed Round's start/end `events.jsonl` boundary byte offsets persisted with its lifecycle observation, the ordered durable FIFO of pending [lifecycle reports](hub-api.md#worker-lifecycle-reporting) with their sequence numbers and the next unused number, pending Result revision intent and its outstanding stamp/hash, pending Deliverable Artifact and Link operations with immutable optional source Round provenance, confirmed content hashes, whether the Hub confirmed the Task's compressed stdout archive. Pending Artifact bytes are staged in the same Task directory under `artifacts/{artifactId}` so restart recovery does not depend on the original source path. Every upload sends the whole staged object, a failed attempt retries the whole object, and the staged copy is released only after confirmation. There is no separate state, progress, results, or inventory directory, and no task-level Progress file.

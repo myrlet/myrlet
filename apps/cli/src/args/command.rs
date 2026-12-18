@@ -23,6 +23,12 @@ pub enum Command {
     List(ListCommand),
     Show(ShowCommand),
     Download(DownloadCommand),
+    /// Write one Hub-local Root backup archive of the Hub data root.
+    Backup {
+        output: String,
+    },
+    /// Read-only export of one Space as JSONL or Markdown.
+    Export(ExportCommand),
     Create(CreateCommand),
     Update(UpdateCommand),
     Answer(AnswerCommand),
@@ -67,7 +73,9 @@ impl Command {
             | Self::Show(_)
             | Self::Download(_)
             | Self::Stats { .. }
-            | Self::Watch { .. } => false,
+            | Self::Watch { .. }
+            | Self::Backup { .. }
+            | Self::Export(_) => false,
             Self::Create(
                 CreateCommand::Task { .. }
                 | CreateCommand::Message { .. }
@@ -106,6 +114,9 @@ impl Command {
             }
             Self::Create(CreateCommand::WebToken) => Some(LocalAdminCommand::WebTokenCreate),
             Self::Create(CreateCommand::Credential) => Some(LocalAdminCommand::CredentialIssue),
+            Self::Backup { output } => Some(LocalAdminCommand::Backup {
+                output: output.clone(),
+            }),
             Self::Auth(command) => command.local_admin(),
             _ => None,
         }
@@ -243,6 +254,30 @@ pub struct DownloadCommand {
     pub task_id: String,
     pub artifact_id: String,
     pub output: String,
+}
+
+/// The output format of `myrlet export`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportFormat {
+    Jsonl,
+    Markdown,
+}
+
+impl ExportFormat {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Jsonl => "jsonl",
+            Self::Markdown => "markdown",
+        }
+    }
+}
+
+/// `export --space <id> [--since <ms>] --output <path>`.
+pub struct ExportCommand {
+    pub space_id: protocol::SpaceId,
+    pub since_ms: Option<i64>,
+    pub output: String,
+    pub format: ExportFormat,
 }
 
 /// `answer message:<id> --choice-id <id> | --text <text>`.

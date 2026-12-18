@@ -21,6 +21,7 @@ mod control_retry;
 mod credential;
 mod documents;
 mod download;
+mod export;
 mod inbox;
 mod local;
 mod password;
@@ -225,6 +226,7 @@ async fn run_hub<W: Write>(
             tasks::show_round(client, id, number, json, stdout).await
         }
         Command::Download(command) => download::execute(client, command, json, stdout).await,
+        Command::Export(command) => export::execute(client, command, json, stdout).await,
         Command::Show(ShowCommand::Worker { id }) => workers::show(client, id, json, stdout).await,
         Command::Show(ShowCommand::Space { id }) => spaces::show(client, id, json, stdout).await,
         Command::Show(ShowCommand::SpaceGrants { id }) => {

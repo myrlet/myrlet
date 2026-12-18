@@ -944,7 +944,7 @@ fn unsupported(command: &str, target: &Target, accepted: &str) -> CliError {
     ))
 }
 
-fn require_local(form: &str) -> CliError {
+pub(super) fn require_local(form: &str) -> CliError {
     usage(format!(
         "{form} is a Hub-local Root operation and requires --local; run it on the Hub host as \
          the OS administrator"
