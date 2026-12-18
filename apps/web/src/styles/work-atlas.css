@@ -123,6 +123,7 @@
 .atlas-edge {
   fill: none;
   stroke-linecap: round;
+  opacity: 0.9;
   transition: stroke 140ms var(--ease-out), stroke-width 140ms var(--ease-out),
     opacity 140ms var(--ease-out);
 }

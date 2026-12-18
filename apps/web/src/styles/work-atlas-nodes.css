@@ -323,7 +323,7 @@
 @media (hover: hover) and (pointer: fine) {
   :is(.atlas-node, .worker-slots-view .slot-task-card):hover {
     border-color: var(--selection-ring);
-    box-shadow: 0 2px 8px color-mix(in srgb, var(--text-primary) 7%, transparent);
+    box-shadow: 0 2px 10px color-mix(in srgb, var(--text-primary) 12%, transparent);
   }
   .triage:hover .triage-swap > :first-child,
   .triage-open:hover + .triage .triage-swap > :first-child {

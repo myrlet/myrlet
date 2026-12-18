@@ -334,6 +334,14 @@ export function SpacesPanel({
                           aria-label={`New name for ${space.id}`}
                           value={editingName}
                           onChange={(event) => setEditingName(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Escape") {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              setEditingId(null);
+                              setEditingName("");
+                            }
+                          }}
                           disabled={rowBusy}
                           autoFocus
                         />

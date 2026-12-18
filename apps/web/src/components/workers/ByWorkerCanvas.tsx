@@ -123,11 +123,15 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
                   {stagingOpen ? "Hide waiting tasks" : "Show waiting tasks"}
                 </span>
               </button>
-              {stagingOpen && (
-                <div className="worker-task-grid worker-staging-grid">
-                  {staging.map(card)}
+              <div className="worker-staging-collapse" data-open={stagingOpen || undefined}>
+                <div className="worker-staging-collapse-inner">
+                  {stagingOpen && (
+                    <div className="worker-task-grid worker-staging-grid">
+                      {staging.map(card)}
+                    </div>
+                  )}
                 </div>
-              )}
+              </div>
             </section>
           )}
 

@@ -292,6 +292,13 @@ export function PromptPreview(props: PromptPreviewProps) {
             spellCheck={false}
             aria-describedby="prompts-editor-size"
             onChange={(event) => handleDraftChange(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !saving) {
+                event.preventDefault();
+                event.stopPropagation();
+                cancelEdit();
+              }
+            }}
           />
           <div className="prompts-editor-foot">
             <span
