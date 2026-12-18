@@ -34,8 +34,9 @@ pub async fn snapshot(
                 now_ms(),
             )
             .await?;
+        let freshness = crate::http::freshness::TaskFreshness::capture(&state);
         for task in &mut snapshot.tasks {
-            crate::http::tasks::decorate_summary(&state, task);
+            freshness.apply_summary(task);
         }
         Ok(Json(snapshot).into_response())
     })

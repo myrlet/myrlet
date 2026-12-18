@@ -9,7 +9,7 @@ use crate::access::Coordinator;
 use crate::capability::validate_required_capabilities as validate_capabilities;
 use crate::error::StoreError;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
-use crate::task_row::load_task;
+use crate::task_row::{definition_payload, load_task};
 use crate::tasks::{recompute_readiness, validate_definition, validate_draft_definition};
 use crate::TaskMutation;
 
@@ -136,10 +136,10 @@ pub fn update_task(
         )?;
     }
     tx.execute(
-        "UPDATE tasks SET definition_json = json_remove(?1,'$.dependencies'), space_id = ?2, title = ?3, updated_at_ms = ?4 \
+        "UPDATE tasks SET definition_json = ?1, space_id = ?2, title = ?3, updated_at_ms = ?4 \
          WHERE id = ?5",
         params![
-            serde_json::to_string(&def)?,
+            definition_payload(&def)?,
             def.space_id.as_str(),
             def.title,
             now_ms,

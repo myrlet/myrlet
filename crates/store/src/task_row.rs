@@ -84,6 +84,9 @@ pub struct TaskRow {
     pub source_task_id: Option<TaskId>,
     pub space_id: SpaceId,
     pub title: String,
+    /// Stored definition fields that have no dedicated Task column. The column-backed
+    /// `title`, `spaceId`, `parentTaskId`, `sourceTaskId`, and dependency edges are never
+    /// duplicated here; `definition()` reconstructs the complete definition.
     pub definition_json: Option<String>,
     /// NULL denotes the coordination kind. Its display state only exists on reads.
     pub status: Option<TaskStatus>,
@@ -145,12 +148,71 @@ impl TaskRow {
     }
 
     pub fn definition(&self) -> Result<TaskDefinition, StoreError> {
-        Ok(serde_json::from_str(
+        stored_definition(
             self.definition_json
                 .as_deref()
                 .ok_or_else(|| StoreError::internal("summary lacks a definition"))?,
-        )?)
+            &self.title,
+            &self.space_id,
+            self.parent_task_id.as_ref(),
+            self.source_task_id.as_ref(),
+        )
     }
+}
+
+/// Serialize the stored definition payload for the fields that do not have dedicated Task
+/// columns. `title`, `spaceId`, `parentTaskId`, `sourceTaskId`, and `dependencies` live in
+/// their authoritative columns/edges, so they are never duplicated into the JSON document.
+pub(crate) fn definition_payload(def: &TaskDefinition) -> Result<String, StoreError> {
+    let mut value = serde_json::to_value(def)?;
+    let object = value
+        .as_object_mut()
+        .ok_or_else(|| StoreError::internal("Task definition did not serialize as an object"))?;
+    for key in [
+        "dependencies",
+        "title",
+        "spaceId",
+        "parentTaskId",
+        "sourceTaskId",
+    ] {
+        object.remove(key);
+    }
+    Ok(serde_json::to_string(&value)?)
+}
+
+/// Rebuild one complete definition from the stored payload plus its authoritative columns.
+pub(crate) fn stored_definition(
+    raw: &str,
+    title: &str,
+    space_id: &SpaceId,
+    parent_task_id: Option<&TaskId>,
+    source_task_id: Option<&TaskId>,
+) -> Result<TaskDefinition, StoreError> {
+    let mut value: serde_json::Value = serde_json::from_str(raw)?;
+    let Some(object) = value.as_object_mut() else {
+        return serde_json::from_value::<TaskDefinition>(value).map_err(StoreError::from);
+    };
+    object.insert(
+        "title".to_string(),
+        serde_json::Value::String(title.to_owned()),
+    );
+    object.insert(
+        "spaceId".to_string(),
+        serde_json::Value::String(space_id.as_str().to_owned()),
+    );
+    object.insert(
+        "parentTaskId".to_string(),
+        parent_task_id.map_or(serde_json::Value::Null, |id| {
+            serde_json::Value::String(id.as_str().to_owned())
+        }),
+    );
+    object.insert(
+        "sourceTaskId".to_string(),
+        source_task_id.map_or(serde_json::Value::Null, |id| {
+            serde_json::Value::String(id.as_str().to_owned())
+        }),
+    );
+    serde_json::from_value(value).map_err(StoreError::from)
 }
 
 /// Read one Task row by column name.

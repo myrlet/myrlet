@@ -688,6 +688,72 @@ fn summary_reads_select_only_the_narrow_projection() {
     assert_eq!(record.task.title, "seeded");
 }
 
+/// The three wire projections share one derived Task view: common fields, ordering, and
+/// coordination state agree across list/snapshot summaries, full records, and related reads.
+#[test]
+fn snapshot_record_and_related_projections_agree_on_shared_fields() {
+    let conn = Connection::open_in_memory().unwrap();
+    schema::initialize(&conn, false).unwrap();
+    let tx = conn.unchecked_transaction().unwrap();
+    let root = test_id("TP", 0);
+    let child = test_id("TP", 1);
+    let mut child_definition = definition("child");
+    child_definition.parent_task_id = Some(root.clone());
+    child_definition.dependencies = vec![protocol::Dependency::finished(root.clone())];
+    for (id, depth, def) in [
+        (&root, 1, definition("root")),
+        (&child, 2, child_definition),
+    ] {
+        crate::tasks::insert_task(
+            &tx,
+            &crate::tasks::NewTask {
+                id,
+                root_task_id: &root,
+                depth,
+                owner_worker_id: None,
+                created_by_worker_id: None,
+            },
+            &def,
+            1,
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+
+    let page = list_tasks(
+        &conn,
+        &TaskListQuery {
+            limit: Some(10),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let summary = page.tasks.iter().find(|task| task.id == child).unwrap();
+    let record = get_task(&conn, &child).unwrap();
+    let related = related_summaries(&conn, std::slice::from_ref(&child))
+        .unwrap()
+        .pop()
+        .unwrap();
+
+    assert_eq!(summary.id, record.id);
+    assert_eq!(summary.parent_task_id, record.task.parent_task_id);
+    assert_eq!(summary.depth, record.depth);
+    assert_eq!(summary.title, record.task.title);
+    assert_eq!(summary.state, record.state);
+    assert_eq!(summary.dependencies, record.task.dependencies);
+    assert_eq!(summary.blocked_by, record.blocked_by);
+    assert_eq!(summary.created_at_ms, record.created_at_ms);
+    assert_eq!(summary.updated_at_ms, record.updated_at_ms);
+
+    assert_eq!(related.id, record.id);
+    assert_eq!(related.parent_task_id, record.task.parent_task_id);
+    assert_eq!(related.depth, record.depth);
+    assert_eq!(related.title, record.task.title);
+    assert_eq!(related.state, record.state);
+    assert_eq!(related.dependencies, record.task.dependencies);
+    assert_eq!(related.blocked_by, record.blocked_by);
+}
+
 #[test]
 fn large_task_pages_resume_at_the_last_delivered_summary_and_clip_the_tree() {
     let conn = Connection::open_in_memory().unwrap();

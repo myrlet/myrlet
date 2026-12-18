@@ -13,8 +13,9 @@ use rusqlite::{params_from_iter, Connection};
 
 use protocol::{
     ArtifactMetadata, BlockingDependency, Deliverable, DeliverableResult, Dependency,
-    DependencyCondition, LinkMetadata, RelatedTaskSummary, SnapshotTaskSummary, SubtreeCounts,
-    TaskId, TaskRecord, TaskStatus,
+    DependencyCondition, ExecutorKind, LinkMetadata, RelatedTaskSummary, SlotId,
+    SnapshotTaskSummary, SpaceId, SubtreeCounts, TaskId, TaskRecord, TaskState, TaskStatus,
+    WorkerId,
 };
 
 use crate::error::{stored_id, StoreError};
@@ -41,6 +42,31 @@ pub(crate) struct Derived {
 pub(crate) enum Projection {
     Summary,
     Record,
+    Related,
+}
+
+/// The shared Task projection every read shape is built from, derived once per row from its
+/// stored columns and batched relations. The three wire DTOs keep their own shapes while
+/// sharing these authoritative fields, ordering, and coordination state.
+struct TaskProjection {
+    id: TaskId,
+    parent_task_id: Option<TaskId>,
+    root_task_id: TaskId,
+    depth: u8,
+    source_task_id: Option<TaskId>,
+    space_id: SpaceId,
+    title: String,
+    state: TaskState,
+    dependencies: Vec<Dependency>,
+    blocked_by: Vec<BlockingDependency>,
+    claimed_worker_id: Option<WorkerId>,
+    slot_id: Option<SlotId>,
+    executor_kind: Option<ExecutorKind>,
+    claim_released_at_ms: Option<i64>,
+    created_at_ms: i64,
+    updated_at_ms: i64,
+    finished_at_ms: Option<i64>,
+    archived_at_ms: Option<i64>,
 }
 
 impl Derived {
@@ -55,13 +81,26 @@ impl Derived {
             return Ok(Self::default());
         }
         let is_record = matches!(projection, Projection::Record);
+        let is_related = matches!(projection, Projection::Related);
         Ok(Self {
             groups: coordination_states(conn, rows)?,
             dependencies: load_dependencies(conn, &ids)?,
             blocked_by: load_blocked_dependencies(conn, &ids)?,
-            round_stats: load_round_stats(conn, &ids)?,
-            activity_counts: load_activity_counts(conn, &ids)?,
-            subtrees: load_subtree_counts(conn, &ids)?,
+            round_stats: if is_related {
+                HashMap::new()
+            } else {
+                load_round_stats(conn, &ids)?
+            },
+            activity_counts: if is_related {
+                HashMap::new()
+            } else {
+                load_activity_counts(conn, &ids)?
+            },
+            subtrees: if is_related {
+                HashMap::new()
+            } else {
+                load_subtree_counts(conn, &ids)?
+            },
             artifacts: if is_record {
                 load_artifacts(conn, &ids)?
             } else {
@@ -75,57 +114,121 @@ impl Derived {
         })
     }
 
-    fn summary(
-        &mut self,
-        row: &TaskRow,
-        freshness: Option<&crate::reads::Freshness>,
-    ) -> SnapshotTaskSummary {
+    /// Project the shared fields of one stored Task row and its batched relations.
+    fn project(&mut self, row: &TaskRow) -> TaskProjection {
         let id = &row.id;
-        // An absent entry means the Task has no Rounds, which is a valid zero. Aggregation
-        // errors are returned by `load` and are never converted into empty statistics here.
-        let stats = self.round_stats.remove(id).unwrap_or_default();
-        SnapshotTaskSummary {
+        let state = state(row, &self.groups);
+        let dependencies = self.dependencies.remove(id).unwrap_or_default();
+        let blocked_by = self.blocked_by.remove(id).unwrap_or_default();
+        TaskProjection {
             id: row.id.clone(),
             parent_task_id: row.parent_task_id.clone(),
             root_task_id: row.root_task_id.clone(),
             depth: row.depth,
             source_task_id: row.source_task_id.clone(),
-            dependencies: self.dependencies.remove(id).unwrap_or_default(),
-            blocked_by: self.blocked_by.remove(id).unwrap_or_default(),
             space_id: row.space_id.clone(),
             title: row.title.clone(),
-            state: state(row, &self.groups),
-            created_at_ms: row.created_at_ms,
-            updated_at_ms: row.updated_at_ms,
-            finished_at_ms: row.finished_at_ms,
-            archived_at_ms: row.archived_at_ms,
+            state,
+            dependencies,
+            blocked_by,
             claimed_worker_id: row.claimed_worker_id().cloned(),
             slot_id: row.slot_id().cloned(),
             executor_kind: row.executor_kind(),
             claim_released_at_ms: row.claim.as_ref().and_then(|claim| claim.released_at_ms),
-            worker_online: connectivity(row, freshness),
-            control_available: row.status == Some(TaskStatus::Idle)
-                && connectivity(row, freshness)
-                && freshness.is_some_and(|freshness| freshness.is_live(row)),
-            cancel_state: row.cancel_state,
-            rounds: stats,
-            activity_count: self.activity_counts.remove(id).unwrap_or(0),
-            subtree: self.subtrees.remove(id).unwrap_or_default(),
+            created_at_ms: row.created_at_ms,
+            updated_at_ms: row.updated_at_ms,
+            finished_at_ms: row.finished_at_ms,
+            archived_at_ms: row.archived_at_ms,
         }
     }
 
-    fn record(
-        &mut self,
-        row: &TaskRow,
-        freshness: Option<&crate::reads::Freshness>,
-    ) -> Result<TaskRecord, StoreError> {
+    fn summary(&mut self, row: &TaskRow) -> SnapshotTaskSummary {
+        let id = &row.id;
+        // An absent entry means the Task has no Rounds, which is a valid zero. Aggregation
+        // errors are returned by `load` and are never converted into empty statistics here.
+        let stats = self.round_stats.remove(id).unwrap_or_default();
+        let activity_count = self.activity_counts.remove(id).unwrap_or(0);
+        let subtree = self.subtrees.remove(id).unwrap_or_default();
+        let TaskProjection {
+            id,
+            parent_task_id,
+            root_task_id,
+            depth,
+            source_task_id,
+            space_id,
+            title,
+            state,
+            dependencies,
+            blocked_by,
+            claimed_worker_id,
+            slot_id,
+            executor_kind,
+            claim_released_at_ms,
+            created_at_ms,
+            updated_at_ms,
+            finished_at_ms,
+            archived_at_ms,
+        } = self.project(row);
+        SnapshotTaskSummary {
+            id,
+            parent_task_id,
+            root_task_id,
+            depth,
+            source_task_id,
+            dependencies,
+            blocked_by,
+            space_id,
+            title,
+            state,
+            created_at_ms,
+            updated_at_ms,
+            finished_at_ms,
+            archived_at_ms,
+            claimed_worker_id,
+            slot_id,
+            executor_kind,
+            claim_released_at_ms,
+            // Hub freshness is overlaid once per response from live Hub state.
+            worker_online: false,
+            control_available: false,
+            cancel_state: row.cancel_state,
+            rounds: stats,
+            activity_count,
+            subtree,
+        }
+    }
+
+    fn record(&mut self, row: &TaskRow) -> Result<TaskRecord, StoreError> {
         let id = &row.id;
         let stats = self.round_stats.remove(id).unwrap_or_default();
+        let activity_count = self.activity_counts.remove(id).unwrap_or(0);
+        let subtree = self.subtrees.remove(id).unwrap_or_default();
+        let artifacts = self.artifacts.remove(id).unwrap_or_default();
+        let links = self.links.remove(id).unwrap_or_default();
+        let definition = row.definition()?;
+        let deliverable = Deliverable {
+            result: result_projection(row)?,
+            artifacts,
+            links,
+        };
+        let TaskProjection {
+            id,
+            root_task_id,
+            depth,
+            state,
+            dependencies,
+            blocked_by,
+            claimed_worker_id,
+            slot_id,
+            executor_kind,
+            claim_released_at_ms,
+            ..
+        } = self.project(row);
         Ok(TaskRecord {
-            id: row.id.clone(),
-            root_task_id: row.root_task_id.clone(),
-            depth: row.depth,
-            state: state(row, &self.groups),
+            id,
+            root_task_id,
+            depth,
+            state,
             owner_worker_id: row.owner_worker_id.clone(),
             created_by_worker_id: row.created_by_worker_id.clone(),
             created_at_ms: row.created_at_ms,
@@ -134,47 +237,52 @@ impl Derived {
             archived_at_ms: row.archived_at_ms,
             finished_at_ms: row.finished_at_ms,
             task: protocol::TaskDefinition {
-                dependencies: self.dependencies.remove(id).unwrap_or_default(),
-                ..row.definition()?
+                dependencies,
+                ..definition
             },
-            blocked_by: self.blocked_by.remove(id).unwrap_or_default(),
-            claimed_worker_id: row.claimed_worker_id().cloned(),
-            slot_id: row.slot_id().cloned(),
-            executor_kind: row.executor_kind(),
+            blocked_by,
+            claimed_worker_id,
+            slot_id,
+            executor_kind,
             claimed_at_ms: row.claimed_at_ms(),
-            claim_released_at_ms: row.claim.as_ref().and_then(|claim| claim.released_at_ms),
-            worker_online: connectivity(row, freshness),
-            // Freshness only: an actionable idle exists when the *claiming* Worker's current
-            // connection lists this Task among its live interactive executions. The lookup is
-            // keyed by (workerId, taskId), so a live id reported by another Worker never
-            // makes this Task controllable; it is never inferred from status or Activity.
-            control_available: row.status == Some(TaskStatus::Idle)
-                && connectivity(row, freshness)
-                && freshness.is_some_and(|freshness| freshness.is_live(row)),
+            claim_released_at_ms,
+            // Hub freshness is overlaid once per response from live Hub state.
+            worker_online: false,
+            control_available: false,
             cancel_state: row.cancel_state,
             cancel_reason: row.cancel_reason.clone(),
             last_rejected_request_id: row
                 .claim
                 .as_ref()
                 .and_then(|claim| claim.last_rejected_request_id.clone()),
-            deliverable: Deliverable {
-                result: result_projection(row)?,
-                artifacts: self.artifacts.remove(id).unwrap_or_default(),
-                links: self.links.remove(id).unwrap_or_default(),
-            },
+            deliverable,
             rounds: stats,
-            activity_count: self.activity_counts.remove(id).unwrap_or(0),
+            activity_count,
             run: row.run().cloned(),
-            subtree: self.subtrees.remove(id).unwrap_or_default(),
+            subtree,
         })
     }
-}
 
-/// Whether the claiming Worker is a live connection.
-fn connectivity(row: &TaskRow, freshness: Option<&crate::reads::Freshness>) -> bool {
-    match (row.claimed_worker_id(), freshness) {
-        (Some(worker), Some(freshness)) => freshness.is_online(worker),
-        _ => false,
+    fn related(&mut self, row: &TaskRow) -> RelatedTaskSummary {
+        let TaskProjection {
+            id,
+            parent_task_id,
+            depth,
+            title,
+            state,
+            dependencies,
+            blocked_by,
+            ..
+        } = self.project(row);
+        RelatedTaskSummary {
+            id,
+            parent_task_id,
+            depth,
+            dependencies,
+            blocked_by,
+            title,
+            state,
+        }
     }
 }
 
@@ -182,43 +290,21 @@ fn connectivity(row: &TaskRow, freshness: Option<&crate::reads::Freshness>) -> b
 pub(crate) fn summaries(
     conn: &Connection,
     rows: &[TaskRow],
-    online: &HashSet<protocol::WorkerId>,
 ) -> Result<Vec<SnapshotTaskSummary>, StoreError> {
-    let freshness = crate::reads::Freshness {
-        online: online.clone(),
-        live: HashSet::new(),
-    };
     let mut derived = Derived::load(conn, rows, Projection::Summary)?;
-    Ok(rows
-        .iter()
-        .map(|row| derived.summary(row, Some(&freshness)))
-        .collect())
+    Ok(rows.iter().map(|row| derived.summary(row)).collect())
 }
 
 /// Authoritative Task records for one bounded page of rows, in row order.
-pub(crate) fn records(
-    conn: &Connection,
-    rows: &[TaskRow],
-    freshness: Option<&crate::reads::Freshness>,
-) -> Result<Vec<TaskRecord>, StoreError> {
+pub(crate) fn records(conn: &Connection, rows: &[TaskRow]) -> Result<Vec<TaskRecord>, StoreError> {
     let mut derived = Derived::load(conn, rows, Projection::Record)?;
-    rows.iter()
-        .map(|row| derived.record(row, freshness))
-        .collect()
+    rows.iter().map(|row| derived.record(row)).collect()
 }
 
 /// One Task record assembled from batched derived data.
-///
-/// `freshness` carries the current-connection proof keyed by `(workerId, taskId)`: a live
-/// control channel is only ever credited to the Worker that actually claims the Task, never
-/// to a live id reported under an unrelated current Worker.
-pub(crate) fn record(
-    conn: &Connection,
-    row: &TaskRow,
-    freshness: Option<&crate::reads::Freshness>,
-) -> Result<TaskRecord, StoreError> {
+pub(crate) fn record(conn: &Connection, row: &TaskRow) -> Result<TaskRecord, StoreError> {
     let mut derived = Derived::load(conn, std::slice::from_ref(row), Projection::Record)?;
-    derived.record(row, freshness)
+    derived.record(row)
 }
 
 /// Declared dependencies of `task_id` that are not yet satisfied, ordered by ID.
@@ -240,21 +326,8 @@ pub(crate) fn related_summaries(
     ids: &[TaskId],
 ) -> Result<Vec<RelatedTaskSummary>, StoreError> {
     let rows = load_rows_by_ids(conn, ids, Projection::Summary)?;
-    let groups = coordination_states(conn, &rows)?;
-    let dependencies = load_dependencies(conn, ids)?;
-    let blocked_by = load_blocked_dependencies(conn, ids)?;
-    Ok(rows
-        .into_iter()
-        .map(|row| RelatedTaskSummary {
-            parent_task_id: row.parent_task_id.clone(),
-            depth: row.depth,
-            dependencies: dependencies.get(&row.id).cloned().unwrap_or_default(),
-            blocked_by: blocked_by.get(&row.id).cloned().unwrap_or_default(),
-            state: state(&row, &groups),
-            id: row.id,
-            title: row.title,
-        })
-        .collect())
+    let mut derived = Derived::load(conn, &rows, Projection::Related)?;
+    Ok(rows.iter().map(|row| derived.related(row)).collect())
 }
 
 /// Load Task rows for `ids`, returned in the caller's order; a missing ID is `NotFound`.
@@ -266,11 +339,11 @@ pub(crate) fn load_rows_by_ids(
     let (columns, decode): (_, fn(&rusqlite::Row<'_>) -> rusqlite::Result<TaskRow>) =
         match projection {
             Projection::Record => (TASK_COLUMNS, task_row),
-            Projection::Summary => (TASK_SUMMARY_COLUMNS, summary_row),
+            Projection::Summary | Projection::Related => (TASK_SUMMARY_COLUMNS, summary_row),
         };
     let claim_columns = match projection {
         Projection::Record => crate::task_row::CLAIM_FULL_COLUMNS,
-        Projection::Summary => crate::task_row::CLAIM_SUMMARY_COLUMNS,
+        Projection::Summary | Projection::Related => crate::task_row::CLAIM_SUMMARY_COLUMNS,
     };
     if ids.is_empty() {
         return Ok(Vec::new());

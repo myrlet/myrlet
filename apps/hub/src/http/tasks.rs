@@ -16,6 +16,7 @@ use serde::Serialize;
 use crate::auth::authenticate;
 use crate::config::{MAX_BODY_BYTES, MAX_BUNDLE_BYTES};
 use crate::error::ApiError;
+use crate::http::freshness::TaskFreshness;
 use crate::http::ids;
 use crate::http::query;
 use crate::http::{authorize_command, run_command};
@@ -157,8 +158,9 @@ pub async fn list_tasks(
                 .list_tasks_for_worker(worker_id, request)
                 .await?
         };
+        let freshness = TaskFreshness::capture(&state);
         for task in &mut page.tasks {
-            decorate_summary(&state, task);
+            freshness.apply_summary(task);
         }
         Ok(Json(page).into_response())
     })
@@ -190,76 +192,10 @@ pub async fn get_task(
         // Connectivity and control availability are live freshness observations, so the Hub
         // overlays them *after* the Store read. A superseded or removed connection never
         // shows a stale actionable idle.
-        concealed(read.map(|read| decorate_read(&state, read)))
+        let freshness = TaskFreshness::capture(&state);
+        concealed(read.map(|read| freshness.apply_read(read)))
     })
     .await
-}
-
-/// Decorate one authorized Task read with live connectivity and control availability.
-fn decorate_read(state: &HubState, read: TaskReadResponse) -> TaskReadResponse {
-    match read {
-        TaskReadResponse::Full {
-            mut task,
-            related,
-            related_truncated,
-        } => {
-            decorate_record(state, &mut task);
-            TaskReadResponse::Full {
-                task,
-                related,
-                related_truncated,
-            }
-        }
-        related => related,
-    }
-}
-
-/// Project `workerOnline` and `controlAvailable` onto a full Task record.
-///
-/// `controlAvailable` is true only when the Task's own claiming Worker's *current* connection
-/// proves a live interactive execution for exactly this Task, the claim is not released, and
-/// the Task is not terminal. A live ID reported only for another Worker never enables it.
-fn decorate_record(state: &HubState, task: &mut protocol::TaskRecord) {
-    let (worker_online, control_available) = presence(
-        state,
-        task.claimed_worker_id.as_ref(),
-        &task.id,
-        task.claim_released_at_ms,
-        Some(task.state),
-    );
-    task.worker_online = worker_online;
-    task.control_available = control_available;
-}
-
-pub(crate) fn decorate_summary(state: &HubState, summary: &mut protocol::SnapshotTaskSummary) {
-    let (worker_online, control_available) = presence(
-        state,
-        summary.claimed_worker_id.as_ref(),
-        &summary.id,
-        summary.claim_released_at_ms,
-        Some(summary.state),
-    );
-    summary.worker_online = worker_online;
-    summary.control_available = control_available;
-}
-
-/// The live connectivity and control facts of one claimed Task.
-fn presence(
-    state: &HubState,
-    claimed_worker: Option<&WorkerId>,
-    task_id: &TaskId,
-    claim_released_at_ms: Option<i64>,
-    state_kind: Option<protocol::TaskState>,
-) -> (bool, bool) {
-    let Some(worker) = claimed_worker else {
-        return (false, false);
-    };
-    let online = state.is_online(worker);
-    // A released claim, or a terminal Task, can never expose a live control channel.
-    let actionable =
-        claim_released_at_ms.is_none() && state_kind.is_some_and(|kind| !kind.is_terminal());
-    let control = actionable && state.proves_live_control(worker, task_id);
-    (online, control)
 }
 
 /// `GET /v1/tasks/{id}/activity`: a `seq`-ordered Task Activity page.
@@ -393,8 +329,9 @@ pub async fn get_task_tree(
                 .store
                 .get_task_tree(task_id, direction, max_depth, limit)
                 .await?;
+            let freshness = TaskFreshness::capture(&state);
             for task in &mut tree.tasks {
-                decorate_record(&state, task);
+                freshness.apply_record(task);
             }
             return Ok(Json(tree).into_response());
         }
@@ -409,8 +346,9 @@ pub async fn get_task_tree(
                 .worker_task_tree(worker_id, task_id)
                 .await?
                 .map(|mut tree| {
+                    let freshness = TaskFreshness::capture(&state);
                     for task in &mut tree.tasks {
-                        decorate_record(&state, task);
+                        freshness.apply_record(task);
                     }
                     tree
                 }),
