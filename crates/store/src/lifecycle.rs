@@ -99,6 +99,22 @@ pub fn record_lifecycle(
     ))
 }
 
+/// The reason of the Task's latest Round, if it has one.
+fn latest_round_reason(
+    tx: &Transaction<'_>,
+    task_id: &TaskId,
+) -> Result<Option<RoundEndReason>, StoreError> {
+    let raw: Option<String> = tx
+        .query_row(
+            "SELECT reason FROM task_rounds WHERE task_id = ?1 AND reason IS NOT NULL \
+             ORDER BY number DESC LIMIT 1",
+            params![task_id.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(raw.as_deref().and_then(RoundEndReason::parse))
+}
+
 fn event_kind(event: &LifecycleEvent) -> &'static str {
     match event {
         LifecycleEvent::Begin { .. } => "begin",
@@ -323,15 +339,22 @@ fn apply(
                 return Err(StoreError::InvalidTransition);
             }
             if !task.status.is_some_and(|status| status.is_terminal()) {
-                match task.status {
-                    Some(TaskStatus::Starting)
-                    | Some(TaskStatus::Idle)
-                    | Some(TaskStatus::Closing) => {
-                        transition_task(tx, task, TaskStatus::Finished, now_ms)?;
-                        task.status = Some(TaskStatus::Finished);
+                let next = match task.status {
+                    Some(TaskStatus::Starting) | Some(TaskStatus::Idle) => TaskStatus::Finished,
+                    Some(TaskStatus::Closing) => {
+                        // A database from before `failed` existed may still hold a Task that
+                        // already settled its latest Round as `terminated` under `closing`.
+                        // Finishing it now must record `failed`, never `finished`.
+                        if latest_round_reason(tx, &task.id)? == Some(RoundEndReason::Terminated) {
+                            TaskStatus::Failed
+                        } else {
+                            TaskStatus::Finished
+                        }
                     }
                     _ => return Err(StoreError::InvalidTransition),
-                }
+                };
+                transition_task(tx, task, next, now_ms)?;
+                task.status = Some(next);
             }
             release_claim(tx, &task.id, now_ms)?;
             if task.status == Some(TaskStatus::Finished) {

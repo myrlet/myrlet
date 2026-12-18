@@ -1257,3 +1257,64 @@ async fn terminated_second_manual_round_marks_failed_and_preserves_round_one_res
         "retry never mutates the failed source"
     );
 }
+
+#[tokio::test]
+async fn legacy_closing_terminated_task_finishes_as_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    protocol::ensure_private_dir(&data).unwrap();
+    let db = data.join("hub.sqlite");
+    let store = HubStore::open(&db).unwrap();
+    let _ = enrolled(&store).await;
+    let id = submit(&store, "legacy-closing", definition("legacy-closing"))
+        .await
+        .id;
+    store.claim_task(worker(), claim(&id), T0).await.unwrap();
+    store
+        .report_lifecycle(worker(), id.clone(), begin_first(T0), T0)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(
+            worker(),
+            id.clone(),
+            settle_event(2, 1, RoundEndReason::Terminated, T0 + 5),
+            T0 + 5,
+        )
+        .await
+        .unwrap();
+
+    // Simulate the pre-upgrade database state: the old Hub settled `terminated` into
+    // `closing` with the claim still retained and no terminal stamp.
+    let raw = rusqlite::Connection::open(&db).unwrap();
+    raw.execute(
+        "UPDATE tasks SET status = 'closing', terminal_at_ms = NULL WHERE id = ?1",
+        [id.as_str()],
+    )
+    .unwrap();
+    drop(raw);
+
+    let (_, events) = store
+        .report_lifecycle(worker(), id.clone(), finish_at(3, T0 + 10), T0 + 10)
+        .await
+        .unwrap();
+    let after = store.get_task(id).await.unwrap();
+    assert_eq!(
+        after.state,
+        protocol::TaskState::Execution(TaskStatus::Failed),
+        "finishing a legacy closing Task whose latest Round terminated records failed"
+    );
+    assert_eq!(after.terminal_at_ms, Some(T0 + 10));
+    assert_eq!(after.finished_at_ms, None);
+    assert_eq!(after.claim_released_at_ms, Some(T0 + 10));
+    assert!(
+        events
+            .iter()
+            .any(|event| event.kind == "task.lifecycle" && event.payload["status"] == "failed"),
+        "{events:?}"
+    );
+    assert!(
+        !events.iter().any(|event| event.kind == "task.finished"),
+        "legacy terminated Finish must not publish task.finished: {events:?}"
+    );
+}
