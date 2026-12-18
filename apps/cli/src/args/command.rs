@@ -378,6 +378,7 @@ pub enum UpdateCommand {
         id: String,
         permission_tier: Option<PermissionTier>,
         name: Option<String>,
+        draining: Option<bool>,
     },
     Space {
         id: String,

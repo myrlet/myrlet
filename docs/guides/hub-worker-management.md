@@ -54,6 +54,23 @@ myrlet --json update worker:<worker-id> \
 
 `--name` is an optional display name. It does not change the Worker identity or create an Agent credential. The full tier authority table is owned by [Principals and permission tiers](../architecture/authorization.md#principals-and-permission-tiers).
 
+## Drain a Worker before maintenance
+
+To take a Worker out of rotation without interrupting its current Tasks, set the Hub-side draining switch:
+
+```bash
+myrlet --json update worker:<worker-id> --draining true
+myrlet --json show worker:<worker-id>
+```
+
+While `draining` is `true`, the Hub sends no wakeup hints and refuses new claims for that Worker; already-claimed `running` and `idle` Tasks keep executing, receiving live control, reporting, and settling normally, and other eligible Workers claim queued Tasks. `myrlet list workers` and `show worker:<id>` display the switch. Once the Worker reports zero `activeTasks`, it is safe to stop or restart it for maintenance or upgrade. Clear the switch afterward to restore new claims immediately:
+
+```bash
+myrlet --json update worker:<worker-id> --draining false
+```
+
+The Hub-stored switch survives reconnect and credential rotation and resets to `false` when a revoked Worker is re-paired. It is separate from the in-process `SIGUSR1` drain described in [Operations](operations.md#drain-and-shutdown). The rule is owned by [Worker trust and approval](../architecture/authorization.md#worker-trust-and-approval).
+
 ## Rotate and revoke credentials
 
 Rotation invalidates the previous credential immediately and closes active WSS sessions while preserving the permission tier. Revocation removes trust and disconnects the Worker. Re-pairing a revoked ID starts a fresh trust decision, resets the tier to `worker`, and clears stored inventory. Rules are owned by [Pairing and Worker credentials](../architecture/authorization.md#pairing-and-worker-credentials). Long-lived streams revalidate the original credential, so a rotated or revoked credential stops receiving events.

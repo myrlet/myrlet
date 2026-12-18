@@ -10,6 +10,7 @@ mod common;
 mod trust {
     mod approval;
     mod attributes;
+    mod draining;
     mod helpers;
     mod lifecycle;
     mod permission_tier;

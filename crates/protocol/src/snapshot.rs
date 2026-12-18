@@ -26,6 +26,8 @@ pub struct SnapshotWorker {
     pub approval: WorkerApprovalStatus,
     /// Server-controlled tier of this Worker principal; never supplied by the client.
     pub permission_tier: PermissionTier,
+    /// Hub-stored operational switch: while `true` this Worker claims no new Tasks.
+    pub draining: bool,
     pub last_seen_at_ms: Option<i64>,
     /// Tasks this Worker currently claims and that are not yet terminal.
     pub active_tasks: u64,
@@ -42,9 +44,9 @@ pub struct SnapshotWorker {
 }
 
 impl SnapshotWorker {
-    /// Approved and unrevoked, regardless of connectivity.
+    /// Approved, unrevoked, and not draining, regardless of connectivity.
     pub fn is_schedulable(&self) -> bool {
-        !self.revoked && self.approval == WorkerApprovalStatus::Approved
+        !self.revoked && self.approval == WorkerApprovalStatus::Approved && !self.draining
     }
 
     /// Whether this Worker may receive new work right now: schedulable and online.
@@ -136,6 +138,7 @@ mod tests {
             revoked: false,
             approval: WorkerApprovalStatus::Approved,
             permission_tier: PermissionTier::Worker,
+            draining: false,
             last_seen_at_ms: None,
             active_tasks: 1,
             inventory: Some(WorkerInventory {
@@ -166,6 +169,7 @@ mod tests {
         );
         assert_eq!(value["workers"][0]["approval"], "approved");
         assert_eq!(value["workers"][0]["permissionTier"], "worker");
+        assert_eq!(value["workers"][0]["draining"], false);
         assert_eq!(value["workers"][0]["activeTasks"], 1);
         assert_eq!(value["workers"][0]["inventory"]["slots"], 4);
         assert_eq!(value["workers"][0]["unknownCapabilities"][0], "gone");

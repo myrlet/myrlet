@@ -281,7 +281,7 @@ pub(crate) fn snapshot_value() -> Value {
 pub(crate) fn worker_value() -> Value {
     json!({
         "workerId":"0000000000000000","online":true,"revoked":false,"approval":"approved",
-        "permissionTier":"worker","lastSeenAtMs":null,"activeTasks":0,
+        "permissionTier":"worker","draining":false,"lastSeenAtMs":null,"activeTasks":0,
         "inventory":{"slots":4,"capabilities":["docker"],"executors":[{"kind":"claude","models":["claude-sonnet-5-5"]},{"kind":"codex","models":[]}],"osFamily":"linux"},
         "unknownCapabilities":["gone"],
         "name":"builder"

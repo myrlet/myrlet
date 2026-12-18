@@ -196,6 +196,7 @@ export function makeWorker(workerId: string, overrides: Partial<WorkerRecord> = 
     revoked: false,
     approval: "approved",
     permissionTier: "worker",
+    draining: false,
     activeTasks: 0,
     name: null,
     inventory: { slots: 2, capabilities: [], executors: [{ kind: "claude", models: [] }], osFamily: null },
