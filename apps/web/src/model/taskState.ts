@@ -78,12 +78,12 @@ export function sameTaskState(a: TaskState, b: TaskState): boolean {
 }
 
 /**
- * The Hub's terminal reading: a `finished` or `cancelled` execution, or a
- * coordination Task that currently displays `finished`. A group can leave
+ * The Hub's terminal reading: a `finished`, `failed`, or `cancelled` execution,
+ * or a coordination Task that currently displays `finished`. A group can leave
  * `finished` again when a new unfinished child appears.
  */
 export function isTaskTerminal(task: TaskState): boolean {
   return task.kind === "coordination"
     ? task.status === "finished"
-    : task.status === "finished" || task.status === "cancelled";
+    : task.status === "finished" || task.status === "failed" || task.status === "cancelled";
 }

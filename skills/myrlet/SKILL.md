@@ -284,8 +284,8 @@ input.
 
 ## Interpret status and retry honestly
 
-Read the current status from `show`, together with `kind`. The nine execution states (`draft`,
-`held`, `queued`, `starting`, `running`, `idle`, `closing`, `finished`, `cancelled`) and legal
+Read the current status from `show`, together with `kind`. The ten execution states (`draft`,
+`held`, `queued`, `starting`, `running`, `idle`, `closing`, `finished`, `failed`, `cancelled`) and legal
 transitions are owned by [Task model — Lifecycle](https://github.com/myrlet/myrlet/blob/main/docs/architecture/task-model.md#lifecycle);
 a coordination group only displays `pending`, `active`, or `finished`, derived from its children.
 `idle` is a first-class, claim-retaining status between Rounds, not suspension. A `draft` is

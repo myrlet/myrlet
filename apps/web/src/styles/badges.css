@@ -114,6 +114,12 @@
   border-color: var(--status-closing-border);
 }
 
+.status-badge[data-tone="failed"] {
+  color: var(--status-cancelled-fg);
+  background: var(--status-cancelled-bg);
+  border-color: var(--status-cancelled-border);
+}
+
 .status-badge[data-tone="finished"] {
   color: var(--status-finished-fg);
   background: var(--status-finished-bg);
@@ -247,4 +253,4 @@
 }
 .task-card-status[data-status="closing"] { color: var(--status-closing-fg); background: var(--status-closing-bg); }
 .task-card-status[data-status="finished"] { color: var(--status-finished-fg); padding-inline: 0; }
-.task-card-status[data-status="cancelled"] { color: var(--status-cancelled-fg); background: var(--status-cancelled-bg); }
+.task-card-status[data-status="failed"], .task-card-status[data-status="cancelled"] { color: var(--status-cancelled-fg); background: var(--status-cancelled-bg); }

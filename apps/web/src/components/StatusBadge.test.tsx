@@ -18,6 +18,7 @@ const LABELS: Readonly<Record<TaskStatus, string>> = {
   idle: "Idle",
   closing: "Closing",
   finished: "Finished",
+  failed: "Failed",
   cancelled: "Cancelled",
 };
 

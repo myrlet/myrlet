@@ -164,6 +164,7 @@ const TASK_STATUSES: Record<TaskStatus, true> = {
   idle: true,
   closing: true,
   finished: true,
+  failed: true,
   cancelled: true,
 };
 

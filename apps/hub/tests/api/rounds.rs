@@ -808,3 +808,110 @@ async fn idle_round_settlement_promotes_and_wakes_an_idle_dependent() {
         "settling idle requests a wakeup for the promoted dependent"
     );
 }
+
+/// An abnormal `terminated` settlement makes the Task terminal `failed`, never `finished`,
+/// and keeps `depends_on: finished` dependents held with an explicit failed blocker.
+#[tokio::test]
+async fn terminated_settlement_is_failed_and_blocks_dependents() {
+    let hub = start().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let prereq_definition = json!({ "title": "Crashed", "prompt": "p" }).to_string();
+    let prereq = hub
+        .post_admin("/v1/tasks", Some("failed-prereq"), Some(&prereq_definition))
+        .await;
+    assert_eq!(prereq.0, 201, "{}", prereq.1);
+    let prereq_id = prereq.1["task"]["id"].as_str().unwrap().to_string();
+    let dependent_definition = json!({
+        "title": "Dependent",
+        "prompt": "p",
+        "dependencies": [{ "taskId": prereq_id, "condition": "finished" }],
+    })
+    .to_string();
+    let dependent = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("failed-dependent"),
+            Some(&dependent_definition),
+        )
+        .await;
+    assert_eq!(dependent.0, 201, "{}", dependent.1);
+    assert_eq!(dependent.1["task"]["status"], "held");
+    let dependent_id = dependent.1["task"]["id"].as_str().unwrap().to_string();
+
+    let wakeup = read_frame(&mut socket).await;
+    assert_eq!(wakeup["kind"], "hub.wakeup");
+    assert_eq!(wakeup["payload"]["taskId"], prereq_id);
+    let claim = hub
+        .post_worker(
+            "/v1/worker/claim",
+            &credential,
+            &connection,
+            &claim_body(&prereq_id),
+        )
+        .await;
+    assert_eq!(claim.0, 200, "{}", claim.1);
+
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &prereq_id,
+        report(1, json!({ "kind": "begin", "roundNumber": 1 })),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &prereq_id,
+        report(
+            2,
+            json!({ "kind": "settle", "roundNumber": 1, "reason": "terminated" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+
+    let failed = hub.get_admin(&format!("/v1/tasks/{prereq_id}")).await;
+    assert_eq!(failed.0, 200, "{}", failed.1);
+    assert_eq!(failed.1["task"]["status"], "failed");
+    assert!(failed.1["task"]["finishedAtMs"].is_null());
+    assert!(failed.1["task"]["terminalAtMs"].is_number());
+    assert!(failed.1["task"]["claimReleasedAtMs"].is_null());
+
+    let held = hub.get_admin(&format!("/v1/tasks/{dependent_id}")).await;
+    assert_eq!(held.1["task"]["status"], "held");
+    assert_eq!(
+        held.1["task"]["blockedBy"],
+        json!([{ "taskId": prereq_id, "status": "failed", "condition": "finished" }])
+    );
+    let eligibility = hub
+        .get_admin(&format!("/v1/tasks/{dependent_id}/eligibility"))
+        .await;
+    assert_eq!(eligibility.0, 200, "{}", eligibility.1);
+    assert_eq!(eligibility.1["claimable"], false);
+    assert_eq!(eligibility.1["blockedBy"][0]["status"], "failed");
+
+    let listed = hub.get_admin("/v1/tasks?status=failed").await;
+    assert_eq!(listed.0, 200, "{}", listed.1);
+    assert_eq!(listed.1["totalTasks"], 1);
+    assert_eq!(listed.1["tasks"][0]["id"], prereq_id);
+    let stats = hub.get_admin("/v1/stats").await;
+    assert_eq!(stats.1["tasks"]["failed"], 1);
+    assert_eq!(stats.1["tasks"]["finished"], 0);
+
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &prereq_id,
+        report(3, json!({ "kind": "finish" })),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let after_finish = hub.get_admin(&format!("/v1/tasks/{prereq_id}")).await;
+    assert_eq!(after_finish.1["task"]["status"], "failed");
+    assert!(after_finish.1["task"]["finishedAtMs"].is_null());
+    assert!(after_finish.1["task"]["claimReleasedAtMs"].is_number());
+}

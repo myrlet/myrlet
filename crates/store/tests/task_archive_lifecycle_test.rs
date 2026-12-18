@@ -4,8 +4,8 @@
 use std::collections::HashSet;
 
 use protocol::{
-    CancelTaskRequest, LifecycleEvent, LifecycleReport, TaskArchiveFilter, TaskId, TaskListQuery,
-    TASK_ARCHIVE_AFTER_TERMINAL_MS,
+    CancelTaskRequest, LifecycleEvent, LifecycleReport, RoundEndReason, TaskArchiveFilter, TaskId,
+    TaskListQuery, TASK_ARCHIVE_AFTER_TERMINAL_MS,
 };
 use store::HubStore;
 
@@ -276,4 +276,58 @@ async fn summaries_carry_the_archive_stamp_and_the_list_filter_selects_it() {
         assert_eq!(ids, expected.into_iter().collect::<HashSet<_>>());
         assert_eq!(page.total_tasks, ids.len() as u64);
     }
+}
+
+/// A terminated Round uses the ordinary terminal stamp and never borrows finishedAtMs.
+#[tokio::test]
+async fn failed_tasks_store_the_terminal_stamp_without_a_finished_time() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (worker, _credential) = enrolled(&store).await;
+    let task_id = submit(&store, "failed", definition("failed")).await;
+    store
+        .claim_task(worker.clone(), claim(&task_id), T0)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(
+            worker.clone(),
+            task_id.clone(),
+            LifecycleReport {
+                seq: 1,
+                observed_at_ms: T0 + 50,
+                event: LifecycleEvent::Begin {
+                    round_number: 1,
+                    request_id: None,
+                },
+            },
+            T0 + 50,
+        )
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(
+            worker.clone(),
+            task_id.clone(),
+            LifecycleReport {
+                seq: 2,
+                observed_at_ms: T0 + 100,
+                event: LifecycleEvent::Settle {
+                    round_number: 1,
+                    reason: RoundEndReason::Terminated,
+                },
+            },
+            T0 + 100,
+        )
+        .await
+        .unwrap();
+    let failed = store.get_task(task_id).await.unwrap();
+    assert_eq!(
+        failed.state,
+        protocol::TaskState::Execution(protocol::TaskStatus::Failed)
+    );
+    assert_eq!(failed.terminal_at_ms, Some(T0 + 100));
+    assert_eq!(
+        failed.finished_at_ms, None,
+        "a failed Task never claims a finished time"
+    );
 }

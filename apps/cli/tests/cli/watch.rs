@@ -533,6 +533,46 @@ async fn a_cancelled_task_with_a_protected_claim_keeps_waiting_for_its_round() {
 }
 
 #[tokio::test]
+async fn a_failed_task_with_a_protected_claim_cannot_settle_or_start_another_round() {
+    let hub = Hub::default();
+    let id = "VDEF9MW1430B91M0";
+    // A failed Task retains its claim until Finish, but its latest Round already settled
+    // and it can never start or settle another Round.
+    set_status(&hub, id, "failed");
+    let url = start(hub.clone()).await;
+
+    let (code, out, err) = run(
+        &["--json", "watch", id, "--round", "9", "--timeout", "5"],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "unavailable", "{out}");
+    assert_eq!(decision["remaining"], json!([id]));
+
+    let (code, out, err) = run(
+        &[
+            "--json",
+            "watch",
+            id,
+            "--until",
+            "settled",
+            "--timeout",
+            "5",
+        ],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "unavailable", "{out}");
+    assert_eq!(decision["remaining"], json!([id]));
+}
+
+#[tokio::test]
 async fn round_watch_distinguishes_settled_and_not_yet_observed() {
     let hub = Hub::default();
     let id = "VDEF9MW1430B91M0";

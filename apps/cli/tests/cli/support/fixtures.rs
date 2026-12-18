@@ -54,7 +54,7 @@ pub(crate) fn task(status: &str, claim: Value) -> Value {
             "executorKind":"claude","model":"claude-sonnet","sessionId":"sess_1",
             "startedAtMs":100,"endedAtMs":200,"endOutcome":"completed"
         },
-        "subtree":{"total":1,"draft":0,"held":1,"queued":0,"starting":0,"running":0,"idle":0,"closing":0,"finished":0,"cancelled":0}
+        "subtree":{"total":1,"draft":0,"held":1,"queued":0,"starting":0,"running":0,"idle":0,"closing":0,"finished":0,"failed":0,"cancelled":0}
     });
     if let Value::Object(object) = &mut record {
         match claim {
@@ -94,7 +94,7 @@ pub(crate) fn stats_value() -> Value {
     json!({
         "generatedAtMs":100,
         "workers":{"online":1,"offline":0,"pendingApproval":0},
-        "tasks":{"draft":0,"held":0,"queued":1,"starting":0,"running":0,"idle":0,"closing":0,"finished":0,"cancelled":0},
+        "tasks":{"draft":0,"held":0,"queued":1,"starting":0,"running":0,"idle":0,"closing":0,"finished":0,"failed":0,"cancelled":0},
         "totals":{"tasks":1},
         "queued":{"count":1,"oldestQueuedForMs":100,"dependencyReady":1}
     })
@@ -129,7 +129,7 @@ pub(crate) fn fleet_task_summary(
         "activityCount": 0,
         "subtree": {
             "total": 1, "draft": 0, "held": 0, "queued": 0, "starting": 0,
-            "running": 0, "idle": 0, "closing": 0, "finished": 0, "cancelled": 0
+            "running": 0, "idle": 0, "closing": 0, "finished": 0, "failed":0, "cancelled": 0
         }
     })
 }
@@ -156,7 +156,7 @@ pub(crate) fn task_list() -> Value {
             "claimedWorkerId":null,"slotId":null,"executorKind":null,
             "rounds":{"current":null,"observed":1,"settled":1,"completedSteps":1,"knownSteps":3,"activeMs":1000,"usage":null},
             "activityCount":2,
-            "subtree":{"total":1,"draft":0,"held":1,"queued":0,"starting":0,"running":0,"idle":0,"closing":0,"finished":0,"cancelled":0}
+            "subtree":{"total":1,"draft":0,"held":1,"queued":0,"starting":0,"running":0,"idle":0,"closing":0,"finished":0,"failed":0,"cancelled":0}
         }],
         "totalTasks":1,"truncated":false,"nextCursor":null
     })

@@ -24,13 +24,14 @@ export type SpaceId = string;
 export type TaskKind = "execution" | "coordination";
 
 /**
- * The nine Hub-owned execution states; no success/failure verdict.
+ * The ten Hub-owned execution states. `finished` is ordinary completion,
+ * `failed` is abnormal termination, and `cancelled` is explicit cancellation.
  *
  * A `draft` captures work without authorizing execution. Only an explicit
  * manual trigger releases it. `starting`, `running`, `idle`, and `closing` are
  * the claimed states: they hold the Task's claim and Slot, and `idle` is
  * availability between Rounds rather than evidence of completed work. `closing`
- * drains accepted work before Finish. `finished` and `cancelled` are terminal.
+ * drains accepted work before Finish. `finished`, `failed`, and `cancelled` are terminal.
  */
 export type TaskStatus =
   | "draft"
@@ -41,6 +42,7 @@ export type TaskStatus =
   | "idle"
   | "closing"
   | "finished"
+  | "failed"
   | "cancelled";
 
 /**
@@ -72,6 +74,7 @@ export interface SubtreeCounts {
   idle: number;
   closing: number;
   finished: number;
+  failed: number;
   cancelled: number;
 }
 
@@ -512,7 +515,7 @@ export interface TaskRecordFields {
   createdAtMs: number;
   updatedAtMs: number;
   /**
-   * When the Hub first observed this execution terminal (`finished` or `cancelled`);
+   * When the Hub first observed this execution terminal (`finished`, `failed`, or `cancelled`);
    * `null` for a coordination Task, even while it displays `finished`, and for
    * executions that have not reached a terminal state.
    */

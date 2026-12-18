@@ -309,7 +309,7 @@ myrlet --json watch --until inbox --after '<inboxCursor>' --timeout 600
 myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
 ```
 
-- 默认定向等待只关心终态：`finished` 或 `cancelled`（协调任务为派生的 `finished`）。它不会因 Progress、Activity 或终态以外的状态变化而唤醒。
+- 默认定向等待只关心终态：`finished`、`failed` 或 `cancelled`（协调任务为派生的 `finished`）。它不会因 Progress、Activity 或终态以外的状态变化而唤醒。
 - `--until idle` 等待当前连接证明存在可用的实时控制通道，并把该任务列入其交互式执行。它只使用 `liveTaskIds` 新鲜度数据，绝不使用存储或由心跳推断的执行状态。旧的 idle 采样或陈旧连接绝不满足它。该规则由 [Worker 协议](../../architecture/worker-protocol.md)定义。
 - `--round <n>` 只在该 Round 持久结算后唤醒。它是在读取 Round Result 并决定 Review/Fix 输入之前正确的边界。
 - 省略任务 ID 并结合 `--until idle`、`--until settled` 或 `--round <n>` 时，每轮都会重新读取可见的非归档任务集合，因此等待开始后创建或变化的任务也会纳入。`--until settled` 以第一次成功读取的集合结算基线为准，只在更新的 Round 结算后唤醒；`--round <n>` 在任一可见任务的 Round `n` 持久结算后唤醒。打印决策前会重新权威读取候选任务，SSE 丢失不会隐藏唤醒。集合等待的决策带有 `remaining: []`。

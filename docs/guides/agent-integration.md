@@ -91,7 +91,7 @@ Keep your own Owner turn open while coordination work remains and the user has n
 
 Subscribe with `myrlet --json watch`. It prints a fresh Snapshot each time a connection opens, then live invalidations. Re-read tracked Tasks on each connection and before acting. SSE hints may be lost.
 
-For a known batch, wait with `myrlet --json watch '<task-a>' '<task-b>' --timeout 600`. It prints one decision object when any named Task is `finished` or `cancelled` (a coordination group when derived `finished`), exits `0`, and leaves every unverified ID in `remaining`. Reaching the deadline exits `8` with `outcome: "timeout"`. Exact modes are in the [CLI reference — Watch](../../skills/myrlet/references/cli.md#watch).
+For a known batch, wait with `myrlet --json watch '<task-a>' '<task-b>' --timeout 600`. It prints one decision object when any named Task is terminal (`finished`, `failed`, or `cancelled`; a coordination group when derived `finished`), exits `0`, and leaves every unverified ID in `remaining`. Reaching the deadline exits `8` with `outcome: "timeout"`. Exact modes are in the [CLI reference — Watch](../../skills/myrlet/references/cli.md#watch).
 
 For interaction boundaries, wait on the fact you actually need instead of polling an ephemeral state. Omit Task IDs to watch the visible fleet, so a Task or Round you did not know up front still wakes the wait:
 
@@ -159,7 +159,7 @@ Use `rounds.current`, `rounds.observed`, `rounds.settled`, `rounds.completedStep
 - Submit `{"kind":"coordination","title":"Verify"}` with `myrlet --json submit --file group.json`. A group reflects its children. An execution parent ends through its own Worker report.
 - Task owner assignment is coordination metadata, not an authorization boundary: Owner-tier Workers and the Admin coordinate any Task, and `createdByWorkerId` is immutable creator provenance. Take ownership with `myrlet take <task-id>`; see [Task ownership](../architecture/authorization.md#task-ownership).
 - Keep the collaboration in one Task across Rounds when it is the same ongoing work. Use a new `submit --source-task-id <task-id>` only for deliberately separate work with fresh native execution; use `myrlet retry <task-id>` to rerun the exact same definition. Copying or retrying never cancels or overwrites the source Task.
-- After a Task is `finished`, verify `claimReleasedAtMs` before assuming the Slot is reusable. `cancelled` alone retains the claim until the Worker confirms Finish.
+- After a Task is `finished`, `failed`, or `cancelled`, verify `claimReleasedAtMs` before assuming the Slot is reusable. `cancelled` and `failed` retain the claim until the Worker confirms Finish.
 - Never assume a disconnected Worker stopped executing.
 
 ### 9. Run a development and review loop
@@ -232,7 +232,7 @@ An idle Task holds its Slot and stays controllable only while the current connec
 - **`roundMismatch` on append**: the Task moved past the Round you guarded with `--after-round`. Re-read `rounds` and `show --round`, then decide again. Nothing was applied.
 - **`taskNotLive` on append or close**: the current connection cannot prove a live control channel. Do not treat that as proof the process stopped; inspect connectivity, the last settled Round, and Activity, then wait or submit a separate Task.
 - **Offline Worker or missing Progress**: absence of Progress is not failure or termination. Inspect the Task's `updatedAtMs` and `activityCount` (`myrlet --json show <task-id>`) or read the Activity timeline (`myrlet --json activity <task-id>`), then decide whether to wait, cancel, or create a separate retry Task.
-- **Cancellation**: `cancelled` is terminal for the Task immediately and is not proof that a remote process or side effect stopped. It never becomes `finished` later, and the claim stays until the Worker confirms Finish.
+- **Cancellation and failure**: `cancelled` and `failed` are terminal for the Task immediately and are not proof that a remote process or side effect stopped. Neither becomes `finished` later, and the claim stays until the Worker confirms Finish. A `failed` Task records observed abnormal termination (`reason=terminated`); its dependents stay `held`.
 
 ## Low-noise Owner coordination and Space collaboration
 

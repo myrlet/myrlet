@@ -27,7 +27,7 @@ pub fn stats<W: Write>(out: &mut W, overview: &StatsResponse) -> io::Result<()> 
     )?;
     writeln!(
         out,
-        "Tasks: {} total (draft {} / held {} / queued {} / starting {} / running {} / idle {} / closing {} / finished {} / cancelled {})",
+        "Tasks: {} total (draft {} / held {} / queued {} / starting {} / running {} / idle {} / closing {} / finished {} / failed {} / cancelled {})",
         overview.totals.tasks,
         overview.tasks.draft,
         overview.tasks.held,
@@ -37,6 +37,7 @@ pub fn stats<W: Write>(out: &mut W, overview: &StatsResponse) -> io::Result<()> 
         overview.tasks.idle,
         overview.tasks.closing,
         overview.tasks.finished,
+        overview.tasks.failed,
         overview.tasks.cancelled
     )?;
     let oldest = overview

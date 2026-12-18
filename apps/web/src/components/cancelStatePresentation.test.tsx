@@ -51,7 +51,7 @@ function summary(
     workerOnline: rest.workerOnline ?? false,
     controlAvailable: rest.controlAvailable ?? false,
     activityCount: 0,
-    subtree: { total: 1, draft: 0, held: 0, queued: 0, starting: 0, running: 0, idle: 0, closing: 0, finished: 0, cancelled: 1 },
+    subtree: { total: 1, draft: 0, held: 0, queued: 0, starting: 0, running: 0, idle: 0, closing: 0, finished: 0, failed: 0, cancelled: 1 },
   };
 }
 

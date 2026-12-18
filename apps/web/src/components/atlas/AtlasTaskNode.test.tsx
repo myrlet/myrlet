@@ -416,7 +416,7 @@ describe("Atlas Task card information allocation", () => {
       executorKind: "codex",
       activityCount: 113,
       sourceTaskId: "task-prev",
-      subtree: { total: 5, draft: 0, finished: 2, starting: 0, running: 0, idle: 0, closing: 0, queued: 1, held: 1, cancelled: 0 },
+      subtree: { total: 5, draft: 0, finished: 2, failed: 0, starting: 0, running: 0, idle: 0, closing: 0, queued: 1, held: 1, cancelled: 0 },
     });
     const { container } = render(
       <AtlasTaskNode
@@ -605,7 +605,7 @@ describe("Atlas Task card information allocation", () => {
       kind: "coordination",
       status: "finished",
       title: "Release group",
-      subtree: { total: 2, draft: 0, held: 0, queued: 0, starting: 0, running: 0, idle: 0, closing: 0, finished: 1, cancelled: 1 },
+      subtree: { total: 2, draft: 0, held: 0, queued: 0, starting: 0, running: 0, idle: 0, closing: 0, finished: 1, failed: 0, cancelled: 1 },
     });
     const { container } = renderCard(task);
     const label = container.querySelector(".triage-open")?.getAttribute("aria-label") ?? "";
@@ -624,7 +624,7 @@ describe("Atlas Task card information allocation", () => {
       kind: "coordination",
       status: "pending",
       title: "Empty group",
-      subtree: { total: 0, draft: 0, held: 0, queued: 0, starting: 0, running: 0, idle: 0, closing: 0, finished: 0, cancelled: 0 },
+      subtree: { total: 0, draft: 0, held: 0, queued: 0, starting: 0, running: 0, idle: 0, closing: 0, finished: 0, failed: 0, cancelled: 0 },
     });
     const { container } = renderCard(task);
 

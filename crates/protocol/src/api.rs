@@ -457,6 +457,7 @@ pub struct TaskStatusCounts {
     pub idle: u64,
     pub closing: u64,
     pub finished: u64,
+    pub failed: u64,
     pub cancelled: u64,
 }
 

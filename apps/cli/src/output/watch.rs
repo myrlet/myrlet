@@ -107,7 +107,8 @@ impl From<InboxMessage> for WatchInboxMessage {
 ///
 /// `terminal` holds only conditions confirmed by an authoritative Hub read; every other
 /// requested ID, including one whose state could not be verified, stays in `remaining` in
-/// argument order. `finished` is an observation, never a success verdict.
+/// argument order. `finished` is an observation, never a success verdict; `failed` records
+/// abnormal termination.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchDecision {

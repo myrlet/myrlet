@@ -66,6 +66,14 @@ const marks = {
       <path d="M5.4 8.2 7.15 9.95 10.75 6.35" strokeWidth={1.75} />
     </>
   ),
+  /* Neutral ring + exclamation — abnormal termination, never a success mark. */
+  failed: (
+    <>
+      <circle cx={8} cy={8} r={5.75} strokeWidth={1.55} />
+      <path d="M8 4.7v4" strokeWidth={1.6} />
+      <circle cx={8} cy={11.1} r={0.85} fill="currentColor" stroke="none" />
+    </>
+  ),
   /* Neutral ring + 45° slash — matches the diagonal-hatched Cancelled card. */
   cancelled: (
     <>

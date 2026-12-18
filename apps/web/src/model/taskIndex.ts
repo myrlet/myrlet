@@ -53,6 +53,7 @@ export const countStatuses = (
     idle: 0,
     closing: 0,
     finished: 0,
+    failed: 0,
     cancelled: 0,
   };
   for (const task of tasks) {

@@ -35,6 +35,7 @@ pub fn stats(
                 + tasks.idle
                 + tasks.closing
                 + tasks.finished
+                + tasks.failed
                 + tasks.cancelled,
         },
         tasks,
@@ -66,6 +67,7 @@ fn task_status_counts(conn: &Connection) -> Result<TaskStatusCounts, StoreError>
             Some(TaskStatus::Idle) => counts.idle = count,
             Some(TaskStatus::Closing) => counts.closing = count,
             Some(TaskStatus::Finished) => counts.finished = count,
+            Some(TaskStatus::Failed) => counts.failed = count,
             Some(TaskStatus::Cancelled) => counts.cancelled = count,
             None => {
                 return Err(StoreError::corrupt(format!(

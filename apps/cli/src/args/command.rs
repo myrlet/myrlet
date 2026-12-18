@@ -130,7 +130,7 @@ pub enum ListCommand {
         #[arg(long, value_name = "N")]
         limit: Option<usize>,
         #[arg(long, value_parser = tokens(
-            &["draft", "held", "queued", "starting", "running", "idle", "closing", "finished", "cancelled"],
+            &["draft", "held", "queued", "starting", "running", "idle", "closing", "finished", "failed", "cancelled"],
             protocol::TaskStatus::parse,
         ))]
         status: Option<protocol::TaskStatus>,
