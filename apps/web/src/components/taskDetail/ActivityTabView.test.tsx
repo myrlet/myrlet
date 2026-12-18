@@ -8,7 +8,17 @@ import { archiveDownloadFilename } from "./activityFacts";
 import { TaskActions } from "./TaskActions";
 import { HubApiError } from "../../api/http";
 import type { HubClient } from "../../api/client";
-import { ActivityTabView } from "./ActivityTabView";
+import { useLayoutEffect, useRef } from "react";
+import { ActivityTabView as Timeline, type ActivityTabViewProps } from "./ActivityTabView";
+
+// Existing native log, pagination and scroll tests exercise the full All view.
+function ActivityTabView(props: ActivityTabViewProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!props.initialErrors) ref.current?.querySelector<HTMLButtonElement>('[data-filter="all"]')?.click();
+  }, []);
+  return <div ref={ref}><Timeline {...props} /></div>;
+}
 
 afterEach(cleanup);
 
@@ -157,7 +167,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
 
     // Errors keeps the failed tool call and the Harness error.
     fireEvent.click(filters.getByRole("button", { name: /^Errors/ }));
-    expect(filters.getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("false");
+    expect(filters.getByRole("button", { name: /^All\b/ }).getAttribute("aria-pressed")).toBe("false");
     expect(filters.getAllByRole("button", { pressed: true })).toEqual([
       filters.getByRole("button", { name: /^Errors/ }),
     ]);
@@ -166,15 +176,15 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     expect(container.querySelector(".activity-count")?.textContent).toBe(`2/${allKinds.length}`);
     expect(container.querySelector(".activity-count")?.getAttribute("data-redundant")).toBe("true");
 
-    // Messages keeps only actual message content.
-    fireEvent.click(filters.getByRole("button", { name: "Messages 1" }));
-    expect(shownSeqs()).toEqual(["0"]);
+    // Key milestones combine messages and reported errors.
+    fireEvent.click(filters.getByRole("button", { name: "Key Milestones" }));
+    expect(shownSeqs()).toEqual(["0", "1", "2"]);
 
-    // The compact toolbar exposes exactly All / Errors / Messages.
+    // The compact toolbar always exposes the raw stream.
     const filterNames = within(screen.getByRole("group", { name: "Filter Activity" }))
       .getAllByRole("button")
       .map((button) => button.textContent?.replace(/\d+/g, "").trim());
-    expect(filterNames).toEqual(["All", "Errors", "Messages"]);
+    expect(filterNames).toEqual(["Key Milestones", "Errors", "Edits", "All"]);
     expect(filters.queryByRole("button", { name: "Notifications" })).toBeNull();
   });
 
@@ -271,11 +281,11 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
   it("reports matches across categories and restores search focus when showing them", () => {
     const task = makeTaskRecord("search-category", { activityCount: allKinds.length });
     render(<ActivityTabView task={task} activity={makeActivityState(allKinds)} onCopyText={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Messages 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edits 0" }));
     fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
     const input = screen.getByRole("searchbox");
     fireEvent.change(input, { target: { value: "cargo" } });
-    expect(screen.getByRole("button", { name: "Messages 0" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Edits 0" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: "Errors 1" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Bottom" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Show 1 match" }));
@@ -931,7 +941,7 @@ it("restores the unfiltered position after looking at errors or clearing a searc
   fireEvent.click(errors);
   expect(port.scrollTop).toBe(0);
   port.scrollTop = 64;
-  fireEvent.click(screen.getByRole("button", { name: "All" }));
+  fireEvent.click(screen.getByRole("button", { name: /^All\b/ }));
   expect(port.scrollTop).toBe(813);
   fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
   const search = screen.getByRole("searchbox");
@@ -1031,7 +1041,7 @@ describe("ActivityTabView issue 355 presentation", () => {
     expect(container.querySelector(".activity-count")?.textContent).toBe("2/4");
     expect(screen.getAllByRole("button", { name: "View surrounding records" })).toHaveLength(2);
 
-    fireEvent.click(filters.getByRole("button", { name: "All" }));
+    fireEvent.click(filters.getByRole("button", { name: /^All\b/ }));
     fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
     const search = screen.getByRole("searchbox", { name: "Search Activity" });
     fireEvent.change(search, { target: { value: "timed_out" } });
@@ -1150,7 +1160,7 @@ describe("ActivityTabView issue 355 presentation", () => {
 
     const filters = within(screen.getByRole("group", { name: "Filter Activity" }));
     expect(filters.getByRole("button", { name: /^Errors/ }).textContent).toContain("0");
-    expect(filters.getByRole("button", { name: /^Messages/ }).textContent).toContain("0");
+    expect(filters.getByRole("button", { name: /^Edits/ }).textContent).toContain("0");
 
     fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
     const search = screen.getByRole("searchbox", { name: "Search Activity" });
@@ -1218,7 +1228,7 @@ describe("ActivityTabView issue 355 presentation", () => {
     expect(view.container.querySelector(".activity-count")?.textContent).toBe("1/3");
     expect(screen.queryByRole("button", { name: "Load more records" })).toBeNull();
 
-    fireEvent.click(filters.getByRole("button", { name: "All" }));
+    fireEvent.click(filters.getByRole("button", { name: /^All\b/ }));
     expect(shownSeqs()).toEqual(["1", "2", "4"]);
     fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
     const search = screen.getByRole("searchbox", { name: "Search Activity" });
@@ -1291,13 +1301,13 @@ describe("ActivityTabView historical message placeholders", () => {
     expect(shownSeqs()).toEqual(["1", "3"]);
     expect(container.querySelector(".activity-count")?.textContent).toBe("2 events");
     const filters = within(screen.getByRole("group", { name: "Filter Activity" }));
-    expect(filters.getByRole("button", { name: "Messages 1" })).toBeTruthy();
+    expect(filters.getByRole("button", { name: "Key Milestones" })).toBeTruthy();
     expect(filters.getByRole("button", { name: /^Errors/ }).textContent).toContain("0");
 
-    fireEvent.click(filters.getByRole("button", { name: "Messages 1" }));
+    fireEvent.click(filters.getByRole("button", { name: "Key Milestones" }));
     expect(shownSeqs()).toEqual(["3"]);
     expect(container.querySelector(".activity-count")?.textContent).toContain("1/2");
-    fireEvent.click(filters.getByRole("button", { name: "All" }));
+    fireEvent.click(filters.getByRole("button", { name: /^All\b/ }));
 
     fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
     const search = screen.getByRole("searchbox", { name: "Search Activity" });
@@ -1401,4 +1411,18 @@ describe("ActivityTabView historical message placeholders", () => {
     ).toBe("true");
     expect(view.container.querySelector('li[data-seq="0"]')).toBeNull();
   });
+});
+
+it("defaults to milestones, jumps to errors and folds successful repeated tools in All", () => {
+  const items: ActivityItem[] = [allKinds[0], allKinds[1], ...[2,3].map(seq => ({
+    seq, kind: "toolCall" as const, data: { name: "Read", status: "completed" as const },
+  })), { seq: 4, kind: "toolCall", data: { name: "Edit", status: "completed" } }];
+  const view = render(<Timeline task={makeTaskRecord("story", { activityCount: 5 })} activity={makeActivityState(items)} onCopyText={vi.fn()} />);
+  expect(view.getByText("Key Milestones").getAttribute("aria-pressed")).toBe("true");
+  expect(view.container.querySelector('[data-seq="2"]')).toBeNull();
+  fireEvent.click(view.getByLabelText("Jump to 1 error"));
+  expect(view.container.querySelector('[data-seq="1"]')).toBeTruthy();
+  fireEvent.click(view.getByRole("button", { name: /^All / }));
+  fireEvent.click(view.getByText("Read 2 files"));
+  expect(view.container.querySelector("details.activity-disclosure[open]")).toBeTruthy();
 });

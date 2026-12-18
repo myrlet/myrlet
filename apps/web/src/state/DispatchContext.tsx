@@ -1,0 +1,58 @@
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { HubClient } from "../api/client";
+import type { SnapshotTaskSummary, SpaceMessage } from "../api/types";
+import { estimates, pullRequests, reviewStates, type Estimate } from "../model/dispatch";
+import { targetTask } from "../model/chatTargets";
+import { useTaskCardFacts } from "./TaskCardFacts";
+import { useObservations, type Observation } from "./useObservations";
+import type { useSpaceFeed } from "./useSpaceFeed";
+
+const Dispatch = createContext<{
+  tasks: readonly SnapshotTaskSummary[];
+  byId: ReadonlyMap<string, SnapshotTaskSummary>;
+  observations: ReadonlyMap<string, Observation>;
+  estimates: ReadonlyMap<string, Estimate>;
+  prs: ReturnType<typeof pullRequests>;
+  reviews: ReturnType<typeof reviewStates>;
+  pulses: ReadonlySet<string>;
+  messages: readonly SpaceMessage[];
+  hours: number;
+  setHours: (hours: number) => void;
+  inspect?: (id: string) => void;
+}>({ tasks: [], byId: new Map(), observations: new Map(), estimates: new Map(), prs: new Map(), reviews: new Map(),
+  pulses: new Set(), messages: [], hours: 0, setHours: () => {} });
+export const useDispatchFacts = () => useContext(Dispatch);
+
+export function DispatchProvider({ client, connected, tasks, feed, inspect, children, byWorker }: {
+  client: HubClient | null; connected: boolean; tasks: readonly SnapshotTaskSummary[];
+  feed: ReturnType<typeof useSpaceFeed>; inspect: (id: string) => void; children: ReactNode; byWorker: boolean;
+}) {
+  const { factsById, nowMs } = useTaskCardFacts();
+  const [hours, setHours] = useState(0);
+  const observations = useObservations(client, tasks, byWorker ? hours : 0, connected);
+  const forecast = useMemo(() => estimates(tasks, observations, nowMs ?? Date.now()), [tasks, observations, nowMs]);
+  const resolved = useMemo(() => tasks.map(t => {
+    const facts = factsById.get(t.id);
+    return !t.handle && facts?.handle && facts.updatedAtMs >= t.updatedAtMs ? { ...t, handle: facts.handle } : t;
+  }), [tasks, factsById]);
+  const byId = useMemo(() => new Map(resolved.map(t => [t.id,t])), [resolved]);
+  const prs = useMemo(() => pullRequests(factsById, tasks), [factsById, tasks]);
+  const reviews = useMemo(() => reviewStates(feed.messages, prs, observations), [feed.messages, prs, observations]);
+  const [pulses, pulse] = useState(new Set<string>());
+  const targets = useRef(resolved);
+  targets.current = resolved;
+  useEffect(() => {
+    const ids = new Set<string>();
+    for (const m of feed.arrivals) for (const d of m.deliveries) {
+      if (d.outcome !== "appended") continue;
+      const target = targetTask(m, d.target, targets.current);
+      if (target) ids.add(target.id);
+    }
+    pulse(ids);
+    if (!ids.size) return;
+    const timer = window.setTimeout(() => pulse(new Set()), 1500);
+    return () => window.clearTimeout(timer);
+  }, [feed.arrivals]);
+  return <Dispatch.Provider value={{ tasks: resolved, byId, observations, estimates: forecast, prs, reviews, pulses,
+    hours, setHours, messages: feed.messages, inspect }}>{children}</Dispatch.Provider>;
+}

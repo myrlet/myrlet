@@ -378,9 +378,7 @@ export interface AtlasSubgraph {
 
 /**
  * Full relationship path through `focusId`: every upstream ancestor, every
- * downstream descendant, plus the direct sibling Dependency and Source edges
- * incident to the focused Task. Transitive Dependency/Source chains stay out of
- * scope — Hub records them as direct sibling facts, not a graph walk.
+ * downstream descendant, transitive dependencies and immediate retry lineage.
  */
 export function computeConnectedSubgraph(
   focusId: string,
@@ -425,13 +423,27 @@ export function computeConnectedSubgraph(
     }
   }
 
-  // Direct sibling relations only; these never chain further.
-  for (const edge of edges) {
-    if (edge.kind === "parent") continue;
-    if (edge.sourceId !== focusId && edge.targetId !== focusId) continue;
-    edgeKeys.add(edge.key);
+  for (const edge of edges) if (edge.kind === "source" && (edge.sourceId === focusId || edge.targetId === focusId)) {
     nodeIds.add(edge.sourceId);
     nodeIds.add(edge.targetId);
+    edgeKeys.add(edge.key);
+  }
+  // Walk prerequisites and dependents separately. A shared prerequisite does not make siblings descendants.
+  for (const direction of ["sourceId", "targetId"] as const) {
+    const adjacent = new Map<string, AtlasEdge[]>();
+    for (const edge of edges) {
+      if (edge.kind !== "dependency") continue;
+      const list = adjacent.get(edge[direction]) ?? [];
+      list.push(edge);
+      adjacent.set(edge[direction], list);
+    }
+    const visited = new Set([focusId]);
+    for (const id of visited) for (const edge of adjacent.get(id) ?? []) {
+      const next = direction === "sourceId" ? edge.targetId : edge.sourceId;
+      visited.add(next);
+      nodeIds.add(next);
+      edgeKeys.add(edge.key);
+    }
   }
 
   return { nodeIds, edgeKeys };

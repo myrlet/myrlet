@@ -43,7 +43,7 @@
 .log-filters .tabular { font-size: var(--type-meta); }
 .log-filters .activity-search-total { display: none; }
 .log-filters [data-filter="errors"] .tabular:not([data-zero]) { color: var(--status-cancelled-fg); }
-.log-filters [data-filter="messages"] .tabular:not([data-zero]) { color: var(--status-dispatched-fg); }
+.log-filters [data-filter="edits"] .tabular:not([data-zero]) { color: var(--status-dispatched-fg); }
 .log-stream .activity-empty:has(.search-trail) { min-height: 72px; }
 .log-filters button:is(:hover, [aria-pressed="true"]) {
   color: var(--text-primary);

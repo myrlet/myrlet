@@ -13,6 +13,7 @@ import { buildTaskRelationIndex } from "../model/taskRelations";
 import { RolesModal } from "./roles/RolesModal";
 import { SchedulesModal } from "./schedules/SchedulesModal";
 import { DocumentsModal } from "./documents/DocumentsModal";
+import { useSpaceFeed } from "../state/useSpaceFeed";
 import { SpaceChatWorkbench } from "./chat/SpaceChatWorkbench";
 
 afterEach(cleanup);
@@ -29,7 +30,7 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
     expect(view.container.querySelector(".triage-handle")?.textContent).toBe("@ui-review");
   });
 
-  it("lists and creates Role blueprints in RolesModal", async () => {
+  it("lists read-only Role blueprints in RolesModal", async () => {
     const role: RoleRecord = {
       name: "web-reviewer",
       description: "Frontend code review blueprint",
@@ -41,36 +42,22 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
       createdAtMs: 1_700_000_000_000,
       updatedAtMs: 1_700_000_000_000,
     };
-    const putRole = vi.fn().mockResolvedValue({ ...role, name: "docs-writer", description: "Docs role" });
-    const client = {
-      listRoles: vi.fn().mockResolvedValue({ roles: [role] }),
-      listPrompts: vi.fn().mockResolvedValue({ prompts: [] }),
-      putRole,
-      deleteRole: vi.fn(),
-    } as unknown as HubClient;
-    const clientRef = { current: client };
-
+    const clientRef = { current: { listRoles: vi.fn().mockResolvedValue({ roles: [role] }) } as unknown as HubClient };
+    const copy = vi.fn();
     const view = render(
       <RolesModal
         clientRef={clientRef}
-        spaces={SPACES}
-        workers={[makeWorker("w1", { name: "Mac mini" })]}
-        capabilities={[{ name: "node", description: "Node 22", createdAtMs: 1_700_000_000_000 }]}
-        canManage
         onClose={vi.fn()}
-        onCopyText={vi.fn()}
+        onCopyText={copy}
       />,
     );
 
     await waitFor(() => expect(view.getByText("Frontend code review blueprint")).toBeTruthy());
     expect(view.getByText("role:web-reviewer")).toBeTruthy();
 
-    fireEvent.click(view.getByText("New Role"));
-    fireEvent.change(view.getByPlaceholderText("e.g. frontend-reviewer"), { target: { value: "docs-writer" } });
-    fireEvent.change(view.getByPlaceholderText("What this Role is designed to run"), { target: { value: "Docs role" } });
-    fireEvent.click(view.getByText("Save Role"));
-
-    await waitFor(() => expect(putRole).toHaveBeenCalledWith("docs-writer", expect.objectContaining({ description: "Docs role" })));
+    expect(view.queryByText(/New Role|Edit|Delete/)).toBeNull();
+    fireEvent.click(view.getByLabelText("Copy submit command"));
+    expect(copy).toHaveBeenCalledWith("Role submit command", expect.stringContaining("myrlet submit --role web-reviewer"));
   });
 
   it("loads Space Board and surfaces 409 optimistic-lock conflict in DocumentsModal", async () => {
@@ -91,8 +78,7 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
     const view = render(
       <DocumentsModal
         clientRef={{ current: client }}
-        spaces={SPACES}
-        currentSpace="myrlet"
+        spaceId="myrlet"
         workers={[]}
         canManage
         onClose={vi.fn()}
@@ -117,8 +103,8 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
       taskId: "task-a",
       markdown: "Ready for review @owner",
       createdAtMs: 1_700_000_000_000,
-      mentions: ["@owner"],
-      deliveries: [{ target: "@owner", outcome: "inbox" }],
+      mentions: ["owner"],
+      deliveries: [{ target: "owner", outcome: "inbox" }],
       inInbox: true,
       visibility: "space",
     };
@@ -128,8 +114,8 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
       senderKind: "admin",
       markdown: "@ui-review please check dark mode",
       createdAtMs: 1_700_000_005_000,
-      mentions: ["@ui-review"],
-      deliveries: [{ target: "@ui-review", outcome: "appended", requestId: "chat_msg-2_task-a" }],
+      mentions: ["ui-review"],
+      deliveries: [{ target: "ui-review", outcome: "appended", requestId: "chat_msg-2_task-a" }],
       inInbox: false,
       visibility: "space",
     };
@@ -139,23 +125,20 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
       postSpaceMessage,
     } as unknown as HubClient;
 
-    const view = render(
-      <SpaceChatWorkbench
-        clientRef={{ current: client }}
-        spaces={SPACES}
-        currentSpace="myrlet"
-        tasks={[makeSnapshot("task-a", { spaceId: "myrlet", status: "running", handle: "ui-review", title: "UI Review" })]}
+    function Chat() {
+      const feed = useSpaceFeed(client, "myrlet", true, 0, true);
+      return <SpaceChatWorkbench clientRef={{ current: client }} spaceId="myrlet" feed={feed}
         workers={[makeWorker("w1", { name: "Mac mini" })]}
         canPost
         fallbackRef={createRef<HTMLButtonElement>()}
         onOpenTask={vi.fn()}
         onOpenInbox={vi.fn()}
         onClose={vi.fn()}
-      />,
-    );
-
-    await waitFor(() => expect(view.getByText("Ready for review @owner")).toBeTruthy());
-    expect(view.getByText("In Inbox")).toBeTruthy();
+      />;
+    }
+    const view = render(<Chat />);
+    await waitFor(() => expect(view.getByText(/Ready for review/)).toBeTruthy());
+    expect(view.getByText(/In Inbox/)).toBeTruthy();
 
     const textarea = view.getByLabelText("Message myrlet");
     fireEvent.change(textarea, { target: { value: "Hello @all" } });
@@ -229,4 +212,44 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
     fireEvent.click(view.getByText("Pause"));
     await waitFor(() => expect(updateSchedule).toHaveBeenCalledWith("sched-1", { enabled: false }, expect.any(String)));
   });
+});
+
+it("shows unavailable 404 surfaces without local stand-ins or write controls", async () => {
+  const missing = new HubApiError(404, "NotFound", "Missing");
+  const client = {
+    listRoles: vi.fn().mockRejectedValue(missing),
+    listSpaceMessages: vi.fn().mockRejectedValue(missing),
+    getDocument: vi.fn().mockRejectedValue(missing),
+  } as unknown as HubClient;
+  function Chat() {
+    const feed = useSpaceFeed(client, "myrlet", true, 0, true);
+    return <SpaceChatWorkbench clientRef={{current: client}} spaceId="myrlet" workers={[]} canPost feed={feed}
+      fallbackRef={createRef()} onOpenTask={vi.fn()} onClose={vi.fn()} />;
+  }
+  const view = render(<Chat />);
+  expect(await view.findByText(/Space Chat is unavailable/)).toBeTruthy();
+  expect(view.queryByRole("textbox")).toBeNull();
+  view.rerender(<DocumentsModal clientRef={{current: client}} spaceId="myrlet" workers={[]} canManage onClose={vi.fn()} onCopyText={vi.fn()} />);
+  expect(await view.findByText(/document is unavailable/)).toBeTruthy();
+  expect(view.queryByText("Edit")).toBeNull();
+  view.rerender(<RolesModal clientRef={{current: client}} onClose={vi.fn()} onCopyText={vi.fn()} />);
+  expect(await view.findByText(/Roles are unavailable/)).toBeTruthy();
+  expect(view.queryByText(/New Role|Create first/)).toBeNull();
+});
+
+it("shows revision changes in one reader and restores only through an explicit revision-checked save", async () => {
+  const current = { id: "space:x:board", spaceId: "x", revision: 3, markdown: "# Project\nnew", updatedAtMs: 12, updatedBy: null };
+  const prior = { revision: 2, markdown: "# Project\nold", savedAtMs: 11, updatedBy: null };
+  const putDocument = vi.fn().mockResolvedValue({ ...current, revision: 4, markdown: prior.markdown });
+  const client = { getDocument: vi.fn().mockResolvedValue(current), putDocument,
+    listDocumentRevisions: vi.fn().mockResolvedValue({ revisions: [prior] }) } as unknown as HubClient;
+  const view = render(<DocumentsModal clientRef={{ current: client }} spaceId="x" workers={[]} canManage onClose={vi.fn()} onCopyText={vi.fn()} />);
+  fireEvent.click(await view.findByText("Revisions"));
+  const diff = await view.findByLabelText("Changes from prior revision to current");
+  expect(diff.textContent).toContain("− old\n+ new");
+  fireEvent.click(view.getByText("Restore as draft"));
+  expect(putDocument).not.toHaveBeenCalled();
+  fireEvent.click(view.getByText("Save rev 4"));
+  await view.findByText("rev 4");
+  expect(putDocument).toHaveBeenCalledWith(current.id, { markdown: prior.markdown, expectedRevision: 3 });
 });

@@ -6,13 +6,18 @@ import { Tooltip } from "../../shared/ui/Tooltip";
 const MAX_CELLS = 12;
 
 /** Use discrete cells only while individual slots remain distinguishable. */
-export function CapacityBar({ occupied, slots, compact = false, aggregate = false }: {
+export function CapacityBar({ occupied, slots, compact = false, aggregate = false, mix }: {
   occupied: number;
   slots: number;
   compact?: boolean;
   aggregate?: boolean;
+  mix?: { running: number; idle: number; free: number; other: number; label: string };
 }) {
   if (slots <= 0) return null;
+  if (mix) return <span className="fleet-slots slot-mix" role="img" aria-label={mix.label} title={mix.label}>
+    {(["running", "idle", "other", "free"] as const).map(state => mix[state] > 0 &&
+      <span key={state} data-slot={state} style={{ flex: mix[state] }} />)}
+  </span>;
   const continuous = aggregate || slots > MAX_CELLS;
   return (
     <span className="fleet-slots" role="meter" aria-label="Worker capacity" aria-hidden={compact || undefined}

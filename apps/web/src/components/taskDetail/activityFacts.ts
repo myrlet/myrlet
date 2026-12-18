@@ -16,9 +16,10 @@ import type { ActivityFilter } from "../../model/activityFilters";
 import { ACTIVITY_STATUS_LABELS } from "../../format";
 
 export const ACTIVITY_FILTERS: readonly { id: ActivityFilter; label: string }[] = [
-  { id: "all", label: "All" },
+  { id: "key", label: "Key Milestones" },
   { id: "errors", label: "Errors" },
-  { id: "messages", label: "Messages" },
+  { id: "edits", label: "Edits" },
+  { id: "all", label: "All" },
 ];
 
 const LOG_KINDS: Record<ActivityKind, string> = {
@@ -91,8 +92,10 @@ export function matchesFilter(item: ActivityItem, filter: ActivityFilter): boole
       return true;
     case "errors":
       return reportedError(item);
-    case "messages":
-      return item.kind === "message";
+    case "key":
+      return item.kind === "message" || reportedError(item) || matchesFilter(item, "edits");
+    case "edits":
+      return item.kind === "toolCall" && /^(?:multi[_-]?)?(?:edit|write|apply[_-]?patch|replace)(?:[_-]?file)?$/i.test(item.data.name.trim());
   }
 }
 

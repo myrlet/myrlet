@@ -261,11 +261,12 @@
   overflow-wrap: anywhere;
 }
 .inbox-reader .result-markdown > :first-child { margin-top: 0; }
-@media (max-width: 760px) {
+/* Inbox always uses the narrow list/reader flow in the workspace drawer. */
+.inbox-bench.workspace-drawer {
   .inbox-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   .inbox-reader, .inbox-list { grid-area: 1 / 1; }
   .inbox-list { border: 0; }
-  .inbox-bench .bench-bar .inbox-back:not([hidden]) { display: inline-flex; }
+  .bench-bar .inbox-back:not([hidden]) { display: inline-flex; }
   .inbox-split[data-reading] .inbox-list,
   .inbox-split:not([data-reading]) .inbox-reader { visibility: hidden; }
   .inbox-reader { --reader-inset: var(--space-4); }

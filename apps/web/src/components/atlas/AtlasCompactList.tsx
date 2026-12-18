@@ -22,6 +22,9 @@ import {
 import { selectTaskPresentation } from "../../model/taskPresentation";
 import { CardUsage } from "../taskDetail/TokenUsage";
 import { CardPullRequests } from "../CardOutputs";
+import { useDispatchFacts } from "../../state/DispatchContext";
+import { minutes, silence } from "../../model/dispatch";
+import { dependencyPeersOf } from "../../model/taskDependencyHighlight";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { TaskCardStatus } from "../StatusBadge";
 
@@ -55,6 +58,10 @@ function CompactRow({
   readonly onToggleRelations: (taskId: string, trigger: HTMLButtonElement) => void;
 }) {
   const context = useTaskCardFacts();
+  const { estimates, observations, inspect, pulses } = useDispatchFacts();
+  const forecast = estimates.get(task.id);
+  const activity = task.workerOnline && task.status === "running"
+    ? silence(observations.get(task.id), context.nowMs ?? Date.now()) : undefined;
   const presentation = selectTaskPresentation(task, context);
   const { title, worker, relativeTime, routingPending, stateFacts } = presentation;
   const slot = stateFacts ? slotLabel(worker.slotId) : null;
@@ -67,6 +74,7 @@ function CompactRow({
       data-status={task.status}
       data-kind={task.kind}
       data-selected={selected}
+      data-arrival={pulses.has(task.id) || undefined}
       data-relation-focus={relationFocus}
       data-related={related && !selected ? "true" : undefined}
       data-filtered={filteredOut ? "out" : undefined}
@@ -85,7 +93,7 @@ function CompactRow({
         </span>
         {stateFacts ? <CardPlan model={presentation} slotShown={!!slot} /> : (
           <span className="atlas-compact-signal" title={presentation.signal.ariaText}>
-            {presentation.signal.text}
+            {forecast?.unlock ? `${forecast.hops > 1 ? `${forecast.hops} hops · ` : "Unlocks "}~${minutes(forecast.unlock)}` : presentation.signal.text}
           </span>
         )}
         <span className="atlas-compact-meta tabular">
@@ -95,8 +103,8 @@ function CompactRow({
             {worker.kind === "preferred" && !presentation.executorPreferred ? `Pref ${worker.label}` : worker.label}
           </span>}
           {slot && <span className="atlas-compact-slot">{slot}</span>}
-          <CardUsage usage={presentation.usage} compact />
-          <span className="atlas-compact-updated">{relativeTime}</span>
+          <CardUsage usage={presentation.usage} activeMs={task.rounds.activeMs} compact />
+          {!activity && <span className="atlas-compact-updated">{relativeTime}</span>}
         </span>
       </button>
       {relatedCount > 0 && <button
@@ -112,7 +120,13 @@ function CompactRow({
         <GitFork size={13} strokeWidth={1.75} aria-hidden="true" />
         {relatedCount > 1 && <span className="tabular">{relatedCount}</span>}
       </button>}
-      {!filteredOut && task.kind === "execution" && <CardPullRequests links={presentation.links} limit={4} />}
+      {task.kind === "execution" && <div className="compact-references">
+        <span className={presentation.handle ? "triage-handle" : "text-muted"}>{presentation.handle ? `@${presentation.handle}` : `#${task.id.slice(-6)}`}</span>
+        {!filteredOut && task.sourceTaskId && inspect && <button type="button" className="retry-link" onClick={() => inspect(task.sourceTaskId!)}>Retry of #{task.sourceTaskId.slice(-6)}</button>}
+        {!filteredOut && <CardPullRequests links={presentation.links} limit={2} />}
+        {!!forecast?.impact && <span className="unlock-weight">Unlocks {forecast.impact}</span>}
+        {activity && <span className="activity-age" data-tone={activity.tone} title={activity.text}>{activity.text}</span>}
+      </div>}
     </li>
   );
 }
@@ -129,13 +143,17 @@ export const AtlasCompactList = memo(function AtlasCompactList({
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const source = useRef<{ trigger: HTMLButtonElement; top: number } | null>(null);
   const index = useMemo(() => buildTaskRelationIndex(tasks), [tasks]);
-  const focusedRelations = useMemo(
-    () => relatedTaskIds(index, relationsFor),
-    [index, relationsFor],
-  );
+  const { prs } = useDispatchFacts();
+  const focusedRelations = useMemo(() => {
+    const ids = new Set(relatedTaskIds(index, relationsFor));
+    if (!relationsFor) return ids;
+    const peers = dependencyPeersOf(relationsFor, tasks);
+    for (const peer of [...peers.upstream, ...peers.downstream]) ids.add(peer);
+    const keys = prs.get(relationsFor);
+    if (keys?.length) for (const [id, links] of prs) if (links.some(link => keys.includes(link))) ids.add(id);
+    return ids;
+  }, [index, relationsFor, tasks, prs]);
 
-  /* Selecting a Task moves the emphasis to its own one-hop relations, so the
-     compact list keeps the canvas's selection semantics. */
   useEffect(() => {
     if (!selectedTaskId) return;
     // The newly opened card now owns the return focus, even when the

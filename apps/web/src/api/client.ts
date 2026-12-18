@@ -18,7 +18,6 @@ import type {
   CreateEnrollmentCodeResponse,
   CreateScheduleRequest,
   CreateSpaceRequest,
-  DeleteRoleResponse,
   DeleteScheduleResponse,
   DeleteSpaceGrantResponse,
   DeleteSpaceResponse,
@@ -32,7 +31,6 @@ import type {
   PromptListResponse,
   PromptRecord,
   PutDocumentRequest,
-  PutRoleRequest,
   PutSpaceGrantRequest,
   RemoveCapabilityResponse,
   RemovePromptResponse,
@@ -489,19 +487,6 @@ export class HubClient {
   /** Read one Role blueprint by canonical slug. */
   async getRole(name: string, signal?: AbortSignal): Promise<RoleRecord> {
     return this.request<RoleRecord>("GET", `/v1/roles/${encodeURIComponent(name)}`, { signal });
-  }
-
-  /** Create or replace one static Role blueprint (Admin-only). */
-  async putRole(name: string, request: PutRoleRequest, signal?: AbortSignal): Promise<RoleRecord> {
-    return this.request<RoleRecord>("PUT", `/v1/roles/${encodeURIComponent(name)}`, {
-      body: request,
-      signal,
-    });
-  }
-
-  /** Delete one Role blueprint (Admin-only). */
-  async deleteRole(name: string, signal?: AbortSignal): Promise<DeleteRoleResponse> {
-    return this.request<DeleteRoleResponse>("DELETE", `/v1/roles/${encodeURIComponent(name)}`, { signal });
   }
 
   /* ----------------------- Coordinator Documents ----------------------- */

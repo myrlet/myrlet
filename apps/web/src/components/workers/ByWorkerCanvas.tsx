@@ -1,5 +1,5 @@
 import { useWorkspaceStore } from "../../state/useWorkspaceStore";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, ChevronDown, ChevronRight, Layers } from "lucide-react";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { compareSlotOrder } from "../../model/taskRouting";
@@ -11,6 +11,7 @@ import { nodeHeightFor } from "../workAtlasLayout";
 import { slotLabel } from "../../format";
 import { TaskCard, taskCardAriaParts } from "../TaskCard";
 import { ClusterSlotSummary } from "./WorkerClusterSlots";
+import { SlotTimeline } from "./SlotTimeline";
 import { LaneNavigation } from "./LaneNavigation";
 import { WorkerLaneHeader } from "./WorkerLaneHeader";
 import { sortWorkers, workerState } from "./workerFilters";
@@ -74,7 +75,7 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
   const [stagingOpen, setStagingOpen] = useState(false);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const onSelectWorker = useWorkspaceStore((s) => s.openWorkersWorkbench);
-  const peers = useMemo(() => dependencyPeersOf(hoveredId, relationTasks ?? tasks), [hoveredId, relationTasks, tasks]);
+  const peers = useMemo(() => dependencyPeersOf(hoveredId ?? selectedTaskId, relationTasks ?? tasks), [hoveredId, selectedTaskId, relationTasks, tasks]);
   const { staging, lanes, order } = useMemo(() => {
     const staging = ["held", "queued", "draft"].flatMap((status) => tasks.filter((task) => task.status === status));
     const active = new Map<string, SnapshotTaskSummary[]>();
@@ -93,12 +94,19 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
     return { staging, lanes, order };
   }, [tasks, workers]);
 
+  useEffect(() => {
+    if (!selectedTaskId) return;
+    if (staging.some(t => t.id === selectedTaskId) && !stagingOpen) return setStagingOpen(true);
+    const card = sections.current?.querySelector<HTMLElement>('.triage-open[aria-pressed="true"]');
+    card?.scrollIntoView?.({ inline: "nearest", block: "center" });
+  }, [selectedTaskId, stagingOpen]);
+
   const card = (task: SnapshotTaskSummary) => (
     <LaneTask
       key={task.id}
       task={task}
       selected={task.id === selectedTaskId}
-      relation={cardRelationState(task.id, hoveredId, peers)}
+      relation={cardRelationState(task.id, hoveredId ?? selectedTaskId, peers)}
       onHover={setHoveredId}
       onOpen={() => onSelectTask(task.id, order)}
     />
@@ -119,6 +127,7 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
       data-staging-empty={!staging.length || undefined}
     >
       <ClusterSlotSummary workers={workers} tasks={relationTasks ?? tasks} />
+      <SlotTimeline tasks={tasks} />
       <LaneNavigation sections={sections} lanes={lanes} waiting={staging.length} />
       <div ref={sections} className="worker-sections">
         <div className="worker-sections-inner">

@@ -1,4 +1,5 @@
 import type { TokenUsage } from "../../api/types";
+import { Tooltip } from "../../shared/ui/Tooltip";
 import { tokenCount } from "../../model/triage";
 
 const NUMBER_FMT = new Intl.NumberFormat("en-US");
@@ -94,7 +95,7 @@ function TokenRing({ segments, total }: { segments: readonly UsagePart[]; total:
   );
 }
 
-export function CardUsage({ usage, compact }: { usage: TokenUsage | null; compact?: boolean }) {
+export function CardUsage({ usage, compact, activeMs }: { usage: TokenUsage | null; compact?: boolean; activeMs?: number }) {
   const total = tokenCount(usage);
   if (!usage || total === null) return null;
   const { segments } = parts(usage);
@@ -102,12 +103,16 @@ export function CardUsage({ usage, compact }: { usage: TokenUsage | null; compac
     .map(({ label, value, note }) => `${label} ${NUMBER_FMT.format(value)}${note ? ` (${note})` : ""}`)
     .join(" · ");
   const title = `${NUMBER_FMT.format(total)} reported tokens${summary ? ` · ${summary}` : ""}`;
+  const input = (usage.inputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
+  const hit = input && usage.cacheReadTokens != null && usage.inputTokens != null ? `${Math.round(usage.cacheReadTokens / input * 100)}%` : "—";
   return (
-    <span className="card-usage" title={title}>
+    <Tooltip label={<div className="token-tip"><strong>Cache hit {hit}</strong>{!!activeMs && ` · ${formatTokens(Math.round(total * 60000 / activeMs))} tok/min`}
+      <TokenBar usage={usage} /></div>}>
+    <span className="card-usage" tabIndex={compact ? undefined : 0} title={title}>
       {!compact && <TokenRing segments={segments} total={total} />}
       <span aria-hidden>{formatTokens(total)} tok</span>
       <span className="visually-hidden">{title}</span>
-    </span>
+    </span></Tooltip>
   );
 }
 

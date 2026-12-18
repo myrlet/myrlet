@@ -104,8 +104,8 @@ describe("ByWorkerCanvas", () => {
     expect(laneCards[0]?.dataset.taskId).toBe("t_disp");
     expect(screen.queryByText("Slot 2 · Idle")).toBeNull();
 
-    const clusterSegments = container.querySelectorAll<HTMLElement>(".worker-cluster .worker-slot-segment");
-    expect(Array.from(clusterSegments).map((segment) => segment.dataset.kind)).toEqual(["claude", "free"]);
+    const clusterSegments = container.querySelectorAll<HTMLElement>(".worker-cluster [data-slot]");
+    expect(Array.from(clusterSegments).map((segment) => segment.dataset.slot)).toEqual(["running", "free"]);
 
     // Strictly non-draggable invariant.
     const cards = container.querySelectorAll<HTMLElement>("[data-task-id]");
@@ -183,10 +183,11 @@ describe("ByWorkerCanvas", () => {
     expect(header.getByRole("img", { name: "Pi ready" })).toBeTruthy();
     expect(container.querySelectorAll(".slot-task-card[data-status=running]").length).toBe(0);
 
-    const segments = container.querySelectorAll<HTMLElement>(".worker-cluster .worker-slot-segment");
-    expect(segments.length).toBe(3);
+    const segments = container.querySelectorAll<HTMLElement>(".worker-cluster [data-slot]");
+    expect(segments.length).toBe(1);
+    expect(segments[0].style.flexGrow).toBe("3");
     for (const segment of segments) {
-      expect(segment.dataset.state).toBe("free");
+      expect(segment.dataset.slot).toBe("free");
     }
   });
 

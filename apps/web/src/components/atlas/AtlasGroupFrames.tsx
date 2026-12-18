@@ -11,6 +11,11 @@
 
 import { ChevronRight, Layers } from "lucide-react";
 
+import { useDispatchFacts } from "../../state/DispatchContext";
+import { minutes } from "../../model/dispatch";
+import { tokenCount } from "../../model/triage";
+import { formatTokens } from "../taskDetail/TokenUsage";
+import { formatDuration } from "../../format";
 import { taskDisplayTitle } from "../../model/taskDisplay";
 import { TaskStatusIcon } from "../StatusBadge";
 import type { TaskStatus } from "../../api/types";
@@ -51,11 +56,19 @@ export function AtlasGroupFrames({
   filteredOutIds,
   onToggleCollapse,
 }: AtlasGroupFramesProps) {
+  const { estimates, prs } = useDispatchFacts();
   return (
     <>
       {groups.map((group) => {
         const { segments, summary } = statusDistribution(group);
         const total = group.tasks.length;
+        const jobs = group.tasks.filter(t => t.kind === "execution");
+        const pending = jobs.filter(t => !["finished", "cancelled"].includes(t.status)).map(t => estimates.get(t.id)?.finish);
+        const duration = jobs.reduce((sum,t) => sum + t.rounds.activeMs, 0);
+        const usage = jobs.flatMap(t => tokenCount(t.rounds.usage) ?? []);
+        const links = new Set(jobs.flatMap(t => prs.get(t.id) ?? [])).size;
+        const totals = [duration ? `${formatDuration(0, duration)} active` : "", usage.length ? `${formatTokens(usage.reduce((a,b) => a+b,0))} tok` : "",
+          links ? `${links}/${jobs.length} PRs` : "", pending.length && pending.every(Boolean) ? `~${minutes(Math.max(...pending as number[]))} left` : ""].filter(Boolean).join(" · ");
         const compact = group.ended && group.collapsed;
         const chain = !group.collapsed && total > 2 && group.tasks.every((task, i) =>
           i === 0 || task.dependencies.some(d => d.taskId === group.tasks[i - 1].id));
@@ -99,6 +112,7 @@ export function AtlasGroupFrames({
                   {total} {total === 1 ? "task" : "tasks"}
                 </span>
                 <span className="header-spacer" />
+                {totals && <span className="atlas-rollup truncate" title={`${totals} · Distinct linked PRs / executions · Loaded reports only · Estimate excludes queue and review waits`}>{totals}</span>}
                 {group.collapsed ? (
                   <span className="atlas-group-totals tabular" role="img" aria-label={summary} title={summary}>
                     {segments.map(({ status, count }) => (

@@ -42,6 +42,8 @@ import { useSpatialModel } from "./atlas/useSpatialModel";
 import { canvasSelection, useWorkspaceStore } from "../state/useWorkspaceStore";
 import type { SpatialGroup } from "./spatialLayout";
 import { toggleIn } from "../shared/toggleIn";
+import { useDispatchFacts } from "../state/DispatchContext";
+import { dependencyPeersOf } from "../model/taskDependencyHighlight";
 import { buildTaskRelationIndex, relatedTaskIds, type TaskRelationIndex } from "../model/taskRelations";
 
 const DEFAULT_METRICS = { width: NODE_WIDTH, compactHeight: NODE_HEIGHT_COMPACT, standardHeight: NODE_HEIGHT };
@@ -198,17 +200,21 @@ export function TaskGraphView(props: TaskGraphViewProps) {
           layoutTasks.filter((task) => !matchingIds.has(task.id)).map((task) => task.id),
         )
       : null;
-  const overlayOpen = useWorkspaceStore(state => state.surface !== null);
+  const overlayOpen = useWorkspaceStore(state => !!state.surface && !["chat", "documents", "inbox"].includes(state.surface.kind));
   const [keyboardTask, setKeyboardTask] = useState<string | null>(null);
   const { hoveredTaskId, setHoveredTaskId, subgraph } = useAtlasFocus(edges, selectedTaskId, keyboardTask);
-  /* Selection focus is the one-hop upstream/downstream relation from the whole
-     loaded Snapshot, not only the laid-out edges: a sibling root or a filtered
-     Task still stays related and readable. */
+  const { prs } = useDispatchFacts();
   const graph = useMemo(() => relationIndex ?? buildTaskRelationIndex(allTasks), [relationIndex, allTasks]);
-  const relatedIds = useMemo(
-    () => relatedTaskIds(graph, hoveredTaskId ?? selectedTaskId),
-    [graph, selectedTaskId, hoveredTaskId],
-  );
+  const relatedIds = useMemo(() => {
+    const id = hoveredTaskId ?? keyboardTask ?? selectedTaskId;
+    const ids = new Set(relatedTaskIds(graph, id));
+    if (!id) return ids;
+    const peers = dependencyPeersOf(id, allTasks);
+    for (const peer of [...peers.upstream, ...peers.downstream]) ids.add(peer);
+    const keys = prs.get(id);
+    if (keys?.length) for (const [other, links] of prs) if (links.some(link => keys.includes(link))) ids.add(other);
+    return ids;
+  }, [graph, selectedTaskId, hoveredTaskId, keyboardTask, allTasks, prs]);
   /* Isolation is the same lineage computation as hover, held for a selection. */
   const isolateSubgraph = useMemo(
     () => isolated && selectedTaskId ? computeConnectedSubgraph(selectedTaskId, edges) : null,

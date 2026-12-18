@@ -53,6 +53,7 @@ export function TaskCardFactsProvider({
   selected,
   client,
   invalidateCardsRef,
+  chatSpace,
   workers,
   inboxSummaryByTask = EMPTY_INBOX_SUMMARY,
   onOpenInboxForTask,
@@ -65,16 +66,17 @@ export function TaskCardFactsProvider({
   readonly workers: readonly WorkerRecord[];
   readonly selected: TaskRecord | null;
   readonly client: HubClient | null;
+  readonly chatSpace?: string;
   readonly invalidateCardsRef?: CardInvalidationRef;
   readonly inboxSummaryByTask?: ReadonlyMap<string, InboxTaskSummary>;
   readonly onOpenInboxForTask?: (taskId: string) => void;
   readonly children: ReactNode;
 }) {
-  const { factsById, roundsById, observeCard } = useCardFactReads(client, tasks, readingId, selected, tree, invalidateCardsRef);
+  const { factsById, roundsById, observeCard } = useCardFactReads(client, tasks, readingId, selected, tree, invalidateCardsRef, chatSpace);
   const workerById = useMemo(() => new Map(workers.map((worker) => [worker.workerId, worker])), [workers]);
   const [nowMs, setNowMs] = useState(Date.now);
   useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 15000);
+    const timer = window.setInterval(() => setNowMs(Date.now()), 5000);
     return () => window.clearInterval(timer);
   }, []);
   const context = useMemo(

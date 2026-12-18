@@ -408,7 +408,7 @@ export function selectTaskPresentation(
     blockers,
     downstreamTasks: graph?.dependedOnBy.get(task.id) ?? [],
     id: task.id,
-    handle: "task" in task ? (task.task.handle ?? null) : (task.handle ?? null),
+    handle: "task" in task ? task.task.handle ?? null : task.handle ?? facts?.handle ?? null,
     title: sourceTitle(task),
     ...taskStateOf(task),
     statusLabel: taskStateMeta(task).label,

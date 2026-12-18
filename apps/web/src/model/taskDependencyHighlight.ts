@@ -21,23 +21,23 @@ export function dependencyPeersOf(
   tasks: readonly SnapshotTaskSummary[],
 ): DependencyPeers {
   if (!hoveredId) return { upstream: EMPTY_SET, downstream: EMPTY_SET };
-  const upstream = new Set<string>();
-  const downstream = new Set<string>();
-  const target = tasks.find((t) => t.id === hoveredId);
-  if (target) {
-    for (const dep of target.dependencies) upstream.add(dep.taskId);
-    for (const blocker of target.blockedBy) upstream.add(blocker.taskId);
-    if (target.parentTaskId) upstream.add(target.parentTaskId);
+  const parents = new Map<string, Set<string>>(), children = new Map<string, Set<string>>();
+  for (const t of tasks) {
+    const ids = new Set([...t.dependencies, ...t.blockedBy].map(d => d.taskId));
+    if (t.parentTaskId) ids.add(t.parentTaskId);
+    parents.set(t.id, ids);
+    for (const id of ids) {
+      if (!children.has(id)) children.set(id, new Set());
+      children.get(id)!.add(t.id);
+    }
   }
-  for (const task of tasks) {
-    if (task.id === hoveredId) continue;
-    const dependsOnHovered =
-      task.parentTaskId === hoveredId ||
-      task.dependencies.some((d) => d.taskId === hoveredId) ||
-      task.blockedBy.some((b) => b.taskId === hoveredId);
-    if (dependsOnHovered) downstream.add(task.id);
+  function walk(edges: Map<string, Set<string>>) {
+    const visited = new Set([hoveredId!]);
+    for (const id of visited) for (const next of edges.get(id) ?? []) visited.add(next);
+    visited.delete(hoveredId!);
+    return visited;
   }
-  return { upstream, downstream };
+  return { upstream: walk(parents), downstream: walk(children) };
 }
 
 export function cardRelationState(

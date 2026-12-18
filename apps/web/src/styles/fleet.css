@@ -812,23 +812,7 @@
     gap: 6px;
   }
 }
-@media (max-width: 540px) {
-  .workspace-bar .workspace-brand,
-  .workspace-bar .workspace-nav-slash,
-  .workspace-bar .mode-switch-list > span {
-    display: none;
-  }
-  .workspace-bar .workspace-bar-right {
-    gap: 3px;
-  }
-  .workspace-bar .workspace-bar-action {
-    padding-inline: 5px;
-  }
-  .workspace-bar :is(.mode-switch-btn, .icon-button, .fleet-trigger, .space-picker-trigger) {
-    min-height: 44px;
-    min-width: 44px;
-  }
-}
+
 .workspace-bar :is(.mode-switch-btn, .fleet-trigger, .space-picker-trigger) {
   line-height: 16px;
 }

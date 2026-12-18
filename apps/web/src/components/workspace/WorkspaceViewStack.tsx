@@ -79,6 +79,10 @@ export function WorkspaceViewStack({
   const historyOpen = historyChoice?.space === currentSpace ? historyChoice.open : historyOnly;
 
   const [flyToTaskId, setFlyToTaskId] = useState<string | null>(null);
+  const located = useWorkspaceStore(s => s.locatedTaskId);
+  useEffect(() => {
+    if (located && projection === "topology") setFlyToTaskId(located);
+  }, [located, projection]);
   const focusTaskOnCanvas = (id: string) => {
     locateTask(id);
     setFlyToTaskId(id);
@@ -89,7 +93,7 @@ export function WorkspaceViewStack({
     setFlyToTaskId(null);
     requestAnimationFrame(() => {
       const { surface, locatedTaskId } = useWorkspaceStore.getState();
-      if (surface || locatedTaskId !== flyToTaskId) return;
+      if ((surface && surface.kind !== "chat") || locatedTaskId !== flyToTaskId) return;
       const id = CSS.escape(flyToTaskId);
       const card = workspaceRef.current?.querySelector<HTMLElement>(
         `.atlas-node[data-task-id="${id}"] .triage-open, .atlas-compact-row[data-task-id="${id}"] .atlas-compact-select`,

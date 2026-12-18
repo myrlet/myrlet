@@ -12,7 +12,7 @@ import { CalendarClock, Pause, Play, Plus, RefreshCw, Trash2, X } from "lucide-r
 import type { HubClient } from "../../api/client";
 import type { CreateScheduleRequest, RoleRecord, ScheduleRecord } from "../../api/types";
 import { describeHubError } from "../../api/errors";
-import { isAbortError } from "../../api/http";
+import { HubApiError, isAbortError } from "../../api/http";
 import { formatCompactDateTime } from "../../format";
 import type { TaskSpaceSummary } from "../../model/taskSpaces";
 import { Dialog } from "../../shared/ui/Dialog";
@@ -88,7 +88,11 @@ export function SchedulesModal({
       );
     } catch (err: unknown) {
       if (isAbortError(err)) return;
-      setError(describeHubError(err, "Failed to load Schedules."));
+      if (err instanceof HubApiError && err.status === 404) {
+        setSchedules([]);
+        setCreating(false);
+        setError("Schedules are unavailable on this Hub.");
+      } else setError(describeHubError(err, "Failed to load Schedules."));
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
@@ -214,7 +218,7 @@ export function SchedulesModal({
           </div>
         </div>
         <div className="prompts-modal-header-actions">
-          {canManage && (
+          {canManage && !error && !loading && (
             <button
               type="button"
               className="button button-sm button-primary"
@@ -400,7 +404,7 @@ export function SchedulesModal({
                   <h3 className="roles-detail-title">{selected.name}</h3>
                   <p className="roles-detail-desc mono">{selected.id}</p>
                 </div>
-                {canManage && (
+                {canManage && !error && !loading && (
                   <div className="roles-detail-actions">
                     <button
                       type="button"

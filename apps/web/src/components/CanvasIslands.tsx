@@ -276,6 +276,18 @@ export function RightIsland(props: RightIslandProps) {
           </button>
         }
       >
+        <MenuItem className="settings-menu-item mobile-drawer-item" onClick={onOpenDocuments}>
+          <BookOpen size={14} aria-hidden />
+          <span className="settings-menu-item-label">Board &amp; Memory</span>
+          <ChevronRight size={13} aria-hidden />
+        </MenuItem>
+
+        <MenuItem className="settings-menu-item mobile-drawer-item" onClick={onOpenChat}>
+          <MessageSquare size={14} aria-hidden />
+          <span className="settings-menu-item-label">Space Chat</span>
+          <ChevronRight size={13} aria-hidden />
+        </MenuItem>
+
         <div className="settings-section-label">Appearance</div>
         <MenuRadioGroup className="theme-segment" aria-label="Appearance" value={theme} onValueChange={onChangeTheme}>
           {THEMES.map((option) => {
@@ -360,18 +372,6 @@ export function RightIsland(props: RightIslandProps) {
         <MenuItem className="settings-menu-item" onClick={onOpenSchedules}>
           <CalendarClock size={14} aria-hidden />
           <span className="settings-menu-item-label">Schedules</span>
-          <ChevronRight size={13} aria-hidden />
-        </MenuItem>
-
-        <MenuItem className="settings-menu-item" onClick={onOpenDocuments}>
-          <BookOpen size={14} aria-hidden />
-          <span className="settings-menu-item-label">Board &amp; Memory</span>
-          <ChevronRight size={13} aria-hidden />
-        </MenuItem>
-
-        <MenuItem className="settings-menu-item" onClick={onOpenChat}>
-          <MessageSquare size={14} aria-hidden />
-          <span className="settings-menu-item-label">Space Chat</span>
           <ChevronRight size={13} aria-hidden />
         </MenuItem>
 

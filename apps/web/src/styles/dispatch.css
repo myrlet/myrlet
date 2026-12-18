@@ -1,0 +1,101 @@
+/* Fleet summaries share the same state colors as Tasks. */
+.fleet-slots.slot-mix { display: flex; gap: 2px; height: 9px; }
+.fleet-slots.slot-mix > span { min-width: 2px; border-radius: 2px; background: var(--border-default); }
+.fleet-slots.slot-mix > [data-slot="running"], .timeline-lane [data-state="Running"] { background: var(--status-running-fg); }
+.fleet-slots.slot-mix > [data-slot="idle"], .timeline-lane [data-state="Idle"] { background: var(--status-idle-fg); }
+.fleet-slots.slot-mix > [data-slot="other"] { background: var(--text-muted); }
+.worker-cluster .worker-harness-pill-icon, .worker-cluster .worker-brand-mark { width: 16px; height: 16px; }
+.worker-slots-view .worker-cluster { flex-wrap: wrap; }
+.worker-cluster .worker-cluster-label { flex-wrap: wrap; min-width: 0; }
+.fleet-row .fleet-water { display: flex; gap: var(--space-2); font-size: var(--type-meta); font-variant-numeric: tabular-nums; flex-wrap: wrap; }
+.fleet-water > span { flex: 1 0 auto; }
+.fleet-water i, .fleet-water b { display: block; height: 3px; border-radius: var(--radius-pill); }
+.fleet-water i { margin-top: var(--space-1); background: var(--border-subtle); }
+.fleet-water b { background: currentColor; }
+.fleet-water [data-low], .triage-focus[data-waiting], .review-label[data-cap], .activity-age[data-tone="stalled?"] { color: var(--atlas-queued-amber); }
+.slot-timeline { flex: none; padding: 0 var(--space-4); max-height: 28%; overflow: auto; font-size: var(--type-fact); color: var(--text-secondary); border-bottom: 1px solid var(--border-subtle); }
+.timeline-tools, .signal-strip { display: flex; gap: var(--space-2); align-items: center; min-height: 30px; }
+.timeline-tools { flex-wrap: wrap; position: sticky; top: 0; background: var(--bg-canvas); z-index: 1; }
+.timeline-tools button, .signal-strip button, .digest-body button, .jump-errors { display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-2); color: inherit; background: transparent; border: none; border-radius: var(--radius-md); font: inherit; cursor: pointer; }
+.timeline-tools button:hover, .signal-strip button:hover, .digest-body button:enabled:hover { background: var(--bg-hover); }
+.timeline-key { margin-left: auto; }
+.timeline-lane { display: grid; grid-template-columns: minmax(80px, 20%) minmax(0,1fr); align-items: center; gap: var(--space-2); min-height: 24px; }
+.timeline-lane > div { position: relative; background: var(--bg-well); height: 12px; border-radius: 2px; }
+.timeline-lane button { position: absolute; inset-block: 0; min-width: 2px; padding: 0; border: 0; border-radius: 2px; cursor: pointer; }
+.timeline-lane button:hover { outline: 1px solid var(--text-primary); }
+.timeline-lane [data-state="Failed"] { min-width: 4px; transform: translateX(-100%); background: var(--status-cancelled-fg); z-index: 1; }
+.signal-strip, .digest-body { border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-secondary); font-size: var(--type-fact); padding-inline: var(--space-3); }
+.signal-strip { flex: none; overflow-x: auto; white-space: nowrap; }
+.signal-strip > * { flex: none; }
+.signal-strip.attention { color: var(--atlas-queued-amber); background: color-mix(in srgb, var(--status-held-bg) 34%, var(--bg-surface)); }
+.digest { position: relative; z-index: 2; }
+.digest-body { position: absolute; inset-inline: 0; max-height: 36dvh; overflow: auto; padding-block: var(--space-2); box-shadow: var(--shadow-card); }
+.digest-body button { display: flex; width: 100%; text-align: left; }
+.digest-body button:disabled { cursor: default; }
+.digest-body time { font-variant-numeric: tabular-nums; color: var(--text-muted); margin-right: var(--space-2); }
+.atlas-node[data-dimmed="true"] { opacity: .35; }
+.slot-task-card:has(.triage-open[aria-pressed="true"]), .atlas-node[data-related="true"] { outline: 1px solid var(--selection-ring); outline-offset: 2px; }
+.atlas-rollup { min-width: 0; color: var(--text-secondary); font-size: var(--type-fact); font-variant-numeric: tabular-nums; }
+.card-eta { margin-left: auto; color: var(--text-secondary); font-size: var(--card-meta); }
+.unlock-weight { color: var(--accent); white-space: nowrap; }
+.triage-footer .card-reference {
+  position: relative; display: block; min-width: 48px; max-width: 42%; flex-shrink: 1;
+  color: var(--text-muted); font-size: inherit; text-align: left; background: transparent;
+  border: none; padding: 0; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.card-reference:hover { text-decoration: underline; }
+.atlas-stage[data-low-zoom] .triage-footer .card-reference { font-size: clamp(13px, calc(10px / var(--atlas-zoom)), 18px); }
+.atlas-stage[data-low-zoom] .triage-footer .card-prs { font-size: clamp(12px, calc(10px / var(--atlas-zoom)), 16px); }
+.atlas-stage[data-low-zoom] .triage-footer .triage-swap:last-child { min-width: var(--action-size, 36px); }
+.atlas-stage[data-low-zoom] .triage-footer .triage-swap:last-child > :first-child { display: block; overflow: hidden; text-overflow: ellipsis; }
+.atlas-stage[data-low-zoom] .triage-footer .triage-actions { max-width: 100%; }
+.atlas-stage[data-low-zoom] .atlas-node[data-density="regular"] .triage-title { margin-top: 2px; line-height: 1.08; }
+
+.triage-handle, .activity-age { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.triage-footer .triage-swap:last-child { flex: 0 1 auto; max-width: 55%; min-width: 48px; }
+.retry-link, .triage .card-usage, .card-runtime { position: relative; pointer-events: auto; }
+.retry-link { min-width: 58px; }
+.triage-rounds[data-heavy]::after, .activity-age[data-tone="active"]::before { content: ""; display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--atlas-queued-amber); }
+.activity-age[data-tone="active"]::before { background: var(--status-idle-fg); margin-inline-end: var(--space-1); vertical-align: middle; }
+.atlas-node:has([data-arrival]), .slot-task-card:has([data-arrival]), .atlas-compact-row[data-arrival] { outline: 2px solid var(--accent); }
+@media (prefers-reduced-motion: no-preference) {
+  .activity-age[data-tone="active"]::before { animation: activity-breathe 3s ease-in-out infinite; }
+  @keyframes activity-breathe { 50% { opacity: .5; } }
+  .atlas-node:has([data-arrival]), .slot-task-card:has([data-arrival]), .atlas-compact-row[data-arrival] { animation: chat-arrival 1.5s ease-in-out; }
+  @keyframes chat-arrival { 0%, 100% { outline-color: transparent; } 50% { outline-offset: 3px; } }
+}
+.token-tip { width: 210px; font-variant-numeric: tabular-nums; white-space: normal; }
+.round-row { position: relative; }
+.round-comparison { display: grid; position: absolute; bottom: 1px; inset-inline: var(--space-2); height: 4px; pointer-events: none; overflow: hidden; }
+.round-comparison i, .round-comparison b { height: 2px; border-radius: 2px; background: var(--status-running-fg); }
+.round-comparison b { background: var(--usage-output); }
+.log-controls .jump-errors { color: var(--status-cancelled-fg); white-space: nowrap; }
+.log-controls { flex-wrap: wrap; }
+.log-filters { min-width: 0; overflow-x: auto; }
+.log-filters button { flex: none; }
+
+.workspace-bar .fleet-occupancy { flex: none; }
+.workspace-bar .fleet-occupancy .slot-mix { flex: 0 0 44px; width: 44px; }
+.worker-cluster-bar .slot-mix { width: 100%; }
+.slot-timeline .timeline-lane { grid-template-columns: minmax(104px, 20%) minmax(0,1fr); }
+.timeline-key { display: inline-flex; gap: var(--space-2); }
+.timeline-key i { font-style: normal; }
+.timeline-key i::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: var(--space-1); border-radius: 2px; background: var(--status-running-fg); }
+.timeline-key i:nth-child(2)::before { background: var(--status-idle-fg); }
+.timeline-key i:nth-child(3)::before { background: var(--status-cancelled-fg); }
+.triage-footer .card-prs { min-width: 0; flex-shrink: 1; }
+.triage-footer .card-prs a, .triage-footer .review-label { min-width: 0; }
+.triage-footer .review-label { overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 960px) { .workspace-bar .fleet-occupancy { display: none; } }
+.atlas-group-head .atlas-rollup { font-size: clamp(var(--type-fact), calc(10px / var(--atlas-zoom, 1)), 17px); flex: 0 0 auto; max-width: 52%; }
+.atlas-group-head:has(.atlas-rollup) .atlas-group-title { max-width: 34%; }
+.atlas-stage[data-low-zoom] .atlas-group-head:has(.atlas-rollup) .atlas-group-summary { display: none; }
+.atlas-stage[data-low-zoom] .triage-footer:has(.review-label) .card-prs { flex: none; max-width: 61%; }
+.atlas-stage[data-low-zoom] .triage-footer:has(.review-label) > .truncate { display: none; }
+.atlas-stage[data-low-zoom] .triage-footer:has(.review-label) .card-reference { min-width: 68px; }
+.atlas-stage[data-low-zoom] .triage-footer:has(.review-label) .triage-swap:last-child { min-width: 34px; }
+
+.triage-head .unlock-weight { font-size: var(--card-meta); font-weight: 500; white-space: nowrap; }
+.triage-head:has(.unlock-weight) .triage-agent { flex-shrink: 1; }
+.triage-head:has(.unlock-weight):has(.inbox-card-action) .triage-owner { display: none; }
+.atlas-stage[data-low-zoom] .triage-footer:has(.review-label) .card-prs { font-size: 14px; }

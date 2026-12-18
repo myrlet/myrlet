@@ -14,6 +14,8 @@ import type { WorkspaceProjection } from "../../model/workspaceMode";
 import type { Theme } from "../../state/useAppearance";
 import type { ConnectionStatus } from "../../state/useHub";
 import { FilterPopover, LeftIsland, RightIsland } from "../CanvasIslands";
+import { useDispatchFacts } from "../../state/DispatchContext";
+import { slotMix } from "../../model/dispatch";
 import { CapacityBar } from "../workers/SlotBar";
 import { SpacePicker } from "../SpacePicker";
 
@@ -106,7 +108,8 @@ export function WorkspaceChrome({
   spacesError,
   onSelectProjection,
 }: WorkspaceChromeProps) {
-  const listOpen = useWorkspaceStore((s) => s.surface?.kind === "list");
+  const panel = useWorkspaceStore(s => s.surface?.kind);
+  const listOpen = panel === "list";
   const closeSurface = useWorkspaceStore((s) => s.closeSurface);
   const projection = useWorkspaceStore((s) => s.layoutMode);
   const openOverlay = useWorkspaceStore((s) => s.openOverlay);
@@ -114,6 +117,8 @@ export function WorkspaceChrome({
   const openWorkers = useWorkspaceStore((s) => s.openWorkersWorkbench);
   const onToggleWorkers = () => openWorkers();
   const workerSlotsActive = projection === "workers";
+  const { tasks } = useDispatchFacts();
+  const mix = slotMix(workers, tasks);
   const online = workers.filter(isWorkerOnline);
   const onlineWorkerCount = online.length;
   const totalWorkerCount = workers.length;
@@ -124,7 +129,7 @@ export function WorkspaceChrome({
   const workerTotalLabel = `${onlineWorkerCount}/${totalWorkerCount}`;
   const slotLabel = reported.length ? `${occupiedSlotCount}/${totalSlotCount} slots occupied` : "Slot capacity unavailable";
   const pendingLabel = pendingWorkerCount > 0 ? ` · ${pendingWorkerCount} pending approval` : "";
-  const workerTooltip = `${CONNECTION_LABELS[connection]} · ${onlineWorkerCount}/${totalWorkerCount} Workers online · ${slotLabel}${pendingLabel}`;
+  const workerTooltip = `${CONNECTION_LABELS[connection]} · ${onlineWorkerCount}/${totalWorkerCount} Workers online · ${slotLabel}${pendingLabel} · ${mix.label}`;
   const nonHealthy = connection !== "connected";
 
   /* Roving tabindex: the selected tab is the only stop; Arrow keys move
@@ -231,7 +236,7 @@ export function WorkspaceChrome({
             <span className="fleet-occupancy">
               {reported.length ? (
                 <>
-                  <CapacityBar compact occupied={occupiedSlotCount} slots={totalSlotCount} />
+                  <CapacityBar compact mix={mix} occupied={occupiedSlotCount} slots={totalSlotCount} />
                   {occupiedSlotCount}/{totalSlotCount} slots
                 </>
               ) : "Slots —"}
@@ -274,11 +279,11 @@ export function WorkspaceChrome({
             <button
               type="button"
               ref={chatTriggerRef}
-              className="icon-button"
+              className="icon-button drawer-trigger"
               title="Space Chat"
               aria-label="Space Chat"
               aria-haspopup="dialog"
-              onClick={() => openOverlay("chat")}
+              aria-expanded={panel === "chat"} onClick={() => panel === "chat" ? closeSurface() : openOverlay("chat")}
             >
               <MessageSquare size={15} strokeWidth={1.8} aria-hidden />
             </button>
@@ -287,11 +292,11 @@ export function WorkspaceChrome({
             <button
               type="button"
               ref={docsTriggerRef}
-              className="icon-button"
+              className="icon-button drawer-trigger"
               title="Board & Memory"
               aria-label="Board and Memory"
               aria-haspopup="dialog"
-              onClick={() => openOverlay("documents")}
+              aria-expanded={panel === "documents"} onClick={() => panel === "documents" ? closeSurface() : openOverlay("documents")}
             >
               <BookOpen size={15} strokeWidth={1.8} aria-hidden />
             </button>
@@ -300,7 +305,7 @@ export function WorkspaceChrome({
             <button type="button" ref={inboxTriggerRef} className="icon-button inbox-trigger"
               title={hasUnread ? "Inbox · Unread messages" : "Inbox"} aria-label="Inbox"
               aria-description={hasUnread ? "Unread messages" : undefined} aria-haspopup="dialog"
-              data-unread={hasUnread || undefined} onClick={() => openOverlay("inbox")}>
+              data-unread={hasUnread || undefined} aria-expanded={panel === "inbox"} onClick={() => panel === "inbox" ? closeSurface() : openOverlay("inbox")}>
               <Inbox size={16} strokeWidth={1.8} aria-hidden />
             </button>
           )}

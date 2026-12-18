@@ -1016,20 +1016,6 @@ export interface RoleListResponse {
   roles: RoleRecord[];
 }
 
-export interface PutRoleRequest {
-  description?: string;
-  promptKey?: string | null;
-  spaceId?: SpaceId | null;
-  tags?: string[];
-  routing?: TaskRoutingHints;
-  execution?: TaskExecutionHints;
-}
-
-export interface DeleteRoleResponse {
-  name: string;
-  removed: true;
-}
-
 /* --------------------------------------------------------------------- */
 /* Coordinator Documents & Space Board                                    */
 /* --------------------------------------------------------------------- */

@@ -87,6 +87,9 @@ export function cardFacts(record: TaskRecord) {
   const { links, resultExcerpt, resultPreview, imageCount, totalArtifacts } = outputsOf(record.deliverable);
   return {
     updatedAtMs: record.updatedAtMs,
+    failed: record.run?.endOutcome === "failed",
+    tags: record.task.tags,
+    handle: record.task.handle ?? null,
     routing: record.task.routing,
     completionPolicy: record.task.execution?.completionPolicy,
     rounds: record.rounds,

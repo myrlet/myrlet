@@ -75,9 +75,9 @@ describe("Atlas Task card information allocation", () => {
     expect(color).toBeDefined();
     expect(identity()?.initials).toBe("BA");
     expect(view.container.querySelector('.card-runtime[data-harness="codex"]:not([data-same-vendor])')).toBeTruthy();
-    expect(view.container.querySelector('.card-runtime-reveal .triage-executor [data-kind="codex"]')).toBeTruthy();
-    expect(view.container.querySelector('.card-runtime-model .model-glyph[data-family="deepseek"]')).toBeTruthy();
-    expect(view.container.querySelector('.card-runtime-dock')).toBeTruthy();
+    expect(view.container.querySelector('.card-runtime .triage-executor [data-kind="codex"]')).toBeTruthy();
+    expect(view.container.querySelector('.card-runtime .model-glyph[data-family="deepseek"]')).toBeTruthy();
+    expect(view.container.querySelector('.card-runtime-dock')).toBeNull();
     expect(view.container.querySelector('.card-runtime .worker-mark')).toBeNull();
     // Same-vendor Codex + OpenAI collapses into a single brand icon while keeping both in aria-label.
     view.rerender(card("gpt-5", "Renamed", "codex"));
@@ -91,14 +91,14 @@ describe("Atlas Task card information allocation", () => {
     view.rerender(card("claude-sonnet-4", "Renamed", "claude"));
     expect(view.container.querySelector('.card-runtime[data-harness="claude"][data-same-vendor="true"]')).toBeTruthy();
     expect(view.container.querySelector('.card-runtime .model-glyph')).toBeNull();
-    // Unrecognized model family stays cross-vendor with fallback glyph and dock.
+    // Unrecognized model family stays cross-vendor with fallback glyph and visible Harness.
     view.rerender(card("custom/model", "Renamed", "codex"));
     expect(view.container.querySelector(".model-glyph[data-family]")).toBeNull();
     expect(view.container.querySelector(".model-glyph")?.getAttribute("title")).toContain("custom/model");
-    expect(view.container.querySelector(".card-runtime-dock")).toBeTruthy();
+    expect(view.container.querySelector(".card-runtime .triage-executor")).toBeTruthy();
     view.rerender(card(null, "Renamed", "codex"));
     expect(view.container.querySelector(".model-glyph")).toBeNull();
-    expect(view.container.querySelector(".card-runtime")).toBeNull();
+    expect(view.container.querySelector(".card-runtime .triage-executor")).toBeTruthy();
   });
 
   it("keeps the Worker, Harness and live Round separate from cumulative counts in Fit", () => {

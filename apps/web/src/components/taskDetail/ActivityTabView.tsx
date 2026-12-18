@@ -91,7 +91,7 @@ function ActivityTimeline({
   const cachedUi = uiCache.read(task.id);
   const openBySeq = useRef(cachedUi?.openBySeq ?? new Map<number, boolean>());
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => cachedUi?.expanded ?? new Set());
-  const [filter, setFilter] = useState<ActivityFilter>(initialErrors ? "errors" : (cachedUi?.filter ?? "all"));
+  const [filter, setFilter] = useState<ActivityFilter>(initialErrors ? "errors" : focusSeq != null ? "all" : (cachedUi?.filter ?? (roundScoped ? "all" : "key")));
   const [query, setQuery] = useState(initialErrors ? "" : (cachedUi?.query ?? ""));
   // The compact toolbar shows a search icon; the full-width field opens on demand.
   const [searchOpen, setSearchOpen] = useState(() => (initialErrors ? "" : (cachedUi?.query ?? "")).trim() !== "");
@@ -161,7 +161,12 @@ function ActivityTimeline({
   // matches, even if the selected category contains none of them.
   const matches = useMemo(() => {
     const all = trimmedQuery ? visibleItems.filter(item => matchesSearch(item, trimmedQuery)) : visibleItems;
-    return { all, errors: all.filter(reportedError), messages: all.filter(item => matchesFilter(item, "messages")) };
+    return {
+      all,
+      key: all.filter(item => matchesFilter(item, "key")),
+      edits: all.filter(item => matchesFilter(item, "edits")),
+      errors: all.filter(reportedError),
+    };
   }, [visibleItems, trimmedQuery]);
   const shownItems = matches[filter];
   function selectFilter(next: ActivityFilter) {
@@ -281,7 +286,7 @@ function ActivityTimeline({
     };
   }, [activity.items, focusSeq, revealRow]);
 
-  /* Collapse only consecutive metadata-only reasoning rows and routine turn boundaries.
+  /* Collapse repeated successful reads and shell calls, metadata-only reasoning and routine turn boundaries.
      Nonempty reasoning keeps its own row, and an intervening action, message, or
      nonempty block ends the group. */
   const timelineEntries = useMemo(() => {
@@ -294,6 +299,17 @@ function ActivityTimeline({
           focusSeq !== previous.seq && focusSeq !== item.seq) {
         out[out.length - 1] = { kind: "turnBoundary", items: [previous, item] };
         continue;
+      }
+      if (!trimmedQuery && !sourceChanged && previous && previous.kind === "toolCall" && item.kind === "toolCall" &&
+          previous.data.name.toLowerCase() === item.data.name.toLowerCase() && previous.parentSeq === item.parentSeq &&
+          !reportedError(previous) && !reportedError(item) && previous.data.status === "completed" && item.data.status === "completed") {
+        const name = item.data.name.toLowerCase();
+        const last = out.at(-1);
+        if ((name === "read" || name === "bash") && last) {
+          if (last.kind === name) last.items.push(item);
+          else out[out.length - 1] = { kind: name, items: [previous, item] };
+          continue;
+        }
       }
       if (!sourceChanged && isMetadataOnlyReasoning(item)) {
         const last = out[out.length - 1];
@@ -366,10 +382,10 @@ function ActivityTimeline({
                 onClick={() => selectFilter(entry.id)}
               >
                 {entry.label}
-                {(entry.id !== "all" || trimmedQuery !== "") && (
+                {entry.id !== "key" && (
                   <span className="tabular" data-zero={!matches[entry.id].length || undefined}> {matches[entry.id].length}</span>
                 )}
-                {entry.id === "all" && searchOpen && !roundScoped && (
+                {entry.id === "all" && trimmedQuery && searchOpen && !roundScoped && (
                   <span className="tabular activity-search-total">{trimmedQuery ? "/" : " "}{displayTotal}</span>
                 )}
               </button>
@@ -392,6 +408,14 @@ function ActivityTimeline({
                 : `${shownItems.length}/${displayTotal}`}
           </span>
           <div className="activity-toolbar-utilities">
+            {!!matches.errors.length && <button type="button" className="jump-errors" title={`Jump to ${matches.errors.length} ${matches.errors.length === 1 ? "error" : "errors"}`}
+              aria-label={`Jump to ${matches.errors.length} ${matches.errors.length === 1 ? "error" : "errors"}`} onClick={() => {
+                selectFilter("errors");
+                const seq = matches.errors[0].seq;
+                setLocated(seq);
+                pauseFollow();
+                requestAnimationFrame(() => revealRow(seq)?.scrollIntoView?.({ block: "center" }));
+              }}>● {matches.errors.length}</button>}
             {!searchOpen && (
               <button
                 ref={searchTriggerRef}
@@ -501,7 +525,7 @@ function ActivityTimeline({
       ) : (
         <>
           {shownItems.length === 0 ? (
-            onlyPlaceholdersLoaded && !trimmedQuery && filter === "all" ? (
+            onlyPlaceholdersLoaded && !trimmedQuery ? (
               <div className="activity-empty" role="status">
                 <Activity size={20} aria-hidden="true" />
                 <p>
@@ -527,7 +551,7 @@ function ActivityTimeline({
                   <p>
                     {trimmedQuery
                       ? `No match in ${visibleItems.length} ${complete ? "" : "loaded "}${visibleItems.length === 1 ? "entry" : "entries"}.`
-                      : `No ${filter === "errors" ? "reported errors" : "messages"}${complete ? "" : " in loaded events"}.`}
+                      : `No ${filter === "errors" ? "reported errors" : filter === "edits" ? "edits" : "key milestones"}${complete ? "" : " in loaded events"}.`}
                   </p>
                 )}
               </div>
@@ -563,7 +587,9 @@ function ActivityTimeline({
                           aria-label={`Round ${entry.items[0].roundNumber} · Turn end and start · #${entry.items[0].seq}–${entry.items[1].seq}`}>
                           <ChevronRight size={12} className="log-chevron" aria-hidden />
                         </summary>
-                      ) : <summary className="log-line">
+                      ) : entry.kind === "read" || entry.kind === "bash" ? <summary className="log-line">
+                        <ChevronRight size={12} /><span className="log-summary">{entry.kind === "read" ? `Read ${entry.items.length} files` : `${entry.items.length} Bash calls`}</span>
+                      </summary> : <summary className="log-line">
                         <ActivityStamp
                           timestampMs={entry.items[0].timestampMs}
                           receivedAtMs={entry.items[0].receivedAtMs}

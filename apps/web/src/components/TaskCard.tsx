@@ -1,7 +1,7 @@
 import { WorkerMark } from "./workers/WorkerMark";
 import { ModelGlyph, modelFamily } from "./workers/ModelGlyph";
 import { Tooltip } from "../shared/ui/Tooltip";
-import { Activity, ArrowUpRight, CalendarClock, Check, Copy, CornerDownRight, FileText, Layers, Lock, Mail, Timer, X, ZoomIn, ZoomOut } from "lucide-react";
+import { Activity, ArrowUpRight, CalendarClock, CornerDownRight, FileText, Layers, Lock, Mail, Timer, X, ZoomIn, ZoomOut } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import type { TileSize } from "./atlas/tiledLayout";
 import type { AtlasDensity } from "./atlas/atlasViewport";
@@ -13,6 +13,9 @@ import { CardOutputs, CardPullRequests } from "./CardOutputs";
 import { TaskCardStatus } from "./StatusBadge";
 import { HarnessGlyph, harnessName } from "./workers/WorkerInventory";
 import { DEPENDENCY_LABELS, formatCount, formatDuration, formatRoundStepCounts, formatTimestamp, slotLabel, taskStateMeta } from "../format";
+import { useDispatchFacts } from "../state/DispatchContext";
+import { age, minutes, pressure, silence } from "../model/dispatch";
+import { workerLabel } from "../model/workerPresence";
 import { tokenCount } from "../model/triage";
 import type { TaskPresentation } from "../model/taskPresentation";
 import { useTaskCardFacts } from "../state/TaskCardFacts";
@@ -106,36 +109,22 @@ export function CardRuntime({ model }: { model: TaskPresentation }) {
       {!paired && <span className="triage-harness-name" aria-hidden><span>{name}</span></span>}
     </span>
   );
-  if (!paired) return <>{harness}<ModelGlyph model={runModel} /></>;
   return (
-    <Tooltip label={
-      <span className="runtime-key">
-        <span>Harness</span><strong>{name}</strong>
-        <span>Model</span><strong>{trimmedModel}</strong>
+    <Tooltip label={<span className="runtime-key"><span>{executorPreferred ? "Preferred harness" : "Harness"}</span><strong>{name}</strong>
+      {paired && <><span>Model</span><strong>{trimmedModel}</strong></>}</span>}>
+      <span className="card-runtime" data-harness={executorKind} data-same-vendor={sameVendor || undefined}>
+        {harness}
+        {paired && !sameVendor && <ModelGlyph model={trimmedModel} />}
       </span>
-    }>
-      {sameVendor ? (
-        <span className="card-runtime" data-harness={executorKind} data-same-vendor="true">
-          {harness}
-        </span>
-      ) : (
-        <span className="card-runtime" data-harness={executorKind}>
-          <span className="card-runtime-reveal">
-            <span className="card-runtime-cap">{harness}</span>
-          </span>
-          <span className="card-runtime-model">
-            <ModelGlyph model={trimmedModel} />
-            <span className="card-runtime-dock" aria-hidden />
-          </span>
-        </span>
-      )}
     </Tooltip>
   );
 }
 
-function RoundCount({ count }: { count: number }) {
+function RoundCount({ count, id }: { count: number; id: string }) {
+  const sample = useDispatchFacts().observations.get(id);
+  const high = count >= 6 || pressure(sample?.rounds);
   return (
-    <span className="triage-rounds" title="Observed rounds">
+    <span className="triage-rounds" data-heavy={high || undefined} title={high ? "Check context pressure · Consider rotating this Task" : "Observed rounds"}>
       <Layers aria-hidden />{count}<span className="visually-hidden"> rounds</span>
     </span>
   );
@@ -146,13 +135,24 @@ export function CardPlan({ model: m, slotShown, expanded, roomy }: {
   model: TaskPresentation; slotShown?: boolean; expanded?: boolean; roomy?: boolean;
 }) {
   const { currentPlan, progress, roundNumber, signal } = m;
+  const { observations, estimates, byId, prs, reviews, tasks } = useDispatchFacts();
+  const { workers, factsById } = useTaskCardFacts();
+  const sample = observations.get(m.id);
+  const eta = m.status === "running" ? estimates.get(m.id)?.finish : undefined;
+  const last = sample?.rounds?.at(-1);
+  const idleMs = m.status === "idle" && last?.endedAtMs && last.number === m.observedRounds ? m.nowMs - last.endedAtMs : null;
+  const awaiting = idleMs != null && prs.get(m.id)?.some(key => reviews.get(key)?.label.endsWith("reviewing"));
+  const reviewer = idleMs != null && workers.find(w => w.online && w.inventory?.slots && w.activeTasks >= w.inventory.slots &&
+    tasks.some(t => t.claimedWorkerId === w.workerId && !t.claimReleasedAtMs && t.spaceId === byId.get(m.id)?.spaceId &&
+      factsById.get(t.id)?.tags?.some(tag => /^role:.*review/i.test(tag))));
+  const waiting = idleMs != null && idleMs >= 0 ? `Idle ${age(idleMs)}${awaiting ? " · awaiting review" : ""}${reviewer ? ` · ${workerLabel(reviewer)} ${reviewer.activeTasks}/${reviewer.inventory!.slots} full` : ""}` : null;
   const { knownSteps, completedSteps } = currentPlan ?? progress;
   const total = !currentPlan && m.observedRounds > 1;
   const label = currentPlan ? `Round ${roundNumber} steps` : "Reported steps across rounds";
   const idle = m.status === "idle";
   const stale = signal.tone === "stale";
   const occupancy = slotShown ? (knownSteps ? null : "Between rounds") : `${slotLabel(m.worker.slotId) ?? "Slot"} occupied`;
-  const note = stale ? signal.text : idle ? occupancy : currentPlan?.focus;
+  const note = stale ? signal.text : idle ? waiting ?? occupancy : currentPlan?.focus;
   const missing = currentPlan && m.observedRounds > 1 ? "No steps reported this round" : "No steps reported";
   const recent = roomy && !stale && currentPlan?.recent;
   const room = (currentPlan?.note && !roomy ? 1 : 3) - Number(m.downstreamTasks.length > 0) - Number(!!recent);
@@ -160,15 +160,15 @@ export function CardPlan({ model: m, slotShown, expanded, roomy }: {
   return (
     <span className="triage-plan triage-progress" title={signal.ariaText}>
       {note && (
-        <span className="triage-focus" data-stale={stale || undefined}>
-          <span className="truncate" title={idle && !stale ? signal.ariaText : note}>{note}</span>
+        <span className="triage-focus" data-waiting={idleMs != null && idleMs > 900000 || undefined} data-stale={stale || undefined}>
+          <span className="truncate" title={waiting ?? (idle && !stale ? signal.ariaText : note)}>{note}</span>
           {!stale && currentPlan && currentPlan.additional > 0 && ` +${currentPlan.additional}`}
           {expanded && !stale && currentPlan && <StepTiming plan={currentPlan} nowMs={m.nowMs} />}
         </span>
       )}
       {(expanded || slotShown) && !stale && currentPlan?.note && <span className="triage-note">{currentPlan.note}</span>}
       <span className="triage-line tabular">
-        {m.observedRounds > 1 && <RoundCount count={m.observedRounds} />}
+        {m.observedRounds > 1 && <RoundCount id={m.id} count={m.observedRounds} />}
         {knownSteps > 0 ? (
           <>
             <ProgressMeter completed={completedSteps} known={knownSteps} label={label} />
@@ -177,7 +177,8 @@ export function CardPlan({ model: m, slotShown, expanded, roomy }: {
         ) : !note && (
           <span className="truncate">{m.status === "running" ? missing : m.stateFacts?.detail}</span>
         )}
-        {expanded && !stale && currentPlan && !knownSteps && currentPlan.startedAtMs <= m.nowMs && (
+        {!stale && eta && <span className="card-eta" title="Estimate from current Round pace and available Space Round durations. Excludes queue and review delays.">~{minutes(eta)} left</span>}
+        {expanded && !eta && !stale && currentPlan && !knownSteps && currentPlan.startedAtMs <= m.nowMs && (
           <span className="card-round-age tabular" title="Time in the current round">This round · {formatDuration(currentPlan.startedAtMs, m.nowMs)}</span>
         )}
       </span>
@@ -219,14 +220,12 @@ function CardCopy({ id, handle }: { id: string; handle?: string | null }) {
   const timer = useRef<number>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   return (
-    <span className="triage-swap">
-      <span className={handle ? "mono triage-handle" : "mono"} title={handle ? `@${handle} · #${id.slice(-6)}` : undefined}>
-        {handle ? `@${handle}` : `#${id.slice(-6)}`}
-      </span>
-      <Tooltip label={handle ? `Copy ID · @${handle}` : "Copy ID"}>
+    <Tooltip label={`Copy Task ID · ${id}`}>
         <button
           type="button"
+          className="card-reference mono"
           aria-label="Copy ID"
+          onPointerDown={event => event.stopPropagation()}
           onClick={async (event) => {
             event.stopPropagation();
             try {
@@ -239,16 +238,15 @@ function CardCopy({ id, handle }: { id: string; handle?: string | null }) {
             timer.current = window.setTimeout(() => setFeedback(""), 1200);
           }}
         >
-          {feedback === "Copied" ? <Check size={13} /> : <Copy size={13} />}
-          <span aria-live="polite">{feedback}</span>
+          <span className={handle ? "triage-handle" : undefined} aria-live="polite">{feedback || (handle ? `@${handle}` : `#${id.slice(-6)}`)}</span>
         </button>
-      </Tooltip>
-    </span>
+    </Tooltip>
   );
 }
 
 function TriageBody({ model: m, density }: { model: TaskPresentation; density?: AtlasDensity }) {
   const expanded = density === "expanded";
+  const forecast = useDispatchFacts().estimates.get(m.id);
   const result = expanded || density === "detail" ? m.resultPreview : m.resultExcerpt;
   const excerpt = m.status === "cancelled" && m.cancelReason ? m.cancelReason : m.promptExcerpt;
   const { signal } = m;
@@ -265,14 +263,14 @@ function TriageBody({ model: m, density }: { model: TaskPresentation; density?: 
   }
   if (status === "held" && signal.tone === "blocked") {
     const { blockers } = m;
-    if (expanded && m.blockerDetail) {
+    if (expanded && m.blockerDetail && !forecast?.unlock) {
       return <BlockingTask task={blockers[0]} detail={m.blockerDetail} nowMs={m.nowMs} />;
     }
     return (
       <div className="triage-plan triage-blockers" title={signal.ariaText}>
         <div className="triage-line">
           <Lock size={12} aria-hidden />
-          <span className="truncate">{blockers.length === 1 ? "Blocked by 1 task" : signal.text}</span>
+          <span className="truncate">{forecast?.unlock ? `${forecast.hops > 1 ? `${forecast.hops} hops · ` : "Unlocks "}~${minutes(forecast.unlock)}` : blockers.length === 1 ? "Blocked by 1 task" : signal.text}</span>
         </div>
         {blockers.slice(0, expanded ? 4 : 2).map(task => (
           <div className="triage-line" key={task.id} title={`${task.title} · Requires ${DEPENDENCY_LABELS[task.condition].toLowerCase()}`}>
@@ -306,6 +304,7 @@ function TriageBody({ model: m, density }: { model: TaskPresentation; density?: 
 }
 
 function CardMetrics({ model: m, detailed, planShown }: { model: TaskPresentation; detailed: boolean; planShown: boolean }) {
+  const task = useDispatchFacts().byId.get(m.id);
   const usage = tokenCount(m.usage) !== null;
   const active = m.activeTime !== "—";
   const timeLabel = m.status === "finished" && m.activeTime === m.duration
@@ -321,10 +320,10 @@ function CardMetrics({ model: m, detailed, planShown }: { model: TaskPresentatio
           {m.progress.completedSteps}/{m.progress.knownSteps} total
         </span>
       )}
-      {showRounds && <RoundCount count={m.observedRounds} />}
+      {showRounds && <RoundCount id={m.id} count={m.observedRounds} />}
       {active && <span title={timeLabel}><Timer aria-hidden /><span className="visually-hidden">{timeLabel} </span>{m.activeTime}</span>}
       {events && <span title="Activity"><Activity aria-hidden />{formatCount(m.activityCount)}<span className="visually-hidden"> events</span></span>}
-      <CardUsage usage={m.usage} />
+      <CardUsage usage={m.usage} activeMs={task?.rounds.activeMs} />
     </div>
   );
 }
@@ -361,6 +360,13 @@ export const TaskCard = memo(function TaskCard({
   }
   if (status === "cancelled" && showHistory) facts = m.signal.text;
   if (status === "held") facts = m.requiredCapabilities[0];
+  const { byId, pulses, estimates, inspect, observations } = useDispatchFacts();
+  const task = byId.get(m.id);
+  const source = task?.sourceTaskId;
+  const impact = estimates.get(m.id)?.impact;
+  const weight = impact ? <span className="unlock-weight" title="Downstream Tasks with a remaining dependency path">Unlocks {impact}</span> : null;
+  const hasPr = m.links.some(l => l.kind === "github_pr");
+  const activity = status === "running" && task?.workerOnline ? silence(observations.get(m.id), m.nowMs) : undefined;
   const { inboxSummaryByTask, onOpenInboxForTask } = useTaskCardFacts();
   const inboxSummary = inboxSummaryByTask.get(m.id);
   const pendingDecisions = inboxSummary?.pendingDecisionCount ?? 0;
@@ -377,6 +383,7 @@ export const TaskCard = memo(function TaskCard({
       data-density={density}
       data-status={m.status}
       data-kind={m.kind}
+      data-arrival={pulses.has(m.id) || undefined}
     >
       <div className="triage-head">
         <TaskCardStatus state={m} stale={m.signal.tone === "stale"} />
@@ -424,6 +431,7 @@ export const TaskCard = memo(function TaskCard({
             </span>
           )
         )}
+        {hasPr && weight}
         <span className="triage-agent">
           <CardRuntime model={m} />
           {!slot && worker.kind === "assigned" && worker.workerId && <WorkerMark id={worker.workerId} label={worker.label} osFamily={worker.osFamily} />}
@@ -463,7 +471,10 @@ export const TaskCard = memo(function TaskCard({
         {!showOutputs && m.kind === "execution" && (status !== "finished" || summaryOnly) && (
           <CardPullRequests links={m.links} limit={summaryOnly ? 1 : expanded && !tileSize ? 4 : 2} />
         )}
-        {!expanded && !!downstreamTasks.length && m.stateFacts && (
+        {source && inspect && <button type="button" className="retry-link truncate" onPointerDown={e => e.stopPropagation()}
+          onClick={e => { e.stopPropagation(); inspect(source); }} title={source}>Retry of #{source.slice(-6)}</button>}
+        {!hasPr && weight}
+        {!weight && !expanded && !!downstreamTasks.length && m.stateFacts && (
           <span className="triage-downstream truncate" title={`Blocks: ${downstreamTasks.map(task => task.title).join(", ")}`}>
             <CornerDownRight size={12} aria-hidden /> {downstreamTasks.length}
           </span>
@@ -472,7 +483,8 @@ export const TaskCard = memo(function TaskCard({
           {facts}
         </span>}
         <span className="triage-swap">
-          <span title={formatTimestamp(m.updatedAtMs)}>{m.relativeTime}</span>
+          {activity ? <span className="activity-age truncate" data-tone={activity.tone} title={activity.text}>{activity.text}</span> :
+            <span title={formatTimestamp(m.updatedAtMs)}>{m.relativeTime}</span>}
           <span className="triage-actions">
             {onZoom && <Tooltip label={zoomed ? "Fit overview" : "Zoom to task"}>
               <button type="button" className="triage-zoom" aria-label={zoomed ? "Fit overview" : `Zoom to ${m.title}`}

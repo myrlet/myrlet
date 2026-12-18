@@ -8,13 +8,14 @@
  * Hub, never a verdict.
  */
 
-import { useEffect, useRef } from "react";
+import { Children, createContext, useContext, useEffect, useRef, type ReactNode } from "react";
 import { Copy, ExternalLink } from "lucide-react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 export interface ResultMarkdownProps {
   readonly markdown: string;
+  readonly renderText?: (text: string) => ReactNode;
   readonly onCopyText?: (label: string, text: string) => void;
   readonly onSections?: (sections: HTMLElement[]) => void;
 }
@@ -32,7 +33,20 @@ function labelWideTable(table: HTMLTableElement | null) {
   }
 }
 
-export default function ResultMarkdown({ markdown, onSections, onCopyText }: ResultMarkdownProps) {
+// Stable element types keep focus on interactive mentions through live updates.
+const TextRenderer = createContext<ResultMarkdownProps["renderText"]>(undefined);
+function inlineElement(Tag: "p" | "li" | "strong" | "em" | "h1" | "h2" | "h3") {
+  return function Inline({ children }: { children?: ReactNode }) {
+    const render = useContext(TextRenderer);
+    return <Tag>{Children.map(children, child => typeof child === "string" && render ? render(child) : child)}</Tag>;
+  };
+}
+const inlineComponents = {
+  p: inlineElement("p"), li: inlineElement("li"), strong: inlineElement("strong"), em: inlineElement("em"),
+  h1: inlineElement("h1"), h2: inlineElement("h2"), h3: inlineElement("h3"),
+};
+
+export default function ResultMarkdown({ markdown, onSections, onCopyText, renderText }: ResultMarkdownProps) {
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (onSections && root.current) {
@@ -49,10 +63,12 @@ export default function ResultMarkdown({ markdown, onSections, onCopyText }: Res
   }, [markdown, onSections]);
   return (
     <div className="result-markdown" ref={root}>
+      <TextRenderer.Provider value={renderText}>
       <Markdown
         skipHtml
         remarkPlugins={[remarkGfm]}
         components={{
+          ...(renderText && inlineComponents),
           pre({ children }) {
             if (!onCopyText) return <pre>{children}</pre>;
             return (
@@ -110,6 +126,7 @@ export default function ResultMarkdown({ markdown, onSections, onCopyText }: Res
       >
         {markdown}
       </Markdown>
+      </TextRenderer.Provider>
     </div>
   );
 }
