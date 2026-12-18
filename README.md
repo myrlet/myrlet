@@ -37,24 +37,9 @@ We believe agent harnesses are already powerful and will keep getting better. My
 
 ## How it works
 
-```text
-        Your agent
-             │ myrlet CLI
-     ┌───────┴───────┐
-     │  Myrlet Hub   │── Web UI
-     │    SQLite     │
-     └───────┬───────┘
-       ┌─────┴─────┐
-    Worker A    Worker B
-       │           │
-    Harness     Harness
-```
-
-**Centralized information. Decentralized decisions. Distributed execution.**
-
-- **Your agent** chooses what to delegate, which capabilities to request, and what context to share. It reads the results and decides what happens next.
-- **The Hub** checks access, delivers tasks, and stores their history in SQLite. It serves the Web UI and needs no LLM of its own.
-- **Each Worker** connects to the Hub, claims eligible tasks, and runs a harness with the tools, model access, and credentials you configure on that machine.
+1. **Your agent** submits a task through the `myrlet` CLI, specifying the tools it needs and the context to share.
+2. **The Hub** checks access and makes the task available to eligible Workers. It stores task history in SQLite and serves the Web UI without an LLM of its own.
+3. **A Worker** claims the task, runs its local harness, and reports the result to the Hub. Your agent reads the result and decides what to do next.
 
 ## Features
 
