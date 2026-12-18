@@ -262,6 +262,11 @@ pub fn parse_mentions(markdown: &str) -> Result<Vec<MentionTarget>, SpaceMessage
             continue;
         }
         let raw = &markdown[start..end];
+        let raw = if raw == "task:" {
+            raw
+        } else {
+            raw.trim_end_matches(':')
+        };
         let target = match raw {
             "all" => return Err(SpaceMessageValidationError::BroadcastNotAllowed),
             "owner" => MentionTarget::Owner,
@@ -311,6 +316,32 @@ mod tests {
                 MentionTarget::Admin,
                 MentionTarget::Handle("review-a".into()),
             ]
+        );
+    }
+
+    #[test]
+    fn colon_punctuation_after_a_mention_still_routes_or_rejects_it() {
+        let task = "ABCDEFGHJKMNPQRS";
+        let mentions = parse_mentions(&format!(
+            "@owner: blocked on credentials @admin: please approve @review-a: please review @task:{task}: please rebase"
+        ))
+        .unwrap();
+        assert_eq!(
+            mentions,
+            vec![
+                MentionTarget::Owner,
+                MentionTarget::Admin,
+                MentionTarget::Handle("review-a".into()),
+                MentionTarget::Task(TaskId::new(task).unwrap()),
+            ]
+        );
+        assert_eq!(
+            parse_mentions("@all: status update"),
+            Err(SpaceMessageValidationError::BroadcastNotAllowed)
+        );
+        assert_eq!(
+            parse_mentions("@task:"),
+            Err(SpaceMessageValidationError::InvalidTaskMention)
         );
     }
 

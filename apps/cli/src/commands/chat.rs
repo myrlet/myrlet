@@ -15,20 +15,10 @@ fn delivery_line(delivery: &MessageDelivery) -> String {
         Some(request_id) => format!(
             "{} -> {} ({})",
             delivery.target,
-            serde_json::to_value(delivery.outcome)
-                .ok()
-                .and_then(|value| value.as_str().map(str::to_owned))
-                .unwrap_or_default(),
+            delivery.outcome.as_str(),
             request_id
         ),
-        None => format!(
-            "{} -> {}",
-            delivery.target,
-            serde_json::to_value(delivery.outcome)
-                .ok()
-                .and_then(|value| value.as_str().map(str::to_owned))
-                .unwrap_or_default()
-        ),
+        None => format!("{} -> {}", delivery.target, delivery.outcome.as_str()),
     }
 }
 
@@ -45,7 +35,7 @@ pub(super) fn render_message<W: Write>(
             sanitize_terminal(message.space_id.as_str())
         )?;
         writeln!(out, "Message: message:{}", sanitize_terminal(&message.id))?;
-        writeln!(out, "SenderKind: {:?}", message.sender_kind)?;
+        writeln!(out, "SenderKind: {}", message.sender_kind.as_str())?;
         if let Some(task_id) = &message.task_id {
             writeln!(out, "FromTask: {task_id}")?;
         }
@@ -96,9 +86,9 @@ fn list<W: Write>(out: &mut W, page: &SpaceMessagePage, json: bool) -> Result<()
                 .collect();
             writeln!(
                 out,
-                "message:{}  {:?}  InInbox: {}  {}",
+                "message:{}  {}  InInbox: {}  {}",
                 sanitize_terminal(&message.id),
-                message.sender_kind,
+                message.sender_kind.as_str(),
                 message.in_inbox,
                 sanitize_terminal(&preview)
             )?;
