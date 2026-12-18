@@ -237,8 +237,8 @@ fn diagnostics_load_one_task_and_ignore_monitoring_tables() {
     assert_eq!(metric_reads, 0);
 }
 
-/// The wakeup scan pages through every queued Task exactly once in `(created_at_ms, id)`
-/// order, even when all Tasks share one `created_at_ms`, and reports the end of the queue.
+/// The wakeup scan pages through every queued Task exactly once in claim order, even when
+/// all Tasks share one `created_at_ms`, and reports the end of the queue.
 #[test]
 fn queued_scan_pages_every_task_once_in_keyset_order() {
     let conn = Connection::open_in_memory().unwrap();
@@ -247,7 +247,7 @@ fn queued_scan_pages_every_task_once_in_keyset_order() {
     seed(&conn, 0, 205, 1);
 
     let mut seen = Vec::new();
-    let mut cursor: Option<TaskCursor> = None;
+    let mut cursor: Option<QueuedCursor> = None;
     loop {
         let page = list_queued_tasks(&conn, cursor.as_ref(), 100).unwrap();
         seen.extend(page.tasks.iter().map(|(id, _)| id.to_string()));
@@ -266,6 +266,121 @@ fn queued_scan_pages_every_task_once_in_keyset_order() {
     let mut sorted = seen.clone();
     sorted.sort_unstable();
     assert_eq!(seen, sorted, "the scan preserves keyset order");
+}
+
+/// Insert one queued Task with an explicit priority and arrival instant.
+fn seed_prioritized(
+    conn: &Connection,
+    id: &TaskId,
+    priority: protocol::TaskPriority,
+    created_at_ms: i64,
+) {
+    let mut def = definition("prioritized");
+    def.priority = priority;
+    let tx = conn.unchecked_transaction().unwrap();
+    crate::tasks::insert_task(
+        &tx,
+        &crate::tasks::NewTask {
+            id,
+            root_task_id: id,
+            depth: 1,
+            owner_worker_id: None,
+            created_by_worker_id: None,
+        },
+        &def,
+        created_at_ms,
+    )
+    .unwrap();
+    let row = crate::task_row::load_task(&tx, id).unwrap();
+    crate::tasks::transition_task(&tx, &row, TaskStatus::Queued, created_at_ms).unwrap();
+    tx.commit().unwrap();
+}
+
+/// Queued Tasks scan and claim in `priority DESC, created_at_ms ASC, id ASC` order: high
+/// before normal before low, FIFO within one priority, and a `held` high Task with an
+/// unsatisfied dependency never appears.
+#[test]
+fn queued_scan_orders_priority_descending_then_fifo_and_skips_held() {
+    use protocol::TaskPriority;
+    let conn = Connection::open_in_memory().unwrap();
+    schema::initialize(&conn, false).unwrap();
+    let low = test_id("C", 0);
+    let normal_old = test_id("N", 0);
+    let normal_new = test_id("N", 1);
+    let high_old = test_id("H", 0);
+    let high_new = test_id("H", 1);
+    seed_prioritized(&conn, &low, TaskPriority::Low, 1);
+    seed_prioritized(&conn, &normal_old, TaskPriority::Normal, 2);
+    seed_prioritized(&conn, &high_old, TaskPriority::High, 3);
+    seed_prioritized(&conn, &normal_new, TaskPriority::Normal, 4);
+    seed_prioritized(&conn, &high_new, TaskPriority::High, 5);
+
+    // A held high-priority Task whose dependency is not finished stays out of the scan.
+    let blocked = test_id("B", 0);
+    let mut blocked_def = definition("blocked");
+    blocked_def.priority = TaskPriority::High;
+    let tx = conn.unchecked_transaction().unwrap();
+    crate::tasks::insert_task(
+        &tx,
+        &crate::tasks::NewTask {
+            id: &blocked,
+            root_task_id: &blocked,
+            depth: 1,
+            owner_worker_id: None,
+            created_by_worker_id: None,
+        },
+        &blocked_def,
+        0,
+    )
+    .unwrap();
+    crate::tasks::insert_task_dependencies(
+        &tx,
+        &blocked,
+        &[protocol::Dependency::finished(low.clone())],
+    )
+    .unwrap();
+    tx.commit().unwrap();
+
+    let expected = vec![
+        high_old.clone(),
+        high_new.clone(),
+        normal_old.clone(),
+        normal_new.clone(),
+        low.clone(),
+    ];
+    assert_eq!(
+        list_queued_tasks(&conn, None, 100)
+            .unwrap()
+            .tasks
+            .iter()
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>(),
+        expected
+    );
+    // Paging with a bounded page preserves the same order across pages.
+    let mut paged = Vec::new();
+    let mut cursor: Option<QueuedCursor> = None;
+    loop {
+        let page = list_queued_tasks(&conn, cursor.as_ref(), 2).unwrap();
+        paged.extend(page.tasks.iter().map(|(id, _)| id.clone()));
+        match page.next {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    assert_eq!(paged, expected);
+
+    let worker = WorkerId::new("0000000000000001").unwrap();
+    conn.execute(
+        "INSERT INTO workers (worker_id, token_sha256, revoked, approval, permission_tier, created_at_ms) \
+         VALUES (?1, 'x', 0, 'approved', 'worker', 0)",
+        [worker.as_str()],
+    )
+    .unwrap();
+    assert_eq!(
+        claimable_for_worker(&conn, &worker, Some(&inventory(&[])), 100).unwrap(),
+        expected
+    );
 }
 
 fn inventory(capabilities: &[&str]) -> protocol::WorkerInventory {

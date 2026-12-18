@@ -35,6 +35,7 @@ function summary(
     dependencies: [],
     blockedBy: [],
     spaceId: "general",
+    priority: "normal",
     title,
     kind: "execution",
     status,

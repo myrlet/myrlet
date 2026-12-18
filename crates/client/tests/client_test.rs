@@ -554,6 +554,7 @@ async fn valid_ids_and_capability_names_still_reach_the_hub() {
                         "revoked": false,
                         "approval": "approved",
                         "permissionTier": "owner",
+                        "draining": false,
                         "lastSeenAtMs": 1,
                         "activeTasks": 0,
                         "inventory": null,
@@ -736,7 +737,8 @@ async fn worker_update_and_capabilities_use_the_contract_routes() {
                     Json(json!({
                         "workerId": "0000000000000000",
                         "permissionTier": "owner",
-                        "name": "builder"
+                        "name": "builder",
+                        "draining": false
                     }))
                 },
             ),
@@ -775,6 +777,7 @@ async fn worker_update_and_capabilities_use_the_contract_routes() {
             &WorkerUpdateRequest {
                 permission_tier: Some(PermissionTier::Owner),
                 name: Some("builder".into()),
+                draining: Some(true),
             },
         )
         .await
@@ -787,6 +790,7 @@ async fn worker_update_and_capabilities_use_the_contract_routes() {
     let body: Value = serde_json::from_str(recorded.2.as_deref().unwrap()).unwrap();
     assert_eq!(body["permissionTier"], "owner");
     assert_eq!(body["name"], "builder");
+    assert_eq!(body["draining"], true);
     assert!(body.get("roles").is_none());
 
     let list = client.list_capabilities().await.unwrap();

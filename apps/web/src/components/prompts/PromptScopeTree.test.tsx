@@ -20,6 +20,7 @@ function worker(workerId: string, name: string): WorkerRecord {
     revoked: false,
     approval: "approved",
     permissionTier: "worker",
+    draining: false,
     activeTasks: 0,
     name,
     inventory: null,

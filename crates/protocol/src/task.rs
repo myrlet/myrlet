@@ -290,6 +290,53 @@ wire_tokens! {
     }
 }
 
+/// Claim ordering priority (`task-model.md#task-priority`): a `high` Task is claimed before
+/// a `normal` (default) one, and `normal` before `low`. Omitted on the wire means `normal`.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum TaskPriority {
+    Low,
+    #[default]
+    Normal,
+    High,
+}
+
+wire_tokens! {
+    TaskPriority {
+        Low => "low",
+        Normal => "normal",
+        High => "high",
+    }
+}
+
+impl TaskPriority {
+    /// Numeric rank stored in the `tasks.priority` column for claim ordering.
+    pub fn rank(self) -> i64 {
+        match self {
+            Self::Low => 0,
+            Self::Normal => 1,
+            Self::High => 2,
+        }
+    }
+
+    /// The priority for a stored numeric rank; an unknown rank is corrupt storage.
+    pub fn from_rank(rank: i64) -> Option<Self> {
+        match rank {
+            0 => Some(Self::Low),
+            1 => Some(Self::Normal),
+            2 => Some(Self::High),
+            _ => None,
+        }
+    }
+
+    /// Whether `self` is the omitted/default token, so the wire omits it.
+    pub(crate) fn is_normal(&self) -> bool {
+        *self == Self::Normal
+    }
+}
+
 impl CompletionPolicy {
     /// Whether this interactive Executor kind can honor the policy. Manual completion needs
     /// a native bidirectional interface; the plain `process` executor is non-interactive.
@@ -513,6 +560,7 @@ impl<R: std::fmt::Display> std::fmt::Display for Dependency<R> {
 #[derive(Debug, Clone, Default)]
 pub struct TaskDefinitionPresence {
     pub space_id: bool,
+    pub priority: bool,
     pub routing_required_capabilities: bool,
     pub routing_preferred_worker_id: bool,
     pub routing_preferred_executor_kind: bool,
@@ -535,6 +583,7 @@ impl TaskDefinitionPresence {
     pub fn all_present() -> Self {
         Self {
             space_id: true,
+            priority: true,
             routing_required_capabilities: true,
             routing_preferred_worker_id: true,
             routing_preferred_executor_kind: true,
@@ -596,6 +645,8 @@ struct TaskDefinitionWire<R> {
     #[serde(default, deserialize_with = "present_non_null")]
     space_id: Option<SpaceId>,
     #[serde(default)]
+    priority: Option<TaskPriority>,
+    #[serde(default)]
     tags: Vec<String>,
     title: String,
     #[serde(default)]
@@ -632,6 +683,9 @@ pub struct TaskDefinition<R = TaskId> {
     pub dependencies: Vec<Dependency<R>>,
     #[serde(default = "default_space_id")]
     pub space_id: SpaceId,
+    /// Claim ordering priority; omitted means `normal`.
+    #[serde(default, skip_serializing_if = "TaskPriority::is_normal")]
+    pub priority: TaskPriority,
     #[serde(default)]
     pub tags: Vec<String>,
     pub title: String,
@@ -672,6 +726,7 @@ where
             .transpose()?;
         let mut presence = TaskDefinitionPresence {
             space_id: wire.space_id.is_some(),
+            priority: wire.priority.is_some(),
             ..Default::default()
         };
         let mut routing = TaskRouting::default();
@@ -715,6 +770,7 @@ where
             source_task_id: wire.source_task_id,
             dependencies: wire.dependencies,
             space_id: wire.space_id.unwrap_or_else(default_space_id),
+            priority: wire.priority.unwrap_or_default(),
             tags: wire.tags,
             title: wire.title,
             prompt: wire.prompt,
@@ -758,6 +814,9 @@ impl<R: Serialize> TaskDefinition<R> {
         };
         if !self.presence.space_id {
             object.remove("spaceId");
+        }
+        if !self.presence.priority {
+            object.remove("priority");
         }
         let routing_empty = match object
             .get_mut("routing")
@@ -829,6 +888,7 @@ impl<R: AsRef<str>> TaskDefinition<R> {
     fn validate_executable(&self) -> Result<(), TaskValidationError> {
         if self.kind == TaskKind::Coordination
             && (!self.dependencies.is_empty()
+                || self.priority != TaskPriority::Normal
                 || self.execution != TaskExecution::default()
                 || self.routing != TaskRouting::default()
                 || self.role.is_some()
@@ -1148,6 +1208,7 @@ mod tests {
             source_task_id: None,
             dependencies: Vec::new(),
             space_id: default_space_id(),
+            priority: TaskPriority::Normal,
             tags: Vec::new(),
             input: None,
             expected_output: None,

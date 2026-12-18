@@ -12,6 +12,7 @@ fn request(tier: Option<PermissionTier>, name: Option<&str>) -> WorkerUpdateRequ
     WorkerUpdateRequest {
         permission_tier: tier,
         name: name.map(str::to_owned),
+        ..Default::default()
     }
 }
 

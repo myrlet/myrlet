@@ -73,6 +73,18 @@ fn the_snapshot_task_page_uses_the_created_index_and_never_sorts() {
 }
 
 #[test]
+fn the_queued_claim_scan_uses_the_priority_index_and_never_sorts() {
+    let conn = in_memory_connection().unwrap();
+    seed_tasks(&conn, 200);
+    let plan = plan_text(store::reads::explain_queued_scan(&conn).unwrap());
+    assert!(plan.contains("idx_tasks_queued_order"), "{plan}");
+    assert!(
+        !plan.contains("USE TEMP B-TREE FOR ORDER BY"),
+        "the queued claim scan must not sort: {plan}"
+    );
+}
+
+#[test]
 fn the_archival_sweep_uses_the_partial_terminal_index() {
     let conn = in_memory_connection().unwrap();
     seed_tasks(&conn, 200);

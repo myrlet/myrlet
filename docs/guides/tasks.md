@@ -82,11 +82,14 @@ Common submission options:
 | Soft routing | `--preferred-executor-kind claude\|codex\|pi\|acp\|process` |
 | Harness model | `--preferred-model <model>` (omit for the Harness default) |
 | Completion policy | `--completion-policy auto\|manual` |
+| Claim priority | `--priority high\|normal\|low` (default `normal`) |
 | A full definition file | `--file task.json` |
 
 `--preferred-model` is passed unchanged to the Harness that runs the Task. Worker inventory advertises the operator-maintained model lists per Executor, but the list is advisory: an explicit value that is not advertised is still accepted, and no fallback or validation against the advertised list occurs. Inspect a Worker with `myrlet show worker:<worker-id>` (add `--json` for the same inventory as structured data).
 
 Use a fresh idempotency key for a new request. Repeating the exact request with the same key returns the original receipt; a different caller reusing that key performs its own operation. Task writes print a receipt (`id`, `status`, `ownerWorkerId`), not the Task; read the current state with `show`.
+
+A higher-priority ready Task is hinted and claimed before lower-priority ones, and Tasks of the same priority keep FIFO arrival order. Priority never overrides dependency readiness: a `held` Task stays unclaimable regardless of priority, and an already-claimed Task is never preempted. There is no priority aging or starvation guarantee. `list tasks` and `show` display the priority; see [Task Priority](../architecture/task-model.md#task-priority).
 
 ## Continue work across Rounds
 
@@ -181,6 +184,7 @@ While a Task is `draft`, `held`, or `queued`, you may change its definition or d
 ```bash
 myrlet --json update '<task-id>' --depends-on '<other-id>'
 myrlet --json update '<task-id>' --title 'New title'
+myrlet --json update '<task-id>' --priority high
 myrlet --json update '<task-id>' --capability gpu --capability docker
 myrlet --json update '<task-id>' --clear-capabilities
 myrlet --json update '<task-id>' --clear-preferred-worker

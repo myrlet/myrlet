@@ -275,3 +275,51 @@ async fn submit_role_and_handle_are_sent_and_reserved_handles_fail_locally() {
         "invalid handles must not reach the Hub"
     );
 }
+
+#[tokio::test]
+async fn role_priority_flag_is_sent_and_displayed() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+
+    let _ = ok(
+        &[
+            "create",
+            "role:reviewer",
+            "--description",
+            "Reviews changes",
+            "--priority",
+            "high",
+        ],
+        &url,
+    )
+    .await;
+    let recorded = hub.all().pop().unwrap();
+    assert_eq!(recorded.method, "PUT");
+    assert_eq!(recorded.body["priority"], "high");
+
+    let _ = ok(
+        &[
+            "update",
+            "role:pr-reviewer",
+            "--description",
+            "Updated",
+            "--priority",
+            "low",
+        ],
+        &url,
+    )
+    .await;
+    let recorded = hub.all().pop().unwrap();
+    assert_eq!(recorded.method, "PUT");
+    assert_eq!(recorded.body["priority"], "low");
+
+    // The role fixture omits the priority, so the displayed default is normal.
+    let (show, _) = ok(&["show", "role:pr-reviewer"], &url).await;
+    assert!(show.contains("Priority: normal"), "{show}");
+
+    let before = hub.all().len();
+    let (code, _, err) = ok_err(&["create", "role:reviewer", "--priority", "urgent"], &url).await;
+    assert_eq!(code, ExitCode::from(2u8), "{err}");
+    assert!(err.contains("--priority"), "{err}");
+    assert_eq!(hub.all().len(), before);
+}

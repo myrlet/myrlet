@@ -44,6 +44,7 @@ pub(super) async fn update<W: Write>(
         id,
         permission_tier,
         name,
+        draining,
     } = command
     else {
         return Err(CliError::Runtime(
@@ -53,6 +54,7 @@ pub(super) async fn update<W: Write>(
     let request = WorkerUpdateRequest {
         permission_tier,
         name,
+        draining,
     };
     let response = client
         .update_worker(&parse_worker_id(&id)?, &request)

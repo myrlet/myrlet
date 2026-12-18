@@ -51,15 +51,16 @@ fn inventory_line(inventory: Option<&WorkerInventory>) -> String {
 pub fn worker_list<W: Write>(out: &mut W, response: &WorkerListResponse) -> io::Result<()> {
     writeln!(
         out,
-        "WORKER | TIER | APPROVAL | ONLINE | ACTIVE | NAME | UNKNOWN-CAPABILITIES"
+        "WORKER | TIER | APPROVAL | DRAINING | ONLINE | ACTIVE | NAME | UNKNOWN-CAPABILITIES"
     )?;
     for worker in &response.workers {
         writeln!(
             out,
-            "{:<20} {:<6} {:<8} {:<6} {:>6}  {}  {}",
+            "{:<20} {:<6} {:<8} {:<8} {:<6} {:>6}  {}  {}",
             worker.worker_id,
             worker.permission_tier.as_str(),
             approval_label(worker.approval),
+            worker.draining,
             worker.online,
             worker.active_tasks,
             optional(worker.name.as_ref()),
@@ -76,6 +77,7 @@ pub fn worker_detail<W: Write>(out: &mut W, detail: &WorkerDetailView) -> io::Re
     writeln!(out, "Name: {}", optional(worker.name.as_ref()))?;
     writeln!(out, "PermissionTier: {}", worker.permission_tier.as_str())?;
     writeln!(out, "Approval: {}", approval_label(worker.approval))?;
+    writeln!(out, "Draining: {}", worker.draining)?;
     writeln!(out, "Online: {}", worker.online)?;
     writeln!(out, "Revoked: {}", worker.revoked)?;
     writeln!(
@@ -121,6 +123,7 @@ pub fn worker_updated<W: Write>(out: &mut W, response: &WorkerUpdateResponse) ->
     writeln!(out, "Worker: {}", response.worker_id)?;
     writeln!(out, "PermissionTier: {}", response.permission_tier.as_str())?;
     writeln!(out, "Name: {}", optional(response.name.as_ref()))?;
+    writeln!(out, "Draining: {}", response.draining)?;
     Ok(())
 }
 

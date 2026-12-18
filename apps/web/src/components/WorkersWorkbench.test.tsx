@@ -95,6 +95,7 @@ function Harness({
                 workerId,
                 permissionTier: request.permissionTier ?? "worker",
                 name: request.name ?? null,
+                draining: request.draining ?? false,
               }) satisfies WorkerUpdateResponse)
           }
           onFetchWorkerDetail={async (workerId) => workerDetail(worker({ workerId }))}
@@ -225,6 +226,7 @@ describe("Workers administration", () => {
         workerId,
         permissionTier: request.permissionTier ?? "worker",
         name: request.name ?? null,
+        draining: request.draining ?? false,
       }),
     );
     render(

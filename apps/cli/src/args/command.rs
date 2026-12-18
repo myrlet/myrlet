@@ -317,6 +317,7 @@ pub enum CreateCommand {
         title: String,
         prompt: Option<String>,
         space_id: Option<protocol::SpaceId>,
+        priority: protocol::TaskPriority,
     },
     /// One Role blueprint read from --file or built from role flags.
     Role {
@@ -357,6 +358,7 @@ pub enum UpdateCommand {
         idempotency_key: Option<String>,
         dependencies: Option<Vec<protocol::Dependency>>,
         space_id: Option<protocol::SpaceId>,
+        priority: Option<protocol::TaskPriority>,
         title: Option<String>,
         prompt: Option<String>,
         routing: Box<TaskRoutingUpdate>,
@@ -376,6 +378,7 @@ pub enum UpdateCommand {
         id: String,
         permission_tier: Option<PermissionTier>,
         name: Option<String>,
+        draining: Option<bool>,
     },
     Space {
         id: String,
@@ -454,6 +457,7 @@ pub enum TasksCommand {
         definition: Option<Box<protocol::TaskDefinition>>,
         role: Option<protocol::RoleName>,
         handle: Option<protocol::TaskHandle>,
+        priority: Option<protocol::TaskPriority>,
     },
     /// Manually release an existing draft Task.
     Trigger {

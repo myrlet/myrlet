@@ -263,22 +263,41 @@ pub(crate) fn eligibility(
     })
 }
 
-/// The oldest `queued` Tasks in `(created_at_ms, id)` order, starting strictly after a
-/// cursor. Both the claimable scan and the wakeup scan page over exactly this order.
-const QUEUED_KEYSET_SQL: &str =
-    "SELECT id, created_at_ms, definition_json, title, space_id, parent_task_id, source_task_id, handle \
-     FROM tasks WHERE status = 'queued' \
-     AND created_at_ms >= ?1 AND (created_at_ms > ?1 OR id > ?2) \
-     ORDER BY created_at_ms ASC, id ASC LIMIT ?3";
+/// Position in the queued claim/wakeup scan order
+/// `(priority DESC, created_at_ms ASC, id ASC)`; the scan resumes strictly after it.
+///
+/// This is Hub-internal scheduling state, never a wire cursor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedCursor {
+    pub priority_rank: i64,
+    pub created_at_ms: i64,
+    pub id: TaskId,
+}
 
-/// Bounds for [`QUEUED_KEYSET_SQL`]; an empty cursor starts before every Task.
-fn queued_keyset_bounds(after: Option<&TaskCursor>) -> (i64, &str) {
-    after.map_or((i64::MIN, ""), |cursor| {
-        (cursor.created_at_ms, cursor.id.as_str())
+/// Queued Tasks in claim order — higher priority first, then FIFO `(created_at_ms, id)` —
+/// starting strictly after a cursor. Both the claimable scan and the wakeup scan page over
+/// exactly this order.
+const QUEUED_KEYSET_SQL: &str =
+    "SELECT id, created_at_ms, definition_json, title, space_id, parent_task_id, \
+             source_task_id, handle, priority \
+     FROM tasks WHERE status = 'queued' \
+     AND (priority < ?1 OR (priority = ?1 AND (created_at_ms > ?2 \
+          OR (created_at_ms = ?2 AND id > ?3)))) \
+     ORDER BY priority DESC, created_at_ms ASC, id ASC LIMIT ?4";
+
+/// Bounds for [`QUEUED_KEYSET_SQL`]; an empty cursor starts before every queued Task.
+fn queued_keyset_bounds(after: Option<&QueuedCursor>) -> (i64, i64, &str) {
+    after.map_or((i64::MAX, i64::MIN, ""), |cursor| {
+        (
+            cursor.priority_rank,
+            cursor.created_at_ms,
+            cursor.id.as_str(),
+        )
     })
 }
 
 /// Rebuild one queued Task's definition from the stored payload and its dedicated columns.
+#[allow(clippy::too_many_arguments)]
 fn queued_definition(
     raw: &str,
     title: &str,
@@ -286,7 +305,10 @@ fn queued_definition(
     parent_task_id: Option<String>,
     source_task_id: Option<String>,
     handle: Option<String>,
+    priority_rank: i64,
 ) -> Result<protocol::TaskDefinition, StoreError> {
+    let priority = protocol::TaskPriority::from_rank(priority_rank)
+        .ok_or_else(|| StoreError::corrupt("stored queued Task priority rank is out of range"))?;
     let parent_task_id = parent_task_id
         .map(|raw| stored_id("tasks.parent_task_id", raw))
         .transpose()?;
@@ -305,18 +327,20 @@ fn queued_definition(
         title,
         &space_id,
         handle.as_ref(),
+        priority,
         parent_task_id.as_ref(),
         source_task_id.as_ref(),
     )
 }
 
-/// Oldest `queued` Tasks this Worker's latest inventory could run, bounded by `limit`.
+/// Claimable `queued` Tasks this Worker's latest inventory could run, in claim order, bounded
+/// by `limit`.
 ///
-/// Hard capability filtering happens before the limit: a keyset scan walks `queued` Tasks
-/// in `(createdAtMs, id)` order, filters each batch, and collects eligible IDs until
-/// `limit` is reached or the queued set is exhausted. Older eligible Tasks are therefore
-/// never hidden behind an ineligible prefix. A corrupt stored definition is an error, never
-/// a silently skipped Task.
+/// Hard capability filtering happens before the limit: a keyset scan walks `queued` Tasks in
+/// claim order (priority descending, then FIFO `(createdAtMs, id)`), filters each batch, and
+/// collects eligible IDs until `limit` is reached or the queued set is exhausted. Higher
+/// priority and older eligible Tasks are therefore never hidden behind an ineligible prefix.
+/// A corrupt stored definition is an error, never a silently skipped Task.
 pub fn claimable_for_worker(
     conn: &Connection,
     worker_id: &WorkerId,
@@ -334,11 +358,11 @@ pub fn claimable_for_worker(
     let batch = i64::try_from(CLAIM_SCAN_BATCH.max(limit)).unwrap_or(i64::MAX);
     let mut stmt = conn.prepare(QUEUED_KEYSET_SQL)?;
     let mut claimable = Vec::new();
-    let mut cursor: Option<TaskCursor> = None;
+    let mut cursor: Option<QueuedCursor> = None;
     loop {
-        let (after_ms, after_id) = queued_keyset_bounds(cursor.as_ref());
+        let (after_priority, after_ms, after_id) = queued_keyset_bounds(cursor.as_ref());
         let rows = stmt
-            .query_map(params![after_ms, after_id, batch], |row| {
+            .query_map(params![after_priority, after_ms, after_id, batch], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, i64>(1)?,
@@ -348,14 +372,33 @@ pub fn claimable_for_worker(
                     row.get::<_, Option<String>>(5)?,
                     row.get::<_, Option<String>>(6)?,
                     row.get::<_, Option<String>>(7)?,
+                    row.get::<_, i64>(8)?,
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
         let exhausted = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch;
-        for (id, created_at_ms, definition_json, title, space_id, parent, source, handle) in rows {
+        for (
+            id,
+            created_at_ms,
+            definition_json,
+            title,
+            space_id,
+            parent,
+            source,
+            handle,
+            priority_rank,
+        ) in rows
+        {
             let task_id: TaskId = stored_id("tasks.id", id)?;
-            let definition =
-                queued_definition(&definition_json, &title, space_id, parent, source, handle)?;
+            let definition = queued_definition(
+                &definition_json,
+                &title,
+                space_id,
+                parent,
+                source,
+                handle,
+                priority_rank,
+            )?;
             let allowed = match accessible.get(&definition.space_id) {
                 Some(allowed) => *allowed,
                 None => {
@@ -375,7 +418,8 @@ pub fn claimable_for_worker(
                     return Ok(claimable);
                 }
             }
-            cursor = Some(TaskCursor {
+            cursor = Some(QueuedCursor {
+                priority_rank,
                 created_at_ms,
                 id: task_id,
             });
@@ -387,24 +431,30 @@ pub fn claimable_for_worker(
     Ok(claimable)
 }
 
-/// Oldest `queued` Tasks with their immutable definition, for wakeup scheduling.
+/// One bounded page of `queued` Tasks in claim order, with their immutable definition, for
+/// wakeup scheduling.
 ///
-/// The scan reads at most `limit` Tasks strictly after `after` — another Task's
-/// `(created_at_ms, id)` keyset cursor — so repeated scans advance through the queue instead
-/// of re-reading the same first page. `None` starts at the oldest Task. Returned with the
-/// page is the cursor the *next* scan should resume from: `Some` while a further page exists,
-/// `None` once the queue is exhausted, which tells the caller to wrap to the beginning.
+/// The scan reads at most `limit` Tasks strictly after `after` — a [`QueuedCursor`] — so
+/// repeated scans advance through the queue instead of re-reading the same first page.
+/// `None` starts at the highest-priority oldest Task. Returned with the page is the cursor
+/// the *next* scan should resume from: `Some` while a further page exists, `None` once the
+/// queue is exhausted, which tells the caller to wrap to the beginning.
 pub fn list_queued_tasks(
     conn: &Connection,
-    after: Option<&TaskCursor>,
+    after: Option<&QueuedCursor>,
     limit: usize,
 ) -> Result<QueuedPage, StoreError> {
     let mut stmt = conn.prepare(QUEUED_KEYSET_SQL)?;
     // Fetch one extra row to learn whether a further page exists without a second query.
     let fetch = limit.saturating_add(1);
-    let (after_ms, after_id) = queued_keyset_bounds(after);
+    let (after_priority, after_ms, after_id) = queued_keyset_bounds(after);
     let rows = stmt.query_map(
-        params![after_ms, after_id, i64::try_from(fetch).unwrap_or(i64::MAX)],
+        params![
+            after_priority,
+            after_ms,
+            after_id,
+            i64::try_from(fetch).unwrap_or(i64::MAX)
+        ],
         |row| {
             Ok((
                 row.get::<_, String>(0)?,
@@ -415,16 +465,41 @@ pub fn list_queued_tasks(
                 row.get::<_, Option<String>>(5)?,
                 row.get::<_, Option<String>>(6)?,
                 row.get::<_, Option<String>>(7)?,
+                row.get::<_, i64>(8)?,
             ))
         },
     )?;
-    let mut page: Vec<(TaskCursor, protocol::TaskDefinition)> = Vec::new();
+    let mut page: Vec<(QueuedCursor, protocol::TaskDefinition)> = Vec::new();
     for row in rows {
-        let (id, created_at_ms, definition_json, title, space_id, parent, source, handle) = row?;
+        let (
+            id,
+            created_at_ms,
+            definition_json,
+            title,
+            space_id,
+            parent,
+            source,
+            handle,
+            priority_rank,
+        ) = row?;
         let id = stored_id("tasks.id", id)?;
-        let definition =
-            queued_definition(&definition_json, &title, space_id, parent, source, handle)?;
-        page.push((TaskCursor { created_at_ms, id }, definition));
+        let definition = queued_definition(
+            &definition_json,
+            &title,
+            space_id,
+            parent,
+            source,
+            handle,
+            priority_rank,
+        )?;
+        page.push((
+            QueuedCursor {
+                priority_rank,
+                created_at_ms,
+                id,
+            },
+            definition,
+        ));
     }
     let more = page.len() > limit;
     page.truncate(limit);
@@ -441,12 +516,72 @@ pub fn list_queued_tasks(
     })
 }
 
+/// Claim-order positions of the given Tasks that are currently `queued`.
+///
+/// Non-queued and missing IDs are absent from the result. The lookup is chunked by
+/// [`PARAM_CHUNK`], so a bounded set of changed Tasks costs one statement per chunk.
+pub fn queued_positions(
+    conn: &Connection,
+    task_ids: &[TaskId],
+) -> Result<Vec<QueuedCursor>, StoreError> {
+    let mut positions = Vec::new();
+    for chunk in task_ids.chunks(PARAM_CHUNK) {
+        let marks = batch::placeholders(chunk.len());
+        let sql = format!(
+            "SELECT id, priority, created_at_ms FROM tasks \
+             WHERE status = 'queued' AND id IN ({marks})"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(
+            rusqlite::params_from_iter(chunk.iter().map(TaskId::as_str)),
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
+        )?;
+        for row in rows {
+            let (raw_id, priority_rank, created_at_ms) = row?;
+            if protocol::TaskPriority::from_rank(priority_rank).is_none() {
+                return Err(StoreError::corrupt(
+                    "stored queued Task priority rank is out of range",
+                ));
+            }
+            positions.push(QueuedCursor {
+                priority_rank,
+                created_at_ms,
+                id: stored_id("tasks.id", raw_id)?,
+            });
+        }
+    }
+    Ok(positions)
+}
+
 /// One bounded page of the wakeup scan: the Tasks and where a following scan resumes.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct QueuedPage {
     pub tasks: Vec<(TaskId, protocol::TaskDefinition)>,
     /// The cursor for the next page; `None` when the queue is exhausted.
-    pub next: Option<TaskCursor>,
+    pub next: Option<QueuedCursor>,
+}
+
+/// `EXPLAIN QUERY PLAN` for the queued claim/wakeup scan.
+///
+/// Test-only performance guard: the plan must use `idx_tasks_queued_order` for the
+/// `(priority DESC, created_at_ms ASC, id ASC)` order instead of sorting every queued Task.
+#[cfg(any(test, feature = "test-support"))]
+pub fn explain_queued_scan(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {QUEUED_KEYSET_SQL}"))?;
+    let rows = stmt.query_map(params![i64::MAX, i64::MIN, "", i64::MAX], |row| {
+        row.get::<_, String>(3)
+    })?;
+    let mut plan = Vec::new();
+    for row in rows {
+        plan.push(row?);
+    }
+    Ok(plan)
 }
 
 #[cfg(test)]

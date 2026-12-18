@@ -40,6 +40,17 @@ There is **no separate dispatch step**: `submit` authorizes a Task for execution
 
 While a Task is `draft`, `held`, or `queued` (unclaimed), any `TaskDefinition` field or `dependencies` may be edited (`PATCH /v1/tasks/{id}`) by an Owner-tier Worker or the Admin, except `kind`, `parentTaskId`, `sourceTaskId`, and `clientRef`, which are immutable. A Worker-tier credential is refused with a tier denial; Task owner assignment is coordination metadata and never gates an edit.
 
+## Task Priority
+
+A Task has one claim-order **priority**: `high`, `normal`, or `low`. `normal` is the default and an omitted wire field; an unknown value is `400 InvalidInput`. The value lives in the dedicated `tasks.priority` column as a numeric rank (`0` low, `1` normal, `2` high), never duplicated in the stored definition JSON.
+
+- **Claim order**: the Hub's wakeup scan and the distinct claim-admission scans (`claimableTaskIds`) visit ready `queued` Tasks in `priority DESC, created_at_ms ASC, id ASC` order — `high` before `normal` before `low`, and strict FIFO arrival order within one priority. The order decides which ready Task is hinted first; a claim still commits only for one named Task.
+- **Readiness is not negotiable**: a `held` Task whose dependency condition is unsatisfied is never in the claim order regardless of priority. Priority never satisfies a dependency, and an already-claimed Task is never preempted or reordered by a higher-priority submission.
+- **No aging or guarantees**: there is no priority aging, weighted score, deadline, reservation, starvation bound, or per-Space priority. A queued `low` Task waits while any eligible `high` or `normal` Task is ahead of it.
+- **Editing**: `priority` is an ordinary editable `TaskDefinition` field while the Task is unclaimed (`PATCH /v1/tasks/{id}`), and fixed once the Task is claimed. A draft keeps its priority when triggered; a business retry copies it with the rest of the definition.
+- **Role default**: a [Role](collaboration.md#roles-and-readable-handles) may set a default `priority`; submit-time resolution applies it only when the submitted Task omits `priority`. An explicit submit value (including explicit `normal`) wins.
+- **Coordination**: a coordination group has no scheduling priority; a non-`normal` `priority` on `kind: "coordination"` is `400 InvalidInput`.
+
 ## Draft Capture and Manual Trigger
 
 A `draft` is a normal Task row with a stable Task ID and the stored `draft` status. It uses the ordinary Task read visibility, edit, and cancellation rules, and any Owner-tier Worker or the Admin may edit or trigger it. Draft creation and editing validate every `TaskDefinition` bound except that a blank `prompt` is allowed while it remains a draft. The draft is not executable until an edit supplies a complete definition and it is triggered.
@@ -129,7 +140,7 @@ Client-supplied fields may be changed only by the pending edits above. `kind`, `
 
 - **Kind**: `kind` (`execution` by default, or `coordination`; see [Coordination-only Parents](#coordination-only-parents)).
 - **Relationships**: `parentTaskId`, `sourceTaskId`, `dependencies` (structured sibling edges `{ taskId, condition }`, each condition `finished` or `idle`).
-- **Classification**: `spaceId` (stable identifier of an existing [Space](spaces.md), default `"general"`, retrieval/filter and Prompt scope), `tags` (unchanged, independent free-form labels), optional readable `handle` (1–32 lowercase ASCII letters, digits, or `-`, beginning and ending alphanumeric; reserved words `owner`, `admin`, `all`, and `task` are invalid input; unique per Space across non-terminal Tasks).
+- **Classification**: `spaceId` (stable identifier of an existing [Space](spaces.md), default `"general"`, retrieval/filter and Prompt scope), optional claim-order `priority` (`high`/`normal`/`low`, default `normal`; see [Task Priority](#task-priority)), `tags` (unchanged, independent free-form labels), optional readable `handle` (1–32 lowercase ASCII letters, digits, or `-`, beginning and ending alphanumeric; reserved words `owner`, `admin`, `all`, and `task` are invalid input; unique per Space across non-terminal Tasks).
 - **Role blueprint**: optional submit-time `role` names a [Role](collaboration.md#roles-and-readable-handles); the Hub resolves its defaults into this definition before persistence. The resulting Task is an ordinary immutable snapshot, and later Role edits or deletion never mutate it.
 - **Instruction**: `title`, `prompt`, optional `input`, `expectedOutput`, `externalReferences`, `metadata`.
 - **Routing**: `requiredCapabilities` (each must name a Hub-listed capability, see [Authorization — Capability list](authorization.md#capability-list)) and Slot choice are **hard** constraints; `preferredWorkerId` and `preferredExecutorKind` are **soft** preferences the Hub never uses to block a claim.

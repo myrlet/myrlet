@@ -219,6 +219,7 @@ fn a_refused_pair_is_skipped_until_the_context_changes() {
             .into_iter()
             .collect(),
         context_changed: changed,
+        queued_changed: HashSet::new(),
     };
     let chosen = |scheduler: &Scheduler| {
         let refs: Vec<&SchedulingWorker> = workers.iter().collect();
@@ -258,7 +259,8 @@ fn a_recent_hint_is_not_repeated() {
 fn a_wrap_forgets_only_tasks_the_sweep_did_not_find() {
     let first = TaskId::new("0000000000000001").unwrap();
     let second = TaskId::new("0000000000000002").unwrap();
-    let cursor = TaskCursor {
+    let cursor = QueuedCursor {
+        priority_rank: 1,
         created_at_ms: 1,
         id: first.clone(),
     };
@@ -280,4 +282,105 @@ fn a_wrap_forgets_only_tasks_the_sweep_did_not_find() {
     scheduler.advance(None);
     assert!(!scheduler.tasks.contains_key(&first));
     assert!(scheduler.tasks.contains_key(&second));
+}
+
+fn queued_cursor(priority_rank: i64, created_at_ms: i64, id: &str) -> QueuedCursor {
+    QueuedCursor {
+        priority_rank,
+        created_at_ms,
+        id: TaskId::new(id).unwrap(),
+    }
+}
+
+/// Claim order is `priority DESC, created_at_ms ASC, id ASC`: a higher priority or an older
+/// Task sorts at or before a cursor, and a newer Task at the same priority sorts after it.
+#[test]
+fn claim_order_comparison_follows_priority_then_fifo() {
+    let normal_at_ten = queued_cursor(1, 10, "0000000000000002");
+    assert!(claim_order_at_or_before(
+        &queued_cursor(2, 999, "0000000000000009"),
+        &normal_at_ten
+    ));
+    assert!(claim_order_at_or_before(
+        &queued_cursor(1, 10, "0000000000000001"),
+        &normal_at_ten
+    ));
+    assert!(claim_order_at_or_before(
+        &queued_cursor(1, 10, "0000000000000002"),
+        &normal_at_ten
+    ));
+    assert!(!claim_order_at_or_before(
+        &queued_cursor(1, 10, "0000000000000003"),
+        &normal_at_ten
+    ));
+    assert!(!claim_order_at_or_before(
+        &queued_cursor(1, 11, "0000000000000001"),
+        &normal_at_ten
+    ));
+    assert!(!claim_order_at_or_before(
+        &queued_cursor(0, 1, "0000000000000001"),
+        &normal_at_ten
+    ));
+}
+
+async fn submit_queued(
+    state: &HubState,
+    key: &str,
+    priority: protocol::TaskPriority,
+    created_at_ms: i64,
+) -> TaskId {
+    let mut definition = definition();
+    definition.priority = priority;
+    state
+        .store
+        .create_task(
+            key.to_string(),
+            definition,
+            store::access::Coordinator::Admin,
+            created_at_ms,
+        )
+        .await
+        .unwrap()
+        .0
+        .id
+}
+
+/// A created or reprioritized queued Task that now sorts at or before the resume cursor
+/// rewinds the scan to the head of the claim order; one that sorts after it, or is not
+/// queued, leaves the continuation unchanged.
+#[tokio::test]
+async fn a_changed_queued_task_before_the_cursor_rewinds_the_scan() {
+    let (_home, state) = test_state();
+    let cursor = queued_cursor(1, 100, "0000000000000002");
+    let mut scheduler = Scheduler {
+        after: Some(cursor.clone()),
+        ..Scheduler::default()
+    };
+
+    // A new high-priority Task sorts before a normal cursor.
+    let high = submit_queued(&state, "high", protocol::TaskPriority::High, 200).await;
+    scheduler
+        .rewind_if_reordered(&state, &HashSet::from([high]))
+        .await;
+    assert_eq!(scheduler.after, None, "a higher-priority Task rewinds");
+
+    // A Task that sorts after the cursor or is not queued keeps the continuation.
+    scheduler.after = Some(cursor.clone());
+    let late_normal =
+        submit_queued(&state, "late-normal", protocol::TaskPriority::Normal, 300).await;
+    let low = submit_queued(&state, "low", protocol::TaskPriority::Low, 1).await;
+    let missing = TaskId::new("0000000000000009").unwrap();
+    scheduler
+        .rewind_if_reordered(&state, &HashSet::from([late_normal, low, missing]))
+        .await;
+    assert_eq!(scheduler.after, Some(cursor));
+
+    // No resume cursor means there is nothing to rewind.
+    scheduler.after = None;
+    let older_normal =
+        submit_queued(&state, "older-normal", protocol::TaskPriority::Normal, 50).await;
+    scheduler
+        .rewind_if_reordered(&state, &HashSet::from([older_normal]))
+        .await;
+    assert_eq!(scheduler.after, None);
 }

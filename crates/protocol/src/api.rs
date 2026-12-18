@@ -190,6 +190,8 @@ pub struct PendingTaskUpdate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_id: Option<SpaceId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<crate::TaskPriority>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
