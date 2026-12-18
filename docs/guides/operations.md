@@ -47,6 +47,29 @@ Subscribe with `myrlet --json watch`. Refresh the Snapshot and visible Tasks on 
 
 Task and Round changes publish a `task.lifecycle` invalidation hint. Treat it as a signal to reread the Task and `rounds`; it is not a durable event log, carries no payload for replay, and a missed hint changes nothing about the stored facts.
 
+## Outbound webhooks
+
+The Hub can POST a small set of high-signal events to external HTTP endpoints declared statically in `$MYRLET_HOME/hub/hub.yaml`. The list is read at startup only: after editing it, restart the Hub. The event set, signing, retry bounds, and URL safety rules are owned by [Hub outbound webhooks](../architecture/webhooks.md); the signing secret stays in that private file and is never logged or returned by the API.
+
+```yaml
+webhooks:
+  - id: ops-alerts
+    url: https://hooks.example.com/myrlet
+    secret: replace-with-a-long-random-value
+    events: [task.failed, inbox.decision_created, chat.owner_mentioned, worker.offline, worker.pending_approval]
+  - id: local-test
+    url: http://127.0.0.1:9000/hook
+    events: [inbox.message_created]
+```
+
+Each delivery is a JSON `POST` carrying `X-Myrlet-Event`, `X-Myrlet-Event-Id`, and, when a `secret` is set, `X-Myrlet-Signature-256: sha256=<hex>`. Verify the signature over the exact raw request body before trusting it, and deduplicate on `eventId`, which is reused across retries of the same occurrence:
+
+```bash
+printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | cut -d' ' -f1
+```
+
+A receiver that answers 2xx within 10 s is done; otherwise the Hub retries after 1 s, 5 s, and 15 s and then drops the event with a warning in the Hub log. Delivery is asynchronous, best-effort, and unordered: a slow or failing receiver never blocks a Hub request, and nothing is queued across a Hub restart. Use the Hub API (`show`, `list`, or `watch`) as the authoritative source for state.
+
 ## Recover Admin access
 
 Admin credentials are per-device and revocable. If the last Admin CLI credential is lost, or the shared Web login credential is lost or compromised, recover on the Hub host with Hub Local Root over `$MYRLET_HOME/hub/admin.sock` (accepted only from the OS administrator; UID 0 on supported hosts):

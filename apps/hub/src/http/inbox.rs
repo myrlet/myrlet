@@ -25,6 +25,7 @@ use crate::error::ApiError;
 use crate::http::query;
 use crate::http::{idempotency_key, ids, read_bounded_json, run_command};
 use crate::state::{now_ms, HubState};
+use crate::webhooks::WebhookEvent;
 
 async fn authorize(state: &HubState, headers: &HeaderMap) -> Result<Coordinator, ApiError> {
     super::caller_proof(auth::authenticate(state, headers).await?, headers)
@@ -98,11 +99,39 @@ pub async fn create_message(
                 .store
                 .inbox_create(key, caller, request, now_ms())
                 .await?;
+            // Only a fresh commit notifies: an idempotent replay returns no event.
+            if event.is_some() {
+                notify_inbox_created(
+                    &state,
+                    &message,
+                    &message.task_id,
+                    &message.sender_worker_id,
+                );
+            }
             state.publish_event(event);
             Ok((StatusCode::CREATED, Json(message)).into_response())
         },
     )
     .await
+}
+
+/// Notify the high-signal Inbox webhooks for one freshly committed Inbox-visible message.
+pub(crate) fn notify_inbox_created(
+    state: &HubState,
+    message: &InboxMessage,
+    task_id: &protocol::TaskId,
+    sender_worker_id: &protocol::WorkerId,
+) {
+    let data = serde_json::json!({
+        "messageId": message.id,
+        "taskId": task_id,
+        "senderWorkerId": sender_worker_id,
+        "intent": if message.decision.is_some() { "decision" } else { "notice" },
+    });
+    state.notify_webhook(WebhookEvent::InboxMessageCreated, data.clone());
+    if message.decision.is_some() {
+        state.notify_webhook(WebhookEvent::InboxDecisionCreated, data);
+    }
 }
 
 /// `PATCH /v1/inbox/{id}`: Admin-only shared read marker or originating-sender withdrawal.

@@ -687,6 +687,7 @@ dependencies = [
  "axum",
  "flate2",
  "futures",
+ "hmac",
  "libc",
  "protocol",
  "reqwest",
@@ -694,6 +695,7 @@ dependencies = [
  "serde",
  "serde-saphyr",
  "serde_json",
+ "sha2",
  "store",
  "tempfile",
  "thiserror 1.0.69",
@@ -702,6 +704,7 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "url",
  "uuid",
 ]
 

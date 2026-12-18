@@ -18,6 +18,7 @@ fn state() -> HubState {
         shutdown_timeout_ms: 1_000,
         ui_enabled: false,
         archive_retention_days: None,
+        webhooks: Vec::new(),
     };
     HubState::new(config, Arc::new(store::HubStore::open_in_memory().unwrap()))
 }
