@@ -69,6 +69,53 @@ fn set_inbox_messages(hub: &Hub, messages: Vec<Value>) {
     *hub.inbox_messages.lock().unwrap() = messages;
 }
 
+fn set_chat_messages(hub: &Hub, messages: Vec<Value>) {
+    *hub.chat_messages.lock().unwrap() = Some(messages);
+}
+
+fn set_workers(hub: &Hub, workers: Vec<Value>) {
+    *hub.workers.lock().unwrap() = Some(workers);
+}
+
+fn chat_reads(hub: &Hub, space: &str) -> usize {
+    let path = format!("/v1/spaces/{space}/messages");
+    hub.all()
+        .iter()
+        .filter(|request| request.path.split('?').next() == Some(path.as_str()))
+        .count()
+}
+
+fn worker_reads(hub: &Hub) -> usize {
+    hub.all()
+        .iter()
+        .filter(|request| request.path == "/v1/workers")
+        .count()
+}
+
+fn chat_message(id: &str, space_id: &str, created_at_ms: i64, mentions: &[&str]) -> Value {
+    json!({
+        "id": id,
+        "spaceId": space_id,
+        "senderKind": "task",
+        "senderWorkerId": "0000000000000000",
+        "taskId": "R1DX502S605EFK24",
+        "markdown": "attention fixture",
+        "createdAtMs": created_at_ms,
+        "mentions": mentions,
+        "deliveries": [],
+        "inInbox": false,
+        "visibility": "space"
+    })
+}
+
+fn worker_entry(worker_id: &str, online: bool, approval: &str) -> Value {
+    let mut worker = worker_value();
+    worker["workerId"] = json!(worker_id);
+    worker["online"] = json!(online);
+    worker["approval"] = json!(approval);
+    worker
+}
+
 fn inbox_reads(hub: &Hub) -> usize {
     hub.all()
         .iter()
@@ -410,6 +457,9 @@ async fn targeted_watch_usage_errors_never_reach_the_hub() {
         vec!["watch", "--until", "settled", "--round", "1"],
         vec!["watch", "--until", "inbox", "VDEF9MW1430B91M0"],
         vec!["watch", "--until", "any", "VDEF9MW1430B91M0"],
+        vec!["watch", "--until", "attention", "VDEF9MW1430B91M0"],
+        vec!["watch", "--space", "myrlet"],
+        vec!["watch", "--until", "settled", "--space", "myrlet"],
         vec![
             "watch",
             "--after",
@@ -1737,4 +1787,334 @@ async fn any_watch_keeps_inbox_pagination_while_stats_retries_back_off() {
         stats_reads(&hub),
         inbox_reads(&hub)
     );
+}
+
+#[tokio::test]
+async fn attention_watch_wakes_on_admin_space_chat_mention_and_ignores_peer_chatter() {
+    let hub = Hub::default();
+    let baseline = "msg_00000000000000000000000000000001";
+    let peer = "msg_00000000000000000000000000000002";
+    let admin = "msg_00000000000000000000000000000003";
+    set_chat_messages(
+        &hub,
+        vec![chat_message(baseline, "myrlet", 100, &["owner"])],
+    );
+    let url = start(hub.clone()).await;
+    let args = [
+        "--json",
+        "watch",
+        "--until",
+        "attention",
+        "--space",
+        "myrlet",
+        "--timeout",
+        "8",
+    ];
+    let (result, _) = tokio::join!(ok(&args, &url), async {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while chat_reads(&hub, "myrlet") == 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        set_chat_messages(
+            &hub,
+            vec![
+                chat_message(peer, "myrlet", 200, &["review-a"]),
+                chat_message(baseline, "myrlet", 100, &["owner"]),
+            ],
+        );
+        // A peer Dev/Reviewer handoff in Space Chat must not wake the attention wait.
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        set_chat_messages(
+            &hub,
+            vec![
+                chat_message(admin, "myrlet", 300, &["admin"]),
+                chat_message(peer, "myrlet", 200, &["review-a"]),
+                chat_message(baseline, "myrlet", 100, &["owner"]),
+            ],
+        );
+    });
+    assert_eq!(result.1, "");
+    let decision = parse_decision(&result.0);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(decision["remaining"], json!([]));
+    assert_eq!(decision["chatMentions"].as_array().unwrap().len(), 1);
+    assert_eq!(decision["chatMentions"][0]["id"], admin);
+    assert_eq!(decision["chatMentions"][0]["spaceId"], "myrlet");
+    assert_eq!(decision["chatMentions"][0]["mentions"], json!(["admin"]));
+}
+
+#[tokio::test]
+async fn attention_watch_wakes_on_unread_inbox_message_and_decision_request() {
+    let hub = Hub::default();
+    let old = "msg_00000000000000000000000000000010";
+    let notice = "msg_00000000000000000000000000000011";
+    let decision_id = "msg_00000000000000000000000000000012";
+    set_inbox_messages(&hub, vec![inbox_message(old, 100, "old note")]);
+    let url = start(hub.clone()).await;
+    let args = [
+        "--json",
+        "watch",
+        "--until",
+        "attention",
+        "--space",
+        "myrlet",
+        "--timeout",
+        "5",
+    ];
+    let (result, _) = tokio::join!(ok(&args, &url), async {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while inbox_reads(&hub) == 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let mut decision_message = inbox_message(decision_id, 300, "choose one");
+        decision_message["decision"] = json!({"choices":[{"id":"A","label":"Do A"}]});
+        set_inbox_messages(
+            &hub,
+            vec![
+                decision_message,
+                inbox_message(notice, 200, "new notice"),
+                inbox_message(old, 100, "old note"),
+            ],
+        );
+    });
+    assert_eq!(result.1, "");
+    let decision = parse_decision(&result.0);
+    assert_eq!(decision["outcome"], "attention");
+    let ids: Vec<&str> = decision["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec![decision_id, notice]);
+    assert_eq!(decision["inboxCursor"], format!("300:{decision_id}"));
+}
+
+#[tokio::test]
+async fn attention_watch_wakes_on_worker_offline_and_new_pending_worker() {
+    let hub = Hub::default();
+    let existing_pending = worker_entry("0000000000000002", false, "pending");
+    set_workers(
+        &hub,
+        vec![
+            worker_entry("0000000000000001", true, "approved"),
+            existing_pending.clone(),
+        ],
+    );
+    let url = start(hub.clone()).await;
+    let args = [
+        "--json",
+        "watch",
+        "--until",
+        "attention",
+        "--space",
+        "myrlet",
+        "--timeout",
+        "5",
+    ];
+    let (result, _) = tokio::join!(ok(&args, &url), async {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while worker_reads(&hub) == 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        set_workers(
+            &hub,
+            vec![
+                worker_entry("0000000000000001", false, "approved"),
+                existing_pending,
+                worker_entry("0000000000000003", false, "pending"),
+            ],
+        );
+    });
+    assert_eq!(result.1, "");
+    let decision = parse_decision(&result.0);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(
+        decision["workers"],
+        json!([
+            {"workerId":"0000000000000001","event":"offline"},
+            {"workerId":"0000000000000003","event":"pending_approval"}
+        ])
+    );
+}
+
+#[tokio::test]
+async fn attention_watch_wakes_only_on_a_newly_failed_task() {
+    let hub = Hub::default();
+    let already = "ABCDEFGHJKMNPQRS";
+    let newly = "ABCDEFGHJKMNPQRT";
+    set_fleet_tasks(
+        &hub,
+        vec![
+            fleet_task_summary(already, "failed", false, 0, 1),
+            fleet_task_summary(newly, "running", false, 0, 1),
+        ],
+    );
+    let url = start(hub.clone()).await;
+    let args = [
+        "--json",
+        "watch",
+        "--until",
+        "attention",
+        "--space",
+        "myrlet",
+        "--timeout",
+        "5",
+    ];
+    let (result, _) = tokio::join!(ok(&args, &url), async {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while task_list_reads(&hub) == 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        set_fleet_tasks(
+            &hub,
+            vec![
+                fleet_task_summary(already, "failed", false, 0, 1),
+                fleet_task_summary(newly, "failed", false, 0, 1),
+            ],
+        );
+    });
+    assert_eq!(result.1, "");
+    let decision = parse_decision(&result.0);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(
+        decision["terminal"],
+        json!([{"id": newly, "kind": "execution", "status": "failed"}])
+    );
+}
+
+#[tokio::test]
+async fn attention_watch_ignores_routine_task_transitions_and_peer_chatter_until_timeout() {
+    let hub = Hub::default();
+    let task = "ABCDEFGHJKMNPQRS";
+    set_fleet_tasks(&hub, vec![fleet_task_summary(task, "running", false, 0, 1)]);
+    set_chat_messages(
+        &hub,
+        vec![chat_message(
+            "msg_00000000000000000000000000000021",
+            "myrlet",
+            100,
+            &[],
+        )],
+    );
+    set_inbox_messages(
+        &hub,
+        vec![inbox_message(
+            "msg_00000000000000000000000000000022",
+            100,
+            "old",
+        )],
+    );
+    let url = start(hub.clone()).await;
+    let args = [
+        "--json",
+        "watch",
+        "--until",
+        "attention",
+        "--space",
+        "myrlet",
+        "--timeout",
+        "2",
+    ];
+    let (result, _) = tokio::join!(ok_err(&args, &url), async {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while task_list_reads(&hub) == 0
+                || chat_reads(&hub, "myrlet") == 0
+                || inbox_reads(&hub) == 0
+                || worker_reads(&hub) == 0
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        set_fleet_tasks(
+            &hub,
+            vec![
+                fleet_task_summary(task, "idle", true, 1, 1),
+                fleet_task_summary("ABCDEFGHJKMNPQRT", "finished", false, 1, 1),
+            ],
+        );
+        let mut read_notice = inbox_message("msg_00000000000000000000000000000023", 200, "read");
+        read_notice["readAtMs"] = json!(250);
+        set_inbox_messages(
+            &hub,
+            vec![
+                read_notice,
+                inbox_message("msg_00000000000000000000000000000022", 100, "old"),
+            ],
+        );
+        set_chat_messages(
+            &hub,
+            vec![
+                chat_message(
+                    "msg_00000000000000000000000000000024",
+                    "myrlet",
+                    200,
+                    &["review-a"],
+                ),
+                chat_message("msg_00000000000000000000000000000021", "myrlet", 100, &[]),
+            ],
+        );
+    });
+    let (code, out, err) = result;
+    assert_eq!(code, ExitCode::from(8u8), "{err}");
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "timeout");
+    assert_eq!(decision["terminal"], json!([]));
+    assert_eq!(decision["remaining"], json!([]));
+    assert!(decision.get("messages").is_none(), "{decision}");
+    assert!(decision.get("chatMentions").is_none(), "{decision}");
+    assert!(decision.get("workers").is_none(), "{decision}");
+}
+
+#[tokio::test]
+async fn attention_watch_wakes_on_owner_mention_without_a_space_filter() {
+    let hub = Hub::default();
+    let baseline = "msg_00000000000000000000000000000031";
+    let owner_mention = "msg_00000000000000000000000000000032";
+    set_chat_messages(&hub, vec![chat_message(baseline, "general", 100, &["dev"])]);
+    let url = start(hub.clone()).await;
+    let args = ["--json", "watch", "--until", "attention", "--timeout", "5"];
+    let (result, _) = tokio::join!(ok(&args, &url), async {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while chat_reads(&hub, "general") == 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        set_chat_messages(
+            &hub,
+            vec![
+                chat_message(owner_mention, "general", 200, &["owner"]),
+                chat_message(baseline, "general", 100, &["dev"]),
+            ],
+        );
+    });
+    assert_eq!(result.1, "");
+    let decision = parse_decision(&result.0);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(decision["chatMentions"].as_array().unwrap().len(), 1);
+    assert_eq!(decision["chatMentions"][0]["id"], owner_mention);
+    assert_eq!(decision["chatMentions"][0]["mentions"], json!(["owner"]));
 }

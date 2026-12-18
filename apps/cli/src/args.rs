@@ -427,15 +427,16 @@ enum Verb {
         #[arg(long, value_name = "ID", value_parser = task::request_id)]
         request_id: Option<String>,
     },
-    /// Follow the Hub event stream, or wait for Tasks, the fleet, or the Inbox to change
+    /// Follow the Hub event stream, or wait for Tasks, the fleet, the Inbox, or attention to change
     ///
     /// Without targets or a wait condition, follow the Snapshot and event stream until
     /// --limit events. With up to 64 bare Task IDs, wait until any named Task is terminal
     /// (finished, failed, or cancelled), with --until idle until it is actionable idle, with --until settled until a
     /// new Round settles, or with --round <n> until that Round is durably settled. With no
-    /// Task IDs, --until idle, --until settled, --until inbox, --until any, or --round <n>
-    /// waits on the visible fleet or Inbox; --after supplies the Inbox cursor for inbox/any
-    /// (Admin and Owner-tier Worker credentials share Inbox visibility).
+    /// Task IDs, --until idle, --until settled, --until inbox, --until any, --until attention,
+    /// or --round <n> waits on the visible fleet, Inbox, or high-signal attention signals;
+    /// --space scopes --until attention Space Chat mention polling; --after supplies the Inbox
+    /// cursor for inbox/any (Admin and Owner-tier Worker credentials share Inbox visibility).
     /// --timeout bounds the whole wait and reaching it exits 8.
     ///
     /// Credential: Owner or Admin.
@@ -445,12 +446,15 @@ enum Verb {
         /// Events to print before exiting (global stream only)
         #[arg(long, value_name = "N", conflicts_with_all = ["task_ids", "until", "round", "after", "timeout"])]
         limit: Option<usize>,
-        /// Wait for actionable Idle, a Round settlement, an Inbox message, or either wake
+        /// Wait for actionable Idle, a Round settlement, an Inbox message, either wake, or high-signal attention
         #[arg(long, value_name = "CONDITION",
-              value_parser = tokens(&["idle", "settled", "inbox", "any"], |raw| {
-                  matches!(raw, "idle" | "settled" | "inbox" | "any").then(|| raw.to_string())
+              value_parser = tokens(&["idle", "settled", "inbox", "any", "attention"], |raw| {
+                  matches!(raw, "idle" | "settled" | "inbox" | "any" | "attention").then(|| raw.to_string())
               }))]
         until: Option<String>,
+        /// Space whose Space Chat mentions `--until attention` polls (default: all visible Spaces)
+        #[arg(long, value_name = "ID", value_parser = canonical_space)]
+        space: Option<protocol::SpaceId>,
         /// Wait for this Round to be durably settled
         #[arg(long, value_name = "N", conflicts_with = "until",
               value_parser = clap::value_parser!(u32).range(1..))]

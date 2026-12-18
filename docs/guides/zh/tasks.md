@@ -363,6 +363,10 @@ myrlet --json watch --until inbox --after '<inboxCursor>' --timeout 600
 
 # 组合等待：新的任务集合 Round 结算或新的 Inbox 消息
 myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
+
+# 关注等待：只关心高信噪比 Owner 信号（Space Chat @owner/@admin、
+# Inbox 关注消息、新进入 failed 的任务、Worker 掉线/待审批）
+myrlet --json watch --until attention --space '<space-id>' --timeout 600
 ```
 
 - 默认定向等待只关心终态：`finished`、`failed` 或 `cancelled`（协调任务为派生的 `finished`）。它不会因 Progress、Activity 或终态以外的状态变化而唤醒。
@@ -370,6 +374,7 @@ myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
 - `--round <n>` 只在该 Round 持久结算后唤醒。它是在读取 Round Result 并决定 Review/Fix 输入之前正确的边界。
 - 省略任务 ID 并结合 `--until idle`、`--until settled` 或 `--round <n>` 时，每轮都会重新读取可见的非归档任务集合，因此等待开始后创建或变化的任务也会纳入。`--until settled` 以第一次成功读取的集合结算基线为准，只在更新的 Round 结算后唤醒；`--round <n>` 在任一可见任务的 Round `n` 持久结算后唤醒。打印决策前会重新权威读取候选任务，SSE 丢失不会隐藏唤醒。集合等待的决策带有 `remaining: []`。
 - `--until inbox` 轮询最新可见 Inbox 页，当存在比 `--after <cursor>`（或第一次成功读取建立的基线）更新的消息时唤醒。其决策带有 `messages` 元数据和 `inboxCursor`；把该 cursor 传给下一次 `--after`。`--until any` 组合任务集合结算基线与收件箱 cursor，在任一新的 Round 结算或新的 Inbox 消息时唤醒，返回 `outcome: "any"`，带有 `terminal` 和/或 `messages`。消息创建、回答和撤回会在 Admin 与 Owner 层级流上发布现有的 `inbox.changed` 失效提示；等待使用权威读取，不依赖 SSE 送达。Admin 与 Owner 层级 Worker 共享收件箱可见性；普通 Worker 层级凭据返回 `403`。这些等待是显式轮询，不会自动唤醒 Agent。
+- `--until attention` 是高信噪比 Owner 等待：显式 `@owner`/`@admin` Space Chat 提及（`--space <id>` 将 Space Chat 限定到一个 Space；省略则轮询所有可见 Space）、新的未读或待回答 decision Inbox 消息、新进入 `failed` 的任务、已批准 Worker 掉线以及新的 pending Worker。常规任务流转和同行闲聊不会唤醒它。返回 outcome `attention`，带有 `terminal`（`failed` 条目）、`messages` 与 `inboxCursor`、`chatMentions` 和 `workers`；第一次成功读取时已存在的 `failed` 任务与 pending Worker 作为基线，不触发唤醒。
 - 每次等待在重连后都会重读权威状态；SSE 事件只是失效提示。命名目标缺失或无权读取会直接失败。`--timeout` 统一限制定向、集合或 Inbox 等待；超时以 `8` 退出并输出决策对象，不是错误。确切输出与退出规则见 [CLI 参考 — Watch](../../../skills/myrlet/references/cli.md#watch)。
 
 ## Owner 驱动的 Review/Fix 示例

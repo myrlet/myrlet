@@ -44,7 +44,8 @@ pub use tasks::{
     task_list, task_read, task_receipt, task_record, task_tree, task_trigger,
 };
 pub use watch::{
-    watch_decision, WatchCondition, WatchDecision, WatchInboxMessage, WatchOutcome, WatchTerminal,
+    watch_decision, WatchChatMention, WatchCondition, WatchDecision, WatchInboxMessage,
+    WatchOutcome, WatchTerminal, WatchWorkerEvent, WatchWorkerEventKind,
 };
 
 pub(crate) fn to_json<W: Write, T: Serialize>(out: &mut W, value: &T) -> io::Result<()> {

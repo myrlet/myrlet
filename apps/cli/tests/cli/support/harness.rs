@@ -56,6 +56,10 @@ pub(crate) struct Hub {
     pub(crate) task_settled: Arc<Mutex<HashMap<String, u32>>>,
     /// Inbox messages returned by `GET /v1/inbox`, newest first.
     pub(crate) inbox_messages: Arc<Mutex<Vec<Value>>>,
+    /// Space Chat messages returned by `GET /v1/spaces/:id/messages` when set.
+    pub(crate) chat_messages: Arc<Mutex<Option<Vec<Value>>>>,
+    /// Workers returned by `GET /v1/workers` when set.
+    pub(crate) workers: Arc<Mutex<Option<Vec<Value>>>>,
     /// Override page size for `GET /v1/inbox` to simulate byte-shortened pages.
     pub(crate) inbox_page_size: Arc<Mutex<Option<usize>>>,
     /// Delay `GET /v1/inbox` cursor (later-page) responses to exercise deadlines.
@@ -258,6 +262,8 @@ pub(crate) fn router(hub: Hub) -> Router {
     let task_settled = Arc::clone(&hub.task_settled);
     let inbox_messages = Arc::clone(&hub.inbox_messages);
     let inbox_messages_by_id = Arc::clone(&hub.inbox_messages);
+    let chat_messages = Arc::clone(&hub.chat_messages);
+    let workers = Arc::clone(&hub.workers);
     let inbox_page_size = Arc::clone(&hub.inbox_page_size);
     let inbox_page_delay = Arc::clone(&hub.inbox_page_delay);
     let inbox_summary = Arc::clone(&hub.inbox_summary);
@@ -524,25 +530,38 @@ pub(crate) fn router(hub: Hub) -> Router {
         .route(
             "/v1/spaces/:id/messages",
             get(
-                |axum::extract::Path(id): axum::extract::Path<String>,
-                 axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>| async move {
-                    let _ = query;
-                    Json(json!({
-                        "messages": [{
-                            "id": "msg_0123456789abcdef0123456789abcdef",
-                            "spaceId": id,
-                            "senderKind": "task",
-                            "senderWorkerId": "0000000000000000",
-                            "taskId": "VDEF9MW1430B91M0",
-                            "markdown": "hello @owner",
-                            "createdAtMs": 100,
-                            "mentions": ["owner"],
-                            "deliveries": [{"target": "owner", "outcome": "inbox"}],
-                            "inInbox": true,
-                            "visibility": "space"
-                        }],
-                        "nextCursor": null
-                    }))
+                move |axum::extract::Path(id): axum::extract::Path<String>,
+                      axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>| {
+                    let chat_messages = Arc::clone(&chat_messages);
+                    async move {
+                        let _ = query;
+                        if let Some(messages) = chat_messages.lock().unwrap().clone() {
+                            let filtered: Vec<Value> = messages
+                                .into_iter()
+                                .filter(|message| message["spaceId"].as_str() == Some(id.as_str()))
+                                .collect();
+                            return Json(json!({
+                                "messages": filtered,
+                                "nextCursor": null
+                            }));
+                        }
+                        Json(json!({
+                            "messages": [{
+                                "id": "msg_0123456789abcdef0123456789abcdef",
+                                "spaceId": id,
+                                "senderKind": "task",
+                                "senderWorkerId": "0000000000000000",
+                                "taskId": "VDEF9MW1430B91M0",
+                                "markdown": "hello @owner",
+                                "createdAtMs": 100,
+                                "mentions": ["owner"],
+                                "deliveries": [{"target": "owner", "outcome": "inbox"}],
+                                "inInbox": true,
+                                "visibility": "space"
+                            }],
+                            "nextCursor": null
+                        }))
+                    }
                 },
             )
             .post(
@@ -1284,7 +1303,15 @@ pub(crate) fn router(hub: Hub) -> Router {
         )
         .route(
             "/v1/workers",
-            get(|| async { Json(json!({ "workers": [worker_value()] })) }),
+            get(move || {
+                let workers = Arc::clone(&workers);
+                async move {
+                    match workers.lock().unwrap().clone() {
+                        Some(workers) => Json(json!({ "workers": workers })),
+                        None => Json(json!({ "workers": [worker_value()] })),
+                    }
+                }
+            }),
         )
         .route(
             "/v1/workers/:id",

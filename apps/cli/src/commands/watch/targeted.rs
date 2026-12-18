@@ -192,7 +192,9 @@ async fn observe(
             Err(error) if error.is_retryable() => Ok(Observation::Retry),
             Err(error) => Err(runtime(error)),
         },
-        Target::Inbox | Target::Any => unreachable!("targeted waits do not use Inbox/Any"),
+        Target::Inbox | Target::Any | Target::Attention => {
+            unreachable!("targeted waits do not use Inbox/Any/Attention")
+        }
     }
 }
 
@@ -278,7 +280,7 @@ fn state_observation(read: &TaskReadResponse, target: Target) -> Observation {
             )),
             _ => Observation::Pending,
         },
-        Target::Settled | Target::Round(_) | Target::Inbox | Target::Any => {
+        Target::Settled | Target::Round(_) | Target::Inbox | Target::Any | Target::Attention => {
             unreachable!("state_observation is only for terminal and idle targets")
         }
     }

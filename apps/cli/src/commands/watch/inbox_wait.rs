@@ -55,6 +55,10 @@ impl InboxWatch {
         self.cursor.as_ref().map(InboxCursor::encode)
     }
 
+    pub(super) fn advance_cursor(&mut self, cursor: InboxCursor) {
+        self.cursor = Some(cursor);
+    }
+
     pub(super) fn timeout_decision(&self) -> WatchDecision {
         WatchDecision::timeout(Vec::new()).with_inbox_cursor(self.cursor_string())
     }
