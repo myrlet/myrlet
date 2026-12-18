@@ -16,6 +16,7 @@ use crate::CliError;
 
 mod admin;
 mod auth;
+mod chat;
 mod control_retry;
 mod credential;
 mod documents;
@@ -158,6 +159,7 @@ async fn run_hub<W: Write>(
                 inbox::list(client, limit, cursor, json, stdout).await
             }
         }
+        Command::Chat(command) => chat::execute(client, command, json, stdout).await,
         Command::Answer(AnswerCommand {
             id,
             request,

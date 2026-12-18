@@ -2,8 +2,9 @@
 
 use super::Target;
 use super::{
-    resource, task, usage, AnswerCommand, AuthCommand, CheckTarget, CliError, Command,
-    DownloadCommand, ImportWorker, ListCommand, LocalTarget, TaskKey, TasksCommand, Verb,
+    resource, task, usage, AnswerCommand, AuthCommand, ChatCommand, ChatListCommand,
+    ChatPostCommand, ChatVerb, CheckTarget, CliError, Command, DownloadCommand, ImportWorker,
+    ListCommand, LocalTarget, TaskKey, TasksCommand, Verb,
 };
 use protocol::{LocalCommand, TaskId};
 
@@ -77,6 +78,72 @@ impl Verb {
                     idempotency_key,
                 }))
             }
+            Self::Chat { command } => match command {
+                ChatVerb::Post {
+                    space,
+                    from_task,
+                    message,
+                    intent,
+                    choices,
+                    idempotency_key,
+                } => {
+                    use protocol::{InboxChoice, InboxDecision};
+                    let decision = match intent.as_deref().unwrap_or("notice") {
+                        "notice" => {
+                            if !choices.is_empty() {
+                                return Err(usage("--choice requires --intent decision"));
+                            }
+                            None
+                        }
+                        "decision" => {
+                            let mut parsed = Vec::with_capacity(choices.len());
+                            for raw in choices {
+                                let (id, label) = match raw.split_once('=') {
+                                    Some((id, label))
+                                        if !id.trim().is_empty() && !label.trim().is_empty() =>
+                                    {
+                                        (id, label)
+                                    }
+                                    _ => return Err(usage("--choice must use nonblank ID=LABEL")),
+                                };
+                                parsed.push(InboxChoice {
+                                    id: id.to_owned(),
+                                    label: label.to_owned(),
+                                });
+                            }
+                            Some(InboxDecision { choices: parsed })
+                        }
+                        _ => unreachable!("clap validates --intent"),
+                    };
+                    Ok(Command::Chat(ChatCommand::Post(ChatPostCommand {
+                        space_id: space,
+                        request: protocol::CreateSpaceMessageRequest {
+                            markdown: message,
+                            from_task_id: from_task,
+                            decision,
+                        },
+                        idempotency_key,
+                    })))
+                }
+                ChatVerb::List {
+                    space,
+                    limit,
+                    before,
+                } => {
+                    let before = before
+                        .map(|raw| {
+                            protocol::SpaceMessageCursor::decode(&raw).ok_or_else(|| {
+                                usage("--before is not a Space Chat cursor this Hub issued")
+                            })
+                        })
+                        .transpose()?;
+                    Ok(Command::Chat(ChatCommand::List(ChatListCommand {
+                        space_id: space,
+                        limit,
+                        before,
+                    })))
+                }
+            },
             Self::Delete {
                 target,
                 idempotency_key,

@@ -1,6 +1,7 @@
 //! Myrlet Hub: authenticated HTTP/SSE control plane and the Worker WSS server.
 
 mod auth;
+mod chat_rate;
 mod config;
 mod control_relay;
 mod error;

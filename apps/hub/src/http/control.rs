@@ -76,9 +76,9 @@ fn interrupt_state(target: &ControlTarget) -> Result<(), ApiError> {
     }
 }
 
-/// Forward one Inbox answer to its immutable originating Task through the ordinary Append
-/// control path, preserving its authorization, correlation, and outcome semantics.
-pub(crate) async fn append_for_inbox(
+/// Forward one Hub-routed message to a Task through the ordinary Append control path,
+/// preserving its authorization, correlation, and outcome semantics.
+async fn append_authorized(
     state: &HubState,
     task_id: protocol::TaskId,
     credential: store::access::Coordinator,
@@ -97,6 +97,28 @@ pub(crate) async fn append_for_inbox(
         after_round: None,
     };
     Ok(answer(state, &target, payload).await)
+}
+
+/// Forward one Inbox answer to its immutable originating Task.
+pub(crate) async fn append_for_inbox(
+    state: &HubState,
+    task_id: protocol::TaskId,
+    credential: store::access::Coordinator,
+    request_id: String,
+    message: String,
+) -> Result<TaskControlReply, ApiError> {
+    append_authorized(state, task_id, credential, request_id, message).await
+}
+
+/// Forward one Space Chat mention to its resolved live Task.
+pub(crate) async fn append_for_chat(
+    state: &HubState,
+    task_id: protocol::TaskId,
+    credential: store::access::Coordinator,
+    request_id: String,
+    message: String,
+) -> Result<TaskControlReply, ApiError> {
+    append_authorized(state, task_id, credential, request_id, message).await
 }
 
 /// Answer one authorized request: locally when the claim or state rules it out, else by

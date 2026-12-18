@@ -6,6 +6,7 @@
 mod admin_auth;
 mod archive;
 mod auth;
+mod chat;
 #[path = "../common/mod.rs"]
 mod common;
 mod context;

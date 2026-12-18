@@ -16,6 +16,7 @@ use crate::state::HubState;
 
 pub mod auth;
 pub mod capabilities;
+pub mod chat;
 pub mod context;
 pub mod control;
 pub mod documents;

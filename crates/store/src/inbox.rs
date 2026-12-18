@@ -4,9 +4,9 @@
 
 use protocol::{
     inbox_answer_request_id, AnswerMessageRequest, ControlOperation, CreateMessageRequest,
-    HubEventEnvelope, InboxAnswer, InboxCursor, InboxDecision, InboxMessage, InboxPage,
-    InboxResponder, InboxSummaryCursor, InboxSummaryPage, InboxTaskSummary, TaskControlReply,
-    UpdateMessageRequest, MAX_INBOX_LIMIT, MAX_INBOX_SUMMARY_LIMIT,
+    HubEventEnvelope, InboxAnswer, InboxCursor, InboxMessage, InboxPage, InboxResponder,
+    InboxSummaryCursor, InboxSummaryPage, InboxTaskSummary, TaskControlReply, UpdateMessageRequest,
+    MAX_INBOX_LIMIT, MAX_INBOX_SUMMARY_LIMIT,
 };
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
 
@@ -18,76 +18,15 @@ use crate::inbox_api::InboxMutation;
 
 pub const EVENT_INBOX_CHANGED: &str = "inbox.changed";
 
-const SELECT: &str = "SELECT m.id, m.sender_worker_id, m.task_id, m.markdown, \
-                      m.created_at_ms, m.read_at_ms, m.decision_json, m.withdrawn_at_ms, \
-                      a.message_id, a.choice_id, a.text, a.responder_kind, \
-                      a.responder_worker_id, a.answered_at_ms, a.append_json \
-                      FROM inbox_messages m LEFT JOIN inbox_answers a ON a.message_id = m.id";
-
-fn decode_json<T: serde::de::DeserializeOwned>(raw: &str, column: usize) -> rusqlite::Result<T> {
-    serde_json::from_str(raw).map_err(|error| {
-        rusqlite::Error::FromSqlConversionFailure(
-            column,
-            rusqlite::types::Type::Text,
-            Box::new(error),
-        )
-    })
-}
-
-fn map_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<InboxMessage> {
-    let decision: Option<String> = row.get(6)?;
-    let decision = decision
-        .as_deref()
-        .map(|raw| decode_json::<InboxDecision>(raw, 6))
-        .transpose()?;
-    let answered: Option<String> = row.get(8)?;
-    let answer = if answered.is_some() {
-        let choice_id: Option<String> = row.get(9)?;
-        let text: Option<String> = row.get(10)?;
-        let kind: String = row.get(11)?;
-        let worker_id: Option<String> = row.get(12)?;
-        let answered_by = match (kind.as_str(), worker_id) {
-            ("admin", None) => InboxResponder::Admin,
-            ("worker", Some(worker_id)) => InboxResponder::Worker {
-                worker_id: stored_id("inbox_answers.responder_worker_id", worker_id)?,
-            },
-            _ => {
-                return Err(rusqlite::Error::InvalidColumnType(
-                    11,
-                    "responder".into(),
-                    rusqlite::types::Type::Text,
-                ))
-            }
-        };
-        let append_json: String = row.get(14)?;
-        Some(InboxAnswer {
-            choice_id,
-            text,
-            answered_by,
-            answered_at_ms: row.get(13)?,
-            append_result: decode_json::<TaskControlReply>(&append_json, 14)?,
-        })
-    } else {
-        None
-    };
-    Ok(InboxMessage {
-        id: row.get(0)?,
-        sender_worker_id: stored_id("inbox_messages.sender_worker_id", row.get::<_, String>(1)?)?,
-        task_id: stored_id("inbox_messages.task_id", row.get::<_, String>(2)?)?,
-        markdown: row.get(3)?,
-        created_at_ms: row.get(4)?,
-        read_at_ms: row.get(5)?,
-        decision,
-        answer,
-        withdrawn_at_ms: row.get(7)?,
-    })
-}
-
 fn load_message(conn: &Connection, id: &str) -> Result<InboxMessage, StoreError> {
-    let sql = format!("{SELECT} WHERE m.id = ?1");
-    conn.query_row(&sql, [id], map_message)
+    let sql = format!(
+        "{} WHERE m.id = ?1 AND m.in_inbox = 1",
+        crate::messages::MESSAGE_SELECT
+    );
+    conn.query_row(&sql, [id], crate::messages::message_row)
         .optional()?
-        .ok_or(StoreError::NotFound)
+        .ok_or(StoreError::NotFound)?
+        .into_inbox()
 }
 
 /// Require Admin or an Owner-tier Worker, rechecking the current credential and tier, and
@@ -126,7 +65,7 @@ pub(crate) fn list_messages(
     if !(1..=MAX_INBOX_LIMIT).contains(&limit) {
         return Err(StoreError::invalid("invalid Inbox page size"));
     }
-    let mut sql = format!("{SELECT} WHERE 1=1");
+    let mut sql = format!("{} WHERE m.in_inbox = 1", crate::messages::MESSAGE_SELECT);
     let mut values = Vec::new();
     if let Some(cursor) = cursor {
         sql.push_str(" AND (m.created_at_ms, m.id) < (?, ?)");
@@ -140,8 +79,8 @@ pub(crate) fn list_messages(
     let mut used = 2;
     let mut encoded = Vec::new();
     let mut truncated = false;
-    for row in stmt.query_map(params_from_iter(values), map_message)? {
-        let item = row?;
+    for row in stmt.query_map(params_from_iter(values), crate::messages::message_row)? {
+        let item = row?.into_inbox()?;
         encoded.clear();
         serde_json::to_writer(&mut encoded, &item)?;
         used += encoded.len() + usize::from(!messages.is_empty());
@@ -187,9 +126,9 @@ pub(crate) fn summary(
                             AND m.withdrawn_at_ms IS NULL THEN 1 ELSE 0 END AS pending_decision, \
                   CASE WHEN m.decision_json IS NULL AND m.read_at_ms IS NULL \
                        THEN 1 ELSE 0 END AS unread_notice \
-           FROM inbox_messages m \
+           FROM messages m \
            LEFT JOIN inbox_answers a ON a.message_id = m.id \
-           WHERE (?1 IS NULL OR m.task_id > ?1) \
+           WHERE m.in_inbox = 1 AND (?1 IS NULL OR m.task_id > ?1) \
          ), grouped AS ( \
            SELECT task_id, \
                   SUM(pending_decision) AS pending_decision_count, \
@@ -209,7 +148,7 @@ pub(crate) fn summary(
         let pending: i64 = row.get(1)?;
         let unread: i64 = row.get(2)?;
         tasks.push(InboxTaskSummary {
-            task_id: stored_id("inbox_messages.task_id", task_id)?,
+            task_id: stored_id("messages.task_id", task_id)?,
             pending_decision_count: pending.max(0) as u64,
             unread_notice_count: unread.max(0) as u64,
         });
@@ -231,7 +170,7 @@ pub(crate) fn summary(
     Ok(InboxSummaryPage { tasks, next_cursor })
 }
 
-fn changed_event(now_ms: i64) -> HubEventEnvelope {
+pub(crate) fn changed_event(now_ms: i64) -> HubEventEnvelope {
     invalidation(EVENT_INBOX_CHANGED, serde_json::json!({}), now_ms)
 }
 
@@ -255,6 +194,7 @@ pub(crate) fn create_message(
     if let Some(hit) = check_idempotency(&tx, scope.clone(), &digest)? {
         return Ok((serde_json::from_str(&hit.response_json)?, None, true));
     }
+    let space_id = crate::task_row::load_task(&tx, &request.task_id)?.space_id;
     let decision_json = request
         .decision
         .as_ref()
@@ -272,10 +212,12 @@ pub(crate) fn create_message(
         withdrawn_at_ms: None,
     };
     tx.execute(
-        "INSERT INTO inbox_messages (id, sender_worker_id, task_id, markdown, decision_json, \
-         created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO messages (id, space_id, sender_kind, sender_worker_id, task_id, markdown, \
+         decision_json, mentions_json, deliveries_json, in_inbox, visibility, created_at_ms) \
+         VALUES (?1, ?2, 'task', ?3, ?4, ?5, ?6, '[]', '[]', 1, 'inbox_only', ?7)",
         params![
             message.id,
+            space_id.as_str(),
             sender.as_str(),
             message.task_id.as_str(),
             message.markdown,
@@ -324,7 +266,7 @@ pub(crate) fn update_message(
                 if let UpdateMessageRequest::Read(read) = request {
                     message.read_at_ms = read.then_some(now_ms);
                     tx.execute(
-                        "UPDATE inbox_messages SET read_at_ms=?1 WHERE id=?2",
+                        "UPDATE messages SET read_at_ms=?1 WHERE id=?2",
                         params![message.read_at_ms, id],
                     )?;
                 }
@@ -366,7 +308,7 @@ pub(crate) fn update_message(
             if changed {
                 message.withdrawn_at_ms = Some(now_ms);
                 tx.execute(
-                    "UPDATE inbox_messages SET withdrawn_at_ms=?1 WHERE id=?2",
+                    "UPDATE messages SET withdrawn_at_ms=?1 WHERE id=?2",
                     params![message.withdrawn_at_ms, id],
                 )?;
             }
