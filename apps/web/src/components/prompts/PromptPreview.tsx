@@ -9,7 +9,7 @@
  */
 
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { Copy, Folder, Globe, Pencil, Server, Trash2 } from "lucide-react";
+import { Copy, FileText, Folder, Globe, Pencil, Server, Trash2 } from "lucide-react";
 
 import type { PromptRecord, PromptSummary } from "../../api/types";
 import { formatRelativeTime } from "../../format";
@@ -47,6 +47,7 @@ const SCOPE_ICONS = {
   hub: Globe,
   space: Folder,
   worker: Server,
+  named: FileText,
 } as const;
 
 function formatBytes(bytes: number): string {
@@ -66,6 +67,7 @@ export function utf8ByteLength(text: string): number {
 function scopePhrase(selection: PromptSelection): string {
   if (selection.kind === "hub") return "the Hub";
   if (selection.kind === "space") return `Space “${selection.label}”`;
+  if (selection.kind === "named") return `Named Prompt “${selection.promptName}”`;
   return `Worker “${selection.label}”`;
 }
 
@@ -73,6 +75,7 @@ function scopePhrase(selection: PromptSelection): string {
 function emptyScopeHint(selection: PromptSelection): string {
   if (selection.kind === "hub") return "Set shared Myrlet usage and delivery guidance here.";
   if (selection.kind === "space") return "Add project conventions here.";
+  if (selection.kind === "named") return "Named Prompts are referenced explicitly by key, not injected automatically.";
   return "Describe this Worker’s tools and environment.";
 }
 
@@ -203,7 +206,9 @@ export function PromptPreview(props: PromptPreviewProps) {
               ? "Hub Prompt"
               : selection.kind === "space"
                 ? "Space Prompt"
-                : "Worker Prompt"}
+                : selection.kind === "named"
+                  ? "Named Prompt"
+                  : "Worker Prompt"}
           </span>
           <h3 className="prompts-preview-name mono">{selection.promptName}</h3>
           <div className="prompts-preview-meta-row">
@@ -215,6 +220,8 @@ export function PromptPreview(props: PromptPreviewProps) {
               <span className="prompts-source-badge" data-source="custom">
                 Customized
               </span>
+            ) : selection.kind === "named" && summary ? (
+              <span className="prompts-source-badge">Explicit key</span>
             ) : null}
             {summary ? (
               <span className="prompts-preview-meta tabular">
