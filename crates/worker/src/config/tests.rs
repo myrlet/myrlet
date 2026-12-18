@@ -164,3 +164,37 @@ fn reload_rejects_connection_and_process_lifetime_changes_atomically() {
         })
     ));
 }
+
+#[test]
+fn acp_executor_accepts_configured_path_args_and_models() {
+    let mut config = config();
+    config.executors = vec![ExecutorConfig {
+        kind: ExecutorKind::Acp,
+        path: Some("/usr/local/bin/dsh".into()),
+        args: Some(vec!["--profile".into(), "acp".into()]),
+        models: vec!["deepseek-chat".into()],
+    }];
+    assert!(config.validate().is_ok());
+    let inventory = config.inventory();
+    assert_eq!(
+        inventory.executor_kinds().collect::<Vec<_>>(),
+        vec![ExecutorKind::Acp]
+    );
+    assert_eq!(inventory.models_for(ExecutorKind::Acp), ["deepseek-chat"]);
+    let wire = serde_json::to_value(inventory).unwrap();
+    assert_eq!(
+        wire["executors"][0],
+        serde_json::json!({"kind": "acp", "models": ["deepseek-chat"]}),
+        "path and args stay local"
+    );
+}
+
+#[test]
+fn args_stay_rejected_for_fixed_launch_harnesses() {
+    let mut config = config();
+    config.executors[0].args = Some(vec!["--extra".into()]);
+    assert!(matches!(
+        config.validate(),
+        Err(ConfigError::UnexpectedArgs { kind: "claude" })
+    ));
+}

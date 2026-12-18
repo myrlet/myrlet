@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 use super::state::{Command, Native, Op};
-use super::{claude, codex, pi};
+use super::{acp, claude, codex, pi};
 
 /// What one stdout record meant to the driver.
 #[derive(Debug, Default, PartialEq)]
@@ -21,6 +21,7 @@ pub enum Codec {
     Pi(pi::codec::Codec),
     Claude(claude::codec::Codec),
     Codex(codex::codec::Codec),
+    Acp(acp::codec::Codec),
 }
 
 impl Codec {
@@ -30,6 +31,7 @@ impl Codec {
             Self::Pi(codec) => Some(codec.encode(op, command)),
             Self::Claude(codec) => codec.encode(op, command),
             Self::Codex(codec) => codec.encode(op, command),
+            Self::Acp(codec) => codec.encode(op, command),
         }
     }
 
@@ -43,6 +45,7 @@ impl Codec {
             Self::Pi(codec) => codec.decode(&value),
             Self::Claude(codec) => codec.decode(&value),
             Self::Codex(codec) => codec.decode(&value),
+            Self::Acp(codec) => codec.decode(&value),
         }
     }
 }

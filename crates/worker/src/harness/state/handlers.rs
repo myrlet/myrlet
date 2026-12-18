@@ -33,6 +33,17 @@ impl Machine {
                         super::anticipated_correlation(self.open_round.or(Some(self.next_round))),
                     );
                 }
+                Purpose::IdleAppend { call, .. } if self.profile.prompt_ack_on_write => {
+                    // Delivery is acceptance; the native terminal response still reconciles
+                    // this prompt, so the operation stays in flight.
+                    self.reply(
+                        call,
+                        ControlOutcome::Accepted,
+                        None,
+                        super::anticipated_correlation(self.open_round.or(Some(self.next_round))),
+                    );
+                    self.arm(Timer::Response(op), RESPONSE_BOUND);
+                }
                 _ => self.arm(Timer::Response(op), RESPONSE_BOUND),
             }
             return;

@@ -181,6 +181,7 @@ const EXECUTOR_KINDS: Record<ExecutorKind, true> = {
   claude: true,
   codex: true,
   pi: true,
+  acp: true,
   process: true,
 };
 

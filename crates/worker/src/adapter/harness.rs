@@ -37,15 +37,22 @@ pub struct HarnessCliAdapter {
     kind: HarnessKind,
     /// Operator-configured binary; otherwise the kind's name is resolved from `PATH`.
     program: PathBuf,
+    /// Operator-configured launch arguments; only ACP uses them.
+    args: Vec<String>,
     runner: ProcessRunner,
     sessions: Arc<Registry>,
 }
 
 impl HarnessCliAdapter {
     pub fn new(kind: HarnessKind, program: Option<PathBuf>) -> Self {
+        Self::with_args(kind, program, Vec::new())
+    }
+
+    pub fn with_args(kind: HarnessKind, program: Option<PathBuf>, args: Vec<String>) -> Self {
         Self {
             kind,
             program: program.unwrap_or_else(|| PathBuf::from(kind.program())),
+            args,
             runner: ProcessRunner::new(),
             sessions: Arc::default(),
         }
@@ -69,7 +76,7 @@ impl ExecutorAdapter for HarnessCliAdapter {
         let harness = self.kind.harness();
         let model = req.task.execution.preferred_model.clone();
         let completion_policy = req.task.execution.completion_policy;
-        let args = harness::launch_args(self.kind, model.as_deref());
+        let args = harness::launch_args_with(self.kind, &self.args, model.as_deref());
         let paths = TaskPaths::new(&req.task_dir);
         let events = paths.events_path();
         let stderr = paths.stderr_path();

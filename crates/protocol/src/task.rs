@@ -298,7 +298,7 @@ impl CompletionPolicy {
             Self::Auto => true,
             Self::Manual => matches!(
                 kind,
-                ExecutorKind::Claude | ExecutorKind::Codex | ExecutorKind::Pi
+                ExecutorKind::Claude | ExecutorKind::Codex | ExecutorKind::Pi | ExecutorKind::Acp
             ),
         }
     }

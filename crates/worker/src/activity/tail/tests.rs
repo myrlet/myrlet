@@ -1220,6 +1220,12 @@ fn append_tool_start(events: &Path, kind: HarnessKind) {
                     "item":{"id":"t1","type":"commandExecution","command":"sleep 5","status":"inProgress"}}}),
             );
         }
+        HarnessKind::Acp => append(
+            events,
+            &json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+                "update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Bash",
+                    "kind":"execute","status":"in_progress","rawInput":{"command":"sleep 5"}}}}),
+        ),
     }
 }
 
@@ -1235,6 +1241,13 @@ fn append_tool_progress(events: &Path, kind: HarnessKind) {
                 "partialResult":{"content":[{"type":"text","text":"waiting"}]}}),
         ),
         HarnessKind::Codex => {}
+        HarnessKind::Acp => append(
+            events,
+            &json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+                "update":{"sessionUpdate":"tool_call_update","toolCallId":"t1",
+                    "status":"in_progress","content":[{"type":"content",
+                        "content":{"type":"text","text":"waiting"}}]}}}),
+        ),
     }
 }
 
@@ -1259,6 +1272,13 @@ fn append_tool_completion(events: &Path, kind: HarnessKind, is_error: bool, outp
                     "aggregatedOutput":output,"exitCode": if is_error {1} else {0},
                     "durationMs":5}}}),
         ),
+        HarnessKind::Acp => append(
+            events,
+            &json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+                "update":{"sessionUpdate":"tool_call_update","toolCallId":"t1",
+                    "status": if is_error {"failed"} else {"completed"},
+                    "rawOutput":output}}}),
+        ),
     }
 }
 
@@ -1267,6 +1287,7 @@ fn expected_tool(kind: HarnessKind) -> (&'static str, serde_json::Value, Option<
         HarnessKind::Claude => ("Bash", json!({"command":"sleep 5"}), Some("elapsed 3s")),
         HarnessKind::Pi => ("bash", json!({"command":"sleep 5"}), Some("waiting")),
         HarnessKind::Codex => ("commandExecution", json!({"command":"sleep 5"}), None),
+        HarnessKind::Acp => ("Bash", json!({"command":"sleep 5"}), None),
     }
 }
 

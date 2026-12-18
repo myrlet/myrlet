@@ -79,7 +79,7 @@ myrlet --json show '<task-id>'
 | 逻辑分组 | `--space <id>`（默认 `general`） |
 | 必需环境 | `--capability <name>`（来自 Hub capability 列表） |
 | 结构化上下文 | `--input <json>`、`--expected-output <json>`、`--ref <text>` |
-| 软路由 | `--preferred-executor-kind claude\|codex\|pi\|process` |
+| 软路由 | `--preferred-executor-kind claude\|codex\|pi\|acp\|process` |
 | Harness 模型 | `--preferred-model <model>`（省略则使用 Harness 默认值） |
 | 结束策略 | `--completion-policy auto\|manual` |
 | 完整定义文件 | `--file task.json` |
@@ -212,7 +212,7 @@ myrlet --json retry '<task-id>'
 
 **目标：** 引导正在执行的工作，或在 Idle 边界之后开启下一个 Round。
 
-处于 `running` 或 `idle` 的 `claude`、`codex` 或 `pi` 执行会通过其领取 Worker 接受来自 CLI 的实时控制。`process` Executor 没有交互式控制。Web UI 不提供任何实时控制界面；追加的消息会被动出现在 Activity 时间线中。
+处于 `running` 或 `idle` 的 `claude`、`codex`、`pi` 或 `acp` 执行会通过其领取 Worker 接受来自 CLI 的实时控制。`acp` 没有 Steer，因此运行中的 `append` 返回 `unsupported`；`pause`（`session/cancel`）和空闲 `append` 可用。`process` Executor 没有交互式控制。Web UI 不提供任何实时控制界面；追加的消息会被动出现在 Activity 时间线中。
 
 ```bash
 # 引导活动轮次（或在 idle 时开启下一个 Round）
@@ -227,7 +227,7 @@ myrlet --json append '<task-id>' --message 'Address the review findings.' --afte
 
 `append` 打印 `outcome`，以及可选的 `roundNumber`、`startsRound` 和 `reason`，除非 outcome 为 `accepted`，否则以 `1` 退出：
 
-- Round 打开期间，Append 在 Pi、Claude Code 和 Codex 上使用 Harness 原生 Steer，并留在同一个 Round。Round 是交付检查点：只有 Harness 原生前台 turn 完成且没有显式跟踪的活动子 Agent（例如 Claude Code Agent/Subagent 或 Codex 受管子线程）时才结算。普通后台 shell 命令、服务器、测试、tail/watch 监控与通用通知不会让同一个 Round 保持打开；已结算的 Round 与其 Result 不可变，之后真实前台 turn 属于新 Round。受理表示 Harness 已接受 Steer（受理），不表示活动轮次已经消费；必须区分受理与消费，不能把已结束的轮次当成成功注入。没有模式选择，Worker 和 Hub 都不会缓存、重放或主动把运行中的 Steer 降级到之后的轮次；Claude Code 原生的 `priority: "next"` 队列是明确例外：如果活动轮次先结束，它会在同一 Session 和同一 Round 中启动下一个原生轮次。`accepted` 只保证原生受理，不保证消费或开启新 Round；不支持的 Harness 版本会明确返回 unsupported。真正从 Idle 开启新 Round 的消息报告 `startsRound: true` 和预期的 `roundNumber`；已打开 Round 报告 `startsRound: false`。只在请求与 Round 精确匹配时等待，绝不从之前的 idle 推断。
+- Round 打开期间，Append 在 Pi、Claude Code 和 Codex 上使用 Harness 原生 Steer，并留在同一个 Round；ACP Executor 在 turn 活动时返回 `unsupported`。Round 是交付检查点：只有 Harness 原生前台 turn 完成且没有显式跟踪的活动子 Agent（例如 Claude Code Agent/Subagent 或 Codex 受管子线程）时才结算。普通后台 shell 命令、服务器、测试、tail/watch 监控与通用通知不会让同一个 Round 保持打开；已结算的 Round 与其 Result 不可变，之后真实前台 turn 属于新 Round。受理表示 Harness 已接受 Steer（受理），不表示活动轮次已经消费；必须区分受理与消费，不能把已结束的轮次当成成功注入。没有模式选择，Worker 和 Hub 都不会缓存、重放或主动把运行中的 Steer 降级到之后的轮次；Claude Code 原生的 `priority: "next"` 队列是明确例外：如果活动轮次先结束，它会在同一 Session 和同一 Round 中启动下一个原生轮次。`accepted` 只保证原生受理，不保证消费或开启新 Round；不支持的 Harness 版本会明确返回 unsupported。真正从 Idle 开启新 Round 的消息报告 `startsRound: true` 和预期的 `roundNumber`；已打开 Round 报告 `startsRound: false`。只在请求与 Round 精确匹配时等待，绝不从之前的 idle 推断。
 - 已接受的 idle 输入会让任务保持 `idle`，直到实际执行开始；打开下一个 Round 时才直接进入 `running`。被明确拒绝的 idle 输入会让任务保持 `idle` 且不创建 Round，并记录为 claim 的最后被拒请求 ID。
 - `--after-round <n>` 是在串行化的 Worker 驱动内部执行的 compare-and-act 保护，而不仅是 CLI 检查。若运行中的当前 Round 或空闲时最后结算的 Round 不匹配，答复携带原因 `roundMismatch`，不会应用任何内容。
 - `--wait` 等待回执指定的 Round 结算。新 Round 还须匹配本次 `requestId`。执行中追加消息时，当前 Round 保留原来的启动请求。旧的空闲状态不能满足这两种等待。
@@ -246,7 +246,7 @@ myrlet --json append '<task-id>' --message '处理 review 意见。'
 myrlet --json close '<task-id>'
 ```
 
-创建时设置 `execution.completionPolicy: "manual"` 的任务（支持 `claude`、`codex` 和 `pi`；省略时为 `auto`）在每个 Round 结算后保留原 Harness 和 Slot。再次 `append` 会在同一个原生 Session 中作为下一个 Round 运行，之后又回到 `idle`。有权限的 `myrlet close '<task-id>'` 会把任务移到 `closing`：当前 Round 与已接受的后续消息执行完毕，新的 append 被拒绝，打开的 Round 以 `closed` 原因结算，Worker 走正常的清理和 Finish 流程。关闭锁定时已接受但尚未开始的提示仍会在 `closing` 中运行并随后结算，而不会被丢弃。auto 结束策略则直接结算并关闭，不暴露 `idle`。Cancel 仍然立即生效；整个执行的 Timeout 包含 idle 和关闭等待时间，不因 Append 重置。不提供 Task 创建 UI。参见[结束策略契约](../../architecture/task-model.md#execution-completion-policy)。
+创建时设置 `execution.completionPolicy: "manual"` 的任务（支持 `claude`、`codex`、`pi` 和 `acp`；省略时为 `auto`）在每个 Round 结算后保留原 Harness 和 Slot。再次 `append` 会在同一个原生 Session 中作为下一个 Round 运行，之后又回到 `idle`。有权限的 `myrlet close '<task-id>'` 会把任务移到 `closing`：当前 Round 与已接受的后续消息执行完毕，新的 append 被拒绝，打开的 Round 以 `closed` 原因结算，Worker 走正常的清理和 Finish 流程。关闭锁定时已接受但尚未开始的提示仍会在 `closing` 中运行并随后结算，而不会被丢弃。auto 结束策略则直接结算并关闭，不暴露 `idle`。Cancel 仍然立即生效；整个执行的 Timeout 包含 idle 和关闭等待时间，不因 Append 重置。不提供 Task 创建 UI。参见[结束策略契约](../../architecture/task-model.md#execution-completion-policy)。
 
 ## 读取 Round Progress、Round Result 与 Task Result
 

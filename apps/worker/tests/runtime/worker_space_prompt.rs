@@ -380,7 +380,12 @@ async fn an_oversized_context_is_rejected_explicitly_and_never_started() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn every_executor_kind_receives_the_same_minimal_bootstrap_on_its_native_input() {
-    for kind in [ExecutorKind::Claude, ExecutorKind::Codex, ExecutorKind::Pi] {
+    for kind in [
+        ExecutorKind::Claude,
+        ExecutorKind::Codex,
+        ExecutorKind::Pi,
+        ExecutorKind::Acp,
+    ] {
         assert_bootstrap(kind).await;
     }
 }
@@ -437,6 +442,7 @@ async fn assert_bootstrap(kind: ExecutorKind) {
         ExecutorKind::Pi => &frame["message"],
         ExecutorKind::Claude => &frame["message"]["content"],
         ExecutorKind::Codex => &frame["params"]["input"][0]["text"],
+        ExecutorKind::Acp => &frame["params"]["prompt"][0]["text"],
         ExecutorKind::Process => unreachable!("only Harness kinds here"),
     }
     .as_str()
@@ -478,6 +484,10 @@ fn stand_in(kind: ExecutorKind, dir: &Path, capture: &Path) -> PathBuf {
         ExecutorKind::Codex => {
             "IFS= read -r line\nprintf '%s\\n' '{\"id\":1,\"result\":{}}'\nIFS= read -r line\n\
              IFS= read -r line\nprintf '%s\\n' '{\"id\":2,\"result\":{\"thread\":{\"id\":\"th\"}}}'\n"
+        }
+        ExecutorKind::Acp => {
+            "IFS= read -r line\nprintf '%s\\n' '{\"id\":1,\"result\":{\"protocolVersion\":1}}'\n\
+             IFS= read -r line\nprintf '%s\\n' '{\"id\":2,\"result\":{\"sessionId\":\"s1\"}}'\n"
         }
         // Pi is asked for its state (`get_state`) before the prompt.
         ExecutorKind::Pi => "IFS= read -r line\n",

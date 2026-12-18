@@ -169,6 +169,8 @@ async fn open_session(
                 return Err(open::OpenFailure::Undelivered);
             }
         }
+        // ACP opens a Session before the startup prompt so later Round prompts reuse it.
+        crate::harness::Handshake::Acp => open::acp(driver, task_dir, model).await?,
     }
     // Handing over the startup prompt is not execution evidence: only a native record opens
     // the first Round, so no `Starting` lifecycle signal is emitted for the launch itself.

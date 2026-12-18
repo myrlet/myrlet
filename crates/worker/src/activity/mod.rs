@@ -82,6 +82,7 @@ pub enum Inner {
     Claude(crate::harness::claude::activity::ClaudeParser),
     Codex(crate::harness::codex::activity::CodexParser),
     Pi(crate::harness::pi::activity::PiParser),
+    Acp(crate::harness::acp::activity::AcpParser),
 }
 
 /// Incremental parser for one Harness stream. Feed it one line at a time; it returns the
@@ -97,6 +98,9 @@ fn parser_for(kind: crate::harness::HarnessKind) -> Inner {
             Inner::Codex(crate::harness::codex::activity::CodexParser::new())
         }
         crate::harness::HarnessKind::Pi => Inner::Pi(crate::harness::pi::activity::PiParser::new()),
+        crate::harness::HarnessKind::Acp => {
+            Inner::Acp(crate::harness::acp::activity::AcpParser::new())
+        }
     }
 }
 
@@ -146,6 +150,7 @@ impl ActivityParser {
             Inner::Claude(parser) => parser.push(&value, &mut self.facts, &mut out),
             Inner::Codex(parser) => parser.push(&value, &mut self.facts, &mut out),
             Inner::Pi(parser) => parser.push(&value, &mut self.facts, &mut out),
+            Inner::Acp(parser) => parser.push(&value, &mut self.facts, &mut out),
         }
         // Bare per-LLM-step Turn start/end pairs carry no lifecycle state change; keep the
         // timeline round-level without inflating `task_activity`. Substantive boundaries
@@ -164,6 +169,7 @@ impl ActivityParser {
             Inner::Claude(parser) => parser.finish(&mut self.facts),
             Inner::Codex(parser) => parser.finish(&mut self.facts),
             Inner::Pi(parser) => parser.finish(&mut self.facts),
+            Inner::Acp(parser) => parser.finish(&mut self.facts),
         }
     }
 

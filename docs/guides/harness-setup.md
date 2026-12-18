@@ -8,7 +8,7 @@ The adapter contract and launch behavior are owned by [Harness integration](../a
 
 ## What the Worker needs
 
-1. A Harness executable that the Worker can launch: Claude Code (`claude`), Codex (`codex`), or Pi (`pi`).
+1. A Harness executable that the Worker can launch: Claude Code (`claude`), Codex (`codex`), Pi (`pi`), or an ACP-compatible agent (for example `dsh --profile acp` or `opencode acp`).
 2. The executable reachable through the Worker process's `PATH`, or an absolute `path` in `worker.yaml`.
 3. A usable model or service configuration for that Harness.
 4. An `executors` entry with the matching `kind` in `worker.yaml`.
@@ -35,6 +35,36 @@ executors:
 Replace the placeholder Hub URL with the Worker's real Hub. The example then matches the required `worker.yaml` shape and is ready for `myrlet check config` once the named executables exist.
 
 Each kind appears at most once. The `process` kind is for tests, demos, and custom bridges; it captures no Activity and has no session.
+
+### ACP agents
+
+`kind: acp` runs any Agent Client Protocol agent over stdio JSON-RPC 2.0. Give its executable as `path` and its invocation arguments as `args`; an omitted `path` resolves `acp` from `PATH`. One Worker configures at most one `kind: acp` Executor, and `worker.yaml` has no `name`/alias for named instances, so mounting two ACP agents on the same Worker needs separate Workers today. A Task's `preferredModel` is passed unchanged to the agent through `session/set_model`; omit it to use the agent default.
+
+DeepSeek Harness (`dsh --profile acp`):
+
+```yaml
+hub: https://hub.example.invalid
+slots: 2
+executors:
+  - kind: acp
+    path: /usr/local/bin/dsh
+    args: ["--profile", "acp"]
+    models: [deepseek-chat]
+```
+
+OpenCode (`opencode acp`):
+
+```yaml
+hub: https://hub.example.invalid
+slots: 2
+executors:
+  - kind: acp
+    path: /usr/local/bin/opencode
+    args: ["acp"]
+    models: [anthropic/claude-sonnet-4]
+```
+
+ACP supports idle `append`, `pause` through `session/cancel`, and `manual` completion. A running `append` returns `unsupported` because ACP has no Steer operation. See [Harness integration](../architecture/harness-integration.md#interactive-execution) for the full lifecycle.
 
 ## What a Harness does inside a Task
 

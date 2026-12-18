@@ -14,7 +14,7 @@ use super::locator::{
 use super::{usage, Command, TasksCommand, UpdateCommand};
 use crate::CliError;
 
-const EXECUTOR_KINDS: &[&str] = &["claude", "codex", "pi", "process"];
+const EXECUTOR_KINDS: &[&str] = &["claude", "codex", "pi", "acp", "process"];
 const COMPLETION_POLICIES: &[&str] = &["auto", "manual"];
 
 /// `submit`: a full TaskDefinition file, or an inline definition.

@@ -15,7 +15,7 @@ pub const MAX_INVENTORY_BYTES: usize = 256 * 1024;
 /// Maximum capability names one Worker may report.
 pub const MAX_WORKER_CAPABILITIES: usize = 16;
 /// Maximum configured Executor kinds on one Worker.
-pub const MAX_EXECUTOR_KINDS: usize = 4;
+pub const MAX_EXECUTOR_KINDS: usize = 5;
 /// Maximum model names one Executor may report.
 pub const MAX_MODELS_PER_EXECUTOR: usize = 32;
 /// Maximum size of one reported model name in bytes.
@@ -52,6 +52,7 @@ pub enum ExecutorKind {
     Claude,
     Codex,
     Pi,
+    Acp,
     Process,
 }
 
@@ -60,6 +61,7 @@ wire_tokens! {
         Claude => "claude",
         Codex => "codex",
         Pi => "pi",
+        Acp => "acp",
         Process => "process",
     }
 }
@@ -292,6 +294,10 @@ mod tests {
         for dead in ["Workflow", "claude-code", ""] {
             assert!(serde_json::from_value::<ExecutorKind>(json!(dead)).is_err());
         }
+        assert_eq!(
+            serde_json::from_value::<ExecutorKind>(json!("acp")).unwrap(),
+            ExecutorKind::Acp
+        );
     }
 
     #[test]

@@ -98,7 +98,7 @@ Never collapse these identities into one another or let one grant the authority 
 | `taskId` | Durable logical unit of work owned by Hub; the single identity of a handoff. |
 | `workerId` | One enrolled machine (16 Crockford Base32 characters, 80 random bits, never hardware-fingerprinted). |
 | `slotId` | One of a Worker's derived `slot-1`…`slot-N` execution/concurrency units (not a separate Worker identity or OS sandbox). |
-| `executorKind` | The configured Harness adapter kind (`claude`, `codex`, `pi`, or `process`) selected for a Task. |
+| `executorKind` | The configured Harness adapter kind (`claude`, `codex`, `pi`, `acp`, or `process`) selected for a Task. |
 | `executionRef` | Worker-local handle to one submitted Harness process. It encodes the boot ID, the process-group ID, and the group leader's start time, so a restarted Worker can prove or disprove process identity. |
 
 ### Authorization Identities
@@ -116,8 +116,8 @@ Myrlet has two principal kinds — a Worker principal with a server-controlled `
 - **Space Chat** — *(target, #386)* the Space-scoped linear message timeline over the unified `messages` table, routing explicit `@task:<id>` / `@<handle>` mentions through `append` and `@owner` / `@admin` mentions into the shared Inbox, with no `@all` broadcast.
 - **Coordinator Documents** — *(target, #391)* three fixed, coordinator-only Markdown slots (`hub:memory`, `space:<id>:board`, `space:<id>:memory`) with optimistic locking (`expectedRevision`) and 5-revision rollback history.
 - **Slot** — one of a Worker's `slot-1`…`slot-N` execution/concurrency units, where N is the Worker's `slots` count; not a separate Worker or OS sandbox.
-- **Executor** — one of the Worker's ordered, configured Harness adapters, identified by kind (`claude`, `codex`, `pi`, `process`); the first configured kind is the default.
-- **Harness** — the external execution runtime (Claude Code, Codex, or Pi) that owns its own installation, config, credentials, Sessions, and Workspaces. The plain Process executor is not a supported production Harness: it captures no Activity and has no session.
+- **Executor** — one of the Worker's ordered, configured Harness adapters, identified by kind (`claude`, `codex`, `pi`, `acp`, `process`); the first configured kind is the default.
+- **Harness** — the external execution runtime (Claude Code, Codex, Pi, or an ACP-compatible agent) that owns its own installation, config, credentials, Sessions, and Workspaces. The plain Process executor is not a supported production Harness: it captures no Activity and has no session.
 - **Space** — a persistent logical grouping of Tasks with a stable `spaceId` and display name, optionally carrying one Markdown Prompt; never a filesystem workspace, Harness Session, sandbox, or Worker binding. Owned by [Spaces](spaces.md).
 - **Prompt** — at most one optional Markdown instruction per scope, either the Hub (`hub`), one Space (`space:<id>`), or one Worker (`worker:<id>`), or an independent named key for explicit lookup. The first committed claim snapshots only the three scoped Prompts for one Task; named Prompts are never automatic. Owned by [Scoped Prompts and Context](context.md).
 - **Owner** — the stored coordination owner recorded on a Task as `ownerWorkerId`; it is metadata, not an authorization boundary. `createdByWorkerId` is immutable creator provenance. Owner-tier Workers and Admin have global coordination authority, and any owner-tier Worker may take ownership.

@@ -30,7 +30,7 @@ Load and validate `worker.yaml` at startup. Invalid configuration prevents start
 
 A running Worker reloads `worker.yaml` on `SIGHUP` using the same schema and validation as startup and `myrlet check config`. The reload is atomic:
 
-- Reloadable fields are `slots`, `capabilities`, and `executors` (ordered kinds, `models`, and `path`/`args` for future claims). Existing `running` and `idle` Tasks, including live manual Harnesses, keep their original execution, adapter, Slot, and Session; executor changes apply only to new claims.
+- Reloadable fields are `slots`, `capabilities`, and `executors` (ordered kinds, `models`, and `path`/`args` for future claims; only `process` and `acp` accept `args`). Existing `running` and `idle` Tasks, including live manual Harnesses, keep their original execution, adapter, Slot, and Session; executor changes apply only to new claims.
 - Scaling `slots` up makes the new Slots claimable immediately. Scaling down prevents new claims while the number of occupied Slots is at or above the new count; existing Tasks drain naturally and are never terminated.
 - Changes to `hub`, `hubCaFile`, or `shutdownTimeoutMs` are non-reloadable, and an invalid or malformed file also rejects the entire reload. The Worker logs a clear diagnostic and keeps the previous configuration, live Tasks, and Hub inventory in effect.
 - After a successful reload that changes the reported inventory, the Worker immediately sends one `worker.heartbeat` carrying the new inventory on its existing WSS session. The Hub replaces the latest inventory under the [current-connection](#current-connection) fence, publishes the inventory invalidation, and requests a wakeup pass, so fleet views and scheduling eligibility update without reconnecting. An ordinary heartbeat omits `inventory`.
@@ -41,7 +41,7 @@ A running Worker reloads `worker.yaml` on `SIGHUP` using the same schema and val
 3. Before committing the claim the Hub atomically rechecks approval, a live Worker connection, readiness, the Task Space's `collaborate` grant, Slot range (`slot-1`…`slot-N`), capability and Executor compatibility, and no blocked Capability.
 4. The winning Worker durably registers `taskId` in its per-Task directory before invoking the Harness. A replay for a registered Task does not invoke the Harness again. If the Worker process itself is lost before registration, the Hub retains the claim and exposes the outstanding Task.
 
-Slot range, Capability and completion-policy Executor compatibility are hard constraints. Manual completion filters configured kinds to `claude`, `codex`, and `pi` before applying the preference/order; the Worker must have at least one compatible kind. Space `collaborate` access is a hard admission constraint.
+Slot range, Capability and completion-policy Executor compatibility are hard constraints. Manual completion filters configured kinds to `claude`, `codex`, `pi`, and `acp` before applying the preference/order; the Worker must have at least one compatible kind. Space `collaborate` access is a hard admission constraint.
 
 ## Current Connection
 

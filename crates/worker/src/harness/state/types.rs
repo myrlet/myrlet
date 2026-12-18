@@ -124,8 +124,11 @@ pub enum Written {
 /// The per-Harness behavior the machine needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Profile {
-    /// Prompts receive a native response (Pi, Codex); Claude user messages do not.
+    /// Prompts receive a native response (Pi, Codex, ACP); Claude user messages do not.
     pub acks_prompt: bool,
+    /// An idle Append is acknowledged when the prompt is written, while its eventual
+    /// response still reconciles the turn (ACP `session/prompt` answers at turn end).
+    pub prompt_ack_on_write: bool,
     /// The Harness has a native active-turn steer operation once capabilities are known.
     pub native_steer: bool,
     /// Steer and interrupt support depend on capabilities advertised in `system/init`

@@ -137,6 +137,7 @@ While a Task is `running` on a Harness Executor, `append` always uses the Harnes
 | Pi | native `steer` | supported |
 | Codex | `turn/steer` with `expectedTurnId` | supported (`turn/interrupt`) |
 | Claude Code | stream-json `user` with `priority: "next"` and UUID | supported with native capabilities (receipt + cancel queued) |
+| ACP | `unsupported` (no Steer) | supported (`session/cancel`) |
 
 If the installed Harness version reports `unsupported` (for example an older Claude Code without the required capabilities), wait for actionable Idle or keep the unsupported outcome explicit; do not silently downgrade a running Steer to a later turn. `myrlet pause` is the session-preserving Interrupt: it stops the active native turn where supported, settles the Round as `interrupted`, keeps the claim, Slot, and Session live in Idle, and a later `append` resumes the same Session. Pause/Interrupt and Close keep their independent control contracts and are not expanded into process-drain barriers for ordinary background work; `cancel` and the execution timeout remain hard stops. Do not cancel and resubmit for a rule or wording change.
 
