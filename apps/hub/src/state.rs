@@ -13,6 +13,7 @@ use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, Notify, Semaphore};
 
 use protocol::HubEventEnvelope;
 
+use crate::chat_rate::ChatRateLimiter;
 use crate::config::{HubConfig, MAX_CONCURRENT_REQUESTS, MAX_CONCURRENT_WEB_LOGINS};
 use crate::control_relay::{ControlGuard, ControlRelay, ControlWaiter};
 use crate::wakeup::WakeupSignals;
@@ -102,6 +103,8 @@ pub struct HubState {
     pub(crate) wakeup_notify: Arc<Notify>,
     /// Outstanding live control requests; in memory only, never persisted.
     pub control: Arc<ControlRelay>,
+    /// Lightweight in-memory task-to-task Space Chat anti-ping-pong guard.
+    pub(crate) chat_rate: Arc<ChatRateLimiter>,
     /// Latest in-memory resource-metric snapshot per connected Worker; never persisted.
     pub metrics: Arc<store::metrics::MetricSnapshots>,
     /// Latest connection-local set of Task IDs the Worker still holds a usable interactive
@@ -141,6 +144,7 @@ impl HubState {
             control: Arc::new(ControlRelay::new(std::time::Duration::from_millis(
                 CONTROL_REPLY_TIMEOUT_MS,
             ))),
+            chat_rate: Arc::new(ChatRateLimiter::default()),
             live_presence: Arc::default(),
             metrics: Arc::default(),
         }
@@ -241,6 +245,18 @@ impl HubState {
     /// global lock across a relay wait. Dead weak entries are pruned on each call.
     pub(crate) async fn inbox_gate(&self, message_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
         let name = format!("message:{message_id}");
+        self.inbox_named_gate(&name).await
+    }
+
+    /// Serialize one Space Chat create preflight -> Append -> record path by
+    /// `(caller, Idempotency-Key)` so a conflicting key reuse is rejected before any Append
+    /// is sent.
+    pub(crate) async fn space_message_idempotency_gate(
+        &self,
+        caller: &str,
+        key: &str,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
+        let name = format!("space_message:{caller}:{key}");
         self.inbox_named_gate(&name).await
     }
 

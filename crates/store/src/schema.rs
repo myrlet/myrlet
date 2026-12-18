@@ -41,11 +41,13 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
     if !empty {
         migrate_round_summary_columns(conn)?;
         migrate_task_definition_payload(conn)?;
+        migrate_messages_table(conn)?;
         return Ok(());
     }
     apply(conn, "PRAGMA journal_mode = WAL")?;
     let tx = conn.unchecked_transaction()?;
     tx.execute_batch(SCHEMA)?;
+    tx.execute_batch(&messages_schema_sql())?;
     if seed_hub_prompt {
         // A real initialization stamp: the UI renders `updatedAtMs` relative to now, and a
         // zero would present the freshly seeded default as thousands of days old.
@@ -354,6 +356,146 @@ fn migrate_round_summary_columns(conn: &Connection) -> Result<(), rusqlite::Erro
     tx.commit()
 }
 
+const LEGACY_INBOX_COLUMNS: &[&str] = &[
+    "id",
+    "sender_worker_id",
+    "task_id",
+    "markdown",
+    "decision_json",
+    "created_at_ms",
+    "read_at_ms",
+    "withdrawn_at_ms",
+];
+
+const MESSAGES_TABLE_DDL: &str = r#"
+CREATE TABLE IF NOT EXISTS messages (
+    id               TEXT PRIMARY KEY NOT NULL,
+    space_id         TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+    sender_kind      TEXT NOT NULL CHECK (sender_kind IN ('task', 'owner', 'admin')),
+    sender_worker_id TEXT REFERENCES workers(worker_id),
+    task_id          TEXT REFERENCES tasks(id),
+    markdown         TEXT NOT NULL,
+    decision_json    TEXT,
+    mentions_json    TEXT NOT NULL DEFAULT '[]',
+    deliveries_json  TEXT NOT NULL DEFAULT '[]',
+    in_inbox         INTEGER NOT NULL DEFAULT 0 CHECK (in_inbox IN (0, 1)),
+    visibility       TEXT NOT NULL DEFAULT 'space' CHECK (visibility IN ('space', 'inbox_only')),
+    created_at_ms    INTEGER NOT NULL,
+    read_at_ms       INTEGER,
+    withdrawn_at_ms  INTEGER,
+    CHECK (
+        (sender_kind = 'task' AND task_id IS NOT NULL AND sender_worker_id IS NOT NULL)
+        OR (sender_kind = 'owner' AND task_id IS NULL AND sender_worker_id IS NOT NULL)
+        OR (sender_kind = 'admin' AND task_id IS NULL AND sender_worker_id IS NULL)
+    )
+);
+"#;
+
+const MESSAGES_INDEXES_DDL: &str = r#"
+CREATE INDEX IF NOT EXISTS idx_messages_space
+    ON messages(space_id, created_at_ms, id) WHERE visibility = 'space';
+CREATE INDEX IF NOT EXISTS idx_messages_inbox
+    ON messages(created_at_ms, id) WHERE in_inbox = 1;
+CREATE INDEX IF NOT EXISTS idx_messages_sender
+    ON messages(sender_worker_id, created_at_ms, id);
+CREATE INDEX IF NOT EXISTS idx_messages_task
+    ON messages(task_id, created_at_ms, id);
+"#;
+
+fn inbox_answers_ddl(table: &str) -> String {
+    format!(
+        r#"
+CREATE TABLE {table} (
+    message_id          TEXT PRIMARY KEY NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    choice_id           TEXT,
+    text                TEXT,
+    responder_kind      TEXT NOT NULL CHECK (responder_kind IN ('admin', 'worker')),
+    responder_worker_id TEXT REFERENCES workers(worker_id),
+    answered_at_ms      INTEGER NOT NULL,
+    append_json         TEXT NOT NULL,
+    CHECK ((choice_id IS NOT NULL) + (text IS NOT NULL) = 1),
+    CHECK (
+        (responder_kind = 'admin' AND responder_worker_id IS NULL)
+        OR (responder_kind = 'worker' AND responder_worker_id IS NOT NULL)
+    )
+);
+"#
+    )
+}
+
+fn messages_schema_sql() -> String {
+    format!(
+        "{MESSAGES_TABLE_DDL}{MESSAGES_INDEXES_DDL}{}",
+        inbox_answers_ddl("inbox_answers")
+    )
+}
+
+fn table_exists(conn: &Connection, name: &str) -> Result<bool, rusqlite::Error> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1)",
+        params![name],
+        |row| row.get(0),
+    )
+}
+
+// Migrate the immediately preceding inbox_messages shape into the unified messages
+// table in one transaction. Legacy Inbox rows become task-originated, inbox-only rows and
+// keep their answers; any row whose originating Task is unavailable rolls the whole
+// cutover back so operator data is never guessed or dropped.
+fn migrate_messages_table(conn: &Connection) -> Result<(), rusqlite::Error> {
+    if table_exists(conn, "messages")? || !table_exists(conn, "inbox_messages")? {
+        return Ok(());
+    }
+    let mut stmt = conn.prepare("PRAGMA table_info(inbox_messages)")?;
+    let columns: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(stmt);
+    let matching_shape = columns.len() == LEGACY_INBOX_COLUMNS.len()
+        && LEGACY_INBOX_COLUMNS
+            .iter()
+            .all(|column| columns.iter().any(|present| present == column));
+    if !matching_shape {
+        return Ok(());
+    }
+    let orphaned: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM inbox_messages m LEFT JOIN tasks t ON t.id = m.task_id \
+         WHERE t.id IS NULL",
+        [],
+        |row| row.get(0),
+    )?;
+    if orphaned > 0 {
+        return Err(migration_error(
+            "stored Inbox message has no originating Task; export and recreate the database".into(),
+        ));
+    }
+    let has_answers = table_exists(conn, "inbox_answers")?;
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(MESSAGES_TABLE_DDL)?;
+    tx.execute_batch(MESSAGES_INDEXES_DDL)?;
+    tx.execute_batch(
+        "INSERT INTO messages (id, space_id, sender_kind, sender_worker_id, task_id, markdown, \
+         decision_json, mentions_json, deliveries_json, in_inbox, visibility, created_at_ms, \
+         read_at_ms, withdrawn_at_ms) \
+         SELECT m.id, t.space_id, 'task', m.sender_worker_id, m.task_id, m.markdown, \
+         m.decision_json, '[]', '[]', 1, 'inbox_only', m.created_at_ms, m.read_at_ms, \
+         m.withdrawn_at_ms FROM inbox_messages m JOIN tasks t ON t.id = m.task_id",
+    )?;
+    if has_answers {
+        tx.execute_batch(&inbox_answers_ddl("inbox_answers_new"))?;
+        tx.execute_batch(
+            "INSERT INTO inbox_answers_new SELECT * FROM inbox_answers; \
+             DROP TABLE inbox_answers; \
+             DROP TABLE inbox_messages; \
+             ALTER TABLE inbox_answers_new RENAME TO inbox_answers;",
+        )?;
+    } else {
+        tx.execute_batch(&inbox_answers_ddl("inbox_answers"))?;
+        tx.execute_batch("DROP TABLE inbox_messages;")?;
+    }
+    tx.commit()
+}
+
 fn migration_error(message: String) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(
         0,
@@ -605,36 +747,6 @@ CREATE TABLE IF NOT EXISTS workers (
     rotated_at_ms    INTEGER
 );
 
-CREATE TABLE inbox_messages (
-    id               TEXT PRIMARY KEY NOT NULL,
-    sender_worker_id TEXT NOT NULL REFERENCES workers(worker_id),
-    task_id          TEXT NOT NULL REFERENCES tasks(id),
-    markdown         TEXT NOT NULL,
-    decision_json    TEXT,
-    created_at_ms    INTEGER NOT NULL,
-    read_at_ms       INTEGER,
-    withdrawn_at_ms  INTEGER
-);
-CREATE INDEX idx_inbox_created ON inbox_messages(created_at_ms, id);
-CREATE INDEX idx_inbox_sender ON inbox_messages(sender_worker_id, created_at_ms, id);
-CREATE INDEX idx_inbox_task ON inbox_messages(task_id, created_at_ms, id);
-
--- At most one durable answer per decision message; never overwritten or deleted.
-CREATE TABLE inbox_answers (
-    message_id          TEXT PRIMARY KEY NOT NULL REFERENCES inbox_messages(id) ON DELETE CASCADE,
-    choice_id           TEXT,
-    text                TEXT,
-    responder_kind      TEXT NOT NULL CHECK (responder_kind IN ('admin', 'worker')),
-    responder_worker_id TEXT REFERENCES workers(worker_id),
-    answered_at_ms      INTEGER NOT NULL,
-    append_json         TEXT NOT NULL,
-    CHECK ((choice_id IS NOT NULL) + (text IS NOT NULL) = 1),
-    CHECK (
-        (responder_kind = 'admin' AND responder_worker_id IS NULL)
-        OR (responder_kind = 'worker' AND responder_worker_id IS NOT NULL)
-    )
-);
-
 CREATE TABLE IF NOT EXISTS capabilities (
     name          TEXT PRIMARY KEY NOT NULL,
     description   TEXT NOT NULL,
@@ -808,7 +920,7 @@ mod tests {
             "tasks",
             "task_rounds",
             "task_claims",
-            "inbox_messages",
+            "messages",
             "inbox_answers",
             "admin_credentials",
         ] {
@@ -834,17 +946,44 @@ mod tests {
             assert!(!task_columns.contains(&removed.to_string()), "{removed}");
         }
         assert!(task_columns.contains(&"created_by_worker_id".to_string()));
-        let inbox_columns: Vec<String> = conn
-            .prepare("SELECT name FROM pragma_table_info('inbox_messages') ORDER BY name")
+        let message_columns: Vec<String> = conn
+            .prepare("SELECT name FROM pragma_table_info('messages') ORDER BY name")
             .unwrap()
             .query_map([], |row| row.get(0))
             .unwrap()
             .map(Result::unwrap)
             .collect();
-        assert!(!inbox_columns.contains(&"updated_at_ms".to_string()));
-        assert!(inbox_columns.contains(&"read_at_ms".to_string()));
-        assert!(inbox_columns.contains(&"decision_json".to_string()));
-        assert!(inbox_columns.contains(&"withdrawn_at_ms".to_string()));
+        assert!(!message_columns.contains(&"updated_at_ms".to_string()));
+        for expected in [
+            "space_id",
+            "sender_kind",
+            "mentions_json",
+            "deliveries_json",
+            "in_inbox",
+            "visibility",
+            "read_at_ms",
+            "decision_json",
+            "withdrawn_at_ms",
+        ] {
+            assert!(
+                message_columns.contains(&expected.to_string()),
+                "{expected}"
+            );
+        }
+        assert!(!names.contains(&"inbox_messages".to_string()));
+        let messages_sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'messages'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            messages_sql.contains("'task'")
+                && messages_sql.contains("'owner'")
+                && messages_sql.contains("'admin'")
+        );
+        assert!(messages_sql.contains("'space'") && messages_sql.contains("'inbox_only'"));
         let grants_sql: String = conn
             .query_row(
                 "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'space_worker_grants'",
@@ -1063,6 +1202,139 @@ CREATE TABLE tasks (
             )
             .unwrap();
         assert_eq!(corrupt, "not json");
+    }
+
+    const LEGACY_INBOX_DDL: &str = r#"
+CREATE TABLE spaces (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+INSERT INTO spaces VALUES ('general', 'General', 0, 0);
+CREATE TABLE workers (
+    worker_id TEXT PRIMARY KEY NOT NULL,
+    token_sha256 TEXT NOT NULL,
+    revoked INTEGER NOT NULL DEFAULT 0,
+    approval TEXT NOT NULL DEFAULT 'pending',
+    permission_tier TEXT NOT NULL DEFAULT 'worker',
+    name TEXT,
+    inventory_json TEXT,
+    last_seen_at_ms INTEGER,
+    created_at_ms INTEGER NOT NULL,
+    rotated_at_ms INTEGER
+);
+INSERT INTO workers (worker_id, token_sha256, created_at_ms)
+VALUES ('0000000000000000', 'hash', 1);
+CREATE TABLE tasks (
+    id TEXT PRIMARY KEY NOT NULL,
+    space_id TEXT NOT NULL
+);
+INSERT INTO tasks VALUES ('ABCDEFGHJKMNPQRS', 'general');
+CREATE TABLE inbox_messages (
+    id               TEXT PRIMARY KEY NOT NULL,
+    sender_worker_id TEXT NOT NULL REFERENCES workers(worker_id),
+    task_id          TEXT NOT NULL REFERENCES tasks(id),
+    markdown         TEXT NOT NULL,
+    decision_json    TEXT,
+    created_at_ms    INTEGER NOT NULL,
+    read_at_ms       INTEGER,
+    withdrawn_at_ms  INTEGER
+);
+CREATE INDEX idx_inbox_created ON inbox_messages(created_at_ms, id);
+CREATE TABLE inbox_answers (
+    message_id          TEXT PRIMARY KEY NOT NULL REFERENCES inbox_messages(id) ON DELETE CASCADE,
+    choice_id           TEXT,
+    text                TEXT,
+    responder_kind      TEXT NOT NULL CHECK (responder_kind IN ('admin', 'worker')),
+    responder_worker_id TEXT REFERENCES workers(worker_id),
+    answered_at_ms      INTEGER NOT NULL,
+    append_json         TEXT NOT NULL,
+    CHECK ((choice_id IS NOT NULL) + (text IS NOT NULL) = 1),
+    CHECK (
+        (responder_kind = 'admin' AND responder_worker_id IS NULL)
+        OR (responder_kind = 'worker' AND responder_worker_id IS NOT NULL)
+    )
+);
+"#;
+
+    #[test]
+    fn the_preceding_inbox_messages_shape_migrates_to_unified_messages() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(LEGACY_INBOX_DDL).unwrap();
+        conn.execute(
+            "INSERT INTO inbox_messages (id, sender_worker_id, task_id, markdown, decision_json, \
+             created_at_ms, read_at_ms) VALUES ('msg_00000000000000000000000000000001', \
+             '0000000000000000', 'ABCDEFGHJKMNPQRS', 'hello', '{\"choices\":[]}', 10, 20)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO inbox_answers (message_id, choice_id, responder_kind, answered_at_ms, \
+             append_json) VALUES ('msg_00000000000000000000000000000001', 'go', 'admin', 30, '{}')",
+            [],
+        )
+        .unwrap();
+
+        initialize(&conn, false).unwrap();
+        let names = table_names(&conn);
+        assert!(names.contains(&"messages".to_string()));
+        assert!(!names.contains(&"inbox_messages".to_string()));
+        let row: (String, String, String, i64, String) = conn
+            .query_row(
+                "SELECT space_id, sender_kind, visibility, in_inbox, markdown FROM messages \
+                 WHERE id = 'msg_00000000000000000000000000000001'",
+                [],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            (
+                "general".into(),
+                "task".into(),
+                "inbox_only".into(),
+                1,
+                "hello".into()
+            )
+        );
+        let answer: (String, String) = conn
+            .query_row(
+                "SELECT choice_id, responder_kind FROM inbox_answers",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(answer, ("go".into(), "admin".into()));
+        // Reopening an already migrated database is idempotent.
+        initialize(&conn, false).unwrap();
+    }
+
+    #[test]
+    fn an_orphaned_legacy_inbox_message_rolls_back_the_messages_cutover() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(LEGACY_INBOX_DDL).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
+        conn.execute(
+            "INSERT INTO inbox_messages (id, sender_worker_id, task_id, markdown, created_at_ms) \
+             VALUES ('msg_00000000000000000000000000000001', '0000000000000000', \
+             'ABCDEFGHJKMNPQRT', 'orphan', 10)",
+            [],
+        )
+        .unwrap();
+        let error = initialize(&conn, false).unwrap_err();
+        assert!(error.to_string().contains("no originating Task"), "{error}");
+        let names = table_names(&conn);
+        assert!(names.contains(&"inbox_messages".to_string()));
+        assert!(!names.contains(&"messages".to_string()));
     }
 
     #[test]

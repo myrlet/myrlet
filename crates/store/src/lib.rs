@@ -45,6 +45,8 @@ pub mod archive;
 pub mod blocking;
 pub mod bundle;
 pub mod capability;
+pub mod chat;
+pub mod chat_api;
 pub mod claim;
 pub mod commands;
 pub mod context;
@@ -63,6 +65,7 @@ pub mod inbox;
 pub mod inbox_api;
 pub mod inventory;
 pub mod lifecycle;
+pub mod messages;
 pub mod metrics;
 pub mod progress;
 #[cfg(any(test, feature = "test-support"))]

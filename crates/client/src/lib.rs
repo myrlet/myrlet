@@ -6,6 +6,7 @@
 
 mod admin;
 mod capabilities;
+mod chat;
 mod context;
 mod control;
 mod documents;

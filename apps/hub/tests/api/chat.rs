@@ -1,0 +1,705 @@
+//! Space Chat routes over the unified `messages` table: passive timeline, mention routing
+//! through live Append, Inbox projection, authorization, pagination, and the anti-ping-pong
+//! guard (`collaboration.md#space-chat-and-unified-messages`).
+
+use crate::common::*;
+
+async fn claimed_task(
+    hub: &Hub,
+    _socket: &mut Socket,
+    credential: &str,
+    connection: &str,
+    key: &str,
+    definition: Value,
+) -> String {
+    let created = hub
+        .post_admin("/v1/tasks", Some(key), Some(&definition.to_string()))
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    let task_id = created.1["task"]["id"].as_str().unwrap().to_owned();
+    let claimed = hub
+        .post_worker(
+            "/v1/worker/claim",
+            credential,
+            connection,
+            &claim_body(&task_id),
+        )
+        .await;
+    assert_eq!(claimed.0, 200, "{}", claimed.1);
+    task_id
+}
+
+async fn next_control(socket: &mut Socket) -> Value {
+    loop {
+        let frame = read_frame(socket).await;
+        if frame["kind"] == "task.control" {
+            return frame;
+        }
+    }
+}
+
+fn control_reply(worker_id: &str, frame: &Value, outcome: &str) -> Value {
+    let payload = frame["payload"].clone();
+    json!({
+        "kind": "task.control_result",
+        "messageId": format!("msg_reply_{}", rand_suffix()),
+        "workerId": worker_id,
+        "sentAtMs": 1,
+        "replyTo": frame["messageId"],
+        "payload": {
+            "taskId": payload["taskId"],
+            "requestId": payload["requestId"],
+            "operation": payload["operation"],
+            "outcome": outcome,
+            "reason": null,
+            "startsRound": false,
+        },
+    })
+}
+
+async fn reply_control(socket: &mut Socket, worker_id: &str, frame: &Value, outcome: &str) {
+    send_json(socket, control_reply(worker_id, frame, outcome)).await;
+}
+
+fn rand_suffix() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+}
+
+fn spawn_chat_post(
+    hub: &Hub,
+    space: &str,
+    token: String,
+    key: String,
+    body: String,
+) -> tokio::task::JoinHandle<(u16, Value)> {
+    let url = format!("{}/v1/spaces/{space}/messages", hub.base);
+    tokio::spawn(async move {
+        let response = reqwest::Client::new()
+            .post(url)
+            .bearer_auth(token)
+            .header("Idempotency-Key", key)
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        let status = response.status().as_u16();
+        (status, response.json().await.unwrap_or(Value::Null))
+    })
+}
+
+async fn assert_no_control_frame(socket: &mut Socket) {
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(200);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return;
+        }
+        match tokio::time::timeout(remaining, read_frame(socket)).await {
+            Err(_) => return,
+            Ok(frame) => assert_ne!(
+                frame["kind"], "task.control",
+                "unexpected task.control frame: {frame}"
+            ),
+        }
+    }
+}
+
+#[tokio::test]
+async fn passive_space_chat_posts_persist_without_waking_any_task_or_touching_inbox() {
+    let hub = start().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = claimed_task(
+        &hub,
+        &mut socket,
+        &credential,
+        &connection,
+        "chat-passive",
+        json!({"title": "Source", "prompt": "p"}),
+    )
+    .await;
+
+    let body = json!({"markdown": "routine note", "fromTaskId": task_id}).to_string();
+    let created = hub
+        .request(
+            "POST",
+            "/v1/spaces/general/messages",
+            Some(&credential),
+            Some("chat-1"),
+            Some(&body),
+        )
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    assert_eq!(created.1["spaceId"], "general");
+    assert_eq!(created.1["senderKind"], "task");
+    assert_eq!(created.1["senderWorkerId"], _worker_id);
+    assert_eq!(created.1["taskId"], task_id);
+    assert_eq!(created.1["inInbox"], false);
+    assert_eq!(created.1["visibility"], "space");
+    assert_eq!(created.1["mentions"], json!([]));
+    assert_eq!(created.1["deliveries"], json!([]));
+    assert_no_control_frame(&mut socket).await;
+
+    // Replaying the same key/body returns the exact message and never adds a second row.
+    let replay = hub
+        .request(
+            "POST",
+            "/v1/spaces/general/messages",
+            Some(&credential),
+            Some("chat-1"),
+            Some(&body),
+        )
+        .await;
+    assert_eq!(replay.0, 201, "{}", replay.1);
+    assert_eq!(replay.1["id"], created.1["id"]);
+    let conflict = hub
+        .request(
+            "POST",
+            "/v1/spaces/general/messages",
+            Some(&credential),
+            Some("chat-1"),
+            Some(&json!({"markdown": "changed", "fromTaskId": task_id}).to_string()),
+        )
+        .await;
+    assert_eq!(conflict.0, 409, "{}", conflict.1);
+    assert_eq!(conflict.1["error"], "IdempotencyConflict");
+
+    // The shared Inbox is a different filtered view of the same single table.
+    let inbox = hub.get_admin("/v1/inbox").await;
+    assert_eq!(inbox.0, 200, "{}", inbox.1);
+    assert_eq!(inbox.1["messages"], json!([]));
+
+    // Invalid shapes, broadcast, mention bound, and missing key are rejected.
+    for (key, markdown, status) in [
+        (Some("invalid-all"), "hello @all", 400),
+        (None, "hello", 400),
+    ] {
+        let invalid = hub
+            .request(
+                "POST",
+                "/v1/spaces/general/messages",
+                Some(&credential),
+                key,
+                Some(&json!({"markdown": markdown, "fromTaskId": task_id}).to_string()),
+            )
+            .await;
+        assert_eq!(invalid.0, status, "{}", invalid.1);
+        if status == 400 && markdown.contains("@all") {
+            assert_eq!(invalid.1["error"], "InvalidInput");
+        }
+    }
+    let too_many = hub
+        .request(
+            "POST",
+            "/v1/spaces/general/messages",
+            Some(&credential),
+            Some("too-many"),
+            Some(
+                &json!({
+                    "markdown": "@owner @admin @a @b @c @d",
+                    "fromTaskId": task_id,
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(too_many.0, 400, "{}", too_many.1);
+    assert_eq!(too_many.1["error"], "InvalidInput");
+
+    // Pagination is newest-first, bounded, and rejects unknown/malformed query input.
+    let second = hub
+        .request(
+            "POST",
+            "/v1/spaces/general/messages",
+            Some(&credential),
+            Some("chat-2"),
+            Some(&json!({"markdown": "second", "fromTaskId": task_id}).to_string()),
+        )
+        .await;
+    assert_eq!(second.0, 201, "{}", second.1);
+    let page = hub
+        .request(
+            "GET",
+            "/v1/spaces/general/messages?limit=1",
+            Some(&credential),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(page.0, 200, "{}", page.1);
+    assert_eq!(page.1["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(page.1["messages"][0]["id"], second.1["id"]);
+    let cursor = page.1["nextCursor"].as_str().expect("next page cursor");
+    let earlier = hub
+        .request(
+            "GET",
+            &format!("/v1/spaces/general/messages?before={cursor}"),
+            Some(&credential),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(earlier.0, 200, "{}", earlier.1);
+    assert_eq!(earlier.1["messages"][0]["id"], created.1["id"]);
+    assert!(earlier.1["nextCursor"].is_null());
+    for query in ["limit=51", "before=not-a-cursor", "unknown=1"] {
+        let rejected = hub
+            .request(
+                "GET",
+                &format!("/v1/spaces/general/messages?{query}"),
+                Some(&credential),
+                None,
+                None,
+            )
+            .await;
+        assert_eq!(rejected.0, 400, "{query}: {}", rejected.1);
+    }
+}
+
+#[tokio::test]
+async fn task_mentions_route_append_with_deterministic_request_id_and_provenance() {
+    let hub = start().await;
+    let (_sender_worker, sender_credential, mut sender_socket, sender_connection) =
+        hub.enrolled().await;
+    let (target_worker, target_credential, mut target_socket, target_connection) =
+        hub.enrolled().await;
+    let sender_task = claimed_task(
+        &hub,
+        &mut sender_socket,
+        &sender_credential,
+        &sender_connection,
+        "chat-sender",
+        json!({"title": "Sender", "prompt": "p", "handle": "dev-a"}),
+    )
+    .await;
+    let target_task = claimed_task(
+        &hub,
+        &mut target_socket,
+        &target_credential,
+        &target_connection,
+        "chat-target",
+        json!({"title": "Target", "prompt": "p", "handle": "review-a"}),
+    )
+    .await;
+
+    for (key, markdown, expected_target) in [
+        (
+            "mention-handle",
+            "please check @review-a".to_owned(),
+            "review-a".to_owned(),
+        ),
+        (
+            "mention-task",
+            format!("please check @task:{target_task}"),
+            format!("task:{target_task}"),
+        ),
+    ] {
+        let body = json!({"markdown": markdown, "fromTaskId": sender_task}).to_string();
+        let request = spawn_chat_post(
+            &hub,
+            "general",
+            sender_credential.clone(),
+            key.to_owned(),
+            body,
+        );
+        let frame = next_control(&mut target_socket).await;
+        assert_eq!(frame["kind"], "task.control");
+        let payload = &frame["payload"];
+        assert_eq!(payload["taskId"], target_task);
+        assert_eq!(payload["operation"], "append");
+        let request_id = payload["requestId"].as_str().unwrap();
+        assert!(
+            request_id.ends_with(&format!("_{target_task}")),
+            "{request_id}"
+        );
+        assert!(request_id.starts_with("chat_msg_"), "{request_id}");
+        let message = payload["message"].as_str().unwrap();
+        assert!(
+            message.starts_with(&format!(
+                "[from task:{sender_task} (@dev-a)]\n\nplease check"
+            )),
+            "{message}"
+        );
+        reply_control(&mut target_socket, &target_worker, &frame, "accepted").await;
+        let (status, response) = request.await.unwrap();
+        assert_eq!(status, 201, "{}", response);
+        assert_eq!(response["deliveries"].as_array().unwrap().len(), 1);
+        let delivery = &response["deliveries"][0];
+        assert_eq!(delivery["target"], expected_target);
+        assert_eq!(delivery["outcome"], "appended");
+        assert_eq!(delivery["requestId"], request_id);
+    }
+
+    // A Worker rejection is recorded as a rejected receipt with its requestId.
+    let reject = spawn_chat_post(
+        &hub,
+        "general",
+        sender_credential.clone(),
+        "mention-rejected".into(),
+        json!({"markdown": format!("check @task:{target_task}"), "fromTaskId": sender_task})
+            .to_string(),
+    );
+    let frame = next_control(&mut target_socket).await;
+    let request_id = frame["payload"]["requestId"].as_str().unwrap().to_owned();
+    reply_control(&mut target_socket, &target_worker, &frame, "rejected").await;
+    let (status, response) = reject.await.unwrap();
+    assert_eq!(status, 201, "{}", response);
+    assert_eq!(response["deliveries"][0]["outcome"], "rejected");
+    assert_eq!(response["deliveries"][0]["requestId"], request_id);
+}
+
+#[tokio::test]
+async fn mentions_skip_terminal_targets_project_inbox_and_legacy_inbox_stays_private() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = claimed_task(
+        &hub,
+        &mut socket,
+        &credential,
+        &connection,
+        "chat-projection",
+        json!({"title": "Source", "prompt": "p"}),
+    )
+    .await;
+
+    let done = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("done-task"),
+            Some(&json!({"title": "Done", "prompt": "p", "handle": "finished-task"}).to_string()),
+        )
+        .await;
+    assert_eq!(done.0, 201, "{}", done.1);
+    let done_id = done.1["task"]["id"].as_str().unwrap().to_owned();
+    let cancelled = hub
+        .post_admin(
+            &format!("/v1/tasks/{done_id}/cancel"),
+            Some("cancel-done"),
+            Some(r#"{}"#),
+        )
+        .await;
+    assert_eq!(cancelled.0, 200, "{}", cancelled.1);
+
+    let body = json!({
+        "markdown": format!("@task:{done_id} @finished-task @owner"),
+        "fromTaskId": task_id,
+    })
+    .to_string();
+    let created = hub
+        .request(
+            "POST",
+            "/v1/spaces/general/messages",
+            Some(&credential),
+            Some("terminal-mentions"),
+            Some(&body),
+        )
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    assert_eq!(
+        created.1["mentions"],
+        json!([format!("task:{done_id}"), "finished-task", "owner"])
+    );
+    assert_eq!(created.1["inInbox"], true);
+    assert_eq!(
+        created.1["deliveries"],
+        json!([
+            {"target": format!("task:{done_id}"), "outcome": "skipped_finished"},
+            {"target": "finished-task", "outcome": "skipped_finished"},
+            {"target": "owner", "outcome": "inbox"},
+        ])
+    );
+    let message_id = created.1["id"].as_str().unwrap().to_owned();
+    assert_no_control_frame(&mut socket).await;
+
+    // The same row appears in both filtered views: Space Chat and the shared Inbox.
+    let inbox = hub.get_admin("/v1/inbox").await;
+    assert_eq!(inbox.0, 200, "{}", inbox.1);
+    assert_eq!(inbox.1["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(inbox.1["messages"][0]["id"], message_id);
+    let chat = hub
+        .request(
+            "GET",
+            "/v1/spaces/general/messages",
+            Some(&credential),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(chat.0, 200, "{}", chat.1);
+    assert_eq!(chat.1["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(chat.1["messages"][0]["inInbox"], true);
+
+    // Admin and standalone Owner posts mentioning @owner never create Inbox entries.
+    let admin_post = hub
+        .request(
+            "POST",
+            "/v1/spaces/general/messages",
+            Some(ADMIN),
+            Some("admin-chat"),
+            Some(r#"{"markdown":"note @owner"}"#),
+        )
+        .await;
+    assert_eq!(admin_post.0, 201, "{}", admin_post.1);
+    assert_eq!(admin_post.1["senderKind"], "admin");
+    assert_eq!(admin_post.1["inInbox"], false);
+    assert_eq!(admin_post.1["deliveries"][0]["outcome"], "rejected");
+    assert!(admin_post.1.get("taskId").is_none());
+    assert!(admin_post.1.get("senderWorkerId").is_none());
+
+    hub.set_tier(&worker_id, "owner").await;
+    let owner_post = hub
+        .request(
+            "POST",
+            "/v1/spaces/general/messages",
+            Some(&credential),
+            Some("owner-chat"),
+            Some(r#"{"markdown":"note @owner"}"#),
+        )
+        .await;
+    assert_eq!(owner_post.0, 201, "{}", owner_post.1);
+    assert_eq!(owner_post.1["senderKind"], "owner");
+    assert_eq!(owner_post.1["senderWorkerId"], worker_id);
+    assert_eq!(owner_post.1["inInbox"], false);
+
+    // Legacy POST /v1/inbox writes the unified row with in_inbox=1 and inbox_only
+    // visibility, so it remains readable in Inbox and hidden from Space Chat.
+    let legacy = hub
+        .request(
+            "POST",
+            "/v1/inbox",
+            Some(&credential),
+            Some("legacy-inbox"),
+            Some(&json!({"markdown": "private report", "taskId": task_id}).to_string()),
+        )
+        .await;
+    assert_eq!(legacy.0, 201, "{}", legacy.1);
+    let inbox = hub.get_admin("/v1/inbox").await;
+    assert_eq!(inbox.1["messages"].as_array().unwrap().len(), 2);
+    let chat = hub
+        .request(
+            "GET",
+            "/v1/spaces/general/messages",
+            Some(&credential),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(chat.1["messages"].as_array().unwrap().len(), 3);
+    assert!(chat.1["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|message| message["id"] != legacy.1["id"]));
+}
+
+#[tokio::test]
+async fn chat_decision_answer_via_inbox_round_trips_into_the_space_timeline() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = claimed_task(
+        &hub,
+        &mut socket,
+        &credential,
+        &connection,
+        "chat-decision-task",
+        json!({"title": "Decision", "prompt": "p"}),
+    )
+    .await;
+    let created = hub
+        .request(
+            "POST",
+            "/v1/spaces/general/messages",
+            Some(&credential),
+            Some("chat-decision"),
+            Some(
+                &json!({
+                    "markdown": "choose @owner",
+                    "fromTaskId": task_id,
+                    "decision": {"choices": [{"id": "go", "label": "Go"}]},
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    assert_eq!(created.1["inInbox"], true);
+    let message_id = created.1["id"].as_str().unwrap().to_owned();
+
+    let url = format!("{}/v1/inbox/{message_id}/answer", hub.base);
+    let admin = ADMIN.to_owned();
+    let request = tokio::spawn(async move {
+        let response = reqwest::Client::new()
+            .post(url)
+            .bearer_auth(admin)
+            .header("Idempotency-Key", "answer-chat")
+            .body(r#"{"choiceId":"go"}"#)
+            .send()
+            .await
+            .unwrap();
+        let status = response.status().as_u16();
+        (status, response.json().await.unwrap_or(Value::Null))
+    });
+    let frame = next_control(&mut socket).await;
+    assert_eq!(frame["payload"]["requestId"], format!("inbox_{message_id}"));
+    reply_control(&mut socket, &worker_id, &frame, "accepted").await;
+    let (status, answered) = request.await.unwrap();
+    assert_eq!(status, 200, "{}", answered);
+    assert_eq!(answered["answer"]["choiceId"], "go");
+
+    let chat = hub
+        .request(
+            "GET",
+            "/v1/spaces/general/messages",
+            Some(&credential),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(chat.0, 200, "{}", chat.1);
+    assert_eq!(chat.1["messages"][0]["id"], message_id);
+    assert_eq!(chat.1["messages"][0]["answer"]["choiceId"], "go");
+}
+
+#[tokio::test]
+async fn space_chat_authorization_and_rate_guard_hold() {
+    let hub = start().await;
+    let ops = json!({"id": "ops", "name": "Ops"}).to_string();
+    assert_eq!(hub.post_admin("/v1/spaces", None, Some(&ops)).await.0, 201);
+
+    let (sender_worker, sender_credential, mut sender_socket, sender_connection) =
+        hub.enrolled().await;
+    let (target_worker, target_credential, mut target_socket, target_connection) =
+        hub.enrolled().await;
+    let sender_task = claimed_task(
+        &hub,
+        &mut sender_socket,
+        &sender_credential,
+        &sender_connection,
+        "chat-auth-sender",
+        json!({"title": "Sender", "prompt": "p"}),
+    )
+    .await;
+    let target_task = claimed_task(
+        &hub,
+        &mut target_socket,
+        &target_credential,
+        &target_connection,
+        "chat-auth-target",
+        json!({"title": "Target", "prompt": "p"}),
+    )
+    .await;
+
+    // Authentication precedes body parsing and Idempotency-Key is required.
+    let anonymous = hub
+        .request(
+            "POST",
+            "/v1/spaces/general/messages",
+            None,
+            Some("k"),
+            Some("{"),
+        )
+        .await;
+    assert_eq!(anonymous.0, 401, "{}", anonymous.1);
+    let missing_key = hub
+        .request(
+            "POST",
+            "/v1/spaces/general/messages",
+            Some(&sender_credential),
+            None,
+            Some(&json!({"markdown": "x", "fromTaskId": sender_task}).to_string()),
+        )
+        .await;
+    assert_eq!(missing_key.0, 400, "{}", missing_key.1);
+
+    // Ordinary Worker cannot post standalone; cross-Space Task sender is concealed.
+    let standalone = hub
+        .request(
+            "POST",
+            "/v1/spaces/general/messages",
+            Some(&sender_credential),
+            Some("standalone"),
+            Some(r#"{"markdown":"from worker"}"#),
+        )
+        .await;
+    assert_eq!(standalone.0, 403, "{}", standalone.1);
+    let cross_space = hub
+        .request(
+            "POST",
+            "/v1/spaces/ops/messages",
+            Some(&sender_credential),
+            Some("cross-space"),
+            Some(&json!({"markdown": "x", "fromTaskId": sender_task}).to_string()),
+        )
+        .await;
+    assert_eq!(cross_space.0, 404, "{}", cross_space.1);
+
+    // A Worker without a read grant cannot list the restricted Space; Admin and an
+    // Owner-tier Worker can.
+    let hidden = hub
+        .request(
+            "GET",
+            "/v1/spaces/ops/messages",
+            Some(&sender_credential),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(hidden.0, 404, "{}", hidden.1);
+    assert_eq!(hub.get_admin("/v1/spaces/ops/messages").await.0, 200);
+    hub.set_tier(&sender_worker, "owner").await;
+    assert_eq!(
+        hub.request(
+            "GET",
+            "/v1/spaces/ops/messages",
+            Some(&sender_credential),
+            None,
+            None
+        )
+        .await
+        .0,
+        200
+    );
+    hub.set_tier(&sender_worker, "worker").await;
+
+    // Six rapid mentions of the same target: five are relayed, the sixth is rate_limited.
+    for index in 0..5 {
+        let body = json!({
+            "markdown": format!("ping @task:{target_task}"),
+            "fromTaskId": sender_task,
+        })
+        .to_string();
+        let request = spawn_chat_post(
+            &hub,
+            "general",
+            sender_credential.clone(),
+            format!("rate-{index}"),
+            body,
+        );
+        let frame = next_control(&mut target_socket).await;
+        reply_control(&mut target_socket, &target_worker, &frame, "accepted").await;
+        let (status, response) = request.await.unwrap();
+        assert_eq!(status, 201, "{}", response);
+        assert_eq!(response["deliveries"][0]["outcome"], "appended");
+    }
+    let limited = hub
+        .request(
+            "POST",
+            "/v1/spaces/general/messages",
+            Some(&sender_credential),
+            Some("rate-limited"),
+            Some(
+                &json!({
+                    "markdown": format!("ping @task:{target_task}"),
+                    "fromTaskId": sender_task,
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(limited.0, 201, "{}", limited.1);
+    assert_eq!(limited.1["deliveries"][0]["outcome"], "rate_limited");
+    assert!(limited.1["deliveries"][0].get("requestId").is_none());
+    assert_no_control_frame(&mut target_socket).await;
+}

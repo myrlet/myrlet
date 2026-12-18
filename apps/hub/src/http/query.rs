@@ -6,9 +6,10 @@
 use std::collections::HashSet;
 
 use protocol::{
-    InboxCursor, InboxSummaryCursor, TaskArchiveFilter, TaskCursor, TaskListQuery, TaskStatus,
-    TaskTreeDirection, DEFAULT_INBOX_LIMIT, DEFAULT_INBOX_SUMMARY_LIMIT, DEFAULT_ROUNDS_LIMIT,
-    MAX_INBOX_LIMIT, MAX_INBOX_SUMMARY_LIMIT, MAX_ROUNDS_LIMIT, MAX_TREE_DEPTH,
+    InboxCursor, InboxSummaryCursor, SpaceMessageCursor, TaskArchiveFilter, TaskCursor,
+    TaskListQuery, TaskStatus, TaskTreeDirection, DEFAULT_INBOX_LIMIT, DEFAULT_INBOX_SUMMARY_LIMIT,
+    DEFAULT_ROUNDS_LIMIT, DEFAULT_SPACE_MESSAGE_LIMIT, MAX_INBOX_LIMIT, MAX_INBOX_SUMMARY_LIMIT,
+    MAX_ROUNDS_LIMIT, MAX_SPACE_MESSAGE_LIMIT, MAX_TREE_DEPTH,
 };
 
 use crate::error::ApiError;
@@ -231,6 +232,30 @@ pub(crate) fn inbox_list(
     }
     Ok((limit, cursor))
 }
+/// Parse `limit` and `before` for `GET /v1/spaces/{spaceId}/messages`.
+pub(crate) fn space_messages(
+    query: Vec<(String, String)>,
+) -> Result<(usize, Option<SpaceMessageCursor>), ApiError> {
+    let mut limit = DEFAULT_SPACE_MESSAGE_LIMIT;
+    let mut before = None;
+    for (name, value) in unique_pairs(query)? {
+        match name.as_str() {
+            "limit" => limit = bounded_in_range(&value, "limit", 1, MAX_SPACE_MESSAGE_LIMIT)?,
+            "before" => {
+                before = Some(SpaceMessageCursor::decode(&value).ok_or_else(|| {
+                    ApiError::invalid_param(
+                        "before",
+                        "before is not a cursor this Hub issued",
+                        "pass the opaque nextCursor from a previous page",
+                    )
+                })?)
+            }
+            _ => return Err(unknown_query_parameter(&name)),
+        }
+    }
+    Ok((limit, before))
+}
+
 fn unique_pairs(query: Vec<(String, String)>) -> Result<Vec<(String, String)>, ApiError> {
     let mut seen = HashSet::new();
     for (name, _) in &query {

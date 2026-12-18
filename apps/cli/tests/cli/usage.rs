@@ -29,6 +29,7 @@ const COMMANDS: &[&str] = &[
     "eligibility",
     "append",
     "answer",
+    "chat",
     "pause",
     "close",
     "watch",

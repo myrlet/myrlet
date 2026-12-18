@@ -26,6 +26,7 @@ pub enum Command {
     Create(CreateCommand),
     Update(UpdateCommand),
     Answer(AnswerCommand),
+    Chat(ChatCommand),
     Delete(DeleteCommand),
     Tasks(TasksCommand),
     Stats,
@@ -79,6 +80,7 @@ impl Command {
                 matches!(request, protocol::UpdateMessageRequest::Read(_))
             }
             Self::Answer(_) => false,
+            Self::Chat(_) => false,
             Self::Delete(DeleteCommand::Schedule { .. }) => false,
             Self::Update(_) | Self::Delete(_) => true,
             Self::Tasks(_) => false,
@@ -244,6 +246,24 @@ pub struct AnswerCommand {
     pub id: String,
     pub request: protocol::AnswerMessageRequest,
     pub idempotency_key: Option<String>,
+}
+
+/// Space Chat post/list command.
+pub enum ChatCommand {
+    Post(ChatPostCommand),
+    List(ChatListCommand),
+}
+
+pub struct ChatPostCommand {
+    pub space_id: protocol::SpaceId,
+    pub request: protocol::CreateSpaceMessageRequest,
+    pub idempotency_key: Option<String>,
+}
+
+pub struct ChatListCommand {
+    pub space_id: protocol::SpaceId,
+    pub limit: Option<u8>,
+    pub before: Option<protocol::SpaceMessageCursor>,
 }
 
 /// `create <target>`.

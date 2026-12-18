@@ -1,8 +1,8 @@
 //! Every flat command parses to the intended operation (table-driven).
 
 use myrlet::args::{
-    parse_args, AuthCommand, Command, CreateCommand, DeleteCommand, ListCommand, ShowCommand,
-    TasksCommand, UpdateCommand,
+    parse_args, AuthCommand, ChatCommand, Command, CreateCommand, DeleteCommand, ListCommand,
+    ShowCommand, TasksCommand, UpdateCommand,
 };
 use protocol::LocalCommand;
 
@@ -28,6 +28,8 @@ fn label(command: &Command) -> &'static str {
         Command::Create(CreateCommand::Message { .. }) => "create message",
         Command::Update(UpdateCommand::Message { .. }) => "update message",
         Command::Answer(_) => "answer",
+        Command::Chat(ChatCommand::Post(_)) => "chat post",
+        Command::Chat(ChatCommand::List(_)) => "chat list",
         Command::List(ListCommand::Workers) => "list workers",
         Command::List(ListCommand::Spaces) => "list spaces",
         Command::List(ListCommand::Prompts) => "list prompts",
@@ -117,6 +119,21 @@ fn label(command: &Command) -> &'static str {
 fn every_command_parses_to_its_operation() {
     let cases: &[(&[&str], &str)] = &[
         (&["list", "tasks"], "list tasks"),
+        (
+            &[
+                "chat",
+                "post",
+                "--space",
+                "general",
+                "--message",
+                "hello @owner",
+            ],
+            "chat post",
+        ),
+        (
+            &["chat", "list", "--space", "general", "--limit", "10"],
+            "chat list",
+        ),
         (&["list", "messages", "--limit", "10"], "list messages"),
         (
             &["list", "messages", "--summary", "--limit", "10"],

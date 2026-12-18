@@ -6,8 +6,8 @@ use axum::routing::{delete, get, post, put};
 use axum::Router;
 
 use super::{
-    auth, capabilities, context, control, documents, downloads, events, inbox, reports, roles,
-    schedules, settings, spaces, stats, tasks, ui, workers,
+    auth, capabilities, chat, context, control, documents, downloads, events, inbox, reports,
+    roles, schedules, settings, spaces, stats, tasks, ui, workers,
 };
 use crate::{error::ApiError, state::HubState};
 
@@ -98,6 +98,7 @@ pub fn build_router(state: HubState) -> Router {
         "/v1/roles/:name" => get(roles::get_role).put(roles::put_role).delete(roles::delete_role),
         "/v1/spaces" => get(spaces::list_spaces).post(spaces::create_space),
         "/v1/spaces/:id" => get(spaces::get_space).patch(spaces::update_space).delete(spaces::remove_space),
+        "/v1/spaces/:id/messages" => get(chat::list_messages).post(chat::create_message),
         "/v1/spaces/:id/grants" => get(spaces::list_space_grants),
         "/v1/spaces/:id/grants/:worker_id" => put(spaces::put_space_grant).delete(spaces::delete_space_grant),
         "/v1/enrollment-codes" => post(workers::create_enrollment_code),

@@ -512,6 +512,55 @@ pub(crate) fn router(hub: Hub) -> Router {
             }),
         )
         .route(
+            "/v1/spaces/:id/messages",
+            get(
+                |axum::extract::Path(id): axum::extract::Path<String>,
+                 axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>| async move {
+                    let _ = query;
+                    Json(json!({
+                        "messages": [{
+                            "id": "msg_0123456789abcdef0123456789abcdef",
+                            "spaceId": id,
+                            "senderKind": "task",
+                            "senderWorkerId": "0000000000000000",
+                            "taskId": "VDEF9MW1430B91M0",
+                            "markdown": "hello @owner",
+                            "createdAtMs": 100,
+                            "mentions": ["owner"],
+                            "deliveries": [{"target": "owner", "outcome": "inbox"}],
+                            "inInbox": true,
+                            "visibility": "space"
+                        }],
+                        "nextCursor": null
+                    }))
+                },
+            )
+            .post(
+                |axum::extract::Path(id): axum::extract::Path<String>,
+                 Json(body): Json<Value>| async move {
+                    let mut value = json!({
+                        "id": "msg_0123456789abcdef0123456789abcdef",
+                        "spaceId": id,
+                        "senderKind": if body.get("fromTaskId").is_some() { "task" } else { "admin" },
+                        "markdown": body.get("markdown").cloned().unwrap_or(Value::Null),
+                        "createdAtMs": 100,
+                        "mentions": ["owner"],
+                        "deliveries": [{"target": "owner", "outcome": "inbox"}],
+                        "inInbox": body.get("fromTaskId").is_some(),
+                        "visibility": "space"
+                    });
+                    if let Some(task_id) = body.get("fromTaskId") {
+                        value["taskId"] = task_id.clone();
+                        value["senderWorkerId"] = json!("0000000000000000");
+                    }
+                    if let Some(decision) = body.get("decision") {
+                        value["decision"] = decision.clone();
+                    }
+                    (StatusCode::CREATED, Json(value))
+                },
+            ),
+        )
+        .route(
             "/v1/spaces/:id/grants",
             get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
                 Json(json!({ "spaceId": id, "grants": [{

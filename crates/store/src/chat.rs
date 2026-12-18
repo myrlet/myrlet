@@ -1,0 +1,395 @@
+//! Space Chat persistence over the unified `messages` table. Authorization, deterministic
+//! mention resolution, the two filtered views, and idempotent persistence live here; the
+//! Hub handler owns the live `append` relay and the lightweight in-memory ping-pong guard.
+
+use std::collections::HashSet;
+
+use protocol::{
+    CreateSpaceMessageRequest, InboxDecision, MentionTarget, MessageDelivery,
+    MessageDeliveryOutcome, MessageSenderKind, MessageVisibility, SpaceAccessLevel, SpaceId,
+    SpaceMessage, SpaceMessageCursor, SpaceMessagePage, TaskHandle, TaskId, TaskStatus, WorkerId,
+    MAX_SPACE_MESSAGE_LIMIT,
+};
+use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
+
+use crate::access::Coordinator;
+use crate::error::{stored_id, StoreError};
+use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
+
+/// Verified sender provenance fixed by preflight before any Append is relayed.
+#[derive(Debug, Clone)]
+pub struct SpaceMessageSender {
+    pub kind: MessageSenderKind,
+    pub worker_id: Option<WorkerId>,
+    pub task_id: Option<TaskId>,
+    pub handle: Option<TaskHandle>,
+}
+
+/// One mention resolution ready for the Hub relay phase.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MentionResolution {
+    Immediate {
+        target: String,
+        outcome: MessageDeliveryOutcome,
+    },
+    LiveTask {
+        target: String,
+        task_id: TaskId,
+    },
+}
+
+/// Authorized Space Chat creation plan before any live Append is sent.
+#[derive(Debug, Clone)]
+pub struct SpaceMessagePreflight {
+    pub request_digest: String,
+    pub sender: SpaceMessageSender,
+    pub space_id: SpaceId,
+    pub markdown: String,
+    pub decision: Option<InboxDecision>,
+    pub mentions: Vec<String>,
+    pub in_inbox: bool,
+    pub resolutions: Vec<MentionResolution>,
+}
+
+/// Result of checking a Space Chat create before relaying anything.
+pub enum SpaceMessagePreparation {
+    Replay(SpaceMessage),
+    Ready(SpaceMessagePreflight),
+}
+
+fn authorize_sender(
+    conn: &Connection,
+    caller: &Coordinator,
+    space_id: &SpaceId,
+    request: &CreateSpaceMessageRequest,
+) -> Result<SpaceMessageSender, StoreError> {
+    let verified = caller.verified_worker(conn)?;
+    if let Some(task_id) = &request.from_task_id {
+        let Some((worker_id, _tier)) = verified else {
+            return Err(StoreError::Forbidden);
+        };
+        let row = crate::task_row::load_task(conn, task_id)?;
+        if row.space_id != *space_id {
+            return Err(StoreError::NotFound);
+        }
+        let active_claim: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM task_claims \
+             WHERE task_id = ?1 AND worker_id = ?2 AND released_at_ms IS NULL)",
+            params![task_id.as_str(), worker_id.as_str()],
+            |row| row.get(0),
+        )?;
+        if !active_claim || !row.status.is_some_and(|status| status.is_claimed()) {
+            return Err(StoreError::NotFound);
+        }
+        if !crate::grants::has_access(conn, worker_id, space_id, SpaceAccessLevel::Collaborate)? {
+            return Err(StoreError::SpaceAccessDenied);
+        }
+        return Ok(SpaceMessageSender {
+            kind: MessageSenderKind::Task,
+            worker_id: Some(worker_id.clone()),
+            task_id: Some(task_id.clone()),
+            handle: row.handle,
+        });
+    }
+    match verified {
+        None => {
+            crate::space::get_space(conn, space_id)?;
+            Ok(SpaceMessageSender {
+                kind: MessageSenderKind::Admin,
+                worker_id: None,
+                task_id: None,
+                handle: None,
+            })
+        }
+        Some((worker_id, tier)) => {
+            if !tier.is_global() {
+                return Err(StoreError::Forbidden);
+            }
+            crate::space::get_space(conn, space_id)?;
+            Ok(SpaceMessageSender {
+                kind: MessageSenderKind::Owner,
+                worker_id: Some(worker_id.clone()),
+                task_id: None,
+                handle: None,
+            })
+        }
+    }
+}
+
+fn resolve_mention(
+    conn: &Connection,
+    space_id: &SpaceId,
+    sender_is_task: bool,
+    mention: &MentionTarget,
+) -> Result<MentionResolution, StoreError> {
+    let target = mention.target();
+    match mention {
+        MentionTarget::Owner | MentionTarget::Admin => Ok(MentionResolution::Immediate {
+            target,
+            outcome: if sender_is_task {
+                MessageDeliveryOutcome::Inbox
+            } else {
+                MessageDeliveryOutcome::Rejected
+            },
+        }),
+        MentionTarget::Task(task_id) => {
+            let found: Option<(String, Option<String>)> = conn
+                .query_row(
+                    "SELECT space_id, status FROM tasks WHERE id = ?1",
+                    params![task_id.as_str()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((task_space, raw_status)) = found else {
+                return Ok(MentionResolution::Immediate {
+                    target,
+                    outcome: MessageDeliveryOutcome::Rejected,
+                });
+            };
+            if task_space != space_id.as_str() {
+                return Ok(MentionResolution::Immediate {
+                    target,
+                    outcome: MessageDeliveryOutcome::Rejected,
+                });
+            }
+            Ok(classify_status(
+                target,
+                task_id.clone(),
+                raw_status.as_deref(),
+            ))
+        }
+        MentionTarget::Handle(handle) => {
+            let found: Option<(String, Option<String>)> = conn
+                .query_row(
+                    "SELECT id, status FROM tasks WHERE space_id = ?1 AND handle = ?2 \
+                     ORDER BY CASE WHEN status IS NOT NULL \
+                                        AND status NOT IN ('finished', 'cancelled') \
+                                   THEN 0 ELSE 1 END, created_at_ms DESC, id DESC LIMIT 1",
+                    params![space_id.as_str(), handle.as_str()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((raw_id, raw_status)) = found else {
+                return Ok(MentionResolution::Immediate {
+                    target,
+                    outcome: MessageDeliveryOutcome::Rejected,
+                });
+            };
+            let task_id = stored_id::<TaskId>("tasks.id", raw_id)?;
+            Ok(classify_status(target, task_id, raw_status.as_deref()))
+        }
+    }
+}
+
+fn classify_status(target: String, task_id: TaskId, raw_status: Option<&str>) -> MentionResolution {
+    let status = raw_status.and_then(TaskStatus::parse);
+    match status {
+        Some(status) if status.is_terminal() => MentionResolution::Immediate {
+            target,
+            outcome: MessageDeliveryOutcome::SkippedFinished,
+        },
+        Some(status) if status.is_claimed() => MentionResolution::LiveTask { target, task_id },
+        _ => MentionResolution::Immediate {
+            target,
+            outcome: MessageDeliveryOutcome::Rejected,
+        },
+    }
+}
+
+/// Authorize, check idempotency, and resolve deterministic mentions for one new message.
+pub(crate) fn preflight(
+    conn: &mut Connection,
+    key: &str,
+    caller: &Coordinator,
+    space_id: &SpaceId,
+    request: &CreateSpaceMessageRequest,
+) -> Result<SpaceMessagePreparation, StoreError> {
+    request
+        .validate()
+        .map_err(|error| StoreError::invalid(error.to_string()))?;
+    let digest = digest_request(&(space_id, request))?;
+    let tx = conn.transaction()?;
+    let sender = authorize_sender(&tx, caller, space_id, request)?;
+    if request.decision.is_some() && sender.kind != MessageSenderKind::Task {
+        return Err(StoreError::invalid(
+            "a decision request requires a task sender",
+        ));
+    }
+    let parsed = request
+        .mentions()
+        .map_err(|error| StoreError::invalid(error.to_string()))?;
+    let scope = IdempotencyScope::new("space_message.create", caller.owner(), key);
+    if let Some(hit) = check_idempotency(&tx, scope, &digest)? {
+        let message: SpaceMessage = serde_json::from_str(&hit.response_json)?;
+        return Ok(SpaceMessagePreparation::Replay(message));
+    }
+    let mentions = parsed.iter().map(MentionTarget::target).collect::<Vec<_>>();
+    let has_owner_or_admin = parsed
+        .iter()
+        .any(|mention| matches!(mention, MentionTarget::Owner | MentionTarget::Admin));
+    let in_inbox = sender.kind == MessageSenderKind::Task
+        && (request.decision.is_some() || has_owner_or_admin);
+    let mut seen_live_tasks = HashSet::new();
+    let mut resolutions = Vec::with_capacity(parsed.len());
+    for mention in &parsed {
+        let mut resolution = resolve_mention(
+            &tx,
+            space_id,
+            sender.kind == MessageSenderKind::Task,
+            mention,
+        )?;
+        if let MentionResolution::LiveTask { target, task_id } = &resolution {
+            if !seen_live_tasks.insert(task_id.clone()) {
+                resolution = MentionResolution::Immediate {
+                    target: target.clone(),
+                    outcome: MessageDeliveryOutcome::Rejected,
+                };
+            }
+        }
+        resolutions.push(resolution);
+    }
+    tx.commit()?;
+    Ok(SpaceMessagePreparation::Ready(SpaceMessagePreflight {
+        request_digest: digest,
+        sender,
+        space_id: space_id.clone(),
+        markdown: request.markdown.clone(),
+        decision: request.decision.clone(),
+        mentions,
+        in_inbox,
+        resolutions,
+    }))
+}
+
+/// Persist one Space Chat message with its delivery receipts and idempotency response.
+pub(crate) fn record(
+    conn: &mut Connection,
+    key: &str,
+    caller: &Coordinator,
+    message_id: String,
+    plan: SpaceMessagePreflight,
+    deliveries: Vec<MessageDelivery>,
+    now_ms: i64,
+) -> Result<(SpaceMessage, Option<protocol::HubEventEnvelope>, bool), StoreError> {
+    let digest = plan.request_digest.clone();
+    let tx = conn.transaction()?;
+    let scope = IdempotencyScope::new("space_message.create", caller.owner(), key);
+    if let Some(hit) = check_idempotency(&tx, scope.clone(), &digest)? {
+        return Ok((serde_json::from_str(&hit.response_json)?, None, true));
+    }
+    let decision_json = plan
+        .decision
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()?;
+    let mentions_json = serde_json::to_string(&plan.mentions)?;
+    let deliveries_json = serde_json::to_string(&deliveries)?;
+    tx.execute(
+        "INSERT INTO messages (id, space_id, sender_kind, sender_worker_id, task_id, markdown, \
+         decision_json, mentions_json, deliveries_json, in_inbox, visibility, created_at_ms) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'space', ?11)",
+        params![
+            message_id,
+            plan.space_id.as_str(),
+            plan.sender.kind.as_str(),
+            plan.sender.worker_id.as_ref().map(WorkerId::as_str),
+            plan.sender.task_id.as_ref().map(TaskId::as_str),
+            plan.markdown,
+            decision_json,
+            mentions_json,
+            deliveries_json,
+            i64::from(plan.in_inbox),
+            now_ms,
+        ],
+    )?;
+    let message = SpaceMessage {
+        id: message_id,
+        space_id: plan.space_id,
+        sender_kind: plan.sender.kind,
+        sender_worker_id: plan.sender.worker_id,
+        task_id: plan.sender.task_id,
+        markdown: plan.markdown,
+        created_at_ms: now_ms,
+        decision: plan.decision,
+        answer: None,
+        withdrawn_at_ms: None,
+        mentions: plan.mentions,
+        deliveries,
+        in_inbox: plan.in_inbox,
+        visibility: MessageVisibility::Space,
+    };
+    record_idempotency(
+        &tx,
+        scope,
+        &digest,
+        &serde_json::to_string(&message)?,
+        now_ms,
+    )?;
+    tx.commit()?;
+    let event = plan.in_inbox.then(|| crate::inbox::changed_event(now_ms));
+    Ok((message, event, false))
+}
+
+/// Bounded, newest-first Space Chat page for callers with Space access.
+pub(crate) fn list_space_messages(
+    conn: &Connection,
+    caller: &Coordinator,
+    space_id: &SpaceId,
+    limit: usize,
+    before: Option<SpaceMessageCursor>,
+) -> Result<SpaceMessagePage, StoreError> {
+    if !(1..=MAX_SPACE_MESSAGE_LIMIT).contains(&limit) {
+        return Err(StoreError::invalid("invalid Space message page size"));
+    }
+    if let Some((worker_id, tier)) = caller.verified_worker(conn)? {
+        if !tier.is_global()
+            && !crate::grants::has_access(conn, worker_id, space_id, SpaceAccessLevel::Read)?
+        {
+            return Err(StoreError::NotFound);
+        }
+    }
+    crate::space::get_space(conn, space_id)?;
+    let mut sql = format!(
+        "{} WHERE m.space_id = ? AND m.visibility = 'space'",
+        crate::messages::MESSAGE_SELECT
+    );
+    let mut values = vec![Value::Text(space_id.as_str().to_owned())];
+    if let Some(cursor) = before {
+        sql.push_str(" AND (m.created_at_ms, m.id) < (?, ?)");
+        values.push(Value::Integer(cursor.created_at_ms));
+        values.push(Value::Text(cursor.id));
+    }
+    sql.push_str(" ORDER BY m.created_at_ms DESC, m.id DESC LIMIT ?");
+    values.push(Value::Integer((limit + 1) as i64));
+    let mut stmt = conn.prepare(&sql)?;
+    let mut messages = Vec::new();
+    let mut used = 2;
+    let mut encoded = Vec::new();
+    let mut truncated = false;
+    for row in stmt.query_map(params_from_iter(values), crate::messages::message_row)? {
+        let item = row?.into_space();
+        encoded.clear();
+        serde_json::to_writer(&mut encoded, &item)?;
+        used += encoded.len() + usize::from(!messages.is_empty());
+        if messages.len() == limit || used > crate::reads::PAGE_BYTES {
+            truncated = true;
+            break;
+        }
+        messages.push(item);
+    }
+    let next_cursor = if truncated {
+        messages.last().map(|message| {
+            SpaceMessageCursor {
+                created_at_ms: message.created_at_ms,
+                id: message.id.clone(),
+            }
+            .encode()
+        })
+    } else {
+        None
+    };
+    Ok(SpaceMessagePage {
+        messages,
+        next_cursor,
+    })
+}

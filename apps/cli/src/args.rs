@@ -19,10 +19,11 @@ mod resource;
 mod task;
 
 pub use command::{
-    AnswerCommand, AuthCommand, Command, CreateCommand, DeleteCommand, DownloadCommand,
-    ListCommand, ShowCommand, TasksCommand, UpdateCommand,
+    AnswerCommand, AuthCommand, ChatCommand, ChatListCommand, ChatPostCommand, Command,
+    CreateCommand, DeleteCommand, DownloadCommand, ListCommand, ShowCommand, TasksCommand,
+    UpdateCommand,
 };
-use locator::{task_target, tokens, worker_id, Target};
+use locator::{canonical_space, canonical_task, task_target, tokens, worker_id, Target};
 
 /// Default Hub base URL when `MYRLET_HUB_URL` is unset.
 pub const DEFAULT_HUB_URL: &str = "http://127.0.0.1:4140";
@@ -196,6 +197,17 @@ enum Verb {
         /// Key that makes a retried answer safe; generated when omitted
         #[arg(long)]
         idempotency_key: Option<String>,
+    },
+    /// Post to or read a Space Chat timeline ("collaboration.md#space-chat-and-unified-messages")
+    ///
+    /// chat post --space <id> [--from-task <id>] --message <text> [--intent notice|decision] [--choice <id>=<label>]...
+    /// chat list --space <id> [--limit <n>] [--before <cursor>]
+    ///
+    /// Credential: a Task sender needs an active claim and Space collaborate authority;
+    /// Owner-tier Workers and Admin may post standalone; any Space reader may list.
+    Chat {
+        #[command(subcommand)]
+        command: ChatVerb,
     },
     /// Delete space:<id>, prompt:<id>, role:<name>, capability:<name>, or schedule:<id>
     ///
@@ -547,6 +559,51 @@ struct LocalTarget {
     /// Run as Hub-local Root over hub/admin.sock
     #[arg(long)]
     local: bool,
+}
+
+#[derive(Subcommand)]
+enum ChatVerb {
+    /// Post one message to a Space timeline; explicit @mentions route to Tasks or Inbox
+    ///
+    /// Credential: Task sender needs an active claim and Space collaborate authority;
+    /// Owner-tier Workers and Admin may post standalone.
+    Post {
+        /// Space whose timeline receives the message
+        #[arg(long, value_name = "ID", value_parser = canonical_space)]
+        space: protocol::SpaceId,
+        /// Originating Task with an active claim (Task sender provenance)
+        #[arg(long, value_parser = canonical_task)]
+        from_task: Option<protocol::TaskId>,
+        /// Message Markdown
+        #[arg(long, allow_hyphen_values = true)]
+        message: String,
+        /// Explicit decision intent: notice (default) or decision
+        #[arg(long, value_parser = tokens(
+            &["notice", "decision"],
+            |raw| matches!(raw, "notice" | "decision").then(|| raw.to_string()),
+        ))]
+        intent: Option<String>,
+        /// Suggested decision choice as ID=LABEL (repeatable; requires --intent decision)
+        #[arg(long = "choice", value_name = "ID=LABEL", allow_hyphen_values = true)]
+        choices: Vec<String>,
+        /// Key that makes a retried post safe; generated when omitted
+        #[arg(long)]
+        idempotency_key: Option<String>,
+    },
+    /// List newest Space Chat messages, newest first
+    ///
+    /// Credential: Admin, Owner-tier Worker, or Worker with read/collaborate on the Space.
+    List {
+        /// Space whose timeline is read
+        #[arg(long, value_name = "ID", value_parser = canonical_space)]
+        space: protocol::SpaceId,
+        /// Page size (default 20, maximum 50)
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(1..=50))]
+        limit: Option<u8>,
+        /// Opaque cursor from a previous page's nextCursor
+        #[arg(long, value_name = "CURSOR")]
+        before: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
