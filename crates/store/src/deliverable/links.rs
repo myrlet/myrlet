@@ -10,7 +10,6 @@ use protocol::{
 use super::{validate_source_round, EVENT_DELIVERABLE};
 use crate::error::StoreError;
 use crate::events::invalidation;
-use crate::task_row::load_task;
 
 /// Register one Link; repeating the same ID and metadata is idempotent.
 pub fn register_link(
@@ -21,6 +20,8 @@ pub fn register_link(
     request: &LinkRegistrationRequest,
     now_ms: i64,
 ) -> Result<(LinkRegistrationReceipt, Option<HubEventEnvelope>), StoreError> {
+    let tx = conn.transaction()?;
+    crate::access::require_claimant(&tx, worker_id, task_id)?;
     request
         .validate()
         .map_err(|source| StoreError::invalid(source.to_string()))?;
@@ -33,9 +34,6 @@ pub fn register_link(
         .map(str::trim)
         .filter(|title| !title.is_empty())
         .map(str::to_owned);
-    let tx = conn.transaction()?;
-    let task = load_task(&tx, task_id)?;
-    crate::access::require_claimant(&tx, &task, worker_id)?;
     validate_source_round(&tx, task_id, request.source_round_number)?;
     let existing: Option<(Option<String>, String, Option<i64>)> = tx
         .query_row(
@@ -110,8 +108,7 @@ pub fn delete_link(
     now_ms: i64,
 ) -> Result<Option<HubEventEnvelope>, StoreError> {
     let tx = conn.transaction()?;
-    let task = load_task(&tx, task_id)?;
-    crate::access::require_claimant(&tx, &task, worker_id)?;
+    crate::access::require_claimant(&tx, worker_id, task_id)?;
     let deleted = tx.execute(
         "DELETE FROM task_links WHERE task_id = ?1 AND link_id = ?2",
         params![task_id.as_str(), link_id],

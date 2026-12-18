@@ -16,7 +16,6 @@ use super::storage::{ensure_task_dir, final_path, io_error, load_artifact, sync_
 use super::{validate_source_round, ArtifactDownload, ArtifactMetadata, EVENT_DELIVERABLE};
 use crate::error::StoreError;
 use crate::events::invalidation;
-use crate::task_row::load_task;
 
 pub struct VerifiedArtifact {
     path: TempPath,
@@ -156,10 +155,9 @@ pub fn delete_artifact(
     artifact_id: &str,
     now_ms: i64,
 ) -> Result<Option<HubEventEnvelope>, StoreError> {
-    let published = final_path(root, task_id, artifact_id)?;
     let tx = conn.transaction()?;
-    let task = load_task(&tx, task_id)?;
-    crate::access::require_claimant(&tx, &task, worker_id)?;
+    crate::access::require_claimant(&tx, worker_id, task_id)?;
+    let published = final_path(root, task_id, artifact_id)?;
     if load_artifact(&tx, task_id, artifact_id)?.is_none() {
         return Err(StoreError::NotFound);
     }

@@ -12,7 +12,6 @@ use protocol::{HubEventEnvelope, ProgressReceipt, ProgressReportRequest, TaskId,
 
 use crate::error::StoreError;
 use crate::events::invalidation;
-use crate::task_row::load_task;
 
 pub const EVENT_PROGRESS: &str = "task.progress";
 
@@ -36,6 +35,8 @@ pub fn record_progress(
     request: &ProgressReportRequest,
     now_ms: i64,
 ) -> Result<(ProgressReceipt, Option<HubEventEnvelope>), StoreError> {
+    let tx = conn.transaction()?;
+    crate::access::require_claimant(&tx, worker_id, task_id)?;
     request
         .validate()
         .map_err(|source| StoreError::invalid(source.to_string()))?;
@@ -47,9 +48,6 @@ pub fn record_progress(
     )
     .map_err(|_| StoreError::invalid("progress report is not valid UTF-8"))?;
     let summary = request.report.summary();
-    let tx = conn.transaction()?;
-    let task = load_task(&tx, task_id)?;
-    crate::access::require_claimant(&tx, &task, worker_id)?;
     let round_number = request.round_number;
     crate::rounds::require_open_round(&tx, task_id, round_number)?;
     let existing = crate::rounds::progress_stamps(&tx, task_id, round_number)?;

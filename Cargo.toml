@@ -6,6 +6,7 @@ members = [
     "crates/worker",
     "crates/sdk",
     "crates/client",
+    "crates/transport",
     "apps/hub",
     "apps/worker",
     "apps/cli",
@@ -33,6 +34,7 @@ store = { path = "crates/store" }
 execution = { path = "crates/worker" }
 worker-sdk = { path = "crates/sdk" }
 client = { path = "crates/client" }
+http-transport = { path = "crates/transport" }
 
 # Core utilities
 serde = { version = "1.0", features = ["derive"] }

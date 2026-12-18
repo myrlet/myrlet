@@ -523,9 +523,17 @@ async fn safe_endpoint_binds_origin_and_enforces_transport_policy() {
         drop(closed);
         let proxy_value = format!("http://{proxy_addr}");
         let keys = ["HTTP_PROXY", "ALL_PROXY", "http_proxy", "all_proxy"];
-        let saved: Vec<_> = keys.iter().map(|key| (*key, std::env::var_os(key))).collect();
+        let bypass = ["NO_PROXY", "no_proxy"];
+        let saved: Vec<_> = keys
+            .iter()
+            .chain(bypass.iter())
+            .map(|key| (*key, std::env::var_os(key)))
+            .collect();
         for key in keys {
             std::env::set_var(key, &proxy_value);
+        }
+        for key in bypass {
+            std::env::remove_var(key);
         }
         let direct = HubEndpoint::new(
             &format!("http://{closed_addr}"),

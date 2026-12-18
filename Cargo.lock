@@ -267,6 +267,7 @@ dependencies = [
  "axum",
  "bytes",
  "futures",
+ "http-transport",
  "protocol",
  "reqwest",
  "serde",
@@ -651,6 +652,19 @@ dependencies = [
  "http",
  "http-body",
  "pin-project-lite",
+]
+
+[[package]]
+name = "http-transport"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "reqwest",
+ "rustls",
+ "rustls-pki-types",
+ "thiserror 1.0.69",
+ "tokio",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -2229,6 +2243,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "futures",
+ "http-transport",
  "protocol",
  "reqwest",
  "rustls",
@@ -2243,7 +2258,6 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
- "webpki-roots",
 ]
 
 [[package]]

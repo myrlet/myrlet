@@ -132,8 +132,8 @@ pub fn record_activity(
     now_ms: i64,
 ) -> Result<(ActivityUploadReceipt, Vec<HubEventEnvelope>), StoreError> {
     let tx = conn.transaction()?;
+    crate::access::require_claimant(&tx, worker_id, task_id)?;
     let task = load_task(&tx, task_id)?;
-    crate::access::require_claimant(&tx, &task, worker_id)?;
     let mut activity_changed = false;
     for item in &request.items {
         activity_changed |= upsert_item(&tx, task_id, item, now_ms)?;

@@ -91,6 +91,24 @@ async fn coordination_groups_follow_only_their_immediate_children() {
     );
 }
 
+/// A coordination group whose only descendant is an empty nested group stays Pending;
+/// the empty branch must not yield a NULL bool that fails decoding.
+#[tokio::test]
+async fn coordination_group_with_only_an_empty_nested_group_stays_pending() {
+    use protocol::{CoordinationState::Pending, TaskKind, TaskState};
+    let store = HubStore::open_in_memory().unwrap();
+    let mut group = definition("root");
+    group.kind = TaskKind::Coordination;
+    group.prompt.clear();
+    let root = submit(&store, "root", group.clone()).await;
+    group.parent_task_id = Some(root.id.clone());
+    let empty = submit(&store, "empty", group).await;
+    assert_eq!(empty.state, TaskState::Coordination(Pending));
+
+    let read = store.get_task(root.id).await.unwrap();
+    assert_eq!(read.state, TaskState::Coordination(Pending));
+}
+
 #[tokio::test]
 async fn finishing_a_prerequisite_promotes_only_its_ready_dependents() {
     let store = HubStore::open_in_memory().unwrap();

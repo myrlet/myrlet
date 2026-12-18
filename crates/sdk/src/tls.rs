@@ -5,14 +5,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use rustls::RootCertStore;
-use rustls_pki_types::pem::PemObject;
-use rustls_pki_types::CertificateDer;
 use url::{Host, Url};
 
 /// Bound every Hub HTTP call and local control request so a stalled peer cannot wedge the
 /// Worker forever.
-pub const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+pub const HTTP_TIMEOUT: Duration = http_transport::REQUEST_TIMEOUT;
 
 /// Failure to prepare verified Hub transport.
 #[derive(Debug, thiserror::Error)]
@@ -25,6 +22,18 @@ pub enum TlsError {
     CaBundle { path: PathBuf, message: String },
     #[error("HTTP client setup failed: {message}")]
     Http { message: String },
+}
+
+impl From<http_transport::TlsConfigError> for TlsError {
+    fn from(error: http_transport::TlsConfigError) -> Self {
+        match error {
+            http_transport::TlsConfigError::Rustls(error) => Self::Rustls(error),
+            http_transport::TlsConfigError::CaBundle { path, message } => {
+                Self::CaBundle { path, message }
+            }
+            http_transport::TlsConfigError::Http { message } => Self::Http { message },
+        }
+    }
 }
 
 /// Warn before sending credentials over a non-loopback plaintext connection.
@@ -65,37 +74,17 @@ fn non_loopback_plaintext(hub_url: &str) -> bool {
 
 /// Build the rustls client configuration: Mozilla roots plus `ca_file` when given.
 pub fn build_tls_config(ca_file: Option<&Path>) -> Result<Arc<rustls::ClientConfig>, TlsError> {
-    let mut roots = RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    if let Some(path) = ca_file {
-        for certificate in read_ca_bundle(path)? {
-            roots.add(certificate)?;
-        }
-    }
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let config = rustls::ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    Ok(Arc::new(config))
+    Ok(http_transport::build_tls_config(ca_file)?)
 }
 
 /// Build the reqwest client used for Pairing and Progress/Lifecycle/Result reporting. Certificate
 /// verification is always on; `ca_file` only *adds* a trusted root. HTTP and WSS share one
 /// TLS configuration, one PEM parser, no environment proxy, and no redirect following.
 pub fn build_http_client(ca_file: Option<&Path>) -> Result<reqwest::Client, TlsError> {
-    let tls = build_tls_config(ca_file)?;
-    reqwest::Client::builder()
-        .timeout(HTTP_TIMEOUT)
-        // The Worker talks to the configured Hub directly. An environment proxy or a redirect
-        // would silently send the Worker credential somewhere the operator never configured.
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .use_preconfigured_tls((*tls).clone())
-        .build()
-        .map_err(|error| TlsError::Http {
-            message: error.to_string(),
-        })
+    Ok(http_transport::build_http_client(
+        ca_file,
+        Some(HTTP_TIMEOUT),
+    )?)
 }
 
 /// Validate and normalize an absolute HTTP(S) Hub base URL for SDK transport.
@@ -148,32 +137,6 @@ pub fn hub_ws_url(hub_http_url: &str) -> Result<String, TlsError> {
     url.set_query(None);
     url.set_fragment(None);
     Ok(url.to_string())
-}
-
-fn read_ca_bundle(path: &Path) -> Result<Vec<CertificateDer<'static>>, TlsError> {
-    let iterator = CertificateDer::pem_file_iter(path).map_err(|error| ca_error(path, error))?;
-    let mut certificates = Vec::new();
-    for entry in iterator {
-        certificates.push(entry.map_err(|error| ca_error(path, error))?);
-    }
-    if certificates.is_empty() {
-        return Err(no_certificates(path));
-    }
-    Ok(certificates)
-}
-
-fn no_certificates(path: &Path) -> TlsError {
-    TlsError::CaBundle {
-        path: path.to_path_buf(),
-        message: "bundle contains no certificates".to_owned(),
-    }
-}
-
-fn ca_error(path: &Path, error: impl std::fmt::Display) -> TlsError {
-    TlsError::CaBundle {
-        path: path.to_path_buf(),
-        message: error.to_string(),
-    }
 }
 
 #[cfg(test)]
