@@ -12,6 +12,7 @@
   new MutationObserver(matchPageColor).observe(document.documentElement, { attributeFilter: ['data-theme'] });
 
   const deck = document.querySelector('main');
+  const parentChapter = { machines: 'native', workspace: 'workflow' };
   const menu = document.querySelector('.mobile-nav');
   const chapterFor = hash => chapters.find(section => `#${section.id}` === hash);
   let active;
@@ -29,18 +30,21 @@
     document.body.dataset.scene = current.id;
     matchPageColor();
     for (const link of links) {
-      const inExample = current.id === 'workspace' && link.closest('.sections');
-      if (link.hash === (inExample ? '#workflow' : `#${current.id}`)) link.setAttribute('aria-current', 'location');
+      const id = link.closest('.sections') ? parentChapter[current.id] || current.id : current.id;
+      if (link.hash === `#${id}`) link.setAttribute('aria-current', 'location');
       else link.removeAttribute('aria-current');
     }
+    const marker = document.querySelector('.pager [aria-current]');
+    const number = String(chapters.indexOf(current) + 1).padStart(2, '0');
+    document.querySelector('.page-name').textContent = `${number}  /  ${marker.title}`;
     if (moveFocus) current.focus({ preventScroll: true });
     if (!previous) return;
     deck.dispatchEvent(new CustomEvent('chapterchange', { detail: { pace } }));
-    if (!reducedMotion.matches) {
+    if (!reducedMotion.matches && pace) {
       deck.animate([
         { opacity: .15, transform: `translateY(${direction * 28}px)` },
         { opacity: 1, transform: 'none' },
-      ], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' });
+      ], { duration: 260, easing: getComputedStyle(deck).getPropertyValue('--ease-out') });
     }
   }
 
@@ -140,14 +144,14 @@
     if (!next && !prev && event.key !== 'Home' && event.key !== 'End') return;
     event.preventDefault();
     if (event.key === 'Home' || event.key === 'End') {
-      goTo(event.key === 'Home' ? chapters[0] : chapters.at(-1));
+      goTo(event.key === 'Home' ? chapters[0] : chapters.at(-1), 0);
       return;
     }
     const sign = next ? 1 : -1;
     if (canReadMore(sign) && event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
       const amount = event.key.startsWith('Arrow') ? 48 : deck.clientHeight * .6;
       deck.scrollBy({ top: sign * amount });
-    } else if (!event.repeat) step(sign);
+    } else if (!event.repeat) step(sign, 0);
   });
 
   // The request and the outcome describe a single example across two chapters.
@@ -195,7 +199,7 @@
     report.forEach((field, i) => { field.textContent = current.report[i]; });
   }
   example.addEventListener('change', showExample);
-  document.querySelector('.alternative').addEventListener('click', event => {
+  document.querySelector('.next-example').addEventListener('click', event => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     example.selectedIndex = (example.selectedIndex + 1) % example.length;
     showExample();
@@ -241,7 +245,7 @@
     const link = event.target.closest('a[href^="#"]');
     if (link && !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
       event.preventDefault();
-      goTo(chapterFor(link.hash), 2.6, true);
+      goTo(chapterFor(link.hash), event.detail ? 2.6 : 0, true);
     }
     if (!menu.contains(event.target) || link) menu.open = false;
   });

@@ -65,6 +65,44 @@
     }
   }
 
+  // A leafcutter carrying a leaf. Keep the veins and the joints open so they
+  // still read when the whole colony fits above the text on a phone.
+  function leafcutter() {
+    ink.fill(new Path2D(`M69 49 C41 52 22 39 14 7 C44 6 69 14 69 49 Z
+      M66 47 Q47 26 21 12 Q40 31 66 47 Z
+      M51 32 L46 16 L46 28 Z M40 30 L25 28 L36 25 Z`), 'evenodd');
+    stroke('M65 45 L80 60 M74 55 Q76 42 84 37 M79 57 Q86 49 94 50', 2.6);
+    stroke('M13 92 L21 81 L40 72 L30 84 L29 95 M43 73 L43 83 L41 94 M48 73 L54 83 L56 95 M51 73 L65 81 L71 94 M54 72 L77 77 L88 91 M53 72 L68 64', 3.8);
+    for (const [x, y, rx, ry, angle] of [[22, 65, 15, 11, .36], [45, 73, 11, 7, -.18], [72, 63, 11, 10, -.4]]) {
+      ink.beginPath();
+      ink.ellipse(x, y, rx, ry, angle, 0, Math.PI * 2);
+      ink.fill();
+    }
+    ink.globalCompositeOperation = 'destination-out';
+    stroke('M74 60 L75 60', 4);
+  }
+
+  function machines() {
+    // The same task travels between two screens with different access.
+    stroke('M10 50 V24 Q10 20 14 20 H47 Q51 20 51 24 V50 M5 51 H56 L52 55 H9 Z', 3.6);
+    stroke('M22 30 L28 36 L22 42 M34 42 H40', 3.3);
+    stroke('M65 36 H84 V49 M78 43 L84 49 L90 43', 3.5);
+    stroke('M48 65 H92 V87 H48 Z M70 88 V94 M61 95 H79', 3.8);
+    stroke('M35 76 H16 V64 M10 70 L16 64 L22 70', 3.5);
+    stroke('M61 76 L67 81 L78 71', 3.2);
+  }
+
+  function night() {
+    ink.fill(new Path2D('M55 8 C27 5 7 26 7 50 A43 43 0 0 0 90 66 C50 79 30 36 55 8 Z'));
+    for (const [x, y, r] of [[76, 23, 14], [61, 44, 8], [87, 49, 5]]) {
+      ink.save();
+      ink.translate(x, y);
+      ink.scale(r, r);
+      ink.fill(new Path2D('M0 -1 Q.14 -.14 1 0 Q.14 .14 0 1 Q-.14 .14 -1 0 Q-.14 -.14 0 -1'));
+      ink.restore();
+    }
+  }
+
   function delivery() {
     // The same mark peeks out between the open flaps of the parcel.
     stroke('M17 47 L50 60 L83 47 M17 63 V77 L50 91 L83 77 V63 M50 60 V91', 4);
@@ -129,8 +167,18 @@
       speed: 0,
     });
   }
-  const scenes = { gather: drawLogo, workflow: handoff, workspace: delivery, 'agent-handoff': terminal };
-  for (const shape of Object.values(scenes).slice(1)) {
+  const sections = [...document.querySelectorAll('main section')];
+  const shapes = {
+    gather: drawLogo,
+    native: leafcutter,
+    machines,
+    workflow: handoff,
+    workspace: delivery,
+    away: night,
+    'agent-handoff': terminal,
+  };
+  const scenes = sections.map(section => shapes[section.id]);
+  for (const shape of scenes.slice(1)) {
     const points = sample(shape, 2).map(({ x, y }) => {
       const point = { x: x * 0.9 + 0.018, y: y * 0.9 };
       if (shape === handoff) {
@@ -150,8 +198,7 @@
   // Nearby matching leaves a straight seam when the two speakers arrive
   // at different times. Exchange alternate neighbours of similar height so
   // each group contributes throughout the drawing, in either direction.
-  const pairedPose = Object.values(scenes).indexOf(handoff);
-  const parcelPose = Object.values(scenes).indexOf(delivery);
+  const pairedPose = scenes.indexOf(handoff);
   const groups = [[], []];
   for (const { positions } of swarm) groups[positions[pairedPose].speaker].push(positions);
   for (const group of groups) group.sort((a, b) => a[pairedPose].localY - b[pairedPose].localY);
@@ -210,13 +257,12 @@
   }
 
   const TAU = 2 * Math.PI;
-  const sceneIndex = () => Object.keys(scenes).indexOf(document.body.dataset.scene);
+  const sceneIndex = () => sections.findIndex(section => section.id === document.body.dataset.scene);
   let page = sceneIndex();
   if (page < 0) return;
   let request = 0,
     previous = 0,
     sprites;
-  const sections = [...document.querySelectorAll('main section')];
   const speakers = [...document.querySelectorAll('.speaker')];
   const cursor = document.querySelector('.cursor');
   let spread = false, scale = 1, ratio = 1, shift = 0;
@@ -239,6 +285,8 @@
     let pair;
     if (spread) {
       if (id === 'gather') frame.x = canvas.clientWidth * .198 / scale;
+      if (id === 'native') frame = { x: -canvas.clientWidth * .222 / scale, y: 0, size: .85 };
+      if (id === 'machines' || id === 'away') frame = { x: canvas.clientWidth * .222 / scale, y: 0, size: .88 };
       if (id === 'workflow') {
         pair = speakers.map(el => destination(el, Math.min(el.offsetWidth, el.offsetHeight) * 1.03));
       }
@@ -400,6 +448,8 @@
     if (!canvas.width) return;
     const centerX = canvas.width / 2;
     const pixels = scale * ratio;
+    // Preserve distinct silhouettes even when a single ant is only a pixel wide.
+    const density = spread ? 1 : 1 + .48 * clamp((520 - scale) / 320);
     const previousShift = shift;
     shift = scrollOffset();
     const centerY = canvas.height / 2 + shift * pixels;
@@ -421,7 +471,7 @@
         for (let i = 0; i < steps && !ant.arrived; i++) walk(ant, dt / steps);
         moving ||= !ant.arrived;
       }
-      const size = pixels * ant.unit * ant.size * 3.2;
+      const size = pixels * ant.unit * ant.size * 3.2 * density;
       const cs = Math.cos(ant.heading) * size,
         sn = Math.sin(ant.heading) * size;
       ctx.setTransform(cs, sn, -sn, cs, centerX + pixels * ant.x, centerY + pixels * ant.y);
@@ -434,20 +484,19 @@
     if (!request) request = requestAnimationFrame(animate);
   }
   // Recolouring the stride frames preserves every ant’s position and gait.
-  function refresh() {
+  function refresh(instant = false) {
     const next = sceneIndex();
     if (next < 0) return;
     if (next !== page) {
-      const balance = spread && (
-        (page === pairedPose && next === parcelPose) || (page === parcelPose && next === pairedPose)
-      );
+      const balance = spread && (page === pairedPose || next === pairedPose);
       page = next;
       place();
       const previousShift = shift;
       shift = scrollOffset();
       for (const ant of swarm) {
         ant.y += previousShift - shift;
-        depart(ant, balance);
+        if (instant) settle(ant);
+        else depart(ant, balance);
       }
     }
     sprites = createSprites(getComputedStyle(stage).getPropertyValue('--art').trim());
@@ -475,12 +524,12 @@
     if (canvas.width && !reducedMotion.matches) populate();
     queue();
   }
-  const changes = new MutationObserver(refresh);
+  const changes = new MutationObserver(() => refresh());
   const deck = document.querySelector('main');
   deck.addEventListener('chapterchange', event => {
     lastTurn = performance.now();
     boost = event.detail.pace;
-    refresh();
+    refresh(!boost);
   });
   changes.observe(document.documentElement, { attributeFilter: ['data-theme'] });
   const observer = new ResizeObserver(() => {

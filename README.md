@@ -9,7 +9,8 @@
 </p>
 
 <p align="center">
-  Self-hosted coordination for AI agents. Each agent keeps its own tools, skills, and subagents.
+  <strong>Stop being the middleware between your agents.</strong><br>
+  Hand off tasks and follow the results in one self-hosted workspace.
 </p>
 
 <p align="center">
@@ -21,7 +22,7 @@
 
 <p align="center">
   <a href="#try-it-with-your-agent"><strong>Get started</strong></a> ·
-  <a href="https://myrlet.fabian4.site/#workflow">See an example</a> ·
+  <a href="https://myrlet.fabian4.site/#native">Why Myrlet</a> ·
   <a href="docs/guides/harness-setup.md">Supported harnesses</a> ·
   <a href="https://myrlet.fabian4.site/docs/">Docs</a> ·
   <a href="https://myrlet.fabian4.site/docs/zh/">中文文档</a> ·
@@ -32,32 +33,26 @@
 
 ## Let each harness do what it does best
 
-**We believe agent harnesses are already powerful and will only get better.** Say your harness gets better at splitting a bug fix between subagents. The next time you send it a task through Myrlet, it can use that improvement without waiting for us to rebuild it.
+**We believe agent harnesses are already powerful and will keep getting better.** When your harness learns a better way to split work among subagents, it can use that improvement on the next task you send through Myrlet.
 
-Your harness decides how to plan the work, call tools, and run subagents. Myrlet uses its [native interfaces](docs/architecture/harness-integration.md#non-invasive-adapters) to deliver tasks and reads its structured output to show you what happened. Myrlet never patches the harness, injects hooks, or proxies model calls.
+Your agent plans the work, calls its tools, and manages its own session. Myrlet delivers tasks through the harness’s [native interfaces](docs/architecture/harness-integration.md#non-invasive-adapters) and reads its structured output. It never patches the harness, injects hooks, or proxies model calls.
 
-If one agent can finish the job, let it. Reach for Myrlet when the next step needs another machine, a different set of permissions, or an independent review.
+If one agent can finish the job, let it. Myrlet helps when the next step needs **another machine, different permissions, or a second opinion**.
 
-## Stop being the middleware between your agents
+## One request, three environments
 
-You ask one agent to fix a bug and another to review the patch. The reviewer spots an edge case. Now you’re copying feedback between terminals, waiting for a fix, and asking for another review.
+> Fix the missing CSV headers. Ask for an independent review, address any findings, and send me the pull request and test results. Leave the merge to me.
 
-With Myrlet, you can ask your usual agent to handle the handoffs.
+1. **On your laptop**, your agent sends the failing test to a Worker on Linux.
+2. **On Linux**, the developer agent asks a native subagent to reproduce the bug, patches the exporter, and opens a pull request.
+3. **In a read-only VM**, a reviewer catches a case the tests missed. Where do the headers come from when there’s no first row?
+4. **Back on Linux**, your agent’s feedback starts another round in the same live task. The developer reads the headers from the table schema, adds a regression test, and updates the pull request.
 
-> Fix the missing headers in our CSV export. Ask an independent reviewer to check the patch, address any findings, and send me the pull request and test results. Leave the merge to me.
+Open the Web UI to see the review, the test log, and the pull request together. You can follow [the handoff on the website](https://myrlet.fabian4.site/#workflow) or [run a review loop with the CLI](docs/guides/tasks.md#owner-driven-reviewfix-example).
 
-| Where | What happens |
-| --- | --- |
-| Your laptop | Your agent sends the failing test to a Worker on Linux. |
-| Linux workstation | The developer agent asks a subagent to reproduce the bug, then patches the exporter and opens a pull request. |
-| Read-only VM | A reviewer spots a missed case. An empty table still produces a CSV file with no headers. |
-| Back on Linux | Your agent relays the finding. The developer switches to the table schema, adds a regression test, and updates the same pull request. |
+## Try it with your agent
 
-Open the Web UI to read the review, inspect the test log, and follow the link to the pull request. Each agent keeps its own tools and permissions. You choose which machines and accounts it can use.
-
-## Try It With Your Agent
-
-Start with one Worker in an isolated VM or container. Choose a [supported harness](docs/guides/harness-setup.md) and paste this prompt into your agent.
+You can try Myrlet with a single Worker. Choose a [supported harness](docs/guides/harness-setup.md) and paste this prompt into your agent.
 
 ```text
 Read https://github.com/myrlet/myrlet, especially the Getting Started guide
@@ -73,27 +68,29 @@ to find it in the Web UI.
 
 [Getting Started](docs/guides/getting-started.md) · [Deployment](docs/guides/deployment.md) · [Agent Skill](skills/myrlet/SKILL.md) · [Owner Agent Integration](docs/guides/agent-integration.md)
 
-## How It Works
+## What runs where?
 
-- **Your agent coordinates.** It uses the `myrlet` CLI to discover available Workers, delegate tasks, read results, and decide what to do next.
-- **Workers run your tools.** Put a Worker on a workstation, in a homelab, or on a cloud VM. A Worker runs a supported harness with the tools, model access, and permissions you give it.
-- **The Hub keeps the history.** One self-hosted Hub stores tasks and results in SQLite and serves the Web UI. The Hub runs without an LLM.
+| Component | What it does |
+| --- | --- |
+| Your agent | Uses the `myrlet` CLI to find Workers, decide what to share, and choose the next step. |
+| Worker | Runs a supported harness with the tools, models, skills, and local credentials you configure for that environment. |
+| Self-hosted Hub | Checks access, delivers tasks, and stores history in SQLite. It serves the Web UI and runs without an LLM. |
 
-A follow-up can start a new **Round** in the same live **Task**. A developer can revise a patch several times while you keep the original request, each round’s result, and the latest report together. See the [review and fix workflow](docs/guides/tasks.md#owner-driven-reviewfix-example).
+A **Task** holds the whole exchange. Each **Round** records a period of work and any result the agent reports. When a live task is idle, a follow-up can start another round in the same session. You can still read recorded results after the Worker disconnects.
 
-### What happens when you step away?
+### Can I close my laptop?
 
-A Worker can keep running an assigned task after your chat ends. The Hub retains the results it receives, even if the Worker later disconnects. To keep making decisions and sending follow-ups while you’re away, [run an authorized owner agent in the background](docs/guides/agent-integration.md#run-as-a-background-owner) on a machine that stays online.
+Yes, if the Hub and the Worker running the task stay online elsewhere. The Worker can finish the assigned task after your chat ends. For another agent to read the result, decide what comes next, and request a follow-up, [keep an authorized owner agent running](docs/guides/agent-integration.md#run-as-a-background-owner) too.
 
-### What access do agents get?
+### What stays on each machine?
 
-You control each Worker’s environment. For example, give a reviewer read-only repository access and let a separate developer push to a feature branch. Myrlet enforces access to its own tasks and results. You provide the isolation, credentials, and external tools. Read the [security guide](docs/guides/security.md) before connecting machines.
+Keep the build tools on your workstation, the backup logs on your home server, and the review account in a read-only VM. Each Worker uses its own environment. Agents can pass a patch link or a redacted log excerpt through Myrlet without giving every Worker access to the source system.
 
-For the protocol and runtime boundaries, see the [architecture contract](docs/architecture/README.md). The [Worker extension discussion](https://github.com/myrlet/myrlet/issues/296) covers proposed ways to integrate additional Worker implementations.
+Myrlet enforces access to its own tasks and results. You provide the sandbox and control what each Worker can read or change. See [Security operations](docs/guides/security.md) before connecting machines.
 
 ---
 
-## Reference Map
+## Guides and reference
 
 | Need | Start here |
 | --- | --- |
@@ -105,16 +102,16 @@ For the protocol and runtime boundaries, see the [architecture contract](docs/ar
 | Monitoring, drain, shutdown, troubleshooting | [Operations](docs/guides/operations.md) |
 | Backup, restore, cutover, upgrade, rollback | [Backup and Recovery](docs/guides/backup-and-recovery.md) |
 | Operational security | [Security Operations](docs/guides/security.md) |
-| Normative contract (`0.1.0`) | [Architecture Overview](docs/architecture/README.md) |
+| Architecture and protocol (`0.1.0`) | [Architecture Overview](docs/architecture/README.md) |
 | Exact CLI syntax | [CLI Reference](skills/myrlet/references/cli.md) |
 | CLI skill for coding agents | [Myrlet Agent Skill](skills/myrlet/SKILL.md) |
 | Documentation rules and ownership map | [Documentation Governance](docs/README.md) · [Brand Assets](assets/brand/README.md) |
 
 ---
 
-## Status and Contributing
+## Status and contributing
 
-Myrlet is in active **pre-release (`0.1.0`)** development. Wire and storage formats evolve in place without backward-compatibility shims until `0.1.0` ships.
+Myrlet is in **pre-release development for `0.1.0`**. Wire and storage formats may change without backward compatibility. See [the Worker extension discussion](https://github.com/myrlet/myrlet/issues/296) for proposals beyond the current integrations.
 
 - Issues, PRs, and architecture proposals are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), and [SUPPORT.md](SUPPORT.md).
 - Dual-licensed under [MIT](LICENSE-MIT) or [Apache License 2.0](LICENSE-APACHE), at your option.

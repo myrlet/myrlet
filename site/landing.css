@@ -17,13 +17,24 @@
   background: var(--paper);
   color: var(--ink);
   font: 500 15px/1.4 var(--font-sans);
-  transition: background-color .42s, color .42s;
+  transition: background-color .26s var(--ease-out);
 }
 /* The cover carries the orange. On reading surfaces it moves to the colony. */
-.landing:is([data-scene="workflow"], [data-scene="agent-handoff"]) {
+.landing:is([data-scene="native"], [data-scene="workflow"], [data-scene="agent-handoff"]) {
   --paper: var(--paper-white);
   --ink: #231f16;
   --art: #bd3919;
+}
+.landing[data-scene="native"] { --art: #26573a; }
+.landing[data-scene="machines"] {
+  --paper: #f4dba9;
+  --ink: #342310;
+  --art: #953214;
+}
+.landing[data-scene="away"] {
+  --paper: #192b39;
+  --ink: #f9f4df;
+  --art: #ffd891;
 }
 .landing[data-scene="workspace"] {
   --paper: #dce7db;
@@ -35,6 +46,9 @@
   --ink: var(--paper-white);
   --art: #ff7044;
 }
+[data-theme="dark"] .landing[data-scene="native"] { --paper: #14291e; --art: #bce1ab; }
+[data-theme="dark"] .landing[data-scene="machines"] { --paper: #302115; --art: #ffba7f; }
+[data-theme="dark"] .landing[data-scene="away"] { --paper: #101923; --art: #ffd891; }
 [data-theme="dark"] .landing[data-scene="workflow"] {
   --paper: #1a251e;
   --art: #ff875c;
@@ -66,7 +80,7 @@ header::before, footer::before {
   z-index: -1;
   background: var(--paper);
   mask-image: linear-gradient(#000 72%, transparent);
-  transition: background-color .42s;
+  transition: background-color .26s var(--ease-out);
 }
 footer::before { transform: rotate(180deg); }
 main :is(button, a, select) { scroll-margin-block: var(--top) calc(var(--bottom) + .875rem); }
@@ -76,8 +90,8 @@ header > *, footer > * { pointer-events: auto; }
   align-items: center;
   gap: clamp(16px, 2vw, 2.375rem);
 }
-.brand { gap: .2em; font-size: 1.5625rem; font-weight: 610; letter-spacing: -.04em; }
-.brand-mark { width: 1.4em; height: 1.4em; color: inherit; }
+.brand { color: var(--ink); gap: .2em; font-size: 1.5625rem; font-weight: 610; letter-spacing: -.04em; }
+.brand-mark { width: 1.4em; height: 1.4em; color: var(--ink); }
 header a, .mobile-nav-trigger, .replay { padding-block: 10px; }
 nav a[aria-current] { text-decoration: underline; text-underline-offset: 6px; }
 header a:hover, .replay:hover, .text-link:hover, .actions a:hover { opacity: .9; }
@@ -90,6 +104,11 @@ header a:hover, .replay:hover, .text-link:hover, .actions a:hover { opacity: .9;
 section[hidden] { display: none; }
 .landing section:focus { outline: none; }
 .pager { display: flex; align-items: center; }
+.page-name { font-size: .8125rem; font-variant-numeric: tabular-nums; margin-left: 1em; white-space: pre; }
+@media (max-width: 720px) {
+  .page-name { display: none; }
+  .landing .pager a { width: clamp(20px, calc((88vw - 140px) / 7), 30px); }
+}
 .pager a { display: grid; place-items: center; width: clamp(28px, 3vw, 2.75rem); height: 2.75rem; padding: 0; }
 .pager a::before { content: ''; width: 60%; height: .125rem; background: currentColor; opacity: .62; }
 .pager a:hover::before, .pager a[aria-current]::before { opacity: 1; }
@@ -100,7 +119,7 @@ section[hidden] { display: none; }
 .theme-segment { border: 0; padding: 0; gap: 3px; }
 .theme-segment-btn { width: 2.125rem; height: 2.125rem; }
 .theme-segment-btn svg { width: 1.0625rem; height: 1.0625rem; }
-.landing:not(.interactive) :is(.picker, .controls, #copy-prompt-btn, .alternative) { display: none; }
+.landing:not(.interactive) :is(.picker, .controls, #copy-prompt-btn, .next-example) { display: none; }
 
 /* The drawing has an extra 20% on every side for ants approaching the shape. */
 .stage {
@@ -157,12 +176,17 @@ p {
   margin-top: clamp(18px, 3svh, 2.375rem);
   text-wrap: pretty;
 }
-#gather p { max-width: 36ch; margin-block: 4svh; }
+#gather p { max-width: 36ch; margin-top: 4svh; }
+.caption { display: flex; align-items: center; gap: .7em; font-size: clamp(14px, 1.06vw, 18px); margin-bottom: 2.6svh; }
+.caption::before { content: ''; width: 1.8em; height: 2px; background: var(--art); }
+.principle h2 { font-size: clamp(45px, min(6.8vw, 11svh), 130px); line-height: .94; }
+.principle p + p { margin-top: .85em; }
+.principle .text-link { margin-top: 3svh; }
 .actions { flex-wrap: wrap; gap: 8px clamp(22px, 2.5vw, 2.625rem); margin-top: clamp(21px, 4svh, 3rem); }
 .actions, .text-link { font-size: clamp(15px, 1.14vw, 1.1875rem); }
 .text-link, .actions > a:not(.alternative) { padding-block: .5rem; border-bottom: .1rem solid; }
-.text-link svg { width: 1.05em; height: 1.05em; transition: transform .18s var(--ease-out); }
-.text-link:hover svg { transform: translateY(3px); }
+.text-link svg { color: var(--ink); width: 1.05em; height: 1.05em; transition: transform .18s var(--ease-out); }
+@media (hover: hover) and (pointer: fine) { .text-link:hover svg { transform: translateY(3px); } }
 .alternative { padding-block: 10px; }
 .story { list-style: none; width: 100%; padding: 0; margin-top: clamp(24px, 5svh, 62px); }
 .story li {
@@ -245,7 +269,16 @@ pre {
     transform: none;
   }
   .stage:not(.ready) { position: absolute; }
+  .interactive:not([data-scene="gather"]) .stage:not(.ready) { display: none; }
   .stage canvas { inset: 0; width: 100%; height: 100%; mask-image: none; }
+  /* Fade walkers at the edge of each column, including during a reversal. */
+  [data-scene="gather"] canvas { mask-image: linear-gradient(90deg, transparent 40%, #000 44%); }
+  [data-scene="machines"] canvas, [data-scene="away"] canvas {
+    mask-image: linear-gradient(90deg, transparent 44%, #000 49%);
+  }
+  [data-scene="native"] canvas, [data-scene="workspace"] canvas {
+    mask-image: linear-gradient(90deg, #000 48%, transparent 53%);
+  }
   .stage svg {
     position: absolute;
     top: 50%;
@@ -284,7 +317,7 @@ pre {
   .story li { display: block; padding: 0; border: 0; font-size: clamp(15px, 1.18vw, 1.3125rem); text-wrap: pretty; }
   .story b { display: block; letter-spacing: -.035em; font-size: 1.48em; margin-bottom: .32em; }
   #workflow .actions { margin-top: clamp(22px, 5svh, 3.75rem); }
-  #workspace { width: calc(var(--frame) * .42); margin-inline: auto var(--edge); }
+  #native, #workspace { width: calc(var(--frame) * .42); margin-inline: auto var(--edge); }
   #workspace h2 { font-size: min(5.8vw, 10.7svh); }
   #agent-handoff h2 {
     display: flex;
@@ -301,15 +334,14 @@ pre {
   #agent-handoff .actions { margin-top: clamp(16px, 2.7svh, 2.25rem); }
   /* Keep crossing ants behind the text, including during a partial scroll. */
   section { isolation: isolate; }
-  :is(section > :not(.meeting, h2), #brief, #agent-handoff h2 span:not(.cursor)) { position: relative; }
-  :is(section > :not(.meeting, h2), #brief, #agent-handoff h2 span:not(.cursor))::before {
+  :is(.story, #brief, #agent-handoff > :not(h2), #agent-handoff h2 span:not(.cursor)) { position: relative; }
+  :is(.story, #brief, #agent-handoff > :not(h2), #agent-handoff h2 span:not(.cursor))::before {
     content: '';
     position: absolute;
     z-index: -1;
     inset: -24px;
     pointer-events: none;
     background: var(--paper);
-    transition: background-color .42s;
     --fade: transparent, #000 22px, #000 calc(100% - 22px), transparent;
     mask-image: linear-gradient(var(--fade)), linear-gradient(90deg, var(--fade));
     mask-composite: intersect;
@@ -319,6 +351,7 @@ pre {
 @media (max-width: 900px) {
   .sections, .github { display: none; }
   .resources { gap: 22px; }
+  .mobile-nav-menu { overflow-y: auto; max-height: calc(100dvh - var(--top) - 14px); }
 }
 @media (max-width: 850px) and (orientation: portrait), (max-width: 680px) {
   .landing { --edge: 6vw; --top: 60px; --bottom: 60px; --stage-height: min(42svh, 430px); }
@@ -340,23 +373,30 @@ pre {
     height: var(--stage-height);
     background: var(--paper);
     z-index: 1;
-    transition: background-color .42s, height .42s var(--ease-out);
+    transition: background-color .26s var(--ease-out), height .42s var(--ease-out);
     pointer-events: none;
   }
   section { width: auto; margin-inline: var(--edge); padding: calc(min(30svh, 320px) + 16px) 0 82px; justify-content: flex-start; }
   main :is(button, a, select) { scroll-margin-block: calc(var(--stage-height) + 16px) 75px; }
   #gather { padding-top: calc(min(42svh, 430px) + 16px); }
+  .landing:not(.interactive) .stage { position: absolute; }
+  .landing:not(.interactive)::before { display: none; }
+  .landing:not(.interactive) section:not(#gather) { padding-top: var(--top); }
   h1 { font-size: clamp(58px, min(21vw, 10svh), 118px); }
   h2 { font-size: clamp(34px, 9vw, 64px); }
   #agent-handoff h2 { font-size: clamp(42px, 13vw, 78px); }
   #brief { text-indent: -.28em; }
   p, #gather p { font-size: clamp(16px, 2.9vw, 19px); margin-top: 2.5svh; }
-  #gather p { margin-bottom: 2.5svh; }
+  .principle h2 { font-size: clamp(40px, min(13vw, 7.6svh), 82px); }
+  .caption { margin-bottom: 1.8svh; }
+  .principle .text-link { margin-top: 2svh; }
   .story { margin-top: 3svh; }
   .story li { grid-template-columns: 6em 1fr; font-size: 14px; padding-top: 11px; gap: 12px; }
   .actions { margin-top: 2.6svh; font-size: 14px; }
   .text-link { font-size: 15px; }
   .controls { gap: 4px; }
+  .theme-segment-btn { width: 30px; height: 30px; }
+  .theme-segment { gap: 0; }
   .prompt { margin-top: 2svh; }
   .prompt-tools { padding-block: 6px; }
   #agent-handoff { align-items: center; }
@@ -365,6 +405,7 @@ pre {
 @media (max-width: 420px) {
   .brand { font-size: 22px; }
   .actions { column-gap: 18px; }
+  #agent-handoff .actions { column-gap: 14px; font-size: 13px; justify-content: center; }
   .alternative { font-size: 13px; }
   .prompt-tools { flex-wrap: wrap; }
   #copy-prompt-btn { padding-inline: .7em; }
@@ -372,9 +413,21 @@ pre {
 @media (max-height: 500px) and (min-width: 681px) {
   .landing { --top: 48px; --bottom: 48px; }
   .stage { width: min(42vw, 78svh); left: 78%; }
-  section { width: 54vw; padding-block: 54px; }
+  .landing[data-scene="workflow"] :is(.stage, .replay) { display: none; }
+  #workflow { width: calc(100vw - 2 * var(--edge)); }
+  #workflow .story { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3vw; }
+  #workflow .story li { display: block; padding: 6px 0 0; }
+  #workflow .story b { display: block; margin-bottom: .25em; }
+  #workflow .actions { margin-top: 5px; }
+  #workflow #brief { text-indent: 0; font-size: min(5vw, 8svh); }
+  section { width: 55vw; padding-block: 52px; }
+  .principle h2 { font-size: min(4.6vw, 9svh); }
+  .principle p + p, .principle .text-link { margin-top: 8px; }
+  #agent-handoff h2 { font-size: min(5vw, 9svh); }
+  #agent-handoff .actions { font-size: 13px; column-gap: 12px; }
+  #agent-handoff p { display: none; }
   h2 { font-size: min(5.5vw, 10svh); }
-  p { font-size: 15px; }
+  p { font-size: 15px; line-height: 1.38; }
   .story li { grid-template-columns: 6em 1fr; font-size: 14px; }
 }
 @media (max-height: 500px) and (max-width: 680px) {
@@ -385,7 +438,7 @@ pre {
   main :is(button, a, select) { scroll-margin-block: 62px; }
   .replay:not([hidden]) { display: none; }
   section { width: auto; margin-inline: var(--edge); }
-  h1, h2, #agent-handoff h2 { font-size: min(10vw, 14svh); }
+  h1, h2, .principle h2, #agent-handoff h2 { font-size: min(10vw, 14svh); }
 }
 /* Leave room for the fixed navigation on compact displays. If enlarged
    text still runs long, main remains a native scroll area for this page. */
