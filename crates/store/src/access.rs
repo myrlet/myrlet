@@ -3,10 +3,9 @@
 use rusqlite::{Connection, OptionalExtension};
 use subtle::ConstantTimeEq;
 
-use protocol::{PermissionTier, WorkerId};
+use protocol::{PermissionTier, TaskId, WorkerId};
 
 use crate::error::StoreError;
-use crate::task_row::TaskRow;
 use crate::workers::{load_worker, WorkerRow};
 
 /// Load a Worker that is still trusted, or report its credential as no longer valid.
@@ -28,13 +27,16 @@ pub fn require_active_worker(
 }
 
 /// Require the authenticated Worker to be unrevoked and the Task's claimant.
+///
+/// The claim check does not load the Task, so a missing Task and a Task claimed by another
+/// Worker both fail as `Unauthorized` instead of revealing whether the Task exists.
 pub fn require_claimant(
     conn: &Connection,
-    task: &TaskRow,
     worker_id: &WorkerId,
+    task_id: &TaskId,
 ) -> Result<(), StoreError> {
     require_active_worker(conn, worker_id)?;
-    if task.claimed_worker_id() != Some(worker_id) {
+    if !crate::scoped::worker_claimed(conn, worker_id, task_id)? {
         return Err(StoreError::Unauthorized);
     }
     Ok(())
@@ -128,11 +130,7 @@ pub enum WorkerView {
 pub(crate) fn require_upload(
     conn: &Connection,
     worker: &WorkerId,
-    id: &protocol::TaskId,
+    id: &TaskId,
 ) -> Result<(), StoreError> {
-    require_active_worker(conn, worker)?;
-    if !crate::scoped::worker_claimed(conn, worker, id)? {
-        return Err(StoreError::Unauthorized);
-    }
-    Ok(())
+    require_claimant(conn, worker, id)
 }

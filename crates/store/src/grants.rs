@@ -178,11 +178,11 @@ fn require_space_exists(conn: &Connection, space_id: &SpaceId) -> Result<(), Sto
     exists.map(|_| ()).ok_or(StoreError::NotFound)
 }
 
-/// Whether the Worker exists as an enrolled identity (including pending or revoked).
-fn require_worker_exists(conn: &Connection, worker_id: &WorkerId) -> Result<(), StoreError> {
+/// Whether the Worker is an active enrolled identity (pending or approved, not revoked).
+fn require_grantable_worker(conn: &Connection, worker_id: &WorkerId) -> Result<(), StoreError> {
     let exists: Option<i64> = conn
         .query_row(
-            "SELECT 1 FROM workers WHERE worker_id = ?1",
+            "SELECT 1 FROM workers WHERE worker_id = ?1 AND revoked = 0",
             params![worker_id.as_str()],
             |row| row.get(0),
         )
@@ -253,7 +253,7 @@ pub fn put_grant(
     }
     let tx = conn.transaction()?;
     require_space_exists(&tx, space_id)?;
-    require_worker_exists(&tx, worker_id)?;
+    require_grantable_worker(&tx, worker_id)?;
     let existing = load_explicit_level(&tx, space_id, worker_id)?;
     if let Some((level, created_at_ms, updated_at_ms)) = existing {
         if level == request.level {

@@ -2,7 +2,8 @@
 
 use protocol::{
     CreateSpaceRequest, Dependency, LifecycleEvent, LifecycleReport, PendingTaskUpdate,
-    PutSpaceGrantRequest, SpaceAccessLevel, SpaceId, TaskBundleImportRequest, TaskStatus, WorkerId,
+    PutSpaceGrantRequest, SpaceAccessLevel, SpaceId, TaskBundleImportRequest, TaskId, TaskStatus,
+    WorkerId,
 };
 use store::{HubStore, StoreError};
 
@@ -242,14 +243,21 @@ async fn shared_space_capabilities_cannot_bypass_claim_admission() {
     let mut task = definition("restricted");
     task.space_id = ops.clone();
     let task_id = submit(&store, "restricted", task).await;
-    // Both Workers have compatible inventory and capabilities; neither has collaborate yet.
+    // Both Workers have compatible inventory and capabilities; neither can see the Task,
+    // so a claim is concealed as missing rather than revealing the Task's Space.
     for claimant in [worker.clone(), other_worker.clone()] {
         let error = store
             .claim_task(claimant, claim(&task_id), T0)
             .await
             .unwrap_err();
-        assert!(matches!(error, StoreError::SpaceAccessDenied), "{error:?}");
+        assert!(matches!(error, StoreError::NotFound), "{error:?}");
     }
+    let missing = TaskId::new("0000000000000000");
+    let error = store
+        .claim_task(worker.clone(), claim(&missing), T0)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StoreError::NotFound), "{error:?}");
     assert_eq!(
         store.get_task(task_id.clone()).await.unwrap().state,
         protocol::TaskState::Execution(TaskStatus::Queued)
@@ -362,7 +370,7 @@ async fn shared_space_capabilities_cannot_bypass_claim_admission() {
         .claim_task(worker, claim(&next), T0 + 6)
         .await
         .unwrap_err();
-    assert!(matches!(error, StoreError::SpaceAccessDenied), "{error:?}");
+    assert!(matches!(error, StoreError::NotFound), "{error:?}");
     assert_eq!(
         store.get_task(next).await.unwrap().state,
         protocol::TaskState::Execution(TaskStatus::Queued)
@@ -492,6 +500,27 @@ async fn cross_space_dependencies_and_edges_are_rejected_or_concealed() {
         .control_target(ops_child, control_worker.clone())
         .await
         .expect("collaborate on the Task's Space");
+}
+
+#[tokio::test]
+async fn a_revoked_worker_cannot_be_granted_a_space() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (worker, _credential) = enrolled(&store).await;
+    store
+        .create_space(space_request("ops", "Operations"), T0)
+        .await
+        .unwrap();
+    store.revoke_worker(worker.clone(), T0 + 1).await.unwrap();
+    let error = store
+        .put_space_grant(
+            SpaceId::new("ops"),
+            worker,
+            grant(SpaceAccessLevel::Read),
+            T0 + 2,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StoreError::NotFound), "{error:?}");
 }
 
 #[tokio::test]

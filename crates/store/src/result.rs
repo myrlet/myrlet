@@ -27,12 +27,12 @@ pub fn record_result(
     request: &ResultReportRequest,
     now_ms: i64,
 ) -> Result<(ResultReceipt, Option<HubEventEnvelope>), StoreError> {
+    let tx = conn.transaction()?;
+    crate::access::require_claimant(&tx, worker_id, task_id)?;
     request
         .validate()
         .map_err(|source| StoreError::invalid(source.to_string()))?;
-    let tx = conn.transaction()?;
     let task = load_task(&tx, task_id)?;
-    crate::access::require_claimant(&tx, &task, worker_id)?;
     let wanted = request.digest();
     let identical = wanted == task.deliverable_result_sha256;
     if let Some(observed) = task.deliverable_result_observed_at_ms {
@@ -113,7 +113,7 @@ pub fn worker_result(
     worker_id: &WorkerId,
     task_id: &TaskId,
 ) -> Result<WorkerResultView, StoreError> {
+    crate::access::require_claimant(conn, worker_id, task_id)?;
     let row = load_task(conn, task_id)?;
-    crate::access::require_claimant(conn, &row, worker_id)?;
     Ok(result_view(&row))
 }

@@ -93,6 +93,12 @@ pub(crate) fn can_read_task(
     worker_id: &WorkerId,
     task_id: &TaskId,
 ) -> Result<bool, StoreError> {
+    // A revoked or unknown Worker has no read visibility, even through a retained claim.
+    match crate::access::require_active_worker(conn, worker_id) {
+        Ok(_) => {}
+        Err(StoreError::Unauthorized) => return Ok(false),
+        Err(error) => return Err(error),
+    }
     if worker_claimed(conn, worker_id, task_id)? {
         return Ok(true);
     }

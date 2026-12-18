@@ -145,13 +145,13 @@ pub async fn report_round_result(
     Path((task_id, number)): Path<(String, String)>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let number = crate::http::query::round_number(&number)?;
     worker_write(
         state,
         headers,
         body,
         move |store, worker_id, request, now_ms| async move {
             let task_id = ids::task_id(task_id)?;
+            let number = crate::http::query::round_number(&number)?;
             Ok(store
                 .record_round_result(worker_id, task_id, number, request, now_ms)
                 .await?)
