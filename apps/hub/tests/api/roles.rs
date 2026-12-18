@@ -340,3 +340,80 @@ async fn submit_resolves_role_prompt_and_handle_without_mutating_snapshot() {
         .await;
     assert_eq!(reused.0, 201, "{}", reused.1);
 }
+
+#[tokio::test]
+async fn coordination_tasks_reject_handle_and_role_and_role_bounds_hold() {
+    let hub = start().await;
+    let max_name = "a".repeat(59);
+    assert_eq!(
+        put(&hub, &format!("/v1/roles/{max_name}"), common::ADMIN, "{}")
+            .await
+            .0,
+        200
+    );
+    let over = "a".repeat(60);
+    let oversized_name = put(&hub, &format!("/v1/roles/{over}"), common::ADMIN, "{}").await;
+    assert_eq!(oversized_name.0, 400, "{}", oversized_name.1);
+    assert_eq!(oversized_name.1["error"], "InvalidInput");
+
+    let submitted = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("max-role"),
+            Some(&json!({"title": "Max", "prompt": "p", "role": max_name}).to_string()),
+        )
+        .await;
+    assert_eq!(submitted.0, 201, "{}", submitted.1);
+
+    for (key, body) in [
+        (
+            "coord-handle",
+            json!({"kind": "coordination", "title": "Group", "handle": "grp"}).to_string(),
+        ),
+        (
+            "coord-role",
+            json!({"kind": "coordination", "title": "Group", "role": max_name}).to_string(),
+        ),
+    ] {
+        let rejected = hub.post_admin("/v1/tasks", Some(key), Some(&body)).await;
+        assert_eq!(rejected.0, 400, "{key}: {}", rejected.1);
+        assert_eq!(rejected.1["error"], "InvalidInput", "{key}: {}", rejected.1);
+    }
+
+    let mut tags: Vec<String> = (0..64).map(|index| format!("tag-{index}")).collect();
+    let too_many = put(
+        &hub,
+        "/v1/roles/too-many",
+        common::ADMIN,
+        &json!({"tags": tags}).to_string(),
+    )
+    .await;
+    assert_eq!(too_many.0, 400, "{}", too_many.1);
+    tags.pop();
+    tags.push("role:too-many".to_string());
+    assert_eq!(
+        put(
+            &hub,
+            "/v1/roles/too-many",
+            common::ADMIN,
+            &json!({"tags": tags}).to_string(),
+        )
+        .await
+        .0,
+        200
+    );
+    let full = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("full-tags"),
+            Some(&json!({"title": "Full", "prompt": "p", "role": "too-many"}).to_string()),
+        )
+        .await;
+    assert_eq!(full.0, 201, "{}", full.1);
+    let id = full.1["task"]["id"].as_str().unwrap().to_string();
+    let shown = hub.get_admin(&format!("/v1/tasks/{id}")).await;
+    assert_eq!(
+        shown.1["task"]["task"]["tags"].as_array().unwrap().len(),
+        64
+    );
+}

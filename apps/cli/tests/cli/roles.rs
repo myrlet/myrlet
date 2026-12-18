@@ -159,7 +159,14 @@ async fn role_writes_require_admin_and_malformed_names_never_reach_the_hub() {
 
     let hub = Hub::default();
     let url = start(hub.clone()).await;
-    for target in ["role:Bad", "role:-bad", "role:bad/x", "role:"] {
+    let too_long = format!("role:{}", "a".repeat(protocol::MAX_ROLE_NAME_CHARS + 1));
+    for target in [
+        too_long.as_str(),
+        "role:Bad",
+        "role:-bad",
+        "role:bad/x",
+        "role:",
+    ] {
         for verb in ["show", "delete"] {
             let (code, _, err) = ok_err(&[verb, target], &url).await;
             assert_eq!(code, ExitCode::from(2u8), "{verb} {target}: {err}");

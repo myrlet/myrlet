@@ -373,3 +373,113 @@ async fn readable_handles_are_unique_per_space_until_terminal() {
     assert_eq!(reused.status, Some(TaskStatus::Queued));
     let _ = ops;
 }
+
+#[tokio::test]
+async fn coordination_tasks_reject_handle_and_role() {
+    let store = HubStore::open_in_memory().unwrap();
+    create_reviews_space(&store).await;
+    store
+        .put_role(
+            RoleName::new("reviewer").unwrap(),
+            role_request(serde_json::json!({"description": "valid"})),
+            T0,
+        )
+        .await
+        .unwrap();
+
+    for (key, body) in [
+        (
+            "coord-handle",
+            serde_json::json!({"kind": "coordination", "title": "Group", "handle": "grp"}),
+        ),
+        (
+            "coord-role",
+            serde_json::json!({"kind": "coordination", "title": "Group", "role": "reviewer"}),
+        ),
+        (
+            "coord-role-handle",
+            serde_json::json!({
+                "kind": "coordination",
+                "title": "Group",
+                "role": "reviewer",
+                "handle": "grp"
+            }),
+        ),
+    ] {
+        let definition: TaskDefinition = serde_json::from_value(body).unwrap();
+        let error = store
+            .create_task(key.into(), definition, Coordinator::Admin, T0)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, StoreError::InvalidInput(_)),
+            "{key}: {error:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn role_name_and_tag_bounds_stay_submittable() {
+    let store = HubStore::open_in_memory().unwrap();
+    let max_name = "a".repeat(protocol::MAX_ROLE_NAME_CHARS);
+    let max_role = RoleName::new(&max_name).unwrap();
+    store
+        .put_role(max_role.clone(), role_request(serde_json::json!({})), T0)
+        .await
+        .unwrap();
+    let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Max role",
+        "prompt": "p",
+        "role": max_name.clone()
+    }))
+    .unwrap();
+    let receipt = store
+        .create_task("max-role".into(), definition, Coordinator::Admin, T0)
+        .await
+        .unwrap()
+        .0;
+    let task = store.get_task(receipt.id).await.unwrap().task;
+    assert!(task.tags.contains(&format!("role:{max_name}")));
+    assert!(task
+        .tags
+        .iter()
+        .all(|tag| tag.chars().count() <= protocol::MAX_TAG_CHARS));
+
+    let mut tags: Vec<String> = (0..protocol::MAX_TAGS)
+        .map(|index| format!("tag-{index}"))
+        .collect();
+    let too_many = store
+        .put_role(
+            RoleName::new("too-many").unwrap(),
+            role_request(serde_json::json!({"tags": tags})),
+            T0,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(too_many, StoreError::InvalidInput(_)));
+
+    tags.pop();
+    tags.push("role:too-many".to_string());
+    store
+        .put_role(
+            RoleName::new("too-many").unwrap(),
+            role_request(serde_json::json!({"tags": tags})),
+            T0,
+        )
+        .await
+        .unwrap();
+    let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Full tag budget",
+        "prompt": "p",
+        "role": "too-many"
+    }))
+    .unwrap();
+    let receipt = store
+        .create_task("full-tags".into(), definition, Coordinator::Admin, T0)
+        .await
+        .unwrap()
+        .0;
+    let task = store.get_task(receipt.id).await.unwrap().task;
+    assert_eq!(task.tags.len(), protocol::MAX_TAGS);
+    assert!(task.tags.contains(&"role:too-many".to_string()));
+}

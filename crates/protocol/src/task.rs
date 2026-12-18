@@ -824,7 +824,9 @@ impl<R: AsRef<str>> TaskDefinition<R> {
         if self.kind == TaskKind::Coordination
             && (!self.dependencies.is_empty()
                 || self.execution != TaskExecution::default()
-                || self.routing != TaskRouting::default())
+                || self.routing != TaskRouting::default()
+                || self.role.is_some()
+                || self.handle.is_some())
         {
             return Err(TaskValidationError::InvalidCoordination);
         }

@@ -20,7 +20,7 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 | `worker:<worker-id>` | A Worker (`16-character ID`). |
 | `space:<space-id>` | A [Space](https://github.com/myrlet/myrlet/blob/main/docs/architecture/spaces.md). |
 | `prompt:hub`, `prompt:space:<space-id>`, `prompt:worker:<worker-id>`, `prompt:<key>` | A [scoped Prompt](https://github.com/myrlet/myrlet/blob/main/docs/architecture/context.md#scoped-prompts) or an independent named Prompt; the part after `prompt:` is the Prompt ID. Named keys match `[a-z0-9][a-z0-9._-]{0,63}`, exclude `hub`, `space`, and `worker`, and are never captured automatically. |
-| `role:<name>` | One [Role (Task Blueprint)](https://github.com/myrlet/myrlet/blob/main/docs/architecture/collaboration.md#roles-and-readable-handles); `<name>` is a canonical slug `[a-z0-9][a-z0-9._-]{0,63}`. |
+| `role:<name>` | One [Role (Task Blueprint)](https://github.com/myrlet/myrlet/blob/main/docs/architecture/collaboration.md#roles-and-readable-handles); `<name>` is a canonical slug `[a-z0-9][a-z0-9._-]{0,58}`. |
 | `capability:<name>` | One entry of the Hub capability list. |
 | `schedule:<id>` | One standalone Schedule (`16-character ID`). |
 | `credential:<credential-id>` | One issued Admin CLI credential (`adm_…`). |

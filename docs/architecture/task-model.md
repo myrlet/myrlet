@@ -167,7 +167,7 @@ A business retry creates a new `held`/`queued` Task linked via `sourceTaskId` an
 
 ## Coordination-only Parents
 
-Submit or import a Task with immutable `kind: "coordination"` and a title. `kind` defaults to `execution`. Either kind can be a root or child under the same ownership and coordination rules. The shell has no claim, Slot, Worker report, terminal stamp, draft, cancellation, routing, execution options, or manual Finish. It may hold descriptive fields including an optional prompt. Any Owner-tier Worker or the Admin may edit those fields at any time.
+Submit or import a Task with immutable `kind: "coordination"` and a title. `kind` defaults to `execution`. Either kind can be a root or child under the same ownership and coordination rules. The shell has no claim, Slot, Worker report, terminal stamp, draft, cancellation, routing, execution options, readable `handle`, `role`, or manual Finish. It may hold descriptive fields including an optional prompt. Any Owner-tier Worker or the Admin may edit those fields at any time.
 
 Read `kind` and `status` together. A nonempty group whose children are all terminal displays `finished`. A child in `starting`, `running`, `idle` or `closing`, or an active nested group, makes it `active`. All other groups, including empty ones, display `pending`. A cancelled child counts as terminal and stays visible in subtree counts. Follow only coordination children recursively. An execution child contributes its own state even if it has children. New unfinished children change the projection immediately. No parent writes or scheduling occur.
 

@@ -12,9 +12,9 @@ use crate::id::SpaceId;
 use crate::task::{TaskExecution, TaskRouting};
 
 /// Maximum length of a Role name in bytes.
-pub const MAX_ROLE_NAME_CHARS: usize = 64;
+pub const MAX_ROLE_NAME_CHARS: usize = 59;
 /// Rule text shared by path, body, and CLI validation.
-pub const ROLE_NAME_RULE: &str = "a Role name must be 1-64 lowercase ASCII letters, digits, '.', '_', or '-', starting with a letter or digit";
+pub const ROLE_NAME_RULE: &str = "a Role name must be 1-59 lowercase ASCII letters, digits, '.', '_', or '-', starting with a letter or digit";
 
 /// Validation failure for a Role name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -124,6 +124,13 @@ impl RoleDefinition {
         }
         crate::task::validate_tag_list(&self.tags)
             .map_err(|error| RoleValidationError::TaskDefinition(error.to_string()))?;
+        let role_tag = format!("role:{}", self.name);
+        let automatic = usize::from(!self.tags.contains(&role_tag));
+        if self.tags.len() + automatic > crate::task::MAX_TAGS {
+            return Err(RoleValidationError::TaskDefinition(
+                crate::TaskValidationError::TooManyTags.to_string(),
+            ));
+        }
         if self.routing.required_capabilities.len() > crate::MAX_WORKER_CAPABILITIES {
             return Err(RoleValidationError::TaskDefinition(
                 crate::TaskValidationError::TooManyRequiredCapabilities.to_string(),
@@ -270,6 +277,58 @@ mod tests {
         }
         let too_long = "a".repeat(MAX_ROLE_NAME_CHARS + 1);
         assert!(!is_role_name(&too_long));
+    }
+
+    #[test]
+    fn role_names_fit_the_automatic_role_tag_bound() {
+        let max = "a".repeat(MAX_ROLE_NAME_CHARS);
+        assert_eq!(MAX_ROLE_NAME_CHARS, 59);
+        assert!(is_role_name(&max));
+        assert_eq!(
+            format!("role:{max}").chars().count(),
+            crate::task::MAX_TAG_CHARS
+        );
+        assert!(!is_role_name(&"a".repeat(MAX_ROLE_NAME_CHARS + 1)));
+    }
+
+    #[test]
+    fn role_tag_budget_includes_the_automatic_role_tag() {
+        let name = RoleName::new("reviewer").unwrap();
+        let base = RoleDefinition {
+            name: name.clone(),
+            description: String::new(),
+            prompt_key: None,
+            space_id: None,
+            tags: Vec::new(),
+            routing: TaskRouting::default(),
+            execution: TaskExecution::default(),
+        };
+        let mut without_role_tag: Vec<String> = (0..crate::task::MAX_TAGS - 1)
+            .map(|i| format!("tag-{i}"))
+            .collect();
+        let allowed = RoleDefinition {
+            tags: without_role_tag.clone(),
+            ..base.clone()
+        };
+        assert!(allowed.validate().is_ok());
+        without_role_tag.push("extra".to_string());
+        let too_many = RoleDefinition {
+            tags: without_role_tag,
+            ..base.clone()
+        };
+        assert!(matches!(
+            too_many.validate(),
+            Err(RoleValidationError::TaskDefinition(message)) if message == "too many tags"
+        ));
+        let mut with_role_tag: Vec<String> = (0..crate::task::MAX_TAGS - 1)
+            .map(|i| format!("tag-{i}"))
+            .collect();
+        with_role_tag.push(format!("role:{name}"));
+        let allowed_with_tag = RoleDefinition {
+            tags: with_role_tag,
+            ..base
+        };
+        assert!(allowed_with_tag.validate().is_ok());
     }
 
     #[test]
