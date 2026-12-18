@@ -139,7 +139,7 @@ export MYRLET_WORKER_EXECUTION_BOUNDARY=shared
 
 This walkthrough deliberately puts the Hub and the Worker on one data root, which Myrlet treats as a trusted shared-host deployment, not an isolation boundary. `shared` only acknowledges that risk. For untrusted Harnesses, run the Worker on its own VM or Host with its own `MYRLET_HOME`; it then needs no setting. See [Security operations — Keep Hub and Workers on separate data roots](security.md#keep-hub-and-workers-on-separate-data-roots).
 
-After changing `worker.yaml`, run `myrlet check config`, drain existing work and restart the Worker. The Hub uses the inventory reported in `worker.hello` on the new connection.
+After changing `worker.yaml`, validate it with `myrlet check config`. Reloadable inventory and executor settings apply on `SIGHUP` without interrupting live Tasks; changes to `hub`, `hubCaFile`, or `shutdownTimeoutMs` require draining and restarting the Worker. See [Reload Worker configuration](operations.md#reload-worker-configuration).
 
 ## 5. Submit and observe a Task (terminal 2)
 

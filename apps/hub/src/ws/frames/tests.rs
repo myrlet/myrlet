@@ -6,8 +6,8 @@ use super::*;
 use std::sync::Arc;
 
 use protocol::{
-    CancelState, CancelTaskRequest, ClaimTaskRequest, ExecutorKind, SlotId, TaskCancelledPayload,
-    TaskId, WorkerInventory,
+    CancelState, CancelTaskRequest, ClaimTaskRequest, ExecutorInventory, ExecutorKind, SlotId,
+    TaskCancelledPayload, TaskId, WorkerInventory,
 };
 use serde_json::json;
 use store::HubStore;
@@ -375,6 +375,135 @@ async fn a_current_session_heartbeats() {
         }
     ));
     assert_eq!(last_seen(&state, &worker_id).await, Some(i64::MAX));
+}
+
+/// A current session's heartbeat may carry one latest-only inventory refresh, replacing the
+/// stored inventory without a reconnect.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_current_session_heartbeat_can_refresh_inventory() {
+    let (_home, state, worker_id) = hub_with_worker().await;
+    let _conn = install(&state, &worker_id, "conn_live").await;
+    let next = WorkerInventory {
+        slots: 3,
+        capabilities: vec!["docker".to_string()],
+        executors: vec![ExecutorInventory {
+            kind: ExecutorKind::Claude,
+            models: vec!["claude-sonnet-5-5".to_string()],
+        }],
+        os_family: None,
+    };
+    let payload = json!({
+        "inventory": {
+            "slots": 3,
+            "capabilities": ["docker"],
+            "executors": [{ "kind": "claude", "models": ["claude-sonnet-5-5"] }]
+        }
+    });
+
+    let outcome = dispatch(
+        &state,
+        &worker_id,
+        "conn_live",
+        WorkerWireKind::WorkerHeartbeat,
+        payload,
+        i64::MAX,
+        &mut Liveness::new(0),
+    )
+    .await;
+    assert!(matches!(
+        outcome,
+        Dispatched::Reply {
+            kind: WorkerWireKind::HubHeartbeatAck,
+            ..
+        }
+    ));
+    let stored = state
+        .store
+        .get_worker(worker_id.clone(), state.online_map(), Default::default())
+        .await
+        .unwrap();
+    assert_eq!(stored.inventory, Some(next));
+}
+
+/// A superseded session cannot refresh inventory; the current connection keeps its latest
+/// stored value.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_superseded_session_cannot_refresh_inventory() {
+    let (_home, state, worker_id) = hub_with_worker().await;
+    let _old = install(&state, &worker_id, "conn_old").await;
+    let _new = install(&state, &worker_id, "conn_new").await;
+    let before = state
+        .store
+        .get_worker(worker_id.clone(), state.online_map(), Default::default())
+        .await
+        .unwrap()
+        .inventory;
+
+    let outcome = dispatch(
+        &state,
+        &worker_id,
+        "conn_old",
+        WorkerWireKind::WorkerHeartbeat,
+        json!({
+            "inventory": {
+                "slots": 3,
+                "capabilities": [],
+                "executors": [{ "kind": "claude", "models": [] }]
+            }
+        }),
+        i64::MAX,
+        &mut Liveness::new(0),
+    )
+    .await;
+    assert_eq!(outcome, Dispatched::Superseded);
+    let after = state
+        .store
+        .get_worker(worker_id.clone(), state.online_map(), Default::default())
+        .await
+        .unwrap()
+        .inventory;
+    assert_eq!(after, before);
+}
+
+/// An invalid inventory refresh is a protocol error and changes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invalid_heartbeat_inventory_is_a_protocol_error() {
+    let (_home, state, worker_id) = hub_with_worker().await;
+    let _conn = install(&state, &worker_id, "conn_live").await;
+    let before = state
+        .store
+        .get_worker(worker_id.clone(), state.online_map(), Default::default())
+        .await
+        .unwrap()
+        .inventory;
+
+    let outcome = dispatch(
+        &state,
+        &worker_id,
+        "conn_live",
+        WorkerWireKind::WorkerHeartbeat,
+        json!({
+            "inventory": {
+                "slots": 257,
+                "capabilities": [],
+                "executors": []
+            }
+        }),
+        i64::MAX,
+        &mut Liveness::new(0),
+    )
+    .await;
+    assert_eq!(
+        outcome,
+        Dispatched::ProtocolError("worker.heartbeat carries an invalid inventory")
+    );
+    let after = state
+        .store
+        .get_worker(worker_id.clone(), state.online_map(), Default::default())
+        .await
+        .unwrap()
+        .inventory;
+    assert_eq!(after, before);
 }
 
 /// A heartbeat whose last-seen write is due, from a session whose Worker is no longer

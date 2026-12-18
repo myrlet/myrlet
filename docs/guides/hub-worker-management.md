@@ -175,4 +175,4 @@ The first committed claim snapshots the three scoped Prompt texts together with 
 
 ## Worker configuration
 
-After changing `worker.yaml`, run `myrlet check config`, drain existing work and restart the Worker. The Hub uses the inventory reported in `worker.hello` on the new connection.
+After changing `worker.yaml`, validate it with `myrlet check config`. Reloadable inventory and executor settings apply on `SIGHUP` without interrupting live Tasks; changes to `hub`, `hubCaFile`, or `shutdownTimeoutMs` require draining and restarting the Worker. See [Reload Worker configuration](operations.md#reload-worker-configuration).

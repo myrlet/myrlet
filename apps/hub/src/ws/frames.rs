@@ -2,8 +2,9 @@
 //! replies.
 //!
 //! The frame set is the closed 11-kind matrix (the nine base kinds plus the `task.control` /
-//! `task.control_result` pair); `worker.hello` is consumed by the handshake, and inventory
-//! arrives only by reconnect, so no frame mutates the stored inventory here.
+//! `task.control_result` pair); `worker.hello` is consumed by the handshake, while an optional
+//! `inventory` field on the existing `worker.heartbeat` refreshes the stored inventory after
+//! a hot-reload without reconnecting.
 //!
 //! A `task.control_result` writes nothing: it is handed to the in-memory request waiting for
 //! it ([`crate::control_relay`]) only when this session is still current and the reply
@@ -38,6 +39,7 @@ use store::StoreError;
 
 use super::{build_hub_frame, frame_decode_reason, send_message};
 use crate::state::{now_ms, HubState};
+use crate::wakeup::request_wakeup;
 
 /// The bounded number of live Task IDs one heartbeat may carry; one per interactive
 /// execution, so a larger array is a protocol error.
@@ -236,7 +238,11 @@ async fn heartbeat(
     now: i64,
     liveness: &mut Liveness,
 ) -> Dispatched {
-    let live_task_ids = payload.live_task_ids;
+    let WorkerHeartbeatPayload {
+        live_task_ids,
+        metrics,
+        inventory,
+    } = payload;
     if live_task_ids.len() > MAX_LIVE_TASK_IDS_PER_HEARTBEAT {
         tracing::warn!(
             %worker_id,
@@ -245,19 +251,25 @@ async fn heartbeat(
         );
         return Dispatched::ProtocolError("worker.heartbeat carries too many liveTaskIds");
     }
-    if let Some(sample) = &payload.metrics {
+    if let Some(sample) = &metrics {
         if let Err(error) = sample.validate() {
             tracing::warn!(%worker_id, %error, "worker.heartbeat carries an invalid metric sample");
             return Dispatched::ProtocolError("worker.heartbeat carries an invalid metric sample");
         }
     }
-    let metrics = payload.metrics.clone();
+    if let Some(inventory) = &inventory {
+        if let Err(error) = inventory.validate_bounded() {
+            tracing::warn!(%worker_id, %error, "worker.heartbeat carries an invalid inventory");
+            return Dispatched::ProtocolError("worker.heartbeat carries an invalid inventory");
+        }
+    }
+    let inventory_present = inventory.is_some();
     let persist = liveness.persist_due(now);
     let worker = worker_id.clone();
     let recorded = state
         .fenced(worker_id, connection_id, || async move {
             if persist {
-                state.store.touch_worker_seen(worker, now).await?;
+                state.store.touch_worker_seen(worker.clone(), now).await?;
             }
             // Every heartbeat replaces the sample, so a Task the Worker stopped reporting is
             // cleared rather than left as a stale actionable `idle`.
@@ -267,19 +279,31 @@ async fn heartbeat(
             if let Some(sample) = metrics {
                 state.metrics.record(worker_id.clone(), sample, now);
             }
-            Ok::<_, StoreError>(())
+            // A hot-reloaded inventory is latest-only like `worker.hello`: replace it under
+            // the same fence, never from a superseded connection.
+            let event = match inventory {
+                Some(inventory) => state.store.record_inventory(worker, inventory, now).await?,
+                None => None,
+            };
+            Ok::<_, StoreError>(event)
         })
         .await;
     let Some(recorded) = recorded else {
         return Dispatched::Superseded;
     };
-    if recorded.is_ok() {
-        liveness.seen_at_ms = now;
-        if persist {
-            liveness.persisted_at_ms = now;
-        }
+    let event = match recorded {
+        Ok(event) => event,
+        Err(error) => return heartbeat_outcome(Err(error), worker_id, now),
+    };
+    liveness.seen_at_ms = now;
+    if persist || inventory_present {
+        liveness.persisted_at_ms = now;
     }
-    heartbeat_outcome(recorded, worker_id, now)
+    if let Some(event) = event {
+        state.publish_event(Some(event));
+        request_wakeup(state);
+    }
+    heartbeat_outcome(Ok(()), worker_id, now)
 }
 
 /// Translate one liveness result without claiming an uncommitted observation.

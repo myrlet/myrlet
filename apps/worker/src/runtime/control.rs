@@ -83,18 +83,19 @@ impl RuntimeCore {
         if entry.control_lost() {
             return unavailable(ControlReason::ControlChannelLost);
         }
-        let Some(adapter) = self.adapters.get(&record.executor_kind) else {
+        let Some(adapter) = entry.adapter() else {
             return unavailable(ControlReason::ControlChannelLost);
         };
         bounded_control(adapter.as_ref(), execution_ref, request).await
     }
 }
 
-/// Sample each configured adapter once without waiting on native I/O.
+/// Sample every adapter instance bound to an active Task without waiting on native I/O.
 ///
 /// Only the serialized driver's `control_available` flag is sampled — never an Execution
 /// state — so a heartbeat carries freshness (the Task IDs whose native control channel is
-/// currently usable) rather than a business transition.
+/// currently usable) rather than a business transition. Adapters retired from the current
+/// configuration remain reachable through their live Task entries after a reload.
 pub(super) fn live_control_task_ids(core: &RuntimeCore) -> Vec<protocol::TaskId> {
     let registry = &core.registry;
     let control_lost = |task_id: &protocol::TaskId| {
@@ -103,8 +104,13 @@ pub(super) fn live_control_task_ids(core: &RuntimeCore) -> Vec<protocol::TaskId>
             .is_some_and(|entry| entry.control_lost())
     };
     let mut ids = Vec::new();
-    for adapter in core.adapters.values() {
-        ids.extend(adapter.live_control_task_ids(&control_lost));
+    let mut seen = std::collections::HashSet::new();
+    for adapter in registry.adapters() {
+        for task_id in adapter.live_control_task_ids(&control_lost) {
+            if seen.insert(task_id.clone()) {
+                ids.push(task_id);
+            }
+        }
     }
     ids
 }

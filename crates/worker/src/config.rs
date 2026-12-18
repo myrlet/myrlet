@@ -76,6 +76,14 @@ pub struct ExecutorConfig {
     pub models: Vec<String>,
 }
 
+impl ExecutorConfig {
+    /// Whether two definitions launch the same adapter. Advisory models do not affect
+    /// the adapter process, so an existing adapter can be reused when only models change.
+    pub fn same_launch_as(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.path == other.path && self.args == other.args
+    }
+}
+
 impl WorkerConfig {
     /// Parse `worker.yaml` from `path` and validate it. No environment variable overrides
     /// any value; only `MYRLET_HOME` locates the file.
@@ -179,7 +187,33 @@ impl WorkerConfig {
         Ok(())
     }
 
-    /// Reportable inventory for `worker.hello`.
+    /// Check that `next` changes only fields a running Worker may hot-reload.
+    ///
+    /// Connection and process-lifetime settings (`hub`, `hubCaFile`,
+    /// `shutdownTimeoutMs`) require a restart; the reload is rejected atomically rather
+    /// than partially applying inventory changes.
+    pub fn validate_reload_from(&self, next: &Self) -> Result<(), ConfigError> {
+        for (field, changed) in [
+            ("hub", self.hub != next.hub),
+            ("hubCaFile", self.hub_ca_file != next.hub_ca_file),
+            (
+                "shutdownTimeoutMs",
+                self.shutdown_timeout_ms() != next.shutdown_timeout_ms(),
+            ),
+        ] {
+            if changed {
+                return Err(ConfigError::NonReloadable { field });
+            }
+        }
+        Ok(())
+    }
+
+    /// The configured Executor definition for `kind`, if any.
+    pub fn executor(&self, kind: ExecutorKind) -> Option<&ExecutorConfig> {
+        self.executors.iter().find(|executor| executor.kind == kind)
+    }
+
+    /// Reportable inventory for `worker.hello` and inventory-refresh heartbeats.
     pub fn inventory(&self) -> WorkerInventory {
         WorkerInventory {
             slots: self.slots,
@@ -243,6 +277,8 @@ pub enum ConfigError {
     InvalidCapability { name: String },
     #[error("worker.yaml reports {reported} capabilities, maximum is {MAX_WORKER_CAPABILITIES}")]
     TooManyCapabilities { reported: usize },
+    #[error("worker.yaml field {field:?} cannot be hot-reloaded; restart the Worker to apply it")]
+    NonReloadable { field: &'static str },
     #[error(transparent)]
     Inventory(#[from] InventoryValidationError),
     #[error(transparent)]

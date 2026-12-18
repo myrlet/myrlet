@@ -121,7 +121,7 @@ Worker-local setup commands run before the daemon starts. They use `MYRLET_HOME`
 
 | Command | Credential | Purpose |
 | --- | --- | --- |
-| `myrlet check config` | None | Validate `$MYRLET_HOME/worker/worker.yaml` with the Worker startup schema and rules. Read-only and offline: no credential read, Instance Lock, binary resolution, or Hub call. The daemon reads the same file once at startup, so restart the Worker to apply a change |
+| `myrlet check config` | None | Validate `$MYRLET_HOME/worker/worker.yaml` with the Worker startup schema and rules. Read-only and offline: no credential read, Instance Lock, binary resolution, or Hub call. The daemon reads the same file at startup and reloads it on `SIGHUP` for reloadable inventory/executor fields; changes to `hub`, `hubCaFile`, or `shutdownTimeoutMs` require restarting the Worker |
 | `myrlet pair [--hub-url <url>] [--worker-id <worker-id>]` | None; enrollment code on stdin | Redeem a one-time code and write `$MYRLET_HOME/worker/credentials.json` (`0600`) atomically. An existing `worker.yaml` supplies the default Hub URL and private CA; `--hub-url` is required when it is absent. The Worker Instance Lock refuses the write while the daemon runs |
 | `myrlet import worker --file <path>` | None | Bind the issued Worker credential to the Hub in `worker.yaml` (or the CLI Hub URL if unconfigured) and store it atomically at `$MYRLET_HOME/worker/credentials.json` (`0600`). The Worker Instance Lock refuses the write while the daemon runs |
 | `myrlet import worker --stdin` | None | Read the credential document from standard input with the same validation, locking, permissions, and output as `--file` |

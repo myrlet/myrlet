@@ -82,14 +82,18 @@ pub struct HubWelcomePayload {
 }
 
 /// `worker.heartbeat`: connection liveness, the current freshness of the Worker's live
-/// interactive executions, and optionally its latest resource-metric sample. It never
-/// resends inventory, Task IDs, or a lifecycle state.
+/// interactive executions, optionally its latest resource-metric sample, and optionally
+/// a latest-only inventory refresh after a successful `worker.yaml` hot-reload. It does not
+/// periodically resend inventory, Task IDs, or a lifecycle state.
 ///
 /// `liveTaskIds` is freshness data only: the Task IDs for which this connection currently
 /// proves a usable live interactive control channel with no active turn or pending work. It
 /// carries no business state and is not a lifecycle transition; the Hub derives an
 /// actionable `idle` from the last committed lifecycle plus this freshness, never from a
 /// heartbeat.
+///
+/// `inventory` is present only when a running Worker reloaded a changed inventory without
+/// reconnecting; the Hub replaces the latest inventory under the current-connection fence.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkerHeartbeatPayload {
@@ -97,9 +101,12 @@ pub struct WorkerHeartbeatPayload {
     /// entirely when the Worker holds none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub live_task_ids: Vec<TaskId>,
-    //// The latest resource-metric sample observed since the previous heartbeat, if any.
+    /// The latest resource-metric sample observed since the previous heartbeat, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metrics: Option<crate::metrics::WorkerMetricSample>,
+    /// Updated inventory after a hot-reload; omitted on ordinary heartbeats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inventory: Option<WorkerInventory>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,7 +157,7 @@ pub struct WorkerByePayload {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inventory::ExecutorKind;
+    use crate::inventory::{ExecutorInventory, ExecutorKind};
 
     const KINDS: [(WorkerWireKind, &str); 11] = [
         (WorkerWireKind::WorkerHello, "worker.hello"),
@@ -281,17 +288,20 @@ mod tests {
         assert!(
             serde_json::from_str::<WorkerHeartbeatPayload>(r#"{"unknownField":true}"#).is_err()
         );
+        let empty = serde_json::to_value(WorkerHeartbeatPayload::default()).unwrap();
         assert!(
-            serde_json::to_value(WorkerHeartbeatPayload::default())
-                .unwrap()
-                .get("liveTaskIds")
-                .is_none(),
+            empty.get("liveTaskIds").is_none(),
             "an empty freshness list is omitted from the wire"
+        );
+        assert!(
+            empty.get("inventory").is_none(),
+            "ordinary heartbeats carry no inventory"
         );
 
         let sample = WorkerHeartbeatPayload {
             live_task_ids: vec![TaskId::new("ABCDEFGHJKMNPQRS").unwrap()],
             metrics: None,
+            inventory: None,
         };
         let value = serde_json::to_value(&sample).unwrap();
         assert_eq!(value["liveTaskIds"][0], "ABCDEFGHJKMNPQRS");
@@ -301,6 +311,43 @@ mod tests {
         );
         let decoded: WorkerHeartbeatPayload = serde_json::from_value(value).unwrap();
         assert_eq!(decoded, sample);
+    }
+
+    #[test]
+    fn heartbeat_can_carry_one_inventory_refresh() {
+        let inventory = WorkerInventory {
+            slots: 3,
+            capabilities: vec!["docker".into()],
+            executors: vec![ExecutorInventory {
+                kind: ExecutorKind::Claude,
+                models: vec!["claude-sonnet-5-5".into()],
+            }],
+            os_family: None,
+        };
+        let payload = WorkerHeartbeatPayload {
+            live_task_ids: Vec::new(),
+            metrics: None,
+            inventory: Some(inventory.clone()),
+        };
+        let value = serde_json::to_value(&payload).unwrap();
+        assert_eq!(value["inventory"]["slots"], 3);
+        assert_eq!(
+            serde_json::from_value::<WorkerHeartbeatPayload>(value).unwrap(),
+            payload
+        );
+        assert_eq!(
+            serde_json::from_str::<WorkerHeartbeatPayload>(
+                r#"{"inventory":{"slots":1,"executors":[]}}"#
+            )
+            .unwrap()
+            .inventory,
+            Some(WorkerInventory {
+                slots: 1,
+                capabilities: Vec::new(),
+                executors: Vec::new(),
+                os_family: None,
+            })
+        );
     }
 
     #[test]

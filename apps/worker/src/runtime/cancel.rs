@@ -140,7 +140,10 @@ impl RuntimeCore {
         &self,
         record: &LocalTaskRecord,
     ) -> Option<Arc<dyn ExecutorAdapter>> {
-        self.adapters.get(&record.executor_kind).cloned()
+        self.registry
+            .get(&record.task_id)
+            .and_then(|entry| entry.adapter())
+            .or_else(|| self.adapter_for_kind(record.executor_kind))
     }
 
     /// Wait for owned executions to end, then cancel what still runs, all inside one absolute

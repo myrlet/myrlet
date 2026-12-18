@@ -85,8 +85,8 @@ impl RuntimeCore {
             // Compose the one byte-stable bootstrap exactly once, so every Harness receives
             // the same minimal prompt with this Task's registered ID.
             startup_prompt: build_startup_prompt(&task_id),
-            hub_url: Some(self.config.hub.clone()),
-            hub_ca_file: self.config.hub_ca_file.clone(),
+            hub_url: Some(self.hub_url()),
+            hub_ca_file: self.hub_ca_file(),
             lifecycle,
             activity_boundaries: Some(activity_boundaries.clone()),
         };
