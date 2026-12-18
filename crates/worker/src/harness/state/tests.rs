@@ -384,8 +384,8 @@ fn settlement_without_pending_work_closes_then_terminates_after_grace() {
         // For Claude the settlement is also the first evidence, so Begin precedes Settle.
         assert_eq!(
             settles(&actions),
-            vec![(1, RoundEndReason::Closed, 0)],
-            "{kind:?}: auto settlement closes its Round"
+            vec![(1, RoundEndReason::Idle, 0)],
+            "{kind:?}: auto settlement reports a genuine idle Round then closes"
         );
         assert!(!machine.control_available());
         assert_eq!(machine.timer(Timer::CloseGrace), vec![Action::Terminate]);
@@ -526,9 +526,13 @@ fn explicit_close_also_works_under_auto() {
         !closes(&close_actions),
         "the active turn is not interrupted"
     );
-    assert!(closes(
-        &machine.native(Native::Settled { interrupted: false })
-    ));
+    let settled = machine.native(Native::Settled { interrupted: false });
+    assert!(closes(&settled));
+    assert_eq!(
+        settles(&settled),
+        vec![(1, RoundEndReason::Closed, 0)],
+        "explicit Close still settles closed under auto"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -681,7 +685,7 @@ fn running_appends_use_native_steer_for_all_harnesses() {
         let settled = machine.native(Native::Settled { interrupted: false });
         assert_eq!(
             settles(&settled),
-            vec![(1, RoundEndReason::Closed, 0)],
+            vec![(1, RoundEndReason::Idle, 0)],
             "{kind:?}: after consumption the ordinary completion policy applies"
         );
     }
@@ -821,7 +825,7 @@ fn a_claude_queued_acceptance_after_result_stays_in_the_same_round() {
     let done = machine.native(Native::Settled { interrupted: false });
     assert_eq!(
         settles(&done),
-        vec![(1, RoundEndReason::Closed, 0)],
+        vec![(1, RoundEndReason::Idle, 0)],
         "auto completion applies after the steered turn drains"
     );
 }
@@ -870,7 +874,7 @@ fn claude_timed_out_steer_blocks_round_and_keeps_late_next_turn_inside_it() {
     assert_eq!(machine.open_round(), Some(1));
     machine.native(Native::SteerConsumed { op });
     let done = machine.native(Native::Settled { interrupted: false });
-    assert_eq!(settles(&done), vec![(1, RoundEndReason::Closed, 0)]);
+    assert_eq!(settles(&done), vec![(1, RoundEndReason::Idle, 0)]);
 }
 
 #[test]
@@ -1340,6 +1344,55 @@ fn claude_aborted_result_before_receipt_waits_for_receipt_confirmation() {
     assert!(!machine.pending_steers.contains(&steer_op));
     assert!(machine.control_available(), "the live Session stays idle");
     assert!(!closes(&receipt));
+}
+
+#[test]
+fn claude_aborted_steer_cancelled_then_receipt_settles_interrupted_once() {
+    for policy in [CompletionPolicy::Auto, CompletionPolicy::Manual] {
+        let mut machine = started_policy(HarnessKind::Claude, policy);
+        let _ = machine.native(Native::Capabilities {
+            steer: true,
+            interrupt: true,
+        });
+        machine.native(Native::TurnStarted);
+        let actions = drive!(machine, machine.control(1, &follow("f", "queued")));
+        let (steer_op, _) = commands(&actions)[0].clone();
+        let accepted = machine.native(ok(steer_op));
+        assert_eq!(reply(&accepted, 1).outcome, ControlOutcome::Accepted);
+        assert!(machine.pending_steers.contains(&steer_op));
+        let pause = drive!(machine, machine.control(2, &interrupt("pause")));
+        let (interrupt_op, _) = commands(&pause)[0].clone();
+
+        // Actual Claude codec order for one receipt record: aborted result first, then
+        // each cancelled queued steer, then the interrupt control_response.
+        let aborted = machine.native(Native::Settled { interrupted: true });
+        assert!(
+            settles(&aborted).is_empty(),
+            "{policy:?}: aborted waits for its required receipt"
+        );
+        let cancelled = machine.native(Native::SteerCancelled { op: steer_op });
+        assert!(
+            settles(&cancelled).is_empty(),
+            "{policy:?}: cancelling the last queued steer while the receipt is pending must not emit ordinary settlement"
+        );
+        assert!(!closes(&cancelled), "{policy:?}: no close before receipt");
+        assert!(!machine.pending_steers.contains(&steer_op));
+
+        let receipt = machine.native(ok(interrupt_op));
+        assert_eq!(
+            settles(&receipt),
+            vec![(1, RoundEndReason::Interrupted, 0)],
+            "{policy:?}: exactly one interrupted settlement and no idle settlement"
+        );
+        assert_eq!(reply(&receipt, 2).outcome, ControlOutcome::Accepted);
+        assert!(!closes(&receipt), "{policy:?}: interrupt never auto-closes");
+        assert!(!has_close_grace(&receipt), "{policy:?}");
+        assert!(
+            machine.control_available(),
+            "{policy:?}: the live Session stays idle"
+        );
+        assert!(machine.is_usable_idle(), "{policy:?}");
+    }
 }
 
 #[test]
@@ -2134,7 +2187,7 @@ fn auto_settlement_closes_after_the_last_child_becomes_terminal() {
     assert_eq!(machine.open_round(), Some(1));
 
     let child_done = machine.native(children(0));
-    assert_eq!(settles(&child_done), vec![(1, RoundEndReason::Closed, 0)]);
+    assert_eq!(settles(&child_done), vec![(1, RoundEndReason::Idle, 0)]);
     assert!(closes(&child_done));
     assert_eq!(machine.open_round(), None);
 }

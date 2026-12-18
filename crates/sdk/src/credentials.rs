@@ -77,11 +77,10 @@ pub async fn pair_with_hub(
         .await
         .map_err(|error| CredentialsError::Pair {
             url: url.clone(),
-            message: error.to_string(),
+            message: http_transport::transport_message(error),
         })?;
     let status = response.status();
-    let bytes = response
-        .bytes()
+    let bytes = http_transport::read_limited(response, 2 * 1024 * 1024)
         .await
         .map_err(|error| CredentialsError::Pair {
             url: url.clone(),

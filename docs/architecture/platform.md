@@ -4,7 +4,7 @@ This document owns the Cargo workspace layout, crate boundaries, shipped binarie
 
 ## Cargo Workspace Layout and Crate Boundaries
 
-The Cargo workspace `[workspace.package].version` is the single canonical project release version shared by Hub, Worker, CLI, and every crate. There are no independent storage, record, snapshot, HTTP API, or Worker protocol versions. Myrlet uses single-word directory names under `crates/` and `apps/`, shipping three binaries over five shared crates with strict one-way dependencies (zero duplicated domain vs. wire structs):
+The Cargo workspace `[workspace.package].version` is the single canonical project release version shared by Hub, Worker, CLI, and every crate. There are no independent storage, record, snapshot, HTTP API, or Worker protocol versions. Myrlet uses single-word directory names under `crates/` and `apps/`, shipping three binaries over six shared crates with strict one-way dependencies (zero duplicated domain vs. wire structs):
 
 ```text
 crates/protocol (protocol: canonical Task, IDs, enums, HTTP/WSS DTOs & path safety)
@@ -18,10 +18,16 @@ crates/protocol (protocol: canonical Task, IDs, enums, HTTP/WSS DTOs & path safe
              ├── apps/hub    (pkg: hub,    bin: hub)
              ├── apps/worker (pkg: worker, bin: worker) — the daemon entrypoint over `execution` and `worker-sdk`
              └── apps/cli    (pkg: myrlet, bin: myrlet) — depends on `client`, `execution`, and `worker-sdk`
+
+crates/transport (http-transport: shared native HTTP/TLS policy — verified TLS and CA trust, no environment proxy or redirects, fixed timeouts, bounded reads, and sanitized transport errors)
+   ▲
+   ├── crates/sdk
+   └── crates/client
 ```
 
 - No library crate depends on an app crate. `apps/cli` and `crates/client` MUST NOT depend on any GUI framework.
-- `worker-sdk` owns the reusable Worker-side Hub communication library: TLS certificate verification, WSS transport and frame encoding, HTTP claim and reporting, the registration hello/welcome handshake, the reconnect backoff policy, and origin-bound credential pairing and storage. Its only workspace dependency is `protocol`. `HubReporter::post_lifecycle(connection_id, task_id, report)` submits one ordered report and returns a `LifecycleReceipt`. The separate `client` crate provides Task reads via `rounds`, `round`, and `get_task_activity` with an optional Round filter. It owns no Task lifecycle decision, Harness adapter, local Task store, execution, cancellation, or process recovery: the execution driver decides transitions, and the SDK only transports them. This keeps #296's execution-independent boundary intact.
+- `worker-sdk` owns the reusable Worker-side Hub communication library: TLS certificate verification, WSS transport and frame encoding, HTTP claim and reporting, the registration hello/welcome handshake, the reconnect backoff policy, and origin-bound credential pairing and storage. Its workspace dependencies are `protocol` and the shared `http-transport` policy crate. `HubReporter::post_lifecycle(connection_id, task_id, report)` submits one ordered report and returns a `LifecycleReceipt`. The separate `client` crate provides Task reads via `rounds`, `round`, and `get_task_activity` with an optional Round filter. It owns no Task lifecycle decision, Harness adapter, local Task store, execution, cancellation, or process recovery: the execution driver decides transitions, and the SDK only transports them. This keeps #296's execution-independent boundary intact.
+- `http-transport` is a thin internal native transport policy shared by `client` and `worker-sdk`; it owns verified TLS roots and CA parsing, environment-proxy and redirect refusal, the fixed connect/request timeouts, bounded response reads, and sanitized transport error classification. It depends on no Hub DTO or protocol crate and owns no Task or Worker behavior.
 - `execution` owns Worker execution and the shared `WorkerConfig`: per-Task local records, Progress/Result watch, Harness adapters, Activity/run parsers, and process recovery. `apps/cli` and `apps/worker` both consume its configuration surface; the official Worker remains the only owner of the Hub session and execution lifecycle.
 - `worker-sdk` is an internal workspace library. The [Worker protocol](worker-protocol.md) still requires the existing Executor kinds and claim rules. The official Worker owns native control and durable registration before launching a Harness. Third-party executors remain outside `0.1.0`.
 - `protocol` also hosts native-only protocol helpers (filesystem and path-safety checks) that are not usable on a browser target. Because `0.1.0` is native-only, that does not constrain the shipped crates; a browser target would be a future contract change.

@@ -51,6 +51,8 @@ async fn wait_any(
     deadline: Option<Instant>,
 ) -> Result<WatchDecision, CliError> {
     let mut backoff = Backoff::new();
+    let mut watermark_backoff = Backoff::new();
+    let mut next_watermark_at = Instant::now();
     let mut task_scan = TaskScan::new();
     let mut inbox = InboxWatch::new(after);
     let mut watermark: Option<i64> = None;
@@ -61,16 +63,20 @@ async fn wait_any(
     loop {
         let poll_started = Instant::now();
         let poll_tasks = watermark.is_some() && Instant::now() >= next_task_poll;
+        let poll_watermark = watermark.is_none() && Instant::now() >= next_watermark_at;
         // While the fleet watermark is still being acquired, poll the Inbox concurrently so
         // a slow or retrying Stats route cannot starve Inbox progress until the deadline.
+        // Once a retryable Stats failure schedules its own bounded retry delay, Inbox pages
+        // keep progressing without reissuing Stats on every page.
         let (task_step, inbox_step, watermark_step) = match (watermark, poll_tasks) {
-            (None, _) => {
+            (None, _) if poll_watermark => {
                 let (watermark_step, inbox_step) = tokio::join!(
                     next_watermark_step(client, deadline),
                     inbox.next_step(client, deadline)
                 );
                 (None, inbox_step, Some(watermark_step))
             }
+            (None, _) => (None, inbox.next_step(client, deadline).await, None),
             (Some(_), true) => {
                 let (task_step, inbox_step) = tokio::join!(
                     task_scan.next_step(client, deadline),
@@ -89,7 +95,9 @@ async fn wait_any(
                     watermark = Some(value);
                     watermark_ready = true;
                 }
-                Ok(WatermarkStep::Retry) => {}
+                Ok(WatermarkStep::Retry) => {
+                    next_watermark_at = Instant::now() + watermark_backoff.take();
+                }
                 Ok(WatermarkStep::TimedOut) | Err(CliError::Timeout) => {
                     watermark_timed_out = true;
                 }

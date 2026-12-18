@@ -390,30 +390,30 @@ impl HubReporter {
 async fn receive(
     request: reqwest::RequestBuilder,
 ) -> Result<(reqwest::StatusCode, bytes::Bytes), ReportError> {
-    let mut response = request.send().await.map_err(transport_error)?;
+    let response = request
+        .send()
+        .await
+        .map_err(|error| map_transport(http_transport::Error::transport(error)))?;
     let status = response.status();
     let limit = if status.is_success() {
         2 * 1024 * 1024
     } else {
         16 * 1024
     };
-    let mut bytes = bytes::BytesMut::new();
-    while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
-        if chunk.len() > limit - bytes.len() {
-            if !status.is_success() {
-                return Ok((status, bytes::Bytes::new()));
-            }
-            return Err(ReportError::Decode(
-                "Hub reply exceeds the response limit".into(),
-            ));
+    match http_transport::read_limited(response, limit).await {
+        Ok(bytes) => Ok((status, bytes)),
+        Err(http_transport::Error::ResponseTooLarge) if !status.is_success() => {
+            Ok((status, bytes::Bytes::new()))
         }
-        bytes.extend_from_slice(&chunk);
+        Err(error) => Err(map_transport(error)),
     }
-    Ok((status, bytes.freeze()))
 }
 
-fn transport_error(error: reqwest::Error) -> ReportError {
-    ReportError::Transport(error.without_url().to_string())
+fn map_transport(error: http_transport::Error) -> ReportError {
+    match error {
+        http_transport::Error::Transport(message) => ReportError::Transport(message),
+        other => ReportError::Decode(other.to_string()),
+    }
 }
 
 #[cfg(test)]

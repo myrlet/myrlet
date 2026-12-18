@@ -39,6 +39,10 @@ pub struct HubEndpoint {
 
 impl HubEndpoint {
     /// Validate `hub_url`, bind `credentials`, and build verified HTTP and WSS transports.
+    ///
+    /// A non-loopback plaintext origin logs the transport warning through `tracing`.
+    /// Embedders without a tracing subscriber must render [`Self::plaintext_warning`]
+    /// themselves before connecting so the warning is not lost.
     pub fn new(
         hub_url: &str,
         credentials: WorkerCredentials,
@@ -48,6 +52,7 @@ impl HubEndpoint {
             return Err(SetupError::IncompleteCredentials);
         }
         let base_url = tls::normalize_hub_url(hub_url)?;
+        tls::warn_plaintext_hub(&base_url);
         let tls = tls::build_tls_config(ca_file)?;
         let http = tls::build_http_client(ca_file)?;
         Ok(Self {
@@ -67,6 +72,15 @@ impl HubEndpoint {
     ) -> Result<Self, SetupError> {
         let credentials = credentials::load_credentials(credentials_path, hub_url)?;
         Self::new(hub_url, credentials, ca_file)
+    }
+
+    /// The warning text for a non-loopback plaintext Hub origin, or `None` when the
+    /// connection is loopback or TLS.
+    ///
+    /// [`Self::new`] already logs this through `tracing`; expose it on the embedder's output
+    /// stream when no tracing subscriber is installed.
+    pub fn plaintext_warning(&self) -> Option<&'static str> {
+        tls::plaintext_hub_warning(&self.base_url)
     }
 
     /// The Worker-authenticated reporter bound to this endpoint's origin and credential.
@@ -129,5 +143,28 @@ mod tests {
         let endpoint = HubEndpoint::new("https://Hub.Example:443/base/", credentials(), None)
             .expect("valid endpoint");
         assert_eq!(endpoint.base_url, "https://hub.example/base");
+    }
+
+    #[test]
+    fn the_safe_constructor_surfaces_the_non_loopback_plaintext_warning() {
+        let plaintext = HubEndpoint::new("http://hub.example.com:4140", credentials(), None)
+            .expect("valid plaintext endpoint");
+        assert_eq!(
+            plaintext.plaintext_warning(),
+            tls::plaintext_hub_warning("http://hub.example.com:4140")
+        );
+        assert!(
+            plaintext.plaintext_warning().is_some(),
+            "a non-loopback HTTP origin must warn"
+        );
+        for url in [
+            "http://127.0.0.1:4140",
+            "http://[::1]:4140",
+            "http://localhost:4140",
+            "https://hub.example.com",
+        ] {
+            let endpoint = HubEndpoint::new(url, credentials(), None).expect("valid endpoint");
+            assert_eq!(endpoint.plaintext_warning(), None, "{url}");
+        }
     }
 }
