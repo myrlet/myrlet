@@ -358,8 +358,8 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
     );
     assert_eq!(
         rounds_page(&client, &task)["rounds"][0]["reason"],
-        "idle",
-        "an auto Task settles idle then closes"
+        "closed",
+        "an auto Task closes on settlement"
     );
 
     shutdown(&mut worker_guard.0, "worker");
