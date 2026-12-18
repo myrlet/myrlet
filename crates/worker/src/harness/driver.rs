@@ -265,6 +265,15 @@ impl Driver {
             let actions = self.machine.control_lost();
             self.perform(actions).await;
         }
+        for (op, bytes) in decoded.followups {
+            let written = if self.write(&bytes).await {
+                Written::Ok
+            } else {
+                Written::Failed
+            };
+            let actions = self.machine.written(op, written);
+            self.perform(actions).await;
+        }
         for event in decoded.events {
             let actions = self.machine.native(event);
             self.perform(actions).await;
@@ -294,7 +303,13 @@ impl Driver {
                     }
                     let result = match self.codec.encode(op, &command) {
                         None => Written::NoActiveTurn,
-                        Some(bytes) if self.write(&bytes).await => Written::Ok,
+                        Some(encoded) if self.write(&encoded.bytes).await => {
+                            if encoded.staged {
+                                Written::Staged
+                            } else {
+                                Written::Ok
+                            }
+                        }
                         Some(_) => Written::Failed,
                     };
                     queue.extend(self.machine.written(op, result));

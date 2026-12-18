@@ -35,6 +35,9 @@ pub enum Command {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Timer {
     Response(Op),
+    /// A staged native write (ACP `session/load`) was accepted but the actual prompt has
+    /// not been written yet; waiting for its response exhausted the bound.
+    Staged(Op),
     /// A prompt response timed out with no native evidence; see `RECONCILE_BOUND`.
     Reconcile(Op),
     CloseGrace,
@@ -119,6 +122,9 @@ pub enum Written {
     Failed,
     /// The codec has no active native turn to address (Codex turn id unknown).
     NoActiveTurn,
+    /// The codec staged one preparatory frame (ACP `session/load`); the actual prompt is
+    /// written later and only that write may acknowledge an idle Append.
+    Staged,
 }
 
 /// The per-Harness behavior the machine needs.

@@ -75,15 +75,25 @@ pub async fn codex(
 /// ACP `initialize` → `session/new` in the Task directory, then the requested model on
 /// the opened Session when one was given.
 pub async fn acp(driver: &mut Driver, cwd: &Path, model: Option<&str>) -> Result<(), OpenFailure> {
-    request(driver, "initialize", AcpCodec::initialize_params()).await?;
+    let initialized = request(driver, "initialize", AcpCodec::initialize_params()).await?;
+    {
+        let Codec::Acp(codec) = &mut driver.codec else {
+            return Err(OpenFailure::Rejected("not an ACP execution".to_owned()));
+        };
+        codec
+            .negotiated(&initialized)
+            .map_err(OpenFailure::Rejected)?;
+    }
     let result = request(driver, "session/new", AcpCodec::new_session_params(cwd)).await?;
-    let Codec::Acp(codec) = &mut driver.codec else {
-        return Err(OpenFailure::Rejected("not an ACP execution".to_owned()));
+    let session = {
+        let Codec::Acp(codec) = &mut driver.codec else {
+            return Err(OpenFailure::Rejected("not an ACP execution".to_owned()));
+        };
+        codec
+            .opened(&result, cwd)
+            .map(str::to_owned)
+            .ok_or_else(|| OpenFailure::Rejected("session/new returned no sessionId".to_owned()))?
     };
-    let session = codec
-        .opened(&result, cwd)
-        .map(str::to_owned)
-        .ok_or_else(|| OpenFailure::Rejected("session/new returned no sessionId".to_owned()))?;
     if let Some(model) = model {
         request(
             driver,

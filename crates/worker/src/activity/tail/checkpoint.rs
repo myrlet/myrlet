@@ -48,6 +48,9 @@ pub struct ActivityCheckpoint {
     pub terminal: Vec<TerminalCorrelation>,
     /// Run facts observed so far (model, session). Usage is not an Activity concern.
     pub facts: RunFacts,
+    /// Optional Harness parser phase (ACP load-replay gate and stream identity).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parser_state: Option<serde_json::Value>,
     /// Immutable Round collectors persisted with their observed byte intervals.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rounds: Vec<ActivityRoundCollector>,
@@ -79,6 +82,7 @@ impl ActivityCheckpoint {
             pending: Vec::new(),
             terminal: Vec::new(),
             facts: RunFacts::default(),
+            parser_state: None,
             rounds: Vec::new(),
         }
     }

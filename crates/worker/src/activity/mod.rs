@@ -122,7 +122,25 @@ impl ActivityParser {
     /// stay ungrouped until the active turn completes and a new one is registered. No counter
     /// is reset and no event is replayed.
     pub fn restored(kind: HarnessKind, facts: RunFacts) -> Self {
-        Self::from_facts(kind, facts, true)
+        Self::restored_with(kind, facts, None)
+    }
+
+    /// Restore persisted parser phase in addition to the run facts. Currently only ACP
+    /// carries phase (load-replay gate and bounded stream identity); other Harnesses ignore it.
+    pub fn restored_with(kind: HarnessKind, facts: RunFacts, state: Option<&Value>) -> Self {
+        let mut parser = Self::from_facts(kind, facts, true);
+        if let (Inner::Acp(inner), Some(state)) = (&mut parser.inner, state) {
+            inner.restore(state);
+        }
+        parser
+    }
+
+    /// Parser phase to persist in the Activity checkpoint, when the parser needs it.
+    pub fn state(&self) -> Option<Value> {
+        match &self.inner {
+            Inner::Acp(inner) => Some(inner.snapshot()),
+            _ => None,
+        }
     }
 
     fn from_facts(kind: HarnessKind, facts: RunFacts, restored: bool) -> Self {

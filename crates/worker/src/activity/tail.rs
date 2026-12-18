@@ -127,6 +127,7 @@ impl ActivityTailer {
             pending,
             terminal: terminal_entries,
             facts,
+            parser_state,
             rounds,
         } = checkpoint;
         let restored = offset > 0
@@ -159,7 +160,7 @@ impl ActivityTailer {
             terminal.insert(tombstone.key);
         }
         self.parser = if restored {
-            ActivityParser::restored(self.kind, facts)
+            ActivityParser::restored_with(self.kind, facts, parser_state.as_ref())
         } else {
             ActivityParser::new(self.kind)
         };
@@ -295,6 +296,7 @@ impl ActivityTailer {
             pending,
             terminal,
             facts: self.parser.facts().clone(),
+            parser_state: self.parser.state(),
             rounds: self.round_collectors.clone(),
         }
     }

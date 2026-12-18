@@ -368,6 +368,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
             session_id: Some("session-a".to_owned()),
             end_outcome: None,
         },
+        parser_state: None,
         rounds: vec![execution::ActivityRoundCollector {
             task_id: TaskId::new("EBG07C41Z7BN7X9J").unwrap(),
             round_number: 1,

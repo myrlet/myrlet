@@ -1,9 +1,12 @@
 //! ACP `session/update` notifications and JSON-RPC responses as Activity.
 //!
-//! Assistant and reasoning chunks accumulate into one keyed row until a tool call or the
-//! prompt's terminal response closes the message. `tool_call` / `tool_call_update` pair by
-//! `toolCallId`, with completed states monotonic. JSON-RPC errors become `error` items, and
-//! the `session/prompt` response's `stopReason` supplies the final-turn outcome.
+//! Assistant and reasoning chunks accumulate into one bounded keyed row until a tool call or
+//! the prompt's terminal response closes the message. `tool_call` / `tool_call_update` pair by
+//! `toolCallId`, with completed states monotonic and their retained state released. ACP
+//! `session/load` history replay is excluded using the negotiated capability and the prompt
+//! terminal boundary; that phase survives checkpoint restore. JSON-RPC errors become `error`
+//! items only for an open turn, and the `session/prompt` response's `stopReason` supplies the
+//! final-turn outcome; missing or unrecognized terminal evidence never manufactures success.
 
 use std::collections::{HashMap, HashSet};
 
@@ -11,22 +14,27 @@ use serde_json::{Map, Value};
 
 use protocol as p;
 
+use super::TextAccum;
 use crate::activity::time::field_ms;
 use crate::activity::{
-    bounded, error_event, input_value, lifecycle_event, message_event, reasoning_event,
-    string_field, tool_call_event, ActivityEvent, ActivityStatus, RunEndOutcome, RunFacts,
+    error_event, lifecycle_event, message_event, reasoning_event, string_field, tool_call_event,
+    ActivityEvent, ActivityStatus, RunEndOutcome, RunFacts,
 };
 
-/// Keep live reasoning bounded; raw stdout stays in the Task archive.
-const THINKING_TEXT_LIMIT: usize = 64 * 1024;
+/// Bounded message and reasoning accumulation; raw stdout stays in the Task archive.
+const STREAM_TEXT_LIMIT: usize = 64 * 1024;
+/// Emit a streaming update at least this far apart so a long chunk stream stays linear.
+const STREAM_MIN_STEP: usize = 1024;
 
 #[derive(Default)]
 pub struct AcpParser {
     session_started: bool,
+    load_session: bool,
+    awaiting_load: bool,
     message_seq: u64,
-    current_message: Option<(String, String)>,
+    current_message: Option<StreamAccum>,
     thought_seq: u64,
-    current_thought: Option<(String, String)>,
+    current_thought: Option<StreamAccum>,
     tools: HashMap<String, ToolState>,
     completed_tools: HashSet<String>,
     unknown: HashMap<String, u64>,
@@ -41,9 +49,123 @@ struct ToolState {
     is_error: Option<bool>,
 }
 
+struct StreamAccum {
+    key: String,
+    text: TextAccum,
+    emitted_total: usize,
+    next_emit: usize,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StreamSnapshot {
+    key: String,
+    text: String,
+    total: usize,
+    emitted_total: usize,
+    next_emit: usize,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AcpSnapshot {
+    #[serde(default)]
+    session_started: bool,
+    #[serde(default)]
+    load_session: bool,
+    #[serde(default)]
+    awaiting_load: bool,
+    #[serde(default)]
+    turn_open: bool,
+    #[serde(default)]
+    message_seq: u64,
+    #[serde(default)]
+    thought_seq: u64,
+    #[serde(default)]
+    message: Option<StreamSnapshot>,
+    #[serde(default)]
+    thought: Option<StreamSnapshot>,
+}
+
+impl StreamAccum {
+    fn new(key: String) -> Self {
+        Self {
+            key,
+            text: TextAccum::new(STREAM_TEXT_LIMIT),
+            emitted_total: 0,
+            next_emit: STREAM_MIN_STEP,
+        }
+    }
+
+    fn push(&mut self, chunk: &str) -> bool {
+        self.text.push(chunk);
+        let total = self.text.total();
+        if total == self.emitted_total {
+            return false;
+        }
+        self.emitted_total == 0
+            || (total <= STREAM_TEXT_LIMIT && total >= self.next_emit)
+            || (total >= STREAM_TEXT_LIMIT && self.emitted_total < STREAM_TEXT_LIMIT)
+    }
+
+    fn mark_emitted(&mut self) {
+        let total = self.text.total();
+        self.emitted_total = total;
+        self.next_emit = if total >= STREAM_TEXT_LIMIT {
+            usize::MAX
+        } else {
+            total.saturating_add(total.max(STREAM_MIN_STEP))
+        };
+    }
+
+    fn needs_flush(&self) -> bool {
+        self.text.total() != self.emitted_total
+    }
+
+    fn snapshot(&self) -> StreamSnapshot {
+        StreamSnapshot {
+            key: self.key.clone(),
+            text: self.text.stored().to_owned(),
+            total: self.text.total(),
+            emitted_total: self.emitted_total,
+            next_emit: self.next_emit,
+        }
+    }
+}
+
 impl AcpParser {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    /// Bounded parser phase persisted in the Activity checkpoint for replay suppression and
+    /// stable streaming keys after restart.
+    pub(crate) fn snapshot(&self) -> Value {
+        let snapshot = AcpSnapshot {
+            session_started: self.session_started,
+            load_session: self.load_session,
+            awaiting_load: self.awaiting_load,
+            turn_open: self.turn_open,
+            message_seq: self.message_seq,
+            thought_seq: self.thought_seq,
+            message: self.current_message.as_ref().map(StreamAccum::snapshot),
+            thought: self.current_thought.as_ref().map(StreamAccum::snapshot),
+        };
+        serde_json::to_value(snapshot).unwrap_or(Value::Null)
+    }
+
+    pub(crate) fn restore(&mut self, state: &Value) {
+        let Ok(snapshot) = serde_json::from_value::<AcpSnapshot>(state.clone()) else {
+            return;
+        };
+        self.session_started = snapshot.session_started;
+        self.load_session = snapshot.load_session;
+        self.awaiting_load = snapshot.awaiting_load;
+        self.turn_open = snapshot.turn_open;
+        self.message_seq = snapshot.message_seq;
+        self.thought_seq = snapshot.thought_seq;
+        self.current_message = snapshot.message.map(StreamAccum::from_snapshot);
+        self.current_thought = snapshot.thought.map(StreamAccum::from_snapshot);
     }
 
     pub(crate) fn push(
@@ -84,8 +206,18 @@ impl AcpParser {
         let Some(params) = obj.get("params").and_then(Value::as_object) else {
             return;
         };
-        if let Some(session) = string_field(params, "sessionId") {
-            self.ensure_session(session, facts, out);
+        let Some(session) = string_field(params, "sessionId") else {
+            return;
+        };
+        match facts.session_id.as_deref() {
+            Some(current) if current != session => return,
+            Some(_) => {}
+            None => return,
+        }
+        if self.awaiting_load {
+            // ACP `session/load` replays complete session history through `session/update`
+            // before its response; that history is not this Round's Activity.
+            return;
         }
         let Some(update) = params.get("update").and_then(Value::as_object) else {
             return;
@@ -97,7 +229,7 @@ impl AcpParser {
                     return;
                 };
                 self.open_turn(facts);
-                self.close_thought();
+                self.close_thought(out);
                 self.append_message(&text, kind, out);
             }
             "agent_thought_chunk" => {
@@ -105,13 +237,13 @@ impl AcpParser {
                     return;
                 };
                 self.open_turn(facts);
-                self.close_message();
+                self.close_message(out);
                 self.append_thought(&text, kind, out);
             }
             "tool_call" => {
                 self.open_turn(facts);
-                self.close_message();
-                self.close_thought();
+                self.close_message(out);
+                self.close_thought(out);
                 self.tool_call(update, kind, out);
             }
             "tool_call_update" => {
@@ -131,6 +263,11 @@ impl AcpParser {
         out: &mut Vec<ActivityEvent>,
     ) {
         if let Some(error) = obj.get("error") {
+            if self.awaiting_load {
+                // `session/load` rejection is protocol control; keep the replay gate for the
+                // next attempt and never turn it into Activity or a turn outcome.
+                return;
+            }
             let message = error
                 .get("message")
                 .and_then(Value::as_str)
@@ -142,14 +279,14 @@ impl AcpParser {
             if self.turn_open {
                 self.finish_turn(RunEndOutcome::Failed, facts, out);
             }
+            if self.load_session && facts.session_id.is_some() {
+                self.awaiting_load = true;
+            }
             return;
         }
         let Some(result) = obj.get("result").and_then(Value::as_object) else {
             return;
         };
-        if let Some(session) = string_field(result, "sessionId") {
-            self.ensure_session(session, facts, out);
-        }
         if let Some(model) = result
             .get("models")
             .and_then(Value::as_object)
@@ -157,23 +294,69 @@ impl AcpParser {
         {
             facts.model = Some(model.to_owned());
         }
-        if let Some(stop) = string_field(result, "stopReason") {
-            let outcome = stop_outcome(stop);
-            let mut event = lifecycle_event(p::LifecycleScope::Turn, p::LifecyclePhase::End);
-            if let p::ActivityData::Lifecycle(data) = &mut event.data {
-                data.stop_reason = Some(stop.to_owned());
-                if stop == "cancelled" {
-                    data.aborted = Some(true);
-                }
+        if result.contains_key("protocolVersion") {
+            self.load_session = result
+                .get("agentCapabilities")
+                .and_then(Value::as_object)
+                .and_then(|capabilities| capabilities.get("loadSession"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            return;
+        }
+        if self.awaiting_load {
+            // Any successful response while awaiting load is its response, even when it is
+            // an empty `{}`; replay ends and the next updates belong to the new prompt.
+            if let Some(session) = string_field(result, "sessionId") {
+                self.ensure_session(session, facts, out);
             }
-            event.source_type = Some("session/prompt".to_owned());
+            self.awaiting_load = false;
+            return;
+        }
+        if let Some(session) = string_field(result, "sessionId") {
+            self.ensure_session(session, facts, out);
+            return;
+        }
+        if let Some(stop) =
+            string_field(result, "stopReason").filter(|stop| !stop.trim().is_empty())
+        {
+            self.terminal(stop, facts, out);
+            return;
+        }
+        if self.turn_open {
+            // A started turn received a terminal response without a valid stopReason.
+            let mut event = error_event("ACP session/prompt response is missing stopReason");
+            event.source_type = Some("error".to_owned());
             out.push(event);
-            if let Some(outcome) = outcome {
-                facts.end_outcome = Some(outcome);
-            }
+            facts.end_outcome = None;
             self.turn_open = false;
-            self.close_message();
-            self.close_thought();
+            self.close_message(out);
+            self.close_thought(out);
+            if self.load_session {
+                self.awaiting_load = true;
+            }
+        }
+    }
+
+    fn terminal(&mut self, stop: &str, facts: &mut RunFacts, out: &mut Vec<ActivityEvent>) {
+        if let Some(outcome) = stop_outcome(stop) {
+            facts.end_outcome = Some(outcome);
+        } else {
+            facts.end_outcome = None;
+        }
+        let mut event = lifecycle_event(p::LifecycleScope::Turn, p::LifecyclePhase::End);
+        if let p::ActivityData::Lifecycle(data) = &mut event.data {
+            data.stop_reason = Some(stop.to_owned());
+            if stop == "cancelled" {
+                data.aborted = Some(true);
+            }
+        }
+        event.source_type = Some("session/prompt".to_owned());
+        out.push(event);
+        self.turn_open = false;
+        self.close_message(out);
+        self.close_thought(out);
+        if self.load_session && facts.session_id.is_some() {
+            self.awaiting_load = true;
         }
     }
 
@@ -216,47 +399,71 @@ impl AcpParser {
         out.push(event);
         facts.end_outcome = Some(outcome);
         self.turn_open = false;
-        self.close_message();
-        self.close_thought();
+        self.close_message(out);
+        self.close_thought(out);
     }
 
     fn append_message(&mut self, chunk: &str, kind: &str, out: &mut Vec<ActivityEvent>) {
-        let (key, text) = match &mut self.current_message {
-            Some((key, text)) => (key.clone(), {
-                text.push_str(chunk);
-                text.clone()
-            }),
+        let state = match &mut self.current_message {
+            Some(state) => state,
             None => {
                 self.message_seq += 1;
-                let key = format!("acp-msg-{}", self.message_seq);
-                self.current_message = Some((key.clone(), chunk.to_owned()));
-                (key, chunk.to_owned())
+                self.current_message =
+                    Some(StreamAccum::new(format!("acp-msg-{}", self.message_seq)));
+                self.current_message.as_mut().unwrap()
             }
         };
-        let mut event = message_event(Some(key), p::MessageRole::Assistant, text);
+        if !state.push(chunk) {
+            return;
+        }
+        self.emit_message(kind, out);
+    }
+
+    fn emit_message(&mut self, kind: &str, out: &mut Vec<ActivityEvent>) {
+        let Some(state) = &mut self.current_message else {
+            return;
+        };
+        state.mark_emitted();
+        let Some(text) = state.text.preview() else {
+            return;
+        };
+        let mut event = message_event(Some(state.key.clone()), p::MessageRole::Assistant, text);
         event.source_type = Some("session/update".to_owned());
         event.source_subtype = Some(kind.to_owned());
         out.push(event);
     }
 
     fn append_thought(&mut self, chunk: &str, kind: &str, out: &mut Vec<ActivityEvent>) {
-        let (key, text) = match &mut self.current_thought {
-            Some((key, text)) => (key.clone(), {
-                text.push_str(chunk);
-                text.clone()
-            }),
+        let state = match &mut self.current_thought {
+            Some(state) => state,
             None => {
                 self.thought_seq += 1;
-                let key = format!("acp-thought-{}", self.thought_seq);
-                self.current_thought = Some((key.clone(), chunk.to_owned()));
-                (key, chunk.to_owned())
+                self.current_thought = Some(StreamAccum::new(format!(
+                    "acp-thought-{}",
+                    self.thought_seq
+                )));
+                self.current_thought.as_mut().unwrap()
             }
         };
+        if !state.push(chunk) {
+            return;
+        }
+        self.emit_thought(kind, out);
+    }
+
+    fn emit_thought(&mut self, kind: &str, out: &mut Vec<ActivityEvent>) {
+        let Some(state) = &mut self.current_thought else {
+            return;
+        };
+        state.mark_emitted();
+        let Some(text) = state.text.preview() else {
+            return;
+        };
         let mut event = reasoning_event(
-            Some(key),
+            Some(state.key.clone()),
             p::ReasoningData {
                 status: ActivityStatus::Completed,
-                text: Some(bounded(text, THINKING_TEXT_LIMIT)),
+                text: Some(text),
                 display_summary: None,
                 duration_ms: None,
                 estimated_tokens: None,
@@ -267,11 +474,25 @@ impl AcpParser {
         out.push(event);
     }
 
-    fn close_message(&mut self) {
+    fn close_message(&mut self, out: &mut Vec<ActivityEvent>) {
+        if self
+            .current_message
+            .as_ref()
+            .is_some_and(StreamAccum::needs_flush)
+        {
+            self.emit_message("agent_message_chunk", out);
+        }
         self.current_message = None;
     }
 
-    fn close_thought(&mut self) {
+    fn close_thought(&mut self, out: &mut Vec<ActivityEvent>) {
+        if self
+            .current_thought
+            .as_ref()
+            .is_some_and(StreamAccum::needs_flush)
+        {
+            self.emit_thought("agent_thought_chunk", out);
+        }
         self.current_thought = None;
     }
 
@@ -285,16 +506,19 @@ impl AcpParser {
         let status = tool_status(update);
         let is_error = status_is_error(update, status);
         let output = tool_output(update);
+        let tool_kind = string_field(update, "kind");
         let name = string_field(update, "title")
-            .or_else(|| string_field(update, "kind"))
+            .or(tool_kind)
             .map(str::to_owned);
-        let input = update.get("rawInput").map(|value| input_value(Some(value)));
+        let input = update
+            .get("rawInput")
+            .and_then(|value| safe_input(tool_kind, value));
         let state = self
             .tools
             .entry(id.to_owned())
             .or_insert_with(|| ToolState {
                 name: name.clone().unwrap_or_else(|| "tool".to_owned()),
-                input: input.clone().flatten(),
+                input: input.clone(),
                 status: status.unwrap_or(ActivityStatus::Running),
                 output: output.clone(),
                 is_error,
@@ -303,7 +527,7 @@ impl AcpParser {
             state.name = name;
         }
         if let Some(input) = input {
-            state.input = input;
+            state.input = Some(input);
         }
         if let Some(status) = status {
             state.status = status;
@@ -316,7 +540,7 @@ impl AcpParser {
         }
         let state_status = status.unwrap_or(state.status);
         let completed = state_status == ActivityStatus::Completed;
-        let event = tool_call_event(
+        let mut event = tool_call_event(
             Some(format!("acp-tool:{id}")),
             p::ToolCallData {
                 status: state_status,
@@ -330,13 +554,13 @@ impl AcpParser {
                 original_bytes: None,
             },
         );
-        let mut event = event;
         event.source_type = Some("session/update".to_owned());
         event.source_subtype = Some(kind.to_owned());
         event.source_id = Some(id.to_owned());
         out.push(event);
         if completed {
             self.completed_tools.insert(id.to_owned());
+            self.tools.remove(id);
         }
     }
 
@@ -356,6 +580,26 @@ impl AcpParser {
     pub(crate) fn finish(&mut self, facts: &mut RunFacts) {
         if self.turn_open {
             facts.end_outcome = None;
+        }
+    }
+}
+
+impl StreamAccum {
+    fn from_snapshot(snapshot: StreamSnapshot) -> Self {
+        let mut stored = snapshot.text;
+        let limit = STREAM_TEXT_LIMIT;
+        if stored.len() > limit {
+            let mut end = limit;
+            while end > 0 && !stored.is_char_boundary(end) {
+                end -= 1;
+            }
+            stored.truncate(end);
+        }
+        Self {
+            key: snapshot.key,
+            text: TextAccum::restore(stored, snapshot.total, limit),
+            emitted_total: snapshot.emitted_total,
+            next_emit: snapshot.next_emit,
         }
     }
 }
@@ -387,16 +631,127 @@ fn block_text(block: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Text output from ACP tool content, omitting diff bodies and terminal handles.
-fn tool_output(update: &Map<String, Value>) -> Option<String> {
-    if let Some(text) = update.get("rawOutput").and_then(Value::as_str) {
-        if !text.is_empty() {
-            return Some(text.to_owned());
+/// Safe ACP tool input projection: only allowlisted fields by tool kind, recursively
+/// stripping file bodies and patch text. Non-object `rawInput` is never projected.
+fn safe_input(kind: Option<&str>, raw: &Value) -> Option<Value> {
+    let Value::Object(object) = raw else {
+        return None;
+    };
+    let keys: &[&str] = match kind {
+        Some("execute") => &[
+            "command",
+            "args",
+            "argv",
+            "cwd",
+            "timeout",
+            "timeoutMs",
+            "shell",
+        ],
+        Some("edit" | "delete" | "move") => &[
+            "path",
+            "filePath",
+            "file_path",
+            "paths",
+            "files",
+            "uri",
+            "url",
+            "mode",
+        ],
+        Some("read" | "search") => &[
+            "path",
+            "filePath",
+            "file_path",
+            "paths",
+            "files",
+            "pattern",
+            "query",
+            "glob",
+            "url",
+            "uri",
+            "line",
+            "offset",
+            "limit",
+        ],
+        _ => &[
+            "command",
+            "args",
+            "argv",
+            "cwd",
+            "path",
+            "filePath",
+            "file_path",
+            "paths",
+            "files",
+            "pattern",
+            "query",
+            "glob",
+            "url",
+            "uri",
+            "line",
+            "offset",
+            "limit",
+            "timeout",
+            "timeoutMs",
+            "title",
+            "name",
+            "mode",
+            "shell",
+            "description",
+        ],
+    };
+    let projected = project_object(object, keys, 0);
+    (!projected.is_empty()).then_some(Value::Object(projected))
+}
+
+fn project_object(object: &Map<String, Value>, keys: &[&str], depth: usize) -> Map<String, Value> {
+    let mut out = Map::new();
+    if depth >= 4 {
+        return out;
+    }
+    for (key, value) in object {
+        if !keys.contains(&key.as_str()) {
+            continue;
+        }
+        if let Some(value) = project_value(value, keys, depth + 1) {
+            out.insert(key.clone(), value);
         }
     }
-    let mut texts = Vec::new();
-    collect_text(update.get("content"), &mut texts);
-    (!texts.is_empty()).then(|| texts.join("\n"))
+    out
+}
+
+fn project_value(value: &Value, keys: &[&str], depth: usize) -> Option<Value> {
+    match value {
+        Value::Object(object) => {
+            let projected = project_object(object, keys, depth);
+            Some(Value::Object(projected))
+        }
+        Value::Array(items) => {
+            let projected: Vec<Value> = items
+                .iter()
+                .filter_map(|item| match item {
+                    Value::Object(_) | Value::Array(_) => project_value(item, keys, depth),
+                    Value::String(_) | Value::Number(_) | Value::Bool(_) => Some(item.clone()),
+                    Value::Null => None,
+                })
+                .collect();
+            Some(Value::Array(projected))
+        }
+        Value::String(_) | Value::Number(_) | Value::Bool(_) => Some(value.clone()),
+        Value::Null => None,
+    }
+}
+
+/// Text output from ACP tool content, omitting diff bodies and terminal handles. When a
+/// structured `content` exists, only its text blocks are used; raw output never bypasses
+/// that filter.
+fn tool_output(update: &Map<String, Value>) -> Option<String> {
+    if let Some(content) = update.get("content").filter(|value| !value.is_null()) {
+        let mut texts = Vec::new();
+        collect_text(Some(content), &mut texts);
+        return (!texts.is_empty()).then(|| texts.join("\n"));
+    }
+    let text = update.get("rawOutput").and_then(Value::as_str)?;
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 fn collect_text(value: Option<&Value>, texts: &mut Vec<String>) {
@@ -433,5 +788,60 @@ fn status_is_error(update: &Map<String, Value>, status: Option<ActivityStatus>) 
         "failed" => Some(true),
         "completed" if status == Some(ActivityStatus::Completed) => Some(false),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn completed_tool_retains_only_its_terminal_id() {
+        let mut parser = AcpParser::new();
+        let mut facts = RunFacts::default();
+        let mut out = Vec::new();
+        for record in [
+            json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}),
+            json!({"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+                "update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Bash",
+                    "status":"in_progress","rawInput":{"command":"one"}}}}),
+        ] {
+            parser.push(&record, &mut facts, &mut out);
+        }
+        assert_eq!(parser.tools.len(), 1);
+        parser.push(
+            &json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+                "update":{"sessionUpdate":"tool_call_update","toolCallId":"t1",
+                    "status":"completed","rawOutput":"done"}}}),
+            &mut facts,
+            &mut out,
+        );
+        assert!(parser.tools.is_empty(), "terminal tool state is released");
+        assert!(parser.completed_tools.contains("t1"));
+        let late = {
+            let mut out = Vec::new();
+            parser.push(
+                &json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+                    "update":{"sessionUpdate":"tool_call_update","toolCallId":"t1",
+                        "status":"in_progress"}}}),
+                &mut facts,
+                &mut out,
+            );
+            out
+        };
+        assert!(late.is_empty(), "a completed tool never reopens");
+    }
+
+    #[test]
+    fn safe_input_keeps_only_allowed_scalar_fields() {
+        let projected = safe_input(
+            Some("execute"),
+            &json!({"command":"ls","args":["-la"],"content":"SECRET","env":{"TOKEN":"x"}}),
+        )
+        .unwrap();
+        assert_eq!(projected, json!({"command":"ls","args":["-la"]}));
+        assert_eq!(safe_input(Some("edit"), &json!("SECRET patch")), None);
     }
 }

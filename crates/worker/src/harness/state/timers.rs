@@ -8,6 +8,7 @@ impl Machine {
     pub(super) fn on_timer(&mut self, timer: Timer) {
         match timer {
             Timer::Response(op) => self.response_timed_out(op),
+            Timer::Staged(op) => self.staged_timed_out(op),
             Timer::Reconcile(op) => self.reconcile_timed_out(op),
             Timer::CloseGrace => self.out.push(Action::Terminate),
         }
@@ -29,6 +30,36 @@ impl Machine {
         tracing::warn!("native prompt state was never established; ending the execution");
         self.control_lost = true;
         self.start_closing();
+        self.advance();
+    }
+
+    /// A staged preparatory write (ACP `session/load`) was not answered in time: the actual
+    /// prompt was never delivered, so answer honestly as uncertain and keep the prompt's
+    /// eventual resolution bounded by the reconcile timer.
+    fn staged_timed_out(&mut self, op: Op) {
+        let Some(flight) = self.inflight.get_mut(&op) else {
+            return;
+        };
+        if !flight.staged || flight.timed_out {
+            return;
+        }
+        flight.timed_out = true;
+        let purpose = flight.purpose.clone();
+        match purpose {
+            Purpose::IdleAppend { call, .. } => {
+                self.arm(Timer::Reconcile(op), RECONCILE_BOUND);
+                self.reply(
+                    call,
+                    ControlOutcome::Uncertain,
+                    Some(ControlReason::NativeDeliveryUnknown),
+                    running_correlation(self.open_round),
+                );
+            }
+            Purpose::Prompt => {
+                self.arm(Timer::Reconcile(op), RECONCILE_BOUND);
+            }
+            _ => {}
+        }
         self.advance();
     }
 

@@ -225,6 +225,7 @@ async fn a_restored_unresolved_tool_finalizes_incomplete_with_its_prior_payload(
         }],
         terminal: Vec::new(),
         facts: execution::RunFacts::default(),
+        parser_state: None,
         rounds: Vec::new(),
     };
     execution::save_activity_checkpoint(

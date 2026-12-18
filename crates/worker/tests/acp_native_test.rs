@@ -31,7 +31,7 @@ struct Fixture {
     adapter: HarnessCliAdapter,
     exited: mpsc::Receiver<HandlingEnded>,
     idle: tokio::sync::watch::Receiver<u32>,
-    settled: Arc<Mutex<Vec<(u32, RoundEndReason)>>>,
+    lifecycle: Arc<Mutex<Vec<LifecycleEvent>>>,
 }
 
 fn mock_program() -> Option<&'static PathBuf> {
@@ -95,6 +95,19 @@ async fn launch(
     prompt: &str,
     policy: protocol::CompletionPolicy,
 ) -> Option<(Fixture, Result<ExecutionRef, AdapterError>)> {
+    launch_with_args(
+        prompt,
+        policy,
+        vec!["--profile".to_owned(), "acp".to_owned()],
+    )
+    .await
+}
+
+async fn launch_with_args(
+    prompt: &str,
+    policy: protocol::CompletionPolicy,
+    args: Vec<String>,
+) -> Option<(Fixture, Result<ExecutionRef, AdapterError>)> {
     let temp = tempfile::tempdir().unwrap();
     let Some(program) = mock_program().cloned() else {
         eprintln!("rustc is not available; skipping the ACP native protocol test");
@@ -102,36 +115,30 @@ async fn launch(
     };
     let task_dir = support::tasks_dir(temp.path()).join("N4B7A84A56W85H5E");
     protocol::ensure_private_dir(&task_dir).unwrap();
-    let adapter = HarnessCliAdapter::with_args(
-        HarnessKind::Acp,
-        Some(program),
-        vec!["--profile".to_owned(), "acp".to_owned()],
-    );
+    let adapter = HarnessCliAdapter::with_args(HarnessKind::Acp, Some(program), args);
     let (on_exit, exited) = mpsc::channel(4);
-    let (lifecycle, mut events) = mpsc::unbounded_channel::<execution::RoundSignal>();
+    let (lifecycle_tx, mut events) = mpsc::unbounded_channel::<execution::RoundSignal>();
     let (idle_tx, idle) = tokio::sync::watch::channel(0);
-    let settled = Arc::new(Mutex::new(Vec::new()));
-    let settled_for_task = Arc::clone(&settled);
+    let lifecycle = Arc::new(Mutex::new(Vec::new()));
+    let lifecycle_for_task = Arc::clone(&lifecycle);
     tokio::spawn(async move {
         while let Some(signal) = events.recv().await {
+            lifecycle_for_task
+                .lock()
+                .unwrap()
+                .push(signal.event.clone());
             if let LifecycleEvent::Settle {
                 round_number,
-                reason,
+                reason: RoundEndReason::Idle,
             } = &signal.event
             {
-                settled_for_task
-                    .lock()
-                    .unwrap()
-                    .push((*round_number, *reason));
-                if *reason == RoundEndReason::Idle {
-                    idle_tx.send_replace(*round_number);
-                }
+                idle_tx.send_replace(*round_number);
             }
             let _ = signal.persisted.send(());
         }
     });
     let submitted = adapter
-        .submit(request(&task_dir, prompt, policy, lifecycle), on_exit)
+        .submit(request(&task_dir, prompt, policy, lifecycle_tx), on_exit)
         .await;
     let fixture = Fixture {
         _temp: temp,
@@ -139,7 +146,7 @@ async fn launch(
         adapter,
         exited,
         idle,
-        settled,
+        lifecycle,
     };
     Some((fixture, submitted))
 }
@@ -219,13 +226,16 @@ async fn wait_idle(fixture: &mut Fixture, round: u32) {
 async fn wait_settled(fixture: &mut Fixture, round: u32, reason: RoundEndReason) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
-        if fixture
-            .settled
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(number, settled)| *number == round && *settled == reason)
-        {
+        if fixture.lifecycle.lock().unwrap().iter().any(|event| {
+            matches!(
+                event,
+                LifecycleEvent::Settle {
+                    round_number,
+                    reason: settled,
+                    ..
+                } if *round_number == round && *settled == reason
+            )
+        }) {
             return;
         }
         assert!(
@@ -234,6 +244,57 @@ async fn wait_settled(fixture: &mut Fixture, round: u32, reason: RoundEndReason)
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+async fn wait_rejected(fixture: &mut Fixture) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if fixture
+            .lifecycle
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| matches!(event, LifecycleEvent::Rejected { .. }))
+        {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for a Rejected lifecycle event"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn parse_activity(task_dir: &Path) -> (Vec<protocol::ActivityData>, execution::RunFacts) {
+    let mut parser = ActivityParser::new(HarnessKind::Acp);
+    let raw = std::fs::read_to_string(task_dir.join("events.jsonl")).unwrap();
+    let mut events = Vec::new();
+    for line in raw.lines() {
+        events.extend(parser.push_line(line));
+    }
+    parser.finish();
+    let mut keyed = std::collections::BTreeMap::new();
+    let mut keyless = Vec::new();
+    for event in events {
+        if let Some(key) = event.key {
+            keyed.insert(key, event.data);
+        } else {
+            keyless.push(event.data);
+        }
+    }
+    let mut data: Vec<_> = keyless;
+    data.extend(keyed.into_values());
+    (data, parser.facts().clone())
+}
+
+fn message_texts(data: &[protocol::ActivityData]) -> Vec<String> {
+    data.iter()
+        .filter_map(|data| match data {
+            protocol::ActivityData::Message(message) => Some(message.text.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -477,11 +538,17 @@ async fn acp_abnormal_exit_terminates_the_execution() {
     assert_eq!(end.reason, RoundEndReason::Terminated);
     assert!(
         !fixture
-            .settled
+            .lifecycle
             .lock()
             .unwrap()
             .iter()
-            .any(|(_, reason)| *reason == RoundEndReason::Idle),
+            .any(|event| matches!(
+                event,
+                LifecycleEvent::Settle {
+                    reason: RoundEndReason::Idle,
+                    ..
+                }
+            )),
         "an abnormal exit never manufactures an Idle settlement"
     );
     let raw = std::fs::read_to_string(fixture.task_dir.join("events.jsonl")).unwrap();
@@ -500,4 +567,260 @@ async fn acp_abnormal_exit_terminates_the_execution() {
         fixture.adapter.cancel(&execution_ref).await,
         CancelState::Confirmed
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn acp_metadata_updates_before_prompt_rejection_create_no_round() {
+    let Some((mut fixture, submitted)) =
+        launch("REJECT_META", protocol::CompletionPolicy::Manual).await
+    else {
+        return;
+    };
+    let execution_ref = submitted.expect("submit");
+    let task_dir = fixture.task_dir.clone();
+    wait_for("the prompt to reach the agent", || {
+        methods(&task_dir)
+            .iter()
+            .any(|method| method == "session/prompt")
+    })
+    .await;
+    wait_rejected(&mut fixture).await;
+    let lifecycle = fixture.lifecycle.lock().unwrap().clone();
+    assert!(
+        !lifecycle
+            .iter()
+            .any(|event| matches!(event, LifecycleEvent::Begin { .. })),
+        "metadata updates and a rejected prompt never open a Round: {lifecycle:?}"
+    );
+    assert!(
+        !lifecycle
+            .iter()
+            .any(|event| matches!(event, LifecycleEvent::Settle { .. })),
+        "a rejected prompt creates no settle"
+    );
+    assert!(
+        fixture.exited.try_recv().is_err(),
+        "manual idle remains live after a rejected prompt"
+    );
+    let (activity, facts) = parse_activity(&task_dir);
+    assert!(message_texts(&activity).is_empty());
+    assert!(!activity
+        .iter()
+        .any(|data| matches!(data, protocol::ActivityData::ToolCall(_))));
+    assert_eq!(facts.end_outcome, None);
+    assert_eq!(
+        fixture
+            .adapter
+            .control(&execution_ref, &close("close-reject"))
+            .await
+            .outcome,
+        ControlOutcome::Accepted
+    );
+    ended(&mut fixture).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn acp_missing_stop_reason_never_reports_completed() {
+    let Some((mut fixture, submitted)) =
+        launch("MISSING_STOP", protocol::CompletionPolicy::Manual).await
+    else {
+        return;
+    };
+    let execution_ref = submitted.expect("submit");
+    wait_idle(&mut fixture, 1).await;
+    let (activity, facts) = parse_activity(&fixture.task_dir);
+    assert_eq!(
+        facts.end_outcome, None,
+        "a missing stopReason is not a completed turn"
+    );
+    assert!(activity.iter().any(|data| matches!(
+        data,
+        protocol::ActivityData::Error(error) if error.text.contains("missing stopReason")
+    )));
+    assert_eq!(
+        fixture
+            .adapter
+            .control(&execution_ref, &close("close-missing"))
+            .await
+            .outcome,
+        ControlOutcome::Accepted
+    );
+    ended(&mut fixture).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn acp_load_rejection_rejects_idle_append_without_sending_prompt() {
+    let Some((mut fixture, submitted)) = launch_with_args(
+        "first turn",
+        protocol::CompletionPolicy::Manual,
+        vec![
+            "--profile".to_owned(),
+            "acp".to_owned(),
+            "--reject-load".to_owned(),
+        ],
+    )
+    .await
+    else {
+        return;
+    };
+    let execution_ref = submitted.expect("submit");
+    wait_idle(&mut fixture, 1).await;
+    let mut request = append("idle-reject-load", "second turn");
+    request.after_round = Some(1);
+    let answer = fixture.adapter.control(&execution_ref, &request).await;
+    assert_eq!(
+        (answer.outcome, answer.reason),
+        (
+            ControlOutcome::Rejected,
+            Some(ControlReason::NativeRejected)
+        ),
+        "a rejected session/load is not accepted delivery"
+    );
+    let repeat = fixture.adapter.control(&execution_ref, &request).await;
+    assert_eq!(
+        (repeat.outcome, repeat.reason),
+        (answer.outcome, answer.reason),
+        "the idempotent request keeps the rejected answer"
+    );
+    let methods = methods(&fixture.task_dir);
+    assert_eq!(
+        methods.iter().filter(|m| *m == "session/prompt").count(),
+        1,
+        "the user prompt is never sent after a rejected session/load: {methods:?}"
+    );
+    assert_eq!(
+        methods.iter().filter(|m| *m == "session/load").count(),
+        1,
+        "a repeated request ID does not replay the load"
+    );
+    assert_eq!(*fixture.idle.borrow(), 1);
+    let (activity, facts) = parse_activity(&fixture.task_dir);
+    assert_eq!(message_texts(&activity), ["Hello world", "DONE"]);
+    assert_eq!(facts.end_outcome, Some(protocol::RunEndOutcome::Completed));
+    assert_eq!(
+        fixture
+            .adapter
+            .control(&execution_ref, &close("close-reject-load"))
+            .await
+            .outcome,
+        ControlOutcome::Accepted
+    );
+    ended(&mut fixture).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn acp_load_timeout_makes_idle_append_uncertain() {
+    let Some((mut fixture, submitted)) = launch_with_args(
+        "first turn",
+        protocol::CompletionPolicy::Manual,
+        vec![
+            "--profile".to_owned(),
+            "acp".to_owned(),
+            "--ignore-load".to_owned(),
+        ],
+    )
+    .await
+    else {
+        return;
+    };
+    let execution_ref = submitted.expect("submit");
+    wait_idle(&mut fixture, 1).await;
+    let mut request = append("idle-timeout-load", "second turn");
+    request.after_round = Some(1);
+    let answer = tokio::time::timeout(
+        Duration::from_secs(10),
+        fixture.adapter.control(&execution_ref, &request),
+    )
+    .await
+    .expect("load bound answered");
+    assert_eq!(
+        (answer.outcome, answer.reason),
+        (
+            ControlOutcome::Uncertain,
+            Some(ControlReason::NativeDeliveryUnknown)
+        ),
+        "an unanswered staged load is uncertain, never accepted"
+    );
+    assert_eq!(
+        methods(&fixture.task_dir)
+            .iter()
+            .filter(|m| *m == "session/prompt")
+            .count(),
+        1,
+        "no session/prompt was sent when session/load was unanswered"
+    );
+    assert_eq!(*fixture.idle.borrow(), 1);
+    let _ = fixture.adapter.cancel(&execution_ref).await;
+    ended(&mut fixture).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn acp_agent_without_load_session_uses_direct_prompt() {
+    let Some((mut fixture, submitted)) = launch_with_args(
+        "first turn",
+        protocol::CompletionPolicy::Manual,
+        vec![
+            "--profile".to_owned(),
+            "acp".to_owned(),
+            "--no-load".to_owned(),
+        ],
+    )
+    .await
+    else {
+        return;
+    };
+    let execution_ref = submitted.expect("submit");
+    wait_idle(&mut fixture, 1).await;
+    let mut request = append("idle-direct", "second turn");
+    request.after_round = Some(1);
+    let answer = fixture.adapter.control(&execution_ref, &request).await;
+    assert_eq!(answer.outcome, ControlOutcome::Accepted, "{answer:?}");
+    assert_eq!(answer.round_number, Some(2));
+    wait_idle(&mut fixture, 2).await;
+    let methods = methods(&fixture.task_dir);
+    assert!(
+        !methods.iter().any(|method| method == "session/load"),
+        "loadSession false forbids session/load: {methods:?}"
+    );
+    assert_eq!(
+        methods
+            .iter()
+            .filter(|method| *method == "session/prompt")
+            .count(),
+        2
+    );
+    let (activity, facts) = parse_activity(&fixture.task_dir);
+    assert_eq!(
+        message_texts(&activity),
+        ["Hello world", "DONE", "Hello world", "DONE"]
+    );
+    assert_eq!(facts.end_outcome, Some(protocol::RunEndOutcome::Completed));
+    assert_eq!(
+        fixture
+            .adapter
+            .control(&execution_ref, &close("close-no-load"))
+            .await
+            .outcome,
+        ControlOutcome::Accepted
+    );
+    ended(&mut fixture).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn acp_rejects_an_unsupported_initialize_protocol_version() {
+    let Some((_fixture, submitted)) = launch_with_args(
+        "first turn",
+        protocol::CompletionPolicy::Manual,
+        vec![
+            "--profile".to_owned(),
+            "acp".to_owned(),
+            "--bad-version".to_owned(),
+        ],
+    )
+    .await
+    else {
+        return;
+    };
+    let error = submitted.expect_err("unsupported protocolVersion refuses the launch");
+    assert!(error.to_string().contains("protocolVersion"), "{error}");
 }

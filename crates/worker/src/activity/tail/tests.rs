@@ -1666,3 +1666,62 @@ fn pi_bounded_progress_is_preserved_in_the_checkpoint_and_restored_incomplete_it
         ActivityData::ToolCall(data) if data.progress.as_deref() == Some(progress.as_str())
     ));
 }
+
+#[test]
+fn acp_checkpoint_restore_suppresses_session_load_replay() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = test_tailer(HarnessKind::Acp, ActivityCheckpoint::fresh());
+    for record in [
+        json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,
+            "agentCapabilities":{"loadSession":true}}}),
+        json!({"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}),
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+            "update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"one"}}}}),
+        json!({"jsonrpc":"2.0","id":5,"result":{"stopReason":"end_turn"}}),
+    ] {
+        append(&events, &record);
+    }
+    let first = tailer.poll(&events);
+    assert!(first
+        .items
+        .iter()
+        .any(|item| matches!(&item.data, ActivityData::Message(data) if data.text == "one")));
+    assert_eq!(
+        tailer.facts().end_outcome,
+        Some(protocol::RunEndOutcome::Completed)
+    );
+    let checkpoint = persist_checkpoint(&tailer.checkpoint());
+    assert!(checkpoint.parser_state.is_some());
+
+    let mut restored = test_tailer(HarnessKind::Acp, checkpoint);
+    for record in [
+        // Replayed history before the empty session/load response.
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+            "update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"one"}}}}),
+        json!({"jsonrpc":"2.0","id":7,"result":{}}),
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+            "update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"two"}}}}),
+        json!({"jsonrpc":"2.0","id":8,"result":{"stopReason":"end_turn"}}),
+    ] {
+        append(&events, &record);
+    }
+    let second = restored.poll(&events);
+    let messages: Vec<_> = second
+        .items
+        .iter()
+        .filter_map(|item| match &item.data {
+            ActivityData::Message(data) => Some(data.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        messages,
+        ["two"],
+        "replayed history is excluded after restore"
+    );
+    assert_eq!(
+        restored.facts().end_outcome,
+        Some(protocol::RunEndOutcome::Completed)
+    );
+}
