@@ -4,8 +4,8 @@ use std::io::Write;
 
 use client::Client;
 use protocol::{
-    CancelTaskRequest, ControlOutcome, PendingTaskUpdate, TaskBundleImportRequest,
-    TaskControlReply, TaskDefinition, TaskId, TaskListQuery, TaskReadResponse, TriggerTaskRequest,
+    CancelTaskRequest, ControlOutcome, PendingTaskUpdate, TaskControlReply, TaskDefinition, TaskId,
+    TaskListQuery, TaskReadResponse, TriggerTaskRequest,
 };
 
 use super::{new_key, parse_task_id, read_json, render, runtime, runtime_idempotent};
@@ -292,17 +292,16 @@ pub(super) async fn coordinate<W: Write>(
         }
         TasksCommand::Import {
             file,
+            variables,
+            dry_run,
             idempotency_key,
         } => {
-            let request: TaskBundleImportRequest = read_json(&file)?;
-            let key = idempotency_key.unwrap_or_else(new_key);
-            let response = client
-                .import_bundle(&key, &request)
-                .await
-                .map_err(|error| runtime_idempotent(error, &key))?;
-            render(stdout, &response, json, |out| {
-                output::bundle_import(out, &response)
-            })
+            if dry_run {
+                return Err(CliError::Runtime(
+                    "internal error: a dry-run import must not reach Hub dispatch".into(),
+                ));
+            }
+            super::bundle::import(client, file, variables, idempotency_key, json, stdout).await
         }
         TasksCommand::Trigger {
             id,

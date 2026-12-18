@@ -588,6 +588,151 @@ async fn bundle_import_preserves_the_completion_policy() {
     );
 }
 
+#[tokio::test]
+async fn bundle_import_resolves_handle_and_client_ref_dependencies() {
+    let store = HubStore::open_in_memory().unwrap();
+    store
+        .create_space(
+            protocol::CreateSpaceRequest {
+                id: protocol::SpaceId::new("ops"),
+                name: "Ops".into(),
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+    let request: TaskBundleImportRequest = serde_json::from_value(serde_json::json!({
+        "tasks": [
+            {
+                "clientRef": "deploy", "handle": "deploy", "title": "Deploy", "prompt": "p",
+                "dependencies": [
+                    {"taskId": "@build"},
+                    {"taskId": "verify", "condition": "idle"}
+                ]
+            },
+            { "clientRef": "build", "handle": "build", "title": "Build", "prompt": "p" },
+            {
+                "clientRef": "verify", "handle": "verify", "title": "Verify", "prompt": "p",
+                "dependencies": [{"taskId": "@build"}]
+            },
+            {
+                "clientRef": "shared-general", "handle": "shared", "title": "General",
+                "prompt": "p"
+            },
+            {
+                "clientRef": "shared-ops", "handle": "shared", "title": "Ops",
+                "prompt": "p", "spaceId": "ops"
+            },
+            {
+                "clientRef": "scoped", "title": "Scoped", "prompt": "p",
+                "dependencies": [{"taskId": "@shared"}]
+            }
+        ]
+    }))
+    .unwrap();
+    let (response, _, replay) = store
+        .import_bundle(
+            "handle-dependencies".into(),
+            request,
+            Coordinator::Admin,
+            T0,
+        )
+        .await
+        .unwrap();
+    assert!(!replay);
+    let build = response.client_ref_to_task_id["build"].clone();
+    let verify = response.client_ref_to_task_id["verify"].clone();
+    let deploy = response.client_ref_to_task_id["deploy"].clone();
+    assert_eq!(
+        response.eligible_task_ids,
+        vec![
+            build.clone(),
+            response.client_ref_to_task_id["shared-general"].clone(),
+            response.client_ref_to_task_id["shared-ops"].clone()
+        ]
+    );
+
+    let deploy_task = store.get_task(deploy).await.unwrap();
+    assert_eq!(
+        deploy_task.state,
+        protocol::TaskState::Execution(TaskStatus::Held)
+    );
+    let mut actual = deploy_task.task.dependencies.clone();
+    actual.sort();
+    let mut expected = vec![
+        protocol::Dependency::finished(build.clone()),
+        protocol::Dependency::idle(verify.clone()),
+    ];
+    expected.sort();
+    assert_eq!(actual, expected);
+    let verify_task = store.get_task(verify).await.unwrap();
+    assert_eq!(
+        verify_task.task.dependencies,
+        vec![protocol::Dependency::finished(build)]
+    );
+    let scoped = store
+        .get_task(response.client_ref_to_task_id["scoped"].clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        scoped.task.dependencies,
+        vec![protocol::Dependency::finished(
+            response.client_ref_to_task_id["shared-general"].clone()
+        )],
+        "@handle resolves within the source Task's Space"
+    );
+}
+
+#[tokio::test]
+async fn bundle_import_rejects_resolved_dependency_cycles_and_duplicates() {
+    let store = HubStore::open_in_memory().unwrap();
+    let cyclic: TaskBundleImportRequest = serde_json::from_value(serde_json::json!({
+        "tasks": [
+            { "clientRef": "a", "handle": "a", "title": "A", "prompt": "p",
+              "dependencies": [{"taskId": "@b"}] },
+            { "clientRef": "b", "handle": "b", "title": "B", "prompt": "p",
+              "dependencies": [{"taskId": "@a"}] }
+        ]
+    }))
+    .unwrap();
+    assert_eq!(cyclic.validate(), Ok(()));
+    let error = store
+        .import_bundle("handle-cycle".into(), cyclic, Coordinator::Admin, T0)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StoreError::InvalidInput(_)), "{error}");
+    assert_eq!(
+        store.list_tasks(list_limit(100)).await.unwrap().total_tasks,
+        0
+    );
+
+    let duplicate: TaskBundleImportRequest = serde_json::from_value(serde_json::json!({
+        "tasks": [
+            { "clientRef": "dependency", "handle": "dependency", "title": "D", "prompt": "p" },
+            { "clientRef": "dependent", "title": "T", "prompt": "p",
+              "dependencies": [
+                  {"taskId": "dependency"},
+                  {"taskId": "@dependency"}
+              ] }
+        ]
+    }))
+    .unwrap();
+    let error = store
+        .import_bundle(
+            "duplicate-resolved-dependency".into(),
+            duplicate,
+            Coordinator::Admin,
+            T0,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StoreError::InvalidInput(_)), "{error}");
+    assert_eq!(
+        store.list_tasks(list_limit(100)).await.unwrap().total_tasks,
+        0
+    );
+}
+
 /// Task priority lives in its dedicated `tasks.priority` column (numeric rank), round-trips
 /// into records, summaries and queued definitions, and is editable while unclaimed.
 #[tokio::test]

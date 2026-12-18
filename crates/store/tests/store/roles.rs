@@ -553,3 +553,214 @@ async fn role_priority_default_applies_unless_the_submit_sets_one() {
         protocol::TaskPriority::Low
     );
 }
+
+#[tokio::test]
+async fn bundle_import_resolves_roles_with_entry_overrides_and_idempotent_retry() {
+    let store = HubStore::open_in_memory().unwrap();
+    create_reviews_space(&store).await;
+    store
+        .add_capability(
+            protocol::CreateCapabilityRequest {
+                name: "docker".into(),
+                description: "Container builds".into(),
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+    store
+        .put_prompt(
+            "review".into(),
+            PutPromptRequest {
+                text: "NAMED REVIEW".into(),
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+    let role_name = RoleName::new("reviewer").unwrap();
+    store
+        .put_role(
+            role_name.clone(),
+            role_request(serde_json::json!({
+                "promptKey": "review",
+                "spaceId": "reviews",
+                "priority": "high",
+                "tags": ["review-team"],
+                "routing": {
+                    "requiredCapabilities": ["docker"],
+                    "preferredExecutorKind": "codex"
+                },
+                "execution": {
+                    "preferredModel": "model-1",
+                    "timeoutSeconds": 900,
+                    "completionPolicy": "manual",
+                    "parameters": {"checklist": "strict"}
+                }
+            })),
+            T0,
+        )
+        .await
+        .unwrap();
+
+    let make_request = || -> TaskBundleImportRequest {
+        let request: TaskBundleImportRequest = serde_json::from_value(serde_json::json!({
+            "tasks": [
+                {
+                    "clientRef": "inherited",
+                    "role": "reviewer",
+                    "handle": "review-1",
+                    "title": "Inherited",
+                    "prompt": "TASK BODY"
+                },
+                {
+                    "clientRef": "override",
+                    "role": "reviewer",
+                    "handle": "review-2",
+                    "title": "Override",
+                    "spaceId": "general",
+                    "priority": "normal",
+                    "routing": {
+                        "requiredCapabilities": [],
+                        "preferredExecutorKind": null
+                    },
+                    "execution": {
+                        "completionPolicy": "auto",
+                        "timeoutSeconds": null
+                    },
+                    "prompt": "OVERRIDE BODY"
+                }
+            ]
+        }))
+        .unwrap();
+        // Cross the same JSON wire serialization the HTTP client uses so Role-presence facts
+        // must survive the trip.
+        let wire = serde_json::to_value(&request).unwrap();
+        serde_json::from_value(wire).unwrap()
+    };
+
+    let (response, _, replay) = store
+        .import_bundle(
+            "bundle-roles".into(),
+            make_request(),
+            Coordinator::Admin,
+            T0,
+        )
+        .await
+        .unwrap();
+    assert!(!replay);
+    assert_eq!(response.tasks.len(), 2);
+
+    let inherited = store
+        .get_task(response.client_ref_to_task_id["inherited"].clone())
+        .await
+        .unwrap();
+    assert_eq!(inherited.task.space_id.as_str(), "reviews");
+    assert_eq!(inherited.task.priority, protocol::TaskPriority::High);
+    assert_eq!(inherited.task.prompt, "NAMED REVIEW\n\nTASK BODY");
+    assert_eq!(
+        inherited.task.tags,
+        vec!["review-team".to_string(), "role:reviewer".to_string()]
+    );
+    assert_eq!(
+        inherited.task.routing.required_capabilities,
+        vec!["docker".to_string()]
+    );
+    assert_eq!(
+        inherited.task.routing.preferred_executor_kind,
+        Some(ExecutorKind::Codex)
+    );
+    assert_eq!(
+        inherited.task.execution.preferred_model.as_deref(),
+        Some("model-1")
+    );
+    assert_eq!(inherited.task.execution.timeout_seconds, Some(900));
+    assert_eq!(
+        inherited.task.execution.completion_policy,
+        protocol::CompletionPolicy::Manual
+    );
+    assert_eq!(
+        inherited.task.execution.parameters.get("checklist"),
+        Some(&serde_json::json!("strict"))
+    );
+    assert_eq!(inherited.task.role.as_ref(), Some(&role_name));
+
+    let overridden = store
+        .get_task(response.client_ref_to_task_id["override"].clone())
+        .await
+        .unwrap();
+    assert_eq!(overridden.task.space_id.as_str(), "general");
+    assert_eq!(overridden.task.priority, protocol::TaskPriority::Normal);
+    assert_eq!(overridden.task.prompt, "NAMED REVIEW\n\nOVERRIDE BODY");
+    assert!(overridden.task.routing.required_capabilities.is_empty());
+    assert_eq!(overridden.task.routing.preferred_executor_kind, None);
+    assert_eq!(
+        overridden.task.execution.completion_policy,
+        protocol::CompletionPolicy::Auto
+    );
+    assert_eq!(overridden.task.execution.timeout_seconds, None);
+    assert_eq!(
+        overridden.task.execution.preferred_model.as_deref(),
+        Some("model-1")
+    );
+    assert_eq!(
+        overridden.task.execution.parameters.get("checklist"),
+        Some(&serde_json::json!("strict"))
+    );
+
+    let (replayed, events, replay) = store
+        .import_bundle(
+            "bundle-roles".into(),
+            make_request(),
+            Coordinator::Admin,
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    assert!(replay);
+    assert!(events.is_empty());
+    assert_eq!(replayed.tasks.len(), 2);
+    assert_eq!(
+        replayed.client_ref_to_task_id,
+        response.client_ref_to_task_id
+    );
+    let listed = store.list_tasks(list_limit(100)).await.unwrap();
+    assert_eq!(
+        listed.total_tasks, 2,
+        "a retry never creates duplicate Tasks"
+    );
+}
+
+#[tokio::test]
+async fn bundle_import_rejects_cross_space_dependencies_after_role_resolution() {
+    let store = HubStore::open_in_memory().unwrap();
+    create_reviews_space(&store).await;
+    store
+        .put_role(
+            RoleName::new("reviewer").unwrap(),
+            role_request(serde_json::json!({"spaceId": "reviews"})),
+            T0,
+        )
+        .await
+        .unwrap();
+    let request: TaskBundleImportRequest = serde_json::from_value(serde_json::json!({
+        "tasks": [
+            { "clientRef": "review", "title": "Review", "prompt": "p", "role": "reviewer" },
+            { "clientRef": "other", "title": "Other", "prompt": "p",
+              "dependencies": [{"taskId": "review"}] }
+        ]
+    }))
+    .unwrap();
+    // The pre-resolution wire check defers because the Role's Space is Hub-owned.
+    assert_eq!(request.validate(), Ok(()));
+    let error = store
+        .import_bundle("cross-space-role".into(), request, Coordinator::Admin, T0)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StoreError::InvalidInput(_)), "{error}");
+    assert_eq!(
+        store.list_tasks(list_limit(100)).await.unwrap().total_tasks,
+        0,
+        "the rejected bundle persisted nothing"
+    );
+}

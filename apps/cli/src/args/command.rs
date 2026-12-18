@@ -1,5 +1,7 @@
 //! The validated command model: one variant per operation the executor runs.
 
+use std::collections::BTreeMap;
+
 use protocol::{LocalAdminCommand, LocalCommand, PermissionTier, TaskRoutingUpdate};
 
 use super::locator::{canonical_space, canonical_task, canonical_worker, tokens};
@@ -470,6 +472,8 @@ pub enum TasksCommand {
     },
     Import {
         file: String,
+        variables: BTreeMap<String, String>,
+        dry_run: bool,
         idempotency_key: Option<String>,
     },
     Cancel {

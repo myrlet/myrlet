@@ -815,7 +815,12 @@ impl<R: Serialize> TaskDefinition<R> {
         if !self.presence.space_id {
             object.remove("spaceId");
         }
-        if !self.presence.priority {
+        if self.presence.priority {
+            object.insert(
+                "priority".to_string(),
+                serde_json::Value::String(self.priority.as_str().to_string()),
+            );
+        } else {
             object.remove("priority");
         }
         let routing_empty = match object
@@ -977,7 +982,13 @@ impl TaskDefinition<TaskId> {
 impl TaskDefinition<TaskReference> {
     /// Validate one raw bundle task before local `clientRef` resolution.
     pub fn validate_bundle(&self) -> Result<(), TaskValidationError> {
-        self.validate_executable()
+        if self.role.is_some() && self.kind != TaskKind::Coordination {
+            // Role resolution may compose the Named Prompt before the Hub validates the
+            // resolved executable snapshot. Coordination Tasks still cannot use a Role.
+            self.validate_common(false)
+        } else {
+            self.validate_executable()
+        }
     }
 }
 

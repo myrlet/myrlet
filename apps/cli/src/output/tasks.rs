@@ -4,8 +4,8 @@ use std::io::{self, Write};
 
 use protocol::{
     ActivityItem, ActivityPage, RelatedTaskSummary, RoundDetail, RoundPage, RoundStats,
-    RoundSummary, TaskBundleImportResponse, TaskEligibility, TaskListResponse, TaskReadResponse,
-    TaskRecord, TaskTreeResponse, TriggerTaskResponse,
+    RoundSummary, TaskBundleImportRequest, TaskBundleImportResponse, TaskEligibility,
+    TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeResponse, TriggerTaskResponse,
 };
 
 use super::{label, list, optional, sanitize_terminal, truncate};
@@ -449,6 +449,53 @@ pub fn bundle_import<W: Write>(out: &mut W, response: &TaskBundleImportResponse)
             "  {} -> {id} ({status})",
             sanitize_terminal(client_ref)
         )?;
+    }
+    Ok(())
+}
+
+/// Print an offline Bundle validation and topological plan.
+pub fn bundle_dry_run<W: Write>(out: &mut W, request: &TaskBundleImportRequest) -> io::Result<()> {
+    writeln!(out, "Dry run: valid")?;
+    writeln!(out, "Tasks: {}", request.tasks.len())?;
+    for (index, task) in request.tasks.iter().enumerate() {
+        let mut labels = Vec::new();
+        if let Some(client_ref) = &task.client_ref {
+            labels.push(format!("clientRef={}", sanitize_terminal(client_ref)));
+        }
+        if let Some(handle) = &task.handle {
+            labels.push(format!("handle={}", sanitize_terminal(handle.as_str())));
+        }
+        if let Some(role) = &task.role {
+            labels.push(format!("role={}", sanitize_terminal(role.as_str())));
+        }
+        if labels.is_empty() {
+            writeln!(out, "  {}. {}", index + 1, sanitize_terminal(&task.title))?;
+        } else {
+            writeln!(
+                out,
+                "  {}. {} [{}]",
+                index + 1,
+                sanitize_terminal(&task.title),
+                labels.join(", ")
+            )?;
+        }
+        if task.dependencies.is_empty() {
+            writeln!(out, "     deps: none")?;
+        } else {
+            let dependencies = task
+                .dependencies
+                .iter()
+                .map(|dependency| {
+                    format!(
+                        "{} ({})",
+                        sanitize_terminal(dependency.task_id.as_str()),
+                        dependency.condition.as_str()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            writeln!(out, "     deps: {dependencies}")?;
+        }
     }
     Ok(())
 }

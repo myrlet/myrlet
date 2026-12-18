@@ -192,12 +192,21 @@ impl Verb {
             } => Ok(Command::ImportWorker { file, stdin }),
             Self::Import {
                 file,
+                variables,
+                dry_run,
                 idempotency_key,
                 worker: None,
-            } => Ok(tasks(TasksCommand::Import {
-                file: file.ok_or_else(|| usage("import requires --file"))?,
-                idempotency_key,
-            })),
+            } => {
+                let variables =
+                    crate::template::parse_assignments(variables.iter().map(String::as_str))
+                        .map_err(usage)?;
+                Ok(tasks(TasksCommand::Import {
+                    file: file.ok_or_else(|| usage("import requires --file"))?,
+                    variables,
+                    dry_run,
+                    idempotency_key,
+                }))
+            }
             Self::Check(CheckTarget::Config) => Ok(Command::CheckConfig),
             Self::Pair { hub_url, worker_id } => Ok(Command::Pair { hub_url, worker_id }),
             Self::Trigger(TaskKey {

@@ -4,6 +4,7 @@
 
 mod admin_auth;
 mod backup;
+mod bundle;
 mod chat;
 mod credentials;
 mod documents;
