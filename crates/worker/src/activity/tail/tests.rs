@@ -47,6 +47,11 @@ fn test_tailer(kind: HarnessKind, checkpoint: ActivityCheckpoint) -> ActivityTai
 
 fn persist_checkpoint(checkpoint: &ActivityCheckpoint) -> ActivityCheckpoint {
     let directory = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
     let path = directory.path().join("activity.json");
     save_activity_checkpoint(&path, checkpoint).unwrap();
     let bytes = std::fs::read(&path).unwrap();
