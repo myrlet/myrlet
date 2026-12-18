@@ -27,7 +27,7 @@ pub(super) enum RoundBoundaryUpdate {
 #[derive(Debug)]
 pub struct RoundBoundaryStore {
     updates: UnboundedSender<RoundBoundaryUpdate>,
-    received: Mutex<UnboundedReceiver<RoundBoundaryUpdate>>,
+    pub(super) received: Mutex<UnboundedReceiver<RoundBoundaryUpdate>>,
 }
 
 impl RoundBoundaryStore {
