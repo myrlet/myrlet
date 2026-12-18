@@ -99,13 +99,10 @@ fn restored_codex_tailer_keeps_missing_and_unknown_turn_observations_ungrouped()
             "turn":{"id":"current","status":"completed","items":[]}}}),
     );
     let ended = resumed.poll(&events);
-    assert_eq!(ended.items.len(), 1);
-    assert!(matches!(
-        &ended.items[0].data,
-        ActivityData::Lifecycle(data)
-            if data.scope == protocol::LifecycleScope::Turn
-                && data.phase == protocol::LifecyclePhase::End
-    ));
+    assert!(
+        ended.items.is_empty(),
+        "a plain completed Turn End is filtered from Activity"
+    );
     assert_eq!(
         resumed.facts().end_outcome,
         Some(protocol::RunEndOutcome::Completed)
@@ -186,11 +183,9 @@ fn restored_codex_tailer_rejects_stale_turn_starts_and_responses() {
     let next = resumed.poll(&events);
     assert_eq!(resumed.facts().turn_id.as_deref(), Some("C"));
     assert_eq!(resumed.facts().end_outcome, None);
-    assert!(next.items.iter().any(|item| matches!(
+    assert!(next.items.iter().all(|item| !matches!(
         &item.data,
-        ActivityData::Lifecycle(data)
-            if data.scope == protocol::LifecycleScope::Turn
-                && data.phase == protocol::LifecyclePhase::Start
+        ActivityData::Lifecycle(data) if data.scope == protocol::LifecycleScope::Turn
     )));
     assert!(next
         .items
@@ -216,7 +211,7 @@ fn restored_codex_tailer_ignores_a_duplicate_completion_of_a_finished_turn() {
     append_events(
         &events,
         &json!({"method":"turn/completed","params":{"threadId":"th",
-            "turn":{"id":"B","status":"completed","items":[]}}}),
+            "turn":{"id":"B","status":"failed","items":[]}}}),
     );
     append_events(
         &events,
@@ -238,14 +233,14 @@ fn restored_codex_tailer_ignores_a_duplicate_completion_of_a_finished_turn() {
             ))
             .count(),
         1,
-        "B's completion ends a turn once"
+        "B's substantive failed ending is retained once"
     );
 
     // A late completion for B must not close C or replace C's open run state.
     append_events(
         &events,
         &json!({"method":"turn/completed","params":{"threadId":"th",
-            "turn":{"id":"B","status":"completed","items":[]}}}),
+            "turn":{"id":"B","status":"failed","items":[]}}}),
     );
     let finished = resumed.finish(&events);
     assert!(

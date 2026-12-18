@@ -194,6 +194,8 @@ impl PiParser {
                     name: name.clone(),
                     input: input.clone(),
                     output,
+                    truncated: None,
+                    original_bytes: None,
                 },
             ),
             None => {
@@ -211,6 +213,8 @@ impl PiParser {
                         name: "unknown".to_owned(),
                         input: None,
                         output,
+                        truncated: None,
+                        original_bytes: None,
                     },
                 )
             }

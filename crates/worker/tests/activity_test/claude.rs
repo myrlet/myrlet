@@ -10,7 +10,7 @@ fn claude_stream_projects_native_tool_calls_and_turns() {
     let (events, facts) = parse(execution::HarnessKind::Claude, CLAUDE);
 
     // One Session boundary from the first `system/init`, even though the process re-emits init
-    // every turn; each turn opens and closes its own Turn boundary.
+    // every turn. Plain per-LLM-step Turn start/end markers are filtered out of Activity.
     assert!(matches!(
         events[0].data,
         p::ActivityData::Lifecycle(ref data)
@@ -46,10 +46,14 @@ fn claude_stream_projects_native_tool_calls_and_turns() {
     );
     assert_eq!(
         starts(p::LifecycleScope::Turn),
-        2,
-        "one Turn Start per re-emitted init"
+        0,
+        "plain per-step Turn starts are filtered"
     );
-    assert_eq!(ends(p::LifecycleScope::Turn), 2, "one Turn End per result");
+    assert_eq!(
+        ends(p::LifecycleScope::Turn),
+        0,
+        "plain successful per-step Turn ends are filtered"
+    );
 
     // Assistant text, one per turn.
     let assistant_text: Vec<&str> = events
