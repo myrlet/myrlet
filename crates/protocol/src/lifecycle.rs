@@ -37,7 +37,8 @@ pub struct LifecycleReport {
 pub enum LifecycleEvent {
     /// Actual execution evidence: open the next Round and enter `running`.
     ///
-    /// The first Round begins from `starting`. A later Round begins directly from `idle`.
+    /// Round 1 begins from `starting`, or from a zero-Round `idle` Task through accepted
+    /// idle input carrying its `request_id`. A later Round begins directly from `idle`.
     /// An accepted Append is a control outcome and is not a lifecycle event.
     Begin {
         round_number: u32,

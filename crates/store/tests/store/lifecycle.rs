@@ -533,21 +533,385 @@ async fn a_round_output_from_another_task_is_never_associated() {
 }
 
 #[tokio::test]
-async fn automatic_completion_cannot_enter_idle_or_reuse_the_claim() {
+async fn zero_round_idle_task_begins_round_one_with_accepted_idle_input() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
-    let task = claimed(&store, definition("auto"), "auto").await;
-    let err = store
-        .report_lifecycle(worker(), task.id.clone(), settle_idle(2, 1, T0 + 1), T0 + 2)
+    let task = submit(&store, "idle-zero-round", manual_definition("idle-zero")).await;
+    store
+        .claim_task(worker(), claim(&task.id), T0)
         .await
-        .unwrap_err();
-    assert!(matches!(err, StoreError::InvalidTransition));
-    let still_running = store.get_task(task.id.clone()).await.unwrap();
-    assert_eq!(still_running.rounds.current, Some(1));
-    settle(&store, &task.id, T0 + 5).await;
+        .unwrap();
+    // A manual startup rejection leaves the Task Idle with zero Rounds.
+    store
+        .report_lifecycle(worker(), task.id.clone(), rejected(1, None, T0 + 1), T0 + 1)
+        .await
+        .unwrap();
+    let idle = store.get_task(task.id.clone()).await.unwrap();
+    assert_eq!(idle.state, protocol::TaskState::Execution(TaskStatus::Idle));
+    assert_eq!(idle.rounds.observed, 0);
+
+    // Round 1 from a zero-Round Idle Task requires the accepted idle request id.
+    let missing = store
+        .report_lifecycle(worker(), task.id.clone(), begin(2, 1, None, T0 + 2), T0 + 2)
+        .await;
+    assert!(matches!(missing, Err(StoreError::InvalidTransition)));
+    store
+        .report_lifecycle(
+            worker(),
+            task.id.clone(),
+            begin(2, 1, Some("req-first"), T0 + 2),
+            T0 + 2,
+        )
+        .await
+        .unwrap();
+    let running = store.get_task(task.id.clone()).await.unwrap();
+    assert_eq!(
+        running.state,
+        protocol::TaskState::Execution(TaskStatus::Running)
+    );
+    let round = store.task_round(task.id, 1).await.unwrap();
+    assert_eq!(round.summary.request_id.as_deref(), Some("req-first"));
+}
+
+#[tokio::test]
+async fn close_before_queued_idle_append_begin_drains_to_finish() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let task = submit(
+        &store,
+        "close-before-begin",
+        manual_definition("close-before-begin"),
+    )
+    .await;
+    store
+        .claim_task(worker(), claim(&task.id), T0)
+        .await
+        .unwrap();
+    // A manual startup rejection leaves the Task Idle with zero Rounds; the accepted idle
+    // Append's Begin is then still queued when Close is latched.
+    store
+        .report_lifecycle(worker(), task.id.clone(), rejected(1, None, T0 + 1), T0 + 1)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(worker(), task.id.clone(), closing(2, T0 + 2), T0 + 2)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_task(task.id.clone()).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Closing)
+    );
+
+    store
+        .report_lifecycle(
+            worker(),
+            task.id.clone(),
+            begin(3, 1, Some("req-queued"), T0 + 3),
+            T0 + 3,
+        )
+        .await
+        .unwrap();
+    let draining = store.get_task(task.id.clone()).await.unwrap();
+    assert_eq!(
+        draining.state,
+        protocol::TaskState::Execution(TaskStatus::Closing),
+        "draining Begin must not change the Closing status"
+    );
+    let round = store.task_round(task.id.clone(), 1).await.unwrap();
+    assert_eq!(round.summary.request_id.as_deref(), Some("req-queued"));
+
+    store
+        .report_lifecycle(
+            worker(),
+            task.id.clone(),
+            settle_event(4, 1, RoundEndReason::Closed, T0 + 4),
+            T0 + 4,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_task(task.id.clone()).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Closing)
+    );
+    store
+        .report_lifecycle(worker(), task.id.clone(), finish_at(5, T0 + 5), T0 + 5)
+        .await
+        .unwrap();
     let finished = store.get_task(task.id).await.unwrap();
-    assert_eq!(finished.rounds.settled, 1);
-    assert!(finished.claim_released_at_ms.is_some());
+    assert_eq!(
+        finished.state,
+        protocol::TaskState::Execution(TaskStatus::Finished)
+    );
+    assert_eq!(finished.claim_released_at_ms, Some(T0 + 5));
+}
+
+#[tokio::test]
+async fn cancel_before_queued_idle_append_begin_drains_and_preserves_cancellation() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let task = submit(
+        &store,
+        "cancel-before-begin",
+        manual_definition("cancel-before-begin"),
+    )
+    .await;
+    store
+        .claim_task(worker(), claim(&task.id), T0)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(worker(), task.id.clone(), rejected(1, None, T0 + 1), T0 + 1)
+        .await
+        .unwrap();
+    store
+        .cancel_task(
+            "cancel-queued-begin".into(),
+            task.id.clone(),
+            cancel_request(),
+            store::access::Coordinator::Admin,
+            T0 + 2,
+        )
+        .await
+        .unwrap();
+    let cancelled = store.get_task(task.id.clone()).await.unwrap();
+    assert_eq!(
+        cancelled.state,
+        protocol::TaskState::Execution(TaskStatus::Cancelled)
+    );
+    assert_eq!(cancelled.claim_released_at_ms, None);
+
+    // The Begin was already queued locally before Hub cancellation committed.
+    store
+        .report_lifecycle(
+            worker(),
+            task.id.clone(),
+            begin(2, 1, Some("req-cancelled"), T0 + 3),
+            T0 + 3,
+        )
+        .await
+        .unwrap();
+    let draining = store.get_task(task.id.clone()).await.unwrap();
+    assert_eq!(
+        draining.state,
+        protocol::TaskState::Execution(TaskStatus::Cancelled),
+        "draining Begin must preserve cancellation"
+    );
+    let round = store.task_round(task.id.clone(), 1).await.unwrap();
+    assert_eq!(round.summary.request_id.as_deref(), Some("req-cancelled"));
+
+    store
+        .report_lifecycle(worker(), task.id.clone(), settle_idle(3, 1, T0 + 4), T0 + 4)
+        .await
+        .unwrap();
+    let round = store.task_round(task.id.clone(), 1).await.unwrap();
+    assert_eq!(round.summary.reason, Some(RoundEndReason::Cancelled));
+    store
+        .report_lifecycle(worker(), task.id.clone(), finish_at(4, T0 + 5), T0 + 5)
+        .await
+        .unwrap();
+    let done = store.get_task(task.id).await.unwrap();
+    assert_eq!(
+        done.state,
+        protocol::TaskState::Execution(TaskStatus::Cancelled)
+    );
+    assert_eq!(done.claim_released_at_ms, Some(T0 + 5));
+
+    // The released claim frees the Slot for another Task.
+    let next = submit(&store, "after-cancel", definition("after-cancel")).await;
+    store
+        .claim_task(worker(), claim(&next.id), T0 + 6)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn draining_tasks_accept_startup_first_begin_without_request_id() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+
+    let closing_task = submit(
+        &store,
+        "close-startup-begin",
+        manual_definition("close-startup-begin"),
+    )
+    .await;
+    store
+        .claim_task(worker(), claim(&closing_task.id), T0)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(
+            worker(),
+            closing_task.id.clone(),
+            closing(1, T0 + 1),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(
+            worker(),
+            closing_task.id.clone(),
+            begin(2, 1, None, T0 + 2),
+            T0 + 2,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_task(closing_task.id.clone()).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Closing)
+    );
+    store
+        .report_lifecycle(
+            worker(),
+            closing_task.id.clone(),
+            settle_event(3, 1, RoundEndReason::Closed, T0 + 3),
+            T0 + 3,
+        )
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(
+            worker(),
+            closing_task.id.clone(),
+            finish_at(4, T0 + 4),
+            T0 + 4,
+        )
+        .await
+        .unwrap();
+    let done = store.get_task(closing_task.id).await.unwrap();
+    assert_eq!(
+        done.state,
+        protocol::TaskState::Execution(TaskStatus::Finished)
+    );
+    assert_eq!(done.claim_released_at_ms, Some(T0 + 4));
+
+    let cancelled = submit(
+        &store,
+        "cancel-startup-begin",
+        manual_definition("cancel-startup-begin"),
+    )
+    .await;
+    store
+        .claim_task(worker(), claim(&cancelled.id), T0 + 10)
+        .await
+        .unwrap();
+    store
+        .cancel_task(
+            "cancel-startup-begin".into(),
+            cancelled.id.clone(),
+            cancel_request(),
+            store::access::Coordinator::Admin,
+            T0 + 11,
+        )
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(
+            worker(),
+            cancelled.id.clone(),
+            begin(1, 1, None, T0 + 12),
+            T0 + 12,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_task(cancelled.id.clone()).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Cancelled)
+    );
+    store
+        .report_lifecycle(
+            worker(),
+            cancelled.id.clone(),
+            settle_event(2, 1, RoundEndReason::Closed, T0 + 13),
+            T0 + 13,
+        )
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(
+            worker(),
+            cancelled.id.clone(),
+            finish_at(3, T0 + 14),
+            T0 + 14,
+        )
+        .await
+        .unwrap();
+    let done = store.get_task(cancelled.id).await.unwrap();
+    assert_eq!(
+        done.state,
+        protocol::TaskState::Execution(TaskStatus::Cancelled)
+    );
+    assert_eq!(done.claim_released_at_ms, Some(T0 + 14));
+}
+
+#[tokio::test]
+async fn auto_round_completion_settles_idle_closes_and_promotes_idle_dependents() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let prereq = submit(&store, "auto-prereq", definition("auto-prereq")).await;
+    let dependent = submit(&store, "idle-dependent", {
+        let mut def = definition("idle-dependent");
+        def.dependencies = vec![protocol::Dependency::idle(prereq.id.clone())];
+        def
+    })
+    .await;
+    assert_eq!(
+        store.get_task(dependent.id.clone()).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Held)
+    );
+    store
+        .claim_task(worker(), claim(&prereq.id), T0)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(worker(), prereq.id.clone(), begin_first(T0), T0)
+        .await
+        .unwrap();
+
+    let (_, events) = store
+        .report_lifecycle(
+            worker(),
+            prereq.id.clone(),
+            settle_idle(2, 1, T0 + 1),
+            T0 + 2,
+        )
+        .await
+        .unwrap();
+    let closing = store.get_task(prereq.id.clone()).await.unwrap();
+    assert_eq!(
+        closing.state,
+        protocol::TaskState::Execution(TaskStatus::Closing),
+        "auto completion settles idle but closes without exposing Task status idle"
+    );
+    assert!(
+        closing.claim_released_at_ms.is_none(),
+        "Closing retains the claim until Finish"
+    );
+    let round = store.task_round(prereq.id.clone(), 1).await.unwrap();
+    assert_eq!(round.summary.reason, Some(RoundEndReason::Idle));
+    let promoted = store.get_task(dependent.id.clone()).await.unwrap();
+    assert_eq!(
+        promoted.state,
+        protocol::TaskState::Execution(TaskStatus::Queued)
+    );
+    assert!(promoted.blocked_by.is_empty());
+    assert!(
+        events.iter().any(|event| {
+            event.kind == "task.queued" && event.payload["taskId"] == dependent.id.as_str()
+        }),
+        "the durable idle Round promotes the idle-dependent Task: {events:?}"
+    );
+    store
+        .report_lifecycle(worker(), prereq.id.clone(), finish_at(3, T0 + 3), T0 + 3)
+        .await
+        .unwrap();
+    let finished = store.get_task(prereq.id).await.unwrap();
+    assert_eq!(
+        finished.state,
+        protocol::TaskState::Execution(TaskStatus::Finished)
+    );
+    assert_eq!(finished.claim_released_at_ms, Some(T0 + 3));
 }
 
 #[tokio::test]
