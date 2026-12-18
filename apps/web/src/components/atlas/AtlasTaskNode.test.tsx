@@ -64,9 +64,9 @@ function visibleFacts(container: HTMLElement): readonly string[] {
 
 describe("Atlas Task card information allocation", () => {
   it("distinguishes a worker from its harness and the model reported by the run", () => {
-    const card = (model: string | null, name: string) => {
-      const task = makeTaskRecord("identity", { status: "running", claimedWorkerId: "machine", executorKind: "codex",
-        run: { executorKind: "codex", model, startedAtMs: 1, endedAtMs: null, sessionId: null } });
+    const card = (model: string | null, name: string, executorKind: "codex" | "claude" = "codex") => {
+      const task = makeTaskRecord("identity", { status: "running", claimedWorkerId: "machine", executorKind,
+        run: { executorKind, model, startedAtMs: 1, endedAtMs: null, sessionId: null } });
       return <TaskCard presentation={selectTaskPresentation(task, { workers: [makeWorker("machine", { name })] })} />;
     };
     const view = render(card("gateway/deepseek-v3", "Build A"));
@@ -74,17 +74,29 @@ describe("Atlas Task card information allocation", () => {
     const color = identity()?.ink;
     expect(color).toBeDefined();
     expect(identity()?.initials).toBe("BA");
-    expect(view.container.querySelector('.triage-executor [data-kind="codex"]')).toBeTruthy();
-    expect(view.container.querySelector('.card-runtime .triage-executor + [data-family="deepseek"]')).toBeTruthy();
+    expect(view.container.querySelector('.card-runtime[data-harness="codex"]:not([data-same-vendor])')).toBeTruthy();
+    expect(view.container.querySelector('.card-runtime-reveal .triage-executor [data-kind="codex"]')).toBeTruthy();
+    expect(view.container.querySelector('.card-runtime-model .model-glyph[data-family="deepseek"]')).toBeTruthy();
+    expect(view.container.querySelector('.card-runtime-dock')).toBeTruthy();
     expect(view.container.querySelector('.card-runtime .worker-mark')).toBeNull();
-    view.rerender(card("gpt-5", "Renamed"));
+    // Same-vendor Codex + OpenAI collapses into a single brand icon while keeping both in aria-label.
+    view.rerender(card("gpt-5", "Renamed", "codex"));
     expect(identity()?.ink).toBe(color);
     expect(identity()?.initials).toBe("RE");
-    expect(view.container.querySelector('.model-glyph[data-family="openai"]')).toBeTruthy();
-    view.rerender(card("custom/model", "Renamed"));
+    expect(view.container.querySelector('.card-runtime[data-harness="codex"][data-same-vendor="true"]')).toBeTruthy();
+    expect(view.container.querySelector('.card-runtime .model-glyph')).toBeNull();
+    expect(view.container.querySelector('.card-runtime-dock')).toBeNull();
+    expect(view.container.querySelector('.card-runtime .triage-executor')?.getAttribute("aria-label")).toContain("gpt-5");
+    // Same-vendor Claude Code + Claude also collapses.
+    view.rerender(card("claude-sonnet-4", "Renamed", "claude"));
+    expect(view.container.querySelector('.card-runtime[data-harness="claude"][data-same-vendor="true"]')).toBeTruthy();
+    expect(view.container.querySelector('.card-runtime .model-glyph')).toBeNull();
+    // Unrecognized model family stays cross-vendor with fallback glyph and dock.
+    view.rerender(card("custom/model", "Renamed", "codex"));
     expect(view.container.querySelector(".model-glyph[data-family]")).toBeNull();
     expect(view.container.querySelector(".model-glyph")?.getAttribute("title")).toContain("custom/model");
-    view.rerender(card(null, "Renamed"));
+    expect(view.container.querySelector(".card-runtime-dock")).toBeTruthy();
+    view.rerender(card(null, "Renamed", "codex"));
     expect(view.container.querySelector(".model-glyph")).toBeNull();
     expect(view.container.querySelector(".card-runtime")).toBeNull();
   });
@@ -210,7 +222,7 @@ describe("Atlas Task card information allocation", () => {
       requestId: null, usage: null, knownSteps: 0, completedSteps: 0, hasResult: false, result: null, progress: null }, task.updatedAtMs);
     const presentation = selectTaskPresentation(task, { nowMs: 121000, roundsById: new Map([[task.id, round]]) });
     const view = render(<TaskCard presentation={presentation} density="expanded" tileSize="large" />);
-    expect(view.container.querySelector(".card-runtime .model-glyph")?.getAttribute("aria-label")).toContain("gpt-5");
+    expect(view.container.querySelector(".card-runtime .triage-executor")?.getAttribute("aria-label")).toContain("gpt-5");
     expect(textOf(view.container, ".triage-footer")).not.toContain("gpt-5");
     expect(view.container.textContent).not.toContain("Original instructions");
     expect(view.container.textContent).toContain("This round · 2m");

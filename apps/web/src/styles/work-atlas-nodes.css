@@ -825,29 +825,103 @@
 }
 
 .card-runtime {
+  --harness-dock: var(--text-muted);
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  justify-content: center;
+  gap: 0;
   flex: none;
   position: relative;
   font-size: var(--type-fact);
 }
+.card-runtime[data-harness="pi"] { --harness-dock: #64748b; }
+.card-runtime[data-harness="claude"] { --harness-dock: #d97757; }
+.card-runtime[data-harness="codex"] { --harness-dock: var(--accent); }
+:root[data-theme="dark"] .card-runtime[data-harness="pi"] { --harness-dock: #94a3b8; }
 .card-runtime > * { pointer-events: none; }
-.card-runtime::before {
-  content: "";
+
+.card-runtime-model {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.card-runtime-dock {
   position: absolute;
-  inset-inline-start: calc(50% - 1px);
-  width: 2px;
-  height: 2px;
-  border-radius: 50%;
-  background: var(--text-muted);
+  bottom: calc(var(--runtime-size, 16px) * -0.1875);
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(var(--runtime-size, 16px) * 0.75);
+  height: max(2px, calc(var(--runtime-size, 16px) * 0.15));
+  border-radius: 999px;
+  background: var(--harness-dock);
+  transition: width 180ms var(--ease-out), opacity 160ms var(--ease-out);
+}
+.card-runtime-reveal {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 0;
+  overflow: hidden;
+  opacity: 0;
+  margin-inline-end: 0;
+  transition:
+    max-width 220ms var(--ease-drawer),
+    margin-inline-end 220ms var(--ease-out),
+    opacity 150ms var(--ease-out) 40ms;
+}
+.card-runtime-cap {
+  width: calc(var(--runtime-size, 16px) * 1.1875);
+  height: calc(var(--runtime-size, 16px) * 1.1875);
+  border-radius: 5px;
+  background: var(--bg-well);
+  border: 1px solid var(--border-default);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.card-runtime-cap .triage-executor > :is(.worker-brand-mark, .worker-harness-mark) {
+  width: calc(var(--runtime-size, 16px) * 0.75);
+  height: calc(var(--runtime-size, 16px) * 0.75);
 }
 
-/* Equal boxes keep the dot centered. Match the visual weight of the artwork
-   inside them without stretching wide marks or moving the Worker label. */
-.card-runtime .worker-brand-mark[data-kind="pi"] { scale: .9; }
-.card-runtime .worker-brand-mark[data-kind="codex"] { scale: 1.22; }
-.card-runtime .worker-brand-mark[data-kind="claude"] { scale: 1.06; }
+:is(.atlas-node, .slot-task-card):has(:focus-visible) .card-runtime-reveal {
+  max-width: calc(var(--runtime-size, 16px) * 1.25);
+  margin-inline-end: calc(var(--runtime-size, 16px) * 0.3125);
+  opacity: 1;
+}
+:is(.atlas-node, .slot-task-card):has(:focus-visible) .card-runtime-dock {
+  width: 0;
+  opacity: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :is(.atlas-node, .slot-task-card):hover .card-runtime-reveal,
+  .card-runtime:hover .card-runtime-reveal {
+    max-width: calc(var(--runtime-size, 16px) * 1.25);
+    margin-inline-end: calc(var(--runtime-size, 16px) * 0.3125);
+    opacity: 1;
+  }
+  :is(.atlas-node, .slot-task-card):hover .card-runtime-dock,
+  .card-runtime:hover .card-runtime-dock {
+    width: 0;
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-runtime-dock,
+  .card-runtime-reveal {
+    transition: none;
+  }
+}
+
+/* Match the visual weight of the artwork inside equal icon boxes without
+   stretching wide marks or shifting the Worker label. */
+.card-runtime .worker-brand-mark[data-kind="pi"] { scale: .92; }
+.card-runtime .worker-brand-mark[data-kind="codex"] { scale: 1.14; }
+.card-runtime .worker-brand-mark[data-kind="claude"] { scale: 1.05; }
 .card-runtime .model-glyph[data-family="deepseek"] { scale: 1.06; }
 .card-runtime .model-glyph[data-family="openai"] { scale: .94; }
 .card-runtime .model-glyph[data-family="claude"] { scale: .9; }
