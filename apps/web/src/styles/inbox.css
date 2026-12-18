@@ -84,12 +84,11 @@
 .inbox-list time, .inbox-reader time { font-size: var(--type-meta); color: var(--text-muted); }
 .inbox-preview {
   grid-column: 1 / -1;
-  display: -webkit-box;
-  -webkit-line-clamp: 1;
-  -webkit-box-orient: vertical;
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   line-height: 1.5;
   overflow: hidden;
-  overflow-wrap: anywhere;
   color: var(--text-secondary);
 }
 .inbox-list .inbox-more, .inbox-empty .inbox-more {
@@ -163,6 +162,98 @@
 .inbox-reader .worker-mark { width: 20px; height: 20px; }
 .inbox-reader .result-markdown h1 { font-size: var(--text-xl); }
 .inbox-reader .result-markdown h2 { font-size: var(--type-item-title); margin-top: var(--space-5); }
+.inbox-decision-pill {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  font-weight: 600;
+  background: var(--bg-well);
+  color: var(--text-secondary);
+}
+.inbox-decision-pill[data-state="pending"] {
+  background: var(--status-queued-bg, var(--bg-well));
+  color: var(--status-queued-fg);
+}
+.inbox-decision-pill[data-state="answered"] {
+  color: var(--status-online-fg);
+}
+.inbox-decision-panel {
+  margin-top: var(--space-5);
+  padding: var(--space-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+}
+.inbox-decision-form,
+.inbox-decision-receipt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.inbox-decision-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--type-fact);
+}
+.inbox-choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.inbox-choice-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 8px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: var(--type-fact);
+  text-align: left;
+  cursor: pointer;
+}
+.inbox-choice-btn[data-selected="true"] {
+  border-color: var(--accent);
+  background: var(--bg-selected);
+}
+.inbox-decision-textarea {
+  width: 100%;
+  resize: vertical;
+  font-size: var(--type-fact);
+}
+.inbox-decision-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.inbox-decision-answer {
+  margin: 0;
+  font-size: var(--type-body);
+  color: var(--text-primary);
+  white-space: pre-wrap;
+}
+.inbox-decision-meta {
+  margin: 0;
+  font-size: var(--type-meta);
+  color: var(--text-muted);
+}
+.inbox-append-outcome {
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  font-size: var(--type-meta);
+  font-weight: 500;
+  background: var(--bg-well);
+  color: var(--text-secondary);
+}
+.inbox-append-outcome[data-outcome="accepted"] { color: var(--status-online-fg); }
+.inbox-append-outcome[data-outcome="rejected"],
+.inbox-append-outcome[data-outcome="uncertain"] { color: var(--status-queued-fg); }
 .inbox-reader .result-markdown { line-height: 1.65; }
 .inbox-reader .result-markdown {
   padding-top: var(--space-5);

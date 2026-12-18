@@ -222,17 +222,21 @@ it("keeps a live ninth Round distinct from eight idle outcomes and reveals excep
   expect(screen.getByText("8/9 settled").title).toContain("7 Idle");
 });
 
-it("shows reported token usage per Round independently of Task and cache totals", async () => {
+it("shows reported token usage per Round including cache totals", async () => {
   const hub = client();
-  const amounts = [654_578, 0, null];
-  const rounds = amounts.map((inputTokens, index) => ({ ...summary(index + 1, (index + 1) * 1000 + 100, "idle"),
-    usage: { inputTokens, outputTokens: null, reasoningTokens: null, cacheReadTokens: 500_000, cacheWriteTokens: null } }));
+  const amounts = [
+    { inputTokens: 654_578, cacheReadTokens: 500_000 },
+    { inputTokens: 0, cacheReadTokens: null },
+    { inputTokens: null, cacheReadTokens: null },
+  ];
+  const rounds = amounts.map(({ inputTokens, cacheReadTokens }, index) => ({ ...summary(index + 1, (index + 1) * 1000 + 100, "idle"),
+    usage: { inputTokens, outputTokens: null, reasoningTokens: null, cacheReadTokens, cacheWriteTokens: null } }));
   vi.mocked(hub.getTaskRounds).mockResolvedValue({ rounds, nextAfter: null });
   render(<RoundList task={makeTaskRecord("t_rounds", { rounds: emptyRoundStats({ observed: 3, settled: 3 }) })}
     clientRef={{ current: hub }} active={false} selectedNumber={3} select={vi.fn()} />);
   const first = await screen.findByRole("button", { name: /Round 1,/ });
-  expect(first.querySelector(".round-row-usage")?.textContent).toBe("654.6K tok");
-  expect(first.getAttribute("aria-description")).toContain("654,578 reported tokens");
+  expect(first.querySelector(".round-row-usage")?.textContent).toBe("1.2M tok");
+  expect(first.getAttribute("aria-description")).toContain("1,154,578 reported tokens");
   expect(screen.getByRole("button", { name: /Round 2,/ }).querySelector(".round-row-usage")?.textContent).toBe("0 tok");
   expect(screen.getByRole("button", { name: /Round 3,/ }).querySelector(".round-row-usage")).toBeNull();
 });

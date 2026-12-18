@@ -14,6 +14,8 @@ export interface InlineExecutionDetailsProps {
   readonly clientRef: RefObject<HubClient | null>;
   readonly fallback?: { label: string; text: string; open: () => void };
   readonly activityHint?: ActivityHint | null;
+  readonly round?: number;
+  readonly groupNative?: boolean;
   readonly onCopyText: (label: string, text: string) => void;
 }
 
@@ -23,6 +25,8 @@ export function InlineExecutionDetails({
   clientRef,
   activityHint = null,
   fallback,
+  round,
+  groupNative = false,
   onCopyText,
 }: InlineExecutionDetailsProps) {
   const activity = useTaskActivity({ taskId: task.id, clientRef });
@@ -38,7 +42,7 @@ export function InlineExecutionDetails({
     !activity.awaitingFirstPage && !activity.error;
   const preview = empty && fallback ? markdownParagraphs(fallback.text)[0] : null;
   return (
-    <section className="task-activity-tab-pane raw-logs" aria-label="Activity">
+    <section className="task-activity-tab-pane raw-logs" aria-label={round != null ? `Round ${round} activity` : "Activity"}>
       {empty && fallback ? (
         <div className="activity-waiting">
           <p role="status" className="text-muted">No activity yet</p>
@@ -51,6 +55,8 @@ export function InlineExecutionDetails({
         task={task}
         activity={activity}
         rounds={rounds}
+        round={round}
+        groupNative={groupNative}
         onCopyText={onCopyText}
       />}
     </section>

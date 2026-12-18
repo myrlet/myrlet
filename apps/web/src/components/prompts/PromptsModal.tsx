@@ -163,14 +163,7 @@ export function PromptsModal({
         if (signal?.aborted) return;
         const next = new Map<string, PromptSummary>();
         for (const summary of response.prompts) {
-          // Named Prompts are outside this scoped editor; keep its count and tree scoped.
-          if (
-            summary.id === "hub" ||
-            summary.id.startsWith("space:") ||
-            summary.id.startsWith("worker:")
-          ) {
-            next.set(summary.id, summary);
-          }
+          next.set(summary.id, summary);
         }
         setSummaries(next);
       } catch (error: unknown) {
@@ -232,10 +225,16 @@ export function PromptsModal({
     }
   }, [selection, setSelection]);
 
-  // Drop a selection whose Space or Worker disappeared from the catalog.
+  // Drop a selection whose Space, Worker, or named Prompt disappeared from the catalog.
   useEffect(() => {
     if (selection === null) return;
     if (selection.kind === "hub") return;
+    if (selection.kind === "named") {
+      if (!listLoading && !summaries.has(selection.id) && !pendingWrites.has(selection.id)) {
+        setSelection(hubTarget());
+      }
+      return;
+    }
     if (selection.kind === "space") {
       const id = selection.id.slice("space:".length);
       if (!spaces.some((space) => space.id === id)) setSelection(hubTarget());
@@ -243,7 +242,7 @@ export function PromptsModal({
     }
     const id = selection.id.slice("worker:".length);
     if (!workers.some((worker) => worker.workerId === id)) setSelection(hubTarget());
-  }, [selection, setSelection, spaces, workers]);
+  }, [selection, setSelection, spaces, workers, listLoading, summaries, pendingWrites]);
 
   // Selection changes clear the previous record. A refresh keeps the mounted
   // editor and its draft intact while reading the latest detail.
@@ -346,6 +345,9 @@ export function PromptsModal({
       detailTokenRef.current += 1;
       setDetailLoading(false);
       setRecord(null);
+      if (target.kind === "named") {
+        setSelection(hubTarget());
+      }
       return true;
     } catch (error: unknown) {
       if (selectionRef.current?.id === targetId) {

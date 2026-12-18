@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ArrowLeft, ArrowUpRight, ChevronDown, ListFilter, Mail, MailOpen } from "lucide-react";
-import type { SnapshotTaskSummary, WorkerRecord } from "../api/types";
+import type { AnswerInboxRequest, InboxMessage, SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { formatCompactDateTime, formatTimestamp } from "../format";
 import { markdownParagraphs } from "../model/triage";
 import { workerOsFamily } from "../model/workerInventory";
@@ -14,8 +14,20 @@ import { WorkerMark } from "./workers/WorkerMark";
 import { useReportPosition } from "./taskDetail/useReportPosition";
 import { MarkdownText } from "./taskDetail/MarkdownText";
 
+type InboxState = ReturnType<typeof useInbox>;
+type InboxProp = Omit<
+  InboxState,
+  "hasPendingDecisions" | "summaryByTask" | "decisionAction" | "answerMessage" | "withdrawMessage"
+> &
+  Partial<
+    Pick<
+      InboxState,
+      "hasPendingDecisions" | "summaryByTask" | "decisionAction" | "answerMessage" | "withdrawMessage"
+    >
+  >;
+
 interface Props {
-  inbox: ReturnType<typeof useInbox>;
+  inbox: InboxProp;
   workers: readonly WorkerRecord[];
   tasks: readonly SnapshotTaskSummary[];
   connected: boolean;
@@ -25,11 +37,42 @@ interface Props {
   children?: ReactNode;
 }
 
+function decisionStateOf(message: InboxMessage): "pending" | "answered" | "withdrawn" | null {
+  if (!message.decision) return null;
+  if (message.answer) return "answered";
+  if (message.withdrawnAtMs != null) return "withdrawn";
+  return "pending";
+}
+
+function appendOutcomeLabel(outcome: string): string {
+  switch (outcome) {
+    case "accepted": return "Append accepted";
+    case "rejected": return "Append rejected";
+    case "unsupported": return "Append unsupported";
+    case "unavailable": return "Append unavailable";
+    case "uncertain": return "Append uncertain";
+    default: return outcome;
+  }
+}
+
 export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, onOpenTask, onClose, children }: Props) {
-  const { messages: loaded, marker, loading, error, hasMore, load, toggleRead } = inbox;
+  const {
+    messages: loaded,
+    marker,
+    loading,
+    error,
+    hasMore,
+    load,
+    toggleRead,
+    decisionAction,
+    answerMessage,
+    withdrawMessage,
+  } = inbox;
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
+  const [selectedChoiceId, setSelectedChoiceId] = useState<string | null>(null);
+  const [freeTextAnswer, setFreeTextAnswer] = useState("");
   const split = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLElement>(null);
   const reader = useRef<HTMLDivElement>(null);
@@ -65,8 +108,31 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
     return [heading, body].filter(Boolean).join(" · ").slice(0, 240);
   }), [messages]);
   const busy = marker !== null && !marker.error;
+  const decisionBusy = decisionAction != null && !decisionAction.error;
   const unread = current?.readAtMs === null;
   const markerError = current && marker?.id === current.id && marker.read === unread ? marker.error : null;
+  const decisionError = current && decisionAction?.id === current.id ? decisionAction.error ?? null : null;
+
+  useEffect(() => {
+    setSelectedChoiceId(null);
+    setFreeTextAnswer("");
+  }, [current?.id]);
+
+  async function submitDecision(message: InboxMessage) {
+    if (!connected || decisionBusy || !answerMessage) return;
+    const trimmed = freeTextAnswer.trim();
+    const payload: AnswerInboxRequest | null = selectedChoiceId
+      ? { choiceId: selectedChoiceId }
+      : trimmed
+        ? { text: trimmed }
+        : null;
+    if (!payload) return;
+    const ok = await answerMessage(message, payload);
+    if (ok) {
+      setSelectedChoiceId(null);
+      setFreeTextAnswer("");
+    }
+  }
 
   function nextUnread() {
     return messages[index + 1]?.id ?? messages[index - 1]?.id ?? null;
@@ -163,7 +229,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
           {!findUnread && more}
         </div>
       ) : (
-        <div ref={split} className="inbox-split" data-reading={reading || undefined}>
+        <div ref={split} className="inbox-split" data-reading={reading || undefined} inert={children ? true : undefined}>
           <nav className="inbox-list" ref={list} aria-label="Messages" onKeyDown={event => {
             if (!isPlainKey(event)) return;
             const key = event.key.toLowerCase();
@@ -180,13 +246,19 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
           }}>
             {messages.map((message, i) => {
               const title = taskTitle(message.taskId);
+              const dState = decisionStateOf(message);
               return <button type="button" data-message="" key={message.id} aria-current={message.id === current.id || undefined}
                 tabIndex={message.id === current.id ? 0 : -1}
-                data-unread={message.readAtMs === null || undefined} onClick={() => select(message.id)}>
+                data-unread={message.readAtMs === null || undefined}
+                data-decision={dState ?? undefined}
+                onClick={() => select(message.id)}>
                 <span className="inbox-sender truncate" title={title}>{title}</span>
                 <time className="tabular" title={formatTimestamp(message.createdAtMs)}>{formatCompactDateTime(message.createdAtMs)}</time>
                 <span className="inbox-byline">
                   {attribution(message.senderWorkerId)}
+                  {dState === "pending" && <span className="inbox-decision-pill" data-state="pending">Decision</span>}
+                  {dState === "answered" && <span className="inbox-decision-pill" data-state="answered">Answered</span>}
+                  {dState === "withdrawn" && <span className="inbox-decision-pill" data-state="withdrawn">Withdrawn</span>}
                   {unreadOnly && message.readAtMs !== null && <span>Read</span>}
                 </span>
                 <span className="inbox-preview">{message.readAtMs === null && <span className="visually-hidden">Unread · </span>}{previews[i]}</span>
@@ -202,7 +274,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
                 <span className="truncate">{taskTitle(current.taskId)}</span>
                 <ArrowUpRight size={15} aria-hidden />
               </button>
-              <Popover className="inbox-details" label="Message details" trigger={
+              <Popover align="start" className="inbox-details" label="Message details" trigger={
                 <button className="inbox-identity" type="button">
                   {attribution(current.senderWorkerId)}
                   <ChevronDown size={13} aria-hidden />
@@ -237,6 +309,124 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
                 if (event.key === "ArrowUp" || event.key === "ArrowDown") event.stopPropagation();
               }}>
               <MarkdownText markdown={current.markdown} />
+              {current.decision && (
+                <section className="inbox-decision-panel" aria-label="Decision request">
+                  {current.answer ? (
+                    <div className="inbox-decision-receipt">
+                      <div className="inbox-decision-head">
+                        <strong>Answered</strong>
+                        <span
+                          className="inbox-append-outcome"
+                          data-outcome={current.answer.appendResult.outcome}
+                        >
+                          {appendOutcomeLabel(current.answer.appendResult.outcome)}
+                          {current.answer.appendResult.reason ? ` · ${current.answer.appendResult.reason}` : ""}
+                        </span>
+                      </div>
+                      <p className="inbox-decision-answer">
+                        {current.answer.choiceId
+                          ? current.decision.choices.find((c) => c.id === current.answer?.choiceId)?.label ?? current.answer.choiceId
+                          : current.answer.text}
+                      </p>
+                      <p className="inbox-decision-meta">
+                        {current.answer.answeredBy.kind === "admin"
+                          ? "Admin"
+                          : `Worker ${current.answer.answeredBy.workerId}`}
+                        {" · "}
+                        {formatTimestamp(current.answer.answeredAtMs)}
+                      </p>
+                    </div>
+                  ) : current.withdrawnAtMs != null ? (
+                    <div className="inbox-decision-receipt">
+                      <div className="inbox-decision-head">
+                        <strong>Decision withdrawn</strong>
+                      </div>
+                      <p className="inbox-decision-meta">{formatTimestamp(current.withdrawnAtMs)}</p>
+                    </div>
+                  ) : (
+                    <form
+                      className="inbox-decision-form"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        void submitDecision(current);
+                      }}
+                    >
+                      <div className="inbox-decision-head">
+                        <strong>Decision required</strong>
+                        <span className="text-muted">One-shot response forwarded to originating Task</span>
+                      </div>
+                      {current.decision.choices.length > 0 && (
+                        <div className="inbox-choice-list" role="radiogroup" aria-label="Decision choices">
+                          {current.decision.choices.map((choice) => {
+                            const active = selectedChoiceId === choice.id;
+                            return (
+                              <button
+                                key={choice.id}
+                                type="button"
+                                role="radio"
+                                aria-checked={active}
+                                className="inbox-choice-btn"
+                                data-selected={active || undefined}
+                                disabled={!connected || decisionBusy}
+                                onClick={() => {
+                                  setSelectedChoiceId(active ? null : choice.id);
+                                  if (!active) setFreeTextAnswer("");
+                                }}
+                              >
+                                <span>{choice.label}</span>
+                                <span className="mono text-muted">{choice.id}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                      <label className="visually-hidden" htmlFor="inbox-decision-text">
+                        Free-text response
+                      </label>
+                      <textarea
+                        id="inbox-decision-text"
+                        className="input inbox-decision-textarea"
+                        rows={2}
+                        placeholder={
+                          current.decision.choices.length > 0
+                            ? "Or write a custom response instead of picking a choice…"
+                            : "Write a response to forward to the originating Task…"
+                        }
+                        value={freeTextAnswer}
+                        disabled={!connected || decisionBusy}
+                        onChange={(event) => {
+                          setFreeTextAnswer(event.target.value);
+                          if (event.target.value.trim()) setSelectedChoiceId(null);
+                        }}
+                      />
+                      {decisionError && (
+                        <p className="alert alert-error" role="alert">
+                          {decisionError}
+                        </p>
+                      )}
+                      <div className="inbox-decision-actions">
+                        <button
+                          type="submit"
+                          className="button button-primary button-sm"
+                          disabled={!connected || decisionBusy || (!selectedChoiceId && !freeTextAnswer.trim())}
+                        >
+                          {decisionBusy && decisionAction?.kind === "answer" ? "Submitting…" : "Submit answer"}
+                        </button>
+                        {withdrawMessage && (
+                          <button
+                            type="button"
+                            className="button button-sm button-ghost"
+                            disabled={!connected || decisionBusy}
+                            onClick={() => void withdrawMessage(current)}
+                          >
+                            {decisionBusy && decisionAction?.kind === "withdraw" ? "Withdrawing…" : "Withdraw"}
+                          </button>
+                        )}
+                      </div>
+                    </form>
+                  )}
+                </section>
+              )}
             </div>
           </article>
         </div>

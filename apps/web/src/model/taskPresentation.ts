@@ -234,7 +234,7 @@ function buildSignal(
           ? "Claim protected until safe release"
           : null;
       const tokens = [
-        noteworthy && task.cancelState !== "uncertain" ? answer : null,
+        noteworthy ? answer : null,
         protectedClaim,
         elapsed,
       ].filter((part): part is string => Boolean(part));

@@ -1,12 +1,15 @@
-import { useRef } from "react";
+import { useRef, type RefObject } from "react";
 import { ArrowDown, ChevronRight, Copy, Fingerprint, ListChecks } from "lucide-react";
-import type { TaskRecord } from "../../api/types";
+import type { HubClient } from "../../api/client";
+import type { RoundSummary, TaskRecord } from "../../api/types";
 import { formatCompactDateTime, formatDuration, formatTimestamp } from "../../format";
 import { roundOutcomeLabel } from "../../model/taskRounds";
 import { RoundUsage } from "./TokenUsage";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
+import type { ActivityHint } from "../../state/useTaskActivity";
 import type { useRoundDetail } from "../../state/useRoundHistory";
 import { DetailSection } from "./DetailSection";
+import { InlineExecutionDetails } from "./InlineExecutionDetails";
 import { MarkdownText } from "./MarkdownText";
 import { PlanSection } from "./ExecutionPlan";
 
@@ -14,10 +17,16 @@ function RoundDetailView({
   task,
   read,
   available,
+  rounds,
+  clientRef,
+  activityHint,
   onLatest,
   onCopyText,
 }: {
   readonly task: TaskRecord;
+  readonly rounds?: readonly RoundSummary[];
+  readonly clientRef?: RefObject<HubClient | null>;
+  readonly activityHint?: ActivityHint | null;
   readonly onLatest?: () => void;
   readonly onCopyText: (label: string, text: string) => void;
   readonly read: ReturnType<typeof useRoundDetail>;
@@ -133,15 +142,41 @@ function RoundDetailView({
       {resultFirst && detail.progress !== null && (
         <div className="round-plan-target" ref={steps} tabIndex={-1}>{plan}</div>
       )}
+      {clientRef && task.activityCount > 0 && (
+        <DetailSection title="Activity" label={`Round ${detail.number} activity`} className="round-activity">
+          <InlineExecutionDetails
+            task={task}
+            rounds={rounds ?? []}
+            clientRef={clientRef}
+            activityHint={activityHint}
+            round={detail.number}
+            groupNative
+            onCopyText={onCopyText}
+          />
+        </DetailSection>
+      )}
     </div>
   );
 }
 
-export function RoundHistoryView({ task, read, available, selectedNumber, onLatest, onCopyText }: {
+export function RoundHistoryView({
+  task,
+  read,
+  available,
+  selectedNumber,
+  rounds,
+  clientRef,
+  activityHint,
+  onLatest,
+  onCopyText,
+}: {
   task: TaskRecord;
   read: ReturnType<typeof useRoundDetail>;
   available: boolean;
   selectedNumber: number;
+  rounds?: readonly RoundSummary[];
+  clientRef?: RefObject<HubClient | null>;
+  activityHint?: ActivityHint | null;
   onLatest: () => void;
   onCopyText: (label: string, text: string) => void;
 }) {
@@ -154,6 +189,9 @@ export function RoundHistoryView({ task, read, available, selectedNumber, onLate
         task={task}
         read={read}
         available={available}
+        rounds={rounds}
+        clientRef={clientRef}
+        activityHint={activityHint}
         onLatest={selectedNumber !== task.rounds.observed ? onLatest : undefined}
         onCopyText={onCopyText}
       />

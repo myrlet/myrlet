@@ -7,22 +7,22 @@
  * set status; selecting it previews that scope's single Prompt.
  */
 
-import { Globe, Folder, Server } from "lucide-react";
+import { FileText, Globe, Folder, Server } from "lucide-react";
 
 import type { PromptSummary, WorkerRecord } from "../../api/types";
 import { workerLabel } from "../../model/workerPresence";
 import type { TaskSpaceSummary } from "../../model/taskSpaces";
 
-export type ScopeKind = "hub" | "space" | "worker";
+export type ScopeKind = "hub" | "space" | "worker" | "named";
 
-/** One selectable scope: the Hub, one Space, or one Worker. */
+/** One selectable Prompt: Hub, Space, Worker, or an independent named key. */
 export interface ScopeTarget {
-  /** The Prompt ID: `hub`, `space:<spaceId>`, or `worker:<workerId>`. */
+  /** The Prompt ID: `hub`, `space:<spaceId>`, `worker:<workerId>`, or a named key. */
   readonly id: string;
   readonly kind: ScopeKind;
   /** The name rendered as the scope's identity. */
   readonly label: string;
-  /** The Prompt name the Hub would report (`myrlet`, the Space id, or the Worker id). */
+  /** The Prompt name the Hub reports (`myrlet`, Space id, Worker id, or named key). */
   readonly promptName: string;
 }
 
@@ -51,6 +51,7 @@ const SCOPE_ICONS = {
   hub: Globe,
   space: Folder,
   worker: Server,
+  named: FileText,
 } as const;
 
 function ScopeRow({ target, summary, unsaved, selection, onSelect }: ScopeRowProps) {
@@ -97,6 +98,9 @@ export function PromptScopeTree({
   onSelect,
 }: PromptScopeTreeProps) {
   const hub: ScopeTarget = { id: "hub", kind: "hub", label: "Hub", promptName: "myrlet" };
+  const namedPrompts = Array.from(configured.values()).filter(
+    (item) => item.id !== "hub" && !item.id.startsWith("space:") && !item.id.startsWith("worker:"),
+  );
 
   return (
     <nav className="prompts-tree" aria-label="Prompt scopes">
@@ -171,6 +175,38 @@ export function PromptScopeTree({
                   <ScopeRow
                     target={target}
                     summary={configured.get(target.id) ?? null}
+                    unsaved={unsavedScopes?.has(target.id) ?? false}
+                    selection={selection}
+                    onSelect={onSelect}
+                  />
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      <section className="prompts-section" aria-label="Named prompts">
+        <header className="prompts-section-head">
+          <span className="prompts-section-title">Named</span>
+          <span className="prompts-scope-group-count tabular">{namedPrompts.length}</span>
+        </header>
+        {namedPrompts.length === 0 ? (
+          <p className="prompts-tree-none">No named Prompts</p>
+        ) : (
+          <ul className="prompts-scope-list">
+            {namedPrompts.map((item) => {
+              const target: ScopeTarget = {
+                id: item.id,
+                kind: "named",
+                label: item.name || item.id,
+                promptName: item.id,
+              };
+              return (
+                <li key={target.id}>
+                  <ScopeRow
+                    target={target}
+                    summary={item}
                     unsaved={unsavedScopes?.has(target.id) ?? false}
                     selection={selection}
                     onSelect={onSelect}

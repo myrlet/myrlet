@@ -121,30 +121,30 @@ describe("Atlas Task card information allocation", () => {
     }) });
     const view = renderCard(task);
     expect(textOf(view.container, ".triage-rounds")).toBe("9 rounds");
-    expect(view.getByText("1.7M tok").parentElement?.title).toContain("1,749,027 reported tokens");
-    expect(view.container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("1,749,027 reported tokens");
+    expect(view.getByText("176M tok").parentElement?.title).toContain("175,989,539 reported tokens");
+    expect(view.container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("175,989,539 reported tokens");
     const card = (zoom: number) => <TaskCard presentation={selectTaskPresentation(task)} density={densityFor(zoom)} summaryOnly />;
     for (const zoom of [1, 1.15, 1.5]) {
       view.rerender(card(zoom));
       expect(view.container.querySelectorAll(".triage-rounds")).toHaveLength(1);
-      expect(view.getAllByText("1.7M tok")).toHaveLength(1);
+      expect(view.getAllByText("176M tok")).toHaveLength(1);
     }
     view.rerender(card(.45));
-    expect(view.queryByText("1.7M tok")).toBeNull();
+    expect(view.queryByText("176M tok")).toBeNull();
   });
 
-  it("distinguishes a measured zero from unreported or cache-only usage", () => {
-    const card = (inputTokens: number | null) => cardElement(makeSnapshot("cache", {
+  it("distinguishes a measured zero from unreported usage and includes cache totals", () => {
+    const card = (inputTokens: number | null, cacheReadTokens: number | null = 500_000) => cardElement(makeSnapshot("cache", {
       status: "idle", rounds: emptyRoundStats({ usage: {
-        inputTokens, outputTokens: null, reasoningTokens: null, cacheReadTokens: 500_000, cacheWriteTokens: null,
+        inputTokens, outputTokens: null, reasoningTokens: null, cacheReadTokens, cacheWriteTokens: null,
       } }),
     }), false);
-    const view = render(card(null));
+    const view = render(card(null, null));
     expect(view.container.querySelector(".triage-metrics")).toBeNull();
-    view.rerender(card(0));
+    view.rerender(card(0, null));
     expect(view.getByText("0 tok")).toBeTruthy();
-    view.rerender(card(654_578));
-    expect(view.getByText("654.6K tok")).toBeTruthy();
+    view.rerender(card(654_578, 500_000));
+    expect(view.getByText("1.2M tok")).toBeTruthy();
   });
 
   it("adds real metrics and a step note as a live card gains room, and removes them on zoom out", () => {

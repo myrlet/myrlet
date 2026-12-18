@@ -94,7 +94,7 @@
   --z-toast: 80;
 
   /* Theme-invariant aliases (resolve against the active palette). ----- */
-  --atlas-edge-dependency: var(--text-secondary);
+  --atlas-edge-dependency: #5a6678;
   --atlas-running-blue: var(--status-dispatched-fg);
 }
 
@@ -106,7 +106,7 @@
   color-scheme: light;
 
   /* Surfaces: a cool paper canvas lifts white Task cards a full tonal step. */
-  --bench-raised: #fff; --card-line: #e5e7eb; --bg-canvas: #f4f6f9; --bg-surface: #ffffff; --task-surface: #ffffff; --bg-well: #eef1f6; --bg-hover: #f0f3f7;
+  --bench-raised: #fff; --card-line: #8792a2; --bg-canvas: #f4f6f9; --bg-surface: #ffffff; --task-surface: #ffffff; --bg-well: #eef1f6; --bg-hover: #f0f3f7;
   --bg-active: #e7ebf1; --bg-selected: #f3f1ff; --bg-overlay: rgba(0, 0, 0, 0.35); --bg-raised: #fff; --selection-ring: #7468c5;
 
   /* Borders: gentle slate steps, present enough to hold adjacent cards apart. */
@@ -184,7 +184,7 @@
   :root:not([data-theme="light"]) {
     color-scheme: dark;
 
-    --bench-raised: #1a1d24; --card-line: #252934; --bg-canvas: #0b0c0f; --bg-surface: #181c24; --task-surface: #14171d; --bg-well: #20252f; --bg-hover: #272e39;
+    --bench-raised: #1a1d24; --card-line: #5a6478; --bg-canvas: #0b0c0f; --bg-surface: #181c24; --task-surface: #14171d; --bg-well: #20252f; --bg-hover: #272e39;
     --bg-active: #1d232e; --bg-selected: #1b1e36; --bg-overlay: rgba(0, 0, 0, 0.50); --bg-raised: #242a35; --selection-ring: #9698c9;
 
     --border-subtle: #232936; --border-default: #2c3443; --border-strong: #3c4658;
@@ -238,7 +238,7 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --bench-raised: #1a1d24; --card-line: #252934; --bg-canvas: #0b0c0f; --bg-surface: #181c24; --task-surface: #14171d; --bg-well: #20252f; --bg-hover: #272e39;
+  --bench-raised: #1a1d24; --card-line: #5a6478; --bg-canvas: #0b0c0f; --bg-surface: #181c24; --task-surface: #14171d; --bg-well: #20252f; --bg-hover: #272e39;
   --bg-active: #1d232e; --bg-selected: #1b1e36; --bg-overlay: rgba(0, 0, 0, 0.50); --bg-raised: #242a35; --selection-ring: #9698c9;
 
   --border-subtle: #232936; --border-default: #2c3443; --border-strong: #3c4658;

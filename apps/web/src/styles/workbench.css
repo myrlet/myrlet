@@ -124,6 +124,7 @@
   min-width: 0;
   overflow: auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   padding: 0;
   display: block;
 }
