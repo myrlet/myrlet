@@ -139,13 +139,16 @@ test('the public site uses one teal accent in both themes', async () => {
   assert.doesNotMatch(css, /#5b4fcf/);
 });
 
-test('the four landing page controls match the reading order and have accessible names', async () => {
+test('landing page links and controls follow the full chapter sequence', async () => {
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
   const chapters = [...html.matchAll(/<section [^>]*id="([^"]+)"[^>]*>/g)];
   const pager = html.match(/<nav class="pager"[^>]*>([\s\S]*?)<\/nav>/);
   assert.ok(pager);
   const buttons = [...pager[1].matchAll(/<a [^>]*href="#([^"]+)"[^>]*>/g)];
-  assert.equal(chapters.length, 4);
+  const ids = ['gather', 'native', 'machines', 'away', 'agent-handoff'];
+  assert.deepEqual(chapters.map(section => section[1]), ids);
+  const next = [...html.matchAll(/<a class="text-link" href="#([^"]+)"/g)];
+  assert.deepEqual(next.map(link => link[1]), ids.slice(1));
   assert.deepEqual(buttons.map(link => link[1]), chapters.map(section => section[1]));
   for (const [tag] of buttons) assert.match(tag, /aria-label="[^"]+"/);
   for (const [tag] of chapters) {
@@ -154,20 +157,38 @@ test('the four landing page controls match the reading order and have accessible
   }
 });
 
-test('landing page connects each handoff to its result and includes a static setup path', async () => {
+test('landing page offers a direct setup path and all prompt presets', async () => {
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
   function choices(id) {
     const select = html.match(new RegExp(`<select id="${id}"[^>]*>([\\s\\S]*?)</select>`));
     assert.ok(select, `missing ${id} selector`);
     return [...select[1].matchAll(/<option value="([^"]+)"/g)].map(match => match[1]);
   }
-  assert.deepEqual(choices('example'), ['code', 'research', 'operations']);
+  const cover = html.match(/<section id="gather"[\s\S]*?<\/section>/);
+  assert.ok(cover);
+  assert.match(cover[0], /href="#agent-handoff"/);
   assert.deepEqual(choices('preset'), ['local', 'docker', 'audit', 'skill']);
   assert.match(html, /<pre id="prompt-text">[^<]+getting-started\.md/);
   assert.match(html, /href="\.\/docs\/"/);
   assert.match(html, /href="\.\/docs\/zh\/"/);
   assert.match(html, /<div class="stage" aria-hidden="true">\s*<svg [^>]*><use href="#myrlet-mark"/);
   assert.doesNotMatch(html, /type="range"/);
+});
+
+test('README themes and social card reference published artwork', async () => {
+  const readme = await readFile(new URL('../../README.md', import.meta.url), 'utf8');
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const config = JSON.parse(await readFile(new URL('../docs-config.json', import.meta.url), 'utf8'));
+  for (const theme of ['light', 'dark']) {
+    const file = `assets/brand/readme-${theme}.png`;
+    assert.ok(readme.includes(`media="(prefers-color-scheme: ${theme})" srcset="${file}"`), file);
+    await readFile(new URL(`../../${file}`, import.meta.url));
+  }
+  assert.ok(readme.includes('src="assets/brand/readme-light.png"'), 'Missing README banner fallback');
+  const card = await readFile(new URL('../assets/myrlet-social.png', import.meta.url));
+  assert.ok(html.includes(`property="og:image" content="${config.siteOrigin}/assets/myrlet-social.png"`));
+  assert.ok(html.includes(`property="og:image:width" content="${card.readUInt32BE(16)}"`));
+  assert.ok(html.includes(`property="og:image:height" content="${card.readUInt32BE(20)}"`));
 });
 
 test('a titled Markdown link keeps the title out of its href', () => {
