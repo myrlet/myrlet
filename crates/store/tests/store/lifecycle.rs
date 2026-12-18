@@ -1090,3 +1090,170 @@ async fn interrupted_does_not_satisfy_an_idle_dependency() {
         protocol::TaskState::Execution(TaskStatus::Queued)
     );
 }
+
+#[tokio::test]
+async fn terminated_settlement_marks_task_failed_and_blocks_dependents() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let crashed = submit(&store, "crashed", definition("crashed")).await;
+    let finished_dep = submit(&store, "finished-dep", {
+        let mut d = definition("finished-dep");
+        d.dependencies = vec![protocol::Dependency::finished(crashed.id.clone())];
+        d
+    })
+    .await;
+    let idle_dep = submit(&store, "idle-dep", {
+        let mut d = definition("idle-dep");
+        d.dependencies = vec![protocol::Dependency::idle(crashed.id.clone())];
+        d
+    })
+    .await;
+    store
+        .claim_task(worker(), claim(&crashed.id), T0)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(worker(), crashed.id.clone(), begin_first(T0), T0)
+        .await
+        .unwrap();
+    let (_, events) = store
+        .report_lifecycle(
+            worker(),
+            crashed.id.clone(),
+            settle_event(2, 1, RoundEndReason::Terminated, T0 + 10),
+            T0 + 10,
+        )
+        .await
+        .unwrap();
+    let failed = store.get_task(crashed.id.clone()).await.unwrap();
+    assert_eq!(
+        failed.state,
+        protocol::TaskState::Execution(TaskStatus::Failed)
+    );
+    assert_eq!(failed.terminal_at_ms, Some(T0 + 10));
+    assert_eq!(failed.finished_at_ms, None);
+    assert_eq!(
+        failed.claim_released_at_ms, None,
+        "the failed Task keeps its claim until Finish proves the process gone"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| event.kind == "task.lifecycle" && event.payload["status"] == "failed"),
+        "entering failed emits a visible status-change event: {events:?}"
+    );
+    let round = store.task_round(crashed.id.clone(), 1).await.unwrap();
+    assert_eq!(round.summary.reason, Some(RoundEndReason::Terminated));
+
+    for dependent in [finished_dep.id.clone(), idle_dep.id.clone()] {
+        let held = store.get_task(dependent.clone()).await.unwrap();
+        assert_eq!(
+            held.state,
+            protocol::TaskState::Execution(TaskStatus::Held),
+            "a failed prerequisite never releases its dependents"
+        );
+        assert_eq!(held.blocked_by.len(), 1);
+        assert_eq!(held.blocked_by[0].task_id, crashed.id);
+        assert_eq!(held.blocked_by[0].status, TaskStatus::Failed);
+        let eligibility = store.task_eligibility(dependent).await.unwrap();
+        assert!(!eligibility.claimable);
+        assert_eq!(eligibility.blocked_by[0].status, TaskStatus::Failed);
+    }
+
+    store
+        .report_lifecycle(worker(), crashed.id.clone(), finish_at(3, T0 + 11), T0 + 11)
+        .await
+        .unwrap();
+    let after_finish = store.get_task(crashed.id).await.unwrap();
+    assert_eq!(
+        after_finish.state,
+        protocol::TaskState::Execution(TaskStatus::Failed),
+        "Finish releases the claim without overwriting the failed status"
+    );
+    assert_eq!(after_finish.terminal_at_ms, Some(T0 + 10));
+    assert_eq!(after_finish.finished_at_ms, None);
+    assert_eq!(after_finish.claim_released_at_ms, Some(T0 + 11));
+
+    let stats = store.stats(HashSet::new(), T0 + 12).await.unwrap();
+    assert_eq!(stats.tasks.failed, 1);
+    assert_eq!(stats.tasks.finished, 0);
+    assert_eq!(stats.totals.tasks, 3);
+}
+
+#[tokio::test]
+async fn terminated_second_manual_round_marks_failed_and_preserves_round_one_result() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let id = submit(&store, "manual-crash", manual_definition("manual-crash"))
+        .await
+        .id;
+    store.claim_task(worker(), claim(&id), T0).await.unwrap();
+    store
+        .report_lifecycle(worker(), id.clone(), begin_first(T0), T0)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(worker(), id.clone(), settle_idle(2, 1, T0 + 1), T0 + 1)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_task(id.clone()).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Idle)
+    );
+    store
+        .record_round_result(
+            worker(),
+            id.clone(),
+            1,
+            protocol::RoundResultReport {
+                observed_at_ms: T0 + 1,
+                text: Some("round one output".into()),
+                usage: None,
+            },
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(
+            worker(),
+            id.clone(),
+            begin(3, 2, Some("req-2"), T0 + 2),
+            T0 + 2,
+        )
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(
+            worker(),
+            id.clone(),
+            settle_event(4, 2, RoundEndReason::Terminated, T0 + 3),
+            T0 + 3,
+        )
+        .await
+        .unwrap();
+    let failed = store.get_task(id.clone()).await.unwrap();
+    assert_eq!(
+        failed.state,
+        protocol::TaskState::Execution(TaskStatus::Failed)
+    );
+    assert_eq!(failed.terminal_at_ms, Some(T0 + 3));
+    assert_eq!(failed.finished_at_ms, None);
+    let round_one = store.task_round(id.clone(), 1).await.unwrap();
+    assert_eq!(round_one.result.as_deref(), Some("round one output"));
+
+    // A business retry may link a failed source Task.
+    let mut retry = manual_definition("manual-crash-retry");
+    retry.source_task_id = Some(id.clone());
+    let replacement = submit(&store, "manual-crash-retry", retry).await;
+    assert_eq!(
+        replacement.task.source_task_id.as_ref(),
+        Some(&id),
+        "retry records the failed Task as sourceTaskId"
+    );
+    assert_eq!(
+        store.get_task(id).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Failed),
+        "retry never mutates the failed source"
+    );
+}

@@ -91,7 +91,7 @@ myrlet --json show '<task-id>'
 
 用 `myrlet --json watch` 订阅更新。它在每次连接建立时打印一份新的 Snapshot，然后输出变更提示。每次连接后都要重新读取关注的任务。SSE 通知可能丢失，请通过 HTTP 查询确认最新状态。
 
-对已知的一批任务，用 `myrlet --json watch '<task-a>' '<task-b>' --timeout 600` 等待。任一命名任务进入 `finished` 或 `cancelled`（协调任务为派生的 `finished`）时，它打印一个决策对象并以 `0` 退出，未确认的 ID 留在 `remaining`。到达截止时间则以 `8` 退出并输出 `outcome: "timeout"`。具体模式见 [CLI 参考 — Watch](../../../skills/myrlet/references/cli.md#watch)。
+对已知的一批任务，用 `myrlet --json watch '<task-a>' '<task-b>' --timeout 600` 等待。任一命名任务进入终态 `finished`、`failed` 或 `cancelled`（协调任务为派生的 `finished`）时，它打印一个决策对象并以 `0` 退出，未确认的 ID 留在 `remaining`。到达截止时间则以 `8` 退出并输出 `outcome: "timeout"`。具体模式见 [CLI 参考 — Watch](../../../skills/myrlet/references/cli.md#watch)。
 
 对于交互边界，等待你真正需要的事实，而不是轮询短暂状态。省略任务 ID 可以监视可见的整个任务集合，因此等待开始后才知道 ID 的任务或 Round 也能唤醒：
 
@@ -159,7 +159,7 @@ myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
 - 用 `myrlet --json submit --file group.json` 提交 `{"kind":"coordination","title":"验证"}`。协调任务的状态由子任务决定，执行任务由领取它的 Worker 报告结束。
 - 任务 owner 分配是协调元数据，不是授权边界：Owner 层级 Worker 和 Admin 可以协调任何任务，`createdByWorkerId` 是不可变的创建者来源。用 `myrlet take <task-id>` 取得所有权；参见 [任务所有权](../../architecture/authorization.md#task-ownership)。
 - 只要仍是同一项持续工作，就在一个 Task 内跨 Round 推进。只有确实需要独立的、具有全新原生执行的工作时，才用新的 `submit --source-task-id <task-id>`；要重新运行完全相同的定义，使用 `myrlet retry <task-id>`。复制或重试绝不取消或覆盖源任务。
-- 任务 `finished` 后，在假设 Slot 可复用前核对 `claimReleasedAtMs`。仅 `cancelled` 会保留 claim，直到 Worker 确认 Finish。
+- 任务 `finished`、`failed` 或 `cancelled` 后，在假设 Slot 可复用前核对 `claimReleasedAtMs`。`cancelled` 和 `failed` 会保留 claim，直到 Worker 确认 Finish。
 - 绝不要假设断开的 Worker 已停止执行。
 
 ### 9. 运行开发与审查循环
@@ -223,7 +223,7 @@ myrlet --json close <修复 ID> 和 myrlet --json close <评审 ID>，继续等�
 - **`append` 返回 `roundMismatch`**：任务已越过你用 `--after-round` 保护的 Round。重读 `rounds` 和 `show --round` 后再决定。没有应用任何内容。
 - **`append` 或 `close` 返回 `taskNotLive`**：当前连接无法证明实时控制通道。不要把这一点当作进程已停止的证据；检查连接性、最后结算的 Round 和 Activity，然后等待或提交独立的后续任务。
 - **Worker 离线或缺少 Progress**：缺少 Progress 不是失败或终止。检查任务的 `updatedAtMs` 和 `activityCount`（`myrlet --json show <task-id>`），或读取 Activity 时间线（`myrlet --json activity <task-id>`），然后决定是等待、取消，还是创建一个单独的重试任务。
-- **取消**：`cancelled` 对任务立即成为终态，不证明远程进程或副作用已停止。它之后也绝不会变成 `finished`，claim 会保留到 Worker 确认 Finish。
+- **取消与失败**：`cancelled` 和 `failed` 对任务立即成为终态，不证明远程进程或副作用已停止。它们之后也绝不会变成 `finished`，claim 会保留到 Worker 确认 Finish。`failed` 记录已观测到的异常终止（`reason=terminated`），其下游依赖保持 `held`。
 
 ## 低噪 Owner 协调与 Space 协作
 

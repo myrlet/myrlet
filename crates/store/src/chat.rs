@@ -163,7 +163,7 @@ fn resolve_mention(
                 .query_row(
                     "SELECT id, status FROM tasks WHERE space_id = ?1 AND handle = ?2 \
                      ORDER BY CASE WHEN status IS NOT NULL \
-                                        AND status NOT IN ('finished', 'cancelled') \
+                                        AND status NOT IN ('finished', 'failed', 'cancelled') \
                                    THEN 0 ELSE 1 END, created_at_ms DESC, id DESC LIMIT 1",
                     params![space_id.as_str(), handle.as_str()],
                     |row| Ok((row.get(0)?, row.get(1)?)),

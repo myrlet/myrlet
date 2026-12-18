@@ -1,4 +1,4 @@
-//! Durable Task domain types: the nine-state lifecycle, immutable definition, and Hub record.
+//! Durable Task domain types: the ten-state lifecycle, immutable definition, and Hub record.
 //!
 //! A Task carries its own claim (Worker, Slot, Executor kind, cancel state), its derived
 //! Round aggregates, its Result deliverable, and its run record (`task-model.md`). Rounds
@@ -170,11 +170,12 @@ impl TaskState {
     }
 }
 
-/// The nine Hub-owned Task states; no success/failure verdict.
+/// The ten Hub-owned Task states. `finished` is ordinary completion, `failed` is an abnormal
+/// termination, and `cancelled` is explicit cancellation; none is a success/failure verdict.
 ///
 /// `draft | held | queued` are the unclaimed lifecycle; `starting | running | idle |
 /// closing` are the claimed execution lifecycle, each backed by a serialized Worker
-/// lifecycle report; `finished | cancelled` are terminal. Coordination groups keep their
+/// lifecycle report; `finished | failed | cancelled` are terminal. Coordination groups keep their
 /// own derived state and never enter this enum's execution states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -187,15 +188,16 @@ pub enum TaskStatus {
     Idle,
     Closing,
     Finished,
+    Failed,
     Cancelled,
 }
 
 impl TaskStatus {
-    /// `finished` and `cancelled` never change again.
+    /// `finished`, `failed`, and `cancelled` never change again.
     ///
     /// A `draft` is not terminal: it can be edited, triggered, or cancelled.
     pub fn is_terminal(&self) -> bool {
-        matches!(self, Self::Finished | Self::Cancelled)
+        matches!(self, Self::Finished | Self::Failed | Self::Cancelled)
     }
 
     /// Whether this state holds the Task's one claim and Slot: `starting`, `running`,
@@ -216,7 +218,8 @@ impl TaskStatus {
     /// (`running`). A later Round, or Round 1 from a zero-Round `idle` Task with accepted
     /// idle input, begins directly from `idle`. An `idle` settlement returns a Manual Task
     /// to `idle` and moves an Auto Task to `closing`; an `interrupted` settlement returns
-    /// either policy to `idle`. An edit
+    /// either policy to `idle`, while a `terminated` settlement moves a `running` or
+    /// `closing` Task to the terminal `failed` state. An edit
     /// that makes a `queued` Task wait on a non-`finished` dependency moves it back to
     /// `held`. Cancellation is allowed from every non-terminal state and is never
     /// overwritten. Finish is reachable only from `starting` (no launch happened), `idle`,
@@ -239,9 +242,11 @@ impl TaskStatus {
                 | (Starting, Finished)
                 | (Running, Idle)
                 | (Running, Closing)
+                | (Running, Failed)
                 | (Idle, Running)
                 | (Idle, Closing)
                 | (Idle, Finished)
+                | (Closing, Failed)
                 | (Closing, Finished)
         )
     }
@@ -257,6 +262,7 @@ wire_tokens! {
         Idle => "idle",
         Closing => "closing",
         Finished => "finished",
+        Failed => "failed",
         Cancelled => "cancelled",
     }
 }
@@ -981,6 +987,7 @@ pub struct SubtreeCounts {
     pub idle: u64,
     pub closing: u64,
     pub finished: u64,
+    pub failed: u64,
     pub cancelled: u64,
 }
 
@@ -1014,7 +1021,7 @@ pub struct TaskRecord {
     pub created_by_worker_id: Option<WorkerId>,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
-    /// When the Hub first observed this Task terminal (`finished` or `cancelled`).
+    /// When the Hub first observed this Task terminal (`finished`, `failed`, or `cancelled`).
     ///
     /// `null` only for legacy rows that predate the lifecycle stamp; such a Task is never
     /// archived and never allows a Worker-local cleanup.
@@ -1026,7 +1033,7 @@ pub struct TaskRecord {
     #[serde(default)]
     pub archived_at_ms: Option<i64>,
     /// When the Hub stored `finished`; it never changes after the Task reaches `finished`,
-    /// and it stays `null` for a Task cancelled before it finished.
+    /// and it stays `null` for a Task that failed or was cancelled before it finished.
     pub finished_at_ms: Option<i64>,
     pub task: TaskDefinition,
     /// Dependencies that are not `finished`, with their status, in Task-ID order.
@@ -1193,7 +1200,10 @@ mod tests {
         assert_eq!(TaskStatus::Idle.as_str(), "idle");
         assert_eq!(TaskStatus::Closing.as_str(), "closing");
         assert_eq!(TaskStatus::Finished.as_str(), "finished");
+        assert_eq!(TaskStatus::Failed.as_str(), "failed");
         assert_eq!(TaskStatus::Cancelled.as_str(), "cancelled");
+        assert!(TaskStatus::Finished.is_terminal());
+        assert!(TaskStatus::Failed.is_terminal());
         assert!(TaskStatus::Cancelled.is_terminal());
         assert!(!TaskStatus::Draft.is_terminal());
         assert!(!TaskStatus::Held.is_terminal());
@@ -1215,6 +1225,7 @@ mod tests {
         assert!(TaskStatus::Starting.can_transition_to(TaskStatus::Closing));
         assert!(TaskStatus::Running.can_transition_to(TaskStatus::Idle));
         assert!(TaskStatus::Running.can_transition_to(TaskStatus::Closing));
+        assert!(TaskStatus::Running.can_transition_to(TaskStatus::Failed));
         assert!(!TaskStatus::Running.can_transition_to(TaskStatus::Starting));
         assert!(
             !TaskStatus::Running.can_transition_to(TaskStatus::Finished),
@@ -1224,9 +1235,11 @@ mod tests {
         assert!(TaskStatus::Idle.can_transition_to(TaskStatus::Closing));
         assert!(TaskStatus::Idle.can_transition_to(TaskStatus::Running));
         assert!(TaskStatus::Closing.can_transition_to(TaskStatus::Finished));
+        assert!(TaskStatus::Closing.can_transition_to(TaskStatus::Failed));
         assert!(!TaskStatus::Closing.can_transition_to(TaskStatus::Idle));
         assert!(TaskStatus::Closing.can_transition_to(TaskStatus::Cancelled));
         assert!(!TaskStatus::Finished.can_transition_to(TaskStatus::Cancelled));
+        assert!(!TaskStatus::Failed.can_transition_to(TaskStatus::Queued));
         assert!(!TaskStatus::Cancelled.can_transition_to(TaskStatus::Queued));
     }
 
@@ -1234,7 +1247,7 @@ mod tests {
     fn the_full_transition_matrix_matches_the_contract() {
         use TaskStatus::*;
         let statuses = [
-            Draft, Held, Queued, Starting, Running, Idle, Closing, Finished, Cancelled,
+            Draft, Held, Queued, Starting, Running, Idle, Closing, Finished, Failed, Cancelled,
         ];
         // The complete legal set: cancellation is allowed from every non-terminal state,
         // `queued -> held` covers an edit that reintroduces an unfinished dependency, and
@@ -1256,12 +1269,14 @@ mod tests {
             (Starting, Cancelled),
             (Running, Idle),
             (Running, Closing),
+            (Running, Failed),
             (Running, Cancelled),
             (Idle, Running),
             (Idle, Closing),
             (Idle, Finished),
             (Idle, Cancelled),
             (Closing, Finished),
+            (Closing, Failed),
             (Closing, Cancelled),
         ];
         for from in statuses {
@@ -1274,7 +1289,7 @@ mod tests {
             }
         }
         // Terminal states are immutable in both directions.
-        for terminal in [Finished, Cancelled] {
+        for terminal in [Finished, Failed, Cancelled] {
             for to in statuses {
                 assert!(!terminal.can_transition_to(to), "{terminal:?} -> {to:?}");
             }
@@ -1285,7 +1300,7 @@ mod tests {
     fn claim_lifecycle_states_are_exactly_starting_running_idle_closing() {
         use TaskStatus::*;
         for status in [
-            Draft, Held, Queued, Starting, Running, Idle, Closing, Finished, Cancelled,
+            Draft, Held, Queued, Starting, Running, Idle, Closing, Finished, Failed, Cancelled,
         ] {
             assert_eq!(
                 status.is_claimed(),
@@ -1306,6 +1321,7 @@ mod tests {
             TaskStatus::Idle,
             TaskStatus::Closing,
             TaskStatus::Finished,
+            TaskStatus::Failed,
             TaskStatus::Cancelled,
         ] {
             assert_eq!(TaskStatus::parse(status.as_str()), Some(status));

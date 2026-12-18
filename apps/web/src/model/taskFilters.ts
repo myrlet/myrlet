@@ -66,6 +66,7 @@ const STATUS_RANK: Readonly<Record<TaskStatus, number>> = {
   queued: 6,
   cancelled: 7,
   finished: 8,
+  failed: 9,
 };
 
 /** A group sorts beside the execution state that shares its attention level. */

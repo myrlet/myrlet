@@ -384,8 +384,8 @@ enum Verb {
     /// Follow the Hub event stream, or wait for Tasks, the fleet, or the Inbox to change
     ///
     /// Without targets or a wait condition, follow the Snapshot and event stream until
-    /// --limit events. With up to 64 bare Task IDs, wait until any named Task is finished or
-    /// cancelled, with --until idle until it is actionable idle, with --until settled until a
+    /// --limit events. With up to 64 bare Task IDs, wait until any named Task is terminal
+    /// (finished, failed, or cancelled), with --until idle until it is actionable idle, with --until settled until a
     /// new Round settles, or with --round <n> until that Round is durably settled. With no
     /// Task IDs, --until idle, --until settled, --until inbox, --until any, or --round <n>
     /// waits on the visible fleet or Inbox; --after supplies the Inbox cursor for inbox/any

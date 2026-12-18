@@ -289,16 +289,16 @@ fn parse_archive_filter(raw: &str) -> Result<TaskArchiveFilter, ApiError> {
     })
 }
 
-/// Parse a `status` filter into one of the nine Task states.
+/// Parse a `status` filter into one of the ten Task states.
 fn parse_status(raw: &str) -> Result<TaskStatus, ApiError> {
     TaskStatus::parse(raw).ok_or_else(|| {
         ApiError::invalid_param(
             "status",
             format!(
                 "status must be draft, held, queued, starting, running, idle, closing, \
-                 finished, or cancelled, got {raw}"
+                 finished, failed, or cancelled, got {raw}"
             ),
-            "pass one of the nine Task states",
+            "pass one of the ten Task states",
         )
     })
 }

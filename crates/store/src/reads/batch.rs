@@ -667,7 +667,7 @@ fn coordination_states(
         let mut stmt = conn.prepare(&format!("WITH RECURSIVE branch(root,id,status) AS (
             SELECT parent_task_id,id,status FROM tasks WHERE parent_task_id IN ({marks})
             UNION ALL SELECT b.root,t.id,t.status FROM branch b JOIN tasks t ON t.parent_task_id=b.id WHERE b.status IS NULL
-        ) SELECT root, COALESCE(MAX(status IN ('starting','running','idle','closing')), 0), MIN(COALESCE(status IN ('finished','cancelled'),0)) FROM branch b
+        ) SELECT root, COALESCE(MAX(status IN ('starting','running','idle','closing')), 0), MIN(COALESCE(status IN ('finished','failed','cancelled'),0)) FROM branch b
           WHERE status IS NOT NULL OR NOT EXISTS (SELECT 1 FROM tasks t WHERE t.parent_task_id=b.id)
           GROUP BY root"))?;
         let values = stmt.query_map(params_from_iter(chunk), |r| {
@@ -724,12 +724,13 @@ fn load_subtree_counts(
                     COALESCE(SUM(t.status = 'idle'), 0), \
                     COALESCE(SUM(t.status = 'closing'), 0), \
                     COALESCE(SUM(t.status = 'finished'), 0), \
+                    COALESCE(SUM(t.status = 'failed'), 0), \
                     COALESCE(SUM(t.status = 'cancelled'), 0) \
              FROM subtree s JOIN tasks t ON t.id = s.id GROUP BY s.root_id",
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), |row| {
-            let mut counts = [0i64; 10];
+            let mut counts = [0i64; 11];
             for (index, slot) in counts.iter_mut().enumerate() {
                 *slot = row.get(index + 1)?;
             }
@@ -749,7 +750,8 @@ fn load_subtree_counts(
                     idle: u64::try_from(counts[6]).unwrap_or(0),
                     closing: u64::try_from(counts[7]).unwrap_or(0),
                     finished: u64::try_from(counts[8]).unwrap_or(0),
-                    cancelled: u64::try_from(counts[9]).unwrap_or(0),
+                    failed: u64::try_from(counts[9]).unwrap_or(0),
+                    cancelled: u64::try_from(counts[10]).unwrap_or(0),
                 },
             );
         }

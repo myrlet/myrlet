@@ -62,7 +62,7 @@ fn task_record() -> Value {
         "activityCount": 0,
         "run": null,
         "subtree": { "total": 1, "draft": 0, "held": 1, "queued": 0, "starting": 0, "running": 0,
-                     "idle": 0, "closing": 0, "finished": 0, "cancelled": 0 }
+                     "idle": 0, "closing": 0, "finished": 0, "failed":0, "cancelled": 0 }
     })
 }
 
@@ -848,7 +848,7 @@ async fn list_tasks_builds_a_filtered_cursor_query_and_reads_stats() {
                     "generatedAtMs": 1,
                     "workers": { "online": 1, "offline": 0, "pendingApproval": 0 },
                     "tasks": { "draft": 0, "held": 0, "queued": 1, "starting": 0, "running": 0,
-                               "idle": 0, "closing": 0, "finished": 0, "cancelled": 0 },
+                               "idle": 0, "closing": 0, "finished": 0, "failed":0, "cancelled": 0 },
                     "totals": { "tasks": 1 },
                     "queued": { "count": 1, "oldestQueuedForMs": 100, "dependencyReady": 1 }
                 }))

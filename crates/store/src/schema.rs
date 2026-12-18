@@ -3,7 +3,7 @@
 //! `storage.md#tables` is the contract: there is no Delivery table, the claim, Result,
 //! owner, activity summary, and run record live on the Task row itself.
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use protocol::DEFAULT_HUB_PROMPT;
 
@@ -41,6 +41,7 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
     if !empty {
         migrate_round_summary_columns(conn)?;
         migrate_task_definition_payload(conn)?;
+        migrate_failed_handle_index(conn)?;
         migrate_messages_table(conn)?;
         return Ok(());
     }
@@ -125,7 +126,7 @@ fn migrate_task_definition_payload(conn: &Connection) -> Result<(), rusqlite::Er
             "ALTER TABLE tasks ADD COLUMN handle TEXT; \
              CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_space_active_handle \
                  ON tasks(space_id, handle) \
-                 WHERE handle IS NOT NULL AND status NOT IN ('finished', 'cancelled'); \
+                 WHERE handle IS NOT NULL AND status NOT IN ('finished', 'failed', 'cancelled'); \
              CREATE TABLE IF NOT EXISTS roles ( \
                  name TEXT PRIMARY KEY NOT NULL, \
                  description TEXT NOT NULL DEFAULT '', \
@@ -148,6 +149,33 @@ fn migrate_task_definition_payload(conn: &Connection) -> Result<(), rusqlite::Er
         [],
     )
     .map_err(|error| migration_error(format!("stored Task definition is unreadable: {error}")))?;
+    tx.commit()
+}
+
+/// Rebuild the active-handle partial index on a database created before `failed` was a
+/// terminal status. The old predicate still treated a failed Task's handle as active, so the
+/// index must be replaced in place; a fresh database already has the current predicate.
+fn migrate_failed_handle_index(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let sql: Option<String> = conn
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE type = 'index' AND name = 'idx_tasks_space_active_handle'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(sql) = sql else {
+        return Ok(());
+    };
+    if sql.contains("failed") {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(
+        "DROP INDEX IF EXISTS idx_tasks_space_active_handle; \
+         CREATE UNIQUE INDEX idx_tasks_space_active_handle \
+             ON tasks(space_id, handle) \
+             WHERE handle IS NOT NULL AND status NOT IN ('finished', 'failed', 'cancelled');",
+    )?;
     tx.commit()
 }
 
@@ -806,7 +834,7 @@ CREATE INDEX IF NOT EXISTS idx_tasks_space ON tasks(space_id);
 -- Readable handles are unique per Space only while the Task is non-terminal.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_space_active_handle
     ON tasks(space_id, handle)
-    WHERE handle IS NOT NULL AND status NOT IN ('finished', 'cancelled');
+    WHERE handle IS NOT NULL AND status NOT IN ('finished', 'failed', 'cancelled');
 -- The global Task List and Snapshot page read newest first with no filter; this index
 -- supplies their exact `(created_at_ms DESC, id DESC)` order without a temporary B-tree.
 CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at_ms, id);
@@ -1373,5 +1401,26 @@ CREATE TABLE inbox_answers (
                 .unwrap();
             assert_eq!(kept.as_deref(), usage);
         }
+    }
+
+    #[test]
+    fn the_active_handle_index_is_rebuilt_for_failed_terminals() {
+        let conn = Connection::open_in_memory().unwrap();
+        initialize(&conn, false).unwrap();
+        conn.execute_batch(
+            "DROP INDEX idx_tasks_space_active_handle; \
+             CREATE UNIQUE INDEX idx_tasks_space_active_handle ON tasks(space_id, handle) \
+             WHERE handle IS NOT NULL AND status NOT IN ('finished', 'cancelled');",
+        )
+        .unwrap();
+        initialize(&conn, false).unwrap();
+        let sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_schema WHERE type = 'index' AND name = 'idx_tasks_space_active_handle'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(sql.contains("failed"), "{sql}");
     }
 }

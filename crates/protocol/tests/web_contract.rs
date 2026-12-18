@@ -204,10 +204,13 @@ fn a_finished_group_has_no_execution_or_archival_stamp() {
     assert_eq!(group.rounds, RoundStats::default());
     assert!(group.claim_released_at_ms.is_none());
     assert!(group.last_rejected_request_id.is_none());
-    // Cancelled children are terminal and stay visible in the counts.
+    // Cancelled and failed children are terminal and stay visible in the counts.
     let counts = &group.subtree;
     assert!(counts.cancelled > 0);
-    assert_eq!(counts.finished + counts.cancelled, counts.total);
+    assert_eq!(
+        counts.finished + counts.failed + counts.cancelled,
+        counts.total
+    );
 }
 
 #[test]

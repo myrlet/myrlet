@@ -73,9 +73,9 @@ pub fn record_lifecycle(
             task_id.as_str()
         ],
     )?;
-    // `task.finished` already publishes the completion transition; a cancellation Finish
-    // emits no such event and still needs a lifecycle invalidation. Every other transition
-    // publishes exactly one `task.lifecycle`.
+    // `task.finished` already publishes the completion transition; a failed or cancelled
+    // Finish emits no such event and still needs a lifecycle invalidation. Every other
+    // transition publishes exactly one `task.lifecycle`.
     if !events.iter().any(|event| event.kind == EVENT_TASK_FINISHED) {
         events.push(invalidation(
             EVENT_TASK_LIFECYCLE,
@@ -275,7 +275,24 @@ fn apply(
                 // never remove the settled Round, so dependents stay eligible.
                 events.extend(crate::commands::promote_siblings(tx, task, now_ms)?);
             }
-            if cancelled(task) || task.status == Some(TaskStatus::Closing) {
+            if cancelled(task) {
+                return Ok(());
+            }
+            if effective == RoundEndReason::Terminated {
+                // A terminated settlement is the Worker/Hub fact that handling ended
+                // abnormally. It moves the Task straight to the terminal `failed` state;
+                // cancellation was handled above and is never overwritten.
+                if !matches!(
+                    task.status,
+                    Some(TaskStatus::Running) | Some(TaskStatus::Closing)
+                ) {
+                    return Err(StoreError::InvalidTransition);
+                }
+                transition_task(tx, task, TaskStatus::Failed, now_ms)?;
+                task.status = Some(TaskStatus::Failed);
+                return Ok(());
+            }
+            if task.status == Some(TaskStatus::Closing) {
                 return Ok(());
             }
             if task.status != Some(TaskStatus::Running) {
@@ -293,10 +310,10 @@ fn apply(
                     }
                 }
                 RoundEndReason::Interrupted => TaskStatus::Idle,
-                RoundEndReason::Closed
-                | RoundEndReason::Terminated
-                | RoundEndReason::Cancelled
-                | RoundEndReason::Timeout => TaskStatus::Closing,
+                RoundEndReason::Closed | RoundEndReason::Cancelled | RoundEndReason::Timeout => {
+                    TaskStatus::Closing
+                }
+                RoundEndReason::Terminated => unreachable!("terminated handled above"),
             };
             transition_task(tx, task, next, now_ms)?;
             task.status = Some(next);
@@ -305,8 +322,7 @@ fn apply(
             if crate::rounds::open_round(tx, &task.id)?.is_some() {
                 return Err(StoreError::InvalidTransition);
             }
-            if task.status.is_some_and(|status| status.is_terminal()) {
-            } else {
+            if !task.status.is_some_and(|status| status.is_terminal()) {
                 match task.status {
                     Some(TaskStatus::Starting)
                     | Some(TaskStatus::Idle)

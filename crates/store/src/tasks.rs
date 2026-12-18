@@ -194,7 +194,7 @@ pub(crate) fn ensure_handle_available(
     let conflict: Option<String> = conn
         .query_row(
             "SELECT id FROM tasks WHERE space_id = ?1 AND handle = ?2 \
-             AND status NOT IN ('finished', 'cancelled') \
+             AND status NOT IN ('finished', 'failed', 'cancelled') \
              AND (?3 IS NULL OR id != ?3) LIMIT 1",
             params![
                 space_id.as_str(),
@@ -245,8 +245,8 @@ fn write_task_state(
     } else {
         row.finished_at_ms
     };
-    // Terminal time is recorded exactly once, on the first transition into `finished` or
-    // `cancelled`. It is never derived from `updated_at_ms`, and a legacy row that already
+    // Terminal time is recorded exactly once, on the first transition into `finished`,
+    // `failed`, or `cancelled`. It is never derived from `updated_at_ms`, and a legacy row that already
     // reached a terminal status without this stamp stays unarchived.
     let terminal_at_ms = if next.is_terminal() {
         Some(row.terminal_at_ms.unwrap_or(now_ms))
@@ -367,7 +367,7 @@ pub fn released_status(conn: &Connection, task_id: &TaskId) -> Result<TaskStatus
 
 /// Resolve the status a Task should have given its dependencies and current claim.
 ///
-/// `finished` and `cancelled` are terminal and never recomputed; a claimed Task keeps the
+/// `finished`, `failed`, and `cancelled` are terminal and never recomputed; a claimed Task keeps the
 /// execution context it was claimed with. A `draft` is never released implicitly: only an
 /// authorized manual or scheduled trigger moves it to `held` or `queued`.
 pub fn recompute_readiness(

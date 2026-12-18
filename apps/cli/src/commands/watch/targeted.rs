@@ -1,6 +1,6 @@
 //! Targeted waits for named Tasks: the polling loop behind `watch` for explicit Task IDs.
 //!
-//! `watch` supports terminal (`finished`/`cancelled`), the current actionable Idle, a new
+//! `watch` supports terminal (`finished`/`failed`/`cancelled`), the current actionable Idle, a new
 //! Round settlement after the wait begins, and durable settlement of an exact Round number.
 //! Every decision comes from an authoritative Hub read, never from an SSE hint, a heartbeat
 //! sample, or a previous Idle.

@@ -102,7 +102,7 @@ fn capability_in_use(conn: &Connection, name: &str) -> Result<bool, StoreError> 
     let in_use: bool = conn.query_row(
         "SELECT EXISTS ( \
              SELECT 1 FROM tasks \
-             WHERE status NOT IN ('finished', 'cancelled') \
+             WHERE status NOT IN ('finished', 'failed', 'cancelled') \
              AND EXISTS ( \
                  SELECT 1 FROM json_each(tasks.definition_json, '$.routing.requiredCapabilities') \
                  WHERE json_each.value = ?1 \

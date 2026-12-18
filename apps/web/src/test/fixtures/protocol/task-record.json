@@ -106,6 +106,7 @@
     "idle": 0,
     "closing": 0,
     "finished": 1,
+    "failed": 0,
     "cancelled": 0
   }
 }
