@@ -100,6 +100,27 @@ async fn admin_commands_never_send_a_worker_credential() {
 }
 
 #[tokio::test]
+async fn worker_mode_logout_is_refused_and_preserves_the_admin_credential() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer", &url);
+    save_admin(home.path(), &url, "adm_saved");
+
+    let (code, _, err) = run_with_home_env(&["logout"], &url, home.path(), &[WORKER_MODE]).await;
+    assert_eq!(code, ExitCode::from(2u8), "{err}");
+    assert!(err.contains("logout"), "{err}");
+    assert!(err.contains("MYRLET_CREDENTIAL_MODE=worker"), "{err}");
+    assert!(
+        home.path().join("credentials.json").exists(),
+        "Worker-mode logout must not delete the operator's Admin credential file"
+    );
+    let admin = protocol::load_admin_credentials(&home.path().join("credentials.json")).unwrap();
+    assert_eq!(admin.token, "stored-admin-token");
+    assert!(home.path().join("worker/credentials.json").exists());
+    assert!(hub.all().is_empty(), "logout is local and sends nothing");
+}
+
+#[tokio::test]
 async fn worker_commands_fail_closed_without_any_credential() {
     let url = start(Hub::default()).await;
     let (code, _, err) = run(&["list", "tasks"], Some(&url), None).await;

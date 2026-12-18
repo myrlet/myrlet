@@ -280,6 +280,37 @@ async fn undecodable_successful_submit_reports_the_exact_idempotency_key() {
 }
 
 #[tokio::test]
+async fn cancel_and_take_retain_the_idempotency_key_for_uncertain_failures() {
+    let hub = Hub::default();
+    let task = "R1DX502S605EFK24";
+    hub.scripted_server_errors
+        .lock()
+        .unwrap()
+        .insert(format!("POST /v1/tasks/{task}/cancel"), 1);
+    hub.scripted_server_errors
+        .lock()
+        .unwrap()
+        .insert(format!("POST /v1/tasks/{task}/owner"), 1);
+    let url = start(hub.clone()).await;
+
+    let (code, _, err) = ok_err(&["cancel", task, "--reason", "stop"], &url).await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    let key = hub.all().pop().unwrap().key.expect("cancel sends a key");
+    assert!(
+        err.contains(&format!("retry with --idempotency-key {key}")),
+        "an ambiguous cancel must report the exact key it used: {err}"
+    );
+
+    let (code, _, err) = ok_err(&["take", task, "--idempotency-key", "take-key"], &url).await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(
+        err.contains("retry with --idempotency-key take-key"),
+        "an ambiguous take must keep its idempotency key: {err}"
+    );
+    assert_eq!(hub.all().pop().unwrap().key.as_deref(), Some("take-key"));
+}
+
+#[tokio::test]
 async fn cancel_and_take_write_without_a_version_fetch() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;

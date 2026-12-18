@@ -75,7 +75,10 @@ impl Verb {
                     idempotency_key,
                 }))
             }
-            Self::Delete { target } => resource::delete(target).map(Command::Delete),
+            Self::Delete {
+                target,
+                idempotency_key,
+            } => resource::delete(target, idempotency_key).map(Command::Delete),
             Self::Submit(args) => args.resolve().map(tasks),
             Self::Import {
                 worker: Some(ImportWorker::Worker { file, stdin }),

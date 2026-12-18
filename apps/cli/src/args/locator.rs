@@ -37,14 +37,13 @@ impl Target {
             Some(("capability", name)) => capability_name(name).map(Self::Capability),
             Some(("schedule", id)) => schedule_id(id).map(Self::Schedule),
             Some(("credential", id)) => short_token("credential ID", id).map(Self::Credential),
-            _ => Ok(match raw {
-                "schedule" => Self::Schedule("schedule".to_string()),
-                "credential" => Self::CredentialIssue,
-                "policy" => Self::Policy,
-                "webtoken" => Self::WebToken,
-                "password" => Self::Password,
-                _ => Self::Task(raw.to_string()),
-            }),
+            _ => match raw {
+                "credential" => Ok(Self::CredentialIssue),
+                "policy" => Ok(Self::Policy),
+                "webtoken" => Ok(Self::WebToken),
+                "password" => Ok(Self::Password),
+                _ => task_id(raw).map(Self::Task),
+            },
         }
     }
 
@@ -66,6 +65,16 @@ impl Target {
     }
 }
 
+/// The `create` grammar additionally accepts the literal words `task`, `message`, and
+/// `schedule`; no other command may treat those words as a resource identifier.
+pub(super) fn create_target(raw: &str) -> Result<Target, String> {
+    match raw {
+        "task" | "message" => Ok(Target::Task(raw.to_owned())),
+        "schedule" => Ok(Target::Schedule(raw.to_owned())),
+        _ => Target::parse(raw),
+    }
+}
+
 /// A bare Task ID for a Task-scoped argument; any other locator is refused.
 pub(super) fn task_target(raw: &str) -> Result<String, String> {
     match Target::parse(raw)? {
@@ -75,6 +84,17 @@ pub(super) fn task_target(raw: &str) -> Result<String, String> {
             other.label()
         )),
     }
+}
+
+/// A canonical Task ID (16 Crockford Base32 characters).
+pub(super) fn task_id(raw: &str) -> Result<String, String> {
+    let id = protocol::TaskId::new(raw);
+    if !id.is_canonical() {
+        return Err(format!(
+            "a Task ID must be 16 Crockford Base32 characters, got {raw:?}"
+        ));
+    }
+    Ok(id.as_str().to_string())
 }
 
 /// A canonical Worker ID (16 Crockford Base32 characters).
@@ -136,6 +156,19 @@ fn short_token(kind: &str, raw: &str) -> Result<String, String> {
         return Err(format!("a {kind} must be a short ASCII token, got {raw:?}"));
     }
     Ok(raw.to_string())
+}
+
+/// Typed canonical value parsers for clap fields declared with protocol ID newtypes.
+pub(super) fn canonical_task(raw: &str) -> Result<protocol::TaskId, String> {
+    task_id(raw).map(protocol::TaskId::new)
+}
+
+pub(super) fn canonical_worker(raw: &str) -> Result<protocol::WorkerId, String> {
+    worker_id(raw).map(protocol::WorkerId::new)
+}
+
+pub(super) fn canonical_space(raw: &str) -> Result<protocol::SpaceId, String> {
+    space_id(raw).map(protocol::SpaceId::new)
 }
 
 /// A value parser for one closed protocol token set; clap lists the tokens in help.

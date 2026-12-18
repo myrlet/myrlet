@@ -409,6 +409,9 @@ fn shipped_hub_prompt_invocations_parse() {
         let Some(invocation) = line.trim().strip_prefix("myrlet ") else {
             continue;
         };
+        // The Prompt documents shell placeholders; replace the Task ID placeholder with a
+        // canonical example so the grammar (including canonical ID validation) is exercised.
+        let invocation = invocation.replace("<task-id>", "R1DX502S605EFK24");
         let argv: Vec<String> = invocation.split_whitespace().map(str::to_string).collect();
         parse_args(&argv)
             .unwrap_or_else(|failure| panic!("prompt invocation {argv:?}: {:?}", failure.error));

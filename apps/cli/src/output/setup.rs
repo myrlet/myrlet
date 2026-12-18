@@ -60,7 +60,9 @@ pub fn capability_list<W: Write>(out: &mut W, list: &CapabilityListResponse) -> 
         writeln!(
             out,
             "{:<32} {:>14}  {}",
-            capability.name, capability.created_at_ms, capability.description
+            capability.name,
+            capability.created_at_ms,
+            super::sanitize_terminal(&capability.description)
         )?;
     }
     Ok(())
@@ -73,7 +75,11 @@ pub fn capability_added<W: Write>(
 ) -> io::Result<()> {
     let capability = &response.capability;
     writeln!(out, "Added capability {}", capability.name)?;
-    writeln!(out, "Description: {}", capability.description)
+    writeln!(
+        out,
+        "Description: {}",
+        super::sanitize_terminal(&capability.description)
+    )
 }
 
 /// Print the Space catalog.

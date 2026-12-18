@@ -8,7 +8,7 @@ use clap::builder::BoolishValueParser;
 use clap::Args;
 use protocol::{InboxChoice, InboxDecision, PermissionTier, SpaceAccessLevel, SpaceId};
 
-use super::locator::{tokens, worker_id as parse_worker_id, Target};
+use super::locator::{canonical_space, canonical_task, create_target, tokens, worker_id, Target};
 use super::task::TaskEdit;
 use super::{
     read_json_file, usage, AuthCommand, CreateCommand, DeleteCommand, ShowCommand, UpdateCommand,
@@ -42,12 +42,23 @@ pub(super) fn show(
     })
 }
 
-pub(super) fn delete(target: Target) -> Result<DeleteCommand, CliError> {
+pub(super) fn delete(
+    target: Target,
+    idempotency_key: Option<String>,
+) -> Result<DeleteCommand, CliError> {
+    if idempotency_key.is_some() && !matches!(&target, Target::Schedule(_)) {
+        return Err(usage(
+            "--idempotency-key applies only to `delete schedule:<id>`",
+        ));
+    }
     Ok(match target {
         Target::Space(id) => DeleteCommand::Space { id },
         Target::Prompt(id) => DeleteCommand::Prompt { id },
         Target::Capability(name) => DeleteCommand::Capability { name },
-        Target::Schedule(id) => DeleteCommand::Schedule { id },
+        Target::Schedule(id) => DeleteCommand::Schedule {
+            id,
+            idempotency_key,
+        },
         other => {
             return Err(unsupported(
                 "delete",
@@ -61,8 +72,8 @@ pub(super) fn delete(target: Target) -> Result<DeleteCommand, CliError> {
 /// `create <target>`; each target accepts only its own flags.
 #[derive(Args)]
 pub(super) struct CreateArgs {
-    /// task, message, space:<id>, capability:<name>, webtoken, or password
-    #[arg(value_parser = Target::parse)]
+    /// task, message, space:<id>, capability:<name>, schedule, credential, webtoken, or password
+    #[arg(value_parser = create_target)]
     target: Target,
     /// Draft Task title (required for task)
     #[arg(long, allow_hyphen_values = true, help_heading = "Task")]
@@ -70,7 +81,7 @@ pub(super) struct CreateArgs {
     #[arg(long, allow_hyphen_values = true, help_heading = "Task")]
     prompt: Option<String>,
     /// Space ID (default general)
-    #[arg(long, value_name = "ID", help_heading = "Task")]
+    #[arg(long, value_name = "ID", value_parser = canonical_space, help_heading = "Task")]
     space: Option<SpaceId>,
     /// Name of the Space or standalone Schedule (required)
     #[arg(long)]
@@ -91,7 +102,7 @@ pub(super) struct CreateArgs {
     #[arg(long, allow_hyphen_values = true, help_heading = "Message")]
     message: Option<String>,
     /// Originating Task the sending Worker claimed (required for message)
-    #[arg(long, help_heading = "Message")]
+    #[arg(long, value_parser = canonical_task, help_heading = "Message")]
     task_id: Option<protocol::TaskId>,
     /// Explicit message intent: notice (default) or decision
     #[arg(long, help_heading = "Message", value_parser = tokens(
@@ -319,7 +330,7 @@ pub(super) struct UpdateArgs {
     #[arg(long, value_name = "BOOL", value_parser = BoolishValueParser::new(), help_heading = "Policy")]
     auto_approve: Option<bool>,
     /// Grant this Worker explicit access to space:<id> (Admin)
-    #[arg(long, value_name = "WORKER_ID", help_heading = "Space")]
+    #[arg(long, value_name = "WORKER_ID", value_parser = worker_id, help_heading = "Space")]
     grant_worker: Option<String>,
     /// Access level for --grant-worker
     #[arg(long, value_name = "LEVEL", value_parser = tokens(
@@ -328,7 +339,7 @@ pub(super) struct UpdateArgs {
     ), help_heading = "Space")]
     access: Option<SpaceAccessLevel>,
     /// Revoke this Worker's explicit access to space:<id> (Admin)
-    #[arg(long, value_name = "WORKER_ID", help_heading = "Space")]
+    #[arg(long, value_name = "WORKER_ID", value_parser = worker_id, help_heading = "Space")]
     revoke_worker: Option<String>,
     /// Schedule: definition template JSON file
     #[arg(long, value_name = "PATH", help_heading = "Schedule")]
@@ -438,7 +449,7 @@ impl UpdateArgs {
                 ),
                 Target::Schedule(_) => (
                     "update schedule:<id>",
-                    vec![key, tier, roles, auto_approve, grant_worker, access, revoke_worker],
+                    vec![tier, roles, auto_approve, grant_worker, access, revoke_worker],
                 ),
                 other => return Err(unsupported(
                     "update",
@@ -503,7 +514,7 @@ impl UpdateArgs {
                     && self.schedule_enabled.is_none()
                 {
                     return Err(usage(
-                        "update schedule:<id> requires --name, --schedule-file,                          --next-trigger-at-ms, --repeat-every-seconds, or --schedule-enabled",
+                        "update schedule:<id> requires --name, --schedule-file, --next-trigger-at-ms, --repeat-every-seconds, or --schedule-enabled",
                     ));
                 }
                 UpdateCommand::Schedule {
@@ -533,7 +544,6 @@ impl UpdateArgs {
                 }
             }
             Target::Space(id) => {
-                let worker = |raw: String| parse_worker_id(&raw).map_err(usage);
                 if self.name.is_some() {
                     if grant_worker.1 || access.1 || revoke_worker.1 {
                         return Err(usage(
@@ -558,11 +568,7 @@ impl UpdateArgs {
                     )?;
                     UpdateCommand::SpaceGrant {
                         id,
-                        worker_id: worker(required(
-                            self.grant_worker,
-                            form,
-                            "--grant-worker <worker-id>",
-                        )?)?,
+                        worker_id: required(self.grant_worker, form, "--grant-worker <worker-id>")?,
                         level,
                     }
                 } else if revoke_worker.1 {
@@ -571,11 +577,11 @@ impl UpdateArgs {
                     }
                     UpdateCommand::SpaceRevoke {
                         id,
-                        worker_id: worker(required(
+                        worker_id: required(
                             self.revoke_worker,
                             form,
                             "--revoke-worker <worker-id>",
-                        )?)?,
+                        )?,
                     }
                 } else if access.1 {
                     Err(usage("--access requires --grant-worker"))?

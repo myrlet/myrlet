@@ -163,6 +163,37 @@ pub(crate) fn task_list() -> Value {
     })
 }
 
+/// One standalone Schedule fixture.
+pub(crate) fn schedule_value(id: &str, name: &str) -> Value {
+    json!({
+        "id": id,
+        "name": name,
+        "definition": {
+            "kind": "execution",
+            "clientRef": null,
+            "parentTaskId": null,
+            "sourceTaskId": null,
+            "dependencies": [],
+            "spaceId": "general",
+            "tags": [],
+            "title": "Scheduled task",
+            "prompt": "Run the scheduled task",
+            "input": null,
+            "expectedOutput": null,
+            "externalReferences": [],
+            "routing": {},
+            "execution": {},
+            "metadata": {}
+        },
+        "nextTriggerAtMs": 1000,
+        "repeatEverySeconds": null,
+        "enabled": true,
+        "createdByWorkerId": null,
+        "createdAtMs": 10,
+        "updatedAtMs": 20
+    })
+}
+
 /// One ascending Round page.
 pub(crate) fn round_page() -> Value {
     json!({

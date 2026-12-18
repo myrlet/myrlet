@@ -2,7 +2,7 @@
 
 use protocol::{LocalAdminCommand, LocalCommand, PermissionTier, TaskRoutingUpdate};
 
-use super::locator::tokens;
+use super::locator::{canonical_space, canonical_task, canonical_worker, tokens};
 
 /// One validated CLI operation.
 pub enum Command {
@@ -75,6 +75,7 @@ impl Command {
                 matches!(request, protocol::UpdateMessageRequest::Read(_))
             }
             Self::Answer(_) => false,
+            Self::Delete(DeleteCommand::Schedule { .. }) => false,
             Self::Update(_) | Self::Delete(_) => true,
             Self::Tasks(_) => false,
             Self::Auth(command) => command.requires_admin(),
@@ -127,13 +128,13 @@ pub enum ListCommand {
             protocol::TaskStatus::parse,
         ))]
         status: Option<protocol::TaskStatus>,
-        #[arg(long, value_name = "ID")]
+        #[arg(long, value_name = "ID", value_parser = canonical_task)]
         parent_task_id: Option<protocol::TaskId>,
-        #[arg(long = "space", value_name = "ID")]
+        #[arg(long = "space", value_name = "ID", value_parser = canonical_space)]
         space_id: Option<protocol::SpaceId>,
-        #[arg(long, value_name = "WORKER_ID")]
+        #[arg(long, value_name = "WORKER_ID", value_parser = canonical_worker)]
         claimed_worker_id: Option<protocol::WorkerId>,
-        #[arg(long, value_name = "WORKER_ID")]
+        #[arg(long, value_name = "WORKER_ID", value_parser = canonical_worker)]
         owner_worker_id: Option<protocol::WorkerId>,
         #[arg(long)]
         cursor: Option<String>,
@@ -179,7 +180,7 @@ pub enum ListCommand {
     },
     /// Standalone Schedules
     ///
-    /// Credential: Worker, Owner, or Admin.
+    /// Credential: Owner or Admin.
     Schedules,
 }
 
@@ -319,10 +320,19 @@ pub enum UpdateCommand {
 
 /// `delete <target>`.
 pub enum DeleteCommand {
-    Space { id: String },
-    Prompt { id: String },
-    Capability { name: String },
-    Schedule { id: String },
+    Space {
+        id: String,
+    },
+    Prompt {
+        id: String,
+    },
+    Capability {
+        name: String,
+    },
+    Schedule {
+        id: String,
+        idempotency_key: Option<String>,
+    },
 }
 
 /// Task coordination operations (`submit` … `eligibility`).

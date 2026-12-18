@@ -30,6 +30,26 @@ myrlet --json trigger '<task-id>' --idempotency-key release-A
 
 草稿只能通过显式 `trigger` 手动释放，不再创建后继草稿。自动释放由独立的 Schedule 记录负责（`create schedule`、`update schedule:<id>`、`delete schedule:<id>`）；任何 Owner 级 Worker 或 Admin 都可管理 Schedule，Task 的 Owner 分配只是元数据。到期时在单个事务中根据模板创建普通 Task（不设 owner），并记录 occurrence 身份避免重复创建。
 
+## 使用独立 Schedule 安排工作
+
+Schedule 是独立记录，不是草稿或 Task。任何 Owner 层级 Worker 或 Admin 都可以创建、列出、读取、编辑、暂停、恢复和删除它们；Task 的 owner 分配不是授权边界。到期的 Schedule 会在单个事务中根据其 Task Definition 模板创建普通 Task（不设 Task owner），并记录 occurrence 身份，使重启或重复扫描不会为同一个 occurrence 创建第二个 Task。重复 Schedule 会推进到触发时间之后的第一个完整间隔；一次性 Schedule 在触发后清除其触发时间。
+
+```bash
+# 从五分钟后开始，然后每 24 小时重复。
+at_ms=$(( ($(date +%s) + 300) * 1000 ))
+myrlet --json create schedule --name 'Dependency audit' --file task.json \
+  --next-trigger-at-ms "$at_ms" --repeat-every-seconds 86400 \
+  --idempotency-key audit-schedule-1
+myrlet --json list schedules
+myrlet --json show schedule:<schedule-id>
+myrlet --json update schedule:<schedule-id> --schedule-enabled false   # 暂停
+myrlet --json update schedule:<schedule-id> --schedule-enabled true    # 恢复
+myrlet --json update schedule:<schedule-id> --next-trigger-at-ms '<new-unix-ms>'
+myrlet --json delete schedule:<schedule-id>
+```
+
+把触发时间重设到已经记录的 occurrence 时刻会被拒绝为无效输入。无效模板会使触发事务失败且不创建 Task。Task 定义不再携带 `triggerAtMs`、`repeatEverySeconds` 或 `repeat`。
+
 ## 提交 Task
 
 **目标：** 创建一个任务并放入队列，或因依赖未满足而保持挂起。

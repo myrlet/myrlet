@@ -110,6 +110,8 @@ pub(crate) struct Hub {
     pub(crate) released_claims: Arc<Mutex<HashSet<String>>>,
     /// Remaining scripted failures per control scenario keyword (message substring).
     pub(crate) control_failures: Arc<Mutex<HashMap<String, usize>>>,
+    /// Remaining scripted server failures keyed by `METHOD /path`.
+    pub(crate) scripted_server_errors: Arc<Mutex<HashMap<String, usize>>>,
 }
 
 /// Tracks concurrent full Task reads in the stub and the peak observed.
@@ -213,8 +215,10 @@ pub(crate) async fn capture(
     } else {
         serde_json::from_slice(&bytes).unwrap_or(Value::Null)
     };
+    let method = parts.method.to_string();
+    let request_path = parts.uri.path().to_owned();
     hub.push(Recorded {
-        method: parts.method.to_string(),
+        method: method.clone(),
         path: parts
             .uri
             .path_and_query()
@@ -225,6 +229,18 @@ pub(crate) async fn capture(
         body,
         last_event_id,
     });
+    let failure_key = format!("{method} {request_path}");
+    if let Some(remaining) = hub
+        .scripted_server_errors
+        .lock()
+        .unwrap()
+        .get_mut(&failure_key)
+    {
+        if *remaining > 0 {
+            *remaining -= 1;
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    }
     next.run(axum::extract::Request::from_parts(parts, Body::from(bytes)))
         .await
 }
@@ -1175,6 +1191,36 @@ pub(crate) fn router(hub: Hub) -> Router {
             delete(
                 |axum::extract::Path(name): axum::extract::Path<String>| async move {
                     Json(json!({ "name": name, "removed": true }))
+                },
+            ),
+        )
+        .route(
+            "/v1/schedules",
+            get(|| async {
+                Json(json!({
+                    "schedules": [schedule_value("ABCDEFGHJKMNPQRS", "Nightly")]
+                }))
+            })
+            .post(|Json(body): Json<Value>| async move {
+                let name = body["name"].as_str().unwrap_or("Nightly");
+                Json(schedule_value("ABCDEFGHJKMNPQRS", name))
+            }),
+        )
+        .route(
+            "/v1/schedules/:id",
+            get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
+                Json(schedule_value(&id, "Nightly"))
+            })
+            .patch(
+                |axum::extract::Path(id): axum::extract::Path<String>,
+                 Json(body): Json<Value>| async move {
+                    let name = body["name"].as_str().unwrap_or("Nightly");
+                    Json(schedule_value(&id, name))
+                },
+            )
+            .delete(
+                |axum::extract::Path(id): axum::extract::Path<String>| async move {
+                    Json(json!({ "id": id, "removed": true }))
                 },
             ),
         )

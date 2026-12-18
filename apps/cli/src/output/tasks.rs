@@ -380,7 +380,11 @@ pub fn task_list<W: Write>(out: &mut W, page: &TaskListResponse) -> io::Result<(
         out,
         "total {} task(s), truncated: {}",
         page.total_tasks, page.truncated
-    )
+    )?;
+    match &page.next_cursor {
+        Some(cursor) => writeln!(out, "NextCursor: {}", sanitize_terminal(cursor)),
+        None => writeln!(out, "NextCursor: none"),
+    }
 }
 
 /// Print a bounded Task tree.

@@ -22,7 +22,7 @@ pub use command::{
     AnswerCommand, AuthCommand, Command, CreateCommand, DeleteCommand, DownloadCommand,
     ListCommand, ShowCommand, TasksCommand, UpdateCommand,
 };
-use locator::{task_target, tokens, Target};
+use locator::{task_target, tokens, worker_id, Target};
 
 /// Default Hub base URL when `MYRLET_HUB_URL` is unset.
 pub const DEFAULT_HUB_URL: &str = "http://127.0.0.1:4140";
@@ -98,7 +98,7 @@ enum Verb {
     /// `--round <n>` prints that Round's summary, latest Progress, and Result.
     /// `space:<id> --grants` lists that Space's explicit Worker grants for Owner/Admin.
     ///
-    /// Credential: Worker, Owner, or Admin for a Task; Owner or Admin for an Inbox message; Owner or Admin otherwise.
+    /// Credential: Worker, Owner, or Admin for a Task or Space; Owner or Admin for an Inbox message; Owner or Admin otherwise.
     Show {
         /// <task-id>, worker:<id>, message:<id>, space:<id>, prompt:<id>, schedule:<id>, or policy
         #[arg(value_parser = Target::parse)]
@@ -136,8 +136,9 @@ enum Verb {
     /// password --local. A passphrase is read twice from the controlling terminal with echo disabled,
     /// never from an argument. Prompts are written with `update prompt:<id>`.
     ///
-    /// Credential: Owner or Admin for task; Admin for space or capability; Local Root with
-    /// --local for webtoken or password.
+    /// Credential: Owner or Admin for task; Worker or Owner for message; Owner-tier Worker or
+    /// Admin for schedule; Admin for space or capability; Local Root with --local for
+    /// credential, webtoken, or password.
     Create(Box<resource::CreateArgs>),
     /// Edit a Task, message:<id> read state, worker:<id>, space:<id>, schedule:<id>, prompt:<id>, or the approval policy
     ///
@@ -149,7 +150,8 @@ enum Verb {
     /// --auto-approve <bool>. update message:<id> sets the Admin-only shared read marker or
     /// withdraws the sending Worker's own unanswered decision request.
     ///
-    /// Credential: Owner or Admin for a Task; Admin for read state and non-Task targets; the originating sending Worker for Inbox withdrawal.
+    /// Credential: Owner or Admin for a Task or schedule; Admin for read state and other
+    /// non-Task targets; the originating sending Worker for Inbox withdrawal.
     Update(Box<resource::UpdateArgs>),
     /// Answer one Inbox decision request and forward the response to the originating Task
     ///
@@ -190,6 +192,9 @@ enum Verb {
         /// space:<id>, prompt:<id>, capability:<name>, or schedule:<id>
         #[arg(value_parser = Target::parse)]
         target: Target,
+        /// Key that makes a retried Schedule deletion safe; generated when omitted
+        #[arg(long)]
+        idempotency_key: Option<String>,
     },
     /// Submit a Task inline (--title/--prompt) or from a TaskDefinition (--file)
     ///
@@ -224,13 +229,12 @@ enum Verb {
     Pair {
         #[arg(long, value_name = "URL")]
         hub_url: Option<String>,
-        #[arg(long, value_name = "WORKER_ID")]
+        #[arg(long, value_name = "WORKER_ID", value_parser = worker_id)]
         worker_id: Option<String>,
     },
     /// Manually release an existing draft Task under the same Task ID
     ///
-    /// The Task becomes queued when every dependency is finished, otherwise held. A repeat
-    /// draft also creates one successor draft, reported as nextDraftId.
+    /// The Task becomes queued when every dependency condition is satisfied, otherwise held.
     ///
     /// Credential: Owner or Admin.
     Trigger(TaskKey),
@@ -333,7 +337,7 @@ enum Verb {
     /// Accepted means the drain request was latched, not Finish. Exits 1 unless accepted;
     /// repeat an uncertain request with the same --request-id.
     ///
-    /// Credential: Owner or Admin.
+    /// Credential: Owner, Admin, or Worker with collaborate on the Task's Space.
     Close {
         #[arg(value_parser = task_target)]
         task_id: String,
@@ -492,7 +496,7 @@ enum Verb {
     Enroll {
         #[arg(long, value_name = "N")]
         ttl_seconds: Option<u64>,
-        #[arg(long, value_name = "WORKER_ID")]
+        #[arg(long, value_name = "WORKER_ID", value_parser = worker_id)]
         suggested_worker_id: Option<String>,
     },
     /// Admit a pending worker:<id>

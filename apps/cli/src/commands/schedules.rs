@@ -3,10 +3,7 @@
 use std::io::Write;
 
 use client::Client;
-use protocol::{
-    CreateScheduleRequest, DeleteScheduleResponse, Schedule, ScheduleId, ScheduleListResponse,
-    UpdateScheduleRequest,
-};
+use protocol::{DeleteScheduleResponse, Schedule, ScheduleId, ScheduleListResponse};
 
 use super::{new_key, render, runtime, runtime_idempotent};
 use crate::args::{CreateCommand, UpdateCommand};
@@ -93,17 +90,16 @@ pub(super) async fn update<W: Write>(
 pub(super) async fn delete<W: Write>(
     client: &Client,
     id: String,
+    idempotency_key: Option<String>,
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
+    let key = idempotency_key.unwrap_or_else(new_key);
     let response: DeleteScheduleResponse = client
-        .delete_schedule(&new_key(), &ScheduleId::new(id))
+        .delete_schedule(&key, &ScheduleId::new(id))
         .await
-        .map_err(runtime)?;
+        .map_err(|error| runtime_idempotent(error, &key))?;
     render(stdout, &response, json, |out| {
         output::schedule_removed(out, &response)
     })
 }
-
-#[allow(dead_code)]
-fn _assert_types(_: &CreateScheduleRequest, _: &UpdateScheduleRequest) {}
