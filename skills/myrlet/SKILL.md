@@ -103,7 +103,7 @@ A draft keeps its ID when released manually. Automatic release uses standalone S
 `update schedule:<id>`, `delete schedule:<id>`). Any Owner-tier Worker or Admin coordinates a
 Task; Task owner assignment is metadata only. Runs can overlap; disable or delete the Schedule
 to stop future releases. `show` includes `blockedBy`, the claim, derived `rounds` aggregates (current/observed/settled Round, completed/known steps, active time, optional usage), the one `deliverable`
-object, the run record (an absent `endOutcome` means unknown), `workerOnline`, `controlAvailable`, and `activityCount`. Read Round history with `rounds`, one Round (Progress and Round Result) with `show --round <n>`, and the Task Activity timeline with `activity` (Activity is not filtered by Round). Download a
+object, the run record (an absent `endOutcome` means unknown), `workerOnline`, `controlAvailable`, and `activityCount`. Read Round history with `rounds`, one Round (Progress and Round Result) with `show --round <n>`, and the Task Activity timeline with `activity` (a Task-global stream, not filtered by Round; filter client-side by each item's `roundNumber`). Download a
 confirmed Artifact with `download`; it verifies the confirmed byte count and SHA-256 and never
 overwrites an existing file. Round Progress is an observation, not a countdown; a settled Round does not imply all steps are done or correct, and `finished` is never a success verdict. Delivery outputs are registered with `attach` and `link`.
 

@@ -141,7 +141,7 @@ myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
 如果已安装的 Harness 版本返回 `unsupported`（例如旧版 Claude Code 缺少所需能力），请等待可操作的 idle 或明确保留 unsupported 结果；不要把运行中的 Steer 主动降级到之后的轮次；Claude Code 的原生 `priority: "next"` 续接例外见上文。`myrlet pause` 是保留 session 的中断：在支持时停止当前原生轮次，将该 Round 结算为 `interrupted`，保留 claim、Slot 和 Session 并保持 idle，之后的 `append` 会在同一 Session 中恢复。暂停/中断与 Close 沿用各自独立的控制契约，不会因普通后台工作而变成排空屏障；`cancel` 与执行超时仍是硬停止。不要为规则或措辞变更而取消并重新提交。
 
 - **小幅纠偏**：用 `myrlet --json append '<task-id>' --message '...'` 发送一条飞行中消息。用相同的 `--request-id` 重复 `uncertain` 请求。
-- **空闲后的下一次交互**：再次 `append`；已接受的 idle 输入会把任务移到 `starting`，实际工作在同一原生 Session 中打开下一个 Round。
+- **空闲后的下一次交互**：再次 `append`；已接受的 idle 输入会让任务保持 `idle`，直到实际工作在同一原生 Session 中打开下一个 Round 时才直接进入 `running`。
 - **防止状态漂移**：加上 `--after-round <n>`，仅当运行中的当前 Round 或空闲时最后结算的 Round 与你已评审的 Round 一致时才应用消息。不匹配时返回 `roundMismatch` 且不应用任何内容。`--wait` 随后把确切的请求 ID 与实际开启的 Round 关联；更早的 idle 绝不满足它。
 - **没有实时执行**：`taskNotLive` 或 `controlAvailable: false` 表示当前连接无法证明可用的控制通道。不要推断隐藏的重放或重新打开的 stdin。
 - **方向错误、关闭或取消**：不要留下远程 Slot 运行，也不要试图挂起它们。`close` 是优雅关闭：不再接受新输入，并排空已接受的工作，而这些工作仍可能完成打开 PR 等副作用。工作绝不能完成时使用 `cancel`；它立即成为终态，其 claim 和 Slot 会保留到 Worker 确认 Finish。告诉维护者你用了哪一个以及原因。如果方向错误，运行 `myrlet --json cancel '<task-id>'`，检查已捕获的 Round Result、Task Result 和 `activity` 输出以保留有用的发现，在本地对齐修订后的方案，并提交一个用 `--source-task-id '<task-id>'` 链接的干净任务。若任务运行期间规格发生变化，询问维护者是取消并重新提交还是 append 变更。
@@ -150,7 +150,7 @@ myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
 
 `manual` 结束策略的任务在每个 Round 结算后进入 `idle`，保留原 Harness 和 Slot 以供继续 Append，验收后显式 Graceful Close。`auto` 结束策略则直接结算并关闭，不暴露 `idle`。参见[Task 结束策略](../../architecture/task-model.md#execution-completion-policy)。
 
-读取各个 Round 及其产出：`myrlet --json rounds '<task-id>'`，再用 `myrlet --json show '<task-id>' --round '<number>'` 读取该 Round 的 Progress 步骤和 Round Result，以及 Task Result（`result.md`）、Artifact 元数据、Link 和 `myrlet --json activity '<task-id>' --round '<number>'`。Round Result 是该 Round 最后一条完整的原生输出，可能缺失；Task Result 是单独维护的 Task 级 Markdown。运行记录的可选 `endOutcome` 报告最终原生轮次如何结束（`completed`、`failed` 或 `interrupted`）；缺失表示未知，绝不是任务成功或质量判定。Activity 也不是判定。Hub 从不评判成功或失败。模型由 [Harness 集成](../../architecture/harness-integration.md)和 [Deliverable](../../architecture/deliverables.md)定义。
+读取各个 Round 及其产出：`myrlet --json rounds '<task-id>'`，再用 `myrlet --json show '<task-id>' --round '<number>'` 读取该 Round 的 Progress 步骤和 Round Result，以及 Task Result（`result.md`）、Artifact 元数据、Link 和 `myrlet --json activity '<task-id>'`（Task 全局流；按每个条目的 `roundNumber` 客户端过滤）。Round Result 是该 Round 最后一条完整的原生输出，可能缺失；Task Result 是单独维护的 Task 级 Markdown。运行记录的可选 `endOutcome` 报告最终原生轮次如何结束（`completed`、`failed` 或 `interrupted`）；缺失表示未知，绝不是任务成功或质量判定。Activity 也不是判定。Hub 从不评判成功或失败。模型由 [Harness 集成](../../architecture/harness-integration.md)和 [Deliverable](../../architecture/deliverables.md)定义。
 
 用 `rounds.current`、`rounds.observed`、`rounds.settled`、`rounds.completedSteps`、`rounds.knownSteps`、`rounds.activeMs` 和 `rounds.usage` 诚实概括进度。`usage: null` 表示未知，绝不表示零；未知的未来工作意味着不存在整个任务的完成百分比。
 

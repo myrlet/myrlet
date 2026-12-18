@@ -94,9 +94,9 @@ Use a fresh idempotency key for a new request. Repeating the exact request with 
 
 When a manual Task settles, it becomes `idle` with its claim and live native execution intact. A further authorized `append` starts a new Round in the same native Session; no new Task is created for each review pass. Use `sourceTaskId` only when you deliberately want a separate Task with fresh native execution and independent scheduling.
 
-- Read the settled Round before sending more input: `myrlet --json show '<task-id>' --round '<number>'` and `myrlet --json activity '<task-id>' --round '<number>'`.
+- Read the settled Round before sending more input: `myrlet --json show '<task-id>' --round '<number>'`; read Activity with `myrlet --json activity '<task-id>'` and filter client-side by each item's `roundNumber`.
 - Put durable handoff facts — file paths, branch and commit coordinates, findings — in the Task Result (`result.md`), not only in the native conversation.
-- A rejected input returns the Task to `idle` without opening a Round. The full Task record exposes `lastRejectedRequestId` so an Owner can correlate an idle start without guessing.
+- A rejected input leaves the Task `idle` without opening a Round. The full Task record exposes `lastRejectedRequestId` so an Owner can correlate an idle start without guessing.
 - If one Task has taken the wrong direction, `cancel` it and submit a linked follow-up Task rather than trying to erase its history.
 
 Every Task still starts a fresh native Session in its own per-Task directory; Myrlet never restores another Task's Session. Rounds are interactions inside that one live execution, not a session-restoration mechanism.
@@ -146,14 +146,14 @@ myrlet --json tree '<task-id>'
 myrlet --json eligibility '<task-id>'
 myrlet --json rounds '<task-id>'
 myrlet --json show '<task-id>' --round 2
-myrlet --json activity '<task-id>' --round 2
+myrlet --json activity '<task-id>'  # Task-global stream; filter client-side by roundNumber
 ```
 
 - `show` returns the full Task when you may read it in full: definition, `status`, claim, `blockedBy`, the `rounds` statistics object, connectivity and control facts (`workerOnline`, `controlAvailable`), `claimReleasedAtMs`, the Task Result, Artifact metadata, Links, the run record, and `activityCount`. There is no stored Task-level Progress or Usage; both are derived from Rounds.
 - `rounds` lists Round summaries in ascending number order. Each summary carries `taskId`, `number`, `startedAtMs`, `endedAtMs`, `settledReceivedAtMs` once settled, the settlement `reason`, the correlating `requestId` when the Round started from live input, `usage`, `completedSteps`, `knownSteps`, and `hasResult`. The page is bounded (default 20, maximum 100) and returns `nextAfter` when more Rounds exist. Continue from that value with `--after <number>`. The API routes are `GET /v1/tasks/{id}/rounds?after=&limit=` and `GET /v1/tasks/{id}/rounds/{number}`, owned by [Hub API](../architecture/hub-api.md).
-- `show ... --round <number>` returns one Round detail: its summary (`hasResult` says whether a Round Result exists) plus the Round's Progress steps and Round Result text. A Round ends with reason `idle`, `closed`, `terminated`, `cancelled`, or `timeout`; a Round Result may be absent when no complete output exists, and the Task Result is separate.
+- `show ... --round <number>` returns one Round detail: its summary (`hasResult` says whether a Round Result exists) plus the Round's Progress steps and Round Result text. A Round ends with reason `idle`, `interrupted`, `closed`, `terminated`, `cancelled`, or `timeout`; a Round Result may be absent when no complete output exists, and the Task Result is separate.
 - `tree` returns a bounded hierarchy; `eligibility` explains whether a Task is claimable now and what is missing.
-- `activity` reads the Task-global Activity timeline projected from the Harness's own stdout, starting at `seq 0`. Items may carry a Round association and a `parentSeq` grouping. `--round <number>` filters to one Round through `GET /v1/tasks/{id}/activity?round=<number>`. It is best effort: items can be missing or late and `seq` can have gaps, so it is never evidence of completion. Empty stdout yields no items; the Task prompt is not an Activity item. The complete output is the raw archive below.
+- `activity` reads the Task-global Activity timeline projected from the Harness's own stdout, starting at `seq 0`. Items may carry a Round association (`roundNumber`) and a `parentSeq` grouping. Activity is one Task-global ordered stream and is not filtered by Round: the CLI has no `--round` option for it, `GET /v1/tasks/{id}/activity?round=<number>` is rejected with `400 InvalidInput`, and callers filter client-side by each item's `roundNumber`. It is best effort: items can be missing or late and `seq` can have gaps, so it is never evidence of completion. Empty stdout yields no items; the Task prompt is not an Activity item. The complete output is the raw archive below.
 
 `show` reports claim capacity and connectivity separately from lifecycle:
 
@@ -230,7 +230,7 @@ myrlet --json append '<task-id>' --message 'Address the review findings.' --afte
 `append` prints an `outcome`, plus optional `roundNumber`, `startsRound`, and `reason`, and exits `1` unless the outcome is `accepted`:
 
 - While a Round is open, Append uses the Harness-native Steer on Pi, Claude Code, and Codex and stays in the same Round. A Round is a deliverable checkpoint settled after the native foreground turn completes and no explicitly tracked child agent (for example Claude Code Agent/Subagent work or Codex managed child threads) remains active. Ordinary background shell commands, servers, tests, tail/watch monitors and generic notifications do not keep the same Round open; a settled Round and its Result are final, and a later real foreground turn belongs to a new Round. Acceptance means the Harness accepted the Steer, not that the active turn consumed it: keep consumption separate, and do not treat an ended turn as a successful injection. There is no mode choice, and neither the Worker nor the Hub buffers, replays, or deliberately downgrades a running Steer to a later turn; Claude Code's native `priority: "next"` queue is the explicit exception that may continue in the next native turn of the same Session/Round if the active turn ends first. `accepted` guarantees only native acceptance, never consumption or a new Round; an unsupported Harness version stays explicit. A message that actually starts a new Round from Idle reports `startsRound: true` and the anticipated `roundNumber`; an already open Round reports `startsRound: false`. Wait only for an exact request and Round match; never infer it from a prior idle.
-- Accepted idle input moves the Task to `starting`; actual work opens the next Round. A conclusively rejected input returns the Task to `idle` without a new Round and is recorded as the claim's last rejected request ID.
+- Accepted idle input leaves the Task `idle` until actual execution begins; opening the next Round moves it directly to `running`. A conclusively rejected idle input leaves the Task `idle` without a new Round and is recorded as the claim's last rejected request ID.
 - `--after-round <n>` is a compare-and-act guard enforced inside the serialized Worker driver, not merely a CLI check. If the open Round (running) or last settled Round (idle) does not match, the answer carries reason `roundMismatch` and nothing is applied.
 - `--wait` waits for the returned Round to settle. A new Round must also carry the same `requestId`. For an in-flight message the open Round keeps its original start request. A prior Idle cannot satisfy either wait.
 - `rejected` means the input was not accepted or retained for execution, but it does not prove nothing reached the Harness: a native Steer may already have been transmitted before rejection (for example `noActiveTurn`). `unsupported` and `unavailable` guarantee nothing was sent natively (for example an unsupported Harness version or an offline Worker); a native Steer refusal is reported as `rejected` (`nativeRejected`). There is no delivery-mode field and no mode choice.
@@ -364,7 +364,7 @@ Use `myrlet show <task-id>` for the current status. The values and their legal t
 | --- | --- |
 | `draft` | Captured but not authorized to run. |
 | `held` / `queued` | Not yet claimed; waiting on a dependency or an eligible Worker. |
-| `starting` | Claimed, or idle input accepted, with no Round open yet. |
+| `starting` | Claimed with no Round open yet. |
 | `running` | A Round is open and actual execution is in progress. |
 | `idle` | The live execution settled with no open Round; the claim and Slot remain. |
 | `closing` | Close accepted; accepted work is draining and no new input is allowed. |

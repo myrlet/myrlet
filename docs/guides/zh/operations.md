@@ -84,7 +84,7 @@ Hub 和 Worker 把日志写入 `stdout`/`stderr`，交给 supervisor（`systemd`
 | Worker 离线 | 检查 Worker 进程及其 Supervisor 日志。Hub 在缺失帧超过固定租约 TTL 后将 Worker 标记为离线；缺失心跳不能证明执行已停止。 |
 | 任务一直处于 `held` | `show <task-id>` 列出 `blockedBy` 及每个依赖的状态和条件。完成前置任务、让 manual 前置任务结算持久的 `idle` Round 以满足 `idle` 条件，或编辑依赖。取消前置任务不会释放依赖者，除非持久的 `idle` Round 已满足该条件。 |
 | 任务一直处于 `queued` | `eligibility <task-id>` 报告缺失的 capability、在线且符合条件的 Worker 数量，以及软偏好匹配情况。Slot 数量和 capability 是硬约束；偏好不是。 |
-| 任务一直处于 `starting` | claim 已提交但尚未打开 Round，或已接受的 idle 输入尚未运行。检查领取 Worker 的日志以及 `show` 中的 `workerOnline`、`controlAvailable`。启动被明确判定为失败时不产生 Round。 |
+| 任务一直处于 `starting` | claim 已提交但尚未打开 Round。检查领取 Worker 的日志以及 `show` 中的 `workerOnline`、`controlAvailable`。启动被明确判定为失败时不产生 Round。 |
 | 任务处于 `idle` 但 `controlAvailable` 为 false | 当前连接无法证明可用的实时控制通道。不要发送 `append`；等待新连接或提交后续任务。 |
 | 没有 Progress 或 Result | Progress 与 Task Result 是可选观测，不是存活信号或成功/失败判定。检查 Worker 本地的 `stderr.log`、运行记录的可选 `endOutcome`（`completed`、`failed` 或 `interrupted`；缺失表示未知）、已结算的 Round Result 和 `activity <task-id>`。未上报的 `rounds.usage` 是未知，绝不是零。 |
 | Worker 报告出现 `409 StaleWrite` | Worker 使用了已被取代的连接 token。它会用当前 token 重新连接并重试；参见[当前连接](../../architecture/worker-protocol.md#current-connection)。 |
