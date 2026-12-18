@@ -10,6 +10,7 @@
   --paper: #ff6038;
   --ink: #1c1a15;
   --art: var(--ink);
+  --highlight: #d84119;
   --edge: calc(50vw - var(--frame) * .45);
   --top: clamp(64px, 11svh, 7.5rem);
   --bottom: clamp(54px, 9svh, 6rem);
@@ -29,21 +30,24 @@
 .landing[data-scene="machines"] {
   --paper: #f8d2bd;
   --ink: #321f19;
-  --art: #b83213;
+  --art: #392019;
+  --highlight: #bf3211;
 }
 .landing[data-scene="away"] {
   --paper: #112e27;
   --ink: #f6f2e5;
-  --art: #ff875c;
+  --art: #c7e5cc;
+  --highlight: #ff875c;
 }
 [data-theme="dark"] .landing {
   --paper: var(--night);
   --ink: var(--paper-white);
   --art: #ff7044;
+  --highlight: #ff875c;
 }
 [data-theme="dark"] .landing[data-scene="native"] { --paper: #14291e; --art: #bce1ab; }
-[data-theme="dark"] .landing[data-scene="machines"] { --paper: #2e1e19; --art: #ff875c; }
-[data-theme="dark"] .landing[data-scene="away"] { --paper: #0c211d; --art: #ff9a70; }
+[data-theme="dark"] .landing[data-scene="machines"] { --paper: #2e1e19; --art: #f6e6dd; --highlight: #ff875c; }
+[data-theme="dark"] .landing[data-scene="away"] { --paper: #0c211d; --art: #bce1cb; --highlight: #ff9a70; }
 .landing :focus-visible { outline-color: var(--ink); outline-offset: 4px; }
 .landing ::selection { background: var(--ink); color: var(--paper); }
 button { border: 0; cursor: pointer; background: none; padding: 0; }
@@ -229,7 +233,7 @@ pre {
 
 /* On wide screens the colony shares the full page with the type. The empty
    spans reserve space in the text flow and give the ants their destinations. */
-.speaker, .cursor { display: none; }
+.routes, .cursor { display: none; }
 @media (min-width: 851px) and (min-height: 501px) {
   .landing .stage {
     --spread: 1;
@@ -262,21 +266,14 @@ pre {
     margin-inline: auto;
     align-items: center;
   }
-  .meeting {
-    display: grid;
-    width: 100%;
-    grid-template-columns: 26% minmax(0, 1fr) 26%;
-    align-items: center;
-  }
-  .speaker { display: block; width: 100%; height: min(24vw, 36svh); }
+  .stage.ready + main .routes { display: block; height: min(32svh, 29vw); margin-bottom: 2.5svh; }
   #handoff {
     margin: 0;
-    padding-inline: .18em;
     text-align: center;
-    font-size: min(6.6vw, 11svh);
+    font-size: min(6.6vw, 10svh);
     line-height: 1.02;
   }
-  #machines p { text-align: center; max-width: min(56ch, 64vw); text-wrap: balance; }
+  #machines p { text-align: center; max-width: min(66ch, 70vw); text-wrap: balance; }
   #native { width: calc(var(--frame) * .42); margin-inline: auto var(--edge); }
   #away h2 { font-size: min(6.05vw, 10.5svh); }
   #agent-handoff h2 {
@@ -294,8 +291,8 @@ pre {
   #agent-handoff .actions { margin-top: clamp(16px, 2.7svh, 2.25rem); }
   /* Keep crossing ants behind the text, including during a partial scroll. */
   section { isolation: isolate; }
-  :is(#machines > :not(.meeting), #handoff, #agent-handoff > :not(h2), #agent-handoff h2 span:not(.cursor)) { position: relative; }
-  :is(#machines > :not(.meeting), #handoff, #agent-handoff > :not(h2), #agent-handoff h2 span:not(.cursor))::before {
+  :is(#machines > :not(.routes), #agent-handoff > :not(h2), #agent-handoff h2 span:not(.cursor)) { position: relative; }
+  :is(#machines > :not(.routes), #agent-handoff > :not(h2), #agent-handoff h2 span:not(.cursor))::before {
     content: '';
     position: absolute;
     z-index: -1;
