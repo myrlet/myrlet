@@ -16,7 +16,7 @@ use protocol::{
 };
 
 use crate::access::Coordinator;
-use crate::archive::ArchiveDownload;
+use crate::archive::{ArchiveDownload, ArchiveFile};
 use crate::deliverable::ArtifactDownload;
 use crate::{
     activity, archive, bundle, capability, claim, commands, deliverable, reads, scoped,
@@ -31,6 +31,7 @@ pub struct RetentionSweep {
     /// Terminal Tasks marked Archived by this sweep.
     pub archived_tasks: usize,
     pub artifacts: usize,
+    pub archives: usize,
 }
 
 store_facade! {
@@ -183,9 +184,6 @@ store_facade! {
     require_upload(worker_id:WorkerId,task_id:TaskId) -> () {
         crate::access::require_upload(conn,&worker_id,&task_id)
     }
-    publish_archive(worker_id:WorkerId,task_id:TaskId,upload:archive::VerifiedArchive,now_ms:i64) -> (ArchiveReceipt,Option<HubEventEnvelope>) {
-        archive::publish(conn,&worker_id,&task_id,upload,now_ms)
-    }
     publish_artifact(root:std::path::PathBuf,worker_id:WorkerId,task_id:TaskId,artifact_id:String,upload:deliverable::VerifiedArtifact,now_ms:i64) -> (ArtifactUploadReceipt,Option<HubEventEnvelope>) {
         deliverable::publish(conn,&root,&worker_id,&task_id,&artifact_id,upload,now_ms)
     }
@@ -231,24 +229,47 @@ store_facade! {
 }
 
 impl HubStore {
-    /// Download one confirmed Task archive.
-    ///
-    /// The single-writer permit covers only loading the compressed prefix and its verified
-    /// metadata. Decompression and hashing run on a blocking worker outside the permit, so a
-    /// large archive download never stalls other store operations; a corrupt stored archive
-    /// remains a concealed store error.
+    /// Publish one verified whole archive, atomically installing its private file first and
+    /// then committing the metadata row.
+    pub async fn publish_archive(
+        &self,
+        worker_id: WorkerId,
+        task_id: TaskId,
+        upload: archive::VerifiedArchive,
+        now_ms: i64,
+    ) -> Result<(ArchiveReceipt, Option<HubEventEnvelope>), StoreError> {
+        let root = self.archives_root.clone();
+        self.db
+            .call(move |conn| archive::publish(conn, &root, &worker_id, &task_id, upload, now_ms))
+            .await
+    }
+
+    /// Open one confirmed archive file for a streaming download, verifying its compressed
+    /// stream and checksum outside the single-writer permit.
+    pub async fn open_archive(&self, task_id: TaskId) -> Result<Option<ArchiveFile>, StoreError> {
+        let metadata_task = task_id.clone();
+        let metadata = self
+            .db
+            .call(move |conn| archive::load_metadata(conn, &metadata_task))
+            .await?;
+        let Some(metadata) = metadata else {
+            return Ok(None);
+        };
+        let root = self.archives_root.clone();
+        tokio::task::spawn_blocking(move || archive::open_verified(&root, &task_id, metadata))
+            .await
+            .map_err(|_| StoreError::internal("archive verification task failed"))?
+    }
+
+    /// Download one confirmed Task archive into memory; HTTP streaming uses `open_archive`.
     pub async fn read_archive(
         &self,
         task_id: TaskId,
     ) -> Result<Option<ArchiveDownload>, StoreError> {
-        let stored = self
-            .db
-            .call(move |conn| archive::load_confirmed_archive(conn, &task_id))
-            .await?;
-        let Some(stored) = stored else {
+        let Some(archive) = self.open_archive(task_id).await? else {
             return Ok(None);
         };
-        let download = tokio::task::spawn_blocking(move || archive::inflate_archive(&stored))
+        let download = tokio::task::spawn_blocking(move || archive::inflate_file(archive))
             .await
             .map_err(|_| StoreError::internal("archive decompression task failed"))??;
         Ok(Some(download))
@@ -286,15 +307,43 @@ impl HubStore {
         .map_err(|_| StoreError::internal("artifact read task failed"))?
     }
 
-    /// Run the periodic Hub sweep: trim expired bookkeeping rows, and mark
-    /// terminal Tasks Archived. Never deletes Task-associated data; abandoned unconfirmed
-    /// Artifact uploads are the one bounded exception.
+    /// Run the periodic Hub sweep with no archive retention configured.
     pub async fn prune_retained(
         &self,
         pairing_retention_ms: i64,
         idempotency_retention_ms: i64,
         artifacts_root: std::path::PathBuf,
         artifact_retention_ms: i64,
+        now_ms: i64,
+    ) -> Result<RetentionSweep, StoreError> {
+        let archives_root = artifacts_root
+            .parent()
+            .map(|parent| parent.join("archives"))
+            .unwrap_or_default();
+        self.prune_retained_with_archive(
+            pairing_retention_ms,
+            idempotency_retention_ms,
+            artifacts_root,
+            artifact_retention_ms,
+            archives_root,
+            None,
+            now_ms,
+        )
+        .await
+    }
+
+    /// Run the periodic Hub sweep: trim expired bookkeeping rows, mark terminal Tasks
+    /// Archived, remove abandoned Artifact intents, and optionally prune old archive files
+    /// while retaining their metadata audit row.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn prune_retained_with_archive(
+        &self,
+        pairing_retention_ms: i64,
+        idempotency_retention_ms: i64,
+        artifacts_root: std::path::PathBuf,
+        artifact_retention_ms: i64,
+        archives_root: std::path::PathBuf,
+        archive_retention_ms: Option<i64>,
         now_ms: i64,
     ) -> Result<RetentionSweep, StoreError> {
         self.db
@@ -313,12 +362,29 @@ impl HubStore {
                     now_ms,
                     artifact_retention_ms,
                 )?;
+                let archives =
+                    archive::prune_archives(conn, &archives_root, archive_retention_ms, now_ms)?;
                 Ok(RetentionSweep {
                     pairing_codes,
                     idempotency_keys,
                     archived_tasks,
                     artifacts,
+                    archives,
                 })
+            })
+            .await
+    }
+
+    /// Prune expired archive files with an explicit retention interval (store-level helper).
+    pub async fn prune_archives(
+        &self,
+        archives_root: std::path::PathBuf,
+        archive_retention_ms: i64,
+        now_ms: i64,
+    ) -> Result<usize, StoreError> {
+        self.db
+            .call(move |conn| {
+                archive::prune_archives(conn, &archives_root, Some(archive_retention_ms), now_ms)
             })
             .await
     }

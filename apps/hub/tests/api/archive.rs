@@ -216,3 +216,35 @@ async fn an_oversized_declared_archive_is_rejected_without_confirmation() {
     let (status, _) = get_bytes(&hub, &format!("/v1/tasks/{task_id}/archive"), ADMIN).await;
     assert_eq!(status, 404, "an oversized archive is never confirmed");
 }
+
+#[tokio::test]
+async fn confirmed_archive_is_a_private_disk_file_and_retention_prunes_download() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let hub = start().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "disk-archive")
+        .await;
+    let confirmed = upload(&hub, &credential, &connection, &task_id, b"disk bytes").await;
+    assert_eq!(confirmed.0, 200, "{}", confirmed.1);
+
+    let root = hub.store().archives_root().to_path_buf();
+    let path = root.join(format!("{task_id}.gz"));
+    let metadata = std::fs::metadata(&path).expect("archive file exists");
+    assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+
+    let pruned = hub
+        .store()
+        .prune_archives(root, 1, i64::MAX / 2)
+        .await
+        .expect("archive retention sweep");
+    assert_eq!(pruned, 1);
+    assert!(!path.exists(), "the archive file is deleted by retention");
+    let (status, _) = get_bytes(&hub, &format!("/v1/tasks/{task_id}/archive"), ADMIN).await;
+    assert_eq!(status, 404, "a pruned archive is not downloadable");
+
+    let (status, task) = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(status, 200, "Task metadata is retained: {task}");
+    assert_eq!(task["task"]["id"], task_id.as_str());
+}

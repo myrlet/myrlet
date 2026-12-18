@@ -315,6 +315,7 @@ mod tests {
             home: MyrletHome::resolve(Some(home.path())).unwrap(),
             shutdown_timeout_ms: 1_000,
             ui_enabled: false,
+            archive_retention_days: None,
         };
         HubState::new(config, Arc::new(store::HubStore::open_in_memory().unwrap()))
     }

@@ -271,6 +271,8 @@ impl IntoResponse for ApiError {
 pub enum ConfigError {
     #[error("bind address {0:?} is not a valid socket address")]
     InvalidBindAddr(String),
+    #[error("archiveRetentionDays must be a positive number of days")]
+    InvalidArchiveRetentionDays,
     #[error("hub/hub.yaml is not valid YAML: {message}")]
     Yaml {
         path: std::path::PathBuf,

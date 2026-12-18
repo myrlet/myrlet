@@ -159,14 +159,23 @@ async fn receive(
     let (response, _permit) =
         run_download_with_limit(state.clone(), protocol::UPLOAD_TIMEOUT, async move {
             let _reservation = reservation;
-            let root = state.config.home.hub_artifacts_dir();
-            protocol::ensure_private_dir(root.parent().ok_or_else(ApiError::internal)?)
+            let artifact_root = state.config.home.hub_artifacts_dir();
+            let archive_upload = matches!(upload, Upload::Archive(_));
+            let staging_root = if archive_upload {
+                state.config.home.hub_archives_dir()
+            } else {
+                artifact_root.clone()
+            };
+            protocol::ensure_private_dir(staging_root.parent().ok_or_else(ApiError::internal)?)
                 .map_err(|_| ApiError::internal())?;
-            protocol::ensure_private_dir(&root).map_err(|_| ApiError::internal())?;
-            let (file, path) = tempfile::Builder::new()
-                .prefix(".myrlet-upload-")
-                .rand_bytes(24)
-                .tempfile_in(&root)
+            protocol::ensure_private_dir(&staging_root).map_err(|_| ApiError::internal())?;
+            let mut builder = tempfile::Builder::new();
+            builder.prefix(".myrlet-upload-").rand_bytes(24);
+            if archive_upload {
+                builder.suffix(".part");
+            }
+            let (file, path) = builder
+                .tempfile_in(&staging_root)
                 .map_err(|_| ApiError::internal())?
                 .into_parts();
             let mut staged = tokio::fs::File::from_std(file);
@@ -199,10 +208,7 @@ async fn receive(
             let (response, event) = match upload {
                 Upload::Archive(meta) => {
                     let verified = tokio::task::spawn_blocking(move || {
-                        let bytes = std::fs::read(path).map_err(|_| {
-                            store::StoreError::internal("archive staging read failed")
-                        })?;
-                        VerifiedArchive::verify(bytes, meta)
+                        VerifiedArchive::verify_staged(path, meta)
                     })
                     .await
                     .map_err(|_| ApiError::internal())??;
@@ -221,7 +227,7 @@ async fn receive(
                             .map_err(|_| ApiError::internal())??;
                     fenced_write(&state, &worker, &auth.presented, || async move {
                         let (receipt, event) = store
-                            .publish_artifact(root, claimant, task, id, verified, now_ms())
+                            .publish_artifact(artifact_root, claimant, task, id, verified, now_ms())
                             .await?;
                         Ok((Json(receipt).into_response(), event))
                     })

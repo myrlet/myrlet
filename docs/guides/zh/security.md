@@ -16,7 +16,7 @@ Myrlet 以一种不受限的模式启动 Harness。Harness 可以访问 Worker �
 
 与 Hub 使用同一 `MYRLET_HOME` 的 Worker 属于共享主机部署：Hub 及其 Worker 通常以同一个操作系统身份运行，因此 Worker 启动的每个 Harness 都能读取 Hub 管理的文件。对于任何不可信内容，优先让 Worker 运行在具有自己 `MYRLET_HOME` 的独立 VM 或主机上。
 
-当 Worker 在自己的数据根下发现 Hub 状态（`hub/hub.sqlite`、`hub/hub.yaml`、`hub/hub.lock` 或 `hub/artifacts/`）且操作者未接受风险时，它会拒绝启动。请显式接受：
+当 Worker 在自己的数据根下发现 Hub 状态（`hub/hub.sqlite`、`hub/hub.yaml`、`hub/hub.lock`、`hub/artifacts/` 或 `hub/archives/`）且操作者未接受风险时，它会拒绝启动。请显式接受：
 
 ```bash
 export MYRLET_WORKER_EXECUTION_BOUNDARY=shared

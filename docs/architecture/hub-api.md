@@ -505,9 +505,9 @@ Any change to the Task Result, Artifact metadata, or Link metadata emits `task.d
 
 ### Raw Task archive
 
-`PUT /v1/worker/tasks/{taskId}/archive` takes one complete gzip stream as `application/octet-stream`. URL-encoded `rawLength` and `rawSha256` describe the uncompressed bytes. The Worker sends no outbound control records in this file. On success the response is `{ taskId, confirmed: true }` and the Hub invalidates `task.archive`. A conflicting verified archive returns `409 ArchiveConflict`. A malformed stream, trailing bytes, or mismatched length or digest returns `409 ArchiveVerificationFailed`. Limits are in [storage](storage.md#fixed-constants).
+`PUT /v1/worker/tasks/{taskId}/archive` takes one complete gzip stream as `application/octet-stream`. URL-encoded `rawLength` and `rawSha256` describe the uncompressed bytes. The Worker sends no outbound control records in this file. The Hub stages the private stream under `hub/archives/`, verifies it outside the writer permit, atomically renames it to `hub/archives/<taskId>.gz`, and commits only metadata to SQLite. On success the response is `{ taskId, confirmed: true }` and the Hub invalidates `task.archive`. A conflicting verified archive returns `409 ArchiveConflict`. A malformed stream, trailing bytes, or mismatched length or digest returns `409 ArchiveVerificationFailed`. Limits are in [storage](storage.md#fixed-constants).
 
-`GET /v1/tasks/{id}/archive` serves the exact uncompressed bytes, including non-JSON output and an unterminated final line. Missing content returns 404. Both download routes set `Content-Length` and a quoted SHA-256 `ETag`.
+`GET /v1/tasks/{id}/archive` streams the exact uncompressed bytes from the verified archive file, including non-JSON output and an unterminated final line. Missing, pruned, or corrupt content returns 404. Both download routes set `Content-Length` and a quoted SHA-256 `ETag`.
 
 ## Global Snapshot
 

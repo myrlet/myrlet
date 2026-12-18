@@ -47,6 +47,7 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
     apply(conn, "PRAGMA journal_mode = WAL")?;
     let tx = conn.unchecked_transaction()?;
     tx.execute_batch(SCHEMA)?;
+    tx.execute_batch(&task_archives_ddl("task_archives"))?;
     tx.execute_batch(&messages_schema_sql())?;
     if seed_hub_prompt {
         // A real initialization stamp: the UI renders `updatedAtMs` relative to now, and a
@@ -507,6 +508,24 @@ fn migration_error(message: String) -> rusqlite::Error {
     )
 }
 
+/// Current metadata-only `task_archives` DDL, also used by the legacy BLOB cutover.
+pub(crate) fn task_archives_ddl(table: &str) -> String {
+    format!(
+        r#"
+CREATE TABLE {table} (
+    task_id           TEXT PRIMARY KEY NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    storage_path      TEXT NOT NULL,
+    compressed_length INTEGER NOT NULL,
+    raw_length        INTEGER NOT NULL,
+    raw_sha256        TEXT NOT NULL,
+    confirmed_at_ms   INTEGER NOT NULL,
+    updated_at_ms     INTEGER NOT NULL,
+    pruned_at_ms      INTEGER
+);
+"#
+    )
+}
+
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS spaces (
     id            TEXT PRIMARY KEY NOT NULL,
@@ -700,14 +719,6 @@ CREATE TABLE IF NOT EXISTS task_activity (
     PRIMARY KEY (task_id, seq)
 );
 
--- Only verified whole archives enter SQLite.
-CREATE TABLE task_archives (
-    task_id TEXT PRIMARY KEY NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-    data BLOB NOT NULL,
-    raw_length INTEGER NOT NULL,
-    raw_sha256 TEXT NOT NULL,
-    confirmed_at_ms INTEGER NOT NULL
-);
 
 -- One row per Artifact of a Task's one Deliverable. Bytes live under
 -- hub/artifacts/{taskId}/{artifactId}; unconfirmed rows are not exposed in Task detail.
