@@ -97,6 +97,13 @@ fn set_workers(hub: &Hub, workers: Vec<Value>) {
     *hub.workers.lock().unwrap() = Some(workers);
 }
 
+fn set_terminal_at_ms(hub: &Hub, id: &str, terminal_at_ms: i64) {
+    hub.task_terminal_at_ms
+        .lock()
+        .unwrap()
+        .insert(id.to_string(), terminal_at_ms);
+}
+
 fn chat_reads(hub: &Hub, space: &str) -> usize {
     let path = format!("/v1/spaces/{space}/messages");
     hub.all()
@@ -1975,10 +1982,15 @@ async fn attention_watch_wakes_only_on_a_newly_failed_task() {
     let hub = Hub::default();
     let already = "ABCDEFGHJKMNPQRS";
     let newly = "ABCDEFGHJKMNPQRT";
+    set_status(&hub, already, "failed");
+    set_terminal_at_ms(&hub, already, 20);
+    let mut already_failed = fleet_task_summary(already, "failed", false, 0, 1);
+    // A later ownership change can refresh updatedAtMs on a historical failed Task.
+    already_failed["updatedAtMs"] = json!(999);
     set_fleet_tasks(
         &hub,
         vec![
-            fleet_task_summary(already, "failed", false, 0, 1),
+            already_failed.clone(),
             fleet_task_summary(newly, "running", false, 0, 1),
         ],
     );
@@ -2002,15 +2014,11 @@ async fn attention_watch_wakes_only_on_a_newly_failed_task() {
         .await
         .unwrap();
         tokio::time::sleep(Duration::from_millis(100)).await;
+        set_status(&hub, newly, "failed");
+        set_terminal_at_ms(&hub, newly, 200);
         let mut newly_failed = fleet_task_summary(newly, "failed", false, 0, 1);
         newly_failed["updatedAtMs"] = json!(200);
-        set_fleet_tasks(
-            &hub,
-            vec![
-                fleet_task_summary(already, "failed", false, 0, 1),
-                newly_failed,
-            ],
-        );
+        set_fleet_tasks(&hub, vec![already_failed, newly_failed]);
     });
     assert_eq!(result.1, "");
     let decision = parse_decision(&result.0);
@@ -2322,6 +2330,8 @@ async fn attention_watch_wakes_on_a_failure_during_the_first_multi_page_task_sca
         .await
         .unwrap();
         tokio::time::sleep(Duration::from_millis(50)).await;
+        set_status(&hub, failing, "failed");
+        set_terminal_at_ms(&hub, failing, 200);
         let mut failed = fleet_task_summary(failing, "failed", false, 0, 1);
         failed["updatedAtMs"] = json!(200);
         set_fleet_tasks(
@@ -2418,4 +2428,39 @@ async fn slow_space_chat_polling_does_not_starve_an_inbox_attention_wake() {
     let decision = parse_decision(&result.0);
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(decision["messages"][0]["id"], decision_id);
+}
+
+#[tokio::test]
+async fn slow_space_chat_polling_rotates_fairly_across_rounds() {
+    let hub = Hub::default();
+    let mention = "msg_00000000000000000000000000000081";
+    set_spaces(
+        &hub,
+        (0..17)
+            .map(|index| space_value(&format!("space{index:02}"), "Slow Space"))
+            .collect(),
+    );
+    set_chat_messages(&hub, Vec::new());
+    let url = start(hub.clone()).await;
+    let args = ["--json", "watch", "--until", "attention", "--timeout", "5"];
+    let (result, _) = tokio::join!(ok(&args, &url), async {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while (0..17).any(|index| chat_reads(&hub, &format!("space{index:02}")) == 0) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        set_chat_delay(&hub, Duration::from_millis(400));
+        set_chat_messages(
+            &hub,
+            vec![chat_message(mention, "space16", 200, &["owner"])],
+        );
+    });
+    assert_eq!(result.1, "");
+    let decision = parse_decision(&result.0);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(decision["chatMentions"][0]["id"], mention);
+    assert_eq!(decision["chatMentions"][0]["spaceId"], "space16");
 }

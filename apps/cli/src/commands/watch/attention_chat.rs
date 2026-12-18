@@ -30,6 +30,8 @@ enum ChatSpaceOutcome {
     Retry(Vec<SpaceMessage>),
     /// The deadline interrupted reading; any confirmed mentions from earlier pages are retained.
     TimedOut(Vec<SpaceMessage>),
+    /// The poll cycle's time budget ended before this Space could be read.
+    Skipped,
 }
 
 #[derive(Default)]
@@ -67,6 +69,9 @@ impl SpaceState {
 pub(super) struct ChatWatch {
     fixed_space: Option<SpaceId>,
     spaces: HashMap<String, SpaceState>,
+    /// Start offset into the sorted Space list, rotated after incomplete poll cycles so slow
+    /// Spaces cannot permanently starve later ones.
+    rotation: usize,
 }
 
 impl ChatWatch {
@@ -74,6 +79,7 @@ impl ChatWatch {
         Self {
             fixed_space,
             spaces: HashMap::new(),
+            rotation: 0,
         }
     }
 
@@ -97,7 +103,7 @@ impl ChatWatch {
         // evaluating the other attention sources (for example an Inbox decision).
         let cycle_end = Instant::now() + TARGET_POLL_INTERVAL;
         let end = deadline.map_or(cycle_end, |deadline| deadline.min(cycle_end));
-        let space_ids = match &self.fixed_space {
+        let mut space_ids = match &self.fixed_space {
             Some(space) => vec![space.clone()],
             None => match list_space_ids(client, end, deadline).await? {
                 SpaceListStep::Ready(ids) => ids,
@@ -105,6 +111,12 @@ impl ChatWatch {
                 SpaceListStep::TimedOut => return Ok(ChatPoll::TimedOut),
             },
         };
+        space_ids.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+        let space_count = space_ids.len();
+        if space_count > 0 {
+            let offset = self.rotation % space_count;
+            space_ids.rotate_left(offset);
+        }
         let current: HashSet<&str> = space_ids.iter().map(SpaceId::as_str).collect();
         self.spaces.retain(|id, _| current.contains(id.as_str()));
         let fixed = self.fixed_space.is_some();
@@ -127,6 +139,7 @@ impl ChatWatch {
 
         let mut matches = Vec::new();
         let mut newest_cursors = Vec::new();
+        let mut all_completed = true;
         let mut progress = false;
         let mut retry = false;
         let mut timed_out = false;
@@ -140,16 +153,23 @@ impl ChatWatch {
                     matches.extend(messages.into_iter().filter(mentions_owner_or_admin));
                 }
                 Ok(ChatSpaceOutcome::Retry(confirmed)) => {
+                    all_completed = false;
                     retry = true;
                     matches.extend(confirmed);
                 }
                 Ok(ChatSpaceOutcome::TimedOut(confirmed)) => {
+                    all_completed = false;
                     timed_out = true;
                     matches.extend(confirmed);
                 }
+                Ok(ChatSpaceOutcome::Skipped) => all_completed = false,
                 Err(error) => return Err(error),
             }
             self.spaces.insert(id, state);
+        }
+        if !all_completed && space_count > 0 {
+            self.rotation =
+                (self.rotation + TARGET_READ_CONCURRENCY.min(space_count)) % space_count;
         }
         if !matches.is_empty() {
             return Ok(ChatPoll::Ready(matches));
@@ -228,8 +248,11 @@ async fn chat_space_step(
     fixed: bool,
 ) -> (SpaceState, Result<ChatSpaceOutcome, CliError>) {
     if Instant::now() >= end {
-        let outcome = failed_step(&mut state, deadline);
-        return (state, Ok(outcome));
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            let mentions = state.take_scanned_mentions();
+            return (state, Ok(ChatSpaceOutcome::TimedOut(mentions)));
+        }
+        return (state, Ok(ChatSpaceOutcome::Skipped));
     }
     let read = tokio::time::timeout_at(
         end,

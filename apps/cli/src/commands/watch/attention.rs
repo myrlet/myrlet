@@ -9,16 +9,22 @@
 use std::io::Write;
 use std::time::Duration;
 
+use futures::stream::{self, StreamExt};
 use tokio::time::Instant;
 
 use client::Client;
-use protocol::{InboxMessage, SpaceId, TaskState, TaskStatus};
+use protocol::{
+    InboxMessage, SnapshotTaskSummary, SpaceId, TaskId, TaskReadResponse, TaskState, TaskStatus,
+};
 
 use super::attention_chat::{ChatPoll, ChatWatch};
 use super::attention_workers::{WorkerStep, WorkerWatch};
 use super::fleet_scan::{next_watermark_step, TaskScan, TaskStep, WatermarkStep};
 use super::inbox_wait::{InboxStep, InboxWatch};
-use super::{finish_wait, pause, Backoff, TARGET_POLL_INTERVAL};
+use super::{
+    finish_wait, is_not_found, pause, runtime, Backoff, TARGET_POLL_INTERVAL,
+    TARGET_READ_CONCURRENCY,
+};
 use crate::output::{
     WatchChatMention, WatchDecision, WatchInboxMessage, WatchTerminal, WatchWorkerEvent,
 };
@@ -173,13 +179,8 @@ async fn wait_attention(
             match task_step {
                 Ok(TaskStep::Page(page)) => {
                     let watermark = watermark.expect("task scan follows watermark acquisition");
-                    for task in page.tasks {
-                        if matches!(task.state, TaskState::Execution(TaskStatus::Failed))
-                            && task.updated_at_ms >= watermark
-                        {
-                            failed_tasks.push(WatchTerminal::task(task.id.to_string(), task.state));
-                        }
-                    }
+                    failed_tasks =
+                        observe_failed_tasks(client, &page.tasks, watermark, deadline).await?;
                     if page.complete {
                         any_ready = true;
                     } else {
@@ -240,6 +241,74 @@ async fn wait_attention(
         if pause(deadline, backoff.take()).await.is_err() {
             return Ok(deadline_attention_decision(&mut inbox, &mut chats));
         }
+    }
+}
+
+/// Re-read each `failed` fleet candidate and match only an authoritative terminal stamp
+/// observed after the wait's Hub watermark.
+///
+/// A Task summary's `updatedAtMs` can change after termination (for example a later
+/// ownership change), so a historical `failed` Task must not wake merely because its
+/// summary was touched.
+async fn observe_failed_tasks(
+    client: &Client,
+    tasks: &[SnapshotTaskSummary],
+    watermark: i64,
+    deadline: Option<Instant>,
+) -> Result<Vec<WatchTerminal>, CliError> {
+    let candidates: Vec<TaskId> = tasks
+        .iter()
+        .filter(|task| matches!(task.state, TaskState::Execution(TaskStatus::Failed)))
+        .map(|task| task.id.clone())
+        .collect();
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let cycle_end = Instant::now() + TARGET_POLL_INTERVAL;
+    let end = deadline.map_or(cycle_end, |deadline| deadline.min(cycle_end));
+    let mut results = stream::iter(
+        candidates
+            .into_iter()
+            .enumerate()
+            .map(|(index, task_id)| async move {
+                (index, verify_failed(client, &task_id, watermark, end).await)
+            }),
+    )
+    .buffer_unordered(TARGET_READ_CONCURRENCY)
+    .collect::<Vec<_>>()
+    .await;
+    results.sort_by_key(|(index, _)| *index);
+    let mut matched = Vec::new();
+    for (_, result) in results {
+        if let Some(entry) = result? {
+            matched.push(entry);
+        }
+    }
+    Ok(matched)
+}
+
+async fn verify_failed(
+    client: &Client,
+    task_id: &TaskId,
+    watermark: i64,
+    end: Instant,
+) -> Result<Option<WatchTerminal>, CliError> {
+    if Instant::now() >= end {
+        return Ok(None);
+    }
+    match tokio::time::timeout_at(end, client.get_task(task_id)).await {
+        Ok(Ok(TaskReadResponse::Full { task, .. }))
+            if matches!(task.state, TaskState::Execution(TaskStatus::Failed))
+                && task
+                    .terminal_at_ms
+                    .is_some_and(|terminal_at_ms| terminal_at_ms >= watermark) =>
+        {
+            Ok(Some(WatchTerminal::task(task.id.to_string(), task.state)))
+        }
+        Ok(Ok(_)) => Ok(None),
+        Ok(Err(error)) if error.is_retryable() || is_not_found(&error) => Ok(None),
+        Ok(Err(error)) => Err(runtime(error)),
+        Err(_) => Ok(None),
     }
 }
 
