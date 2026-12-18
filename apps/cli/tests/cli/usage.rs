@@ -12,6 +12,8 @@ const COMMANDS: &[&str] = &[
     "list",
     "show",
     "download",
+    "backup",
+    "export",
     "create",
     "update",
     "delete",

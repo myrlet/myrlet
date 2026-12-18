@@ -119,6 +119,7 @@ async fn run_command(state: HubState, command: LocalAdminCommand) -> LocalAdminR
 fn safe_message(error: &store::StoreError) -> String {
     match error {
         store::StoreError::NotFound => "no such credential".into(),
+        store::StoreError::InvalidInput(message) => message.clone(),
         store::StoreError::WebAdminTokenNotProvisioned => {
             "no Web login credential exists yet; create one first".into()
         }

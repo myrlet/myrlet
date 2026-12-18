@@ -3,8 +3,8 @@
 use super::Target;
 use super::{
     resource, task, usage, AnswerCommand, AuthCommand, ChatCommand, ChatListCommand,
-    ChatPostCommand, ChatVerb, CheckTarget, CliError, Command, DownloadCommand, ImportWorker,
-    ListCommand, LocalTarget, TaskKey, TasksCommand, Verb,
+    ChatPostCommand, ChatVerb, CheckTarget, CliError, Command, DownloadCommand, ExportCommand,
+    ExportFormat, ImportWorker, ListCommand, LocalTarget, TaskKey, TasksCommand, Verb,
 };
 use protocol::{LocalCommand, TaskId};
 
@@ -46,6 +46,43 @@ impl Verb {
                 artifact_id,
                 output,
             })),
+            Self::Backup { output, local } => {
+                if !local {
+                    return Err(resource::require_local("backup"));
+                }
+                Ok(Command::Backup { output })
+            }
+            Self::Export {
+                space,
+                since,
+                output,
+                format,
+            } => {
+                if let Some(since) = since {
+                    if since < 0 {
+                        return Err(usage("--since must be a non-negative Unix-ms timestamp"));
+                    }
+                }
+                let format = match format.as_deref() {
+                    Some("jsonl") => ExportFormat::Jsonl,
+                    Some("markdown") => ExportFormat::Markdown,
+                    Some(_) => unreachable!("clap validates --format"),
+                    None => {
+                        let lower = output.to_ascii_lowercase();
+                        if lower.ends_with(".md") || lower.ends_with(".markdown") {
+                            ExportFormat::Markdown
+                        } else {
+                            ExportFormat::Jsonl
+                        }
+                    }
+                };
+                Ok(Command::Export(ExportCommand {
+                    space_id: space,
+                    since_ms: since,
+                    output,
+                    format,
+                }))
+            }
             Self::Create(args) => args.resolve().map(Command::Create),
             Self::Update(args) => args.resolve().map(Command::Update),
             Self::Answer {

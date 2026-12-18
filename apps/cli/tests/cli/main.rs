@@ -3,10 +3,12 @@
 //! Each module owns one command surface; shared harness pieces live in [`support`].
 
 mod admin_auth;
+mod backup;
 mod chat;
 mod credentials;
 mod documents;
 mod download;
+mod export;
 mod grammar;
 mod inbox;
 mod local;

@@ -130,6 +130,17 @@ pub fn local_admin_reply<W: Write>(out: &mut W, reply: &LocalAdminReply) -> io::
         writeln!(out)?;
         return Ok(());
     }
+    if let Some(backup) = &reply.backup {
+        writeln!(
+            out,
+            "Backup archive: {}",
+            super::sanitize_terminal(&backup.output)
+        )?;
+        writeln!(out, "  Files:       {}", backup.files)?;
+        writeln!(out, "  Bytes:       {}", backup.bytes)?;
+        writeln!(out, "  SHA-256:     {}", backup.sha256)?;
+        return Ok(());
+    }
     if !reply.credentials.is_empty() {
         return credential_list(out, &reply.credentials);
     }

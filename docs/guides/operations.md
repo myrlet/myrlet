@@ -77,6 +77,8 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 
 Hub and Worker log to `stdout`/`stderr` for the supervisor (`systemd`, `launchd`, Docker). The layout and file permissions are owned by [Storage, configuration, and runtime state](../architecture/storage.md#data-root-myrlet_home).
 
+To retain or inspect a Space before cleanup, `myrlet export --space <id> --output <path>` writes a read-only JSONL or Markdown summary of its Tasks, Rounds, Usage, Links, Space Chat, and Inbox summary without credentials. `myrlet backup --local --output <path.tar.gz>` archives the Hub database snapshot, configuration, Archives, and Artifacts with a SHA-256 manifest; see [Backup and recovery](backup-and-recovery.md#back-up-the-hub-database-and-artifacts).
+
 ## Drain and shutdown
 
 **Drain** retires a Worker from rotation without stopping it. Send `SIGUSR1` to the Worker process. In drain the Worker ignores wakeups and admits no new claims, but keeps its WSS session, heartbeats, cancellation handling, and in-flight Tasks (including idle manual executions) until they finish. Drain is in-memory only; a restart clears it. The rule is owned by [Drain mode](../architecture/worker-protocol.md#drain-mode).

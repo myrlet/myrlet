@@ -1,0 +1,299 @@
+//! Consistent online Hub backups (`myrlet backup --local --output <path.tar.gz>`).
+//!
+//! The SQLite copy uses the Online Backup API against a separate read-only connection, so a
+//! live Hub keeps writing in WAL mode while the snapshot runs. The archive contains the
+//! snapshot plus `hub.yaml`, `archives/`, and `artifacts/`, with a `manifest.json` recording
+//! the creation time and each archived file's size and SHA-256. `admin.sock` and `hub.lock`
+//! are never archived.
+
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use flate2::write::GzEncoder;
+use flate2::Compression;
+use protocol::{hex_lower, BackupSummary};
+use rusqlite::{Connection, OpenFlags};
+use sha2::{Digest, Sha256};
+use tar::{Builder, EntryType, Header};
+
+/// Reserved Hub upload staging prefix; in-flight uploads are not committed backup state.
+const UPLOAD_STAGING_PREFIX: &str = ".myrlet-upload-";
+
+/// Backup-specific failures with operator-safe messages.
+#[derive(Debug, thiserror::Error)]
+pub enum BackupError {
+    #[error("the backup output path must be absolute")]
+    RelativeOutput,
+    #[error("the backup output path already exists")]
+    OutputExists,
+    #[error("the backup output directory is not available")]
+    OutputDirectory,
+    #[error("the Hub database snapshot failed")]
+    Snapshot,
+    #[error("the backup archive could not be written")]
+    Archive,
+}
+
+impl From<rusqlite::Error> for BackupError {
+    fn from(_: rusqlite::Error) -> Self {
+        Self::Snapshot
+    }
+}
+
+impl From<std::io::Error> for BackupError {
+    fn from(_: std::io::Error) -> Self {
+        Self::Archive
+    }
+}
+
+/// One file selected for the archive.
+struct ArchiveEntry {
+    /// Path inside the `.tar.gz` archive, `MyrletHome/hub`-relative with `/` separators.
+    archive_path: String,
+    source: PathBuf,
+}
+
+impl ArchiveEntry {
+    fn new(archive_path: String, source: PathBuf) -> Self {
+        Self {
+            archive_path,
+            source,
+        }
+    }
+}
+
+/// Write a consistent `.tar.gz` backup of `hub_dir` to `output`.
+pub fn create_backup(
+    hub_dir: &Path,
+    output: &Path,
+    now_ms: i64,
+) -> Result<BackupSummary, BackupError> {
+    if !output.is_absolute() {
+        return Err(BackupError::RelativeOutput);
+    }
+    let parent = output
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .ok_or(BackupError::OutputDirectory)?;
+    if !parent.is_dir() {
+        return Err(BackupError::OutputDirectory);
+    }
+    if fs::symlink_metadata(output).is_ok() {
+        return Err(BackupError::OutputExists);
+    }
+
+    let snapshot_dir = tempfile::Builder::new()
+        .prefix("myrlet-backup-")
+        .tempdir()
+        .map_err(|_| BackupError::Snapshot)?;
+    let snapshot_path = snapshot_dir.path().join("hub.sqlite");
+    snapshot_database(&hub_dir.join("hub.sqlite"), &snapshot_path)?;
+
+    let mut entries = vec![ArchiveEntry::new("hub.sqlite".to_string(), snapshot_path)];
+    let config = hub_dir.join("hub.yaml");
+    if fs::symlink_metadata(&config).is_ok_and(|metadata| metadata.file_type().is_file()) {
+        entries.push(ArchiveEntry::new("hub.yaml".to_string(), config));
+    }
+    collect_tree(&hub_dir.join("archives"), "archives", &mut entries)?;
+    collect_tree(&hub_dir.join("artifacts"), "artifacts", &mut entries)?;
+    entries.sort_by(|left, right| left.archive_path.cmp(&right.archive_path));
+
+    let mut archive = tempfile::Builder::new()
+        .prefix(".myrlet-backup-")
+        .tempfile_in(parent)
+        .map_err(|_| BackupError::OutputDirectory)?;
+    let file_count = {
+        let encoder = GzEncoder::new(archive.as_file_mut(), Compression::default());
+        let mut builder = Builder::new(encoder);
+        let mut files = Vec::with_capacity(entries.len());
+        for entry in &entries {
+            let (size_bytes, sha256) = append_file(&mut builder, entry, now_ms)?;
+            files.push(ManifestFile {
+                path: entry.archive_path.clone(),
+                size_bytes,
+                sha256,
+            });
+        }
+        let manifest = Manifest {
+            format_version: 1,
+            created_at_ms: now_ms,
+            hub_version: env!("CARGO_PKG_VERSION"),
+            files,
+            excluded: vec!["admin.sock".to_string(), "hub.lock".to_string()],
+        };
+        let manifest_bytes =
+            serde_json::to_vec_pretty(&manifest).map_err(|_| BackupError::Archive)?;
+        let mut header = tar_header(manifest_bytes.len() as u64, now_ms);
+        builder
+            .append_data(&mut header, "manifest.json", manifest_bytes.as_slice())
+            .map_err(|_| BackupError::Archive)?;
+        let count = u32::try_from(manifest.files.len()).unwrap_or(u32::MAX);
+        let encoder = builder.into_inner().map_err(|_| BackupError::Archive)?;
+        encoder.finish().map_err(|_| BackupError::Archive)?;
+        count
+    };
+    archive
+        .as_file()
+        .sync_all()
+        .map_err(|_| BackupError::Archive)?;
+
+    let (bytes, sha256) = digest_file(archive.path())?;
+    archive.persist_noclobber(output).map_err(|error| {
+        if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+            BackupError::OutputExists
+        } else {
+            BackupError::Archive
+        }
+    })?;
+    Ok(BackupSummary {
+        output: output.to_string_lossy().into_owned(),
+        files: file_count,
+        bytes,
+        sha256,
+    })
+}
+
+/// Copy the live Hub database with the SQLite Online Backup API from a separate read-only
+/// connection, so the single writer connection is never held for the copy.
+fn snapshot_database(source_path: &Path, snapshot_path: &Path) -> Result<(), BackupError> {
+    let source = Connection::open_with_flags(
+        source_path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    source.busy_timeout(Duration::from_secs(5))?;
+    source.execute_batch("PRAGMA query_only = ON;")?;
+    let mut destination = Connection::open(snapshot_path)?;
+    {
+        let backup = rusqlite::backup::Backup::new(&source, &mut destination)?;
+        backup.run_to_completion(256, Duration::from_millis(2), None)?;
+    }
+    Ok(())
+}
+
+/// Recursively collect regular files under `root`, skipping reserved upload staging names.
+fn collect_tree(
+    root: &Path,
+    archive_prefix: &str,
+    entries: &mut Vec<ArchiveEntry>,
+) -> Result<(), BackupError> {
+    if !root.exists() {
+        return Ok(());
+    }
+    let mut stack = vec![(root.to_path_buf(), archive_prefix.to_string())];
+    while let Some((directory, prefix)) = stack.pop() {
+        let mut children: Vec<_> = fs::read_dir(&directory)
+            .map_err(|_| BackupError::Archive)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| BackupError::Archive)?;
+        children.sort_by_key(|entry| entry.file_name());
+        for child in children {
+            let name = child.file_name().to_string_lossy().into_owned();
+            if name.starts_with(UPLOAD_STAGING_PREFIX) {
+                continue;
+            }
+            let file_type = child.file_type().map_err(|_| BackupError::Archive)?;
+            let path = child.path();
+            let archive_path = format!("{prefix}/{name}");
+            if file_type.is_dir() {
+                stack.push((path, archive_path));
+            } else if file_type.is_file() {
+                entries.push(ArchiveEntry::new(archive_path, path));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Append one file to the tar stream and return its archived size and SHA-256.
+fn append_file(
+    builder: &mut Builder<GzEncoder<&mut File>>,
+    entry: &ArchiveEntry,
+    now_ms: i64,
+) -> Result<(u64, String), BackupError> {
+    let file = File::open(&entry.source).map_err(|_| BackupError::Archive)?;
+    let size = file.metadata().map_err(|_| BackupError::Archive)?.len();
+    let mut reader = HashingReader::new(file);
+    let mut header = tar_header(size, now_ms);
+    builder
+        .append_data(&mut header, &entry.archive_path, &mut reader)
+        .map_err(|_| BackupError::Archive)?;
+    if reader.bytes != size {
+        return Err(BackupError::Archive);
+    }
+    Ok((size, reader.sha256()))
+}
+
+fn tar_header(size: u64, now_ms: i64) -> Header {
+    let mut header = Header::new_gnu();
+    header.set_entry_type(EntryType::Regular);
+    header.set_size(size);
+    header.set_mode(0o600);
+    header.set_mtime(now_ms.max(0) as u64 / 1000);
+    header
+}
+
+struct HashingReader<R> {
+    inner: R,
+    hasher: Sha256,
+    bytes: u64,
+}
+
+impl<R: Read> HashingReader<R> {
+    fn new(inner: R) -> Self {
+        Self {
+            inner,
+            hasher: Sha256::new(),
+            bytes: 0,
+        }
+    }
+
+    fn sha256(self) -> String {
+        hex_lower(self.hasher.finalize())
+    }
+}
+
+impl<R: Read> Read for HashingReader<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.inner.read(buffer)?;
+        self.hasher.update(&buffer[..read]);
+        self.bytes += read as u64;
+        Ok(read)
+    }
+}
+
+fn digest_file(path: &Path) -> Result<(u64, String), BackupError> {
+    let mut file = File::open(path).map_err(|_| BackupError::Archive)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    let mut bytes = 0u64;
+    loop {
+        let read = file.read(&mut buffer).map_err(|_| BackupError::Archive)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+        bytes += read as u64;
+    }
+    Ok((bytes, hex_lower(hasher.finalize())))
+}
+
+/// Manifest listing every archived file other than the manifest itself.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Manifest {
+    format_version: u32,
+    created_at_ms: i64,
+    hub_version: &'static str,
+    files: Vec<ManifestFile>,
+    excluded: Vec<String>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ManifestFile {
+    path: String,
+    size_bytes: u64,
+    sha256: String,
+}
