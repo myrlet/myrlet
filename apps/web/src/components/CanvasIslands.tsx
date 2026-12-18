@@ -14,6 +14,7 @@ import { useRef, type RefObject } from "react";
 import {
   BookOpen,
   BookText,
+  CalendarClock,
   Cpu,
   ChevronRight,
   FolderKanban,
@@ -224,6 +225,7 @@ export interface RightIslandProps {
   readonly onOpenSpaces: () => void;
   readonly onOpenPrompts: () => void;
   readonly onOpenRoles: () => void;
+  readonly onOpenSchedules: () => void;
   readonly onOpenDocuments: () => void;
   readonly onOpenChat: () => void;
   readonly onOpenCapabilities: () => void;
@@ -246,6 +248,7 @@ export function RightIsland(props: RightIslandProps) {
     onOpenSpaces,
     onOpenPrompts,
     onOpenRoles,
+    onOpenSchedules,
     onOpenDocuments,
     onOpenChat,
     onOpenCapabilities,
@@ -351,6 +354,12 @@ export function RightIsland(props: RightIslandProps) {
         <MenuItem className="settings-menu-item" onClick={onOpenRoles}>
           <Shield size={14} aria-hidden />
           <span className="settings-menu-item-label">Roles</span>
+          <ChevronRight size={13} aria-hidden />
+        </MenuItem>
+
+        <MenuItem className="settings-menu-item" onClick={onOpenSchedules}>
+          <CalendarClock size={14} aria-hidden />
+          <span className="settings-menu-item-label">Schedules</span>
           <ChevronRight size={13} aria-hidden />
         </MenuItem>
 

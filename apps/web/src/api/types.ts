@@ -1106,6 +1106,54 @@ export interface PostSpaceMessageRequest {
 }
 
 /* --------------------------------------------------------------------- */
+/* Standalone Schedules                                                   */
+/* --------------------------------------------------------------------- */
+
+/** Standalone Schedule record (`GET /v1/schedules`). */
+export interface ScheduleRecord {
+  id: string;
+  name: string;
+  enabled: boolean;
+  nextTriggerAtMs: number | null;
+  repeatEverySeconds: number | null;
+  createdByWorkerId: WorkerId | null;
+  createdAtMs: number;
+  updatedAtMs: number;
+  definition: Partial<TaskDefinition> & { title: string; prompt: string; spaceId?: SpaceId };
+}
+
+export interface ScheduleListResponse {
+  schedules: ScheduleRecord[];
+}
+
+export interface CreateScheduleRequest {
+  name: string;
+  definition: {
+    title: string;
+    prompt: string;
+    spaceId?: SpaceId;
+    role?: string;
+    handle?: string;
+    tags?: string[];
+  };
+  nextTriggerAtMs: number | null;
+  repeatEverySeconds?: number | null;
+  enabled?: boolean;
+}
+
+export interface UpdateScheduleRequest {
+  name?: string;
+  enabled?: boolean;
+  nextTriggerAtMs?: number | null;
+  repeatEverySeconds?: number | null;
+}
+
+export interface DeleteScheduleResponse {
+  id: string;
+  removed: true;
+}
+
+/* --------------------------------------------------------------------- */
 /* Task commands                                                          */
 /* --------------------------------------------------------------------- */
 

@@ -16,6 +16,7 @@ import { InboxWorkbench } from "./InboxWorkbench";
 import { TaskWorkbench } from "./TaskWorkbench";
 import { PromptsModal } from "./prompts/PromptsModal";
 import { RolesModal } from "./roles/RolesModal";
+import { SchedulesModal } from "./schedules/SchedulesModal";
 import { DocumentsModal } from "./documents/DocumentsModal";
 import { SpaceChatWorkbench } from "./chat/SpaceChatWorkbench";
 import { ShortcutsModal } from "./ShortcutsModal";
@@ -351,6 +352,16 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               returnFocusRef={settingsTriggerRef}
               onClose={closeSurface}
               onCopyText={copyText}
+            />
+          ) : null}
+
+          {surface === "schedules" ? (
+            <SchedulesModal
+              clientRef={hub.clientRef}
+              spaces={spaces}
+              canManage={hub.adminAuthorization === "confirmed"}
+              returnFocusRef={settingsTriggerRef}
+              onClose={closeSurface}
             />
           ) : null}
 

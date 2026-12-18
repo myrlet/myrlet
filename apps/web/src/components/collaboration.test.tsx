@@ -11,10 +11,9 @@ import { TaskCard } from "./TaskCard";
 import { TaskCardFactsProvider } from "../state/TaskCardFacts";
 import { buildTaskRelationIndex } from "../model/taskRelations";
 import { RolesModal } from "./roles/RolesModal";
+import { SchedulesModal } from "./schedules/SchedulesModal";
 import { DocumentsModal } from "./documents/DocumentsModal";
 import { SpaceChatWorkbench } from "./chat/SpaceChatWorkbench";
-import { FlowView } from "./views/FlowView";
-import { AttentionBoardView } from "./views/AttentionBoardView";
 
 afterEach(cleanup);
 
@@ -196,36 +195,38 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
     expect(onOpenInboxForTask).toHaveBeenCalledWith("t-inbox");
   });
 
-  it("groups active dependency chains in FlowView and highlights dependencies in AttentionBoardView", () => {
-    const upstream = makeSnapshot("t-up", { title: "Upstream run", status: "running" });
-    const downstream = makeSnapshot("t-down", {
-      title: "Downstream held",
-      status: "held",
-      dependencies: [{ taskId: "t-up", condition: "finished" }],
-      blockedBy: [{ taskId: "t-up", status: "running", condition: "finished" }],
-    });
-    const standalone = makeSnapshot("t-solo", { title: "Solo idle", status: "idle" });
-    const tasks = [upstream, downstream, standalone];
+  it("lists and pauses/resumes standalone Schedules in SchedulesModal", async () => {
+    const sched = {
+      id: "sched-1",
+      name: "Nightly audit",
+      enabled: true,
+      nextTriggerAtMs: 1_700_003_600_000,
+      repeatEverySeconds: 86400,
+      createdByWorkerId: null,
+      createdAtMs: 1_700_000_000_000,
+      updatedAtMs: 1_700_000_000_000,
+      definition: { title: "Audit", prompt: "Check logs", spaceId: "myrlet" },
+    };
+    const updateSchedule = vi.fn().mockResolvedValue({ ...sched, enabled: false });
+    const client = {
+      listSchedules: vi.fn().mockResolvedValue({ schedules: [sched] }),
+      listRoles: vi.fn().mockResolvedValue({ roles: [] }),
+      updateSchedule,
+      createSchedule: vi.fn(),
+      deleteSchedule: vi.fn(),
+    } as unknown as HubClient;
 
-    const flow = render(
-      <TaskCardFactsProvider tasks={tasks} graph={buildTaskRelationIndex(tasks)} workers={[]} selected={null} client={null}>
-        <FlowView tasks={tasks} workers={[]} selectedTaskId={null} onSelectTask={vi.fn()} />
-      </TaskCardFactsProvider>,
+    const view = render(
+      <SchedulesModal
+        clientRef={{ current: client }}
+        spaces={SPACES}
+        canManage
+        onClose={vi.fn()}
+      />,
     );
-    expect(flow.getByText("Active Pipelines")).toBeTruthy();
-    expect(flow.getByText("Independent Active")).toBeTruthy();
-    expect(flow.container.querySelectorAll(".flow-stage-col")).toHaveLength(2);
-    flow.unmount();
 
-    const board = render(
-      <TaskCardFactsProvider tasks={tasks} graph={buildTaskRelationIndex(tasks)} workers={[]} selected={null} client={null}>
-        <AttentionBoardView tasks={tasks} workers={[]} selectedTaskId={null} onSelectTask={vi.fn()} />
-      </TaskCardFactsProvider>,
-    );
-    expect(board.getByText("Running Now")).toBeTruthy();
-    expect(board.getByText("Blocked & Queued")).toBeTruthy();
-    const downCard = board.container.querySelector('[data-task-id="t-down"]')!;
-    fireEvent.mouseEnter(downCard);
-    expect(board.container.querySelector('[data-task-id="t-up"]')?.getAttribute("data-relation")).toBe("upstream");
+    await waitFor(() => expect(view.getAllByText("Nightly audit").length).toBeGreaterThan(0));
+    fireEvent.click(view.getByText("Pause"));
+    await waitFor(() => expect(updateSchedule).toHaveBeenCalledWith("sched-1", { enabled: false }, expect.any(String)));
   });
 });

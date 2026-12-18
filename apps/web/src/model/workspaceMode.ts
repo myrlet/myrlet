@@ -1,2 +1,2 @@
-/** The switchable layouts of the workspace canvas. */
-export type WorkspaceProjection = "topology" | "flow" | "board" | "workers";
+/** The two layouts of the workspace canvas. */
+export type WorkspaceProjection = "topology" | "workers";

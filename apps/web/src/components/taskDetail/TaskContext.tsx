@@ -72,12 +72,29 @@ export function TaskContext({
     ["Capabilities", m.requiredCapabilities.join(", ")],
   ].filter(([, value]) => value);
   const slot = holdsClaim(task) ? slotLabel(task.slotId) : null;
+  const roleTag = task.task.tags?.find((tag) => tag.startsWith("role:"))?.slice("role:".length) ?? null;
+  const handle = task.task.handle ?? null;
   return (
     <aside className="bench-context min-w-0 overflow-y-auto bg-canvas" aria-label="Task context">
       <header>
         <h2>{m.title}</h2>
         <div className="bench-facts">
           <TaskStatusBadge state={m} />
+          {handle && (
+            <button
+              type="button"
+              className="hub-pill hub-pill-accent mono"
+              title={`Copy @${handle}`}
+              onClick={() => onCopyText("Task handle", `@${handle}`)}
+            >
+              @{handle}
+            </button>
+          )}
+          {roleTag && (
+            <span className="hub-pill mono" title={`Created from Role blueprint · ${roleTag}`}>
+              role:{roleTag}
+            </span>
+          )}
           <span title={`Updated ${formatTimestamp(m.updatedAtMs)}`}><span className="visually-hidden">Updated </span>{m.relativeTime}</span>
           {m.archived && <span>Archived</span>}
           <button

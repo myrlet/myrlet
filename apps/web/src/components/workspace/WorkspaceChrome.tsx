@@ -1,7 +1,7 @@
 /** Workspace navigation chrome: one 48px row with brand, Space scope, projection switcher, filters, fleet, List, and Settings. */
 
 import { isPlainKey } from "../../shared/ui/isPlainKey";
-import { BookOpen, CircleAlert, GitBranch, Inbox, Layers, LayoutGrid, ListTree, MessageSquare, Server, WifiOff, Workflow } from "lucide-react";
+import { BookOpen, CircleAlert, GitBranch, Inbox, Layers, ListTree, MessageSquare, Server, WifiOff } from "lucide-react";
 import { useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
@@ -27,8 +27,6 @@ const CONNECTION_LABELS: Readonly<Record<ConnectionStatus, string>> = {
 /** Projection order is the tab order; Arrow keys wrap at each end. */
 const PROJECTIONS: readonly { readonly id: WorkspaceProjection; readonly label: string }[] = [
   { id: "topology", label: "Topology" },
-  { id: "flow", label: "Flow" },
-  { id: "board", label: "Board" },
   { id: "workers", label: "By Worker" },
 ];
 
@@ -200,42 +198,6 @@ export function WorkspaceChrome({
           </button>
           <button
             ref={(element) => {
-              if (element === null) projectionRefs.current.delete("flow");
-              else projectionRefs.current.set("flow", element);
-            }}
-            type="button"
-            role="tab"
-            aria-label="Flow"
-            aria-selected={projection === "flow"}
-            tabIndex={projection === "flow" ? 0 : -1}
-            className="projection-switch-btn"
-            title="Flow · 1:1 Active dependency pipelines"
-            data-active={projection === "flow"}
-            onClick={() => onSelectProjection("flow")}
-          >
-            <Workflow size={13} strokeWidth={1.75} aria-hidden="true" />
-            <span>Flow</span>
-          </button>
-          <button
-            ref={(element) => {
-              if (element === null) projectionRefs.current.delete("board");
-              else projectionRefs.current.set("board", element);
-            }}
-            type="button"
-            role="tab"
-            aria-label="Board"
-            aria-selected={projection === "board"}
-            tabIndex={projection === "board" ? 0 : -1}
-            className="projection-switch-btn"
-            title="Board · Status & attention bands with dependency trace"
-            data-active={projection === "board"}
-            onClick={() => onSelectProjection("board")}
-          >
-            <LayoutGrid size={13} strokeWidth={1.75} aria-hidden="true" />
-            <span>Board</span>
-          </button>
-          <button
-            ref={(element) => {
               if (element === null) projectionRefs.current.delete("workers");
               else projectionRefs.current.set("workers", element);
             }}
@@ -352,6 +314,7 @@ export function WorkspaceChrome({
             onOpenSpaces={() => openOverlay("spaces")}
             onOpenPrompts={() => openOverlay("prompts")}
             onOpenRoles={() => openOverlay("roles")}
+            onOpenSchedules={() => openOverlay("schedules")}
             onOpenDocuments={() => openOverlay("documents")}
             onOpenChat={() => openOverlay("chat")}
             onOpenCapabilities={() => openOverlay("capabilities")}
