@@ -74,9 +74,9 @@ myrlet --json show '<task-id>'
 
 manual 任务结算后进入 `idle`，claim 与实时原生执行仍然保留。后续授权的 `append` 会在同一原生 Session 中开启新的 Round；不必为每一轮 review 新建任务。只有当你确实想要一个具有全新原生执行、独立调度的独立任务时，才使用 `sourceTaskId`。
 
-- 发送新输入前先读取已结算的 Round：`myrlet --json show '<task-id>' --round '<number>'` 和 `myrlet --json activity '<task-id>' --round '<number>'`。
+- 发送新输入前先读取已结算的 Round：`myrlet --json show '<task-id>' --round '<number>'`；读取 Activity 用 `myrlet --json activity '<task-id>'`，并按每个条目的 `roundNumber` 客户端过滤。
 - 把持久交接事实——文件路径、分支与提交坐标、发现——写入 Task Result（`result.md`），而不只是留在原生对话里。
-- 被拒绝的输入会让任务回到 `idle` 且不打开 Round。完整任务记录暴露 `lastRejectedRequestId`，Owner 无需猜测即可关联空闲起因。
+- 被拒绝的输入会让任务保持 `idle` 且不打开 Round。完整任务记录暴露 `lastRejectedRequestId`，Owner 无需猜测即可关联空闲起因。
 - 如果某个 Task 方向已经错误，`cancel` 它并提交一个关联的后续 Task，而不是试图抹除它的历史。
 
 每个 Task 仍在自己的每任务目录中启动全新的原生 Session；Myrlet 绝不会恢复另一个 Task 的 Session。Round 是同一次实时执行内部的交互，不是 Session 恢复机制。
@@ -126,14 +126,14 @@ myrlet --json tree '<task-id>'
 myrlet --json eligibility '<task-id>'
 myrlet --json rounds '<task-id>'
 myrlet --json show '<task-id>' --round 2
-myrlet --json activity '<task-id>' --round 2
+myrlet --json activity '<task-id>'  # Task 全局流；按 roundNumber 客户端过滤
 ```
 
 - 当你拥有完整读取权限时，`show` 返回完整任务：定义、`status`、claim、`blockedBy`、`rounds` 统计对象、连接与控制事实（`workerOnline`、`controlAvailable`）、`claimReleasedAtMs`、Task Result、Artifact 元数据、Link、运行记录以及 `activityCount`。Hub 不再存储 Task 级 Progress 或 Usage；两者都从 Round 派生。
 - `rounds` 按 Round 编号升序列出摘要。每个摘要携带 `taskId`、`number`、`startedAtMs`、`endedAtMs`、结算后的 `settledReceivedAtMs`、结算 `reason`、由实时输入开启时的关联 `requestId`、`usage`、`completedSteps`、`knownSteps` 和 `hasResult`。分页有界（默认 20，最大 100），存在更多 Round 时返回 `nextAfter`，用 `--after <number>` 继续。对应 API 路由为 `GET /v1/tasks/{id}/rounds?after=&limit=` 和 `GET /v1/tasks/{id}/rounds/{number}`，由 [Hub API](../../architecture/hub-api.md)定义。
-- `show ... --round <number>` 返回单个 Round 详情：其摘要（`hasResult` 表示是否存在 Round Result）以及该 Round 的 Progress 步骤和 Round Result 文本。Round 以 `idle`、`closed`、`terminated`、`cancelled` 或 `timeout` 原因结束；没有完整输出时 Round Result 可能缺失，且它与 Task Result 相互独立。
+- `show ... --round <number>` 返回单个 Round 详情：其摘要（`hasResult` 表示是否存在 Round Result）以及该 Round 的 Progress 步骤和 Round Result 文本。Round 以 `idle`、`interrupted`、`closed`、`terminated`、`cancelled` 或 `timeout` 原因结束；没有完整输出时 Round Result 可能缺失，且它与 Task Result 相互独立。
 - `tree` 返回有界层级；`eligibility` 解释任务现在是否可领取以及缺少什么。
-- `activity` 读取从 Harness 自身 stdout 投影出的 Task 级 Activity 时间线，从 `seq 0` 开始。条目可能带有 Round 关联和 `parentSeq` 分组；`--round <number>` 通过 `GET /v1/tasks/{id}/activity?round=<number>` 只筛选一个 Round。它是尽力而为的：条目可能缺失或迟到，`seq` 可能有空缺，因此绝不是完成的证据。空 stdout 不产生任何条目；任务 Prompt 不是 Activity 条目。完整输出见下文的原始归档。
+- `activity` 读取从 Harness 自身 stdout 投影出的 Task 级 Activity 时间线，从 `seq 0` 开始。条目可能带有 Round 关联（`roundNumber`）和 `parentSeq` 分组。Activity 是单一的 Task 全局有序流，不按 Round 过滤：CLI 的 `activity` 不接受 `--round`，`GET /v1/tasks/{id}/activity?round=<number>` 会以 `400 InvalidInput` 拒绝，调用方按每个条目的 `roundNumber` 客户端过滤。它是尽力而为的：条目可能缺失或迟到，`seq` 可能有空缺，因此绝不是完成的证据。空 stdout 不产生任何条目；任务 Prompt 不是 Activity 条目。完整输出见下文的原始归档。
 
 `show` 把 claim 容量与连接性同生命周期分开报告：
 
@@ -209,7 +209,7 @@ myrlet --json append '<task-id>' --message 'Address the review findings.' --afte
 `append` 打印 `outcome`，以及可选的 `roundNumber`、`startsRound` 和 `reason`，除非 outcome 为 `accepted`，否则以 `1` 退出：
 
 - Round 打开期间，Append 在 Pi、Claude Code 和 Codex 上使用 Harness 原生 Steer，并留在同一个 Round。Round 是交付检查点：只有 Harness 原生前台 turn 完成且没有显式跟踪的活动子 Agent（例如 Claude Code Agent/Subagent 或 Codex 受管子线程）时才结算。普通后台 shell 命令、服务器、测试、tail/watch 监控与通用通知不会让同一个 Round 保持打开；已结算的 Round 与其 Result 不可变，之后真实前台 turn 属于新 Round。受理表示 Harness 已接受 Steer（受理），不表示活动轮次已经消费；必须区分受理与消费，不能把已结束的轮次当成成功注入。没有模式选择，Worker 和 Hub 都不会缓存、重放或主动把运行中的 Steer 降级到之后的轮次；Claude Code 原生的 `priority: "next"` 队列是明确例外：如果活动轮次先结束，它会在同一 Session 和同一 Round 中启动下一个原生轮次。`accepted` 只保证原生受理，不保证消费或开启新 Round；不支持的 Harness 版本会明确返回 unsupported。真正从 Idle 开启新 Round 的消息报告 `startsRound: true` 和预期的 `roundNumber`；已打开 Round 报告 `startsRound: false`。只在请求与 Round 精确匹配时等待，绝不从之前的 idle 推断。
-- 已接受的 idle 输入会把任务移到 `starting`；实际工作会打开下一个 Round。被明确拒绝的输入会让任务回到 `idle` 且不创建 Round，并记录为 claim 的最后被拒请求 ID。
+- 已接受的 idle 输入会让任务保持 `idle`，直到实际执行开始；打开下一个 Round 时才直接进入 `running`。被明确拒绝的 idle 输入会让任务保持 `idle` 且不创建 Round，并记录为 claim 的最后被拒请求 ID。
 - `--after-round <n>` 是在串行化的 Worker 驱动内部执行的 compare-and-act 保护，而不仅是 CLI 检查。若运行中的当前 Round 或空闲时最后结算的 Round 不匹配，答复携带原因 `roundMismatch`，不会应用任何内容。
 - `--wait` 等待回执指定的 Round 结算。新 Round 还须匹配本次 `requestId`。执行中追加消息时，当前 Round 保留原来的启动请求。旧的空闲状态不能满足这两种等待。
 - `rejected` 表示输入未被接受或保留用于执行，但不能证明没有任何内容到达 Harness：原生 Steer 可能在 Worker 拒绝前已经发出（例如 `noActiveTurn`）。`unsupported` 和 `unavailable` 保证没有向原生 Harness 发送任何内容（例如不支持的 Harness 版本或 Worker 离线）；原生 Steer 被拒会报告为 `rejected`（`nativeRejected`）。没有投递模式字段，也没有模式选择。
@@ -343,7 +343,7 @@ GitHub 仍是 pull request 与 review 证据的权威；把链接作为普通的
 | --- | --- |
 | `draft` | 已捕获但未授权运行。 |
 | `held` / `queued` | 尚未被领取；等待依赖或符合条件的 Worker。 |
-| `starting` | 已被领取，或已接受 idle 输入，但尚未打开 Round。 |
+| `starting` | 已被领取，但尚未打开 Round。 |
 | `running` | Round 已打开，实际执行正在进行。 |
 | `idle` | 实时执行已结算且没有打开的 Round；claim 与 Slot 仍然保留。 |
 | `closing` | 已接受关闭；已接受的工作正在排空，不再接受新输入。 |
