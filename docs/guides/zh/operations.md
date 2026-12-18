@@ -90,10 +90,10 @@ Hub 和 Worker 把日志写入 `stdout`/`stderr`，交给 supervisor（`systemd`
 | Worker 报告出现 `409 StaleWrite` | Worker 使用了已被取代的连接 token。它会用当前 token 重新连接并重试；参见[当前连接](../../architecture/worker-protocol.md#current-connection)。 |
 | `409 StaleObservation` | Progress 或 Result 写入携带的 `observedAtMs` 比已存储值更旧。较新的值保留；Worker 推进其时间戳。 |
 | 生命周期报告被判定为陈旧、缺口或冲突 | Worker 按从 1 开始、单调递增的 `seq` 上报有序生命周期事件。陈旧、有缺口或冲突的报告会被拒绝；Worker 从其已确认的 `seq` 和摘要重新发送。检查 Worker 日志中反复出现的生命周期拒绝。 |
-| Hub 无法启动 | 另一个进程持有 `hub/hub.lock`。错误会指出其 PID。不要删除活动锁；停止另一个进程。格式版本错误表示数据库早于当前 Round schema；按[备份与恢复](backup-and-recovery.md#schema-变更)启动全新数据库。 |
+| Hub 无法启动 | 另一个进程持有 `hub/hub.lock`。错误会指出其 PID。不要删除活动锁；停止另一个进程。不兼容或外来的数据库会在首次使用时因缺少表或列而失败；请将其导出并按[备份与恢复](backup-and-recovery.md#schema-变更)启动全新数据库。 |
 | Worker 无法启动 | 另一个进程持有 `worker/worker.lock`；`worker.yaml` 无效（运行 `myrlet check config`）；`worker/credentials.json` 绑定的 Hub 来源与 `worker.yaml` 不同（重新配对或导入）；发现切换前的 `task.json`；或 `MYRLET_HOME`/`worker.yaml` 未通过路径、符号链接或权限检查。Myrlet 会安全失败，而不是更改操作者文件。 |
 | `SECURITY ERROR: Co-located Hub detected` | Worker 的 `MYRLET_HOME` 也持有 Hub 状态。请在独立的数据根上运行 Worker，或设置 `MYRLET_WORKER_EXECUTION_BOUNDARY=shared` 接受共享主机风险；参见[安全运维 — 让 Hub 与 Worker 使用独立的数据根](security.md#让-hub-与-worker-使用独立的数据根)。 |
-| `403 NotTaskOwner` | Worker 不是该任务或某个祖先的有效 owner。取得所有权或以 Admin 身份操作；参见 [任务所有权](../../architecture/authorization.md#task-ownership)。 |
+| `403 NotTaskOwner` | 该 Worker 是 Worker 层级凭据，在该任务上没有协调权限，或实时控制缺少 `collaborate`。取得所有权或以 Admin 身份操作；参见 [任务所有权](../../architecture/authorization.md#task-ownership)。 |
 | `myrlet append` 返回 `unavailable`、`rejected`、`TaskNotLive` 或 `RoundMismatch` | 实时 `append` 只能到达 `running` 或 `idle` 的交互式 Harness 执行，且其领取 Worker 仍持有可用的原生控制通道。`TaskNotLive` 表示当前连接无法证明这一点；`RoundMismatch` 表示受保护的 `--after-round` 不匹配。Worker 重启后或任务进入 `closing` 后，`append` 会被拒绝；检查 `show` / `activity`，并在需要时提交后续任务。 |
 
 ### Harness 退出后任务仍被 claim
@@ -103,7 +103,7 @@ Hub 和 Worker 把日志写入 `stdout`/`stderr`，交给 supervisor（`systemd`
 1. 检查 `myrlet show <task-id>` 和领取任务的 Worker 日志。出现 `recorded execution identity is unprovable` 或 `registered execution has no provable identity`，表示 Worker 无法证明进程已结束，因此其 Slot 保持占用，且不上报任何结果。
 2. 如果进程仍在运行，等待它结束或取消任务。进程组消失后（包括操作者手动结束它），Worker 的探测会观察到并上报 Finish。
 3. 如果 Worker 离线或正在重连，待发送的生命周期报告会在 `task.json` 中按序保留，并在下一次连接时发送。
-4. 如果结局永远无法证明，任务所有者或 Admin 可以用 `myrlet cancel <task-id> --reason "执行身份无法证明"` 明确终止协调。取消对任务立即成为终态，但不证明远程进程已停止，也不释放 claim；Slot 保留到 Worker 确认 Finish。依赖任务仍被阻塞。另行授权重试前，先核实可能已产生的副作用。
+4. 如果结局永远无法证明，Owner 层级 Worker 或 Admin 可以用 `myrlet cancel <task-id> --reason "执行身份无法证明"` 明确终止协调。取消对任务立即成为终态，但不证明远程进程已停止，也不释放 claim；Slot 保留到 Worker 确认 Finish。依赖任务仍被阻塞。另行授权重试前，先核实可能已产生的副作用。
 
 缺失的 Activity 条目属于可接受的丢失，从不阻塞 Finish。完整 stdout 保留在 Worker 的 `events.jsonl` 中，确认后也保留在[原始归档](tasks.md#下载原始-harness-stdout-归档)中。报告量有界；Hub 绝不无限等待可选遥测。
 

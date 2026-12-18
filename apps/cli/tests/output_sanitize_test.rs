@@ -153,3 +153,98 @@ fn local_reply_prints_the_deliverable_outcome_and_never_implies_confirmation() {
     assert_eq!(encoded["hubConfirmed"], false);
     assert_eq!(encoded["deliverableOutcome"], "rejected");
 }
+
+#[test]
+fn human_capability_output_neutralizes_untrusted_descriptions() {
+    let list: protocol::CapabilityListResponse = serde_json::from_value(json!({
+        "capabilities": [{
+            "name": "docker",
+            "description": "containers\u{1b}[31m\u{7f}",
+            "createdAtMs": 1
+        }]
+    }))
+    .unwrap();
+    let mut human = Vec::new();
+    output::capability_list(&mut human, &list).unwrap();
+    let human = String::from_utf8(human).unwrap();
+    assert_neutralized(&human);
+    assert!(human.contains("containers"), "{human}");
+
+    let added: protocol::CreateCapabilityResponse = serde_json::from_value(json!({
+        "capability": {
+            "name": "docker",
+            "description": "containers\u{9b}2J",
+            "createdAtMs": 2
+        }
+    }))
+    .unwrap();
+    let mut human = Vec::new();
+    output::capability_added(&mut human, &added).unwrap();
+    let human = String::from_utf8(human).unwrap();
+    assert_neutralized(&human);
+    assert!(human.contains("Description: containers"), "{human}");
+
+    let encoded = serde_json::to_value(&added).unwrap();
+    assert_eq!(
+        encoded["capability"]["description"], "containers\u{9b}2J",
+        "--json keeps the raw structured value"
+    );
+}
+
+#[test]
+fn local_reply_neutralizes_dynamic_fields_in_human_output() {
+    use protocol::{LocalCommand, LocalReply, TaskId};
+
+    let command = LocalCommand::Detach {
+        task_id: TaskId::new("BXEGG8W34WTZTRM8"),
+        artifact_id: "art_1".into(),
+    };
+    let mut reply = LocalReply::accepted(&command, "bad\u{1b}[31m outcome");
+    reply.artifact_id = Some("art_\u{7f}1".into());
+    reply.link_id = Some("link_\u{9b}".into());
+    reply.local_sha256 = Some("sha\u{1b}".into());
+    reply.hub_sha256 = Some("hub\u{7f}".into());
+    reply.warnings.push("warn\u{1b}[31m".into());
+
+    let mut human = Vec::new();
+    output::local_reply(&mut human, &reply).unwrap();
+    let human = String::from_utf8(human).unwrap();
+    assert_neutralized(&human);
+    assert!(human.contains("Outcome: bad"), "{human}");
+    assert!(human.contains("Warning: warn"), "{human}");
+
+    let encoded = serde_json::to_value(&reply).unwrap();
+    assert_eq!(encoded["outcome"], "bad\u{1b}[31m outcome");
+    assert_eq!(encoded["warnings"][0], "warn\u{1b}[31m");
+}
+
+#[test]
+fn human_task_list_prints_and_sanitizes_the_next_cursor() {
+    let page: protocol::TaskListResponse = serde_json::from_value(json!({
+        "tasks": [],
+        "totalTasks": 0,
+        "truncated": true,
+        "nextCursor": "10:abc\u{1b}[31m"
+    }))
+    .unwrap();
+    let mut human = Vec::new();
+    output::task_list(&mut human, &page).unwrap();
+    let human = String::from_utf8(human).unwrap();
+    assert_neutralized(&human);
+    assert!(
+        human.contains("NextCursor: 10:abc\u{FFFD}[31m"),
+        "the opaque cursor is actionable in human mode: {human}"
+    );
+
+    let last: protocol::TaskListResponse = serde_json::from_value(json!({
+        "tasks": [],
+        "totalTasks": 0,
+        "truncated": false,
+        "nextCursor": null
+    }))
+    .unwrap();
+    let mut human = Vec::new();
+    output::task_list(&mut human, &last).unwrap();
+    let human = String::from_utf8(human).unwrap();
+    assert!(human.contains("NextCursor: none"), "{human}");
+}

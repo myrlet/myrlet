@@ -160,6 +160,13 @@ fn whoami<W: Write>(env: &Env<'_>, json: bool, stdout: &mut W) -> Result<(), Cli
 
 /// `logout`: clear the local Admin credential; server-side revocation is separate.
 fn logout<W: Write>(env: &Env<'_>, json: bool, stdout: &mut W) -> Result<(), CliError> {
+    if CredentialMode::parse(env.credential_mode)? == CredentialMode::Worker {
+        return Err(CliError::Usage(
+            "`logout` is unavailable with MYRLET_CREDENTIAL_MODE=worker; it would clear the \
+             operator's stored Admin credential"
+                .to_string(),
+        ));
+    }
     let home = myrlet_home(env)?;
     let removed = clear_admin_credentials(&home.admin_credentials())
         .map_err(|error| CliError::Runtime(error.to_string()))?;

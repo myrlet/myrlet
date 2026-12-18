@@ -303,7 +303,7 @@ pub(super) async fn coordinate<W: Write>(
             let record = client
                 .cancel_task(&key, &TaskId::new(id), &request)
                 .await
-                .map_err(runtime)?;
+                .map_err(|error| runtime_idempotent(error, &key))?;
             render(stdout, &record, json, |out| {
                 output::task_receipt(out, &record)
             })
@@ -316,7 +316,7 @@ pub(super) async fn coordinate<W: Write>(
             let record = client
                 .take_ownership(&key, &TaskId::new(id))
                 .await
-                .map_err(runtime)?;
+                .map_err(|error| runtime_idempotent(error, &key))?;
             render(stdout, &record, json, |out| {
                 output::task_receipt(out, &record)
             })

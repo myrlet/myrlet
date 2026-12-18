@@ -55,42 +55,46 @@ Hub 启动时没有 Admin 凭据。`MYRLET_ADMIN_TOKEN` 不是 Hub 必需（也�
 
 **目标：** 在操作者根中得到可吊销的 Admin CLI 凭据，并创建用于浏览器访问的 Web 登录凭据（passphrase 或 Web Admin Token）。
 
-打开第二个终端用于操作者、第三个终端用于 Hub 主机管理员，稍后第四个终端用于 Worker。Hub 主机管理员在 Hub 主机上创建共享 Web 登录凭据，并签发一条每设备 Admin CLI 凭据。
+打开第二个终端用于操作者、第三个终端用于 Hub 主机管理员，稍后第四个终端用于 Worker。Hub 主机管理员在 Hub 主机上创建共享 Web 登录凭据；随后操作者保存由已认证 Admin 操作签发的一条每设备 Admin CLI 凭据。
+
+在终端 2 中检查存活：
+
+```bash
+curl --fail-with-body http://127.0.0.1:4140/v1/health
+```
 
 在终端 2 中设置操作者根和 Hub URL：
 
 ```bash
-export REPO="$HOME/path/to/myrlet"
-export MYRLET_HOME="$HOME/.local/share/myrlet-operator"
-export MYRLET_HUB_URL='http://127.0.0.1:4140'
-export HUB_HOME="$HOME/.local/share/myrlet"
-install -d -m 0700 "$MYRLET_HOME"
+export REPO="$HOME/path/to/myrlet"                        # 与步骤 1 相同的仓库路径
+export MYRLET_HOME="$HOME/.local/share/myrlet-operator"   # 与 Hub/Worker 根分开
+export MYRLET_HUB_URL='http://127.0.0.1:4140'             # 后续命令保持导出
+export HUB_HOME="$HOME/.local/share/myrlet"               # 步骤 2 中的 Hub/Worker 根
+install -d -m 0700 "$MYRLET_HOME"                         # 根不存在时 login 会失败
 ```
 
-在终端 3 中通过 Local Root 签发每设备凭据并创建共享 Web 登录凭据。二选一创建 Web 登录凭据：
+在终端 3 中通过 Local Root 创建共享 Web 登录凭据。Local Root 是仅作用于 **Hub** 的 `$MYRLET_HOME/hub/admin.sock` 的本地操作系统能力；它只接受操作系统管理员身份（macOS/Linux 上为 UID 0），因此请以 root 身份针对 Hub 根运行，而不是操作者根。二选一：
 
 ```bash
-export REPO="$HOME/path/to/myrlet"
+export REPO="$HOME/path/to/myrlet"     # 与步骤 1 相同的仓库路径
 export HUB_HOME="$HOME/.local/share/myrlet"
 
-sudo env MYRLET_HOME="$HUB_HOME" \
-  "$REPO/target/release/myrlet" --json create credential --local
-
 # 创建用于浏览器访问的 Web 登录凭据。二选一：
+#  - 输入两次的 passphrase（禁用回显，不打印任何内容）：
 sudo env MYRLET_HOME="$HUB_HOME" \
   "$REPO/target/release/myrlet" create password --local
-# 或随机 token：
+#  - 或随机生成的 token，只打印一次：
 sudo env MYRLET_HOME="$HUB_HOME" \
   "$REPO/target/release/myrlet" create webtoken --local
 ```
 
-打开 `http://127.0.0.1:4140` 使用 Web UI 登录，在 Admin access 对话框点击 **Issue credential** 获取一次性每设备 secret。在终端 2 中从标准输入保存（secret 不作为命令参数）：
+打开 `http://127.0.0.1:4140` 使用内置 Web UI，并以该 passphrase 或 Web Admin Token 登录。打开 Admin access 对话框并点击 **Issue credential**，签发一条一次性每设备 Admin CLI 凭据；立即复制 secret。在操作者机器（终端 2）上将其绑定到 Hub 来源后保存：
 
 ```bash
 printf '%s\n' '<secret>' | "$REPO/target/release/myrlet" login --credential-id '<credential-id>'
 ```
 
-每台 CLI 设备都以同样方式获得可独立吊销的凭据；secret 始终从标准输入读取。`myrlet login` 会写入 `$MYRLET_HOME/credentials.json`（`0600`）。Web UI 是只读任务监控器加操作者控制台。Hub 验证凭据后只保留独立的 HttpOnly 浏览会话 cookie。
+每台 CLI 设备都以同样方式获得可独立吊销的凭据；secret 始终从标准输入读取，绝不作为命令参数。`myrlet login` 会写入 `$MYRLET_HOME/credentials.json`（`0600`）；如果 `sudo` 无法执行仓库路径，请把二进制复制到 root 可读的目录并使用该路径。Web UI 是任务监控器加操作者控制台（Worker、capability、作用域 Prompt、Security & Trust 和 Admin CLI 凭据签发）；Task 提交与协调仍在 `myrlet` 中完成。Hub 只保留独立的 HttpOnly 浏览器会话 cookie；凭据绝不由浏览器存储。
 
 ## 4. 配对并启动 Worker（终端 2 和 4）
 
@@ -158,7 +162,7 @@ export MYRLET_HUB_URL='http://127.0.0.1:4140'
 "$REPO/target/release/myrlet" watch
 ```
 
-提交即授权执行。没有前置依赖时，任务变为 `queued`，Hub 唤醒一个符合条件的 Worker，该 Worker 为一个空闲 Slot 领取它：claim 使任务进入 `starting`，实际执行打开第 1 个 Round 并进入 `running`，Round 结算后任务可能进入 `idle`，或关闭为 `finished`。`draft` 是例外：`myrlet create task --title …` 捕获它但不授权执行，使用 `myrlet trigger <task-id>` 手动释放，或由独立的 [Schedule](tasks.md#提交-task) 在到期时创建普通任务。生命周期和就绪规则由 [任务模型](../../architecture/task-model.md#lifecycle)定义。`finished` 表示处理已结束，并不是成功或失败的判定。
+提交即授权执行。没有前置依赖时，任务变为 `queued`，Hub 唤醒一个符合条件的 Worker，该 Worker 为一个空闲 Slot 领取它：claim 使任务进入 `starting`，实际执行打开第 1 个 Round 并进入 `running`，Round 结算后任务可能进入 `idle`，或关闭为 `finished`。`draft` 是例外：`myrlet create task --title …` 捕获它但不授权执行，使用 `myrlet trigger <task-id>` 手动释放，或由独立的 [Schedule](tasks.md#使用独立-schedule-安排工作) 在到期时创建普通任务。生命周期和就绪规则由 [任务模型](../../architecture/task-model.md#lifecycle)定义。`finished` 表示处理已结束，并不是成功或失败的判定。
 
 Harness 可以把每轮的执行步骤发布到任务目录中的 `rounds/<number>/progress.json`，把 Task 级 Markdown 报告发布到 `result.md`。Worker 会把两者同步到 Hub，即使 Worker 之后断开连接，`myrlet show <task-id>`、`myrlet rounds <task-id>` 和 `myrlet show <task-id> --round <number>` 也会显示各 Round、Round Result 和 Task Result。具体文件规则由 [Harness 集成 — Progress 与 Result 文件](../../architecture/harness-integration.md#progress-and-result-files)定义。
 

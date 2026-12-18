@@ -206,18 +206,106 @@ async fn route_identifiers_are_validated_with_the_right_kind_of_error() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
 
-    // A Task ID that is not one path segment is a runtime argument error, not a bad URL.
-    let (code, _, err) = ok_err(&["show", "a/b"], &url).await;
-    assert_eq!(code, ExitCode::from(1u8), "{err}");
-    assert!(err.contains("invalid argument"), "{err}");
-    assert!(!err.contains("Hub URL"), "{err}");
-
-    // Non-canonical Worker IDs fail as a usage error before any network call.
-    let (code, _, err) = ok_err(&["show", "worker:foo"], &url).await;
-    assert_eq!(code, ExitCode::from(2u8), "{err}");
-    assert!(err.contains("Crockford Base32"), "{err}");
+    // Bare Task IDs and command words are canonical IDs validated at parse time.
+    for args in [
+        vec!["show", "a/b"],
+        vec!["show", "task"],
+        vec!["show", "schedule"],
+        vec!["show", "message"],
+        vec!["show", "7k3m9x2r5t8n4q6p"],
+        vec!["show", "worker:foo"],
+    ] {
+        let (code, _, err) = ok_err(&args, &url).await;
+        assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");
+        assert!(err.contains("Crockford Base32"), "{args:?}: {err}");
+    }
 
     assert!(hub.all().is_empty(), "validation never reaches the Hub");
+}
+
+#[tokio::test]
+async fn typed_id_fields_are_validated_at_parse_time() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    for args in [
+        vec!["list", "tasks", "--parent-task-id", "bad"],
+        vec!["list", "tasks", "--space", "bad space"],
+        vec!["list", "tasks", "--claimed-worker-id", "bad"],
+        vec!["list", "tasks", "--owner-worker-id", "bad"],
+        vec![
+            "submit",
+            "--title",
+            "T",
+            "--prompt",
+            "P",
+            "--parent-task-id",
+            "bad",
+        ],
+        vec![
+            "submit",
+            "--title",
+            "T",
+            "--prompt",
+            "P",
+            "--source-task-id",
+            "bad",
+        ],
+        vec![
+            "submit",
+            "--title",
+            "T",
+            "--prompt",
+            "P",
+            "--depends-on",
+            "bad",
+        ],
+        vec![
+            "submit",
+            "--title",
+            "T",
+            "--prompt",
+            "P",
+            "--depends-on-idle",
+            "bad",
+        ],
+        vec![
+            "submit",
+            "--title",
+            "T",
+            "--prompt",
+            "P",
+            "--space",
+            "bad space",
+        ],
+        vec!["update", "R1DX502S605EFK24", "--space", "bad space"],
+        vec!["update", "R1DX502S605EFK24", "--depends-on", "bad"],
+        vec![
+            "update",
+            "space:ops",
+            "--grant-worker",
+            "bad",
+            "--access",
+            "read",
+        ],
+        vec!["update", "space:ops", "--revoke-worker", "bad"],
+        vec!["create", "message", "--task-id", "bad", "--message", "hi"],
+        vec!["create", "task", "--title", "T", "--space", "bad space"],
+        vec!["enroll", "--suggested-worker-id", "bad"],
+        vec![
+            "pair",
+            "--hub-url",
+            "http://127.0.0.1:1",
+            "--worker-id",
+            "bad",
+        ],
+    ] {
+        let (code, _, err) = ok_err(&args, &url).await;
+        assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");
+    }
+    assert!(
+        hub.all().is_empty(),
+        "typed ID validation never reaches the Hub"
+    );
 }
 
 #[tokio::test]

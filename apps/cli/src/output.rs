@@ -100,8 +100,12 @@ pub(crate) fn sanitize_terminal(text: &str) -> String {
 /// The `context` command never uses this renderer: it prints the Context Markdown, or the
 /// full `LocalReply` with `--json`.
 pub fn local_reply<W: Write>(out: &mut W, reply: &LocalReply) -> io::Result<()> {
-    writeln!(out, "Operation: {}", reply.operation)?;
-    writeln!(out, "Task: {}", reply.task_id)?;
+    writeln!(
+        out,
+        "Operation: {}",
+        sanitize_terminal(&reply.operation.to_string())
+    )?;
+    writeln!(out, "Task: {}", sanitize_terminal(reply.task_id.as_str()))?;
     writeln!(out, "LocalReceipt: {}", reply.local_receipt)?;
     if let Some(confirmed) = reply.hub_confirmed {
         writeln!(out, "HubConfirmed: {confirmed}")?;
@@ -109,21 +113,21 @@ pub fn local_reply<W: Write>(out: &mut W, reply: &LocalReply) -> io::Result<()> 
     if let Some(outcome) = reply.deliverable_outcome {
         writeln!(out, "DeliverableOutcome: {}", label(&outcome))?;
     }
-    writeln!(out, "Outcome: {}", reply.outcome)?;
+    writeln!(out, "Outcome: {}", sanitize_terminal(&reply.outcome))?;
     if let Some(artifact_id) = &reply.artifact_id {
-        writeln!(out, "ArtifactId: {artifact_id}")?;
+        writeln!(out, "ArtifactId: {}", sanitize_terminal(artifact_id))?;
     }
     if let Some(link_id) = &reply.link_id {
-        writeln!(out, "LinkId: {link_id}")?;
+        writeln!(out, "LinkId: {}", sanitize_terminal(link_id))?;
     }
     if let Some(local) = &reply.local_sha256 {
-        writeln!(out, "LocalSha256: {local}")?;
+        writeln!(out, "LocalSha256: {}", sanitize_terminal(local))?;
     }
     if let Some(hub) = &reply.hub_sha256 {
-        writeln!(out, "HubSha256: {hub}")?;
+        writeln!(out, "HubSha256: {}", sanitize_terminal(hub))?;
     }
     for warning in &reply.warnings {
-        writeln!(out, "Warning: {warning}")?;
+        writeln!(out, "Warning: {}", sanitize_terminal(warning))?;
     }
     Ok(())
 }

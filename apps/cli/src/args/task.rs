@@ -7,7 +7,7 @@ use protocol::{
     TaskRoutingUpdate, WorkerId, MAX_WORKER_CAPABILITIES,
 };
 
-use super::locator::{capability_name, tokens, worker_id};
+use super::locator::{canonical_space, canonical_task, canonical_worker, capability_name, tokens};
 use super::{usage, Command, TasksCommand, UpdateCommand};
 use crate::CliError;
 
@@ -36,18 +36,18 @@ struct InlineTask {
     /// Task prompt
     #[arg(long, required_unless_present = "file", allow_hyphen_values = true)]
     prompt: Option<String>,
-    #[arg(long)]
+    #[arg(long, value_parser = canonical_task)]
     parent_task_id: Option<TaskId>,
-    #[arg(long)]
+    #[arg(long, value_parser = canonical_task)]
     source_task_id: Option<TaskId>,
     /// Sibling dependency satisfied when the Task finishes (repeatable)
-    #[arg(long = "depends-on", value_name = "ID")]
+    #[arg(long = "depends-on", value_name = "ID", value_parser = canonical_task)]
     dependencies: Vec<TaskId>,
     /// Sibling dependency satisfied by a durable idle Round or Finish (repeatable)
-    #[arg(long = "depends-on-idle", value_name = "ID")]
+    #[arg(long = "depends-on-idle", value_name = "ID", value_parser = canonical_task)]
     dependencies_idle: Vec<TaskId>,
     /// Space ID (default general)
-    #[arg(long, value_name = "ID")]
+    #[arg(long, value_name = "ID", value_parser = canonical_space)]
     space: Option<SpaceId>,
     /// Tag (repeatable)
     #[arg(long = "tag")]
@@ -144,15 +144,15 @@ pub(super) struct TaskEdit {
     #[arg(long, allow_hyphen_values = true)]
     prompt: Option<String>,
     /// Existing Space ID
-    #[arg(long, value_name = "ID")]
+    #[arg(long, value_name = "ID", value_parser = canonical_space)]
     space: Option<SpaceId>,
     /// Replace dependencies with these finished-condition edges (repeatable)
-    #[arg(long = "depends-on", value_name = "ID")]
-    dependencies: Option<Vec<String>>,
+    #[arg(long = "depends-on", value_name = "ID", value_parser = canonical_task)]
+    dependencies: Option<Vec<TaskId>>,
     /// Replace dependencies with these idle-condition edges (repeatable; combine with
     /// --depends-on to replace the whole list)
-    #[arg(long = "depends-on-idle", value_name = "ID")]
-    dependencies_idle: Option<Vec<String>>,
+    #[arg(long = "depends-on-idle", value_name = "ID", value_parser = canonical_task)]
+    dependencies_idle: Option<Vec<TaskId>>,
     /// Replace the required capabilities (repeatable)
     #[arg(long = "capability", value_name = "NAME", value_parser = capability_name)]
     capabilities: Option<Vec<String>>,
@@ -221,12 +221,12 @@ impl TaskEdit {
                 self.dependencies
                     .unwrap_or_default()
                     .into_iter()
-                    .map(|id| Dependency::finished(TaskId::new(id)))
+                    .map(Dependency::finished)
                     .chain(
                         self.dependencies_idle
                             .unwrap_or_default()
                             .into_iter()
-                            .map(|id| Dependency::idle(TaskId::new(id))),
+                            .map(Dependency::idle),
                     )
                     .collect(),
             )
@@ -347,10 +347,6 @@ pub(super) fn request_id(raw: &str) -> Result<String, String> {
         return Err("must be 1-64 characters of [A-Za-z0-9_-]".to_string());
     }
     Ok(raw.to_string())
-}
-
-fn canonical_worker(raw: &str) -> Result<WorkerId, String> {
-    worker_id(raw).map(WorkerId::new)
 }
 
 fn role(raw: &str) -> Result<String, String> {

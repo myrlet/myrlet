@@ -211,9 +211,10 @@ async fn run_hub<W: Write>(
         Command::Update(update @ UpdateCommand::Schedule { .. }) => {
             schedules::update(client, update, json, stdout).await
         }
-        Command::Delete(DeleteCommand::Schedule { id }) => {
-            schedules::delete(client, id, json, stdout).await
-        }
+        Command::Delete(DeleteCommand::Schedule {
+            id,
+            idempotency_key,
+        }) => schedules::delete(client, id, idempotency_key, json, stdout).await,
         Command::Show(ShowCommand::Task { id }) => tasks::show(client, id, json, stdout).await,
         Command::Show(ShowCommand::Round { id, number }) => {
             tasks::show_round(client, id, number, json, stdout).await

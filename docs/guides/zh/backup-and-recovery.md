@@ -6,7 +6,7 @@
 
 | 项目 | 原因 | 备注 |
 | --- | --- | --- |
-| Hub 的 `hub/hub.sqlite` | 任务、Round、Progress、Task Result、Worker、凭据（哈希形式）、Space、作用域 Prompt、Activity、指标历史 | 在线备份；按敏感数据对待。 |
+| Hub 的 `hub/hub.sqlite` | 任务、Round、Progress、Task Result、Worker、凭据（哈希形式）、Space、作用域 Prompt、Activity、独立 Schedule 与 occurrence | 在线备份；按敏感数据对待。指标仅存在于内存中（每个已连接 Worker 的最新心跳采样），不保存在 SQLite 中。 |
 | Hub 的 `hub/artifacts/` | 已确认的 Artifact 文件 | 必须与数据库一起恢复。参见下面的警告。 |
 | Hub 与 Worker 的 YAML | 可复现的配置 | `hub/hub.yaml`、`worker/worker.yaml`。 |
 | Worker 的 `worker/credentials.json` | 保留 Worker 身份 | 模式 `0600`；单独备份。 |
@@ -58,15 +58,9 @@ install -m 0600 /var/lib/myrlet-worker/worker/credentials.json /path/to/worker-c
 
 ## Schema 变更
 
-当前初始化不写入格式或 schema 版本标记（`PRAGMA user_version`）；已有安装可能保留旧版本写入的值，但当前代码不会读取它。当前 schema 覆盖 Round 模型、结构化依赖条件、按 Space 的 Worker 授权（`read`/`collaborate`）、不可变的 `created_by_worker_id` 来源记录、独立的 `schedules` / `schedule_occurrences`、不含 `updated_at_ms` 且归属任务的不可变 Inbox 内容、认证签发的 Admin CLI 凭据（不再有 `admin_device_requests`），并且没有 `worker_metric_samples` 表。初始化只为空数据库创建 schema；已有数据库按原样打开，不迁移也不校验。不兼容的切换前数据库会在首次使用时失败，必须由操作者导出并重新创建；旧数据库既不会被重写，也不会被删除。请从新数据库启动新 Hub，并在验证升级前保留旧文件。切换前缺少已验证任务来源的 Inbox 行不会被迁移、改写或分配伪造任务；请在重建前导出。策略由 [Schema 切换](../../architecture/storage.md#schema-cutover)定义。
+初始化不写入格式或 schema 版本标记；只为空数据库创建 schema，已有数据库按原样打开，不迁移也不校验。不兼容或外来的数据库会在首次使用时失败，必须由操作者导出并重新创建；旧数据库既不会被重写，也不会被删除。schema 与切换策略由 [Schema 切换](../../architecture/storage.md#schema-cutover)定义。
 
-### 破坏性变更：Task 控制、Schedule、指标与认证合并
-
-本版本移除了 Device Authorization 与 `admin_device_requests`（改用已认证的 `create credential` / `POST /v1/admin/credentials`）、Space 的 `execute` 授权（改用 `read` 或 `collaborate`）、把 Task 调度迁移到独立的 `schedules` 和 `schedule_occurrences`、移除 `triggerAtMs`/`repeatEverySeconds`/`repeat` 与后继草稿链、移除 `worker_metric_samples` 和 HTTP 指标历史路由（最新指标随 `worker.heartbeat` 上报）、移除 Append 的 delivery 模式字段（运行中的 Append 使用 Harness 原生 Steer；使用 `pause`/`interrupt` 进行会话保留的中断）、让 Inbox 内容不可变且不再包含 `updated_at_ms`，同时要求每条 Inbox 消息引用发送 Worker 已领取的任务。TaskDefinition 与 Worker 协议会拒绝已移除的字段；已有数据库必须导出并重新创建。
-
-### 破坏性变更：Task/Round 模型
-
-本版本用 Round 模型和 `starting`/`running`/`idle`/`closing` 生命周期取代了一次性 `dispatched` 生命周期，按 Round 存储 Progress，并移除了存储的 Task 级 Progress 与 Deliverable Summary。Task 的 `progress`、Snapshot 的 `progressSummary`、运行记录的 `usage` 以及任务读取中的 `executionState` 均已移除；请改为读取 `rounds` 统计、每轮 `usage`、`workerOnline`、`controlAvailable` 和 `claimReleasedAtMs`。没有增量迁移，也没有双写路径。切换前的 `hub.sqlite` 和切换前的 Worker `task.json` 不兼容且不会被迁移。Hub 和 Worker 必须一起升级：WSS 帧不携带协议版本，携带已移除版本字段的旧帧会被拒绝。
+要切换到当前 schema，请先导出所需内容并使用全新的数据根：
 
 1. 在旧版本上导出需保留的任务、结果、附件和提示词。记录外部链接和待处理工作。
 2. 按[升级与回滚](#升级与回滚)中的要求排空、停止并备份。验证备份可读，旧数据根保持不动。
