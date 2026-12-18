@@ -25,6 +25,8 @@ pub mod events;
 mod freshness;
 pub mod ids;
 pub mod inbox;
+#[cfg(test)]
+mod openapi;
 pub mod prometheus;
 pub mod query;
 pub mod reports;
