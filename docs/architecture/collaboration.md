@@ -22,6 +22,7 @@ A **Role** is a static, Hub-stored Task creation template that bundles reusable 
 | `description` | Optional human-readable summary. |
 | `promptKey` | Optional reference to an independent [Named Prompt](context.md#scoped-prompts) in `prompts` (e.g., `review-web`). |
 | `spaceId` | Optional default Space (`spaces.id`). |
+| `priority` | Optional default claim `TaskPriority` (`high`, `normal`, `low`; default `normal`) applied at submit time when the Task omits `priority`. |
 | `tags` | Default tags merged at submit time (automatically includes `role:<name>`). |
 | `routing` | Default `TaskRouting` (`requiredCapabilities`, `preferredWorkerId`, `preferredExecutorKind`, `preferredModel`). |
 | `execution` | Default `TaskExecution` (`completionPolicy`, `timeoutSeconds`). |

@@ -9,7 +9,7 @@ use std::str::FromStr;
 use thiserror::Error;
 
 use crate::id::SpaceId;
-use crate::task::{TaskExecution, TaskRouting};
+use crate::task::{TaskExecution, TaskPriority, TaskRouting};
 
 /// Maximum length of a Role name in bytes.
 pub const MAX_ROLE_NAME_CHARS: usize = 59;
@@ -103,6 +103,9 @@ pub struct RoleDefinition {
     pub prompt_key: Option<String>,
     #[serde(default)]
     pub space_id: Option<SpaceId>,
+    /// Default claim priority a Task submitted from this Role inherits when it omits one.
+    #[serde(default)]
+    pub priority: TaskPriority,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
@@ -165,6 +168,8 @@ pub struct RoleRecord {
     pub description: String,
     pub prompt_key: Option<String>,
     pub space_id: Option<SpaceId>,
+    #[serde(default)]
+    pub priority: TaskPriority,
     pub tags: Vec<String>,
     pub routing: TaskRouting,
     pub execution: TaskExecution,
@@ -179,6 +184,7 @@ impl RoleRecord {
             description: self.description.clone(),
             prompt_key: self.prompt_key.clone(),
             space_id: self.space_id.clone(),
+            priority: self.priority,
             tags: self.tags.clone(),
             routing: self.routing.clone(),
             execution: self.execution.clone(),
@@ -207,6 +213,8 @@ pub struct PutRoleRequest {
     #[serde(default)]
     pub space_id: Option<SpaceId>,
     #[serde(default)]
+    pub priority: TaskPriority,
+    #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
     pub routing: TaskRouting,
@@ -229,6 +237,7 @@ impl PutRoleRequest {
             description: self.description.clone(),
             prompt_key: self.prompt_key.clone(),
             space_id: self.space_id.clone(),
+            priority: self.priority,
             tags: self.tags.clone(),
             routing: self.routing.clone(),
             execution: self.execution.clone(),
@@ -299,6 +308,7 @@ mod tests {
             description: String::new(),
             prompt_key: None,
             space_id: None,
+            priority: TaskPriority::Normal,
             tags: Vec::new(),
             routing: TaskRouting::default(),
             execution: TaskExecution::default(),

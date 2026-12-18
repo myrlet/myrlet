@@ -13,11 +13,12 @@
 //! next eligible Worker in ID order and wraps around while the Task stays queued.
 //!
 //! The bounded scan itself also advances: each pass reads the next page of queued Tasks in
-//! stable `(created_at_ms, id)` order, starting after the last Task the previous pass
-//! reached, and wraps to the oldest page once the queue is exhausted. A Task beyond the first
-//! page is therefore reached by later passes instead of being starved behind an ineligible
-//! prefix. Per-pass work stays bounded to [`WAKEUP_SCAN_LIMIT`] Tasks. At each wrap the loop
-//! forgets every Task the completed sweep did not find queued.
+//! claim order (`priority DESC, created_at_ms ASC, id ASC`), starting after the last Task the
+//! previous pass reached, and wraps to the first page once the queue is exhausted. A Task
+//! beyond the first page is therefore reached by later passes instead of being starved behind
+//! an ineligible prefix, and a higher priority Task is hinted before lower priority ones.
+//! Per-pass work stays bounded to [`WAKEUP_SCAN_LIMIT`] Tasks. At each wrap the loop forgets
+//! every Task the completed sweep did not find queued.
 //!
 //! A refused `(task, worker)` pair receives no further hint until the next Context change
 //! signal; the following claim measures the Context again. The loop never measures a Context
@@ -31,10 +32,9 @@ use tokio::task::JoinHandle;
 
 use crate::state::{now_ms, HubState};
 use crate::ws::build_hub_frame;
-use protocol::{
-    HubWakeupPayload, PromptScope, TaskCursor, TaskDefinition, TaskId, WorkerId, WorkerWireKind,
-};
+use protocol::{HubWakeupPayload, PromptScope, TaskDefinition, TaskId, WorkerId, WorkerWireKind};
 use store::inventory::SchedulingWorker;
+use store::reads::QueuedCursor;
 
 const WAKEUP_SCAN_LIMIT: usize = 100;
 const WAKEUP_INTERVAL: Duration = Duration::from_secs(1);
@@ -86,8 +86,8 @@ fn signals(state: &HubState) -> std::sync::MutexGuard<'_, WakeupSignals> {
 /// Scheduling state owned by the wakeup loop alone.
 #[derive(Debug, Default)]
 struct Scheduler {
-    /// Resume strictly after this Task; `None` starts at the oldest queued Task.
-    after: Option<TaskCursor>,
+    /// Resume strictly after this queued position; `None` starts at the first queued Task.
+    after: Option<QueuedCursor>,
     /// Number of completed sweeps over the queue.
     sweep: u64,
     tasks: HashMap<TaskId, TaskHints>,
@@ -206,7 +206,7 @@ impl Scheduler {
 
     /// Resume after `next`, or wrap once the queue is exhausted and forget every Task the
     /// completed sweep did not find queued.
-    fn advance(&mut self, next: Option<TaskCursor>) {
+    fn advance(&mut self, next: Option<QueuedCursor>) {
         if next.is_some() {
             self.after = next;
             return;

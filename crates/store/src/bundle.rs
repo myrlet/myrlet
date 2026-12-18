@@ -95,6 +95,7 @@ pub fn import_bundle(
             source_task_id: task.source_task_id.clone(),
             dependencies,
             space_id: task.space_id.clone(),
+            priority: task.priority,
             tags: task.tags.clone(),
             title: task.title.clone(),
             prompt: task.prompt.clone(),

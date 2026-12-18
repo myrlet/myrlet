@@ -258,7 +258,8 @@ fn a_recent_hint_is_not_repeated() {
 fn a_wrap_forgets_only_tasks_the_sweep_did_not_find() {
     let first = TaskId::new("0000000000000001").unwrap();
     let second = TaskId::new("0000000000000002").unwrap();
-    let cursor = TaskCursor {
+    let cursor = QueuedCursor {
+        priority_rank: 1,
         created_at_ms: 1,
         id: first.clone(),
     };

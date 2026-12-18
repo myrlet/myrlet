@@ -9,10 +9,10 @@ use protocol::{
     ArtifactUploadReceipt, CancelTaskRequest, CapabilityListResponse, ClaimTaskRequest,
     ClaimTaskResponse, GlobalSnapshot, HubEventEnvelope, LifecycleReceipt, LifecycleReport,
     LinkRegistrationReceipt, LinkRegistrationRequest, PendingTaskUpdate, RoundDetail, RoundPage,
-    RoundResultReceipt, RoundResultReport, StatsResponse, TaskBundleImportRequest, TaskCursor,
-    TaskDefinition, TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskReadResponse,
-    TaskRecord, TaskTreeDirection, TaskTreeResponse, TriggerTaskRequest, UsageStatsQuery,
-    UsageStatsResponse, WorkerId, WorkerMetricSampleRecord,
+    RoundResultReceipt, RoundResultReport, StatsResponse, TaskBundleImportRequest, TaskDefinition,
+    TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskReadResponse, TaskRecord,
+    TaskTreeDirection, TaskTreeResponse, TriggerTaskRequest, UsageStatsQuery, UsageStatsResponse,
+    WorkerId, WorkerMetricSampleRecord,
 };
 
 use crate::access::Coordinator;
@@ -105,7 +105,7 @@ store_facade! {
     prometheus_counts() -> crate::stats::PrometheusCounts {
         crate::stats::prometheus_counts(conn)
     }
-    list_queued_tasks(after: Option<TaskCursor>, limit: usize) -> reads::QueuedPage {
+    list_queued_tasks(after: Option<reads::QueuedCursor>, limit: usize) -> reads::QueuedPage {
         reads::list_queued_tasks(conn, after.as_ref(), limit)
     }
 

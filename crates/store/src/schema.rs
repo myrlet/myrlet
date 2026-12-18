@@ -17,13 +17,14 @@ use protocol::DEFAULT_HUB_PROMPT;
 ///
 /// An existing database with the preceding `task_rounds` shape is migrated in one transaction
 /// to the typed derived Round Summary columns, backfilling from the stored JSON before
-/// dropping `usage_json`. An existing database with the preceding Tasks `definition_json`
-/// shape gains the `handle` column, the `roles` table and partial handle index, and has the
-/// duplicated definition fields removed in one transaction so the dedicated columns are the
-/// single authoritative source. A failed migration rolls back and leaves the
-/// old database untouched. Any other non-empty database is opened as-is: no schema is
-/// created, migrated, or validated, so an incompatible pre-release or foreign database fails
-/// at first use and must be exported and recreated by the operator. Persistent journal mode
+/// dropping `usage_json`. An existing database with a preceding Tasks shape gains the missing
+/// dedicated `handle` and `priority` columns (and the `roles` table and partial handle index
+/// when `handle` was absent), and has the duplicated definition fields removed in one
+/// transaction so the dedicated columns are the single authoritative source. A failed
+/// migration rolls back and leaves the old database untouched. Any other non-empty database
+/// is opened as-is: no schema is created, migrated, or validated, so an incompatible
+/// pre-release or foreign database fails at first use and must be exported and recreated by
+/// the operator. Persistent journal mode
 /// is not changed on such a database, so a foreign file is not rewritten.
 pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqlite::Error> {
     let empty: bool = conn.query_row(
@@ -71,6 +72,7 @@ const TASKS_TABLE_COLUMNS: &[&str] = &[
     "source_task_id",
     "space_id",
     "handle",
+    "priority",
     "title",
     "definition_json",
     "status",
@@ -89,29 +91,32 @@ const TASKS_TABLE_COLUMNS: &[&str] = &[
     "archived_at_ms",
 ];
 
-/// Remove Task-definition fields that are also written to dedicated Task columns from older
-/// stored JSON payloads. The update is idempotent and runs only for the exact Tasks table
-/// shape so foreign databases are left untouched; malformed JSON errors and rolls back.
+/// Read every column name of one table in physical order; empty when the table is absent.
+fn table_columns(conn: &Connection, table: &str) -> Result<Vec<String>, rusqlite::Error> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+    rows.collect()
+}
+
+/// Dedicated Task columns added after the original definition-only shape. A preceding Tasks
+/// table differs from the current one only by the ones it lacks.
+const ADDED_TASK_COLUMNS: &[&str] = &["handle", "priority"];
+
+/// Complete the dedicated Task/`roles` columns and remove Task-definition fields that are
+/// also written to dedicated Task columns from older stored JSON payloads. The update is
+/// idempotent and runs only for a Tasks table shape this cutover completes, so foreign
+/// databases are left untouched; malformed JSON errors and rolls back.
 fn migrate_task_definition_payload(conn: &Connection) -> Result<(), rusqlite::Error> {
-    let mut stmt = conn.prepare("PRAGMA table_info(tasks)")?;
-    let columns: Vec<String> = stmt
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<Result<Vec<_>, _>>()?;
-    drop(stmt);
-    let current_shape = columns.len() == TASKS_TABLE_COLUMNS.len()
-        && TASKS_TABLE_COLUMNS
-            .iter()
-            .all(|column| columns.iter().any(|present| present == column));
-    let preceding_columns: Vec<&str> = TASKS_TABLE_COLUMNS
+    let columns = table_columns(conn, "tasks")?;
+    let missing: Vec<&str> = ADDED_TASK_COLUMNS
         .iter()
         .copied()
-        .filter(|column| *column != "handle")
+        .filter(|column| !columns.iter().any(|present| present == column))
         .collect();
-    let preceding_shape = columns.len() == preceding_columns.len()
-        && preceding_columns
-            .iter()
-            .all(|column| columns.iter().any(|present| present == column));
-    let matches_shape = current_shape || preceding_shape;
+    let matches_shape = columns.len() == TASKS_TABLE_COLUMNS.len() - missing.len()
+        && TASKS_TABLE_COLUMNS.iter().all(|column| {
+            missing.contains(column) || columns.iter().any(|present| present == column)
+        });
     if !matches_shape {
         return Ok(());
     }
@@ -120,9 +125,10 @@ fn migrate_task_definition_payload(conn: &Connection) -> Result<(), rusqlite::Er
          OR json_type(definition_json, '$.parentTaskId') IS NOT NULL \
          OR json_type(definition_json, '$.sourceTaskId') IS NOT NULL \
          OR json_type(definition_json, '$.dependencies') IS NOT NULL \
-         OR json_type(definition_json, '$.handle') IS NOT NULL";
+         OR json_type(definition_json, '$.handle') IS NOT NULL \
+         OR json_type(definition_json, '$.priority') IS NOT NULL";
     let tx = conn.unchecked_transaction()?;
-    if preceding_shape {
+    if missing.contains(&"handle") {
         tx.execute_batch(
             "ALTER TABLE tasks ADD COLUMN handle TEXT; \
              CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_space_active_handle \
@@ -133,6 +139,7 @@ fn migrate_task_definition_payload(conn: &Connection) -> Result<(), rusqlite::Er
                  description TEXT NOT NULL DEFAULT '', \
                  prompt_key TEXT, \
                  space_id TEXT REFERENCES spaces(id), \
+                 priority INTEGER NOT NULL DEFAULT 1, \
                  tags_json TEXT NOT NULL DEFAULT '[]', \
                  routing_json TEXT NOT NULL DEFAULT '{}', \
                  execution_json TEXT NOT NULL DEFAULT '{}', \
@@ -141,10 +148,21 @@ fn migrate_task_definition_payload(conn: &Connection) -> Result<(), rusqlite::Er
              );",
         )?;
     }
+    if missing.contains(&"priority") {
+        tx.execute_batch(
+            "ALTER TABLE tasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 1 \
+             CHECK (priority IN (0, 1, 2));",
+        )?;
+    }
+    let roles_columns = table_columns(&tx, "roles")?;
+    if !roles_columns.is_empty() && !roles_columns.iter().any(|column| column == "priority") {
+        tx.execute_batch("ALTER TABLE roles ADD COLUMN priority INTEGER NOT NULL DEFAULT 1;")?;
+    }
     tx.execute(
         &format!(
             "UPDATE tasks SET definition_json = json_remove(definition_json, \
-             '$.dependencies', '$.title', '$.spaceId', '$.parentTaskId', '$.sourceTaskId', '$.handle') \
+             '$.dependencies', '$.title', '$.spaceId', '$.parentTaskId', '$.sourceTaskId', \
+             '$.handle', '$.priority') \
              WHERE {legacy_keys}"
         ),
         [],
@@ -613,6 +631,7 @@ CREATE TABLE IF NOT EXISTS roles (
     description   TEXT NOT NULL DEFAULT '',
     prompt_key    TEXT,
     space_id      TEXT REFERENCES spaces(id),
+    priority      INTEGER NOT NULL DEFAULT 1,
     tags_json     TEXT NOT NULL DEFAULT '[]',
     routing_json  TEXT NOT NULL DEFAULT '{}',
     execution_json TEXT NOT NULL DEFAULT '{}',
@@ -628,6 +647,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     source_task_id         TEXT REFERENCES tasks(id),
     space_id               TEXT NOT NULL REFERENCES spaces(id),
     handle                 TEXT,
+    priority               INTEGER NOT NULL DEFAULT 1 CHECK (priority IN (0, 1, 2)),
     title                  TEXT NOT NULL,
     definition_json        TEXT NOT NULL,
     status                 TEXT,
@@ -841,6 +861,10 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
 CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_task_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_root ON tasks(root_task_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_status_created ON tasks(status, created_at_ms);
+-- The claim and wakeup scans order queued Tasks by priority then FIFO arrival; this index
+-- supplies `(priority DESC, created_at_ms ASC, id ASC)` for one status without sorting.
+CREATE INDEX IF NOT EXISTS idx_tasks_queued_order
+    ON tasks(status, priority DESC, created_at_ms, id);
 CREATE INDEX IF NOT EXISTS idx_tasks_space ON tasks(space_id);
 -- Readable handles are unique per Space only while the Task is non-terminal.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_space_active_handle
@@ -1412,6 +1436,107 @@ CREATE TABLE inbox_answers (
                 .unwrap();
             assert_eq!(kept.as_deref(), usage);
         }
+    }
+
+    const PRECEDING_PRIORITY_DDL: &str = r#"
+CREATE TABLE spaces (
+    id            TEXT PRIMARY KEY NOT NULL,
+    name          TEXT NOT NULL,
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+INSERT INTO spaces (id, name, created_at_ms, updated_at_ms)
+VALUES ('general', 'General', 1, 1);
+CREATE TABLE tasks (
+    id                     TEXT PRIMARY KEY NOT NULL,
+    parent_task_id         TEXT,
+    root_task_id           TEXT NOT NULL,
+    depth                  INTEGER NOT NULL,
+    source_task_id         TEXT REFERENCES tasks(id),
+    space_id               TEXT NOT NULL REFERENCES spaces(id),
+    handle                 TEXT,
+    title                  TEXT NOT NULL,
+    definition_json        TEXT NOT NULL,
+    status                 TEXT,
+    owner_worker_id        TEXT,
+    created_by_worker_id   TEXT,
+    cancel_state           TEXT,
+    cancel_reason          TEXT,
+    deliverable_result_markdown TEXT,
+    deliverable_result_sha256 TEXT,
+    deliverable_result_observed_at_ms INTEGER,
+    deliverable_result_recorded_at_ms INTEGER,
+    created_at_ms          INTEGER NOT NULL,
+    updated_at_ms          INTEGER NOT NULL,
+    finished_at_ms         INTEGER,
+    terminal_at_ms         INTEGER,
+    archived_at_ms         INTEGER
+);
+CREATE TABLE roles (
+    name          TEXT PRIMARY KEY NOT NULL,
+    description   TEXT NOT NULL DEFAULT '',
+    prompt_key    TEXT,
+    space_id      TEXT REFERENCES spaces(id),
+    tags_json     TEXT NOT NULL DEFAULT '[]',
+    routing_json  TEXT NOT NULL DEFAULT '{}',
+    execution_json TEXT NOT NULL DEFAULT '{}',
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+"#;
+
+    /// A database at the immediately preceding Tasks/`roles` shape (with `handle`, without
+    /// `priority`) gains both `priority` columns in one transaction, defaulting existing
+    /// rows to `normal` (rank 1), and reopens idempotently.
+    #[test]
+    fn the_preceding_tasks_and_roles_gain_priority_columns_with_normal_default() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(PRECEDING_PRIORITY_DDL).unwrap();
+        conn.execute(
+            "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
+             status, created_at_ms, updated_at_ms) \
+             VALUES ('ABCDEFGHJKMNPQRS', 'ABCDEFGHJKMNPQRS', 1, 'general', 'old', \
+             '{\"prompt\":\"p\"}', 'queued', 1, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO roles (name, description, created_at_ms, updated_at_ms) \
+             VALUES ('reviewer', '', 1, 1)",
+            [],
+        )
+        .unwrap();
+
+        initialize(&conn, false).unwrap();
+        let columns = table_columns(&conn, "tasks").unwrap();
+        assert!(
+            columns.iter().any(|column| column == "priority"),
+            "{columns:?}"
+        );
+        let roles_columns = table_columns(&conn, "roles").unwrap();
+        assert!(
+            roles_columns.iter().any(|column| column == "priority"),
+            "{roles_columns:?}"
+        );
+        let task_rank: i64 = conn
+            .query_row(
+                "SELECT priority FROM tasks WHERE id = 'ABCDEFGHJKMNPQRS'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(task_rank, 1, "existing Tasks default to normal");
+        let role_rank: i64 = conn
+            .query_row(
+                "SELECT priority FROM roles WHERE name = 'reviewer'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(role_rank, 1, "existing Roles default to normal");
+
+        // Reopening an already migrated database is idempotent.
+        initialize(&conn, false).unwrap();
     }
 
     #[test]

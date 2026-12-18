@@ -159,9 +159,9 @@ pub(crate) fn insert_task_row(
     );
     tx.execute(
         "INSERT INTO tasks (id, parent_task_id, root_task_id, depth, source_task_id, space_id, \
-         handle, title, definition_json, status, owner_worker_id, created_by_worker_id, \
+         handle, priority, title, definition_json, status, owner_worker_id, created_by_worker_id, \
          created_at_ms, updated_at_ms, finished_at_ms) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, NULL)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14, NULL)",
         params![
             id.as_str(),
             def.parent_task_id.as_ref().map(TaskId::as_str),
@@ -170,6 +170,7 @@ pub(crate) fn insert_task_row(
             def.source_task_id.as_ref().map(TaskId::as_str),
             def.space_id.as_str(),
             def.handle.as_ref().map(TaskHandle::as_str),
+            def.priority.rank(),
             def.title,
             definition_payload(def)?,
             (def.kind == protocol::TaskKind::Execution).then(|| status.as_str()),

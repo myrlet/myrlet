@@ -36,6 +36,7 @@ document catalog.
 | --- | --- |
 | Core boundary, authority order, identities, invariants, non-goals, glossary | this file |
 | Task fields, Task Tree, structured `finished`/`idle` dependencies, submission and readiness, pending edits | [Task model](task-model.md) |
+| Task claim priority (`high`/`normal`/`low`), claim ordering, Role default | [Task model — Task Priority](task-model.md#task-priority) |
 | Draft capture and manual trigger, standalone Schedules with occurrence dedup and pause/resume | [Task model — Draft Capture and Manual Trigger](task-model.md#draft-capture-and-manual-trigger) |
 | One Deliverable per Task, its parts, independent updates, Harness-facing command surface | [Deliverables](deliverables.md) |
 | Shared operator Inbox and message access | [Hub API](hub-api.md#operator-inbox) and [Authorization](authorization.md#inbox-authority) |
@@ -121,6 +122,7 @@ Myrlet has two principal kinds — a Worker principal with a server-controlled `
 - **Space** — a persistent logical grouping of Tasks with a stable `spaceId` and display name, optionally carrying one Markdown Prompt; never a filesystem workspace, Harness Session, sandbox, or Worker binding. Owned by [Spaces](spaces.md).
 - **Prompt** — at most one optional Markdown instruction per scope, either the Hub (`hub`), one Space (`space:<id>`), or one Worker (`worker:<id>`), or an independent named key for explicit lookup. The first committed claim snapshots only the three scoped Prompts for one Task; named Prompts are never automatic. Owned by [Scoped Prompts and Context](context.md).
 - **Owner** — the stored coordination owner recorded on a Task as `ownerWorkerId`; it is metadata, not an authorization boundary. `createdByWorkerId` is immutable creator provenance. Owner-tier Workers and Admin have global coordination authority, and any owner-tier Worker may take ownership.
+- **Priority** — a Task's claim-order class, `high`, `normal` (default), or `low`. It orders ready `queued` Tasks for wakeup and claim (`high` before `normal` before `low`, FIFO within one priority) and never overrides dependency readiness. Owned by [Task model — Task Priority](task-model.md#task-priority).
 - **Claim** — the committed assignment of one `queued` Task to one Worker and Slot, recorded in the Task's claim association when it moves to `starting` and retained through Rounds and Idle until a confirmed Finish.
 - **Capability** — an Admin-listed name for an environment constraint a Harness cannot remove by itself (container/VM support, hardware, network reachability, host access, or a platform such as `xcode`); a Task may require one and a Worker may report it. Owned by [Authorization — Capability list](authorization.md#capability-list).
 - **Progress** — the latest Harness-authored [step snapshot](harness-integration.md#progress-steps) for one Round; the shipped Hub Prompt asks for it, while absence remains only an observation.
@@ -157,7 +159,7 @@ To prevent over-engineering in `0.1.0`, the following are explicitly **excluded*
 
 - Arbitrary configurable RBAC, custom permission scopes, multi-tenant isolation, explicit Task Assignment records / grant tokens, and per-Agent credentials. Myrlet uses only fixed `worker` / `owner` / `admin` tiers and Task owner assignment as coordination metadata.
 - Multi-stage credential issuance, Device Authorization, per-Task or per-claim approval, approval workflows, Hub self-service configuration history or rollback, deterministic credential seed derivation, and proxy `X-Forwarded-For` rate limiters.
-- Task `priority` scheduling or validation ceremony, per-user mailboxes and notification delivery.
+- Priority scheduling beyond the fixed `high`/`normal`/`low` claim order (no weighted scores, aging, preemption, or deadlines), priority validation ceremony, per-user mailboxes, and notification delivery.
 - General cron expressions, calendar/event triggers, shell cron, PR watchers, automatic Dev/QA loops, Hub-managed Role replica pools / reconcilers, or abstract Task entities. Myrlet exposes only the fixed standalone Schedule model with one-shot or whole-interval repeats (static submit-time [Roles](collaboration.md#roles-and-readable-handles) are a target blueprint convenience, not an abstract runtime entity).
 - `GET /v1/work`, `GET /v1/history`, `POST /v1/matches/preview`, `POST /v1/task-bundles/preview`, Queue Intent stale reauthorization, and SHA-256 view-fingerprint / signed pagination cursors.
 - A general `dispatch` operation, Hub-side offer/accept/release handoff states, refusal codes, candidate polling loops, hidden scheduling scores, automatic fallback, and capability relaxation.

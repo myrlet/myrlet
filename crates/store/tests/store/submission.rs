@@ -587,3 +587,75 @@ async fn bundle_import_preserves_the_completion_policy() {
         protocol::CompletionPolicy::Manual
     );
 }
+
+/// Task priority lives in its dedicated `tasks.priority` column (numeric rank), round-trips
+/// into records, summaries and queued definitions, and is editable while unclaimed.
+#[tokio::test]
+async fn priority_is_a_dedicated_column_editable_while_unclaimed() {
+    let dir = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let path = dir.path().join("hub.sqlite");
+    let store = HubStore::open(&path).unwrap();
+
+    let mut def = definition("prioritized");
+    def.priority = protocol::TaskPriority::High;
+    let id = submit(&store, "priority", def).await.id;
+
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let (rank, definition_json): (i64, String) = conn
+        .query_row(
+            "SELECT priority, definition_json FROM tasks WHERE id = ?1",
+            [id.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(rank, protocol::TaskPriority::High.rank());
+    let value: serde_json::Value = serde_json::from_str(&definition_json).unwrap();
+    assert!(
+        value.get("priority").is_none(),
+        "priority is not duplicated in the JSON payload: {value}"
+    );
+    drop(conn);
+
+    let record = store.get_task(id.clone()).await.unwrap();
+    assert_eq!(record.task.priority, protocol::TaskPriority::High);
+    let listed = store.list_tasks(list_limit(10)).await.unwrap();
+    let summary = listed.tasks.iter().find(|task| task.id == id).unwrap();
+    assert_eq!(summary.priority, protocol::TaskPriority::High);
+    let queued = store.list_queued_tasks(None, 10).await.unwrap();
+    let (_, queued_definition) = queued
+        .tasks
+        .iter()
+        .find(|(task_id, _)| *task_id == id)
+        .unwrap();
+    assert_eq!(queued_definition.priority, protocol::TaskPriority::High);
+
+    // Editable while unclaimed.
+    let update: PendingTaskUpdate =
+        serde_json::from_value(serde_json::json!({ "priority": "low" })).unwrap();
+    store
+        .update_task(
+            "reprioritize".into(),
+            id.clone(),
+            update,
+            Coordinator::Admin,
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    let edited = store.get_task(id.clone()).await.unwrap();
+    assert_eq!(edited.task.priority, protocol::TaskPriority::Low);
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let rank: i64 = conn
+        .query_row(
+            "SELECT priority FROM tasks WHERE id = ?1",
+            [id.as_str()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(rank, protocol::TaskPriority::Low.rank());
+}

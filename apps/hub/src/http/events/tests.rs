@@ -89,6 +89,7 @@ fn task_definition(title: &str) -> protocol::TaskDefinition {
         source_task_id: None,
         dependencies: Vec::new(),
         space_id: protocol::SpaceId::new("general"),
+        priority: protocol::TaskPriority::Normal,
         tags: Vec::new(),
         title: title.into(),
         prompt: "p".into(),

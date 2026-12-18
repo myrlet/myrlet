@@ -44,6 +44,7 @@ import type {
   TaskActivityResponse,
   TaskEligibility,
   TaskListResponse,
+  TaskPriority,
   TaskReadResponse,
   TaskRecord,
   TaskStatus,
@@ -175,6 +176,12 @@ const CANCEL_STATES: Record<CancelState, true> = {
   failed: true,
   uncertain: true,
   unsupported: true,
+};
+
+const TASK_PRIORITIES: Record<TaskPriority, true> = {
+  high: true,
+  normal: true,
+  low: true,
 };
 
 const EXECUTOR_KINDS: Record<ExecutorKind, true> = {
@@ -345,6 +352,7 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       expectLiteral(CANCEL_STATES, taskRecord.cancelState, "TaskRecord.cancelState");
     }
     expectLiteral(TASK_STATUSES, snapshotTaskSummary.status, "SnapshotTaskSummary.status");
+    expectLiteral(TASK_PRIORITIES, snapshotTaskSummary.priority, "SnapshotTaskSummary.priority");
     if (snapshotTaskSummary.cancelState !== null) {
       expectLiteral(
         CANCEL_STATES,
@@ -388,6 +396,7 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "id",
       "kind",
       "parentTaskId",
+      "priority",
       "rootTaskId",
       "rounds",
       "slotId",

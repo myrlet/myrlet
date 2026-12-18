@@ -291,3 +291,98 @@ async fn wakeup_rotates_past_two_silent_workers() {
     assert_eq!(claimed.0, 200, "{}", claimed.1);
     assert_eq!(claimed.1["context"]["workerId"], workers[2].0);
 }
+
+/// Claim order is `priority DESC, created_at_ms ASC, id ASC`: `high` before `normal` before
+/// `low`, FIFO within one priority, and a `held` high-priority Task with an unsatisfied
+/// dependency is never hinted or listed as claimable.
+#[tokio::test]
+async fn claim_order_is_priority_descending_then_fifo() {
+    let hub = start().await;
+    let (worker_id, credential) = hub.pair().await;
+    hub.approve(&worker_id).await;
+
+    // Submitted in arrival order: low, normal, normal, high.
+    let mut submitted = Vec::new();
+    for (title, priority, rank) in [
+        ("low", "low", 0i64),
+        ("normal-old", "normal", 1),
+        ("normal-new", "normal", 1),
+        ("high", "high", 2),
+    ] {
+        let definition = json!({ "title": title, "prompt": "p", "priority": priority }).to_string();
+        let created = hub
+            .post_admin("/v1/tasks", Some(title), Some(&definition))
+            .await;
+        assert_eq!(created.0, 201, "{}", created.1);
+        assert_eq!(created.1["task"]["status"], "queued", "{}", created.1);
+        let id = created.1["task"]["id"].as_str().unwrap().to_string();
+        let read = hub.get_admin(&format!("/v1/tasks/{id}")).await;
+        assert_eq!(read.0, 200, "{}", read.1);
+        let created_at_ms = read.1["task"]["createdAtMs"].as_i64().unwrap();
+        if priority == "normal" {
+            assert!(
+                read.1["task"]["task"].get("priority").is_none(),
+                "the omitted/default priority is not serialized: {}",
+                read.1
+            );
+        } else {
+            assert_eq!(read.1["task"]["task"]["priority"], priority);
+        }
+        submitted.push((rank, created_at_ms, id));
+    }
+    // A high-priority Task with an unsatisfied dependency stays held and unclaimable.
+    let blocked = json!({
+        "title": "blocked-high",
+        "prompt": "p",
+        "priority": "high",
+        "dependencies": [{ "taskId": submitted[0].2 }],
+    })
+    .to_string();
+    let blocked = hub
+        .post_admin("/v1/tasks", Some("blocked-high"), Some(&blocked))
+        .await;
+    assert_eq!(blocked.0, 201, "{}", blocked.1);
+    assert_eq!(blocked.1["task"]["status"], "held");
+    let blocked_id = blocked.1["task"]["id"].as_str().unwrap().to_string();
+
+    submitted.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    let expected: Vec<String> = submitted.into_iter().map(|(_, _, id)| id).collect();
+
+    // The Worker reports its inventory on connect; both the wakeup scan and the Admin
+    // claimable projection follow the same order and exclude the held Task.
+    let (mut socket, connection) = hub.connect(&worker_id, &credential).await;
+    let detail = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
+    assert_eq!(detail.0, 200, "{}", detail.1);
+    let claimable: Vec<String> = detail.1["claimableTaskIds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| id.as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(claimable, expected);
+    assert!(!claimable.contains(&blocked_id));
+
+    let mut hinted = Vec::new();
+    while hinted.len() < expected.len() {
+        let frame = read_frame(&mut socket).await;
+        if frame["kind"] == "hub.wakeup" {
+            hinted.push(frame["payload"]["taskId"].as_str().unwrap().to_string());
+        }
+    }
+    assert_eq!(hinted, expected);
+
+    // Claiming the first Task leaves the rest in the same relative order.
+    let claim = json!({ "taskId": expected[0], "slotId": "slot-1" }).to_string();
+    let claimed = hub
+        .post_worker("/v1/worker/claim", &credential, &connection, &claim)
+        .await;
+    assert_eq!(claimed.0, 200, "{}", claimed.1);
+    let detail = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
+    let claimable: Vec<String> = detail.1["claimableTaskIds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| id.as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(claimable, expected[1..]);
+}
