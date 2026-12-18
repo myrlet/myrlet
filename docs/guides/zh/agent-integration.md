@@ -230,7 +230,7 @@ myrlet --json close <修复 ID> 和 myrlet --json close <评审 ID>，继续等�
 在并发任务较多的车队里（例如并行只读审计或多轮开发/审查交接），如果 Owner 在每一次 Round 结算时都被唤醒并重读全量任务列表，会话上下文会迅速膨胀。建议把 Owner 循环收口到高信噪比事件上：
 
 - **点对点协作就绪时优先等待 Inbox**：当开发与审查任务通过 `append` 直接交接、且 `auto` 任务通过 `--depends-on` 自动接力时，活跃 Owner 回合可优先阻塞在 `myrlet --json watch --until inbox --timeout 300`（配合 `--after <inboxCursor>`）。仅将真正需要 Owner 或维护者介入的事件（`[merged]`、`[blocked]`、`[partial]`、`[decision-needed]` 或执行器硬故障）发入 Inbox。
-- **把超时作为轻量兜底，避免全量刷屏**：有界等待超时且无新 Inbox 消息时，仅核对未终结任务（`myrlet --json list tasks --status running,idle,held,closing`），不要反复拉取几十条历史 `finished` 任务。
+- **把超时作为轻量兜底，避免全量刷屏**：有界等待超时且无新 Inbox 消息时，仅按需检查单个活动状态（例如 `myrlet --json list tasks --status running`、`--status idle`，或对活跃任务定向 `myrlet --json show <task-id>`），不要反复拉取几十条历史 `finished` 任务。
 - **要求 `auto` 任务对部分完成/环境受阻显式上报**：`finished` 只表示执行结束，不代表外部验收全部通过。在任务或 Space Prompt 中约定：只要遇到环境或登录阻断导致核心验收未完成，即使 `completionPolicy` 为 `auto`，也必须发 `[blocked]` 或 `[partial]` 到 Inbox，方便 Owner 及时介入。
 - **按波次重置长 Owner 会话**：一个协调批次全部排空、只剩空闲常驻审查任务时，整理简洁交接并开启新的 Owner 会话，避免长上下文漂移。
 - **规划中的 Space 协作架构**：静态 **Role**（岗位模板）与可读 `@handle`、**Space Chat**（日常同行交接留在群聊、仅 `@owner` 进入 Inbox）以及协调层专属 **`Hub Memory` / `Space Memory` / `Space Board`** 的目标契约见 [Space 协作、Role 与协调文档](../../architecture/collaboration.md)。

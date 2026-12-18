@@ -26,12 +26,14 @@ A **Role** is a static, Hub-stored Task creation template that bundles reusable 
 | `routing` | Default `TaskRouting` (`requiredCapabilities`, `preferredWorkerId`, `preferredExecutorKind`, `preferredModel`). |
 | `execution` | Default `TaskExecution` (`completionPolicy`, `timeoutSeconds`). |
 
-- **Submit-time resolution only:** When a Task is submitted with `role`, Hub fills omitted fields from the Role and composes the Task prompt from `promptKey` plus any task-specific prompt body. Once created, the Task is an ordinary Task with its own immutable snapshot; later edits to the Role affect only newly submitted Tasks.
+- **Submit-time resolution only:** When a Task is submitted with `role`, Hub fills omitted fields from the Role and composes the Task prompt from `promptKey` plus any task-specific prompt body. Once created, the Task is an ordinary Task with its own immutable snapshot; later edits or deletion of the Role affect only newly submitted Tasks and never mutate existing Tasks.
+- **Authorization & validation:** Admin owns Role create/update/delete; Admin and Owner-tier Workers may read Roles. If `promptKey` is set, Hub verifies that the referenced Named Prompt exists on Role write and at submit time (rejecting missing keys with `400 InvalidInput`).
 - **No reconciler or replica manager:** Roles never manage replica counts, auto-respawn Tasks on Worker restart, or perform Hub-side stateful load balancing across instances. Scaling capacity simply submits another Task from the same Role.
 
 ### Readable Task Handles
 
-- `TaskDefinition` and `tasks` gain an optional `handle` (e.g., `review-a`, `pr-reviewer-1`).
+- `TaskDefinition` and `tasks` gain an optional `handle` (1–32 lowercase ASCII characters `[a-z0-9-]`, starting and ending with an alphanumeric character, e.g., `review-a`, `pr-reviewer-1`).
+- Reserved routing names — `owner`, `admin`, `all`, and `task` — are rejected with `400 InvalidInput` so no Task handle can shadow `@owner`, `@admin`, or `@task:<id>` routing.
 - Uniqueness is enforced per Space across **non-terminal** Tasks only (`WHERE handle IS NOT NULL AND status NOT IN ('finished', 'cancelled')`), so a handle may be cleanly reused once its prior Task finishes or is cancelled.
 - Handles provide human- and Agent-friendly addressing in Space Chat without replacing canonical 16-character `taskId` values as the durable identity.
 
@@ -50,10 +52,13 @@ Rather than adding a second message table beside `inbox_messages`, `inbox_messag
 
 Key additions on `messages`:
 - `space_id` (`NOT NULL REFERENCES spaces(id) ON DELETE CASCADE`)
-- `sender_kind` (`'task' | 'admin'`, with `CHECK` enforcing `task_id` + `sender_worker_id` presence iff `sender_kind = 'task'`)
+- `sender_kind` (`'task' | 'owner' | 'admin'`):
+  - `'task'`: requires both `task_id` and `sender_worker_id` (verified active claim on `task_id` inside `space_id`);
+  - `'owner'`: standalone Owner-tier Worker posting to a Space (`sender_worker_id IS NOT NULL`, `task_id IS NULL`);
+  - `'admin'`: Admin principal posting to a Space (`task_id IS NULL`, `sender_worker_id IS NULL`).
 - `mentions_json` and `deliveries_json` (per-mention receipt: `appended`, `skipped_finished`, `inbox`, `rate_limited`, `rejected`, plus optional `requestId`)
-- `in_inbox` (`0 | 1`) and `visibility` (`'space' | 'inbox_only'`, default `'space'`)
-- `inbox_answers` keeps its foreign key to `messages(id)` unchanged, so `#353` one-shot decision responses work seamlessly for `@owner` messages posted in Space Chat.
+- `in_inbox` (`0 | 1`) and `visibility` (`'space' | 'inbox_only'`, default `'space'`). Consistent with [Authorization — Inbox authority](authorization.md#inbox-authority), Admin and standalone Owner posts to Space Chat remain `in_inbox = 0` and never create Inbox entries on a Worker's behalf.
+- `inbox_answers` keeps its foreign key to `messages(id)` unchanged, so `#353` one-shot decision responses work seamlessly for Task-originated `@owner` messages posted in Space Chat.
 
 ### Three Hard Routing Rules
 
@@ -86,7 +91,7 @@ To keep living project views and cross-session Owner continuity inside Hub witho
 ### Authorization, Optimistic Locking, and 5-Revision History
 
 - **Coordinator-only access:** Both reads and writes require **`Admin` or `Owner-tier` Worker** (authorized before DB lookup to avoid 403/404 existence oracles). Ordinary execution Workers receive `403 Forbidden`, and these documents are **never** auto-injected into Task Context.
-- **Optimistic locking:** `PUT /v1/documents/{id}` requires `expectedRevision` (with `0` for an uninitialized slot). A stale revision returns `409 Conflict` with the current revision so concurrent coordinator edits never silently overwrite each other.
+- **Optimistic locking & missing-Space semantics:** `GET /v1/documents/{id}` returns `404 NotFound` when the referenced Space does not exist; for an existing Space whose slot has not been written yet (or uninitialized `hub:memory`), it returns `revision: 0` with empty Markdown. `PUT /v1/documents/{id}` requires `expectedRevision` (`0` for first write) and returns `409 Conflict` with the current revision on mismatch so concurrent coordinator edits never silently overwrite each other.
 - **Bounded 5-revision rollback:** Inside the same SQLite write transaction, the previous revision (when present) is archived into `document_revisions` and pruned to retain at most the **5 most recent prior revisions** per document (`GET /v1/documents/{id}/revisions`).
 - **Lifecycle & wakeup hygiene:** Space-scoped documents cascade-delete with their Space (`ON DELETE CASCADE`). Document writes never invalidate Worker claim refusals.
 
