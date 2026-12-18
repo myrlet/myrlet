@@ -37,6 +37,8 @@ pub enum StoreError {
     SpaceProtected,
     #[error("the context snapshot is {size} bytes, exceeding the {limit} byte limit")]
     ContextSnapshotTooLarge { size: usize, limit: usize },
+    #[error("document revision conflict; current revision is {current_revision}")]
+    DocumentConflict { current_revision: u64 },
     #[error("archive conflicts with confirmed content")]
     ArchiveConflict,
     #[error("archive exceeds the fixed size bound")]

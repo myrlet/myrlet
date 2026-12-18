@@ -18,6 +18,7 @@ pub mod auth;
 pub mod capabilities;
 pub mod context;
 pub mod control;
+pub mod documents;
 pub mod downloads;
 pub mod events;
 mod freshness;

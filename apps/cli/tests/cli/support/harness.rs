@@ -401,6 +401,65 @@ pub(crate) fn router(hub: Hub) -> Router {
             ),
         )
         .route(
+            "/v1/documents/:id/revisions",
+            get(
+                |axum::extract::Path(id): axum::extract::Path<String>,
+                 axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>| async move {
+                    let revisions = vec![
+                        json!({
+                            "revision": 2, "markdown": format!("# {id} v2\n"),
+                            "updatedBy": {"kind": "admin"}, "savedAtMs": 20
+                        }),
+                        json!({
+                            "revision": 1, "markdown": format!("# {id} v1\n"),
+                            "updatedBy": {"kind": "worker", "workerId": "0000000000000000"},
+                            "savedAtMs": 10
+                        }),
+                    ];
+                    if let Some(revision) = query.get("revision") {
+                        if let Some(found) = revisions
+                            .iter()
+                            .find(|item| item["revision"].as_u64().map(|n| n.to_string()).as_deref() == Some(revision.as_str()))
+                        {
+                            return Json(json!({ "revisions": [found] })).into_response();
+                        }
+                        return StatusCode::NOT_FOUND.into_response();
+                    }
+                    Json(json!({ "revisions": revisions })).into_response()
+                },
+            ),
+        )
+        .route(
+            "/v1/documents/:id",
+            get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
+                let markdown = if id == "hub:memory" {
+                    "# Hub memory\n"
+                } else {
+                    "# Board memory\n"
+                };
+                let space_id = id
+                    .strip_prefix("space:")
+                    .and_then(|rest| rest.strip_suffix(":board").or_else(|| rest.strip_suffix(":memory")));
+                Json(json!({
+                    "id": id, "spaceId": space_id, "markdown": markdown,
+                    "revision": 2, "updatedBy": {"kind": "admin"}, "updatedAtMs": 20
+                }))
+            })
+            .put(
+                |axum::extract::Path(id): axum::extract::Path<String>,
+                 Json(body): Json<Value>| async move {
+                    let space_id = id
+                        .strip_prefix("space:")
+                        .and_then(|rest| rest.strip_suffix(":board").or_else(|| rest.strip_suffix(":memory")));
+                    Json(json!({
+                        "id": id, "spaceId": space_id, "markdown": body["markdown"],
+                        "revision": body["expectedRevision"].as_u64().unwrap_or(0) + 1,
+                        "updatedBy": {"kind": "admin"}, "updatedAtMs": 30
+                    }))
+                },
+            ),
+        )
+        .route(
             "/v1/spaces",
             get(|| async {
                 Json(json!({ "spaces": [space_value("general", "General")] }))

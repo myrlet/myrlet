@@ -1,0 +1,63 @@
+//! Coordinator-only Document routes (`collaboration.md#coordinator-only-memory-and-space-board`).
+//!
+//! Both reads and writes authenticate as Admin or an Owner-tier Worker before any Document
+//! or Space lookup, so an ordinary Worker receives `403` without an existence oracle.
+
+use axum::body::Body;
+use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+
+use protocol::PutDocumentRequest;
+
+use crate::config::MAX_BODY_BYTES;
+use crate::error::ApiError;
+use crate::http::query;
+use crate::http::{coordination_credential, ids, read_bounded_json, run_bounded};
+use crate::state::{now_ms, HubState};
+
+pub async fn get_document(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    let caller = coordination_credential(&state, &headers).await?;
+    let id = ids::document_id(id)?;
+    Ok(Json(state.store.get_document(id, caller).await?).into_response())
+}
+
+pub async fn put_document(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Body,
+) -> Result<Response, ApiError> {
+    let caller = coordination_credential(&state, &headers).await?;
+    run_bounded(state.clone(), async move {
+        let id = ids::document_id(id)?;
+        let request: PutDocumentRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
+        let document = state
+            .store
+            .put_document(id, request, caller, now_ms())
+            .await?;
+        Ok(Json(document).into_response())
+    })
+    .await
+}
+
+pub async fn list_document_revisions(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(query): Query<Vec<(String, String)>>,
+) -> Result<Response, ApiError> {
+    let caller = coordination_credential(&state, &headers).await?;
+    let revision = query::document_revision(query)?;
+    let id = ids::document_id(id)?;
+    let revisions = state
+        .store
+        .list_document_revisions(id, caller, revision)
+        .await?;
+    Ok(Json(revisions).into_response())
+}

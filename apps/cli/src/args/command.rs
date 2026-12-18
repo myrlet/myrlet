@@ -70,7 +70,11 @@ impl Command {
             ) => false,
             Self::Create(CreateCommand::Password | CreateCommand::Credential) => false,
             Self::Create(_) => true,
-            Self::Update(UpdateCommand::Task { .. } | UpdateCommand::Schedule { .. }) => false,
+            Self::Update(
+                UpdateCommand::Task { .. }
+                | UpdateCommand::Schedule { .. }
+                | UpdateCommand::Document { .. },
+            ) => false,
             Self::Update(UpdateCommand::Message { request, .. }) => {
                 matches!(request, protocol::UpdateMessageRequest::Read(_))
             }
@@ -210,6 +214,11 @@ pub enum ShowCommand {
     Prompt {
         id: String,
     },
+    Document {
+        id: String,
+        revisions: bool,
+        revision: Option<u64>,
+    },
     Schedule {
         id: String,
     },
@@ -311,6 +320,11 @@ pub enum UpdateCommand {
     Prompt {
         id: String,
         file: String,
+    },
+    Document {
+        id: String,
+        file: String,
+        expected_revision: u64,
     },
     Policy {
         auto_approve: bool,

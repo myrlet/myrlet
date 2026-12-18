@@ -8,6 +8,7 @@ mod admin;
 mod capabilities;
 mod context;
 mod control;
+mod documents;
 mod error;
 mod inbox;
 mod ops;

@@ -106,6 +106,14 @@ impl From<StoreError> for ApiError {
                     ),
                 );
             }
+            StoreError::DocumentConflict { current_revision } => {
+                return Self::new(
+                    StatusCode::CONFLICT,
+                    "Conflict",
+                    format!("document revision conflict; current revision is {current_revision}"),
+                )
+                .with_revision(current_revision);
+            }
             StoreError::ArchiveConflict => (
                 StatusCode::CONFLICT,
                 "ArchiveConflict",

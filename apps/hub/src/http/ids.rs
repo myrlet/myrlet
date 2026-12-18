@@ -86,3 +86,16 @@ pub fn schedule_id(raw: String) -> Result<protocol::ScheduleId, ApiError> {
         )
     })
 }
+
+/// Bound one path segment to a canonical coordinator Document ID.
+pub fn document_id(raw: String) -> Result<String, ApiError> {
+    protocol::DocumentSlot::parse(&raw)
+        .map(|slot| slot.id())
+        .ok_or_else(|| {
+            ApiError::invalid_param(
+                "documentId",
+                "documentId is not a valid Document ID",
+                "document ids are hub:memory, space:<space-id>:board, or space:<space-id>:memory",
+            )
+        })
+}

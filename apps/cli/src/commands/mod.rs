@@ -18,6 +18,7 @@ mod admin;
 mod auth;
 mod control_retry;
 mod credential;
+mod documents;
 mod download;
 mod inbox;
 mod local;
@@ -226,6 +227,11 @@ async fn run_hub<W: Write>(
             spaces::show_grants(client, id, json, stdout).await
         }
         Command::Show(ShowCommand::Prompt { id }) => prompts::show(client, id, json, stdout).await,
+        Command::Show(ShowCommand::Document {
+            id,
+            revisions,
+            revision,
+        }) => documents::show(client, id, revisions, revision, json, stdout).await,
         Command::Show(ShowCommand::Policy) => setup::policy_show(client, json, stdout).await,
         Command::Create(CreateCommand::Space { id, name }) => {
             spaces::create(client, id, name, json, stdout).await
@@ -255,6 +261,9 @@ async fn run_hub<W: Write>(
         }
         Command::Update(update @ UpdateCommand::Prompt { .. }) => {
             prompts::update(client, update, json, stdout).await
+        }
+        Command::Update(update @ UpdateCommand::Document { .. }) => {
+            documents::update(client, update, json, stdout).await
         }
         Command::Update(update @ UpdateCommand::Policy { .. }) => {
             setup::policy_update(client, update, json, stdout).await

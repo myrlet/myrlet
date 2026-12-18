@@ -289,3 +289,31 @@ fn bounded_in_range(raw: &str, param: &str, min: usize, max: usize) -> Result<us
         )),
     }
 }
+
+/// Parse the optional `revision` selector for `GET /v1/documents/{id}/revisions`.
+pub(crate) fn document_revision(query: Vec<(String, String)>) -> Result<Option<u64>, ApiError> {
+    let mut revision = None;
+    for (name, value) in unique_pairs(query)? {
+        match name.as_str() {
+            "revision" => {
+                let parsed = value.parse::<u64>().map_err(|_| {
+                    ApiError::invalid_param(
+                        "revision",
+                        "revision must be a positive Document revision",
+                        "pass revision as an integer starting at 1",
+                    )
+                })?;
+                if parsed == 0 {
+                    return Err(ApiError::invalid_param(
+                        "revision",
+                        "revision must be a positive Document revision",
+                        "pass revision as an integer starting at 1",
+                    ));
+                }
+                revision = Some(parsed);
+            }
+            _ => return Err(unknown_query_parameter(&name)),
+        }
+    }
+    Ok(revision)
+}
