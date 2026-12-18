@@ -102,10 +102,12 @@ fn table_columns(conn: &Connection, table: &str) -> Result<Vec<String>, rusqlite
 /// table differs from the current one only by the ones it lacks.
 const ADDED_TASK_COLUMNS: &[&str] = &["handle", "priority"];
 
-/// Complete the dedicated Task/`roles` columns and remove Task-definition fields that are
-/// also written to dedicated Task columns from older stored JSON payloads. The update is
-/// idempotent and runs only for a Tasks table shape this cutover completes, so foreign
-/// databases are left untouched; malformed JSON errors and rolls back.
+/// Complete the dedicated Task/`roles` columns, ensure the claim-order index exists, and
+/// remove Task-definition fields that are also written to dedicated Task columns from older
+/// stored JSON payloads. The update is idempotent and runs only for a Tasks table shape this
+/// cutover completes, so foreign databases are left untouched; malformed JSON errors and
+/// rolls back. A migrated database does not run the fresh-install schema batch, so the
+/// `idx_tasks_queued_order` index is created here as well.
 fn migrate_task_definition_payload(conn: &Connection) -> Result<(), rusqlite::Error> {
     let columns = table_columns(conn, "tasks")?;
     let missing: Vec<&str> = ADDED_TASK_COLUMNS
@@ -154,6 +156,10 @@ fn migrate_task_definition_payload(conn: &Connection) -> Result<(), rusqlite::Er
              CHECK (priority IN (0, 1, 2));",
         )?;
     }
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_tasks_queued_order \
+         ON tasks(status, priority DESC, created_at_ms, id);",
+    )?;
     let roles_columns = table_columns(&tx, "roles")?;
     if !roles_columns.is_empty() && !roles_columns.iter().any(|column| column == "priority") {
         tx.execute_batch("ALTER TABLE roles ADD COLUMN priority INTEGER NOT NULL DEFAULT 1;")?;
@@ -1534,6 +1540,21 @@ CREATE TABLE roles (
             )
             .unwrap();
         assert_eq!(role_rank, 1, "existing Roles default to normal");
+        let queued_index: Option<String> = conn
+            .query_row(
+                "SELECT sql FROM sqlite_schema WHERE type = 'index' \
+                 AND name = 'idx_tasks_queued_order'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert!(
+            queued_index
+                .as_deref()
+                .is_some_and(|sql| sql.contains("priority DESC")),
+            "the migrated database gains the claim-order index: {queued_index:?}"
+        );
 
         // Reopening an already migrated database is idempotent.
         initialize(&conn, false).unwrap();

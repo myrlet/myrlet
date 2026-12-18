@@ -17,6 +17,8 @@
 //! previous pass reached, and wraps to the first page once the queue is exhausted. A Task
 //! beyond the first page is therefore reached by later passes instead of being starved behind
 //! an ineligible prefix, and a higher priority Task is hinted before lower priority ones.
+//! When a created, released, or reprioritized Task now sorts at or before the resume cursor,
+//! the next pass rewinds to the head of the claim order instead of letting it wait for wrap.
 //! Per-pass work stays bounded to [`WAKEUP_SCAN_LIMIT`] Tasks. At each wrap the loop forgets
 //! every Task the completed sweep did not find queued.
 //!
@@ -48,6 +50,10 @@ pub(crate) struct WakeupSignals {
     refused: HashSet<(TaskId, WorkerId)>,
     /// A Prompt or Task edit may have changed a Context size since the last pass.
     context_changed: bool,
+    /// Tasks whose queue membership or claim-order position may have changed (created,
+    /// queued, or edited). A changed Task that is now queued at or before the scan cursor
+    /// rewinds the next pass to the head of the claim order.
+    queued_changed: HashSet<TaskId>,
 }
 
 /// Request one coalesced wakeup pass.
@@ -60,6 +66,12 @@ pub(crate) fn context_refused(state: &HubState, task_id: &TaskId, worker_id: &Wo
     signals(state)
         .refused
         .insert((task_id.clone(), worker_id.clone()));
+}
+
+/// Record that `task_id` may have entered the queue or moved within the claim order, so the
+/// next pass can rewind when it now sorts at or before the resume cursor.
+pub(crate) fn queued_task_changed(state: &HubState, task_id: TaskId) {
+    signals(state).queued_changed.insert(task_id);
 }
 
 /// A Task edit may have changed a Context: hint refused pairs again.
@@ -106,7 +118,10 @@ struct TaskHints {
 
 impl Scheduler {
     async fn pass(&mut self, state: &HubState) {
-        self.absorb(std::mem::take(&mut *signals(state)));
+        let signals = std::mem::take(&mut *signals(state));
+        self.rewind_if_reordered(state, &signals.queued_changed)
+            .await;
+        self.absorb(signals);
         let workers = match state.store.scheduling_workers(state.online_map()).await {
             Ok(workers) => workers,
             Err(error) => {
@@ -175,11 +190,42 @@ impl Scheduler {
         }
     }
 
+    /// Restart the scan at the head of the claim order when a Task that was created,
+    /// released, or reprioritized since the last pass is queued at or before the resume
+    /// cursor. A Task that sorts after the cursor is reached by the ordinary continuation.
+    async fn rewind_if_reordered(&mut self, state: &HubState, changed: &HashSet<TaskId>) {
+        let Some(after) = self.after.clone() else {
+            return;
+        };
+        if changed.is_empty() {
+            return;
+        }
+        let ids: Vec<TaskId> = changed.iter().cloned().collect();
+        let positions = match state.store.queued_positions(ids).await {
+            Ok(positions) => positions,
+            Err(error) => {
+                tracing::warn!(%error, "could not read changed queued Task positions");
+                return;
+            }
+        };
+        if positions
+            .iter()
+            .any(|position| claim_order_at_or_before(position, &after))
+        {
+            self.after = None;
+        }
+    }
+
     /// Apply drained signals. A Context change wins over refusals drained with it, so a
     /// refusal measured before the change costs at most one more claim attempt.
     fn absorb(&mut self, signals: WakeupSignals) {
+        let WakeupSignals {
+            refused,
+            context_changed,
+            queued_changed: _,
+        } = signals;
         let sweep = self.sweep;
-        for (task_id, worker_id) in signals.refused {
+        for (task_id, worker_id) in refused {
             self.tasks
                 .entry(task_id)
                 .or_insert_with(|| TaskHints {
@@ -189,7 +235,7 @@ impl Scheduler {
                 .refused
                 .insert(worker_id);
         }
-        if signals.context_changed {
+        if context_changed {
             for hints in self.tasks.values_mut() {
                 hints.refused.clear();
             }
@@ -216,6 +262,15 @@ impl Scheduler {
         self.tasks.retain(|_, hints| hints.sweep == sweep);
         self.sweep += 1;
     }
+}
+
+/// Whether `position` sorts at or before `cursor` in the claim scan order
+/// `(priority DESC, created_at_ms ASC, id ASC)`.
+fn claim_order_at_or_before(position: &QueuedCursor, cursor: &QueuedCursor) -> bool {
+    position.priority_rank > cursor.priority_rank
+        || (position.priority_rank == cursor.priority_rank
+            && (position.created_at_ms < cursor.created_at_ms
+                || (position.created_at_ms == cursor.created_at_ms && position.id <= cursor.id)))
 }
 
 impl TaskHints {

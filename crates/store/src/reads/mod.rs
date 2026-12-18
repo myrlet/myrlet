@@ -516,6 +516,49 @@ pub fn list_queued_tasks(
     })
 }
 
+/// Claim-order positions of the given Tasks that are currently `queued`.
+///
+/// Non-queued and missing IDs are absent from the result. The lookup is chunked by
+/// [`PARAM_CHUNK`], so a bounded set of changed Tasks costs one statement per chunk.
+pub fn queued_positions(
+    conn: &Connection,
+    task_ids: &[TaskId],
+) -> Result<Vec<QueuedCursor>, StoreError> {
+    let mut positions = Vec::new();
+    for chunk in task_ids.chunks(PARAM_CHUNK) {
+        let marks = batch::placeholders(chunk.len());
+        let sql = format!(
+            "SELECT id, priority, created_at_ms FROM tasks \
+             WHERE status = 'queued' AND id IN ({marks})"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(
+            rusqlite::params_from_iter(chunk.iter().map(TaskId::as_str)),
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
+        )?;
+        for row in rows {
+            let (raw_id, priority_rank, created_at_ms) = row?;
+            if protocol::TaskPriority::from_rank(priority_rank).is_none() {
+                return Err(StoreError::corrupt(
+                    "stored queued Task priority rank is out of range",
+                ));
+            }
+            positions.push(QueuedCursor {
+                priority_rank,
+                created_at_ms,
+                id: stored_id("tasks.id", raw_id)?,
+            });
+        }
+    }
+    Ok(positions)
+}
+
 /// One bounded page of the wakeup scan: the Tasks and where a following scan resumes.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct QueuedPage {

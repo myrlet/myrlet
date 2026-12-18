@@ -386,3 +386,113 @@ async fn claim_order_is_priority_descending_then_fifo() {
         .collect();
     assert_eq!(claimable, expected[1..]);
 }
+
+/// A new high-priority Task that sorts before the wakeup scan's resume cursor rewinds the
+/// scan instead of waiting for the sweep to wrap. A marker Task on the second page holds the
+/// cursor mid-sweep, and an eligible Task on the third page would be hinted first without
+/// the rewind.
+#[tokio::test]
+async fn a_new_high_priority_task_rewinds_a_mid_sweep_wakeup_scan() {
+    let hub = start().await;
+    let (worker_id, credential) = hub.pair().await;
+    hub.approve(&worker_id).await;
+    let (status, _) = hub
+        .post_admin(
+            "/v1/capabilities",
+            None,
+            Some(&json!({ "name": "gpu", "description": "GPU" }).to_string()),
+        )
+        .await;
+    assert_eq!(status, 201);
+
+    let ineligible = |title: &str| {
+        json!({
+            "title": title,
+            "prompt": "p",
+            "routing": { "requiredCapabilities": ["gpu"] },
+        })
+        .to_string()
+    };
+    let eligible = |title: &str| json!({ "title": title, "prompt": "p" }).to_string();
+
+    // Page 1: 100 Tasks this Worker cannot run.
+    let mut ids = Vec::new();
+    for index in 0..100 {
+        let key = format!("gpu-a-{index}");
+        let created = hub
+            .post_admin("/v1/tasks", Some(&key), Some(&ineligible(&key)))
+            .await;
+        assert_eq!(created.0, 201, "{}", created.1);
+        ids.push(created.1["task"]["id"].as_str().unwrap().to_string());
+    }
+    // Page 2: an eligible marker followed by 99 more ineligible Tasks.
+    let created = hub
+        .post_admin("/v1/tasks", Some("marker"), Some(&eligible("marker")))
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    let marker_id = created.1["task"]["id"].as_str().unwrap().to_string();
+    ids.push(marker_id.clone());
+    for index in 0..99 {
+        let key = format!("gpu-b-{index}");
+        let created = hub
+            .post_admin("/v1/tasks", Some(&key), Some(&ineligible(&key)))
+            .await;
+        assert_eq!(created.0, 201, "{}", created.1);
+        ids.push(created.1["task"]["id"].as_str().unwrap().to_string());
+    }
+    // Page 3: one eligible Task that the continued scan would reach first.
+    let created = hub
+        .post_admin("/v1/tasks", Some("later"), Some(&eligible("later")))
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    let later_id = created.1["task"]["id"].as_str().unwrap().to_string();
+    ids.push(later_id.clone());
+    assert_eq!(ids.len(), 201);
+
+    // Pin deterministic arrival order so the scan pages are exactly known.
+    let base = 1_700_000_000_000i64;
+    let mut sql = String::new();
+    for (index, id) in ids.iter().enumerate() {
+        sql.push_str(&format!(
+            "UPDATE tasks SET created_at_ms = {} WHERE id = '{id}';",
+            base + index as i64
+        ));
+    }
+    hub.store().execute_test_sql(sql).await.unwrap();
+
+    let (mut socket, _connection) = hub.connect(&worker_id, &credential).await;
+
+    // Pass 1 scans page 1 (all ineligible); pass 2 scans page 2 and hints the marker, leaving
+    // the resume cursor at the end of page 2 with page 3 still unscanned.
+    let mut marker_hinted = false;
+    for _ in 0..8 {
+        let frame = read_frame(&mut socket).await;
+        if frame["kind"] == "hub.wakeup" && frame["payload"]["taskId"] == marker_id.as_str() {
+            marker_hinted = true;
+            break;
+        }
+    }
+    assert!(
+        marker_hinted,
+        "the marker Task on the second page is hinted"
+    );
+
+    // A new eligible high-priority Task sorts before the mid-sweep cursor. The next pass
+    // must rewind and hint it instead of continuing onto the eligible Task on page 3.
+    let high = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("high-rewind"),
+            Some(&json!({ "title": "high-rewind", "prompt": "p", "priority": "high" }).to_string()),
+        )
+        .await;
+    assert_eq!(high.0, 201, "{}", high.1);
+    let high_id = high.1["task"]["id"].as_str().unwrap().to_string();
+
+    let next = read_frame(&mut socket).await;
+    assert_eq!(next["kind"], "hub.wakeup");
+    assert_eq!(
+        next["payload"]["taskId"], high_id,
+        "the new high-priority Task must be hinted before later Task {later_id}"
+    );
+}

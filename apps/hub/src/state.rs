@@ -160,9 +160,34 @@ impl HubState {
     }
     pub fn publish_events(&self, events: impl IntoIterator<Item = HubEventEnvelope>) {
         for event in events {
+            self.note_queue_order_change(&event);
             self.notify_webhook_from_envelope(&event);
             let _ = self.events_tx.send(event);
         }
+    }
+
+    /// A created, queued, or edited Task may have entered the claim order or moved within it.
+    /// The wakeup loop records its ID and rewinds its scan cursor if the Task now sorts at or
+    /// before that cursor, so a new or reprioritized higher-priority Task is not delayed
+    /// behind the rest of the sweep.
+    fn note_queue_order_change(&self, event: &HubEventEnvelope) {
+        if !matches!(
+            event.kind.as_str(),
+            store::tasks::EVENT_TASK_CREATED
+                | store::tasks::EVENT_TASK_QUEUED
+                | store::tasks::EVENT_TASK_UPDATED
+        ) {
+            return;
+        }
+        let Some(task_id) = event
+            .payload
+            .get("taskId")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|raw| TaskId::new(raw).ok())
+        else {
+            return;
+        };
+        crate::wakeup::queued_task_changed(self, task_id);
     }
 
     /// Forward one committed invalidation to the webhook dispatcher when it proves a
