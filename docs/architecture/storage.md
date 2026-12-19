@@ -290,7 +290,8 @@ These bounds are fixed and are not configurable.
 | Webhook URL | 2048 UTF-8 bytes | Absolute `https://` URL, or loopback `http://`, without embedded credentials. |
 | Webhook secret | 256 UTF-8 bytes | Optional HMAC-SHA256 signing secret; never logged or returned. |
 | Webhook events per entry | 1..=6 | Nonempty, duplicate-free subscription list from the fixed event set. |
-| Webhook delivery timeout | 10 s | Per-attempt delivery timeout. |
+| Webhook delivery timeout | 10 s | Per-attempt delivery timeout; the explicit connectivity test shares it and makes one attempt with no retries. |
+| Recent webhook delivery receipts | 50 receipts | Bounded in-memory ring of the most recent completed deliveries across all webhooks, newest first on read, cleared on Hub restart; never stores secrets, request bodies, target URLs, or response bodies. |
 | Webhook retries | 3 retries at 1 s / 5 s / 15 s | Bounded retry delays after a failed attempt; four attempts in total. |
 | Webhook queue and concurrency | 256 events, 8 in-flight deliveries | Bounded in-memory fan-out; overflow drops the event with a warning. |
 

@@ -10,7 +10,7 @@ This is the authoritative reference for exact CLI syntax and behavior. The [Myrl
 myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 ```
 
-- Every command is **one English word**. `list <kind>`, `create task`, `create message`, `check config`, `import worker`, `chat post`, and `chat list` take a literal second word. There are no other subcommands and no hyphenated command names.
+- Every command is **one English word**. `list <kind>`, `create task`, `create message`, `check config`, `import worker`, `chat post`, `chat list`, and `webhook test` take a literal second word. There are no other subcommands and no hyphenated command names.
 - A **target** names what the command acts on. A bare target is a Task ID. Other resources use a typed locator:
 
 | Locator | Resource |
@@ -47,6 +47,7 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 | `myrlet list capabilities` | Any authenticated tier | The Hub's Admin-managed capability list |
 | `myrlet list credentials [--local]` | Admin, or Local Root with `--local` | Issued per-device Admin CLI credentials; token material is never shown |
 | `myrlet list schedules` | Owner or Admin | Standalone Schedules: `id`, `name`, `enabled`, next trigger, repeat interval, and creator provenance. A Worker-tier credential receives a tier denial |
+| `myrlet list webhook-deliveries` | Admin | The Hub's bounded in-memory recent outbound webhook delivery receipts, newest first (at most 50; cleared on Hub restart). Each receipt carries `eventId`, `webhookId`, `eventType`, `statusCode`, `attempts`, `latencyMs`, `timestampMs`, and `error`; it never includes the webhook secret, request body, target URL, or response body. Ordinary Worker-tier and Owner-tier credentials receive `403` |
 | `myrlet show <task-id>` | Worker, Owner, or Admin | One Task, including its `priority`: full for Owner/Admin, the claiming Worker, or a Worker with `read` on the Task's Space; otherwise the Task is concealed as `404` |
 | `myrlet download <task-id> <artifact-id> --output <path>` | Worker, Owner, or Admin | Download one confirmed Artifact. Reads the confirmed metadata from Task detail, streams the bytes to a temporary file beside `<path>`, verifies the confirmed byte count and SHA-256, then publishes atomically without overwriting an existing destination. `--json` prints a compact `taskId`, `artifactId`, `output`, `sizeBytes`, and `sha256` receipt; Artifact bytes never go to stdout. The caller must have full Task read visibility (`read` on the Task's Space, its claim, or Owner/Admin) |
 | `myrlet export --space <id> [--since <ms>] [--format jsonl\|markdown] --output <path>` | Owner or Admin | Read-only retrospective export of one Space. Writes Tasks, Rounds, Usage, Links, Space Chat, and the per-Task Inbox summary as JSONL (one typed record per line) or Markdown; the output extension selects the format unless `--format` overrides it. `--since <ms>` keeps Tasks updated, Rounds started, and Space Chat messages created at or after the Unix-ms timestamp. Reads only public Hub read endpoints and never includes credentials, tokens, or verifier material. Publishes atomically without overwriting an existing destination; `--json` prints a compact receipt with `spaceId`, `output`, `format`, and record counts |
@@ -189,6 +190,7 @@ These commands run inside a Harness started by a Worker. They take **no Hub cred
 | `myrlet revoke worker:<id>` | Admin | Revoke a Worker credential |
 | `myrlet revoke credential:<credential-id> [--local]` | Admin, or Local Root with `--local` | Revoke one Admin CLI credential; remote self-revocation is refused |
 | `myrlet revoke --all --local` | Local Root | Revoke every remote Admin credential, clear the shared Web login credential and all browser sessions |
+| `myrlet webhook test <webhook-id>` | Admin | Send one `webhook.test` event synchronously to the configured webhook (including a disabled entry) with the ordinary body, headers, optional HMAC-SHA256 signature, 10 s timeout, and transport policy. Makes exactly one attempt with no retries and prints the target `statusCode`, `latencyMs`, and coarse `error` (or `null`); a target non-2xx, redirect, timeout, or transport failure is reported in the successful response rather than as a Hub error. A malformed id is a usage error and an unconfigured id returns `404` |
 
 ## Watch
 

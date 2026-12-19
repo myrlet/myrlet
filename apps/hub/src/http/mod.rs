@@ -40,6 +40,7 @@ pub mod tasks;
 pub mod ui;
 mod uploads;
 pub mod usage_stats;
+pub mod webhooks;
 pub mod workers;
 
 /// Upper bound of an accepted `Idempotency-Key` or `Myrlet-Connection-Id` value.

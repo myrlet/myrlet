@@ -18,6 +18,7 @@ mod schedules;
 mod setup;
 mod tasks;
 mod watch;
+mod webhooks;
 mod workers;
 
 pub use self::auth::{
@@ -47,6 +48,7 @@ pub use watch::{
     watch_decision, WatchChatMention, WatchCondition, WatchDecision, WatchInboxMessage,
     WatchOutcome, WatchTerminal, WatchWorkerEvent, WatchWorkerEventKind,
 };
+pub use webhooks::{webhook_deliveries, webhook_test};
 
 pub(crate) fn to_json<W: Write, T: Serialize>(out: &mut W, value: &T) -> io::Result<()> {
     serde_json::to_writer(&mut *out, value).map_err(io::Error::other)?;

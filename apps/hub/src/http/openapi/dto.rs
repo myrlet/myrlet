@@ -29,6 +29,7 @@ const STRING_PATTERN_SCHEMAS: &[&str] = &[
     "MessageId",
     "PromptId",
     "Sha256",
+    "WebhookId",
 ];
 
 /// Protocol wire types that are not part of the public Hub HTTP JSON API.
