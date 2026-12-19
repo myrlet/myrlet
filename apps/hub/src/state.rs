@@ -198,7 +198,13 @@ impl HubState {
         let payload = &event.payload;
         let field = |name: &str| payload.get(name).and_then(serde_json::Value::as_str);
         match event.kind.as_str() {
-            store::tasks::EVENT_TASK_LIFECYCLE if field("status") == Some("failed") => {
+            store::tasks::EVENT_TASK_LIFECYCLE
+                if field("status") == Some("failed")
+                    && payload
+                        .get("enteredFailed")
+                        .and_then(serde_json::Value::as_bool)
+                        == Some(true) =>
+            {
                 if let Some(task_id) = field("taskId") {
                     self.notify_webhook(
                         WebhookEvent::TaskFailed,

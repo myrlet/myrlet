@@ -324,6 +324,45 @@ async fn high_signal_events_are_signed_filtered_and_delivered_once() {
 }
 
 #[tokio::test]
+async fn failed_lifecycle_dispatches_one_task_failed_webhook() {
+    let (base, mut seen) = start_mock(&[], Duration::ZERO).await;
+    let yaml =
+        format!("webhooks:\n  - id: failed\n    url: {base}/failed\n    events: [task.failed]\n");
+    let config = load_yaml(&yaml).unwrap();
+    let hub = start_with_config(move |hub_config| {
+        hub_config.webhooks = config.webhooks.clone();
+    })
+    .await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "failed-webhook-task")
+        .await;
+
+    // A terminated settlement enters failed, then Finish confirms handling ended.
+    for report in [
+        json!({"seq": 1, "observedAtMs": 1, "event": {"kind": "begin", "roundNumber": 1}}),
+        json!({"seq": 2, "observedAtMs": 2, "event": {"kind": "settle", "roundNumber": 1, "reason": "terminated"}}),
+        json!({"seq": 3, "observedAtMs": 3, "event": {"kind": "finish"}}),
+    ] {
+        let (status, body) = hub
+            .post_worker(
+                &format!("/v1/worker/tasks/{task_id}/lifecycle"),
+                &credential,
+                &connection,
+                &report.to_string(),
+            )
+            .await;
+        assert_eq!(status, 200, "{body}");
+    }
+
+    let failed = recv(&mut seen).await;
+    assert_eq!(failed.path, "/failed");
+    assert_eq!(failed.event(), "task.failed");
+    assert_eq!(failed.json()["data"]["taskId"], task_id);
+    assert_quiet(&mut seen).await;
+}
+
+#[tokio::test]
 async fn a_slow_receiver_does_not_block_the_hub_request_path() {
     let (base, mut seen) = start_mock(&[], Duration::from_millis(1_500)).await;
     let yaml = format!(
