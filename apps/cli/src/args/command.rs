@@ -10,6 +10,8 @@ use super::locator::{canonical_space, canonical_task, canonical_worker, tokens};
 pub enum Command {
     /// Help was requested; the payload is clap's rendered help text.
     Help(String),
+    /// Report the package version and embedded Git revision.
+    Version,
     /// Serve the built-in stdio MCP JSON-RPC 2.0 server.
     Mcp,
     /// Validate `$MYRLET_HOME/worker/worker.yaml` without credentials or network access.
@@ -122,7 +124,7 @@ impl Command {
             Self::Tasks(_) => false,
             Self::Auth(command) => command.requires_admin(),
             Self::CheckConfig | Self::Pair { .. } | Self::ImportWorker { .. } => false,
-            Self::Local(_) | Self::Help(_) => false,
+            Self::Local(_) | Self::Help(_) | Self::Version => false,
         }
     }
 

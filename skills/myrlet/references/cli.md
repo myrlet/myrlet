@@ -35,6 +35,14 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 - Syntax errors are usage errors (exit `2`): an unknown command or flag (with a suggestion when one is close), a missing or repeated single-value flag, conflicting flags such as a value flag and its `--clear-…` counterpart, and a flag that does not apply to the selected target (for example `update space:<id> --title`). `--title`, `--prompt`, `--message`, and `--reason` accept values that begin with `-`.
 - Routine commands are non-interactive. `create password` and `rotate password` are the exception: they read the passphrase twice from a controlling terminal with echo disabled, never accept it as a command argument, and change nothing on a mismatch, interrupted read, or absent terminal. `--idempotency-key` is optional on Task, Inbox, and Schedule create/update/delete/answer mutations; when omitted the CLI generates a fresh key. Supply an explicit key when you may retry the same request after a lost response.
 
+## Version
+
+| Command | Credential | Purpose |
+| --- | --- | --- |
+| `myrlet version [--json]` | None | Print the installed package version and, when built from a Git checkout, the full embedded Git revision. Human output is `myrlet <version> (revision <sha>)`, or `myrlet <version>` when no revision was embedded. `--json` prints `{"version":"<version>","revision":"<sha>"}` and omits `revision` when unavailable. |
+
+`myrlet --version` and `myrlet -V` print the same human identity as `myrlet version`. Version reporting is read-only: it never contacts the Hub, reads credentials, or requires `MYRLET_HOME`. `--json` also applies to these flags, so `myrlet --json --version` returns the JSON object.
+
 ## Resource management
 
 | Command | Credential | Purpose |

@@ -65,6 +65,7 @@ Exit codes: 0 success, 1 runtime error, 2 usage error, 8 watch wait timeout.";
 #[derive(Parser)]
 #[command(
     name = "myrlet",
+    version,
     after_help = AFTER_HELP,
     disable_help_subcommand = true,
     arg_required_else_help = false
@@ -104,6 +105,12 @@ enum Verb {
     ///
     /// Credential: the selected Worker, Owner, or Admin credential for each tool call.
     Mcp,
+    /// Print package version and embedded git revision when available
+    ///
+    /// Read-only; never contacts the Hub, reads credentials, or requires MYRLET_HOME.
+    ///
+    /// Credential: none.
+    Version,
     /// List tasks, messages, workers, spaces, prompts, roles, capabilities, or schedules
     #[command(subcommand, arg_required_else_help = false)]
     List(ListCommand),
@@ -817,6 +824,10 @@ pub fn parse_args(args: &[String]) -> Result<ParsedCli, ParseFailure> {
                 json: cli.json,
             }),
         },
+        Err(error) if error.kind() == clap::error::ErrorKind::DisplayVersion => Ok(ParsedCli {
+            json: args.iter().any(|arg| arg == "--json"),
+            command: Command::Version,
+        }),
         Err(error) if !error.use_stderr() => Ok(ParsedCli {
             json: false,
             command: Command::Help(error.render().to_string()),
