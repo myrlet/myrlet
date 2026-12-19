@@ -182,3 +182,26 @@
     }
   }
 }
+
+/* Board and Memory share a narrow, continuously scrolling reading column. */
+.docs-reader .result-markdown {
+  max-width: 66ch;
+  margin-inline: auto;
+  font-size: var(--type-body);
+  line-height: 1.65;
+  & :is(h1, h2, h3, h4) { line-height: 1.35; letter-spacing: -.015em; text-wrap: balance; }
+  & :is(h1, h2, h3, h4):not(:first-child) { margin-block: var(--space-5) var(--space-2); }
+  & h1 { font-size: var(--text-xl); }
+  & h2 { font-size: var(--type-panel-title); padding-block-end: var(--space-2); border-bottom: 1px solid var(--border-subtle); }
+  & li + li { margin-block-start: var(--space-2); }
+  & li::marker { color: var(--text-muted); }
+  & :not(pre) > code { border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); font-size: .9em; box-decoration-break: clone; }
+  & :not(pre) > code[data-short] { display: inline-block; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  & .result-table-scroll { margin-block: var(--space-3); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); }
+  & table { font-size: var(--type-fact); line-height: 1.45; font-variant-numeric: tabular-nums; }
+  & :is(th, td) { padding: 6px; min-width: 3.5em; border-width: 0; overflow-wrap: anywhere; }
+  & tr + tr td, & tbody tr:first-child td { border-top: 1px solid var(--border-subtle); }
+  & td :is(code, code[data-short]) { background: transparent; border: 0; padding: 0; }
+  & td:first-child:has(code[data-short]) { min-width: 6em; }
+  & tbody tr:hover { background: var(--bg-hover); }
+}

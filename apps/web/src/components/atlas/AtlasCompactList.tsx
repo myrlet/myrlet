@@ -64,6 +64,9 @@ function CompactRow({
     ? silence(observations.get(task.id), context.nowMs ?? Date.now()) : undefined;
   const presentation = selectTaskPresentation(task, context);
   const { title, worker, relativeTime, routingPending, stateFacts } = presentation;
+  const finished = task.kind === "execution" && task.status === "finished";
+  const facts = context.factsById.get(task.id);
+  const failed = facts?.failed && facts.updatedAtMs >= task.updatedAtMs;
   const slot = stateFacts ? slotLabel(worker.slotId) : null;
 
   return (
@@ -74,6 +77,7 @@ function CompactRow({
       data-status={task.status}
       data-kind={task.kind}
       data-selected={selected}
+      data-failed={failed || undefined}
       data-arrival={pulses.has(task.id) || undefined}
       data-relation-focus={relationFocus}
       data-related={related && !selected ? "true" : undefined}
@@ -84,28 +88,31 @@ function CompactRow({
         className="atlas-compact-select"
         disabled={filteredOut}
         aria-pressed={selected}
-        aria-label={taskCardAriaParts(presentation, { slotLabel: slot }).join(" — ")}
+        aria-label={[...taskCardAriaParts(presentation, { slotLabel: slot }), failed && "Failed run"].filter(Boolean).join(" — ")}
         onClick={() => onSelectTask(task.id)}
       >
-        <TaskCardStatus state={task} stale={presentation.signal.tone === "stale"} />
+        {failed ? <strong className="task-card-status">Failed</strong>
+          : <TaskCardStatus state={task} stale={presentation.signal.tone === "stale"} />}
         <span className="atlas-compact-title" title={title}>
           {title}
         </span>
-        {stateFacts ? <CardPlan model={presentation} slotShown={!!slot} /> : (
-          <span className="atlas-compact-signal" title={presentation.signal.ariaText}>
-            {forecast?.unlock ? `${forecast.hops > 1 ? `${forecast.hops} hops · ` : "Unlocks "}~${minutes(forecast.unlock)}` : presentation.signal.text}
+        {!finished && <>
+          {stateFacts ? <CardPlan model={presentation} slotShown={!!slot} /> : (
+            <span className="atlas-compact-signal" title={presentation.signal.ariaText}>
+              {forecast?.unlock ? `${forecast.hops > 1 ? `${forecast.hops} hops · ` : "Unlocks "}~${minutes(forecast.unlock)}` : presentation.signal.text}
+            </span>
+          )}
+          <span className="atlas-compact-meta tabular">
+            <CardRuntime model={presentation} />
+            {worker.kind === "assigned" && worker.workerId && <WorkerMark id={worker.workerId} label={worker.label} osFamily={worker.osFamily} />}
+            {!routingPending && <span className="truncate">
+              {worker.kind === "preferred" && !presentation.executorPreferred ? `Pref ${worker.label}` : worker.label}
+            </span>}
+            {slot && <span className="atlas-compact-slot">{slot}</span>}
+            <CardUsage usage={presentation.usage} activeMs={task.rounds.activeMs} compact />
+            {!activity && <span className="atlas-compact-updated">{relativeTime}</span>}
           </span>
-        )}
-        <span className="atlas-compact-meta tabular">
-          <CardRuntime model={presentation} />
-          {worker.kind === "assigned" && worker.workerId && <WorkerMark id={worker.workerId} label={worker.label} osFamily={worker.osFamily} />}
-          {!routingPending && <span className="truncate">
-            {worker.kind === "preferred" && !presentation.executorPreferred ? `Pref ${worker.label}` : worker.label}
-          </span>}
-          {slot && <span className="atlas-compact-slot">{slot}</span>}
-          <CardUsage usage={presentation.usage} activeMs={task.rounds.activeMs} compact />
-          {!activity && <span className="atlas-compact-updated">{relativeTime}</span>}
-        </span>
+        </>}
       </button>
       {relatedCount > 0 && <button
         type="button"
@@ -125,6 +132,7 @@ function CompactRow({
         {!filteredOut && task.sourceTaskId && inspect && <button type="button" className="retry-link" onClick={() => inspect(task.sourceTaskId!)}>Retry of #{task.sourceTaskId.slice(-6)}</button>}
         {!filteredOut && <CardPullRequests links={presentation.links} limit={2} />}
         {!!forecast?.impact && <span className="unlock-weight">Unlocks {forecast.impact}</span>}
+        {finished && <span className="atlas-compact-updated tabular">{relativeTime}</span>}
         {activity && <span className="activity-age" data-tone={activity.tone} title={activity.text}>{activity.text}</span>}
       </div>}
     </li>

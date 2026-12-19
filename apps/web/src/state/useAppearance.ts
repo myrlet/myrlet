@@ -7,7 +7,7 @@
  * once at the app root.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 
 export type Theme = "system" | "light" | "dark";
 
@@ -63,13 +63,18 @@ export function useAppearance(): {
   const [theme, setThemeState] = useState<Theme>(readStoredTheme);
   const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(readSystemTheme);
 
-  const themeMode: ResolvedTheme = theme === "system" ? systemTheme : theme;
+  // Resolve before paint, including a preference changed by another open tab.
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme === "system" ? systemTheme : theme;
+  }, [theme, systemTheme]);
 
-  /* The resolved appearance drives <html data-theme>, so CSS and tests always
-     see an explicit light/dark. Only a real choice is persisted. */
   useEffect(() => {
-    document.documentElement.dataset.theme = themeMode;
-  }, [themeMode]);
+    function sync(event: StorageEvent) {
+      if (event.key === THEME_STORAGE_KEY || event.key === null) setThemeState(readStoredTheme());
+    }
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, []);
 
   /* Follow OS/browser appearance live while the preference is System. */
   useEffect(() => {
@@ -88,6 +93,11 @@ export function useAppearance(): {
   }, []);
 
   const setTheme = useCallback((next: Theme) => {
+    // Apply the choice in the input event, even if the workspace is rendering
+    // a large update or storage is unavailable.
+    const resolved = next === "system" ? readSystemTheme() : next;
+    document.documentElement.dataset.theme = resolved;
+    if (next === "system") setSystemTheme(resolved);
     setThemeState(next);
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, next);

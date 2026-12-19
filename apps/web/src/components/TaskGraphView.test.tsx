@@ -435,6 +435,17 @@ describe("TaskGraphView narrow stage", () => {
     expect(stage?.textContent).toContain("Independent C");
   });
 
+  it("keeps finished references and the update time without duplicating telemetry on phones", async () => {
+    const task = makeSnapshot("done", { title: "Completed", status: "finished", handle: "dev-12" });
+    const view = renderNarrow([task, ...linked], 390, 844);
+    await settle(30);
+    const row = view.container.querySelector('.atlas-compact-row[data-task-id="done"]');
+    expect(row?.querySelector(".compact-references .triage-handle")?.textContent).toBe("@dev-12");
+    expect(row?.querySelector(".compact-references .atlas-compact-updated")?.textContent).toBeTruthy();
+    expect(row?.querySelector(".atlas-compact-meta")).toBeNull();
+    expect(view.container.querySelector('.atlas-compact-row[data-status="running"] .atlas-compact-meta')).toBeTruthy();
+  });
+
   it("keeps keyboard selection on a row and opens its relations in place", async () => {
     const view = renderNarrow(linked, 390, 720);
     await settle(30);

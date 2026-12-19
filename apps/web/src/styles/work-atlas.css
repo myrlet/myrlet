@@ -80,7 +80,7 @@
   container-type: inline-size;
   container-name: atlas-stage;
   background-color: var(--bg-canvas);
-  background-image: radial-gradient(circle, color-mix(in srgb, var(--border-default) 60%, transparent) 1px, transparent 1px);
+  background-image: var(--workspace-dots);
   background-size: 24px 24px;
   background-position: -1px -1px;
   user-select: none;

@@ -1,4 +1,4 @@
-import { cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { DEFAULT_ATLAS_STORAGE_KEY, readStoredOffsets } from "../components/atlas/atlasOffsets";
 import { THEME_STORAGE_KEY, useAppearance } from "./useAppearance";
@@ -6,6 +6,8 @@ import { THEME_STORAGE_KEY, useAppearance } from "./useAppearance";
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  delete document.documentElement.dataset.theme;
   localStorage.removeItem(THEME_STORAGE_KEY);
   localStorage.removeItem(DEFAULT_ATLAS_STORAGE_KEY);
 });
@@ -32,4 +34,35 @@ it("can mount when browser storage reads throw", () => {
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("Storage denied"); });
   expect(renderHook(() => useAppearance()).result.current.theme).toBe("system");
   expect(readStoredOffsets(DEFAULT_ATLAS_STORAGE_KEY)).toEqual({});
+});
+
+it("applies Dark during the click, persists it and follows System only on request", () => {
+  const media = Object.assign(new EventTarget(), { matches: false });
+  vi.stubGlobal("matchMedia", () => media);
+  const root = document.documentElement;
+  const first = renderHook(useAppearance);
+  expect(root.dataset.theme).toBe("light");
+  act(() => {
+    first.result.current.setTheme("dark");
+    expect(root.dataset.theme).toBe("dark");
+  });
+  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
+  first.unmount();
+  const second = renderHook(useAppearance);
+  expect(second.result.current.theme).toBe("dark");
+  act(() => { media.dispatchEvent(Object.assign(new Event("change"), { matches: false })); });
+  expect(root.dataset.theme).toBe("dark");
+  localStorage.setItem(THEME_STORAGE_KEY, "system");
+  act(() => { window.dispatchEvent(new StorageEvent("storage", { key: THEME_STORAGE_KEY })); });
+  expect(root.dataset.theme).toBe("light");
+  act(() => { media.dispatchEvent(Object.assign(new Event("change"), { matches: true })); });
+  expect(root.dataset.theme).toBe("dark");
+});
+
+it("switches appearance when local storage denies writes", () => {
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Storage denied"); });
+  const { result } = renderHook(useAppearance);
+  act(() => result.current.setTheme("dark"));
+  expect(document.documentElement.dataset.theme).toBe("dark");
+  expect(result.current.theme).toBe("dark");
 });
