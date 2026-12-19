@@ -3721,3 +3721,98 @@ async fn settled_watch_delayed_stats_timeout_reports_a_received_resync_warning()
     assert_eq!(decision["eventSeq"], 90);
     assert_eq!(decision["epochId"], "epoch-resync-stats");
 }
+
+#[tokio::test]
+async fn attention_resume_fast_space_releases_hold_and_next_wait_reaches_second_failure() {
+    let hub = Hub::default();
+    let first = "ABCDEFGHJKMNPQRS";
+    let second = "ABCDEFGHJKMNPQRT";
+    set_spaces(&hub, vec![space_value("myrlet", "Myrlet")]);
+    set_chat_messages(&hub, Vec::new());
+    set_inbox_messages(&hub, Vec::new());
+    set_status(&hub, first, "failed");
+    set_terminal_at_ms(&hub, first, 70);
+    set_status(&hub, second, "failed");
+    set_terminal_at_ms(&hub, second, 80);
+    set_event_frames(
+        &hub,
+        vec![
+            json!({
+                "kind": "inbox.changed",
+                "createdAtMs": 60,
+                "payload": {},
+                "eventSeq": 6,
+                "epochId": "epoch-fast",
+            }),
+            json!({
+                "kind": "task.lifecycle",
+                "createdAtMs": 70,
+                "payload": {"taskId": first, "kind": "settle", "status": "failed", "enteredFailed": true},
+                "eventSeq": 7,
+                "epochId": "epoch-fast",
+            }),
+            json!({
+                "kind": "task.lifecycle",
+                "createdAtMs": 80,
+                "payload": {"taskId": second, "kind": "settle", "status": "failed", "enteredFailed": true},
+                "eventSeq": 8,
+                "epochId": "epoch-fast",
+            }),
+        ],
+    );
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "5",
+            "--until",
+            "attention",
+            "--timeout",
+            "5",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(
+        decision["terminal"],
+        json!([{"id": first, "kind": "execution", "status": "failed"}])
+    );
+    assert_eq!(
+        decision["eventSeq"], 7,
+        "the fast Chat scan completes and releases the held cursor past A"
+    );
+    assert_eq!(decision["epochId"], "epoch-fast");
+
+    let cursor = decision["eventSeq"].as_u64().unwrap().to_string();
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            cursor.as_str(),
+            "--until",
+            "attention",
+            "--timeout",
+            "5",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(
+        decision["terminal"],
+        json!([{"id": second, "kind": "execution", "status": "failed"}])
+    );
+    assert_eq!(
+        decision["eventSeq"], 8,
+        "the next wait resumes from the first decision's actual cursor and reaches B"
+    );
+}

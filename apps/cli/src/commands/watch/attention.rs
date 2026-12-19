@@ -108,9 +108,11 @@ struct AttentionResumeState {
     inbox_scan: Option<ResumeInboxScan>,
     chat_armed: bool,
     confirmed: Vec<InboxMessage>,
-    /// Whether one bounded poll should be allowed before reporting confirmed signals while
-    /// a Chat resume scan is still incomplete.
-    must_poll: bool,
+    pending_terminals: Vec<WatchTerminal>,
+    pending_workers: Vec<WatchWorkerEvent>,
+    /// True once a Chat poll completed after the latest arm; a poll before the hint must
+    /// not count toward the newly armed scan.
+    chat_polled_after_arm: bool,
 }
 
 impl AttentionResumeState {
@@ -133,6 +135,10 @@ impl AttentionResumeState {
                 self.confirmed.push(message);
             }
         }
+    }
+
+    fn has_pending_match(&self) -> bool {
+        !self.pending_terminals.is_empty() || !self.pending_workers.is_empty()
     }
 
     fn partial_messages(&self) -> Vec<InboxMessage> {
@@ -179,28 +185,31 @@ fn resume_attention_decision(
     )
 }
 
-/// Return already-confirmed resume signals once one bounded poll has been allowed to run.
-fn ready_confirmed_attention(
+/// Finalize pending resume signals only after a bounded Chat poll has run for the latest
+/// arm. While the scan is still incomplete the held cursor stays before the unfinished
+/// work; once complete the hold is released and confirmed mentions remain included by the
+/// main polling path.
+fn finalize_pending_attention(
     state: &mut AttentionResumeState,
     resume: &mut ResumeDriver,
     chats: &ChatWatch,
-    polled: bool,
 ) -> Option<WatchDecision> {
-    if state.confirmed.is_empty() {
+    if !state.has_pending_match() && state.confirmed.is_empty() {
         return None;
     }
-    if chats.has_pending_resume() && state.must_poll && !polled {
-        state.must_poll = false;
+    if chats.has_pending_resume() && !state.chat_polled_after_arm {
         return None;
     }
     if !chats.has_pending_resume() {
         resume.release_cursor();
     }
+    let terminals = std::mem::take(&mut state.pending_terminals);
+    let workers = std::mem::take(&mut state.pending_workers);
     Some(resume_attention_decision(
         state,
+        terminals,
         Vec::new(),
-        Vec::new(),
-        Vec::new(),
+        workers,
         None,
     ))
 }
@@ -223,15 +232,8 @@ async fn wait_attention(
     let mut resume_state = AttentionResumeState::default();
     loop {
         let poll_started = Instant::now();
-        if let Some(decision) = resume_attention_step(
-            client,
-            resume,
-            &mut chats,
-            &mut resume_state,
-            deadline,
-            false,
-        )
-        .await?
+        if let Some(decision) =
+            resume_attention_step(client, resume, &mut chats, &mut resume_state, deadline).await?
         {
             return Ok(decision);
         }
@@ -256,6 +258,7 @@ async fn wait_attention(
                 }
             },
         );
+        resume_state.chat_polled_after_arm = true;
         let mut made_progress = false;
         let mut any_ready = false;
         let mut timed_out = false;
@@ -355,15 +358,9 @@ async fn wait_attention(
             || !chat_mentions.is_empty()
             || !worker_events.is_empty();
         if !has_match {
-            if let Some(decision) = resume_attention_step(
-                client,
-                resume,
-                &mut chats,
-                &mut resume_state,
-                deadline,
-                true,
-            )
-            .await?
+            if let Some(decision) =
+                resume_attention_step(client, resume, &mut chats, &mut resume_state, deadline)
+                    .await?
             {
                 return Ok(decision);
             }
@@ -393,6 +390,21 @@ async fn wait_attention(
                     .into_iter()
                     .map(WatchChatMention::from),
             );
+            for terminal in std::mem::take(&mut resume_state.pending_terminals) {
+                if !failed_tasks
+                    .iter()
+                    .any(|existing| existing.id == terminal.id)
+                {
+                    failed_tasks.push(terminal);
+                }
+            }
+            for event in std::mem::take(&mut resume_state.pending_workers) {
+                if !worker_events.iter().any(|existing| {
+                    existing.worker_id == event.worker_id && existing.event == event.event
+                }) {
+                    worker_events.push(event);
+                }
+            }
             if !resume_state.confirmed.is_empty() {
                 if let Some(newest) = resume::newest_inbox_cursor(&resume_state.confirmed) {
                     inbox_cursor = Some(newest);
@@ -502,15 +514,6 @@ fn deadline_attention_with_pending(
     )
 }
 
-fn ready_confirmed_or_none(
-    state: &mut AttentionResumeState,
-    resume: &mut ResumeDriver,
-    chats: &ChatWatch,
-    polled: bool,
-) -> Result<Option<WatchDecision>, CliError> {
-    Ok(ready_confirmed_attention(state, resume, chats, polled))
-}
-
 /// Apply the front resumed-stream event as an attention candidate, confirming it through
 /// authoritative reads before acknowledging the decision cursor. Confirmed Inbox signals are
 /// returned after one bounded poll even while a slow Space scan is still incomplete, with the
@@ -521,27 +524,15 @@ async fn resume_attention_step(
     chats: &mut ChatWatch,
     state: &mut AttentionResumeState,
     deadline: Option<Instant>,
-    polled: bool,
 ) -> Result<Option<WatchDecision>, CliError> {
     loop {
+        // A confirmed match stops replay at that event until one bounded Chat poll has run
+        // after the latest arm; later independent events stay queued for the next wait.
+        if state.has_pending_match() {
+            return Ok(finalize_pending_attention(state, resume, chats));
+        }
         let Some(event) = resume.front_event() else {
-            if state.confirmed.is_empty() {
-                return Ok(None);
-            }
-            if !chats.has_pending_resume() {
-                resume.release_cursor();
-            }
-            if chats.has_pending_resume() && state.must_poll && !polled {
-                state.must_poll = false;
-                return Ok(None);
-            }
-            return Ok(Some(resume_attention_decision(
-                state,
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-                None,
-            )));
+            return Ok(finalize_pending_attention(state, resume, chats));
         };
         state.for_event(event.event_seq, &event.epoch_id);
         match event.kind.as_str() {
@@ -558,7 +549,7 @@ async fn resume_attention_step(
                 let end = resume::check_end(deadline);
                 match resume::failed_task(client, &task_id, end).await? {
                     Check::Unresolved => {
-                        return ready_confirmed_or_none(state, resume, chats, polled);
+                        return Ok(finalize_pending_attention(state, resume, chats));
                     }
                     Check::Resolved(None) => {
                         resume.resolve();
@@ -566,13 +557,8 @@ async fn resume_attention_step(
                     }
                     Check::Resolved(Some(terminal)) => {
                         resume.resolve();
-                        return Ok(Some(resume_attention_decision(
-                            state,
-                            vec![terminal],
-                            Vec::new(),
-                            Vec::new(),
-                            None,
-                        )));
+                        state.pending_terminals.push(terminal);
+                        continue;
                     }
                 }
             }
@@ -584,6 +570,7 @@ async fn resume_attention_step(
                 if !state.chat_armed {
                     chats.resume_from_ms(event.created_at_ms);
                     state.chat_armed = true;
+                    state.chat_polled_after_arm = false;
                 }
                 if state.inbox_scan.is_none() {
                     state.inbox_scan = Some(ResumeInboxScan::new(event.created_at_ms, None));
@@ -597,7 +584,7 @@ async fn resume_attention_step(
                 match step {
                     InboxScanStep::Progress => continue,
                     InboxScanStep::Retry => {
-                        return ready_confirmed_or_none(state, resume, chats, polled);
+                        return Ok(finalize_pending_attention(state, resume, chats));
                     }
                     InboxScanStep::TimedOut => {
                         let partial = state.partial_messages();
@@ -622,9 +609,6 @@ async fn resume_attention_step(
                         resume.resolve();
                         state.inbox_scan = None;
                         state.chat_armed = false;
-                        if !state.confirmed.is_empty() {
-                            state.must_poll = true;
-                        }
                         continue;
                     }
                 }
@@ -648,20 +632,14 @@ async fn resume_attention_step(
                 let end = resume::check_end(deadline);
                 match resume::worker_events(client, &[worker_id], &[], end).await? {
                     Check::Unresolved => {
-                        return ready_confirmed_or_none(state, resume, chats, polled);
+                        return Ok(finalize_pending_attention(state, resume, chats));
                     }
                     Check::Resolved(events) => {
                         resume.resolve();
-                        if events.is_empty() {
-                            continue;
+                        if !events.is_empty() {
+                            state.pending_workers.extend(events);
                         }
-                        return Ok(Some(resume_attention_decision(
-                            state,
-                            Vec::new(),
-                            Vec::new(),
-                            events,
-                            None,
-                        )));
+                        continue;
                     }
                 }
             }
@@ -684,20 +662,14 @@ async fn resume_attention_step(
                 let end = resume::check_end(deadline);
                 match resume::worker_events(client, &[], &[worker_id], end).await? {
                     Check::Unresolved => {
-                        return ready_confirmed_or_none(state, resume, chats, polled);
+                        return Ok(finalize_pending_attention(state, resume, chats));
                     }
                     Check::Resolved(events) => {
                         resume.resolve();
-                        if events.is_empty() {
-                            continue;
+                        if !events.is_empty() {
+                            state.pending_workers.extend(events);
                         }
-                        return Ok(Some(resume_attention_decision(
-                            state,
-                            Vec::new(),
-                            Vec::new(),
-                            events,
-                            None,
-                        )));
+                        continue;
                     }
                 }
             }
