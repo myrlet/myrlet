@@ -611,3 +611,84 @@ async fn worker_ordering_is_invariant_to_unreadable_space_rows() {
         before_all
     );
 }
+
+#[tokio::test]
+async fn prune_vacuum_keeps_search_aligned_and_excludes_inbox_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = HubStore::open(&dir.path().join("hub").join("hub.sqlite")).unwrap();
+    let admin = Coordinator::Admin;
+
+    let task = submit_at(
+        &store,
+        "vacuum-task",
+        definition("Needle vacuum task"),
+        T0 + 1,
+    )
+    .await;
+    let general = SpaceId::new("general");
+    let message = post_message(
+        &store,
+        admin.clone(),
+        &general,
+        "Needle vacuum message",
+        T0 + 2,
+    )
+    .await;
+    put_doc(&store, "hub:memory", "Needle vacuum document", 0, T0 + 3).await;
+    store
+        .execute_test_sql(
+            "INSERT INTO messages (id, space_id, sender_kind, markdown, in_inbox, visibility, \
+             created_at_ms) VALUES ('msg_00000000000000000000000000000002', 'general', 'admin', \
+             'Needle inbox only', 1, 'inbox_only', 4)"
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+
+    // Retention pruning runs VACUUM on a file-backed Hub and then rebuilds the search index.
+    store
+        .prune(24 * 60 * 60 * 1_000, false, T0 + 31 * 24 * 60 * 60 * 1_000)
+        .await
+        .unwrap();
+
+    let tasks = store
+        .search(
+            admin.clone(),
+            search_request("needle", Some(SearchKind::Task)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        tasks
+            .results
+            .iter()
+            .map(|hit| hit.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![task.as_str()]
+    );
+    let messages = store
+        .search(
+            admin.clone(),
+            search_request("needle", Some(SearchKind::Message)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        messages
+            .results
+            .iter()
+            .map(|hit| hit.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![message.id.as_str()],
+        "a rebuild after VACUUM must not index inbox_only messages"
+    );
+    let docs = store
+        .search(
+            admin.clone(),
+            search_request("needle", Some(SearchKind::Doc)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(docs.results.len(), 1);
+    assert_eq!(docs.results[0].id, "hub:memory");
+}

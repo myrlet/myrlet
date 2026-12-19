@@ -680,6 +680,19 @@ CREATE TRIGGER IF NOT EXISTS document_search_au AFTER UPDATE OF markdown ON docu
 END;
 "#;
 
+/// Rebuild the full-text indexes after a maintenance operation that may renumber implicit
+/// rowids (`VACUUM`). `message_search` is filtered back to `visibility = 'space'` rows so an
+/// Inbox-only message can never enter the index through a rebuild.
+pub(crate) fn rebuild_search_index(conn: &Connection) -> Result<(), rusqlite::Error> {
+    conn.execute_batch(
+        "INSERT INTO task_search(task_search) VALUES('rebuild'); \
+         INSERT INTO document_search(document_search) VALUES('rebuild'); \
+         INSERT INTO message_search(message_search) VALUES('rebuild'); \
+         INSERT INTO message_search(message_search, rowid, markdown) \
+         SELECT 'delete', rowid, markdown FROM messages WHERE visibility != 'space';",
+    )
+}
+
 /// Create and backfill the full-text search index for a database carrying the preceding
 /// schema shape (Tasks, unified `messages`, and `documents` present, FTS tables absent).
 ///

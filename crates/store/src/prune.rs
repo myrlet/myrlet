@@ -204,6 +204,7 @@ fn reclaim_sqlite(conn: &Connection) -> Result<(), StoreError> {
         Ok(()) => {}
         Err(error) => ignore_busy(error)?,
     }
+    crate::schema::rebuild_search_index(conn)?;
     conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
         .or_else(ignore_busy)?;
     Ok(())

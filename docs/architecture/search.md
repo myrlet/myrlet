@@ -33,8 +33,11 @@ SQLite triggers maintain each index inside the same transaction as the owning wr
 
 There is no background reconciler, queue, or manual reindex route. An existing database at
 the preceding schema shape gains the three FTS5 tables, their triggers, and a one-transaction
-backfill of existing rows; the backfill indexes only `visibility = 'space'` messages. The
-schema cutover is owned by [Storage — Schema cutover](storage.md#schema-cutover).
+backfill of existing rows; the backfill indexes only `visibility = 'space'` messages. A
+maintenance `VACUUM` performed by Hub-local retention pruning is followed by an FTS5 rebuild
+in the same operation, keeping implicit rowids aligned and filtering `message_search` back to
+`visibility = 'space'` rows. The schema cutover is owned by
+[Storage — Schema cutover](storage.md#schema-cutover).
 
 ## Query Semantics
 
