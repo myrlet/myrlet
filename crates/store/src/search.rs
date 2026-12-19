@@ -90,11 +90,21 @@ fn search_tasks(
     worker: Option<&WorkerId>,
     limit: usize,
 ) -> Result<Vec<RankedHit>, StoreError> {
-    let mut sql = String::from(
+    // Global callers may rank by FTS5 bm25; a Worker's ordering must depend only on its
+    // visible rows so unreadable Spaces cannot influence ordering or limit truncation.
+    let (rank_expr, order_by) = if worker.is_none() {
+        (
+            "bm25(task_search)",
+            " ORDER BY bm25(task_search) ASC, t.updated_at_ms DESC, t.id ASC LIMIT ?",
+        )
+    } else {
+        ("0.0", " ORDER BY t.updated_at_ms DESC, t.id ASC LIMIT ?")
+    };
+    let mut sql = format!(
         "SELECT t.id, t.space_id, t.updated_at_ms, \
-         snippet(task_search, -1, ?, ?, ?, ?), bm25(task_search) \
+         snippet(task_search, -1, ?, ?, ?, ?), {rank_expr} \
          FROM task_search JOIN tasks t ON t.rowid = task_search.rowid \
-         WHERE task_search MATCH ?",
+         WHERE task_search MATCH ?"
     );
     let mut values = Vec::new();
     push_snippet_args(&mut values);
@@ -111,7 +121,7 @@ fn search_tasks(
         &mut sql,
         &mut values,
     )?;
-    sql.push_str(" ORDER BY bm25(task_search) ASC, t.updated_at_ms DESC, t.id ASC LIMIT ?");
+    sql.push_str(order_by);
     values.push(Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params_from_iter(values), |row| {
@@ -147,11 +157,19 @@ fn search_messages(
     worker: Option<&WorkerId>,
     limit: usize,
 ) -> Result<Vec<RankedHit>, StoreError> {
-    let mut sql = String::from(
+    let (rank_expr, order_by) = if worker.is_none() {
+        (
+            "bm25(message_search)",
+            " ORDER BY bm25(message_search) ASC, m.created_at_ms DESC, m.id ASC LIMIT ?",
+        )
+    } else {
+        ("0.0", " ORDER BY m.created_at_ms DESC, m.id ASC LIMIT ?")
+    };
+    let mut sql = format!(
         "SELECT m.id, m.space_id, m.created_at_ms, \
-         snippet(message_search, 0, ?, ?, ?, ?), bm25(message_search) \
+         snippet(message_search, 0, ?, ?, ?, ?), {rank_expr} \
          FROM message_search JOIN messages m ON m.rowid = message_search.rowid \
-         WHERE message_search MATCH ? AND m.visibility = 'space'",
+         WHERE message_search MATCH ? AND m.visibility = 'space'"
     );
     let mut values = Vec::new();
     push_snippet_args(&mut values);
@@ -161,7 +179,7 @@ fn search_messages(
         values.push(Value::Text(space_id.as_str().to_owned()));
     }
     push_worker_visibility(conn, worker, "m.space_id", None, &mut sql, &mut values)?;
-    sql.push_str(" ORDER BY bm25(message_search) ASC, m.created_at_ms DESC, m.id ASC LIMIT ?");
+    sql.push_str(order_by);
     values.push(Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params_from_iter(values), |row| {
@@ -242,7 +260,9 @@ fn search_documents(
 ///
 /// A Worker sees only Tasks it may read (readable Space or its own claim), only messages in
 /// readable Spaces, and no Coordinator Documents. Admin and Owner-tier Workers search every
-/// Task, Space Chat message, and Document.
+/// Task, Space Chat message, and Document. Global callers rank by FTS5 `bm25`; a Worker's
+/// deterministic timestamp/ID ordering depends only on its visible rows, so unreadable Spaces
+/// cannot affect its result ordering or limit truncation.
 pub fn search(
     conn: &Connection,
     caller: &Coordinator,
@@ -298,13 +318,24 @@ pub fn search(
             request.limit,
         )?);
     }
-    hits.sort_by(|left, right| {
-        left.0
-            .total_cmp(&right.0)
-            .then_with(|| right.1.timestamp_ms.cmp(&left.1.timestamp_ms))
-            .then_with(|| left.1.id.cmp(&right.1.id))
-            .then_with(|| left.1.kind.as_str().cmp(right.1.kind.as_str()))
-    });
+    if worker.is_none() {
+        hits.sort_by(|left, right| {
+            left.0
+                .total_cmp(&right.0)
+                .then_with(|| right.1.timestamp_ms.cmp(&left.1.timestamp_ms))
+                .then_with(|| left.1.id.cmp(&right.1.id))
+                .then_with(|| left.1.kind.as_str().cmp(right.1.kind.as_str()))
+        });
+    } else {
+        hits.sort_by(|left, right| {
+            right
+                .1
+                .timestamp_ms
+                .cmp(&left.1.timestamp_ms)
+                .then_with(|| left.1.id.cmp(&right.1.id))
+                .then_with(|| left.1.kind.as_str().cmp(right.1.kind.as_str()))
+        });
+    }
     hits.truncate(request.limit);
     Ok(SearchResponse {
         results: hits.into_iter().map(|(_, result)| result).collect(),

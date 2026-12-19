@@ -14,7 +14,7 @@ use store::{HubStore, StoreError};
 #[path = "common/mod.rs"]
 mod common;
 
-use common::task::{claim, definition, submit};
+use common::task::{claim, definition, submit, submit_at};
 use common::worker::{connect, enrolled, pair_as, OTHER};
 use common::T0;
 
@@ -442,4 +442,172 @@ async fn search_respects_space_read_visibility_and_document_tier() {
     assert!(ids.contains(&(SearchKind::Task, secret_task.as_str())));
     assert!(!ids.contains(&(SearchKind::Message, secret_message.id.as_str())));
     assert!(!ids.contains(&(SearchKind::Doc, "space:secret:board")));
+}
+
+#[tokio::test]
+async fn worker_ordering_is_invariant_to_unreadable_space_rows() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (worker_id, credential) = enrolled(&store).await;
+    let worker = Coordinator::worker(worker_id, &credential);
+    let admin = Coordinator::Admin;
+
+    create_space(&store, "secret").await;
+    let secret = SpaceId::new("secret");
+
+    // Two readable Tasks with different term frequencies and lengths. Global bm25 uses
+    // corpus-wide average length, so hidden `needle` documents can change its relative order.
+    let mut newer = definition("needle");
+    newer.space_id = SpaceId::new("general");
+    let newer_task = submit_at(&store, "visible-newer", newer, T0 + 20).await;
+    let older_text =
+        "needle needle padding padding padding padding padding padding padding padding";
+    let mut older = definition(older_text);
+    older.space_id = SpaceId::new("general");
+    let older_task = submit_at(&store, "visible-older", older, T0 + 10).await;
+
+    let general = SpaceId::new("general");
+    let newer_message = post_message(&store, admin.clone(), &general, "needle", T0 + 30).await;
+    let older_message = post_message(&store, admin.clone(), &general, older_text, T0 + 25).await;
+
+    let request = |kind: Option<SearchKind>, limit: usize| SearchRequest {
+        query: "needle".to_owned(),
+        space_id: None,
+        kind,
+        limit,
+    };
+    let before_tasks = store
+        .search(worker.clone(), request(Some(SearchKind::Task), 20))
+        .await
+        .unwrap();
+    let before_tasks_limited = store
+        .search(worker.clone(), request(Some(SearchKind::Task), 1))
+        .await
+        .unwrap();
+    let before_messages = store
+        .search(worker.clone(), request(Some(SearchKind::Message), 20))
+        .await
+        .unwrap();
+    let before_messages_limited = store
+        .search(worker.clone(), request(Some(SearchKind::Message), 1))
+        .await
+        .unwrap();
+    let before_all = store
+        .search(worker.clone(), request(None, 20))
+        .await
+        .unwrap();
+    assert_eq!(
+        before_tasks
+            .results
+            .iter()
+            .map(|hit| hit.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![newer_task.as_str(), older_task.as_str()]
+    );
+    assert_eq!(before_tasks_limited.results[0].id, newer_task.as_str());
+    assert_eq!(
+        before_messages
+            .results
+            .iter()
+            .map(|hit| hit.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![newer_message.id.as_str(), older_message.id.as_str()]
+    );
+    assert_eq!(before_messages_limited.results[0].id, newer_message.id);
+
+    // Add many matching rows in a Space the Worker cannot read. These shift the global FTS5
+    // corpus statistics, but must not change the Worker's result set, order, or limit cut.
+    let hidden_text = format!("{}{}", "needle ".repeat(10), "padding ".repeat(10));
+    for index in 0..12 {
+        let mut hidden = definition(&hidden_text);
+        hidden.space_id = secret.clone();
+        submit_at(
+            &store,
+            &format!("hidden-task-{index}"),
+            hidden,
+            T0 + 100 + index,
+        )
+        .await;
+        post_message(
+            &store,
+            admin.clone(),
+            &secret,
+            &hidden_text,
+            T0 + 200 + index,
+        )
+        .await;
+    }
+    assert_eq!(
+        store
+            .search(worker.clone(), request(Some(SearchKind::Task), 20))
+            .await
+            .unwrap(),
+        before_tasks
+    );
+    assert_eq!(
+        store
+            .search(worker.clone(), request(Some(SearchKind::Task), 1))
+            .await
+            .unwrap(),
+        before_tasks_limited
+    );
+    assert_eq!(
+        store
+            .search(worker.clone(), request(Some(SearchKind::Message), 20))
+            .await
+            .unwrap(),
+        before_messages
+    );
+    assert_eq!(
+        store
+            .search(worker.clone(), request(Some(SearchKind::Message), 1))
+            .await
+            .unwrap(),
+        before_messages_limited
+    );
+    assert_eq!(
+        store
+            .search(worker.clone(), request(None, 20))
+            .await
+            .unwrap(),
+        before_all
+    );
+    let admin_with_hidden = store
+        .search(admin.clone(), request(Some(SearchKind::Task), 100))
+        .await
+        .unwrap();
+    assert!(
+        admin_with_hidden.results.len() > before_tasks.results.len(),
+        "fixture must index the hidden rows"
+    );
+
+    // Removing the hidden rows also leaves the Worker's results unchanged.
+    store
+        .execute_test_sql("DELETE FROM messages WHERE space_id = 'secret'".to_owned())
+        .await
+        .unwrap();
+    store
+        .execute_test_sql("DELETE FROM tasks WHERE space_id = 'secret'".to_owned())
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .search(worker.clone(), request(Some(SearchKind::Task), 20))
+            .await
+            .unwrap(),
+        before_tasks
+    );
+    assert_eq!(
+        store
+            .search(worker.clone(), request(Some(SearchKind::Message), 20))
+            .await
+            .unwrap(),
+        before_messages
+    );
+    assert_eq!(
+        store
+            .search(worker.clone(), request(None, 20))
+            .await
+            .unwrap(),
+        before_all
+    );
 }

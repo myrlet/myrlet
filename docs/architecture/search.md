@@ -48,8 +48,13 @@ parameter is `400 InvalidInput` and is never clamped:
 | `kind` | Optional `task`, `message`, or `doc` filter. |
 | `limit` | Optional result count, 1–100, default 20. |
 
-The response is `{ results: [SearchResult] }` ordered by FTS5 relevance (`bm25`), then
-descending timestamp, then ID. Each `SearchResult` carries:
+The response is `{ results: [SearchResult] }`. Admin and Owner-tier global callers are
+ordered by FTS5 relevance (`bm25`) within each kind, then descending timestamp and ID; when
+kinds are merged, per-kind `bm25` scores are compared directly, so cross-kind relevance is
+approximate. A `worker`-tier caller is ordered deterministically by descending timestamp,
+then ID, then kind; that ordering depends only on visible rows, so unreadable Spaces'
+corpus statistics cannot influence ordering or `limit` truncation. Each `SearchResult`
+carries:
 
 - `kind` — `task`, `message`, or `doc`.
 - `id` — the Task ID, `msg_...` message ID, or Document slot ID.
@@ -61,7 +66,8 @@ descending timestamp, then ID. Each `SearchResult` carries:
 ## Authorization
 
 Any authenticated tier may call `GET /v1/search`, and the existing read boundaries apply to
-every result before ranking and truncation:
+every result before ranking and truncation. A Worker's ranking never reads corpus statistics
+from unreadable Spaces:
 
 - Admin and Owner-tier Workers search every indexed Task, Space Chat message, and Coordinator
   Document.
