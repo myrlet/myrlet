@@ -48,6 +48,7 @@ struct ToolState {
     status: ActivityStatus,
     output: Option<String>,
     is_error: Option<bool>,
+    started_ms: Option<i64>,
 }
 
 struct StreamAccum {
@@ -182,7 +183,7 @@ impl AcpParser {
         let timestamp = field_ms(obj, "timestampMs").or_else(|| field_ms(obj, "timestamp"));
         match (string_field(obj, "method"), obj.get("id")) {
             (Some(_), Some(_)) => {}
-            (Some(method), None) => self.notification(method, obj, facts, out),
+            (Some(method), None) => self.notification(method, obj, facts, timestamp, out),
             (None, Some(id)) if !id.is_null() => self.response(obj, facts, out),
             _ => {}
         }
@@ -198,6 +199,7 @@ impl AcpParser {
         method: &str,
         obj: &Map<String, Value>,
         facts: &mut RunFacts,
+        timestamp: Option<i64>,
         out: &mut Vec<ActivityEvent>,
     ) {
         if method != "session/update" {
@@ -245,11 +247,11 @@ impl AcpParser {
                 self.open_turn(facts);
                 self.close_message(out);
                 self.close_thought(out);
-                self.tool_call(update, kind, out);
+                self.tool_call(update, kind, timestamp, out);
             }
             "tool_call_update" => {
                 self.open_turn(facts);
-                self.tool_call(update, kind, out);
+                self.tool_call(update, kind, timestamp, out);
             }
             "plan" | "available_commands_update" | "current_mode_update" | "user_message_chunk" => {
             }
@@ -497,7 +499,13 @@ impl AcpParser {
         self.current_thought = None;
     }
 
-    fn tool_call(&mut self, update: &Map<String, Value>, kind: &str, out: &mut Vec<ActivityEvent>) {
+    fn tool_call(
+        &mut self,
+        update: &Map<String, Value>,
+        kind: &str,
+        timestamp: Option<i64>,
+        out: &mut Vec<ActivityEvent>,
+    ) {
         let Some(id) = string_field(update, "toolCallId") else {
             return;
         };
@@ -527,6 +535,7 @@ impl AcpParser {
                 status: status.unwrap_or(ActivityStatus::Running),
                 output: output.clone(),
                 is_error,
+                started_ms: timestamp,
             });
         if let Some(name) = name {
             state.name = name;
@@ -548,11 +557,15 @@ impl AcpParser {
         }
         let state_status = status.unwrap_or(state.status);
         let completed = state_status == ActivityStatus::Completed;
+        let started_ms = state.started_ms;
+        let duration_ms = completed
+            .then(|| crate::activity::elapsed_ms(started_ms, timestamp))
+            .flatten();
         let mut event = tool_call_event(
             Some(format!("acp-tool:{id}")),
             p::ToolCallData {
                 status: state_status,
-                duration_ms: None,
+                duration_ms,
                 is_error: state.is_error,
                 progress: None,
                 name: state.name.clone(),

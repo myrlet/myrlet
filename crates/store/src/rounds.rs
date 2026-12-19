@@ -29,6 +29,9 @@ pub struct RoundRow {
     pub reason: Option<RoundEndReason>,
     pub request_id: Option<String>,
     pub usage: Option<Usage>,
+    pub tool_duration_ms: Option<u64>,
+    pub tool_call_count: Option<u64>,
+    pub tool_error_count: Option<u64>,
     pub completed_steps: u64,
     pub known_steps: u64,
     pub has_result: bool,
@@ -63,6 +66,9 @@ impl RoundRow {
             reason: self.reason,
             request_id: self.request_id.clone(),
             usage: self.usage,
+            tool_duration_ms: self.tool_duration_ms,
+            tool_call_count: self.tool_call_count,
+            tool_error_count: self.tool_error_count,
             completed_steps: self.completed_steps,
             known_steps: self.known_steps,
             has_result: self.has_result,
@@ -73,6 +79,7 @@ impl RoundRow {
 const ROUND_COLUMNS: &str = "task_id, number, started_at_ms, ended_at_ms, settled_received_at_ms, \
      reason, request_id, has_usage, usage_input_tokens, usage_output_tokens, \
      usage_cache_read_tokens, usage_cache_write_tokens, usage_reasoning_tokens, \
+     tool_duration_ms, tool_call_count, tool_error_count, \
      progress_json, progress_observed_at_ms, progress_known_steps, progress_completed_steps, \
      result_text, has_result";
 
@@ -100,6 +107,22 @@ fn nonnegative_column(row: &rusqlite::Row<'_>, name: &str) -> rusqlite::Result<u
 fn read_usage_counter(row: &rusqlite::Row<'_>, name: &str) -> rusqlite::Result<Option<u64>> {
     let raw: Option<i64> = row.get(name)?;
     Ok(raw.map(sql_to_unsigned))
+}
+
+fn read_optional_nonnegative(row: &rusqlite::Row<'_>, name: &str) -> rusqlite::Result<Option<u64>> {
+    let raw: Option<i64> = row.get(name)?;
+    raw.map(|value| {
+        u64::try_from(value).map_err(|_| {
+            rusqlite::Error::FromSqlConversionFailure(
+                0,
+                rusqlite::types::Type::Integer,
+                Box::new(StoredRoundError(format!(
+                    "stored Round column {name} is negative"
+                ))),
+            )
+        })
+    })
+    .transpose()
 }
 
 fn read_usage(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<Usage>> {
@@ -178,6 +201,9 @@ fn round_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RoundRow> {
         reason: parse_reason(row.get("reason")?)?,
         request_id: row.get("request_id")?,
         usage: read_usage(row)?,
+        tool_duration_ms: read_optional_nonnegative(row, "tool_duration_ms")?,
+        tool_call_count: read_optional_nonnegative(row, "tool_call_count")?,
+        tool_error_count: read_optional_nonnegative(row, "tool_error_count")?,
         completed_steps: nonnegative_column(row, "progress_completed_steps")?,
         known_steps: nonnegative_column(row, "progress_known_steps")?,
         has_result: row.get("has_result")?,
@@ -398,13 +424,26 @@ pub fn record_round_result(
     {
         return Err(StoreError::invalid("round result exceeds the output bound"));
     }
-    let _ = load_round(conn, task_id, number)?;
-    let (result_stamp, usage_stamp): (Option<i64>, Option<i64>) = conn.query_row(
-        "SELECT result_observed_at_ms, usage_observed_at_ms FROM task_rounds          WHERE task_id = ?1 AND number = ?2",
-        params![task_id.as_str(), i64::from(number)],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
+    let tool_metrics = report.tool_metrics().map_err(StoreError::invalid)?;
     let row = load_round(conn, task_id, number)?;
+    if let Some((duration, _, _)) = tool_metrics {
+        if let Some(ended_at_ms) = row.ended_at_ms {
+            let round_duration =
+                u64::try_from(ended_at_ms.saturating_sub(row.started_at_ms)).unwrap_or(0);
+            if duration > round_duration {
+                return Err(StoreError::invalid(
+                    "tool duration exceeds the Round duration",
+                ));
+            }
+        }
+    }
+    let (result_stamp, usage_stamp, tool_stamp): (Option<i64>, Option<i64>, Option<i64>) = conn
+        .query_row(
+            "SELECT result_observed_at_ms, usage_observed_at_ms, tool_observed_at_ms \
+             FROM task_rounds WHERE task_id = ?1 AND number = ?2",
+            params![task_id.as_str(), i64::from(number)],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
     let apply_text = field_applies(
         report.observed_at_ms,
         report.text.is_some(),
@@ -417,7 +456,23 @@ pub fn record_round_result(
         usage_stamp,
         report.usage.as_ref() == row.usage.as_ref(),
     )?;
-    if !apply_text && !apply_usage {
+    let stored_tools = (
+        row.tool_duration_ms,
+        row.tool_call_count,
+        row.tool_error_count,
+    );
+    let reported_tools = (
+        report.tool_duration_ms,
+        report.tool_call_count,
+        report.tool_error_count,
+    );
+    let apply_tools = field_applies(
+        report.observed_at_ms,
+        tool_metrics.is_some(),
+        tool_stamp,
+        reported_tools == stored_tools,
+    )?;
+    if !apply_text && !apply_usage && !apply_tools {
         return Ok(false);
     }
     let has_result = report
@@ -430,6 +485,9 @@ pub fn record_round_result(
         } else {
             None
         });
+    let tool_duration = report.tool_duration_ms.map(unsigned_to_sql);
+    let tool_calls = report.tool_call_count.map(unsigned_to_sql);
+    let tool_errors = report.tool_error_count.map(unsigned_to_sql);
     conn.execute(
         "UPDATE task_rounds SET \
          result_text = CASE WHEN ?1 THEN ?2 ELSE result_text END, \
@@ -441,8 +499,12 @@ pub fn record_round_result(
          usage_cache_read_tokens = CASE WHEN ?5 THEN ?8 ELSE usage_cache_read_tokens END, \
          usage_cache_write_tokens = CASE WHEN ?5 THEN ?9 ELSE usage_cache_write_tokens END, \
          usage_reasoning_tokens = CASE WHEN ?5 THEN ?10 ELSE usage_reasoning_tokens END, \
-         usage_observed_at_ms = CASE WHEN ?5 THEN ?3 ELSE usage_observed_at_ms END \
-         WHERE task_id = ?11 AND number = ?12",
+         usage_observed_at_ms = CASE WHEN ?5 THEN ?3 ELSE usage_observed_at_ms END, \
+         tool_duration_ms = CASE WHEN ?11 THEN ?12 ELSE tool_duration_ms END, \
+         tool_call_count = CASE WHEN ?11 THEN ?13 ELSE tool_call_count END, \
+         tool_error_count = CASE WHEN ?11 THEN ?14 ELSE tool_error_count END, \
+         tool_observed_at_ms = CASE WHEN ?11 THEN ?3 ELSE tool_observed_at_ms END \
+         WHERE task_id = ?15 AND number = ?16",
         params![
             apply_text,
             report.text.as_deref(),
@@ -454,6 +516,10 @@ pub fn record_round_result(
             cache_read_tokens,
             cache_write_tokens,
             reasoning_tokens,
+            apply_tools,
+            tool_duration,
+            tool_calls,
+            tool_errors,
             task_id.as_str(),
             i64::from(number)
         ],
@@ -722,6 +788,9 @@ mod tests {
             observed_at_ms,
             text: text.map(str::to_owned),
             usage,
+            tool_duration_ms: None,
+            tool_call_count: None,
+            tool_error_count: None,
         }
     }
 
@@ -881,6 +950,49 @@ mod tests {
             vec![Some(1_400), Some(2_400), Some(1_900)],
             "the latest receipt is the maximum, not the last Round"
         );
+    }
+
+    #[test]
+    fn tool_metrics_round_trip_while_absent_fields_leave_stored_values_unchanged() {
+        let (conn, id) = task_connection();
+        insert_open_round(&conn, &id, 1, None, 100).unwrap();
+        let mut metrics = report(20, Some("final"), None);
+        metrics.tool_duration_ms = Some(400);
+        metrics.tool_call_count = Some(3);
+        metrics.tool_error_count = Some(1);
+        record_round_result(&conn, &id, 1, &metrics).unwrap();
+        close_round(&conn, &id, 1, RoundEndReason::Idle, 600, 605).unwrap();
+
+        let detail = read_round_detail(&conn, &id, 1).unwrap();
+        assert_eq!(detail.summary.tool_duration_ms, Some(400));
+        assert_eq!(detail.summary.tool_call_count, Some(3));
+        assert_eq!(detail.summary.tool_error_count, Some(1));
+
+        // A later Result-only report leaves the stored tool metrics intact.
+        record_round_result(&conn, &id, 1, &report(30, Some("updated"), None)).unwrap();
+        let detail = read_round_detail(&conn, &id, 1).unwrap();
+        assert_eq!(detail.result.as_deref(), Some("updated"));
+        assert_eq!(detail.summary.tool_duration_ms, Some(400));
+        assert_eq!(detail.summary.tool_call_count, Some(3));
+        assert_eq!(detail.summary.tool_error_count, Some(1));
+
+        // A rejected partial triple or duration beyond the settled Round is InvalidInput.
+        let mut partial = report(40, None, None);
+        partial.tool_duration_ms = Some(1);
+        assert!(matches!(
+            record_round_result(&conn, &id, 1, &partial),
+            Err(StoreError::InvalidInput(_))
+        ));
+        let mut too_long = report(40, None, None);
+        too_long.tool_duration_ms = Some(501);
+        too_long.tool_call_count = Some(1);
+        too_long.tool_error_count = Some(0);
+        assert!(matches!(
+            record_round_result(&conn, &id, 1, &too_long),
+            Err(StoreError::InvalidInput(_))
+        ));
+        let detail = read_round_detail(&conn, &id, 1).unwrap();
+        assert_eq!(detail.summary.tool_duration_ms, Some(400));
     }
 
     #[test]

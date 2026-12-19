@@ -359,8 +359,12 @@ fn pending_round_facts_keep_the_task_in_the_work_set_after_finish() {
                 request_id: None,
                 result_text: Some("final answer".to_owned()),
                 usage: None,
+                tool_duration_ms: None,
+                tool_call_count: None,
+                tool_error_count: None,
                 result_pending: true,
                 usage_pending: false,
+                tool_pending: false,
             });
         })
         .unwrap();

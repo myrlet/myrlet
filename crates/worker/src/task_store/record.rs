@@ -246,12 +246,25 @@ pub struct LocalRound {
     /// Usage observed for this Round; unknown stays absent.
     #[serde(default)]
     pub usage: Option<protocol::Usage>,
+    /// Observed completed tool-call duration in milliseconds, clamped to the Round
+    /// duration; absent when tool telemetry was not observed.
+    #[serde(default)]
+    pub tool_duration_ms: Option<u64>,
+    /// Completed tool-call count observed for this Round.
+    #[serde(default)]
+    pub tool_call_count: Option<u64>,
+    /// Completed tool-call error count observed for this Round.
+    #[serde(default)]
+    pub tool_error_count: Option<u64>,
     /// The result text has not been acknowledged by the Hub.
     #[serde(default)]
     pub result_pending: bool,
     /// The usage observation has not been acknowledged by the Hub.
     #[serde(default)]
     pub usage_pending: bool,
+    /// The tool-call metrics have not been acknowledged by the Hub.
+    #[serde(default)]
+    pub tool_pending: bool,
 }
 
 /// One Round's Progress reconciliation state: the latest acknowledged digest, the durable
@@ -521,7 +534,7 @@ impl LocalTaskRecord {
             && self
                 .rounds
                 .iter()
-                .all(|round| !round.result_pending && !round.usage_pending)
+                .all(|round| !round.result_pending && !round.usage_pending && !round.tool_pending)
             && self
                 .round_progress
                 .iter()

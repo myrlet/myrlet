@@ -235,8 +235,12 @@ fn apply_round_event(
                     request_id: request_id.clone(),
                     result_text: None,
                     usage: None,
+                    tool_duration_ms: None,
+                    tool_call_count: None,
+                    tool_error_count: None,
                     result_pending: false,
                     usage_pending: false,
+                    tool_pending: false,
                 });
             }
             true

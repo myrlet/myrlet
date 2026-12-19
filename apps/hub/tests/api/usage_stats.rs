@@ -94,6 +94,9 @@ async fn usage(
                 observed_at_ms,
                 text: None,
                 usage: Some(usage),
+                tool_duration_ms: None,
+                tool_call_count: None,
+                tool_error_count: None,
             },
             observed_at_ms,
         )
@@ -347,7 +350,15 @@ async fn empty_database_returns_zero_safe_analytics() {
     );
     assert_eq!(
         body["rounds"],
-        json!({"total": 0, "durationMs": {"median": null, "p90": null, "max": null}})
+        json!({
+            "total": 0,
+            "durationMs": {"median": null, "p90": null, "max": null},
+            "toolDurationMs": null,
+            "toolCallCount": null,
+            "toolErrorCount": null,
+            "toolLatencyShare": null,
+            "toolErrorRate": null
+        })
     );
     assert_eq!(body["tokens"]["inputTokens"], Value::Null);
     assert_eq!(body["tokens"]["cacheHitRate"], Value::Null);
@@ -371,7 +382,12 @@ async fn aggregates_tasks_rounds_tokens_durations_and_workers() {
         body["rounds"],
         json!({
             "total": 3,
-            "durationMs": {"median": 3_000, "p90": 10_000, "max": 10_000}
+            "durationMs": {"median": 3_000, "p90": 10_000, "max": 10_000},
+            "toolDurationMs": null,
+            "toolCallCount": null,
+            "toolErrorCount": null,
+            "toolLatencyShare": null,
+            "toolErrorRate": null
         })
     );
     assert_eq!(
@@ -492,4 +508,35 @@ async fn requires_global_reader_and_validates_query_parameters() {
         assert_eq!(body["error"], "InvalidInput", "{query}: {body}");
         assert_eq!(body["param"], param, "{query}: {body}");
     }
+}
+
+#[tokio::test]
+async fn usage_stats_exposes_tool_metrics_and_derived_rates() {
+    let hub = start().await;
+    let (t1, _t2, _t3, _t4, _t5) = seed_fixture(&hub).await;
+    let worker_a = WorkerId::new(WORKER_A).unwrap();
+    hub.store()
+        .record_round_result(
+            worker_a,
+            t1.clone(),
+            1,
+            RoundResultReport {
+                observed_at_ms: T0 + 11_000,
+                text: None,
+                usage: None,
+                tool_duration_ms: Some(2_500),
+                tool_call_count: Some(4),
+                tool_error_count: Some(1),
+            },
+            T0 + 11_000,
+        )
+        .await
+        .unwrap();
+    let (status, body) = hub.get_admin("/v1/stats/usage").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["rounds"]["toolDurationMs"], 2_500);
+    assert_eq!(body["rounds"]["toolCallCount"], 4);
+    assert_eq!(body["rounds"]["toolErrorCount"], 1);
+    assert_eq!(body["rounds"]["toolLatencyShare"], 0.25);
+    assert_eq!(body["rounds"]["toolErrorRate"], 0.25);
 }

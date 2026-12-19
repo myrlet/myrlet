@@ -1044,6 +1044,91 @@ fn restart_preserves_a_pending_items_round_after_the_next_round_begins() {
 }
 
 #[test]
+fn completed_tool_calls_accumulate_per_round_and_clamp_to_the_round_duration() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let task = protocol::TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
+    let boundaries = Arc::new(RoundBoundaryStore::new());
+    boundaries.begin(task.clone(), 1, 0);
+    let write = |values: &[serde_json::Value]| {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&events)
+            .unwrap();
+        for value in values {
+            writeln!(file, "{value}").unwrap();
+        }
+    };
+    write(&[
+        json!({"type":"tool_execution_start","toolCallId":"t1","toolName":"bash","args":{}}),
+        json!({"type":"tool_execution_end","toolCallId":"t1","toolName":"bash",
+               "result":{"content":[{"type":"text","text":"ok"}]},
+               "isError":false,"durationMs":120}),
+        json!({"type":"tool_execution_start","toolCallId":"t2","toolName":"bash","args":{}}),
+        json!({"type":"tool_execution_end","toolCallId":"t2","toolName":"bash",
+               "result":{"content":[{"type":"text","text":"bad"}]},
+               "isError":true,"durationMs":80}),
+    ]);
+    let round_one_end = std::fs::metadata(&events).unwrap().len();
+    boundaries.settle(&task, 1, round_one_end);
+    boundaries.begin(task.clone(), 2, round_one_end);
+    write(&[
+        json!({"type":"tool_execution_start","toolCallId":"t3","toolName":"bash","args":{}}),
+        json!({"type":"tool_execution_end","toolCallId":"t3","toolName":"bash",
+               "result":{"content":[{"type":"text","text":"ok"}]},
+               "isError":false,"durationMs":50}),
+    ]);
+    boundaries.settle(&task, 2, std::fs::metadata(&events).unwrap().len());
+
+    let mut tailer = test_tailer(HarnessKind::Pi, ActivityCheckpoint::fresh())
+        .with_task_id(task.clone())
+        .with_boundaries(boundaries);
+    let _ = tailer.poll(&events);
+    let raw = tailer.settled_tool_metrics();
+    assert_eq!(
+        raw,
+        vec![
+            (
+                1,
+                RoundToolMetrics {
+                    duration_ms: 200,
+                    call_count: 2,
+                    error_count: 1,
+                },
+            ),
+            (
+                2,
+                RoundToolMetrics {
+                    duration_ms: 50,
+                    call_count: 1,
+                    error_count: 0,
+                },
+            ),
+        ],
+        "completed tool calls accumulate per Round with errors counted separately"
+    );
+    assert_eq!(
+        raw[0].1.clamp_duration_to(150),
+        RoundToolMetrics {
+            duration_ms: 150,
+            call_count: 2,
+            error_count: 1,
+        },
+        "concurrent tool durations clamp to the settled Round duration"
+    );
+
+    let restored = persist_checkpoint(&tailer.checkpoint());
+    let mut resumed = test_tailer(HarnessKind::Pi, restored).with_task_id(task);
+    assert_eq!(
+        resumed.settled_tool_metrics(),
+        raw,
+        "restart preserves per-Round tool counters without re-reading old bytes"
+    );
+}
+
+#[test]
 fn driver_boundary_publication_does_not_wait_for_activity_drain() {
     let store = Arc::new(RoundBoundaryStore::new());
     // Hold the receive-side lock as a slow Activity drain would; publisher uses only the

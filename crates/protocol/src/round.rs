@@ -91,6 +91,16 @@ pub struct RoundSummary {
     pub request_id: Option<String>,
     /// Normalized usage attributed to this Round; `null` when unreported.
     pub usage: Option<Usage>,
+    /// Summed observed duration of completed tool calls in this Round, clamped to the
+    /// Round duration. Absent when tool metrics were not observed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_duration_ms: Option<u64>,
+    /// Count of completed tool calls observed in this Round. Absent when not observed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_count: Option<u64>,
+    /// Count of completed tool calls observed as errors in this Round. Absent when not observed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_error_count: Option<u64>,
     pub completed_steps: u64,
     pub known_steps: u64,
     /// Whether this Round has a canonical final output/Result.
@@ -132,6 +142,35 @@ pub struct RoundResultReport {
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<Usage>,
+    /// Observed completed tool-call duration for this Round, in milliseconds. All three
+    /// tool metrics are present together or all absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_duration_ms: Option<u64>,
+    /// Completed tool-call count for this Round.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_count: Option<u64>,
+    /// Completed tool-call error count for this Round.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_error_count: Option<u64>,
+}
+
+impl RoundResultReport {
+    /// Validate the optional tool-metric triple: all three fields are present together, and
+    /// an error count cannot exceed the call count.
+    pub fn tool_metrics(&self) -> Result<Option<(u64, u64, u64)>, &'static str> {
+        match (
+            self.tool_duration_ms,
+            self.tool_call_count,
+            self.tool_error_count,
+        ) {
+            (None, None, None) => Ok(None),
+            (Some(duration), Some(calls), Some(errors)) if errors <= calls => {
+                Ok(Some((duration, calls, errors)))
+            }
+            (Some(_), Some(_), Some(_)) => Err("toolErrorCount must not exceed toolCallCount"),
+            _ => Err("tool metrics require duration, call count, and error count together"),
+        }
+    }
 }
 
 /// Acknowledgement of one Round Result / Usage observation.
@@ -168,6 +207,9 @@ mod tests {
             reason: ended.map(|_| RoundEndReason::Idle),
             request_id: None,
             usage: ended.map(|_| usage()),
+            tool_duration_ms: ended.map(|_| 700),
+            tool_call_count: ended.map(|_| 2),
+            tool_error_count: ended.map(|_| 1),
             completed_steps: 1,
             known_steps: 3,
             has_result: ended.is_some(),
@@ -224,6 +266,7 @@ mod tests {
         assert_eq!(value["endedAtMs"], serde_json::Value::Null);
         assert_eq!(value["reason"], serde_json::Value::Null);
         assert_eq!(value["usage"], serde_json::Value::Null);
+        assert!(value.get("toolDurationMs").is_none());
         assert_eq!(value["hasResult"], false);
         assert_eq!(serde_json::from_value::<RoundSummary>(value).unwrap(), open);
     }
@@ -278,6 +321,49 @@ mod tests {
             serde_json::to_value(RoundPage::default()).unwrap(),
             serde_json::json!({ "rounds": [], "nextAfter": null })
         );
+    }
+
+    #[test]
+    fn round_tool_metrics_are_optional_complete_and_bounded_by_the_report() {
+        let report = RoundResultReport {
+            observed_at_ms: 10,
+            text: None,
+            usage: None,
+            tool_duration_ms: Some(120),
+            tool_call_count: Some(3),
+            tool_error_count: Some(1),
+        };
+        assert_eq!(report.tool_metrics(), Ok(Some((120, 3, 1))));
+
+        let absent = RoundResultReport {
+            observed_at_ms: 10,
+            text: None,
+            usage: None,
+            tool_duration_ms: None,
+            tool_call_count: None,
+            tool_error_count: None,
+        };
+        assert_eq!(absent.tool_metrics(), Ok(None));
+
+        for (duration, calls, errors) in [
+            (Some(1), Some(1), None),
+            (Some(1), None, Some(0)),
+            (None, Some(1), Some(0)),
+            (Some(1), Some(1), Some(2)),
+        ] {
+            let invalid = RoundResultReport {
+                observed_at_ms: 10,
+                text: None,
+                usage: None,
+                tool_duration_ms: duration,
+                tool_call_count: calls,
+                tool_error_count: errors,
+            };
+            assert!(
+                invalid.tool_metrics().is_err(),
+                "{duration:?}/{calls:?}/{errors:?}"
+            );
+        }
     }
 
     #[test]

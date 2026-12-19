@@ -23,9 +23,9 @@ pub mod config;
 pub use activity::tail::{
     load_activity_checkpoint, process_output, save_activity_checkpoint, ActivityCheckpoint,
     ActivityRoundCollector, ActivityTailer, PendingCorrelation, RoundBoundaryStore,
-    TerminalCorrelation,
+    RoundToolMetricEntry, TerminalCorrelation,
 };
-pub use activity::{ActivityEvent, ActivityParser, RunFacts};
+pub use activity::{ActivityEvent, ActivityParser, RoundToolMetrics, RunFacts};
 pub use adapter::harness::HarnessCliAdapter;
 pub use adapter::process::ProcessAdapter;
 pub use adapter::runner::ProcessRunner;

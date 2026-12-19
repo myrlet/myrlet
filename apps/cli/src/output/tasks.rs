@@ -50,20 +50,37 @@ pub fn task_read<W: Write>(out: &mut W, read: &TaskReadResponse) -> io::Result<(
 pub fn round_list<W: Write>(out: &mut W, page: &RoundPage) -> io::Result<()> {
     writeln!(
         out,
-        "NUMBER | STATE | STARTED-AT-MS | ENDED-AT-MS | STEPS | REQUEST"
+        "NUMBER | STATE | STARTED-AT-MS | ENDED-AT-MS | STEPS | TOOL | REQUEST"
     )?;
     for round in &page.rounds {
         let state = round
             .reason
             .map_or_else(|| "open".to_string(), |reason| label(&reason));
+        let tool = match (
+            tool_duration(round),
+            tool_latency_share(round),
+            tool_error_rate(round),
+        ) {
+            (Some(duration), share, rate) => {
+                let share = percent_or_dash(share);
+                let calls = optional_count(round.tool_call_count);
+                let errors = optional_count(round.tool_error_count);
+                format!(
+                    "{duration}ms share={share} errors={errors}/{calls} rate={}",
+                    percent_or_dash(rate)
+                )
+            }
+            _ => "-".to_string(),
+        };
         writeln!(
             out,
-            "{:<6} {:<9} {:>14} {:>14} {:>5}  {}",
+            "{:<6} {:<9} {:>14} {:>14} {:>5}  {:<40}  {}",
             round.number,
             state,
             round.started_at_ms,
             optional(round.ended_at_ms.as_ref()),
             format!("{}/{}", round.completed_steps, round.known_steps),
+            tool,
             round
                 .request_id
                 .as_deref()
@@ -117,7 +134,56 @@ fn round_fields<W: Write>(out: &mut W, round: &RoundSummary) -> io::Result<()> {
         "Steps: {}/{}",
         round.completed_steps, round.known_steps
     )?;
-    write_usage(out, round.usage.as_ref())
+    write_usage(out, round.usage.as_ref())?;
+    write_round_tool_metrics(out, round)
+}
+
+fn write_round_tool_metrics<W: Write>(out: &mut W, round: &RoundSummary) -> io::Result<()> {
+    let duration = tool_duration(round)
+        .map_or_else(|| "unknown".to_string(), |duration| format!("{duration}ms"));
+    writeln!(
+        out,
+        "Tool: duration={} latencyShare={} calls={} errors={} errorRate={}",
+        duration,
+        percent_or_unknown(tool_latency_share(round)),
+        optional_count(round.tool_call_count),
+        optional_count(round.tool_error_count),
+        percent_or_unknown(tool_error_rate(round)),
+    )
+}
+
+fn tool_duration(round: &RoundSummary) -> Option<u64> {
+    round
+        .tool_duration_ms
+        .filter(|_| round.tool_call_count.is_some())
+}
+
+fn tool_latency_share(round: &RoundSummary) -> Option<f64> {
+    let duration = tool_duration(round)?;
+    let ended = round.ended_at_ms?;
+    let round_duration = u64::try_from(ended.saturating_sub(round.started_at_ms)).ok()?;
+    (round_duration > 0).then(|| (duration as f64 / round_duration as f64).clamp(0.0, 1.0))
+}
+
+fn tool_error_rate(round: &RoundSummary) -> Option<f64> {
+    let errors = round.tool_error_count?;
+    let calls = round.tool_call_count?;
+    (calls > 0).then(|| errors as f64 / calls as f64)
+}
+
+fn percent_or_dash(value: Option<f64>) -> String {
+    value.map_or_else(|| "-".to_string(), |ratio| format!("{:.1}%", ratio * 100.0))
+}
+
+fn percent_or_unknown(value: Option<f64>) -> String {
+    value.map_or_else(
+        || "unknown".to_string(),
+        |ratio| format!("{:.1}%", ratio * 100.0),
+    )
+}
+
+fn optional_count(value: Option<u64>) -> String {
+    value.map_or_else(|| "none".to_string(), |count| count.to_string())
 }
 
 /// Print the latest Round-local Progress snapshot in step-index order.

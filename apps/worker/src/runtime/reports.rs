@@ -317,14 +317,59 @@ impl RuntimeCore {
         self.sync_deliverables(&record, &connection_id).await;
     }
 
-    /// Post pending Round Result text and Usage. A failure leaves the intent and does not
-    /// affect lifecycle reporting.
+    /// Copy finished per-Round tool metrics from Activity into the durable local Round so
+    /// they travel with the Round Result/Usage report. Activity remains best-effort: an
+    /// abandoned observation simply leaves the metrics unknown.
+    async fn sync_round_tool_metrics(&self, task_id: &TaskId) {
+        let Some(entry) = self.registry.get(task_id) else {
+            return;
+        };
+        let metrics = entry
+            .with_activity(|tracker| tracker.settled_tool_metrics())
+            .unwrap_or_default();
+        if metrics.is_empty() {
+            return;
+        }
+        let result =
+            blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
+                for (number, raw) in metrics {
+                    let Some(round) = record
+                        .rounds
+                        .iter_mut()
+                        .find(|round| round.number == number)
+                    else {
+                        continue;
+                    };
+                    let Some(ended_at_ms) = round.ended_at_ms else {
+                        continue;
+                    };
+                    if round.tool_call_count.is_some() || round.tool_pending {
+                        continue;
+                    }
+                    let round_duration_ms =
+                        u64::try_from(ended_at_ms.saturating_sub(round.started_at_ms)).unwrap_or(0);
+                    let clamped = raw.clamp_duration_to(round_duration_ms);
+                    round.tool_duration_ms = Some(clamped.duration_ms);
+                    round.tool_call_count = Some(clamped.call_count);
+                    round.tool_error_count = Some(clamped.error_count);
+                    round.tool_pending = true;
+                }
+            })
+            .await;
+        if let Err(error) = result {
+            tracing::warn!(%task_id, %error, "Round tool metrics were not saved");
+        }
+    }
+
+    /// Post pending Round Result text, Usage and tool metrics. A failure leaves the intent
+    /// and does not affect lifecycle reporting.
     async fn flush_round_facts(&self, task_id: &TaskId, connection_id: &str) {
+        self.sync_round_tool_metrics(task_id).await;
         let Some(record) = self.store.get(task_id) else {
             return;
         };
         for round in record.rounds.clone() {
-            if !round.result_pending && !round.usage_pending {
+            if !round.result_pending && !round.usage_pending && !round.tool_pending {
                 continue;
             }
             let report = protocol::RoundResultReport {
@@ -334,6 +379,18 @@ impl RuntimeCore {
                     .then(|| round.result_text.clone())
                     .flatten(),
                 usage: round.usage_pending.then_some(round.usage).flatten(),
+                tool_duration_ms: round
+                    .tool_pending
+                    .then_some(round.tool_duration_ms)
+                    .flatten(),
+                tool_call_count: round
+                    .tool_pending
+                    .then_some(round.tool_call_count)
+                    .flatten(),
+                tool_error_count: round
+                    .tool_pending
+                    .then_some(round.tool_error_count)
+                    .flatten(),
             };
             let number = round.number;
             match self
@@ -354,6 +411,9 @@ impl RuntimeCore {
                                 }
                                 if report.usage.is_some() {
                                     stored.usage_pending = false;
+                                }
+                                if report.tool_duration_ms.is_some() {
+                                    stored.tool_pending = false;
                                 }
                             }
                         },
