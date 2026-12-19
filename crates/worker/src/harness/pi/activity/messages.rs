@@ -89,9 +89,9 @@ impl PiParser {
                 }
             }
             Some("thinking_start") | Some("thinking_delta") | Some("thinking_end") => {
-                // Verbatim reasoning stays in the archive; only the block's existence is
-                // projected, as an emitted reasoning block without its text.
-                self.ensure_thinking_block(index, out);
+                // Verbatim reasoning stays in the archive; a reasoning Activity item is
+                // emitted only when a non-empty provider summary is present.
+                self.ensure_thinking_block(index);
             }
             Some("toolcall_end") => {
                 if let Some(call) = event.get("toolCall").and_then(Value::as_object) {
@@ -123,47 +123,28 @@ impl PiParser {
         }
     }
 
-    fn ensure_thinking_block(&mut self, index: Option<u64>, out: &mut Vec<ActivityEvent>) {
+    fn ensure_thinking_block(&mut self, index: Option<u64>) {
         let index = index.unwrap_or(0) as usize;
-        let Some((msg_key, suppressed, role)) = self
+        let Some((suppressed, role)) = self
             .message
             .as_ref()
-            .map(|message| (message.key.clone(), message.suppressed, message.role))
+            .map(|message| (message.suppressed, message.role))
         else {
             return;
         };
         if suppressed || role != p::MessageRole::Assistant {
             return;
         }
-        {
-            let message = self.message.as_mut().expect("message");
-            while message.blocks.len() <= index {
-                message.blocks.push(BlockState::Other);
-            }
-            if matches!(message.blocks[index], BlockState::Other) {
-                message.blocks[index] = BlockState::Thinking {
-                    display: None,
-                    duration_ms: None,
-                };
-            }
+        let message = self.message.as_mut().expect("message");
+        while message.blocks.len() <= index {
+            message.blocks.push(BlockState::Other);
         }
-        let key = format!("pi-think:{msg_key}:{index}");
-        let timestamp_ms = self
-            .message
-            .as_ref()
-            .and_then(|message| message.timestamp_ms);
-        let mut event = reasoning_event(
-            Some(key),
-            p::ReasoningData {
-                status: ActivityStatus::Running,
-                text: None,
-                display_summary: None,
+        if matches!(message.blocks[index], BlockState::Other) {
+            message.blocks[index] = BlockState::Thinking {
+                display: None,
                 duration_ms: None,
-                estimated_tokens: None,
-            },
-        );
-        event.timestamp_ms = timestamp_ms;
-        out.push(event);
+            };
+        }
     }
 
     fn replace_text_block(&mut self, index: usize, text: &str, out: &mut Vec<ActivityEvent>) {
@@ -369,7 +350,8 @@ impl PiParser {
                     return;
                 }
                 let display =
-                    first_string(block, &["summary", "displaySummary", "display_summary"]);
+                    first_string(block, &["summary", "displaySummary", "display_summary"])
+                        .filter(|text| !text.trim().is_empty());
                 let duration = first_u64(block, &["durationMs", "duration_ms"]);
                 let key = format!("pi-think:{msg_key}:{index}");
                 let (display, duration) = {
@@ -397,6 +379,9 @@ impl PiParser {
                         (None, None)
                     }
                 };
+                let Some(display) = display.filter(|text| !text.trim().is_empty()) else {
+                    return;
+                };
                 let status = if final_block {
                     ActivityStatus::Completed
                 } else {
@@ -407,7 +392,7 @@ impl PiParser {
                     p::ReasoningData {
                         status,
                         text: None,
-                        display_summary: display,
+                        display_summary: Some(display),
                         duration_ms: duration,
                         estimated_tokens: None,
                     },
