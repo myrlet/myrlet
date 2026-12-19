@@ -64,7 +64,10 @@ pub fn record_lifecycle(
     }
     let mut events = Vec::new();
     let mut task = task;
+    let status_before = task.status;
     apply(&tx, &mut task, report, &mut events, now_ms)?;
+    let entered_failed =
+        task.status == Some(TaskStatus::Failed) && status_before != Some(TaskStatus::Failed);
     tx.execute(
         "UPDATE task_claims SET lifecycle_seq = ?1, lifecycle_digest = ?2 WHERE task_id = ?3",
         params![
@@ -84,6 +87,7 @@ pub fn record_lifecycle(
                 "seq": report.seq,
                 "kind": event_kind(&report.event),
                 "status": task.status,
+                "enteredFailed": entered_failed,
             }),
             now_ms,
         ));

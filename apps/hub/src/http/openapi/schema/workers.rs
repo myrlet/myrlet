@@ -21,6 +21,7 @@ pub fn schemas() -> Vec<Schema> {
         named("SnapshotTaskSummary", snapshot_task_summary()),
         named("GlobalSnapshot", global_snapshot()),
         named("HubEventEnvelope", hub_event_envelope()),
+        named("HubStreamEvent", hub_stream_event()),
         named("WorkerListResponse", worker_list_response()),
         named("WorkerDetailView", worker_detail_view()),
         named("WorkerCredentials", worker_credentials()),
@@ -297,6 +298,31 @@ fn hub_event_envelope() -> Node {
             ),
         ],
     )
+}
+
+fn hub_stream_event() -> Node {
+    all_of(vec![
+        ref_("HubEventEnvelope"),
+        object(
+            &["eventSeq", "epochId"],
+            &[
+                (
+                    "eventSeq",
+                    describe(
+                        uint64(),
+                        "Hub-process-monotonic event sequence; `0` before the first event in an epoch.",
+                    ),
+                ),
+                (
+                    "epochId",
+                    describe(
+                        string_schema(),
+                        "Opaque identifier for the current Hub process epoch; changes on Hub restart.",
+                    ),
+                ),
+            ],
+        ),
+    ])
 }
 
 fn worker_list_response() -> Node {

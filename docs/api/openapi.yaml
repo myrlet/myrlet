@@ -582,20 +582,35 @@ paths:
       tags:
         - "Operations"
       summary: "Subscribe to live invalidations"
-      description: "Owner/Admin live invalidation stream as Server-Sent Events. Each event names its `kind` and carries a JSON `HubEventEnvelope` as its data payload. Query parameters and `Last-Event-ID` are rejected with `400 InvalidInput`; reconnect always starts from a fresh snapshot."
+      description: "Owner/Admin live invalidation stream as Server-Sent Events. Each event names its `kind` and carries a JSON `HubStreamEvent` (the envelope plus monotonic `eventSeq` and `epochId`) as its data payload. Optional `after_event` replays `(after_event, latest]` in order from a bounded 2,000-event ring before continuing live; optional `epoch` requires that replay cursor to belong to the same Hub process epoch. An evicted cursor, future cursor, or epoch mismatch emits one `resyncRequired` event instead of replay. Without `after_event`, only live events are delivered. Unknown or duplicate query parameters and `Last-Event-ID` are rejected with `400 InvalidInput`; reconnect should refresh the snapshot or resume with `after_event` and `epoch`."
       operationId: "streamEvents"
       security:
         -
           bearerAuth: []
         -
           adminCookie: []
+      parameters:
+        -
+          name: "after_event"
+          in: "query"
+          description: "Last eventSeq already observed; replays newer retained events before the live stream."
+          schema:
+            type: "integer"
+            format: "int64"
+            minimum: 0
+        -
+          name: "epoch"
+          in: "query"
+          description: "EpochId the `after_event` cursor belongs to; requires `after_event` and mismatches emit `resyncRequired`."
+          schema:
+            type: "string"
       responses:
         "200":
-          description: "Server-Sent Events stream of Hub invalidations; each `data:` payload is a `HubEventEnvelope` JSON object."
+          description: "Server-Sent Events stream of positioned Hub events; each `data:` payload is a `HubStreamEvent` JSON object."
           content:
             "text/event-stream":
               schema:
-                "$ref": "#/components/schemas/HubEventEnvelope"
+                "$ref": "#/components/schemas/HubStreamEvent"
         "400":
           "$ref": "#/components/responses/BadRequest"
         "401":
@@ -5203,6 +5218,24 @@ components:
           format: "int64"
         payload:
           description: "Event payload; its object shape is selected by `kind` and owned by `docs/architecture/hub-api.md`."
+    HubStreamEvent:
+      allOf:
+        -
+          "$ref": "#/components/schemas/HubEventEnvelope"
+        -
+          type: "object"
+          required:
+            - "eventSeq"
+            - "epochId"
+          properties:
+            eventSeq:
+              type: "integer"
+              format: "int64"
+              minimum: 0
+              description: "Hub-process-monotonic event sequence; `0` before the first event in an epoch."
+            epochId:
+              type: "string"
+              description: "Opaque identifier for the current Hub process epoch; changes on Hub restart."
     InboxAnswer:
       type: "object"
       required:

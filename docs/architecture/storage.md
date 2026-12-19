@@ -283,6 +283,8 @@ These bounds are fixed and are not configurable.
 | Metric sample cadence | 10 s | Fixed Worker sampling interval; `intervalMs` records the actual elapsed measurement window. The latest sample rides in the Worker heartbeat and is kept only in Hub memory for the current connection. |
 | Metric freshness budget | 30 s | A latest sample accepted within this window is `fresh`, otherwise `stale`; no sample is `neverReported`. Hub restart or connection loss also makes the snapshot `neverReported`. |
 | SSE revalidation tick | 60 s | Periodic fallback revalidation of a Worker stream. |
+| SSE replay ring | 2,000 events | In-memory recent positioned Hub events retained for `after_event` replay; older cursors receive `resyncRequired`. |
+| SSE live backlog | 128 events | Per-subscriber bounded broadcast backlog; a lagging live subscriber disconnects and resumes via `after_event` or authoritative HTTP reads. |
 | Webhooks per `hub.yaml` | 64 entries | Maximum static outbound webhook entries. |
 | Webhook id | `[a-z0-9][a-z0-9._-]*`, ≤ 64 chars | Unique entry id within `hub.yaml`. |
 | Webhook URL | 2048 UTF-8 bytes | Absolute `https://` URL, or loopback `http://`, without embedded credentials. |

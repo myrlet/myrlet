@@ -210,7 +210,7 @@ async fn events(State(seen): State<Seen>, headers: HeaderMap) -> Response {
         .map(str::to_owned);
     *seen.0.lock().unwrap() = last_event_id;
 
-    let data = r#"{"kind":"task.status_changed","createdAtMs":123,"payload":{"title":"héllo ✓"}}"#;
+    let data = r#"{"kind":"task.status_changed","createdAtMs":123,"payload":{"title":"héllo ✓"},"eventSeq":7,"epochId":"epoch-1"}"#;
     let body = format!("id: 43\nevent: task.status_changed\ndata: {data}\n\n").into_bytes();
     // Split inside a multi-byte UTF-8 character so chunks never align to char boundaries.
     let split = body.iter().position(|byte| *byte == 0xc3).unwrap() + 1;
@@ -239,7 +239,7 @@ async fn open_events_streams_fragmented_utf8_without_a_cursor() {
         .with_state(seen.clone());
     let client = Client::new(spawn(app).await, "admin-token").unwrap();
 
-    let mut stream = client.open_events().await.unwrap();
+    let mut stream = client.open_events(None, None).await.unwrap();
     let event = stream.next().await.unwrap().unwrap();
     assert_eq!(event.kind, "task.status_changed");
     assert_eq!(event.payload["title"], "héllo ✓");
@@ -255,7 +255,7 @@ async fn a_single_chunk_with_many_events_is_not_rejected() {
             let mut body = String::new();
             for seq in 1..=300u64 {
                 let data = format!(
-                    r#"{{"kind":"task.status_changed","createdAtMs":{seq},"payload":{{}}}}"#
+                    r#"{{"kind":"task.status_changed","createdAtMs":{seq},"payload":{{}},"eventSeq":{seq},"epochId":"epoch-1"}}"#
                 );
                 body.push_str(&format!(
                     "id: {seq}\nevent: task.status_changed\ndata: {data}\n\n"
@@ -273,7 +273,7 @@ async fn a_single_chunk_with_many_events_is_not_rejected() {
     );
     let client = Client::new(spawn(app).await, "admin-token").unwrap();
 
-    let mut stream = client.open_events().await.unwrap();
+    let mut stream = client.open_events(None, None).await.unwrap();
     let mut count = 0;
     while let Some(item) = stream.next().await {
         item.expect("a large single chunk must stream without a frame-count cap");
@@ -1050,7 +1050,10 @@ async fn sse_stream_transport_errors_never_echo_the_request_url() {
         let _ = stream.shutdown().await;
     });
     let client = Client::new(format!("http://{address}"), "secret-token").unwrap();
-    let mut stream = client.open_events().await.expect("SSE handshake succeeds");
+    let mut stream = client
+        .open_events(None, None)
+        .await
+        .expect("SSE handshake succeeds");
     let error = stream
         .next()
         .await

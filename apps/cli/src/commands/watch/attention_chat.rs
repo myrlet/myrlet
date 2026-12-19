@@ -43,6 +43,8 @@ struct SpaceState {
     /// Continuation cursor while walking pages newer than the baseline.
     scan_before: Option<String>,
     scan_messages: Vec<SpaceMessage>,
+    /// Scan messages created at or after this timestamp before re-arming the live baseline.
+    resume_since_ms: Option<i64>,
 }
 
 impl SpaceState {
@@ -72,6 +74,8 @@ pub(super) struct ChatWatch {
     /// Start offset into the sorted Space list, rotated after incomplete poll cycles so slow
     /// Spaces cannot permanently starve later ones.
     rotation: usize,
+    /// Resume scan position for Spaces not yet present in `spaces`.
+    pending_resume_since_ms: Option<i64>,
 }
 
 impl ChatWatch {
@@ -80,7 +84,38 @@ impl ChatWatch {
             fixed_space,
             spaces: HashMap::new(),
             rotation: 0,
+            pending_resume_since_ms: None,
         }
+    }
+
+    /// Scan messages created at or after `since_ms` as new attention candidates before
+    /// returning to the ordinary live baseline. A scan already in progress keeps its page
+    /// progress and merges a lower timestamp instead of restarting.
+    pub(super) fn resume_from_ms(&mut self, since_ms: i64) {
+        self.pending_resume_since_ms = Some(
+            self.pending_resume_since_ms
+                .map_or(since_ms, |previous| previous.min(since_ms)),
+        );
+        for state in self.spaces.values_mut() {
+            if let Some(previous) = state.resume_since_ms {
+                state.resume_since_ms = Some(previous.min(since_ms));
+            } else {
+                state.resume_since_ms = Some(since_ms);
+                state.armed = false;
+                state.cursor = None;
+                state.scan_before = None;
+                state.scan_messages.clear();
+            }
+        }
+    }
+
+    /// Whether any Space still has an unfinished resumed scan.
+    pub(super) fn has_pending_resume(&self) -> bool {
+        self.pending_resume_since_ms.is_some()
+            || self
+                .spaces
+                .values()
+                .any(|state| state.resume_since_ms.is_some())
     }
 
     /// Confirmed Space Chat mentions from partially scanned pages.
@@ -120,13 +155,28 @@ impl ChatWatch {
         let current: HashSet<&str> = space_ids.iter().map(SpaceId::as_str).collect();
         self.spaces.retain(|id, _| current.contains(id.as_str()));
         let fixed = self.fixed_space.is_some();
+        let pending_resume = self.pending_resume_since_ms;
         let items: Vec<(SpaceId, SpaceState)> = space_ids
             .into_iter()
             .map(|space| {
-                let state = self.spaces.remove(space.as_str()).unwrap_or_default();
+                let mut state = self.spaces.remove(space.as_str()).unwrap_or_default();
+                if let Some(since) = pending_resume {
+                    if let Some(previous) = state.resume_since_ms {
+                        state.resume_since_ms = Some(previous.min(since));
+                    } else {
+                        state.resume_since_ms = Some(since);
+                        state.armed = false;
+                        state.cursor = None;
+                        state.scan_before = None;
+                        state.scan_messages.clear();
+                    }
+                }
                 (space, state)
             })
             .collect();
+        if pending_resume.is_some() {
+            self.pending_resume_since_ms = None;
+        }
         let results = stream::iter(items)
             .map(|(space, state)| async move {
                 let (state, outcome) =
@@ -239,7 +289,38 @@ fn failed_step(state: &mut SpaceState, deadline: Option<Instant>) -> ChatSpaceOu
     }
 }
 
+/// Follow one Space's resumed pagination to completion within the poll's original time
+/// budget before aggregating with the other Spaces, so a mention in one Space never
+/// finalizes a decision while another Space still has a fast next page to read.
 async fn chat_space_step(
+    client: &Client,
+    space: &SpaceId,
+    mut state: SpaceState,
+    end: Instant,
+    deadline: Option<Instant>,
+    fixed: bool,
+) -> (SpaceState, Result<ChatSpaceOutcome, CliError>) {
+    loop {
+        let (next, outcome) =
+            chat_space_page_step(client, space, state, end, deadline, fixed).await;
+        state = next;
+        match outcome {
+            Ok(ChatSpaceOutcome::Progress) => {
+                if Instant::now() < end {
+                    continue;
+                }
+                if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                    let mentions = state.take_scanned_mentions();
+                    return (state, Ok(ChatSpaceOutcome::TimedOut(mentions)));
+                }
+                return (state, Ok(ChatSpaceOutcome::Progress));
+            }
+            other => return (state, other),
+        }
+    }
+}
+
+async fn chat_space_page_step(
     client: &Client,
     space: &SpaceId,
     mut state: SpaceState,
@@ -281,24 +362,36 @@ async fn chat_space_step(
     };
 
     if !state.armed {
-        state.cursor = page.messages.first().map(space_cursor_of);
         state.armed = true;
         state.scan_before = None;
         state.scan_messages.clear();
-        return (state, Ok(ChatSpaceOutcome::Ready(Vec::new())));
+        state.cursor = page.messages.first().map(space_cursor_of);
+        if state.resume_since_ms.is_none() {
+            return (state, Ok(ChatSpaceOutcome::Ready(Vec::new())));
+        }
     }
 
     let mut reached_older = false;
-    for message in page.messages {
-        if state
-            .cursor
-            .as_ref()
-            .is_some_and(|cursor| !is_newer(&message, cursor))
-        {
-            reached_older = true;
-            break;
+    if let Some(since) = state.resume_since_ms {
+        for message in page.messages {
+            if message.created_at_ms < since {
+                reached_older = true;
+                break;
+            }
+            state.scan_messages.push(message);
         }
-        state.scan_messages.push(message);
+    } else {
+        for message in page.messages {
+            if state
+                .cursor
+                .as_ref()
+                .is_some_and(|cursor| !is_newer(&message, cursor))
+            {
+                reached_older = true;
+                break;
+            }
+            state.scan_messages.push(message);
+        }
     }
     let repeated_cursor = match (&state.scan_before, &page.next_cursor) {
         (Some(current), Some(next)) => current == next,
@@ -306,6 +399,7 @@ async fn chat_space_step(
     };
     if reached_older || page.next_cursor.is_none() || repeated_cursor {
         state.scan_before = None;
+        state.resume_since_ms = None;
         let messages = std::mem::take(&mut state.scan_messages);
         return (state, Ok(ChatSpaceOutcome::Ready(messages)));
     }
@@ -357,6 +451,30 @@ mod tests {
             in_inbox: false,
             visibility: MessageVisibility::Space,
         }
+    }
+
+    #[test]
+    fn a_further_resume_hint_keeps_in_progress_chat_page_state() {
+        let mut watch = ChatWatch::new(None);
+        watch.spaces.insert(
+            "myrlet".to_owned(),
+            SpaceState {
+                armed: true,
+                cursor: Some(SpaceMessageCursor {
+                    created_at_ms: 200,
+                    id: "msg_00000000000000000000000000000002".to_owned(),
+                }),
+                scan_before: Some("page-two-cursor".to_owned()),
+                scan_messages: vec![message(&["owner"])],
+                resume_since_ms: Some(100),
+            },
+        );
+        watch.resume_from_ms(50);
+        let state = watch.spaces.get("myrlet").unwrap();
+        assert_eq!(state.resume_since_ms, Some(50));
+        assert_eq!(state.scan_before.as_deref(), Some("page-two-cursor"));
+        assert_eq!(state.scan_messages.len(), 1);
+        assert!(watch.has_pending_resume());
     }
 
     #[test]

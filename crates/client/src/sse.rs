@@ -1,6 +1,6 @@
 //! Bounded incremental Server-Sent Events parsing for the Hub event stream.
 
-use protocol::HubEventEnvelope;
+use protocol::HubStreamEvent;
 
 use crate::error::ClientError;
 
@@ -108,12 +108,14 @@ impl SseParser {
     }
 }
 
-/// Decode a frame's `data` payload directly into a canonical Hub event, if it carries one.
-pub(crate) fn decode_hub_event(frame: &SseFrame) -> Result<Option<HubEventEnvelope>, ClientError> {
+/// Decode a frame's `data` payload directly into a canonical Hub stream event, if it carries one.
+pub(crate) fn decode_hub_stream_event(
+    frame: &SseFrame,
+) -> Result<Option<HubStreamEvent>, ClientError> {
     if frame.data.trim().is_empty() {
         return Ok(None);
     }
-    serde_json::from_str::<HubEventEnvelope>(&frame.data)
+    serde_json::from_str::<HubStreamEvent>(&frame.data)
         .map(Some)
         .map_err(|error| ClientError::Decode(format!("invalid Hub event: {error}")))
 }

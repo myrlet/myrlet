@@ -14,6 +14,33 @@ fn set_status(hub: &Hub, id: &str, status: &str) {
         .insert(id.to_string(), status.to_string());
 }
 
+fn set_event_frames(hub: &Hub, frames: Vec<Value>) {
+    *hub.event_frames.lock().unwrap() = Some(frames);
+}
+
+fn set_event_delay(hub: &Hub, delay: Duration) {
+    *hub.event_delay_ms.lock().unwrap() = Some(delay.as_millis() as u64);
+}
+
+fn set_stats_delay(hub: &Hub, delay: Duration) {
+    *hub.stats_delay.lock().unwrap() = Some(delay);
+}
+
+fn set_inbox_page_delay(hub: &Hub, delay: Duration) {
+    *hub.inbox_page_delay.lock().unwrap() = Some(delay);
+}
+
+fn set_inbox_page_failures(hub: &Hub, failures: usize) {
+    *hub.inbox_page_failures.lock().unwrap() = failures;
+}
+
+fn json_lines(output: &str) -> Vec<Value> {
+    output
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("watch output line is JSON"))
+        .collect()
+}
+
 fn event_requests(hub: &Hub) -> usize {
     hub.all()
         .iter()
@@ -500,6 +527,12 @@ async fn targeted_watch_usage_errors_never_reach_the_hub() {
             "100:msg_00000000000000000000000000000001",
         ],
         vec!["watch", "--until", "inbox", "--after", "not-a-cursor"],
+        vec!["watch", "--after-event", "1", "--until", "inbox"],
+        vec!["watch", "--after-event", "1", "--until", "idle"],
+        vec!["watch", "--after-event", "1", "--round", "1"],
+        vec!["watch", "VDEF9MW1430B91M0", "--after-event", "1"],
+        vec!["watch", "--after-event", "-1"],
+        vec!["watch", "--after-event", "abc"],
         vec![
             "watch",
             "VDEF9MW1430B91M0",
@@ -2583,5 +2616,1637 @@ async fn attention_watch_keeps_verifying_pending_failures_when_fleet_pages_retry
     assert_eq!(
         decision["terminal"],
         json!([{"id": newest, "kind": "execution", "status": "failed"}])
+    );
+}
+
+#[tokio::test]
+async fn global_watch_after_event_replays_from_the_requested_cursor() {
+    let hub = Hub::default();
+    set_event_frames(
+        &hub,
+        vec![
+            json!({"kind":"task.created","createdAtMs":10,"payload":{"taskId":"A"},"eventSeq":2,"epochId":"epoch-a"}),
+            json!({"kind":"task.updated","createdAtMs":11,"payload":{"taskId":"A"},"eventSeq":3,"epochId":"epoch-a"}),
+        ],
+    );
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(
+        &["--json", "watch", "--after-event", "1", "--limit", "1"],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let lines = json_lines(&out);
+    assert_eq!(lines.len(), 2, "{out}");
+    assert_eq!(lines[0]["type"], "snapshot");
+    assert_eq!(lines[1]["type"], "event");
+    assert_eq!(lines[1]["event"]["kind"], "task.created");
+    assert_eq!(lines[1]["event"]["eventSeq"], 2);
+    assert_eq!(lines[1]["event"]["epochId"], "epoch-a");
+    let event_paths: Vec<String> = hub
+        .all()
+        .into_iter()
+        .filter(|request| request.path.starts_with("/v1/events"))
+        .map(|request| request.path)
+        .collect();
+    assert_eq!(event_paths, vec!["/v1/events?after_event=1"]);
+}
+
+#[tokio::test]
+async fn global_watch_reconnect_resumes_from_the_last_event_seq_without_replays() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let (out, err) = ok(&["--json", "watch", "--limit", "3"], &url).await;
+    assert_eq!(err, "");
+    let lines = json_lines(&out);
+    assert_eq!(
+        lines.iter().map(|line| &line["type"]).collect::<Vec<_>>(),
+        ["snapshot", "event", "event", "snapshot", "event"]
+    );
+    let seqs: Vec<u64> = lines
+        .iter()
+        .filter(|line| line["type"] == "event")
+        .map(|line| line["event"]["eventSeq"].as_u64().unwrap())
+        .collect();
+    assert_eq!(seqs, vec![1, 2, 3], "no replayed event is delivered twice");
+    let event_paths: Vec<String> = hub
+        .all()
+        .into_iter()
+        .filter(|request| request.path.starts_with("/v1/events"))
+        .map(|request| request.path)
+        .collect();
+    assert_eq!(
+        event_paths,
+        vec!["/v1/events", "/v1/events?after_event=2&epoch=test-epoch"]
+    );
+}
+
+#[tokio::test]
+async fn attention_watch_resumes_after_event_and_wakes_on_a_replayed_failure() {
+    let hub = Hub::default();
+    let failed = "ABCDEFGHJKMNPQRS";
+    set_status(&hub, failed, "failed");
+    set_terminal_at_ms(&hub, failed, 50);
+    set_event_frames(
+        &hub,
+        vec![json!({
+            "kind": "task.lifecycle",
+            "createdAtMs": 50,
+            "payload": {"taskId": failed, "kind": "settle", "status": "failed"},
+            "eventSeq": 5,
+            "epochId": "epoch-resume",
+        })],
+    );
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "4",
+            "--until",
+            "attention",
+            "--timeout",
+            "5",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(
+        decision["terminal"],
+        json!([{"id": failed, "kind": "execution", "status": "failed"}])
+    );
+    assert_eq!(decision["eventSeq"], 5);
+    assert_eq!(decision["epochId"], "epoch-resume");
+    let event_path = hub
+        .all()
+        .into_iter()
+        .find(|request| request.path.starts_with("/v1/events"))
+        .expect("attention resume opens the event stream")
+        .path;
+    assert_eq!(event_path, "/v1/events?after_event=4");
+}
+
+#[tokio::test]
+async fn attention_watch_reports_resync_required_and_continues_polling() {
+    let hub = Hub::default();
+    set_event_frames(
+        &hub,
+        vec![json!({
+            "kind": "resyncRequired",
+            "createdAtMs": 70,
+            "payload": {
+                "resyncRequired": true,
+                "reason": "evicted",
+                "requestedAfterEvent": 1,
+                "currentEventSeq": 90,
+            },
+            "eventSeq": 90,
+            "epochId": "epoch-new",
+        })],
+    );
+    let url = start(hub.clone()).await;
+
+    let (code, out, err) = run(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "1",
+            "--until",
+            "attention",
+            "--timeout",
+            "1",
+        ],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(8u8), "{err}");
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "timeout");
+    assert_eq!(decision["resyncRequired"], true);
+    assert_eq!(decision["eventSeq"], 90);
+    assert_eq!(decision["epochId"], "epoch-new");
+}
+
+#[tokio::test]
+async fn settled_watch_resumes_after_event_and_wakes_on_a_replayed_settlement() {
+    let hub = Hub::default();
+    let id = "ABCDEFGHJKMNPQRS";
+    set_status(&hub, id, "idle");
+    hub.task_settled.lock().unwrap().insert(id.to_string(), 1);
+    set_event_frames(
+        &hub,
+        vec![json!({
+            "kind": "task.lifecycle",
+            "createdAtMs": 900,
+            "payload": {"taskId": id, "kind": "settle", "status": "idle"},
+            "eventSeq": 8,
+            "epochId": "epoch-settled",
+        })],
+    );
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "7",
+            "--until",
+            "settled",
+            "--timeout",
+            "5",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "round");
+    assert_eq!(decision["terminal"], json!([{"id": id, "round": 1}]));
+    assert_eq!(decision["eventSeq"], 8);
+    assert_eq!(decision["epochId"], "epoch-settled");
+}
+
+#[tokio::test]
+async fn any_watch_resumes_after_event_and_wakes_on_a_replayed_inbox_message() {
+    let hub = Hub::default();
+    let message_id = "msg_00000000000000000000000000000009";
+    set_inbox_messages(&hub, vec![inbox_message(message_id, 300, "new note")]);
+    set_event_frames(
+        &hub,
+        vec![json!({
+            "kind": "inbox.changed",
+            "createdAtMs": 300,
+            "payload": {},
+            "eventSeq": 10,
+            "epochId": "epoch-any",
+        })],
+    );
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "9",
+            "--until",
+            "any",
+            "--timeout",
+            "5",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "any");
+    assert_eq!(decision["messages"][0]["id"], message_id);
+    assert_eq!(decision["eventSeq"], 10);
+    assert_eq!(decision["epochId"], "epoch-any");
+}
+
+#[tokio::test]
+async fn attention_watch_resumes_after_event_and_wakes_on_a_replayed_chat_mention() {
+    let hub = Hub::default();
+    let mention_id = "msg_000000000000000000000000000000aa";
+    let baseline_id = "msg_000000000000000000000000000000bb";
+    set_spaces(&hub, vec![space_value("myrlet", "Myrlet")]);
+    set_chat_messages(
+        &hub,
+        vec![
+            chat_message(mention_id, "myrlet", 200, &["owner"]),
+            chat_message(baseline_id, "myrlet", 100, &["dev"]),
+        ],
+    );
+    set_event_frames(
+        &hub,
+        vec![json!({
+            "kind": "inbox.changed",
+            "createdAtMs": 200,
+            "payload": {},
+            "eventSeq": 6,
+            "epochId": "epoch-chat",
+        })],
+    );
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "5",
+            "--until",
+            "attention",
+            "--timeout",
+            "5",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(decision["chatMentions"][0]["id"], mention_id);
+    assert_eq!(decision["eventSeq"], 6);
+    assert_eq!(decision["epochId"], "epoch-chat");
+}
+
+#[tokio::test]
+async fn attention_resume_does_not_skip_a_second_event_during_a_delayed_check() {
+    let hub = Hub::default();
+    let first = "ABCDEFGHJKMNPQRS";
+    let second = "ABCDEFGHJKMNPQRT";
+    set_status(&hub, first, "failed");
+    set_terminal_at_ms(&hub, first, 50);
+    set_status(&hub, second, "failed");
+    set_terminal_at_ms(&hub, second, 60);
+    delay_task_read(&hub, first, Duration::from_millis(400));
+    set_event_frames(
+        &hub,
+        vec![
+            json!({
+                "kind": "task.lifecycle",
+                "createdAtMs": 50,
+                "payload": {"taskId": first, "kind": "settle", "status": "failed", "enteredFailed": true},
+                "eventSeq": 41,
+                "epochId": "epoch-a",
+            }),
+            json!({
+                "kind": "task.lifecycle",
+                "createdAtMs": 60,
+                "payload": {"taskId": second, "kind": "settle", "status": "failed", "enteredFailed": true},
+                "eventSeq": 42,
+                "epochId": "epoch-a",
+            }),
+        ],
+    );
+    let url = start(hub.clone()).await;
+
+    let (first_out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "40",
+            "--until",
+            "attention",
+            "--timeout",
+            "5",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let first_decision = parse_decision(&first_out);
+    assert_eq!(first_decision["outcome"], "attention");
+    assert_eq!(
+        first_decision["terminal"],
+        json!([{"id": first, "kind": "execution", "status": "failed"}])
+    );
+    assert_eq!(
+        first_decision["eventSeq"], 41,
+        "the decision cursor must stop at the confirmed event, not the queued second frame"
+    );
+
+    let (second_out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "41",
+            "--until",
+            "attention",
+            "--timeout",
+            "5",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let second_decision = parse_decision(&second_out);
+    assert_eq!(second_decision["outcome"], "attention");
+    assert_eq!(
+        second_decision["terminal"],
+        json!([{"id": second, "kind": "execution", "status": "failed"}])
+    );
+    assert_eq!(second_decision["eventSeq"], 42);
+}
+
+#[tokio::test]
+async fn attention_resume_retries_a_transient_task_read_failure() {
+    let hub = Hub::default();
+    let failed = "ABCDEFGHJKMNPQRS";
+    set_status(&hub, failed, "failed");
+    set_terminal_at_ms(&hub, failed, 50);
+    hub.scripted_retryable_errors
+        .lock()
+        .unwrap()
+        .insert(format!("GET /v1/tasks/{failed}"), 1);
+    set_event_frames(
+        &hub,
+        vec![json!({
+            "kind": "task.lifecycle",
+            "createdAtMs": 50,
+            "payload": {"taskId": failed, "kind": "settle", "status": "failed", "enteredFailed": true},
+            "eventSeq": 5,
+            "epochId": "epoch-retry",
+        })],
+    );
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "4",
+            "--until",
+            "attention",
+            "--timeout",
+            "5",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(
+        decision["terminal"],
+        json!([{"id": failed, "kind": "execution", "status": "failed"}])
+    );
+    assert_eq!(decision["eventSeq"], 5);
+    assert_eq!(
+        task_reads(&hub, failed),
+        2,
+        "a transient 503 retains the candidate and retries"
+    );
+}
+
+#[tokio::test]
+async fn settled_watch_resume_services_events_between_fleet_page_retries() {
+    let hub = Hub::default();
+    let id = "ABCDEFGHJKMNPQRS";
+    set_status(&hub, id, "idle");
+    hub.task_settled.lock().unwrap().insert(id.to_string(), 1);
+    set_fleet_tasks(
+        &hub,
+        vec![
+            fleet_task_summary(id, "idle", true, 0, 1),
+            fleet_task_summary("B1HVFTVC1MGC2PSK", "running", false, 0, 1),
+        ],
+    );
+    *hub.fleet_page_size.lock().unwrap() = Some(1);
+    *hub.fleet_page_failures.lock().unwrap() = 100;
+    set_event_delay(&hub, Duration::from_millis(200));
+    set_event_frames(
+        &hub,
+        vec![json!({
+            "kind": "task.lifecycle",
+            "createdAtMs": 900,
+            "payload": {"taskId": id, "kind": "settle", "status": "idle"},
+            "eventSeq": 5,
+            "epochId": "epoch-fleet",
+        })],
+    );
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "4",
+            "--until",
+            "settled",
+            "--timeout",
+            "4",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "round");
+    assert_eq!(decision["terminal"], json!([{"id": id, "round": 1}]));
+    assert_eq!(decision["eventSeq"], 5);
+    assert!(
+        task_list_reads(&hub) >= 2,
+        "the fleet scan was retrying a later page"
+    );
+}
+
+#[tokio::test]
+async fn any_watch_resume_enforces_the_inbox_cursor_and_retries_a_failed_page() {
+    let hub = Hub::default();
+    let old = "msg_00000000000000000000000000000001";
+    let boundary = "msg_00000000000000000000000000000002";
+    let mid = "msg_00000000000000000000000000000003";
+    let newest = "msg_00000000000000000000000000000004";
+    set_inbox_messages(
+        &hub,
+        vec![
+            inbox_message(newest, 250, "newest"),
+            inbox_message(mid, 200, "mid"),
+            inbox_message(boundary, 150, "cursor"),
+            inbox_message(old, 100, "old"),
+        ],
+    );
+    *hub.inbox_page_size.lock().unwrap() = Some(1);
+    set_inbox_page_failures(&hub, 2);
+    set_event_frames(
+        &hub,
+        vec![json!({
+            "kind": "inbox.changed",
+            "createdAtMs": 50,
+            "payload": {},
+            "eventSeq": 8,
+            "epochId": "epoch-any",
+        })],
+    );
+    let url = start(hub.clone()).await;
+    let cursor = format!("150:{boundary}");
+
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "7",
+            "--after",
+            cursor.as_str(),
+            "--until",
+            "any",
+            "--timeout",
+            "5",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "any");
+    let ids: Vec<&str> = decision["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        vec![newest, mid],
+        "the explicit cursor excludes itself and older rows: {decision}"
+    );
+    assert_eq!(
+        decision["inboxCursor"],
+        format!("250:{newest}"),
+        "a complete scan advances to the newest returned message"
+    );
+}
+
+#[tokio::test]
+async fn any_watch_resume_preserves_the_original_cursor_on_a_partial_page_timeout() {
+    let hub = Hub::default();
+    let boundary = "msg_00000000000000000000000000000012";
+    let newer = "msg_00000000000000000000000000000013";
+    let older = "msg_00000000000000000000000000000014";
+    set_inbox_messages(
+        &hub,
+        vec![
+            inbox_message(newer, 250, "newer"),
+            inbox_message(boundary, 150, "cursor"),
+            inbox_message(older, 100, "older"),
+        ],
+    );
+    *hub.inbox_page_size.lock().unwrap() = Some(1);
+    set_inbox_page_delay(&hub, Duration::from_secs(3));
+    set_event_frames(
+        &hub,
+        vec![json!({
+            "kind": "inbox.changed",
+            "createdAtMs": 50,
+            "payload": {},
+            "eventSeq": 8,
+            "epochId": "epoch-partial",
+        })],
+    );
+    let url = start(hub.clone()).await;
+    let cursor = format!("150:{boundary}");
+
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "7",
+            "--after",
+            cursor.as_str(),
+            "--until",
+            "any",
+            "--timeout",
+            "1",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "any", "{decision}");
+    assert_eq!(decision["messages"][0]["id"], newer);
+    assert_eq!(
+        decision["inboxCursor"], cursor,
+        "an incomplete later page keeps the original cursor so unseen rows are retried"
+    );
+    assert_eq!(
+        decision["eventSeq"], 7,
+        "the unfinished resume event stays ahead of the decision cursor"
+    );
+}
+
+#[tokio::test]
+async fn attention_watch_resumes_a_failed_task_once_and_ignores_its_later_finish() {
+    let hub = Hub::default();
+    let failed = "ABCDEFGHJKMNPQRS";
+    set_status(&hub, failed, "failed");
+    set_terminal_at_ms(&hub, failed, 50);
+    set_event_frames(
+        &hub,
+        vec![
+            json!({
+                "kind": "task.lifecycle",
+                "createdAtMs": 50,
+                "payload": {"taskId": failed, "kind": "settle", "status": "failed", "enteredFailed": true},
+                "eventSeq": 10,
+                "epochId": "epoch-failed",
+            }),
+            json!({
+                "kind": "task.lifecycle",
+                "createdAtMs": 70,
+                "payload": {"taskId": failed, "kind": "finish", "status": "failed", "enteredFailed": false},
+                "eventSeq": 11,
+                "epochId": "epoch-failed",
+            }),
+        ],
+    );
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "9",
+            "--until",
+            "attention",
+            "--timeout",
+            "5",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(decision["eventSeq"], 10);
+
+    let (code, out, err) = run(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "10",
+            "--until",
+            "attention",
+            "--timeout",
+            "1",
+        ],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(8u8), "{err}");
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "timeout");
+    assert_eq!(
+        decision["eventSeq"], 11,
+        "the later Finish is classified and acknowledged without waking attention"
+    );
+}
+
+#[tokio::test]
+async fn settled_watch_timeout_keeps_resync_required_and_the_event_cursor() {
+    let hub = Hub::default();
+    set_event_frames(
+        &hub,
+        vec![json!({
+            "kind": "resyncRequired",
+            "createdAtMs": 70,
+            "payload": {
+                "resyncRequired": true,
+                "reason": "evicted",
+                "requestedAfterEvent": 1,
+                "currentEventSeq": 90,
+            },
+            "eventSeq": 90,
+            "epochId": "epoch-settled-new",
+        })],
+    );
+    let url = start(hub.clone()).await;
+
+    let (code, out, err) = run(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "1",
+            "--until",
+            "settled",
+            "--timeout",
+            "1",
+        ],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(8u8), "{err}");
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "timeout");
+    assert_eq!(decision["resyncRequired"], true);
+    assert_eq!(decision["eventSeq"], 90);
+    assert_eq!(decision["epochId"], "epoch-settled-new");
+}
+
+#[tokio::test]
+async fn settled_watch_resume_retries_a_transient_settlement_read() {
+    let hub = Hub::default();
+    let id = "ABCDEFGHJKMNPQRS";
+    set_status(&hub, id, "idle");
+    hub.task_settled.lock().unwrap().insert(id.to_string(), 1);
+    hub.scripted_retryable_errors
+        .lock()
+        .unwrap()
+        .insert(format!("GET /v1/tasks/{id}"), 1);
+    set_event_frames(
+        &hub,
+        vec![json!({
+            "kind": "task.lifecycle",
+            "createdAtMs": 900,
+            "payload": {"taskId": id, "kind": "settle", "status": "idle"},
+            "eventSeq": 6,
+            "epochId": "epoch-settled-retry",
+        })],
+    );
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "5",
+            "--until",
+            "settled",
+            "--timeout",
+            "5",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "round");
+    assert_eq!(decision["terminal"], json!([{"id": id, "round": 1}]));
+    assert_eq!(decision["eventSeq"], 6);
+    assert_eq!(task_reads(&hub, id), 2);
+}
+
+#[tokio::test]
+async fn attention_resume_retries_a_transient_worker_list_failure() {
+    let hub = Hub::default();
+    let worker_id = "0000000000000004";
+    set_workers(&hub, vec![worker_entry(worker_id, false, "pending")]);
+    hub.scripted_retryable_errors
+        .lock()
+        .unwrap()
+        .insert("GET /v1/workers".to_string(), 1);
+    set_event_frames(
+        &hub,
+        vec![json!({
+            "kind": "worker.paired",
+            "createdAtMs": 50,
+            "payload": {"workerId": worker_id, "approval": "pending"},
+            "eventSeq": 6,
+            "epochId": "epoch-worker",
+        })],
+    );
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "5",
+            "--until",
+            "attention",
+            "--timeout",
+            "5",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(
+        decision["workers"],
+        json!([{"workerId": worker_id, "event": "pending_approval"}])
+    );
+    assert_eq!(decision["eventSeq"], 6);
+    assert!(
+        worker_reads(&hub) >= 2,
+        "a transient worker-list failure retains the replayed candidate"
+    );
+}
+
+#[tokio::test]
+async fn attention_resume_returns_confirmed_decision_after_one_bounded_poll_with_a_slow_space() {
+    let hub = Hub::default();
+    let message_id = "msg_0000000000000000000000000000a001";
+    set_spaces(&hub, vec![space_value("myrlet", "Myrlet")]);
+    set_chat_messages(&hub, Vec::new());
+    set_chat_delay(&hub, Duration::from_millis(1_500));
+    set_inbox_messages(&hub, vec![inbox_message(message_id, 200, "choose")]);
+    set_event_frames(
+        &hub,
+        vec![json!({
+            "kind": "inbox.changed",
+            "createdAtMs": 200,
+            "payload": {},
+            "eventSeq": 6,
+            "epochId": "epoch-slow",
+        })],
+    );
+    let url = start(hub.clone()).await;
+
+    let (out, err) = tokio::time::timeout(
+        Duration::from_secs(4),
+        ok(
+            &[
+                "--json",
+                "watch",
+                "--after-event",
+                "5",
+                "--until",
+                "attention",
+            ],
+            &url,
+        ),
+    )
+    .await
+    .expect("the confirmed decision must wake without waiting for the slow Space");
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(decision["messages"][0]["id"], message_id);
+    assert_eq!(
+        decision["eventSeq"], 5,
+        "the cursor stays before the unfinished Chat scan"
+    );
+}
+
+#[tokio::test]
+async fn attention_resume_checks_a_later_failure_while_a_slow_space_is_unfinished() {
+    let hub = Hub::default();
+    let message_id = "msg_0000000000000000000000000000a002";
+    let failed = "ABCDEFGHJKMNPQRS";
+    set_spaces(&hub, vec![space_value("myrlet", "Myrlet")]);
+    set_chat_messages(&hub, Vec::new());
+    set_chat_delay(&hub, Duration::from_millis(1_500));
+    set_inbox_messages(&hub, vec![inbox_message(message_id, 200, "choose")]);
+    set_status(&hub, failed, "failed");
+    set_terminal_at_ms(&hub, failed, 300);
+    set_event_frames(
+        &hub,
+        vec![
+            json!({
+                "kind": "inbox.changed",
+                "createdAtMs": 200,
+                "payload": {},
+                "eventSeq": 6,
+                "epochId": "epoch-slow-fail",
+            }),
+            json!({
+                "kind": "task.lifecycle",
+                "createdAtMs": 300,
+                "payload": {"taskId": failed, "kind": "settle", "status": "failed", "enteredFailed": true},
+                "eventSeq": 7,
+                "epochId": "epoch-slow-fail",
+            }),
+        ],
+    );
+    let url = start(hub.clone()).await;
+
+    let (out, err) = tokio::time::timeout(
+        Duration::from_secs(4),
+        ok(
+            &[
+                "--json",
+                "watch",
+                "--after-event",
+                "5",
+                "--until",
+                "attention",
+                "--timeout",
+                "5",
+            ],
+            &url,
+        ),
+    )
+    .await
+    .expect("the later failure must be reachable without waiting for the slow Space");
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(
+        decision["terminal"],
+        json!([{"id": failed, "kind": "execution", "status": "failed"}])
+    );
+    assert_eq!(decision["messages"][0]["id"], message_id);
+    assert_eq!(
+        decision["eventSeq"], 5,
+        "the cursor remains before the unfinished Chat work"
+    );
+}
+
+#[tokio::test]
+async fn any_watch_resume_explicit_cursor_scans_messages_older_than_the_first_replayed_hint() {
+    let hub = Hub::default();
+    let boundary = "msg_00000000000000000000000000000021";
+    let older = "msg_00000000000000000000000000000022";
+    let newer = "msg_00000000000000000000000000000023";
+    set_inbox_messages(
+        &hub,
+        vec![
+            inbox_message(newer, 300, "newest"),
+            inbox_message(older, 200, "missed-but-newer-than-cursor"),
+            inbox_message(boundary, 100, "cursor"),
+        ],
+    );
+    set_event_frames(
+        &hub,
+        vec![json!({
+            "kind": "inbox.changed",
+            "createdAtMs": 300,
+            "payload": {},
+            "eventSeq": 8,
+            "epochId": "epoch-skew",
+        })],
+    );
+    let url = start(hub.clone()).await;
+    let cursor = format!("100:{boundary}");
+
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "7",
+            "--after",
+            cursor.as_str(),
+            "--until",
+            "any",
+            "--timeout",
+            "5",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "any");
+    let ids: Vec<&str> = decision["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        vec![newer, older],
+        "the explicit cursor boundary includes messages newer than it even when older than the event"
+    );
+    assert_eq!(decision["inboxCursor"], format!("300:{newer}"));
+}
+
+#[tokio::test]
+async fn any_watch_resume_partial_replay_omits_an_unsafe_baseline_cursor_and_can_be_retried() {
+    let hub = Hub::default();
+    let newest = "msg_00000000000000000000000000000031";
+    let unseen = "msg_00000000000000000000000000000032";
+    set_inbox_messages(
+        &hub,
+        vec![
+            inbox_message(newest, 300, "newest"),
+            inbox_message(unseen, 200, "unseen"),
+        ],
+    );
+    *hub.inbox_page_size.lock().unwrap() = Some(1);
+    set_inbox_page_delay(&hub, Duration::from_secs(3));
+    set_event_delay(&hub, Duration::from_millis(200));
+    set_event_frames(
+        &hub,
+        vec![json!({
+            "kind": "inbox.changed",
+            "createdAtMs": 100,
+            "payload": {},
+            "eventSeq": 8,
+            "epochId": "epoch-partial-replay",
+        })],
+    );
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "7",
+            "--until",
+            "any",
+            "--timeout",
+            "1",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let first = parse_decision(&out);
+    assert_eq!(first["outcome"], "any");
+    assert_eq!(first["messages"][0]["id"], newest);
+    assert!(
+        first.get("inboxCursor").is_none(),
+        "a partial resume replay must not return the ordinary baseline cursor: {first}"
+    );
+    assert_eq!(
+        first["eventSeq"], 7,
+        "the unfinished replay event is not acknowledged"
+    );
+
+    set_inbox_page_delay(&hub, Duration::from_millis(0));
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "7",
+            "--until",
+            "any",
+            "--timeout",
+            "4",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let second = parse_decision(&out);
+    assert_eq!(second["outcome"], "any");
+    let ids: Vec<&str> = second["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["id"].as_str().unwrap())
+        .collect();
+    assert!(
+        ids.contains(&unseen),
+        "the retry must still see the row hidden behind the partial first scan: {second}"
+    );
+    assert_eq!(second["inboxCursor"], format!("300:{newest}"));
+}
+
+#[tokio::test]
+async fn settled_watch_delayed_stats_timeout_reports_a_received_resync_warning() {
+    let hub = Hub::default();
+    set_event_frames(
+        &hub,
+        vec![json!({
+            "kind": "resyncRequired",
+            "createdAtMs": 70,
+            "payload": {
+                "resyncRequired": true,
+                "reason": "evicted",
+                "requestedAfterEvent": 1,
+                "currentEventSeq": 90,
+            },
+            "eventSeq": 90,
+            "epochId": "epoch-resync-stats",
+        })],
+    );
+    set_stats_delay(&hub, Duration::from_secs(3));
+    let url = start(hub.clone()).await;
+
+    let (code, out, err) = run(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "1",
+            "--until",
+            "settled",
+            "--timeout",
+            "1",
+        ],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(8u8), "{err}");
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "timeout");
+    assert_eq!(decision["resyncRequired"], true);
+    assert_eq!(decision["eventSeq"], 90);
+    assert_eq!(decision["epochId"], "epoch-resync-stats");
+}
+
+#[tokio::test]
+async fn attention_resume_fast_space_releases_hold_and_next_wait_reaches_second_failure() {
+    let hub = Hub::default();
+    let first = "ABCDEFGHJKMNPQRS";
+    let second = "ABCDEFGHJKMNPQRT";
+    set_spaces(&hub, vec![space_value("myrlet", "Myrlet")]);
+    set_chat_messages(&hub, Vec::new());
+    set_inbox_messages(&hub, Vec::new());
+    set_status(&hub, first, "failed");
+    set_terminal_at_ms(&hub, first, 70);
+    set_status(&hub, second, "failed");
+    set_terminal_at_ms(&hub, second, 80);
+    set_event_frames(
+        &hub,
+        vec![
+            json!({
+                "kind": "inbox.changed",
+                "createdAtMs": 60,
+                "payload": {},
+                "eventSeq": 6,
+                "epochId": "epoch-fast",
+            }),
+            json!({
+                "kind": "task.lifecycle",
+                "createdAtMs": 70,
+                "payload": {"taskId": first, "kind": "settle", "status": "failed", "enteredFailed": true},
+                "eventSeq": 7,
+                "epochId": "epoch-fast",
+            }),
+            json!({
+                "kind": "task.lifecycle",
+                "createdAtMs": 80,
+                "payload": {"taskId": second, "kind": "settle", "status": "failed", "enteredFailed": true},
+                "eventSeq": 8,
+                "epochId": "epoch-fast",
+            }),
+        ],
+    );
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "5",
+            "--until",
+            "attention",
+            "--timeout",
+            "5",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(
+        decision["terminal"],
+        json!([{"id": first, "kind": "execution", "status": "failed"}])
+    );
+    assert_eq!(
+        decision["eventSeq"], 7,
+        "the fast Chat scan completes and releases the held cursor past A"
+    );
+    assert_eq!(decision["epochId"], "epoch-fast");
+
+    let cursor = decision["eventSeq"].as_u64().unwrap().to_string();
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            cursor.as_str(),
+            "--until",
+            "attention",
+            "--timeout",
+            "5",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(
+        decision["terminal"],
+        json!([{"id": second, "kind": "execution", "status": "failed"}])
+    );
+    assert_eq!(
+        decision["eventSeq"], 8,
+        "the next wait resumes from the first decision's actual cursor and reaches B"
+    );
+}
+
+#[tokio::test]
+async fn attention_resume_fast_paginated_chat_reaches_second_page_and_reaches_b_on_next_wait() {
+    let hub = Hub::default();
+    let first = "ABCDEFGHJKMNPQRS";
+    let second = "ABCDEFGHJKMNPQRT";
+    let peer_new = "msg_00000000000000000000000000000c01";
+    let peer_old = "msg_00000000000000000000000000000c02";
+    set_spaces(&hub, vec![space_value("myrlet", "Myrlet")]);
+    set_chat_page_size(&hub, 1);
+    set_chat_messages(
+        &hub,
+        vec![
+            chat_message(peer_new, "myrlet", 65, &["dev"]),
+            chat_message(peer_old, "myrlet", 55, &["dev"]),
+        ],
+    );
+    set_inbox_messages(&hub, Vec::new());
+    set_status(&hub, first, "failed");
+    set_terminal_at_ms(&hub, first, 70);
+    set_status(&hub, second, "failed");
+    set_terminal_at_ms(&hub, second, 80);
+    set_event_frames(
+        &hub,
+        vec![
+            json!({
+                "kind": "inbox.changed",
+                "createdAtMs": 60,
+                "payload": {},
+                "eventSeq": 6,
+                "epochId": "epoch-pages",
+            }),
+            json!({
+                "kind": "task.lifecycle",
+                "createdAtMs": 70,
+                "payload": {"taskId": first, "kind": "settle", "status": "failed", "enteredFailed": true},
+                "eventSeq": 7,
+                "epochId": "epoch-pages",
+            }),
+            json!({
+                "kind": "task.lifecycle",
+                "createdAtMs": 80,
+                "payload": {"taskId": second, "kind": "settle", "status": "failed", "enteredFailed": true},
+                "eventSeq": 8,
+                "epochId": "epoch-pages",
+            }),
+        ],
+    );
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "5",
+            "--until",
+            "attention",
+            "--timeout",
+            "5",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(
+        decision["terminal"],
+        json!([{"id": first, "kind": "execution", "status": "failed"}])
+    );
+    assert_eq!(
+        decision["eventSeq"], 7,
+        "both fast Chat pages finish before finalizing A"
+    );
+    assert!(
+        chat_reads(&hub, "myrlet") >= 2,
+        "the second Chat page must be read before finalizing"
+    );
+
+    let cursor = decision["eventSeq"].as_u64().unwrap().to_string();
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            cursor.as_str(),
+            "--until",
+            "attention",
+            "--timeout",
+            "5",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(
+        decision["terminal"],
+        json!([{"id": second, "kind": "execution", "status": "failed"}])
+    );
+    assert_eq!(decision["eventSeq"], 8);
+}
+
+#[tokio::test]
+async fn attention_resume_fast_paginated_chat_completes_before_a_second_space_mention_reaches_b() {
+    let hub = Hub::default();
+    let first = "ABCDEFGHJKMNPQRS";
+    let second = "ABCDEFGHJKMNPQRT";
+    let paginated = "alpha";
+    let mentioned = "myrlet";
+    let peer_new = "msg_00000000000000000000000000000f01";
+    let peer_old = "msg_00000000000000000000000000000f02";
+    let mention = "msg_00000000000000000000000000000f03";
+    set_spaces(
+        &hub,
+        vec![
+            space_value(paginated, "Alpha"),
+            space_value(mentioned, "Myrlet"),
+        ],
+    );
+    set_chat_page_size(&hub, 1);
+    set_chat_messages(
+        &hub,
+        vec![
+            chat_message(peer_new, paginated, 65, &["dev"]),
+            chat_message(peer_old, paginated, 55, &["dev"]),
+            chat_message(mention, mentioned, 60, &["owner"]),
+        ],
+    );
+    set_inbox_messages(&hub, Vec::new());
+    set_status(&hub, first, "failed");
+    set_terminal_at_ms(&hub, first, 70);
+    set_status(&hub, second, "failed");
+    set_terminal_at_ms(&hub, second, 80);
+    set_event_frames(
+        &hub,
+        vec![
+            json!({
+                "kind": "inbox.changed",
+                "createdAtMs": 60,
+                "payload": {},
+                "eventSeq": 6,
+                "epochId": "epoch-two-spaces",
+            }),
+            json!({
+                "kind": "task.lifecycle",
+                "createdAtMs": 70,
+                "payload": {"taskId": first, "kind": "settle", "status": "failed", "enteredFailed": true},
+                "eventSeq": 7,
+                "epochId": "epoch-two-spaces",
+            }),
+            json!({
+                "kind": "task.lifecycle",
+                "createdAtMs": 80,
+                "payload": {"taskId": second, "kind": "settle", "status": "failed", "enteredFailed": true},
+                "eventSeq": 8,
+                "epochId": "epoch-two-spaces",
+            }),
+        ],
+    );
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "5",
+            "--until",
+            "attention",
+            "--timeout",
+            "5",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(
+        decision["terminal"],
+        json!([{"id": first, "kind": "execution", "status": "failed"}])
+    );
+    assert_eq!(decision["chatMentions"].as_array().unwrap().len(), 1);
+    assert_eq!(decision["chatMentions"][0]["id"], mention);
+    assert_eq!(decision["chatMentions"][0]["spaceId"], mentioned);
+    assert_eq!(
+        decision["eventSeq"], 7,
+        "the paginated Space's continuation completes before the mention and A finalize"
+    );
+    assert!(
+        chat_reads(&hub, paginated) >= 2,
+        "the second page of the paginated Space must be read"
+    );
+    assert!(
+        hub.all().iter().any(|request| {
+            request
+                .path
+                .starts_with(&format!("/v1/spaces/{paginated}/messages?"))
+                && request.path.contains("before=")
+        }),
+        "the paginated Space must be followed through its before continuation"
+    );
+
+    let cursor = decision["eventSeq"].as_u64().unwrap().to_string();
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            cursor.as_str(),
+            "--until",
+            "attention",
+            "--timeout",
+            "5",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(
+        decision["terminal"],
+        json!([{"id": second, "kind": "execution", "status": "failed"}])
+    );
+    assert_eq!(
+        decision["eventSeq"], 8,
+        "the next wait resumes from the first decision's actual cursor and reaches B"
+    );
+}
+
+#[tokio::test]
+async fn attention_resume_stalled_chat_page_keeps_held_cursor_and_confirmed_mentions() {
+    let hub = Hub::default();
+    let failed = "ABCDEFGHJKMNPQRS";
+    let mention = "msg_00000000000000000000000000000d01";
+    let peer = "msg_00000000000000000000000000000d02";
+    set_spaces(&hub, vec![space_value("myrlet", "Myrlet")]);
+    set_chat_page_size(&hub, 1);
+    set_chat_page_delay(&hub, Duration::from_secs(5));
+    set_chat_messages(
+        &hub,
+        vec![
+            chat_message(mention, "myrlet", 65, &["owner"]),
+            chat_message(peer, "myrlet", 55, &["dev"]),
+        ],
+    );
+    set_inbox_messages(&hub, Vec::new());
+    set_status(&hub, failed, "failed");
+    set_terminal_at_ms(&hub, failed, 70);
+    set_event_frames(
+        &hub,
+        vec![
+            json!({
+                "kind": "inbox.changed",
+                "createdAtMs": 60,
+                "payload": {},
+                "eventSeq": 6,
+                "epochId": "epoch-stall-page",
+            }),
+            json!({
+                "kind": "task.lifecycle",
+                "createdAtMs": 70,
+                "payload": {"taskId": failed, "kind": "settle", "status": "failed", "enteredFailed": true},
+                "eventSeq": 7,
+                "epochId": "epoch-stall-page",
+            }),
+        ],
+    );
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "5",
+            "--until",
+            "attention",
+            "--timeout",
+            "4",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(
+        decision["terminal"],
+        json!([{"id": failed, "kind": "execution", "status": "failed"}])
+    );
+    assert_eq!(
+        decision["chatMentions"][0]["id"], mention,
+        "a mention buffered on the completed first page survives a stalled second page"
+    );
+    assert_eq!(
+        decision["eventSeq"], 5,
+        "the genuinely stalled Chat scan keeps the held safe cursor"
+    );
+}
+
+#[tokio::test]
+async fn attention_resume_confirmed_match_is_not_lost_to_deadline_with_delayed_stats() {
+    let hub = Hub::default();
+    let failed = "ABCDEFGHJKMNPQRS";
+    set_spaces(&hub, vec![space_value("myrlet", "Myrlet")]);
+    set_chat_messages(&hub, Vec::new());
+    set_inbox_messages(&hub, Vec::new());
+    set_status(&hub, failed, "failed");
+    set_terminal_at_ms(&hub, failed, 70);
+    set_stats_delay(&hub, Duration::from_millis(200));
+    set_event_frames(
+        &hub,
+        vec![
+            json!({
+                "kind": "inbox.changed",
+                "createdAtMs": 60,
+                "payload": {},
+                "eventSeq": 6,
+                "epochId": "epoch-deadline",
+            }),
+            json!({
+                "kind": "task.lifecycle",
+                "createdAtMs": 70,
+                "payload": {"taskId": failed, "kind": "settle", "status": "failed", "enteredFailed": true},
+                "eventSeq": 7,
+                "epochId": "epoch-deadline",
+            }),
+        ],
+    );
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "5",
+            "--until",
+            "attention",
+            "--timeout",
+            "1",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(
+        decision["terminal"],
+        json!([{"id": failed, "kind": "execution", "status": "failed"}])
+    );
+    assert_eq!(
+        decision["eventSeq"], 7,
+        "the fast post-arm poll completes and releases the held cursor"
+    );
+}
+
+#[tokio::test]
+async fn attention_resume_confirmed_match_wins_deadline_with_slow_chat_and_delayed_stats() {
+    let hub = Hub::default();
+    let failed = "ABCDEFGHJKMNPQRS";
+    let mention = "msg_00000000000000000000000000000e01";
+    let peer = "msg_00000000000000000000000000000e02";
+    set_spaces(&hub, vec![space_value("myrlet", "Myrlet")]);
+    set_chat_page_size(&hub, 1);
+    set_chat_page_delay(&hub, Duration::from_secs(2));
+    set_chat_messages(
+        &hub,
+        vec![
+            chat_message(mention, "myrlet", 65, &["owner"]),
+            chat_message(peer, "myrlet", 55, &["dev"]),
+        ],
+    );
+    set_inbox_messages(&hub, Vec::new());
+    set_status(&hub, failed, "failed");
+    set_terminal_at_ms(&hub, failed, 70);
+    set_stats_delay(&hub, Duration::from_millis(200));
+    set_event_frames(
+        &hub,
+        vec![
+            json!({
+                "kind": "inbox.changed",
+                "createdAtMs": 60,
+                "payload": {},
+                "eventSeq": 6,
+                "epochId": "epoch-deadline-slow",
+            }),
+            json!({
+                "kind": "task.lifecycle",
+                "createdAtMs": 70,
+                "payload": {"taskId": failed, "kind": "settle", "status": "failed", "enteredFailed": true},
+                "eventSeq": 7,
+                "epochId": "epoch-deadline-slow",
+            }),
+        ],
+    );
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "5",
+            "--until",
+            "attention",
+            "--timeout",
+            "1",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(
+        decision["terminal"],
+        json!([{"id": failed, "kind": "execution", "status": "failed"}])
+    );
+    assert_eq!(
+        decision["chatMentions"][0]["id"], mention,
+        "confirmed mentions from the completed first page are retained at the deadline"
+    );
+    assert_eq!(
+        decision["eventSeq"], 5,
+        "an unfinished Chat scan at the deadline returns attention with the held cursor"
     );
 }

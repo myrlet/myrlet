@@ -194,6 +194,19 @@ pub struct WatchDecision {
     /// Why the condition can no longer occur; present only for `unavailable`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Last Hub stream position observed by a `--after-event` resume wait.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_seq: Option<u64>,
+    /// Hub stream epoch carried by the last observed event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epoch_id: Option<String>,
+    /// Whether the resumed stream reported that incremental replay was unavailable.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub resync_required: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl WatchDecision {
@@ -215,6 +228,9 @@ impl WatchDecision {
             workers: Vec::new(),
             inbox_cursor: None,
             reason: None,
+            event_seq: None,
+            epoch_id: None,
+            resync_required: false,
         }
     }
 
@@ -229,6 +245,9 @@ impl WatchDecision {
             workers: Vec::new(),
             inbox_cursor,
             reason: None,
+            event_seq: None,
+            epoch_id: None,
+            resync_required: false,
         }
     }
 
@@ -247,6 +266,9 @@ impl WatchDecision {
             workers: Vec::new(),
             inbox_cursor,
             reason: None,
+            event_seq: None,
+            epoch_id: None,
+            resync_required: false,
         }
     }
 
@@ -267,6 +289,9 @@ impl WatchDecision {
             workers,
             inbox_cursor,
             reason: None,
+            event_seq: None,
+            epoch_id: None,
+            resync_required: false,
         }
     }
 
@@ -282,6 +307,9 @@ impl WatchDecision {
             workers: Vec::new(),
             inbox_cursor: None,
             reason: Some(reason),
+            event_seq: None,
+            epoch_id: None,
+            resync_required: false,
         }
     }
 
@@ -296,6 +324,9 @@ impl WatchDecision {
             workers: Vec::new(),
             inbox_cursor: None,
             reason: None,
+            event_seq: None,
+            epoch_id: None,
+            resync_required: false,
         }
     }
 
@@ -382,6 +413,15 @@ pub fn watch_decision<W: Write>(
     }
     if let Some(reason) = &decision.reason {
         writeln!(out, "reason: {}", sanitize_terminal(reason))?;
+    }
+    if let Some(sequence) = decision.event_seq {
+        writeln!(out, "eventSeq: {sequence}")?;
+    }
+    if let Some(epoch) = &decision.epoch_id {
+        writeln!(out, "epochId: {}", sanitize_terminal(epoch))?;
+    }
+    if decision.resync_required {
+        writeln!(out, "resyncRequired: true")?;
     }
     let remaining = if decision.remaining.is_empty() {
         "none".to_string()

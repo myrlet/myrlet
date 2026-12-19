@@ -43,7 +43,7 @@ In the Web UI, open a held Task and check **Blockers** for the condition each up
 
 For Prometheus scraping, `GET /metrics` returns a read-only text exposition with online Workers, per-status Task gauges, cumulative finished/failed Tasks, cumulative Rounds, and token counters. It uses the same Owner/Admin credential as `myrlet stats` (for example an Admin CLI bearer token via `Authorization: Bearer` or a Prometheus `bearer_token_file`), and carries no Task or Worker identifiers, per-entity labels, titles, prompts, paths, or secrets; the only label is the fixed `status` token on `myrlet_tasks`.
 
-Subscribe with `myrlet --json watch`. Refresh the Snapshot and visible Tasks on every connection. SSE hints may be lost. Read current state over HTTP before acting.
+Subscribe with `myrlet --json watch`. Refresh the Snapshot and visible Tasks on every connection. Events carry `eventSeq` and `epochId`; the CLI resumes reconnects from the last sequence, and `--after-event <seq>` replays retained missed events, while `resyncRequired` means the gap exceeded the in-memory ring or the Hub restarted. Re-read current state over HTTP before acting.
 
 Task and Round changes publish a `task.lifecycle` invalidation hint. Treat it as a signal to reread the Task and `rounds`; it is not a durable event log, carries no payload for replay, and a missed hint changes nothing about the stored facts.
 

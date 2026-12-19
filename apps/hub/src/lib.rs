@@ -5,6 +5,7 @@ mod chat_rate;
 mod config;
 mod control_relay;
 mod error;
+mod event_stream;
 mod http;
 mod local_admin;
 mod maintenance;
@@ -21,6 +22,7 @@ use tokio::net::TcpListener;
 
 pub use config::HubConfig;
 pub use error::ConfigError;
+pub use event_stream::{EventBroadcaster, LIVE_CAPACITY, REPLAY_CAPACITY};
 pub use http::build_router;
 pub use state::HubState;
 pub use wakeup::spawn_wakeup_loop;

@@ -118,13 +118,43 @@ pub struct GlobalSnapshot {
     pub tasks: Vec<SnapshotTaskSummary>,
 }
 
-/// One invalidation hint on the Hub SSE event stream.
+/// One invalidation hint produced by the store or Hub.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HubEventEnvelope {
     pub kind: String,
     pub created_at_ms: i64,
     pub payload: Value,
+}
+
+/// Wire kind of the explicit resynchronization hint on the Hub event stream.
+pub const EVENT_RESYNC_REQUIRED: &str = "resyncRequired";
+
+/// One positioned event delivered on the Hub SSE event stream.
+///
+/// `event_seq` increases monotonically within one Hub process; `epoch_id` changes whenever
+/// the Hub restarts, so a client can tell a replay cursor apart from a new stream epoch.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubStreamEvent {
+    pub kind: String,
+    pub created_at_ms: i64,
+    pub payload: Value,
+    pub event_seq: u64,
+    pub epoch_id: String,
+}
+
+impl HubStreamEvent {
+    /// Wrap one event with its stream position.
+    pub fn new(envelope: HubEventEnvelope, event_seq: u64, epoch_id: String) -> Self {
+        Self {
+            kind: envelope.kind,
+            created_at_ms: envelope.created_at_ms,
+            payload: envelope.payload,
+            event_seq,
+            epoch_id,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -243,6 +273,28 @@ mod tests {
         assert_eq!(value["payload"]["taskId"], "ABCDEFGHJKMNPQRS");
         assert_eq!(
             serde_json::from_value::<HubEventEnvelope>(value).unwrap(),
+            event
+        );
+    }
+
+    #[test]
+    fn stream_event_adds_event_seq_and_epoch_id_to_the_wire_shape() {
+        let event = HubStreamEvent::new(
+            HubEventEnvelope {
+                kind: "task.updated".into(),
+                created_at_ms: 1_764_070_000_900,
+                payload: serde_json::json!({ "taskId": "ABCDEFGHJKMNPQRS" }),
+            },
+            7,
+            "epoch-1".into(),
+        );
+        let value = serde_json::to_value(&event).unwrap();
+        assert_eq!(value["kind"], "task.updated");
+        assert_eq!(value["createdAtMs"], 1_764_070_000_900_i64);
+        assert_eq!(value["eventSeq"], 7);
+        assert_eq!(value["epochId"], "epoch-1");
+        assert_eq!(
+            serde_json::from_value::<HubStreamEvent>(value).unwrap(),
             event
         );
     }
