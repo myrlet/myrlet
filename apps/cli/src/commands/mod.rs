@@ -25,6 +25,7 @@ mod download;
 mod export;
 mod inbox;
 mod local;
+mod mcp;
 mod password;
 mod prompts;
 mod roles;
@@ -84,6 +85,19 @@ pub async fn execute_with_stdin<W: Write, E: Write>(
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<(), CliError> {
+    if matches!(command, Command::Mcp) {
+        return match stdin_line {
+            Some(text) => {
+                let reader =
+                    tokio::io::BufReader::new(std::io::Cursor::new(text.as_bytes().to_vec()));
+                mcp::serve(reader, env, stdout, stderr).await
+            }
+            None => {
+                let reader = tokio::io::BufReader::new(tokio::io::stdin());
+                mcp::serve(reader, env, stdout, stderr).await
+            }
+        };
+    }
     if let Some(create_only) = command.web_password() {
         return auth::run_web_password(env, create_only, json, stdout);
     }

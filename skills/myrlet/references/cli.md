@@ -104,6 +104,12 @@ myrlet submit --title 'Review PR #123' --prompt "$(myrlet show prompt:review)"
 
 Reserved or malformed IDs such as `prompt:space` or `prompt:space:` are usage errors. `prompt:hub`, `prompt:space:<id>`, and `prompt:worker:<id>` remain the three scoped IDs.
 
+## MCP server
+
+| Command | Credential | Purpose |
+| --- | --- | --- |
+| `myrlet mcp` | The same Worker, Owner, or Admin credential selection as other Hub commands | Run a built-in stdio MCP JSON-RPC 2.0 server for MCP clients. It reuses the shared `client` crate and existing Hub authorization to expose `myrlet_list_tasks`, `myrlet_show_task`, `myrlet_submit_task`, `myrlet_append_task`, `myrlet_close_task`, `myrlet_cancel_task`, `myrlet_retry_task`, `myrlet_chat_post`, `myrlet_chat_list`, `myrlet_list_messages`, `myrlet_answer_message`, `myrlet_show_doc`, `myrlet_update_doc`, `myrlet_watch_attention`, `myrlet_stats`, `myrlet_list_workers`, and `myrlet_list_roles`. Standard input carries newline-delimited JSON-RPC requests; standard output carries only protocol frames and diagnostics go to standard error. Tool failures return MCP `isError: true` results; unknown tools are JSON-RPC Invalid Params errors. No new Hub route, permission, or credential type is added |
+
 ## Task coordination
 
 | Command | Credential | Purpose |
