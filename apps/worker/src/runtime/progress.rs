@@ -392,8 +392,12 @@ mod tests {
             request_id: None,
             result_text: None,
             usage: None,
+            tool_duration_ms: None,
+            tool_call_count: None,
+            tool_error_count: None,
             result_pending: false,
             usage_pending: false,
+            tool_pending: false,
         });
         let round = record.open_round().unwrap().number;
         assert!(record

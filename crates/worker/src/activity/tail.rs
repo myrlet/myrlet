@@ -17,13 +17,13 @@
 //! soon as complete lines are seen; that offset is only a candidate checkpoint. Persist it only
 //! after all read entries have been accepted, so a failed upload is retried from the same place.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
 use protocol::{ActivityItem, ActivityStatus, TaskId};
 
-use super::{ActivityEvent, ActivityParser, RunFacts};
+use super::{ActivityEvent, ActivityParser, RoundToolMetrics, RunFacts};
 use crate::HarnessKind;
 
 mod boundaries;
@@ -34,7 +34,7 @@ mod reader;
 pub use boundaries::RoundBoundaryStore;
 pub use checkpoint::{
     load_activity_checkpoint, save_activity_checkpoint, ActivityCheckpoint, ActivityRoundCollector,
-    PendingCorrelation, TerminalCorrelation,
+    PendingCorrelation, RoundToolMetricEntry, TerminalCorrelation,
 };
 pub use reader::process_output;
 
@@ -87,6 +87,8 @@ pub struct ActivityTailer {
     terminal: HashSet<String>,
     /// Immutable Round collectors from the execution boundary, persisted in the checkpoint.
     round_collectors: Vec<ActivityRoundCollector>,
+    /// Completed tool-call counters per Round, from `toolCall` status transitions.
+    tool_metrics: BTreeMap<u32, RoundToolMetrics>,
     /// The Task this tailer belongs to, when bound; collectors for another Task are ignored.
     task_id: Option<TaskId>,
     /// Optional live boundary store published by the serialized driver.
@@ -107,6 +109,7 @@ impl ActivityTailer {
             open: HashMap::new(),
             terminal: HashSet::new(),
             round_collectors: Vec::new(),
+            tool_metrics: BTreeMap::new(),
             task_id: None,
             shared_boundaries: None,
             offset: 0,
@@ -129,6 +132,7 @@ impl ActivityTailer {
             facts,
             parser_state,
             rounds,
+            tool_metrics,
         } = checkpoint;
         let restored = offset > 0
             || next_seq > 0
@@ -168,6 +172,19 @@ impl ActivityTailer {
         self.open = open;
         self.terminal = terminal;
         self.round_collectors = rounds;
+        self.tool_metrics = tool_metrics
+            .into_iter()
+            .map(|entry| {
+                (
+                    entry.round_number,
+                    RoundToolMetrics {
+                        duration_ms: entry.duration_ms,
+                        call_count: entry.call_count,
+                        error_count: entry.error_count,
+                    },
+                )
+            })
+            .collect();
         self.offset = offset;
         self.oversized_scan = None;
         self.next_seq = next_seq;
@@ -298,6 +315,64 @@ impl ActivityTailer {
             facts: self.parser.facts().clone(),
             parser_state: self.parser.state(),
             rounds: self.round_collectors.clone(),
+            tool_metrics: self
+                .tool_metrics
+                .iter()
+                .map(|(round_number, metrics)| RoundToolMetricEntry {
+                    round_number: *round_number,
+                    duration_ms: metrics.duration_ms,
+                    call_count: metrics.call_count,
+                    error_count: metrics.error_count,
+                })
+                .collect(),
+        }
+    }
+
+    /// Tool-call metrics for every closed Round whose observed byte range has been fully
+    /// parsed. A closed Round with no completed tool call reports an observed zero.
+    pub fn settled_tool_metrics(&mut self) -> Vec<(u32, RoundToolMetrics)> {
+        self.sync_boundaries();
+        let mut out = Vec::new();
+        for collector in &self.round_collectors {
+            if self
+                .task_id
+                .as_ref()
+                .is_some_and(|task_id| *task_id != collector.task_id)
+            {
+                continue;
+            }
+            let Some(end_offset) = collector.end_offset else {
+                continue;
+            };
+            if self.offset < end_offset {
+                continue;
+            }
+            out.push((
+                collector.round_number,
+                self.tool_metrics
+                    .get(&collector.round_number)
+                    .copied()
+                    .unwrap_or_default(),
+            ));
+        }
+        out.sort_by_key(|(round_number, _)| *round_number);
+        out
+    }
+
+    /// Record a completed tool-call item against the Round that covered its completion
+    /// byte offset. A tool completion outside every closed or open Round contributes
+    /// nothing; unknown native duration contributes zero duration but still counts.
+    fn record_completed_tool(&mut self, offset: u64, data: &protocol::ToolCallData) {
+        let Some(round_number) = self.round_at(offset) else {
+            return;
+        };
+        let entry = self.tool_metrics.entry(round_number).or_default();
+        entry.call_count = entry.call_count.saturating_add(1);
+        if data.is_error == Some(true) {
+            entry.error_count = entry.error_count.saturating_add(1);
+        }
+        if let Some(duration_ms) = data.duration_ms {
+            entry.duration_ms = entry.duration_ms.saturating_add(duration_ms);
         }
     }
 
@@ -446,6 +521,11 @@ impl ActivityTailer {
             let status = event.status;
             let item = self.to_item(event, seq, round_number);
             self.track_open(key, status, &item);
+            if let protocol::ActivityData::ToolCall(data) = &item.data {
+                if data.status == ActivityStatus::Completed {
+                    self.record_completed_tool(offset, data);
+                }
+            }
             match positions.get(&seq) {
                 Some(index) => batch.items[*index] = item,
                 None => {

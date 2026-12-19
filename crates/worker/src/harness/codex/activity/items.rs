@@ -197,7 +197,7 @@ impl CodexParser {
                         truncated,
                         original_bytes,
                         is_error: command_is_error(item),
-                        duration_ms: item.get("durationMs").and_then(Value::as_u64),
+                        duration_ms: tool_duration_ms(item),
                         progress: previous_tool.and_then(|data| data.progress.clone()),
                     },
                 )
@@ -216,7 +216,7 @@ impl CodexParser {
                         truncated: None,
                         original_bytes: None,
                         is_error: native_tool_is_error(item),
-                        duration_ms: item.get("durationMs").and_then(Value::as_u64),
+                        duration_ms: tool_duration_ms(item),
                         progress: previous_tool.and_then(|data| data.progress.clone()),
                     },
                 )
@@ -248,7 +248,7 @@ impl CodexParser {
                     Some(key),
                     p::ToolCallData {
                         status,
-                        duration_ms: item.get("durationMs").and_then(Value::as_u64),
+                        duration_ms: tool_duration_ms(item),
                         is_error: mcp_tool_is_error(item),
                         progress: previous_tool.and_then(|data| data.progress.clone()),
                         name,
@@ -441,7 +441,7 @@ fn generic_tool(
         key,
         p::ToolCallData {
             status,
-            duration_ms: item.get("durationMs").and_then(Value::as_u64),
+            duration_ms: tool_duration_ms(item),
             is_error: item.get("is_error").and_then(Value::as_bool),
             progress: None,
             name,
@@ -452,6 +452,15 @@ fn generic_tool(
             original_bytes: None,
         },
     )
+}
+
+fn tool_duration_ms(item: &Map<String, Value>) -> Option<u64> {
+    item.get("durationMs").and_then(Value::as_u64).or_else(|| {
+        crate::activity::elapsed_ms(
+            crate::activity::time::field_ms(item, "startedAtMs"),
+            crate::activity::time::field_ms(item, "completedAtMs"),
+        )
+    })
 }
 
 fn prior_output(previous: Option<&p::ToolCallData>) -> (Option<String>, Option<bool>, Option<u64>) {

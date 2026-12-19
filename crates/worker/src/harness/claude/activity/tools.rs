@@ -58,10 +58,8 @@ impl ClaudeParser {
             return;
         };
         let pending = self.tools.remove(id);
-        let timestamp_ms = pending
-            .as_ref()
-            .and_then(|pending| pending.timestamp_ms)
-            .or(timestamp);
+        let started_ms = pending.as_ref().and_then(|pending| pending.timestamp_ms);
+        let timestamp_ms = started_ms.or(timestamp);
         let mut data = pending.map(|pending| pending.data).unwrap_or_else(|| {
             let name =
                 first_string(block, &["tool_name", "name"]).unwrap_or_else(|| "unknown".into());
@@ -83,6 +81,9 @@ impl ClaudeParser {
         data.truncated = None;
         data.original_bytes = None;
         data.is_error = block.get("is_error").and_then(Value::as_bool);
+        if data.duration_ms.is_none() {
+            data.duration_ms = crate::activity::elapsed_ms(started_ms, timestamp);
+        }
         let mut event = tool_call_event(Some(format!("tool:{id}")), data);
         event.timestamp_ms = timestamp_ms;
         tag(&mut event, "user", Some("tool_result"), Some(id.into()));

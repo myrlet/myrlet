@@ -54,6 +54,20 @@ pub struct ActivityCheckpoint {
     /// Immutable Round collectors persisted with their observed byte intervals.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rounds: Vec<ActivityRoundCollector>,
+    /// Per-Round completed tool-call counters accumulated from toolCall Activity events.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_metrics: Vec<RoundToolMetricEntry>,
+}
+
+/// One Round's persisted tool-call counters. Unknown stays absent; an observed zero stays
+/// zero. Only completed tool calls contribute.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RoundToolMetricEntry {
+    pub round_number: u32,
+    pub duration_ms: u64,
+    pub call_count: u64,
+    pub error_count: u64,
 }
 
 /// One started-but-unpaired logical item with its last observed wire payload, so a
@@ -84,6 +98,7 @@ impl ActivityCheckpoint {
             facts: RunFacts::default(),
             parser_state: None,
             rounds: Vec::new(),
+            tool_metrics: Vec::new(),
         }
     }
 }

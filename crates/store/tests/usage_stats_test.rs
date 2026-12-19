@@ -150,7 +150,45 @@ fn empty_database_is_zero_safe() {
     );
     assert_eq!(stats.tokens.input_tokens, None);
     assert_eq!(stats.tokens.cache_hit_rate, None, "no zero denominator");
+    assert_eq!(stats.rounds.tool_duration_ms, None);
+    assert_eq!(stats.rounds.tool_latency_share, None);
+    assert_eq!(stats.rounds.tool_error_rate, None);
     assert!(stats.workers.is_empty());
+}
+
+#[test]
+fn tool_metrics_aggregate_over_settled_reported_rounds_only() {
+    let conn = in_memory_connection().unwrap();
+    seed(&conn);
+    conn.execute(
+        "UPDATE task_rounds SET tool_duration_ms = 2500, tool_call_count = 4, \
+         tool_error_count = 1 WHERE task_id = 'T000000000000001' AND number = 1",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE task_rounds SET tool_duration_ms = 1500, tool_call_count = 2, \
+         tool_error_count = 1 WHERE task_id = 'T000000000000002' AND number = 1",
+        [],
+    )
+    .unwrap();
+    // An open Round carrying a value is not a settled Round observation.
+    conn.execute(
+        "UPDATE task_rounds SET tool_duration_ms = 2000, tool_call_count = 1, \
+         tool_error_count = 0 WHERE task_id = 'T000000000000002' AND number = 2",
+        [],
+    )
+    .unwrap();
+
+    let stats =
+        store::usage_stats::usage_stats(&conn, &UsageStatsQuery::default(), T0 + 9_000).unwrap();
+    assert_eq!(stats.rounds.tool_duration_ms, Some(4_000));
+    assert_eq!(stats.rounds.tool_call_count, Some(6));
+    assert_eq!(stats.rounds.tool_error_count, Some(2));
+    let share = stats.rounds.tool_latency_share.expect("latency share");
+    assert!((share - 4_000.0 / 13_000.0).abs() < 1e-9, "{share}");
+    let rate = stats.rounds.tool_error_rate.expect("error rate");
+    assert!((rate - 2.0 / 6.0).abs() < 1e-9, "{rate}");
 }
 
 #[test]

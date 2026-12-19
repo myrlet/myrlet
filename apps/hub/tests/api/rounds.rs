@@ -389,6 +389,46 @@ async fn a_non_harness_worker_reports_rounds_without_native_turns() {
         "the Round Result is Round-owned"
     );
     assert!(detail.1["usage"].is_null(), "unknown usage is not zero");
+    assert!(detail.1.get("toolDurationMs").is_none());
+
+    let tools = json!({
+        "observedAtMs": 2_000,
+        "toolDurationMs": 1,
+        "toolCallCount": 2,
+        "toolErrorCount": 1
+    });
+    let (status, body) = hub
+        .post_worker(
+            &format!("/v1/worker/tasks/{task_id}/rounds/1/result"),
+            &credential,
+            &connection,
+            &tools.to_string(),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let detail = hub
+        .get_admin(&format!("/v1/tasks/{task_id}/rounds/1"))
+        .await;
+    assert_eq!(detail.1["toolDurationMs"], 1);
+    assert_eq!(detail.1["toolCallCount"], 2);
+    assert_eq!(detail.1["toolErrorCount"], 1);
+    assert_eq!(detail.1["result"], "done", "absent text leaves Result");
+
+    let invalid = json!({
+        "observedAtMs": 2_001,
+        "toolDurationMs": 1_000,
+        "toolCallCount": 1,
+        "toolErrorCount": 0
+    });
+    let (status, _) = hub
+        .post_worker(
+            &format!("/v1/worker/tasks/{task_id}/rounds/1/result"),
+            &credential,
+            &connection,
+            &invalid.to_string(),
+        )
+        .await;
+    assert_eq!(status, 400, "tool duration cannot exceed the settled Round");
 
     let scoped = hub
         .get_admin(&format!("/v1/tasks/{task_id}/activity"))

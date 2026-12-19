@@ -40,6 +40,7 @@ pub enum Report {
         task_id: String,
         connection_id: Option<String>,
         seq: u64,
+        observed_at_ms: i64,
         event: LifecycleEvent,
     },
     Result {
@@ -68,11 +69,14 @@ pub enum Report {
     },
     /// One `GET .../result` comparison read.
     ReadResult { task_id: String },
-    /// One Round Result / Usage report.
+    /// One Round Result / Usage / tool-metric report.
     RoundResult {
         task_id: String,
         text: Option<String>,
         usage: bool,
+        tool_duration_ms: Option<u64>,
+        tool_call_count: Option<u64>,
+        tool_error_count: Option<u64>,
     },
     /// One confirmed compressed stdout archive, with the declared uncompressed facts.
     Archive {

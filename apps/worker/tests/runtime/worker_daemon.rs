@@ -282,6 +282,7 @@ async fn reporter_fences_progress_and_finish_with_the_connection_token() {
             connection_id: Some(connection),
             seq: 1,
             event: protocol::LifecycleEvent::Finish,
+            ..
         } if task_id == "Q8DVKZVVB8V065P9" && connection == CONNECTION_ID
     ));
     assert_eq!(receipt.task_id, task_id);

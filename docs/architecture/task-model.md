@@ -119,7 +119,7 @@ A Round is a durable child record of a Task, not a separately scheduled resource
 - **Dependency boundary**: only a durable settlement with reason `idle` satisfies `condition: idle`. A settlement with reason `interrupted` does not satisfy or promote an Idle dependency, even though the Task status becomes `idle`; a `terminated` settlement becomes terminal `failed` and leaves all dependents `held`.
 - **Round Result**: optional text stored on the Round itself, not an Activity row. It is null when no result was reported. Settlement never depends on producing it, and Activity failure cannot change it.
 - **Progress**: one latest snapshot per Round; step indices are Round-local. Missing Progress leaves the step plan unknown.
-- **Usage**: normalized per Round where attributable. Unknown is not zero. Retained run facts stay independent of usage.
+- **Usage and tool metrics**: normalized Usage is per Round where attributable; tool metrics record the summed duration of completed tool calls clamped to the Round duration, completed tool-call count, and completed error count. Unknown is absent, never zero. Retained run facts stay independent of usage and tool metrics.
 - **Derived Task view**: Task-level Progress is derived from all known Round snapshots, exposing the current Round, observed and settled counts, completed and known steps, active time, and optional aggregate usage. There is no authoritative whole-Task completion percentage, because future scope is unknown.
 
 Automatic and manual completion share this model. Task Result remains the single actively maintained Markdown deliverable, appendable or replaceable across Rounds (see [Deliverables](deliverables.md)); Round Result is distinct from it.

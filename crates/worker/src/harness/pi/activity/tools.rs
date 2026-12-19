@@ -178,6 +178,11 @@ impl PiParser {
         let source = Some(id.to_owned());
         let state = self.tools.get(id);
         let retained_timestamp = state.and_then(|state| state.timestamp_ms);
+        let duration = duration.or_else(|| {
+            (status == ActivityStatus::Completed)
+                .then(|| crate::activity::elapsed_ms(retained_timestamp, timestamp))
+                .flatten()
+        });
         let mut event = match state {
             Some(ToolState {
                 name,
