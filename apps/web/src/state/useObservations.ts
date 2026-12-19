@@ -1,23 +1,42 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { HubClient } from "../api/client";
-import type { RoundSummary, SnapshotTaskSummary } from "../api/types";
+import type { ToolCallData, RoundSummary, SnapshotTaskSummary } from "../api/types";
 import { isLiveState } from "../model/taskState";
+
+function toolReport(seq: number, data: ToolCallData) {
+  const input = data.input && typeof data.input === "object" ? data.input as Record<string, unknown> : {};
+  const hint = [input.description, input.command, input.cmd, input.file_path, input.path, input.pattern]
+    .find((value): value is string => typeof value === "string" && !!value.trim());
+  const summary = [data.name, hint?.trim().split("\n")[0]].filter(Boolean).join(" · ").slice(0, 128);
+  return { seq, summary, durationMs: data.durationMs, status: data.status, error: data.isError === true };
+}
 
 export interface Observation {
   rounds?: readonly RoundSummary[];
   activity?: readonly [seq: number, time: number][];
+  tools?: readonly ReturnType<typeof toolReport>[];
+  toolErrors?: ReadonlySet<number>;
   last?: { seq: number; time: number; label: string };
 }
 
 /** Activity sequences may have gaps. The count is only a lower bound, never a cursor for the last row. */
 async function lastActivity(client: HubClient, task: SnapshotTaskSummary, previous: Observation | undefined, signal: AbortSignal) {
   const stamps = new Map(previous?.activity);
-  let after: number | undefined = Math.max(0, task.activityCount - 100, (previous?.last?.seq ?? 1) - 1) || undefined;
+  const tools = new Map(previous?.tools?.map(t => [t.seq, t]));
+  const errors = new Set(previous?.toolErrors);
+  // Re-read the tail to catch in-place completion and error updates on existing seqs.
+  let after: number | undefined = Math.max(0, task.activityCount - 100, (previous?.last?.seq ?? 0) - 100) || undefined;
   for (let page = 0; page < 12; page++) {
     const result = await client.getTaskActivity(task.id, after, 100, signal);
     if (signal.aborted || result.taskId !== task.id) return;
     const now = Date.now();
     for (const row of result.items) {
+      errors.delete(row.seq);
+      tools.delete(row.seq);
+      if (row.kind === "toolCall") {
+        if (row.data.isError) errors.add(row.seq);
+        tools.set(row.seq, toolReport(row.seq, row.data));
+      }
       const at = row.timestampMs && row.timestampMs > 0 && row.timestampMs <= now ? row.timestampMs : row.receivedAtMs;
       if (at != null && at <= now) stamps.set(row.seq, at);
     }
@@ -25,7 +44,9 @@ async function lastActivity(client: HubClient, task: SnapshotTaskSummary, previo
     const item = result.items.at(-1);
     const time = item && stamps.get(item.seq);
     if (result.truncated || !item || time == null) return;
-    return { activity: [...stamps].slice(-100), last: { seq: item.seq, time, label: item.kind === "toolCall" ? item.data.name.slice(0, 48) : item.kind } };
+    const activity = [...stamps].sort(([a], [b]) => a - b).slice(-100);
+    const toolErrors = new Set(activity.filter(([seq]) => errors.has(seq)).map(([seq]) => seq));
+    return { activity, toolErrors, tools: [...tools.values()].sort((a,b) => a.seq - b.seq).slice(-2), last: { seq: item.seq, time, label: item.kind === "toolCall" ? item.data.name.slice(0, 48) : item.kind } };
   }
 }
 

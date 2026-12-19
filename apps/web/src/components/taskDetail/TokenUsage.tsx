@@ -31,7 +31,7 @@ function parts(usage: TokenUsage) {
       : undefined;
   const segments: UsagePart[] = [
     { label: "Input", value: usage.inputTokens ?? 0, color: "var(--usage-input)" },
-    { label: "Cache read", value: usage.cacheReadTokens ?? 0, color: "var(--usage-reasoning)" },
+    { label: "Cache read", value: usage.cacheReadTokens ?? 0, color: "var(--usage-cache-read)" },
     { label: "Cache write", value: usage.cacheWriteTokens ?? 0, color: "var(--border-strong)" },
     { label: "Output", value: usage.outputTokens ?? 0, color: "var(--usage-output)", note: reasoningNote },
   ].filter(({ value }) => value > 0);
@@ -109,8 +109,12 @@ export function CardUsage({ usage, compact, activeMs }: { usage: TokenUsage | nu
     <Tooltip label={<div className="token-tip"><strong>Cache hit {hit}</strong>{!!activeMs && ` · ${formatTokens(Math.round(total * 60000 / activeMs))} tok/min`}
       <TokenBar usage={usage} /></div>}>
     <span className="card-usage" tabIndex={compact ? undefined : 0} title={title}>
-      {!compact && <TokenRing segments={segments} total={total} />}
-      <span aria-hidden>{formatTokens(total)} tok</span>
+      <span aria-hidden>{formatTokens(total)}{hit === "—" ? " tok" : ` · ${hit}`}</span>
+      {total > 0 && <span className="token-track" aria-hidden>
+        <i style={{ flexGrow: usage.cacheReadTokens ?? 0 }} />
+        <i style={{ flexGrow: (usage.inputTokens ?? 0) + (usage.cacheWriteTokens ?? 0) }} />
+        <i style={{ flexGrow: usage.outputTokens ?? 0 }} />
+      </span>}
       <span className="visually-hidden">{title}</span>
     </span></Tooltip>
   );

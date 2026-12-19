@@ -16,7 +16,7 @@ import { AtlasTaskNode } from "./AtlasTaskNode";
 afterEach(cleanup);
 
 const NOOP = (): void => undefined;
-const emptyPlan = { weighted: undefined, timing: null, recent: null, settled: null, startedAtMs: 1 };
+const emptyPlan = { steps: [], weighted: undefined, timing: null, recent: null, settled: null, startedAtMs: 1 };
 const CREATED_MS = 1_700_000_000_000;
 
 /** Derived Round statistics with a reported step count. */
@@ -160,18 +160,21 @@ describe("Atlas Task card information allocation", () => {
       expect(view.container.querySelector(".triage-metrics")).toBeNull();
       expect(view.container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("9 rounds");
     } else {
-      expect(textOf(view.container, ".triage-rounds")).toBe("9 rounds");
-      expect(view.getByText("176M tok").parentElement?.title).toContain("175,989,539 reported tokens");
+      if (status === "running") {
+        expect(textOf(view.container, ".card-round-number")).toBe("R9");
+        expect(view.container.querySelector(".triage-rounds")).toBeNull();
+      } else expect(textOf(view.container, ".triage-rounds")).toBe("9 rounds");
+      expect(view.getByText("176M · 99%").parentElement?.title).toContain("175,989,539 reported tokens");
     }
     expect(view.container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("175,989,539 reported tokens");
     const card = (zoom: number) => <TaskCard presentation={selectTaskPresentation(task)} density={densityFor(zoom)} summaryOnly />;
     for (const zoom of [1, 1.15, 1.5]) {
       view.rerender(card(zoom));
-      expect(view.container.querySelectorAll(".triage-rounds")).toHaveLength(1);
-      expect(view.getAllByText("176M tok")).toHaveLength(1);
+      expect(view.container.querySelectorAll(".triage-rounds, .card-round-number")).toHaveLength(1);
+      expect(view.getAllByText("176M · 99%")).toHaveLength(1);
     }
     view.rerender(card(.45));
-    expect(!!view.queryByText("176M tok")).toBe(status === "running");
+    expect(view.queryByText("176M · 99%")).toBeNull();
   });
 
   it("distinguishes a measured zero from unreported usage and includes cache totals", () => {
@@ -185,7 +188,7 @@ describe("Atlas Task card information allocation", () => {
     view.rerender(card(0, null));
     expect(view.getByText("0 tok")).toBeTruthy();
     view.rerender(card(654_578, 500_000));
-    expect(view.getByText("1.2M tok")).toBeTruthy();
+    expect(view.getByText("1.2M · 43%")).toBeTruthy();
   });
 
   it("adds real metrics and a step note as a live card gains room, and removes them on zoom out", () => {
@@ -680,4 +683,10 @@ it("weights all reported steps and refuses partial or invalid estimates", () => 
   expect(weightedPlan(steps, 6)).toBeUndefined();
   expect(weightedPlan([], 0)).toBeUndefined();
   expect(weightedPlan([{ ...steps[0], estimateMin: 0 }], 1)).toBeUndefined();
+});
+
+it("switches overview and open-round detail only outside the balanced zoom range", () => {
+  expect([.6, .749, .75, 1, 1.15, 1.151, 1.3].map(densityFor)).toEqual([
+    "compact", "compact", "regular", "regular", "detail", "expanded", "expanded",
+  ]);
 });

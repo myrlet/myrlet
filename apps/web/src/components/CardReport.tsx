@@ -23,7 +23,8 @@ export function ProgressMeter({ completed, known, label, weighted, nowMs }: { co
         const step = known <= 24 ? weighted?.segments[index] : undefined;
         const fill = step ? Number(step.status === "done" || step.status === "skipped")
           : weighted?.ratio ?? Math.min(1, Math.max(0, (completed * segments) / known - index));
-        const over = step && nowMs != null && stepPace(step, nowMs).isOverrun;
+        const over = step?.status === "running" && step.startedAtMs != null && nowMs != null &&
+          (step.endedAtMs ?? nowMs) - step.startedAtMs > step.estimateMin * 60000;
         return <span key={index} className="task-card-step" style={{ flexGrow: step?.estimateMin }}
           data-phase={over ? "overrun" : step?.status}><span style={{ transform: `scaleX(${fill})` }} /></span>;
       })}

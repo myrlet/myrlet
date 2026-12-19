@@ -137,6 +137,8 @@ export function cardRound(round: RoundDetail, updatedAtMs: number) {
   const result = round.endedAtMs != null && round.result
     ? markdownParagraphs(round.result).join(" · ").replace(/\s+/g, " ").trim().slice(0, 320) : null;
   return {
+    steps: steps.map(({ index, title, status, startedAtMs, endedAtMs, estimateMin }) =>
+      ({ index, title: title.trim().slice(0, 160), status, startedAtMs, endedAtMs, estimateMin })),
     weighted: weightedPlan(steps, round.knownSteps),
     updatedAtMs,
     number: round.number,
@@ -172,6 +174,7 @@ export function githubLabel(href: string) {
 export function compactInboxPreview(markdown: string) {
   const [heading, body] = markdownParagraphs(markdown);
   return [heading, body].filter(Boolean).join(" · ")
+    .replace(/\b([a-f0-9]{7})[a-f0-9]{33}\b/gi, "$1")
     .replace(/https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|issues)\/\d+\b(?:[/?#][\w./?=#&%-]*)?/gi,
       url => githubLabel(url) ?? url).slice(0, 240);
 }

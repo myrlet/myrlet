@@ -20,7 +20,7 @@ describe("tiled task canvas", () => {
     const bounds = tileBounds(positions, metrics)!;
     expect(fitWholeAtlas(width, height, bounds).scale).toBe(1);
     expect(tileDensity(1, metrics)).toBe("expanded");
-    expect(tileDensity(0.7, metrics)).toBe("regular");
+    expect(tileDensity(0.7, metrics)).toBe("compact");
     expect(nodes.filter(n => n.y === 0)).toHaveLength(columns);
     expect(bounds.height).toBeLessThanOrEqual(area.height);
     expect(nodes.map(n => n.task.id)).toEqual(tasks.slice(0, count).map(t => t.id));

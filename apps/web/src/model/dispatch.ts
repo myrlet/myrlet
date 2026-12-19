@@ -7,7 +7,7 @@ import type { ClassifiedLink } from "./triage";
 export type Sample = { rounds?: readonly RoundSummary[]; last?: { time: number; label: string } };
 type Facts = { links: readonly ClassifiedLink[]; updatedAtMs: number; tags?: readonly string[]; failed?: boolean };
 export type FactsMap = ReadonlyMap<string, Facts | null>;
-export const minutes = (ms: number) => `${Math.max(1, Math.ceil(ms / 60000))}m`;
+export const minutes = (ms: number) => ms >= 3600000 ? `${Number((ms / 3600000).toFixed(1))}h` : `${Math.max(1, Math.ceil(ms / 60000))}m`;
 export function age(ms: number) {
   if (ms < 60000) return `${Math.floor(ms / 1000)}s`;
   const elapsed = Math.floor(ms / 60000);

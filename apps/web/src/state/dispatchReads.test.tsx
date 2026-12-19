@@ -72,3 +72,13 @@ it("keeps recent PR reports available on an ordinary reload without opening a di
   await waitFor(() => expect(hook.result.current.rows).toEqual([earlier]));
   expect(listSpaceMessages).toHaveBeenCalledTimes(2);
 });
+
+it("keeps the last two tool summaries and marks actual errors by seq", async () => {
+  const items = [1, 2, 3].map(seq => ({ seq, receivedAtMs: seq, kind: "toolCall",
+    data: { name: "Read", status: "completed", isError: seq === 2, input: { path: `file${seq}` } } }));
+  const client = { getTaskActivity: vi.fn().mockResolvedValue({ taskId: "run", items, nextSeq: null, truncated: false }) } as unknown as HubClient;
+  const tasks = [makeSnapshot("run", { status: "running", activityCount: 3 })];
+  const view = renderHook(() => useObservations(client, tasks, 0, true));
+  await waitFor(() => expect(view.result.current.get("run")?.tools?.map(t => t.summary)).toEqual(["Read · file2", "Read · file3"]));
+  expect(view.result.current.get("run")?.toolErrors).toEqual(new Set([2]));
+});

@@ -100,7 +100,6 @@
 .atlas-stage[data-low-zoom] .triage-footer .card-reference { font-size: clamp(13px, calc(10px / var(--atlas-zoom)), 18px); }
 .atlas-stage[data-low-zoom] .triage-footer .card-prs { font-size: clamp(12px, calc(10px / var(--atlas-zoom)), 16px); }
 .atlas-stage[data-low-zoom] .triage-footer .triage-swap:last-child { min-width: var(--action-size, 36px); }
-.atlas-stage[data-low-zoom] .triage-footer .triage-swap:last-child > :first-child { display: block; overflow: hidden; text-overflow: ellipsis; }
 .atlas-stage[data-low-zoom] .triage-footer .triage-actions { max-width: 100%; }
 .atlas-stage[data-low-zoom] .atlas-node[data-density="regular"] .triage-title { margin-top: 2px; line-height: 1.08; }
 
@@ -141,15 +140,25 @@
 .timeline-key i:nth-child(3)::before { background: var(--status-cancelled-fg); }
 .triage-footer .card-prs { flex: none; }
 @media (max-width: 960px) { .workspace-bar .fleet-occupancy { display: none; } }
-.atlas-group-head .atlas-rollup { font-size: clamp(var(--type-fact), calc(10px / var(--atlas-zoom, 1)), 17px); flex: none; max-width: 54%; }
-.atlas-group-head:has(.atlas-rollup) .atlas-group-title { max-width: 34%; }
-.atlas-rollup + .atlas-group-summary { margin-inline-start: var(--space-2); }
-/* In two-column groups the status breakdown already conveys the count and mix. */
-@container group-head (max-width: 840px) {
-  .atlas-group-head:has(.atlas-group-summary) :is(.atlas-group-bar, .atlas-group-count) { display: none; }
+.atlas-group-head .atlas-group-title {
+  flex: 1; max-width: none; min-width: 0; line-height: 1.15; white-space: normal; overflow-wrap: anywhere;
 }
-@container group-head (min-width: 841px) {
-  .atlas-group-head:has(.atlas-rollup) .atlas-group-summary { max-width: 26%; }
+.atlas-group-head .atlas-rollup {
+  display: inline-flex; align-items: center; gap: 12px; margin-left: auto; flex: none; white-space: nowrap;
+  font-size: clamp(var(--type-fact), calc(10px / var(--atlas-zoom, 1)), 16px);
+}
+.chain-dots { display: inline-flex; align-items: center; max-width: 106px; padding: 2px; }
+.chain-dots i { display: inline-flex; align-items: center; width: 15px; color: var(--text-muted); }
+.chain-dots i:last-child { width: 7px; }
+.chain-dots i:not(:last-child)::after { content: ""; height: 1px; flex: 1; background: var(--border-strong); }
+.chain-dots i::before { content: ""; width: 7px; height: 7px; border: 1px solid; border-radius: 50%; }
+.chain-dots [data-status="finished"]::before { background: var(--status-idle-fg); border-color: transparent; }
+.chain-dots [data-status="running"]::before { background: var(--accent); border-color: var(--bg-canvas); box-shadow: 0 0 0 1px var(--accent); }
+.chain-dots [data-status="idle"]::before { border-color: var(--status-queued-fg); }
+@container group-head (max-width: 410px) {
+  .atlas-group-head .atlas-group-toggle { display: grid; grid-template-columns: auto 1fr; gap: 2px 6px; }
+  .atlas-group-head .atlas-group-title { font-size: 15px; }
+  .atlas-group-head .atlas-rollup { grid-column: 2; margin: 0; font-size: 14px; }
 }
 .age-short { display: none; }
 .triage-footer .age-long { display: none; }
@@ -208,7 +217,7 @@
 .atlas-stage[data-low-zoom] .atlas-node .triage-body { margin-top: 3px; }
 
 /* When the plan needs two lines, keep the live footer clear of the clip edge. */
-.atlas-stage[data-dense] .atlas-node .triage:has(.triage-focus) .triage-title { -webkit-line-clamp: 1; }
+
 .atlas-stage[data-dense] .atlas-node .triage-footer .card-prs a { min-height: 1.25em; }
 .atlas-stage[data-dense] .atlas-node .triage-footer { gap: 5px; }
 .atlas-stage[data-low-zoom] .atlas-node .triage-footer:has(.review-label) .triage-swap:last-child { flex: 0 1 auto; }

@@ -24,7 +24,7 @@ const TREE_GAP_Y = 22;
 const TREE_GAP_X = 64;
 /** Extra right-side gutter inside a group frame for cross-row dependency curves. */
 export const FRAME_RIGHT_GUTTER = 76;
-const ENDED_ROW_HEIGHT = 46;
+const ENDED_ROW_HEIGHT = 78;
 const ENDED_ROW_GAP = 2;
 /** Standalone cards per row: `1` is the single column a narrow stage falls back to. */
 export const DEFAULT_STANDALONE_COLUMNS = 3;

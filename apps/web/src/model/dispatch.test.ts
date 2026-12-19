@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { RoundSummary, SpaceMessage } from "../api/types";
 import { emptyRoundStats, makeSnapshot, makeTaskRecord, makeWorker } from "../test/fixtures";
 import { chatTarget, targetTask, mentions } from "./chatTargets";
-import { age, liveActiveMs, reviewerTags, estimates, median, pressure, resourceLevels, reviewStates, silence, slotMix } from "./dispatch";
+import { age, minutes, liveActiveMs, reviewerTags, estimates, median, pressure, resourceLevels, reviewStates, silence, slotMix } from "./dispatch";
 import { lineDiff } from "./lineDiff";
 import { dependencyPeersOf } from "./taskDependencyHighlight";
 import { compactInboxPreview, cardFacts } from "./triage";
@@ -110,4 +110,10 @@ it("adds only the matching open round to the measured active time", () => {
   expect(liveActiveMs(running, { rounds: [{ ...last, endedAtMs: 160 }] }, 200)).toBe(measured);
   expect(liveActiveMs(running, { rounds: [{ ...last, number: 2 }] }, 200)).toBe(measured);
   expect(liveActiveMs({ ...running, workerOnline: false }, { rounds: [last] }, 200)).toBe(measured);
+});
+
+it("shortens estimated hours and full commit hashes without shortening issue numbers", () => {
+  expect(minutes(90 * 60000)).toBe("1.5h");
+  expect(minutes(216 * 60000)).toBe("3.6h");
+  expect(compactInboxPreview(`PR #461 head ${"5b6ee55" + "a".repeat(33)}`)).toBe("PR #461 head 5b6ee55");
 });

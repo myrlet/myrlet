@@ -83,9 +83,9 @@
   /* Overlay stacking order -------------------------------------------- */
   --usage-cache-read: #16adba;
   --usage-input: #508df3;
-  --usage-output: #9867e8;
+  --usage-output: #696edc;
   --usage-cache-write: #d89336;
-  --usage-reasoning: #d2699b;
+  --usage-reasoning: #627799;
   --held-track: #505a6e;
   --z-canvas: 1;
   --z-chrome: 20;
@@ -107,7 +107,7 @@
 
   /* Surfaces: a cool paper canvas lifts white Task cards a full tonal step. */
   --bench-raised: #fff; --card-line: #c8c7c0; --bg-canvas: #f6f5f1; --bg-surface: #ffffff; --task-surface: #ffffff; --bg-well: #eef1f6; --bg-hover: #f0f3f7;
-  --bg-active: #e7ebf1; --bg-selected: #f3f1ff; --bg-overlay: rgba(0, 0, 0, 0.35); --bg-raised: #fff; --selection-ring: #7468c5;
+  --bg-active: #e7ebf1; --bg-selected: #eaf2ff; --bg-overlay: rgba(0, 0, 0, 0.35); --bg-raised: #fff; --selection-ring: #3479ef;
 
   /* Borders: gentle slate steps, present enough to hold adjacent cards apart. */
   --border-subtle: #e1e5ec; --border-default: #cfd6e0; --border-strong: #aeb8c6;
@@ -116,9 +116,9 @@
   --text-primary: #111827; --text-secondary: #525c6a; --text-muted: #616b7a;
 
   /* Accent & primary controls */
-  --accent: #5b4fcf; --accent-hover: #4a3fba; --accent-fg: #ffffff; --accent-soft: #f3f1ff;
+  --accent: #125dd7; --accent-hover: #084ba8; --accent-fg: #ffffff; --accent-soft: #eaf2ff;
   --control-primary-bg: #181a1f; --control-primary-bg-hover: #272b33; --control-primary-fg: #ffffff;
-  --focus-ring: #5b4fcf;
+  --focus-ring: #125dd7;
 
   /* Elevation */
   --shadow-overlay: 0 16px 40px rgba(17, 24, 39, 0.16);
@@ -149,7 +149,7 @@
   --status-starting-fg: #3f5b8c; --status-starting-bg: #eef3fb; --status-starting-border: #d2dff0;
 
   /* Task status: running */
-  --status-running-fg: #1e5fa8; --status-running-bg: #eaf2fb;
+  --status-running-fg: #125dd7; --status-running-bg: #eaf2fb;
   --status-running-border: #c9ddf2;
 
   /* Task status: idle — availability between Rounds, not completion. */
@@ -185,15 +185,15 @@
     color-scheme: dark;
 
     --bench-raised: #13151a; --card-line: #3a3d45; --bg-canvas: #0b0c0e; --bg-surface: #13151a; --task-surface: #13151a; --bg-well: #20252f; --bg-hover: #272e39;
-    --bg-active: #1d232e; --bg-selected: #1b1e36; --bg-overlay: rgba(0, 0, 0, 0.50); --bg-raised: #242a35; --selection-ring: #9698c9;
+    --bg-active: #1d232e; --bg-selected: #142743; --bg-overlay: rgba(0, 0, 0, 0.50); --bg-raised: #242a35; --selection-ring: #669fe8;
 
     --border-subtle: #232936; --border-default: #2c3443; --border-strong: #3c4658;
 
     --text-primary: #edf0f5; --text-secondary: #98a2b3; --text-muted: #828c9d;
 
-    --accent: #818cf8; --accent-hover: #a5b4fc; --accent-fg: #0b0d11; --accent-soft: #1b1e36;
+    --accent: #72adff; --accent-hover: #98c6ff; --accent-fg: #0b0d11; --accent-soft: #142743;
     --control-primary-bg: #edf0f5; --control-primary-bg-hover: #ffffff;
-    --control-primary-fg: #0b0d11; --focus-ring: #818cf8;
+    --control-primary-fg: #0b0d11; --focus-ring: #72adff;
 
     --shadow-overlay: 0 18px 44px rgba(0, 0, 0, 0.62);
     --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.5); --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
@@ -212,11 +212,11 @@
 
     --status-queued-fg: #e4b85e; --status-queued-bg: #2a2313; --status-queued-border: #4a3e1f;
 
-    --status-dispatched-fg: #7fb6f0; --status-dispatched-bg: #12202f;
+    --status-dispatched-fg: #72adff; --status-dispatched-bg: #12202f;
     --status-dispatched-border: #24425f;
 
     --status-starting-fg: #93a9d6; --status-starting-bg: #141b28; --status-starting-border: #26374f;
-    --status-running-fg: #7fb6f0; --status-running-bg: #12202f; --status-running-border: #24425f;
+    --status-running-fg: #72adff; --status-running-bg: #12202f; --status-running-border: #24425f;
     --status-idle-fg: #7fbfae; --status-idle-bg: #11201d; --status-idle-border: #214238;
     --status-closing-fg: #e4b85e; --status-closing-bg: #211c10; --status-closing-border: #453a1c;
     --status-dispatched-fg: var(--status-running-fg); --status-dispatched-bg: var(--status-running-bg);
@@ -239,15 +239,15 @@
   color-scheme: dark;
 
   --bench-raised: #13151a; --card-line: #3a3d45; --bg-canvas: #0b0c0e; --bg-surface: #13151a; --task-surface: #13151a; --bg-well: #20252f; --bg-hover: #272e39;
-  --bg-active: #1d232e; --bg-selected: #1b1e36; --bg-overlay: rgba(0, 0, 0, 0.50); --bg-raised: #242a35; --selection-ring: #9698c9;
+  --bg-active: #1d232e; --bg-selected: #142743; --bg-overlay: rgba(0, 0, 0, 0.50); --bg-raised: #242a35; --selection-ring: #669fe8;
 
   --border-subtle: #232936; --border-default: #2c3443; --border-strong: #3c4658;
 
   --text-primary: #edf0f5; --text-secondary: #98a2b3; --text-muted: #828c9d;
 
-  --accent: #818cf8; --accent-hover: #a5b4fc; --accent-fg: #0b0d11; --accent-soft: #1b1e36;
+  --accent: #72adff; --accent-hover: #98c6ff; --accent-fg: #0b0d11; --accent-soft: #142743;
   --control-primary-bg: #edf0f5; --control-primary-bg-hover: #ffffff; --control-primary-fg: #0b0d11;
-  --focus-ring: #818cf8;
+  --focus-ring: #72adff;
 
   --shadow-overlay: 0 18px 44px rgba(0, 0, 0, 0.62);
   --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.5); --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
@@ -267,11 +267,11 @@
 
   --status-queued-fg: #e4b85e; --status-queued-bg: #2a2313; --status-queued-border: #4a3e1f;
 
-  --status-dispatched-fg: #7fb6f0; --status-dispatched-bg: #12202f;
+  --status-dispatched-fg: #72adff; --status-dispatched-bg: #12202f;
   --status-dispatched-border: #24425f;
 
   --status-starting-fg: #93a9d6; --status-starting-bg: #141b28; --status-starting-border: #26374f;
-  --status-running-fg: #7fb6f0; --status-running-bg: #12202f; --status-running-border: #24425f;
+  --status-running-fg: #72adff; --status-running-bg: #12202f; --status-running-border: #24425f;
   --status-idle-fg: #7fbfae; --status-idle-bg: #11201d; --status-idle-border: #214238;
   --status-closing-fg: #e4b85e; --status-closing-bg: #211c10; --status-closing-border: #453a1c;
   --status-dispatched-fg: var(--status-running-fg); --status-dispatched-bg: var(--status-running-bg);

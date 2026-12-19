@@ -1,7 +1,7 @@
 /* Shared styling for Task @handle, RolesModal, DocumentsModal, and SpaceChatWorkbench. */
 
 .triage-handle {
-  color: var(--accent);
+  color: var(--text-primary);
   font-weight: 550;
 }
 

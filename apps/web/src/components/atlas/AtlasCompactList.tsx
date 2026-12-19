@@ -14,7 +14,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "rea
 
 import { slotLabel } from "../../format";
 import type { SnapshotTaskSummary } from "../../api/types";
-import { ActivityPulse, RoundRing, CardRuntime, CardPlan, PriorityMark, taskCardAriaParts } from "../TaskCard";
+import { ActivityPulse, RoundNumber, CardRuntime, CardPlan, PriorityMark, taskCardAriaParts } from "../TaskCard";
 import {
   buildTaskRelationIndex,
   relatedTaskIds,
@@ -91,7 +91,7 @@ function CompactRow({
         aria-label={[...taskCardAriaParts(presentation, { slotLabel: slot }), failed && "Failed run"].filter(Boolean).join(" — ")}
         onClick={() => onSelectTask(task.id)}
       >
-        <RoundRing model={presentation} />
+        <RoundNumber model={presentation} />
         {failed ? <strong className="task-card-status">Failed</strong>
           : <TaskCardStatus state={task} stale={presentation.signal.tone === "stale"} />}
         <span className="atlas-compact-title" title={title}>
