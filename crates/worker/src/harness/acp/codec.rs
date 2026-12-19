@@ -40,8 +40,22 @@ pub struct Codec {
     prompt_in_flight: bool,
     /// At least one execution `session/update` proved work for the active prompt.
     turn_activity: bool,
-    /// Assistant text accumulated for the active turn's Round Result.
-    turn_text: TextAccum,
+    /// Current attributed assistant message for the active turn's Round Result.
+    attributed_message: Option<AttributedMessage>,
+    /// Unattributed assistant chunks (for example a leading warning without `messageId`).
+    unattributed_message: TextAccum,
+    /// Last complete attributed assistant message observed in the active turn.
+    last_attributed: Option<String>,
+    /// Last complete unattributed assistant block observed in the active turn.
+    last_unattributed: Option<String>,
+    /// The active turn saw at least one `agent_message_chunk` carrying `messageId`.
+    saw_message_id: bool,
+}
+
+#[derive(Debug)]
+struct AttributedMessage {
+    id: String,
+    text: TextAccum,
 }
 
 impl Default for Codec {
@@ -55,7 +69,11 @@ impl Default for Codec {
             needs_load: false,
             prompt_in_flight: false,
             turn_activity: false,
-            turn_text: TextAccum::new(protocol::MAX_OUTPUT_TEXT_BYTES),
+            attributed_message: None,
+            unattributed_message: TextAccum::new(protocol::MAX_OUTPUT_TEXT_BYTES),
+            last_attributed: None,
+            last_unattributed: None,
+            saw_message_id: false,
         }
     }
 }
@@ -125,7 +143,7 @@ impl Codec {
         let session = self.session_id.clone()?;
         match command {
             Command::Prompt(message) => {
-                self.turn_text.clear();
+                self.reset_turn_text();
                 self.turn_activity = false;
                 if self.needs_load && self.can_load {
                     let cwd = self.cwd.clone()?;
@@ -238,13 +256,20 @@ impl Codec {
         if !EXECUTION_UPDATES.contains(&kind) {
             return;
         }
+        if matches!(kind, "tool_call" | "tool_call_update") {
+            self.close_message_boundary();
+        }
         if kind == "agent_message_chunk" {
             if let Some(chunk) = update
                 .get("content")
                 .and_then(|content| content.get("text"))
                 .and_then(Value::as_str)
             {
-                self.turn_text.push(chunk);
+                let message_id = update
+                    .get("messageId")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.trim().is_empty());
+                self.append_message(chunk, message_id);
             }
         }
         if !self.turn_activity {
@@ -253,42 +278,102 @@ impl Codec {
         }
     }
 
+    fn reset_turn_text(&mut self) {
+        self.attributed_message = None;
+        self.unattributed_message.clear();
+        self.last_attributed = None;
+        self.last_unattributed = None;
+        self.saw_message_id = false;
+    }
+
+    fn append_message(&mut self, chunk: &str, message_id: Option<&str>) {
+        let Some(id) = message_id else {
+            self.unattributed_message.push(chunk);
+            return;
+        };
+        self.saw_message_id = true;
+        let starts_new = self
+            .attributed_message
+            .as_ref()
+            .is_none_or(|message| message.id != id);
+        if starts_new {
+            self.finish_attributed();
+            self.attributed_message = Some(AttributedMessage {
+                id: id.to_owned(),
+                text: TextAccum::new(protocol::MAX_OUTPUT_TEXT_BYTES),
+            });
+        }
+        if let Some(message) = &mut self.attributed_message {
+            message.text.push(chunk);
+        }
+    }
+
+    fn finish_attributed(&mut self) {
+        if let Some(message) = self.attributed_message.take() {
+            if let Some(text) = message.text.preview() {
+                self.last_attributed = Some(text);
+            }
+        }
+    }
+
+    fn finish_unattributed(&mut self) {
+        if let Some(text) = self.unattributed_message.preview() {
+            self.last_unattributed = Some(text);
+        }
+        self.unattributed_message.clear();
+    }
+
+    fn close_message_boundary(&mut self) {
+        self.finish_attributed();
+        self.finish_unattributed();
+    }
+
+    fn final_message_text(&self) -> Option<String> {
+        if self.saw_message_id {
+            if let Some(message) = &self.attributed_message {
+                if let Some(text) = message.text.preview() {
+                    return Some(text);
+                }
+            }
+            self.last_attributed.clone()
+        } else if let Some(text) = self.unattributed_message.preview() {
+            Some(text)
+        } else {
+            self.last_unattributed.clone()
+        }
+    }
+
     fn prompt_finished(&mut self, op: Op, result: Result<Value, String>, decoded: &mut Decoded) {
         self.prompt_in_flight = false;
         self.needs_load = self.can_load;
+        let round_text = self.final_message_text();
+        self.reset_turn_text();
         match result {
-            Ok(value) => match text(&value, "stopReason").filter(|stop| !stop.trim().is_empty()) {
-                Some(stop) => {
-                    let interrupted = stop == "cancelled";
-                    decoded.events.push(Native::Response {
-                        op,
-                        result: Ok(NativeReply::default()),
-                    });
-                    if let Some(text) = self.turn_text.preview() {
-                        decoded.events.push(Native::Note {
-                            text: Some(text),
-                            usage: None,
+            Ok(value) => {
+                let round_usage = acp_usage(&value);
+                match text(&value, "stopReason").filter(|stop| !stop.trim().is_empty()) {
+                    Some(stop) => {
+                        let interrupted = stop == "cancelled";
+                        decoded.events.push(Native::Response {
+                            op,
+                            result: Ok(NativeReply::default()),
                         });
+                        push_round_note(round_text, round_usage, decoded);
+                        decoded.events.push(Native::Settled { interrupted });
                     }
-                    decoded.events.push(Native::Settled { interrupted });
-                }
-                None => {
-                    tracing::warn!("ACP session/prompt response is missing stopReason");
-                    decoded.events.push(Native::Response {
-                        op,
-                        result: Err("ACP session/prompt response is missing stopReason".into()),
-                    });
-                    if self.turn_activity {
-                        if let Some(text) = self.turn_text.preview() {
-                            decoded.events.push(Native::Note {
-                                text: Some(text),
-                                usage: None,
-                            });
+                    None => {
+                        tracing::warn!("ACP session/prompt response is missing stopReason");
+                        decoded.events.push(Native::Response {
+                            op,
+                            result: Err("ACP session/prompt response is missing stopReason".into()),
+                        });
+                        if self.turn_activity {
+                            push_round_note(round_text, round_usage, decoded);
+                            decoded.events.push(Native::Settled { interrupted: false });
                         }
-                        decoded.events.push(Native::Settled { interrupted: false });
                     }
                 }
-            },
+            }
             Err(error) => {
                 tracing::warn!(%error, "ACP session/prompt failed");
                 decoded.events.push(Native::Response {
@@ -296,17 +381,37 @@ impl Codec {
                     result: Err(error),
                 });
                 if self.turn_activity {
-                    if let Some(text) = self.turn_text.preview() {
-                        decoded.events.push(Native::Note {
-                            text: Some(text),
-                            usage: None,
-                        });
-                    }
+                    push_round_note(round_text, None, decoded);
                     decoded.events.push(Native::Settled { interrupted: false });
                 }
             }
         }
     }
+}
+
+fn push_round_note(text: Option<String>, usage: Option<protocol::Usage>, decoded: &mut Decoded) {
+    if text.is_some() || usage.is_some() {
+        decoded.events.push(Native::Note { text, usage });
+    }
+}
+
+/// Map ACP `session/prompt` `result.usage` into normalized usage. Absent counters stay
+/// `None`; an explicitly reported zero stays `Some(0)`. Context-window `usage_update`
+/// (`used`/`size`) is never read here.
+fn acp_usage(result: &Value) -> Option<protocol::Usage> {
+    let usage = result.get("usage")?.as_object()?;
+    let turn = protocol::Usage {
+        input_tokens: json_u64(usage, "inputTokens"),
+        output_tokens: json_u64(usage, "outputTokens"),
+        cache_read_tokens: json_u64(usage, "cachedReadTokens"),
+        cache_write_tokens: json_u64(usage, "cachedWriteTokens"),
+        reasoning_tokens: json_u64(usage, "thoughtTokens"),
+    };
+    (turn != protocol::Usage::default()).then_some(turn)
+}
+
+fn json_u64(obj: &serde_json::Map<String, Value>, key: &str) -> Option<u64> {
+    obj.get(key).and_then(Value::as_u64)
 }
 
 /// Refuse an Agent-initiated request the Worker cannot honour. Permission prompts are
@@ -552,5 +657,158 @@ mod tests {
             Some("hello")
         );
         assert_eq!(content_text(&json!({"type": "image", "data": "x"})), None);
+    }
+
+    fn fixture_events(raw: &str) -> Vec<Native> {
+        let mut codec = opened(false);
+        // The fixture streams carry the prompt response as JSON-RPC id 5.
+        codec.next_id = 4;
+        let (_, staged) = codec.encode(1, &Command::Prompt("go".into())).unwrap();
+        assert!(!staged);
+        let mut events = Vec::new();
+        for line in raw.lines().filter(|line| !line.trim().is_empty()) {
+            let record: Value = serde_json::from_str(line).unwrap();
+            let decoded = codec.decode(&record);
+            assert!(decoded.replies.is_empty());
+            assert!(decoded.followups.is_empty());
+            events.extend(decoded.events);
+        }
+        events
+    }
+
+    fn round_note(events: &[Native]) -> (Option<String>, Option<protocol::Usage>) {
+        events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                Native::Note { text, usage } if text.is_some() || usage.is_some() => {
+                    Some((text.clone(), *usage))
+                }
+                _ => None,
+            })
+            .expect("Round Result/Usage note")
+    }
+
+    #[test]
+    fn opencode_fixture_maps_result_usage_and_final_message() {
+        let events = fixture_events(include_str!("../../../tests/fixtures/acp/opencode.jsonl"));
+        let (text, usage) = round_note(&events);
+        assert_eq!(text.as_deref(), Some("Listed files."));
+        assert_eq!(
+            usage,
+            Some(protocol::Usage {
+                input_tokens: Some(120),
+                output_tokens: Some(30),
+                cache_read_tokens: Some(40),
+                cache_write_tokens: Some(5),
+                reasoning_tokens: Some(7),
+            })
+        );
+        assert!(events.contains(&Native::Settled { interrupted: false }));
+    }
+
+    #[test]
+    fn claude_fixture_keeps_final_message_and_reported_zero_usage() {
+        let events = fixture_events(include_str!("../../../tests/fixtures/acp/claude.jsonl"));
+        let (text, usage) = round_note(&events);
+        assert_eq!(text.as_deref(), Some("The config is safe."));
+        assert_eq!(
+            usage,
+            Some(protocol::Usage {
+                input_tokens: Some(50),
+                output_tokens: Some(10),
+                cache_read_tokens: Some(20),
+                cache_write_tokens: Some(0),
+                reasoning_tokens: None,
+            })
+        );
+    }
+
+    #[test]
+    fn goose_fixture_ignores_context_usage_update_and_absent_counters() {
+        let events = fixture_events(include_str!("../../../tests/fixtures/acp/goose.jsonl"));
+        let (text, usage) = round_note(&events);
+        assert_eq!(text.as_deref(), Some("Done."));
+        assert_eq!(
+            usage,
+            Some(protocol::Usage {
+                input_tokens: Some(70),
+                output_tokens: Some(12),
+                cache_read_tokens: None,
+                cache_write_tokens: None,
+                reasoning_tokens: None,
+            })
+        );
+    }
+
+    #[test]
+    fn codex_fixture_excludes_leading_warnings_and_progress_from_round_result() {
+        let events = fixture_events(include_str!("../../../tests/fixtures/acp/codex.jsonl"));
+        let (text, usage) = round_note(&events);
+        assert_eq!(text.as_deref(), Some("Final answer."));
+        assert_eq!(
+            usage,
+            Some(protocol::Usage {
+                input_tokens: Some(100),
+                output_tokens: Some(20),
+                cache_read_tokens: Some(0),
+                cache_write_tokens: None,
+                reasoning_tokens: Some(5),
+            })
+        );
+    }
+
+    #[test]
+    fn dsh_kimi_fixture_uses_last_attributed_block_without_message_ids() {
+        let events = fixture_events(include_str!("../../../tests/fixtures/acp/dsh_kimi.jsonl"));
+        let (text, usage) = round_note(&events);
+        assert_eq!(text.as_deref(), Some("Kimi result."));
+        assert_eq!(
+            usage,
+            Some(protocol::Usage {
+                input_tokens: Some(9),
+                output_tokens: None,
+                cache_read_tokens: None,
+                cache_write_tokens: None,
+                reasoning_tokens: None,
+            })
+        );
+    }
+
+    #[test]
+    fn usage_only_result_and_absent_usage_are_distinguished() {
+        let mut codec = opened(false);
+        let _ = codec.encode(1, &Command::Prompt("go".into()));
+        let usage_only = decode(
+            &mut codec,
+            json!({"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn",
+                "usage":{"outputTokens":3}}}),
+        );
+        assert_eq!(
+            usage_only.events,
+            vec![
+                Native::Response {
+                    op: 1,
+                    result: Ok(NativeReply::default())
+                },
+                Native::Note {
+                    text: None,
+                    usage: Some(protocol::Usage {
+                        output_tokens: Some(3),
+                        ..protocol::Usage::default()
+                    }),
+                },
+                Native::Settled { interrupted: false },
+            ]
+        );
+        let _ = codec.encode(2, &Command::Prompt("go".into()));
+        let absent = decode(
+            &mut codec,
+            json!({"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}),
+        );
+        assert!(absent
+            .events
+            .iter()
+            .all(|event| !matches!(event, Native::Note { .. })));
     }
 }

@@ -605,7 +605,8 @@ pub struct Usage {
     pub output_tokens: Option<u64>,
     pub cache_read_tokens: Option<u64>,
     pub cache_write_tokens: Option<u64>,
-    /// Codex only.
+    /// Codex `reasoningOutputTokens` or ACP `thoughtTokens`; a detail subset of
+    /// `output_tokens`.
     pub reasoning_tokens: Option<u64>,
 }
 

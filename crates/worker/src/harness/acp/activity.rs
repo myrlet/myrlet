@@ -203,6 +203,9 @@ impl AcpParser {
         out: &mut Vec<ActivityEvent>,
     ) {
         if method != "session/update" {
+            if is_ignored_metadata_method(method) {
+                return;
+            }
             self.unknown_type(method, None, out);
             return;
         }
@@ -253,8 +256,15 @@ impl AcpParser {
                 self.open_turn(facts);
                 self.tool_call(update, kind, timestamp, out);
             }
-            "plan" | "available_commands_update" | "current_mode_update" | "user_message_chunk" => {
-            }
+            "plan"
+            | "available_commands_update"
+            | "current_mode_update"
+            | "user_message_chunk"
+            | "session_info_update"
+            | "usage_update"
+            | "_auth/status_update"
+            | "auth/status_update"
+            | "quota/status_update" => {}
             other => self.unknown_type("session/update", Some(other), out),
         }
     }
@@ -516,12 +526,11 @@ impl AcpParser {
         let is_error = status_is_error(update, status);
         let output = tool_output(update);
         let tool_kind = string_field(update, "kind");
-        let name = string_field(update, "title")
-            .or(tool_kind)
-            .map(str::to_owned);
+        let title = string_field(update, "title");
+        let name = title.or(tool_kind).map(str::to_owned);
         let derived_category = tool_kind
             .and_then(category::from_acp_kind)
-            .or_else(|| name.as_deref().map(category::from_name));
+            .or_else(|| classification_name(update, title).map(category::from_name));
         let input = update
             .get("rawInput")
             .and_then(|value| safe_input(tool_kind, value));
@@ -543,7 +552,11 @@ impl AcpParser {
             state.name = name;
         }
         if let Some(category) = derived_category {
-            state.category = category;
+            if category != p::ToolCallCategory::Other
+                || state.category == p::ToolCallCategory::Other
+            {
+                state.category = category;
+            }
         }
         if let Some(input) = input {
             state.input = Some(input);
@@ -626,6 +639,41 @@ impl StreamAccum {
             next_emit: snapshot.next_emit,
         }
     }
+}
+
+fn is_ignored_metadata_method(method: &str) -> bool {
+    matches!(
+        method,
+        "_auth/status_update" | "auth/status_update" | "quota/status_update"
+    )
+}
+
+/// Classify a tool call when its explicit `kind` is absent or generic. Goose supplies the
+/// tool name under `_meta.goose.toolCall.toolName` and prefixes its title with the tool
+/// name followed by `" · "`.
+fn classification_name<'a>(
+    update: &'a Map<String, Value>,
+    title: Option<&'a str>,
+) -> Option<&'a str> {
+    goose_tool_name(update).or_else(|| {
+        let title = title?;
+        title
+            .split_once(" · ")
+            .map(|(prefix, _)| prefix.trim())
+            .filter(|prefix| !prefix.is_empty())
+            .or(Some(title))
+    })
+}
+
+fn goose_tool_name(update: &Map<String, Value>) -> Option<&str> {
+    update
+        .get("_meta")?
+        .get("goose")?
+        .get("toolCall")?
+        .get("toolName")?
+        .as_str()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
 }
 
 fn stop_outcome(stop: &str) -> Option<RunEndOutcome> {
