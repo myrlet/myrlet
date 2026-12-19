@@ -1,8 +1,8 @@
 /* Fleet summaries share the same state colors as Tasks. */
 .fleet-slots.slot-mix { display: flex; gap: 2px; height: 9px; }
 .fleet-slots.slot-mix > span { min-width: 2px; border-radius: 2px; background: var(--border-default); }
-.fleet-slots.slot-mix > [data-slot="running"], .timeline-lane [data-state="Running"] { background: var(--status-running-fg); }
-.fleet-slots.slot-mix > [data-slot="idle"], .timeline-lane [data-state="Idle"] { background: var(--status-idle-fg); }
+.fleet-slots.slot-mix > [data-slot="running"] { background: var(--status-running-fg); }
+.fleet-slots.slot-mix > [data-slot="idle"] { background: var(--status-idle-fg); }
 .fleet-slots.slot-mix > [data-slot="other"] { background: var(--text-muted); }
 .worker-cluster .worker-harness-pill-icon, .worker-cluster .worker-brand-mark { width: 16px; height: 16px; }
 .worker-slots-view .worker-cluster { flex-wrap: wrap; }
@@ -13,20 +13,33 @@
 .fleet-water i { margin-top: var(--space-1); background: var(--border-subtle); }
 .fleet-water b { background: currentColor; }
 .fleet-water [data-low], .triage-focus[data-waiting], .review-label[data-cap], .activity-age[data-tone="stalled?"] { color: var(--atlas-queued-amber); }
-.slot-timeline { flex: none; padding: 0 var(--space-4); max-height: 41%; overflow: auto; font-size: var(--type-fact); color: var(--text-secondary); border-bottom: 1px solid var(--border-subtle); }
+.slot-timeline { flex: none; padding: 0 var(--space-4); max-height: 42%; overflow: auto; font-size: var(--type-fact); color: var(--text-secondary); border-bottom: 1px solid var(--border-subtle); }
 .timeline-tools, .signal-strip { display: flex; gap: var(--space-2); align-items: center; min-height: 30px; }
 .timeline-tools { flex-wrap: wrap; position: sticky; top: 0; background: var(--bg-canvas); z-index: 3; }
 .timeline-tools button, .signal-strip button, .digest-body button, .jump-errors { display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-2); color: inherit; background: transparent; border: none; border-radius: var(--radius-md); font: inherit; cursor: pointer; }
 .timeline-tools button:hover, .signal-strip button:hover, .digest-body button:enabled:hover { background: var(--bg-hover); }
 .timeline-key { margin-left: auto; }
+.timeline-plot { position: relative; --lane-name: clamp(104px, 13%, 184px); }
+.timeline-crosshair { position: absolute; inset: 0 0 0 calc(var(--lane-name) + var(--space-2)); z-index: 2; pointer-events: none; }
+.timeline-crosshair i { position: absolute; inset-block: 0; width: 1px; background: color-mix(in srgb, var(--text-primary) 64%, transparent); }
+.timeline-readout { display: grid; gap: 4px; font-size: var(--type-meta); }
+.timeline-readout strong { font-weight: 550; color: var(--text-primary); }
+.timeline-limit { stroke: var(--text-muted); opacity: .7; }
 .timeline-lane, .timeline-axis, .timeline-wave {
-  display: grid; grid-template-columns: clamp(104px, 13%, 184px) minmax(0,1fr); gap: var(--space-2);
+  display: grid; grid-template-columns: var(--lane-name) minmax(0,1fr); gap: var(--space-2);
   align-items: center; min-height: 21px; font-variant-numeric: tabular-nums;
 }
-.timeline-wave svg { width: 100%; height: 48px; color: var(--status-running-fg); }
+.timeline-wave svg { width: 100%; height: 60px; color: var(--accent); }
 .timeline-lane button.timeline-event {
-  inset-block: auto 5px; width: 8px; height: 8px; border-radius: 50%;
-  background: var(--bg-surface); border: 2px solid var(--status-running-fg); transform: translateX(-50%);
+  inset-block: auto 5.5px; width: 7px; height: 7px; border-radius: 50%; z-index: 1;
+  background: var(--text-muted); box-shadow: 0 0 0 1px var(--bg-canvas); transform: translateX(-50%);
+}
+.timeline-lane button.timeline-event[data-kind="merged"] { background: var(--usage-cache-read); }
+.timeline-lane button.timeline-event[data-kind="rework"] { background: var(--atlas-queued-amber); }
+.timeline-lane button.timeline-event[data-kind="pr"] { background: var(--usage-output); }
+.timeline-lane button.timeline-event[data-kind="round"] { width: 4px; height: 4px; bottom: 7px; opacity: .5; }
+@media (max-width: 640px) {
+  .timeline-lane button.timeline-event[data-kind="round"] { display: none; }
 }
 .timeline-axis { font-size: var(--type-meta); color: var(--text-secondary); }
 .timeline-axis > div, .timeline-lane > div { position: relative; height: 18px; }
@@ -41,12 +54,18 @@
 }
 .timeline-lane button {
   position: absolute; inset-block: 0; min-width: 2px; padding: 0; border: 0; border-radius: 3px; cursor: pointer;
-  container: segment / inline-size; color: var(--bg-surface); text-align: start; font-size: var(--type-meta); font-weight: 550;
+  color: var(--text-primary); text-align: start; font-size: var(--type-meta); font-weight: 550;
 }
-.timeline-lane button span { display: block; padding-inline: 6px; }
+.timeline-lane button[data-state] {
+  --lane-color: var(--accent);
+  background: color-mix(in srgb, var(--lane-color) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lane-color) 40%, transparent);
+}
+.timeline-lane button[data-state="Idle"] { --lane-color: var(--status-idle-fg); }
+.timeline-lane button span { display: block; padding-inline: 6px; white-space: nowrap; }
 
 .timeline-lane button:is(:hover, :focus-visible) { outline: 2px solid var(--text-primary); outline-offset: 1px; z-index: 2; }
-.timeline-lane [data-state="Failed"] { min-width: 4px; transform: translateX(-100%); background: var(--status-cancelled-fg); z-index: 1; }
+.timeline-lane button[data-state="Failed"] { min-width: 4px; transform: translateX(-100%); background: var(--status-cancelled-fg); z-index: 1; }
 .slot-tip { display: grid; max-width: min(36ch, 80vw); gap: 3px; font-variant-numeric: tabular-nums; white-space: normal; overflow-wrap: anywhere; }
 .slot-tip > :last-child { color: var(--accent); }
 @media (max-width: 640px) {

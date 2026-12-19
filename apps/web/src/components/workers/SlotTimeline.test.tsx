@@ -1,4 +1,4 @@
-import { concurrency } from "../../model/concurrency";
+import { concurrency, runningAt } from "../../model/concurrency";
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { makeSnapshot, makeWorker } from "../../test/fixtures";
@@ -38,4 +38,9 @@ it("clips concurrency and combines simultaneous handoffs without counting idle o
   expect(concurrency(rows, 10, 50)).toEqual({ peak: 2, points: [
     { time: 10, running: 1 }, { time: 20, running: 2 }, { time: 30, running: 2 }, { time: 45, running: 1 },
   ] });
+});
+
+it("reads running slots at a pointer time, including boundaries", () => {
+  const { points } = concurrency([{ start: 10, end: 25, state: "Running" }, { start: 20, end: 32, state: "Running" }], 0, 50);
+  expect([5, 10, 20, 25, 32].map(t => runningAt(points, t))).toEqual([0, 1, 2, 1, 0]);
 });

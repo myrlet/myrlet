@@ -119,7 +119,7 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 0 clamp(16px, 2.5vw, 28px) 32px;
+  padding: 0 clamp(16px, 2.5vw, 28px) 24px;
   scroll-padding-block: var(--space-4);
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
@@ -801,7 +801,7 @@
     display: none;
   }
   .worker-sections {
-    padding: var(--space-3) 12px 32px;
+    padding: var(--space-3) 12px 24px;
   }
   .lane-identity {
     min-width: 0;
@@ -962,6 +962,7 @@
 .worker-card .triage-footer { border-top: 1px solid var(--border-subtle); padding-top: 8px; }
 .worker-section-body { padding-block: 14px 0; }
 .worker-section { margin-bottom: 14px; border: 0; overflow: visible; }
+.worker-section:last-child { margin-bottom: 0; }
 .worker-staging-title .lane-count, .worker-lane-header :is(.lane-count, .lane-scope) { padding: 0; background: transparent; border: 0; }
 .worker-slots-view .slot-task-card:is([data-status="idle"], [data-status="held"], [data-status="queued"]) { background: transparent; box-shadow: none; }
 

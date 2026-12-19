@@ -1,4 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { TimelinePlot } from "./TimelinePlot";
+import { slotMix } from "../../model/dispatch";
 import { concurrency } from "../../model/concurrency";
 import { chatHeader } from "../../model/chatHeader";
 import { useDispatchFacts } from "../../state/DispatchContext";
@@ -36,26 +38,14 @@ function SlotSegment({ interval, since, now, onOpen, labelWidth }: {
   </Tooltip>;
 }
 
-function ConcurrencyBand({ intervals, since, now }: { intervals: Interval[]; since: number; now: number }) {
-  const { points, peak } = concurrency(intervals, since, now);
-  if (!peak) return null;
-  const changes = points.map(p => `H${1000 * (p.time - since) / (now - since)}V${46 - 42 * p.running / peak}`);
-  const path = `M0 46${changes.join("")}H1000`;
-  return <div className="timeline-wave">
-    <span title="Peak concurrency across loaded slot intervals">Peak {peak} running</span>
-    <svg viewBox="0 0 1000 48" preserveAspectRatio="none" aria-hidden>
-      <path d={`${path}V46H0Z`} fill="currentColor" opacity=".1" />
-      <path d={path} fill="none" stroke="currentColor" vectorEffect="non-scaling-stroke" />
-    </svg>
-  </div>;
-}
+type Marker = { at: number; label: string; kind: "merged" | "rework" | "pr" | "round" };
 
 export function SlotTimeline({ tasks }: { tasks: readonly SnapshotTaskSummary[] }) {
   const [auto, setAuto] = useState(true);
   const axis = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const { observations, hours, setHours, inspect, byId, messages = [] } = useDispatchFacts();
-  const { factsById, workerById, nowMs: now = Date.now() } = useTaskCardFacts();
+  const { factsById, workerById, workers = [], nowMs: now = Date.now() } = useTaskCardFacts();
   const cutoff = now - hours * 3600000;
   const lanes = new Map<string, { key: string; id: string; name: string; slotId: string; intervals: Interval[] }>();
   if (hours) for (const t of tasks) {
@@ -98,13 +88,13 @@ export function SlotTimeline({ tasks }: { tasks: readonly SnapshotTaskSummary[] 
     observer.observe(axis.current);
     return () => observer.disconnect();
   }, [hasLanes]);
-  const reports = new Map<string, { at: number; label: string }[]>();
+  const reports = new Map<string, Marker[]>();
   if (hours) for (const message of messages) {
     if (!message.taskId || message.createdAtMs < since || message.createdAtMs > now) continue;
-    const { label, pr } = chatHeader(message.markdown);
-    if (!label) continue;
+    const { label, pr, status } = chatHeader(message.markdown);
+    if (!label || (status !== "merged" && status !== "changes-requested" && !pr)) continue;
     const list = reports.get(message.taskId) ?? [];
-    list.push({ at: message.createdAtMs, label: `${label}${pr ? ` · PR #${pr}` : ""}` });
+    list.push({ at: message.createdAtMs, kind: status === "merged" ? "merged" : status === "changes-requested" ? "rework" : "pr", label: `${label}${pr ? ` · PR #${pr}` : ""}` });
     reports.set(message.taskId, list);
   }
   return <section className="slot-timeline" aria-label="Slot timeline">
@@ -115,8 +105,7 @@ export function SlotTimeline({ tasks }: { tasks: readonly SnapshotTaskSummary[] 
         <span className="timeline-key"><i>Running</i><i>Idle</i><i>Failed</i></span></>}
     </div>
     {!!hours && (!lanes.size ? <p className="hub-empty-hint">No recorded slot intervals in this window.</p> :
-      <>
-      <ConcurrencyBand intervals={intervals} since={since} now={now} />
+      <TimelinePlot plot={concurrency(intervals, since, now)} capacity={slotMix(workers, tasks).slots} since={since} now={now}>
       <div className="timeline-axis">
         <span>Loaded slots</span>
         <div ref={axis}>{ticks.map(tick => <time key={tick} style={{ left: `${tick}%` }}>
@@ -124,19 +113,20 @@ export function SlotTimeline({ tasks }: { tasks: readonly SnapshotTaskSummary[] 
         </time>)}</div>
       </div>
       {ordered.map(({key, intervals, name, slotId}) => {
-        const markers: { x: number; taskId?: string; labels: string[] }[] = [];
+        const markers: { kind: Marker["kind"]; x: number; taskId?: string; labels: string[] }[] = [];
         const running = intervals.filter(row => row.state === "Running").sort((a,b) => a.start - b.start);
         for (const row of running) {
           const marks = (reports.get(row.task.id) ?? []).filter(r => r.at >= row.start && r.at < row.end);
-          if (row.settled) marks.push({ at: row.end, label: `Round ${row.round} ended` });
-          for (const { at, label } of marks) {
+          if (row.settled) marks.push({ at: row.end, kind: "round", label: `Round ${row.round} ended` });
+          for (const { at, label, kind } of marks) {
             const x = (at - since) / duration;
             const text = `${label} · ${formatCompactDateTime(at, "second")} · ${row.task.title}`;
             const prior = markers.at(-1);
             if (prior && (x - prior.x) * width < 9) {
               prior.labels.push(text);
+              if (kind === "merged" || (prior.kind !== "merged" && (kind === "rework" || prior.kind === "round"))) prior.kind = kind;
               if (prior.taskId !== row.task.id) prior.taskId = undefined;
-            } else markers.push({ x, taskId: row.task.id, labels: [text] });
+            } else markers.push({ x, kind, taskId: row.task.id, labels: [text] });
           }
         }
         return <div className="timeline-lane" key={key}>
@@ -148,12 +138,12 @@ export function SlotTimeline({ tasks }: { tasks: readonly SnapshotTaskSummary[] 
             return <SlotSegment key={`${interval.task.id}-${interval.round}-${interval.state}`} interval={interval}
               since={since} now={now} onOpen={inspect} labelWidth={(end - start) * width} />;
           })}
-            {markers.map(({ x, labels, taskId }) => <button key={`${taskId}/${labels[0]}`}
-              className="timeline-event" style={{ left: `${100 * x}%` }}
+            {markers.map(({ x, labels, taskId, kind }) => <button key={`${taskId}/${labels[0]}`}
+              className="timeline-event" data-kind={kind} style={{ left: `${100 * x}%` }}
               title={labels.join("\n")} aria-label={labels.join(" · ")} aria-disabled={!taskId} onClick={() => taskId && inspect?.(taskId)} />)}
           </div>
         </div>;
       })}
-      </>)}
+      </TimelinePlot>)}
   </section>;
 }

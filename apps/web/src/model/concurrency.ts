@@ -16,3 +16,14 @@ export function concurrency(intervals: readonly { start: number; end: number; st
   });
   return { points, peak };
 }
+
+/** The change at the cursor applies immediately, including simultaneous handoffs. */
+export function runningAt(points: ReturnType<typeof concurrency>["points"], time: number) {
+  let lo = 0, hi = points.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (points[mid].time <= time) lo = mid + 1;
+    else hi = mid;
+  }
+  return points[lo - 1]?.running ?? 0;
+}
