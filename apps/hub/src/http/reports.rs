@@ -129,13 +129,13 @@ pub async fn report_lifecycle(
             async move {
                 let task_id = ids::task_id(task_id)?;
                 let finish = matches!(request.event, protocol::LifecycleEvent::Finish);
-                let result = store
-                    .report_lifecycle(worker_id, task_id, request, now_ms)
+                let (receipt, events) = store
+                    .report_lifecycle(worker_id.clone(), task_id, request, now_ms)
                     .await?;
-                if finish {
-                    crate::wakeup::slot_released(&released);
+                if finish && !receipt.duplicate {
+                    crate::wakeup::slot_released(&released, &worker_id);
                 }
-                Ok(result)
+                Ok((receipt, events))
             }
         },
     )

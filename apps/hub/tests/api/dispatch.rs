@@ -529,7 +529,7 @@ async fn a_busy_worker_is_not_hinted_lower_priority_tasks_and_releases_in_priori
     hub.approve(&worker_id).await;
     let (mut socket, connection) = hub.connect(&worker_id, &credential).await;
 
-    // The free Worker is hinted all three ready Tasks in claim order.
+    // Successive bounded passes hint the free Worker the three ready Tasks in claim order.
     let mut hinted = Vec::new();
     while hinted.len() < 3 {
         let frame = read_frame(&mut socket).await;

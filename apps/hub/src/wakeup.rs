@@ -26,12 +26,13 @@
 //! signal; the following claim measures the Context again. The loop never measures a Context
 //! itself, and all of this state lives in memory only.
 //!
-//! A Worker whose active claims fill its reported `slots` is busy: in one pass it is
-//! offered at most the highest-priority eligible queued Task, and lower-priority Tasks are
-//! held back rather than fanned out behind it. When a confirmed Finish releases the claim,
-//! the next pass rewinds to the head of the claim order (and clears hint throttling), so
-//! the freed Slot selects the highest-priority queued Task instead of accepting a
-//! lower-priority hint that arrived behind a dropped one.
+//! Hint fan-out is bounded per Worker. A pass sends at most a Worker's snapshot free-Slot
+//! count of hints to it, and a full Worker is only ever hinted its highest-priority
+//! claimable queued Task, so a lower-priority hint cannot arrive behind a dropped
+//! higher-priority one when a Slot frees. A confirmed Finish release clears that Worker's
+//! hint throttle while preserving its round-robin rotation position, and rewinds the scan
+//! cursor only when that Worker's highest-priority claimable Task sorts at or before the
+//! cursor.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::PoisonError;
@@ -43,7 +44,7 @@ use crate::state::{now_ms, HubState};
 use crate::ws::build_hub_frame;
 use protocol::{HubWakeupPayload, PromptScope, TaskDefinition, TaskId, WorkerId, WorkerWireKind};
 use store::inventory::SchedulingWorker;
-use store::reads::QueuedCursor;
+use store::reads::{QueuedCursor, QueuedPage};
 
 const WAKEUP_SCAN_LIMIT: usize = 100;
 const WAKEUP_INTERVAL: Duration = Duration::from_secs(1);
@@ -61,9 +62,9 @@ pub(crate) struct WakeupSignals {
     /// queued, or edited). A changed Task that is now queued at or before the scan cursor
     /// rewinds the next pass to the head of the claim order.
     queued_changed: HashSet<TaskId>,
-    /// A claim was released by a confirmed Finish; the next pass restarts at the head of
-    /// the claim order so the freed Slot selects the highest-priority queued Task.
-    slot_released: bool,
+    /// Workers whose confirmed Finish released a claim; the next pass clears their busy
+    /// coverage and throttle and rechecks whether their claim-order head was already passed.
+    released_workers: HashSet<WorkerId>,
 }
 
 /// Request one coalesced wakeup pass.
@@ -84,11 +85,10 @@ pub(crate) fn queued_task_changed(state: &HubState, task_id: TaskId) {
     signals(state).queued_changed.insert(task_id);
 }
 
-/// A confirmed Finish released a Slot; restart the next scan at the head of the claim order
-/// so the freed capacity is offered the highest-priority queued Task first.
-pub(crate) fn slot_released(state: &HubState) {
-    signals(state).slot_released = true;
-    request_wakeup(state);
+/// A confirmed Finish released a claim for `worker_id`; wake the loop and record the Worker
+/// so its busy coverage and throttle can be refreshed from its claim-order head.
+pub(crate) fn slot_released(state: &HubState, worker_id: &WorkerId) {
+    signals(state).released_workers.insert(worker_id.clone());
 }
 
 /// A Task edit may have changed a Context: hint refused pairs again.
@@ -127,8 +127,10 @@ struct Scheduler {
 struct TaskHints {
     /// The last sweep that found this Task queued.
     sweep: u64,
-    /// The Worker hinted last, and when.
-    last: Option<(WorkerId, Instant)>,
+    /// The Worker hinted last; preserves round-robin rotation independent of throttling.
+    last_worker: Option<WorkerId>,
+    /// When the last hint was sent; cleared selectively without resetting rotation.
+    last_hint_at: Option<Instant>,
     /// Workers whose claim was refused as oversized since the last Context change.
     refused: HashSet<WorkerId>,
 }
@@ -136,15 +138,9 @@ struct TaskHints {
 impl Scheduler {
     async fn pass(&mut self, state: &HubState) {
         let signals = std::mem::take(&mut *signals(state));
-        if signals.slot_released {
-            self.after = None;
-            // A released Slot must offer the head of the claim order first, not skip it
-            // because a busy-period hint was sent less than one hint interval ago.
-            for hints in self.tasks.values_mut() {
-                hints.last = None;
-            }
-        }
-        self.rewind_if_reordered(state, &signals.queued_changed)
+        let released = signals.released_workers.clone();
+        let _ = self
+            .rewind_if_reordered(state, &signals.queued_changed)
             .await;
         self.absorb(signals);
         let workers = match state.store.scheduling_workers(state.online_map()).await {
@@ -156,6 +152,34 @@ impl Scheduler {
         };
         if workers.is_empty() {
             return;
+        }
+        let online = state.online_map();
+        self.apply_slot_releases(state, &released, &workers, &online)
+            .await;
+        // A full Worker is only ever hinted its highest-priority claimable queued Task, so
+        // a lower-priority hint can never be accepted after a higher one is dropped while
+        // its Slots are occupied. The authoritative head is recomputed each pass.
+        let mut busy_head: HashMap<WorkerId, TaskId> = HashMap::new();
+        for worker in workers.iter().filter(|worker| !worker.has_free_slot()) {
+            let ids = match state
+                .store
+                .claimable_for_worker(worker.worker_id.clone(), WAKEUP_SCAN_LIMIT, online.clone())
+                .await
+            {
+                Ok(ids) => ids,
+                Err(error) => {
+                    tracing::warn!(%error, "could not read full Worker's claimable head");
+                    continue;
+                }
+            };
+            if let Some(head) = ids.into_iter().find(|task_id| {
+                !self
+                    .tasks
+                    .get(task_id)
+                    .is_some_and(|hints| hints.refused.contains(&worker.worker_id))
+            }) {
+                busy_head.insert(worker.worker_id.clone(), head);
+            }
         }
         let page = match state
             .store
@@ -169,15 +193,25 @@ impl Scheduler {
             }
         };
         self.visit(page.tasks.iter().map(|(id, _)| id));
-        self.advance(page.next);
+        // Snapshot the free-Slot capacity each Worker may be hinted within this pass. A
+        // Worker receives at most this many distinct hints per pass, so a claim/release
+        // between two hint deliveries cannot let a lower-priority hint be accepted behind a
+        // higher-priority one that was dropped while every Slot was full.
+        let mut remaining: HashMap<WorkerId, u64> = workers
+            .iter()
+            .filter(|worker| worker.has_free_slot())
+            .map(|worker| (worker.worker_id.clone(), worker.free_slots()))
+            .collect();
         let mut space_workers: HashMap<protocol::SpaceId, HashSet<WorkerId>> = HashMap::new();
-        // Busy Workers (every configured Slot already has an active claim) receive at most
-        // the highest-priority eligible Task from one pass. Lower-priority Tasks are held
-        // back while a higher-priority one is queued for the same Worker, so an earlier
-        // hint cannot be dropped while busy and a later lower-priority hint accepted after
-        // the Slot frees. The Task order remains the Hub's claim order.
-        let mut busy_covered: HashSet<WorkerId> = HashSet::new();
-        for (task_id, definition) in page.tasks {
+        let mut deferred = false;
+        let mut resume_after: Option<QueuedCursor> = None;
+        let mut previous = self.after.clone();
+        let QueuedPage {
+            tasks,
+            positions,
+            next,
+        } = page;
+        for ((task_id, definition), position) in tasks.into_iter().zip(positions) {
             if state.is_shutting_down() {
                 return;
             }
@@ -200,34 +234,128 @@ impl Scheduler {
                 }
             }
             let allowed = &space_workers[&definition.space_id];
-            let eligible_workers: Vec<&SchedulingWorker> = workers
-                .iter()
-                .filter(|worker| {
-                    allowed.contains(&worker.worker_id) && !busy_covered.contains(&worker.worker_id)
-                })
-                .collect();
             let hints = self.tasks.entry(task_id.clone()).or_default();
-            let choice = hints.next_worker(&eligible_workers, &definition);
-            for worker in &eligible_workers {
-                if !worker.has_free_slot()
-                    && worker.supports(&definition)
-                    && !hints.refused.contains(&worker.worker_id)
+            let mut candidates: Vec<&SchedulingWorker> = Vec::new();
+            let mut free_eligible = false;
+            for worker in &workers {
+                if !allowed.contains(&worker.worker_id)
+                    || !worker.supports(&definition)
+                    || hints.refused.contains(&worker.worker_id)
                 {
-                    busy_covered.insert(worker.worker_id.clone());
+                    continue;
+                }
+                if worker.has_free_slot() {
+                    free_eligible = true;
+                    if remaining.get(&worker.worker_id).copied().unwrap_or(0) > 0 {
+                        candidates.push(worker);
+                    }
+                } else if busy_head.get(&worker.worker_id) == Some(&task_id) {
+                    candidates.push(worker);
                 }
             }
-            let Some(worker) = choice else {
+            let has_free_candidate = candidates.iter().any(|worker| worker.has_free_slot());
+            let choice = hints.next_worker(&candidates, &definition);
+            if let Some(worker) = choice {
+                let payload = HubWakeupPayload {
+                    task_id: task_id.clone(),
+                };
+                if let Some(frame) = build_hub_frame(
+                    WorkerWireKind::HubWakeup,
+                    &worker.worker_id,
+                    now_ms(),
+                    payload,
+                ) {
+                    let _ = state.send_to_worker(&worker.worker_id, frame);
+                    hints.record_hint(worker.worker_id.clone());
+                    if worker.has_free_slot() {
+                        if let Some(budget) = remaining.get_mut(&worker.worker_id) {
+                            *budget = budget.saturating_sub(1);
+                        }
+                    }
+                }
+            }
+            if free_eligible && !has_free_candidate {
+                if !deferred {
+                    deferred = true;
+                    resume_after = previous.clone();
+                }
+            } else {
+                previous = Some(position);
+            }
+        }
+        if deferred {
+            self.after = resume_after;
+        } else {
+            self.advance(next);
+        }
+    }
+
+    /// Apply confirmed Finish releases: clear each released Worker's hint throttle while
+    /// keeping its rotation position, and rewind the scan only when that freed Worker's
+    /// highest-priority claimable Task sorts at or before the current cursor.
+    async fn apply_slot_releases(
+        &mut self,
+        state: &HubState,
+        released: &HashSet<WorkerId>,
+        workers: &[SchedulingWorker],
+        online: &HashSet<WorkerId>,
+    ) {
+        if released.is_empty() {
+            return;
+        }
+        for hints in self.tasks.values_mut() {
+            if hints
+                .last_worker
+                .as_ref()
+                .is_some_and(|worker_id| released.contains(worker_id))
+            {
+                hints.last_hint_at = None;
+            }
+        }
+        for worker_id in released {
+            if self.after.is_none() {
+                continue;
+            }
+            let has_capacity = workers
+                .iter()
+                .any(|worker| &worker.worker_id == worker_id && worker.has_free_slot());
+            if !has_capacity {
+                continue;
+            }
+            let ids = match state
+                .store
+                .claimable_for_worker(worker_id.clone(), WAKEUP_SCAN_LIMIT, online.clone())
+                .await
+            {
+                Ok(ids) => ids,
+                Err(error) => {
+                    tracing::warn!(%error, "could not read released Worker's claimable head");
+                    continue;
+                }
+            };
+            let candidate = ids.into_iter().find(|task_id| {
+                !self
+                    .tasks
+                    .get(task_id)
+                    .is_some_and(|hints| hints.refused.contains(worker_id))
+            });
+            let Some(candidate) = candidate else {
                 continue;
             };
-            let payload = HubWakeupPayload { task_id };
-            if let Some(frame) = build_hub_frame(
-                WorkerWireKind::HubWakeup,
-                &worker.worker_id,
-                now_ms(),
-                payload,
-            ) {
-                let _ = state.send_to_worker(&worker.worker_id, frame);
-                hints.last = Some((worker.worker_id.clone(), Instant::now()));
+            let positions = match state.store.queued_positions(vec![candidate]).await {
+                Ok(positions) => positions,
+                Err(error) => {
+                    tracing::warn!(%error, "could not read released Worker's head position");
+                    continue;
+                }
+            };
+            let Some(position) = positions.first() else {
+                continue;
+            };
+            if let Some(after) = &self.after {
+                if claim_order_at_or_before(position, after) {
+                    self.after = None;
+                }
             }
         }
     }
@@ -235,19 +363,20 @@ impl Scheduler {
     /// Restart the scan at the head of the claim order when a Task that was created,
     /// released, or reprioritized since the last pass is queued at or before the resume
     /// cursor. A Task that sorts after the cursor is reached by the ordinary continuation.
-    async fn rewind_if_reordered(&mut self, state: &HubState, changed: &HashSet<TaskId>) {
+    /// Returns whether the cursor was rewound.
+    async fn rewind_if_reordered(&mut self, state: &HubState, changed: &HashSet<TaskId>) -> bool {
         let Some(after) = self.after.clone() else {
-            return;
+            return false;
         };
         if changed.is_empty() {
-            return;
+            return false;
         }
         let ids: Vec<TaskId> = changed.iter().cloned().collect();
         let positions = match state.store.queued_positions(ids).await {
             Ok(positions) => positions,
             Err(error) => {
                 tracing::warn!(%error, "could not read changed queued Task positions");
-                return;
+                return false;
             }
         };
         if positions
@@ -255,6 +384,9 @@ impl Scheduler {
             .any(|position| claim_order_at_or_before(position, &after))
         {
             self.after = None;
+            true
+        } else {
+            false
         }
     }
 
@@ -265,7 +397,7 @@ impl Scheduler {
             refused,
             context_changed,
             queued_changed: _,
-            slot_released: _,
+            released_workers: _,
         } = signals;
         let sweep = self.sweep;
         for (task_id, worker_id) in refused {
@@ -317,6 +449,19 @@ fn claim_order_at_or_before(position: &QueuedCursor, cursor: &QueuedCursor) -> b
 }
 
 impl TaskHints {
+    /// Whether a hint was sent to this Task less than [`HINT_INTERVAL`] ago.
+    fn throttled(&self) -> bool {
+        self.last_hint_at
+            .is_some_and(|sent| sent.elapsed() < HINT_INTERVAL)
+    }
+
+    /// Record a sent hint; `last_worker` carries round-robin position independently of the
+    /// timer that [`throttled`](Self::throttled) reads.
+    fn record_hint(&mut self, worker_id: WorkerId) {
+        self.last_worker = Some(worker_id);
+        self.last_hint_at = Some(Instant::now());
+    }
+
     /// The Worker to hint now, if any: the first choice for a Task never hinted, else the
     /// next eligible Worker after the last one, at most once per [`HINT_INTERVAL`].
     fn next_worker<'a>(
@@ -324,11 +469,7 @@ impl TaskHints {
         workers: &[&'a SchedulingWorker],
         definition: &TaskDefinition,
     ) -> Option<&'a SchedulingWorker> {
-        if self
-            .last
-            .as_ref()
-            .is_some_and(|(_, sent)| sent.elapsed() < HINT_INTERVAL)
-        {
+        if self.throttled() {
             return None;
         }
         let eligible: Vec<&SchedulingWorker> = workers
@@ -338,8 +479,8 @@ impl TaskHints {
                 worker.supports(definition) && !self.refused.contains(&worker.worker_id)
             })
             .collect();
-        let index = match &self.last {
-            Some((previous, _)) => next_in_rotation(&eligible, previous)?,
+        let index = match &self.last_worker {
+            Some(previous) => next_in_rotation(&eligible, previous)?,
             None => first_choice(&eligible, definition),
         };
         eligible.get(index).copied()

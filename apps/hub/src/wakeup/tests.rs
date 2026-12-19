@@ -1,7 +1,8 @@
 use super::*;
-use protocol::{ExecutorKind, WorkerInventory};
+use protocol::{ExecutorKind, LifecycleEvent, LifecycleReport, TaskPriority, WorkerInventory};
 use std::sync::Arc;
 use store::HubStore;
+use tokio::sync::mpsc;
 
 fn test_state() -> (tempfile::TempDir, HubState) {
     let home = tempfile::tempdir().unwrap();
@@ -221,7 +222,7 @@ fn a_refused_pair_is_skipped_until_the_context_changes() {
             .collect(),
         context_changed: changed,
         queued_changed: HashSet::new(),
-        slot_released: false,
+        released_workers: HashSet::new(),
     };
     let chosen = |scheduler: &Scheduler| {
         let refs: Vec<&SchedulingWorker> = workers.iter().collect();
@@ -243,12 +244,13 @@ fn a_refused_pair_is_skipped_until_the_context_changes() {
 fn a_recent_hint_is_not_repeated() {
     let workers = [worker("00000000000A0000"), worker("00000000000B0000")];
     let mut hints = TaskHints {
-        last: Some((workers[0].worker_id.clone(), Instant::now())),
+        last_worker: Some(workers[0].worker_id.clone()),
+        last_hint_at: Some(Instant::now()),
         ..TaskHints::default()
     };
     let refs: Vec<&SchedulingWorker> = workers.iter().collect();
     assert!(hints.next_worker(&refs, &definition()).is_none());
-    hints.last = Some((workers[0].worker_id.clone(), Instant::now() - HINT_INTERVAL));
+    hints.last_hint_at = Some(Instant::now() - HINT_INTERVAL);
     assert_eq!(
         hints.next_worker(&refs, &definition()).unwrap().worker_id,
         workers[1].worker_id
@@ -385,4 +387,365 @@ async fn a_changed_queued_task_before_the_cursor_rewinds_the_scan() {
         .rewind_if_reordered(&state, &HashSet::from([older_normal]))
         .await;
     assert_eq!(scheduler.after, None);
+}
+
+fn test_inventory(slots: u16, capabilities: &[&str]) -> WorkerInventory {
+    serde_json::from_value(serde_json::json!({
+        "slots": slots,
+        "capabilities": capabilities,
+        "executors": [{"kind": "claude", "models": []}],
+    }))
+    .unwrap()
+}
+
+/// Pair, approve, and install an online in-memory connection for a Worker.
+async fn connect_test_worker(
+    state: &HubState,
+    id: &str,
+    inventory: WorkerInventory,
+) -> (WorkerId, mpsc::Receiver<crate::state::Outbound>) {
+    let worker_id = WorkerId::new(id).unwrap();
+    let issued = state
+        .store
+        .create_enrollment_code(Some(600), Some(worker_id.clone()), 0)
+        .await
+        .unwrap();
+    let request: protocol::PairWorkerRequest = serde_json::from_value(serde_json::json!({
+        "enrollmentCode": issued.enrollment_code,
+        "workerId": worker_id.as_str(),
+    }))
+    .unwrap();
+    let (paired, _) = state.store.redeem_pairing_code(request, 0).await.unwrap();
+    let worker_id = paired.worker_id;
+    state
+        .store
+        .record_inventory(worker_id.clone(), inventory, 0)
+        .await
+        .unwrap();
+    state
+        .store
+        .approve_worker(worker_id.clone(), 0)
+        .await
+        .unwrap();
+    let (tx, rx) = mpsc::channel(256);
+    state.install_connection(
+        worker_id.clone(),
+        crate::state::LiveWorker {
+            connection_id: "test-connection".to_string(),
+            tx,
+        },
+    );
+    (worker_id, rx)
+}
+
+async fn register_test_capability(state: &HubState, name: &str) {
+    let request: protocol::CreateCapabilityRequest =
+        serde_json::from_value(serde_json::json!({ "name": name, "description": "test" })).unwrap();
+    let _ = state.store.add_capability(request, 0).await;
+}
+
+async fn submit_definition(
+    state: &HubState,
+    key: &str,
+    definition: TaskDefinition,
+    created_at_ms: i64,
+) -> TaskId {
+    state
+        .store
+        .create_task(
+            key.to_string(),
+            definition,
+            store::access::Coordinator::Admin,
+            created_at_ms,
+        )
+        .await
+        .unwrap()
+        .0
+        .id
+}
+
+async fn claim_on(state: &HubState, worker: &WorkerId, task: &TaskId, slot: &str) {
+    state
+        .store
+        .claim_task(
+            worker.clone(),
+            protocol::ClaimTaskRequest {
+                task_id: task.clone(),
+                slot_id: slot.into(),
+                executor_kind: None,
+            },
+            0,
+        )
+        .await
+        .expect("claim test task");
+}
+
+async fn finish_on(state: &HubState, worker: &WorkerId, task: &TaskId) {
+    for (seq, event) in [
+        (1u64, LifecycleEvent::Rejected { request_id: None }),
+        (2u64, LifecycleEvent::Finish),
+    ] {
+        state
+            .store
+            .report_lifecycle(
+                worker.clone(),
+                task.clone(),
+                LifecycleReport {
+                    seq,
+                    observed_at_ms: seq as i64,
+                    event,
+                },
+                seq as i64,
+            )
+            .await
+            .expect("lifecycle report");
+    }
+}
+
+fn wakeup_ids(rx: &mut mpsc::Receiver<crate::state::Outbound>) -> Vec<TaskId> {
+    let mut ids = Vec::new();
+    while let Ok(outbound) = rx.try_recv() {
+        let frame: serde_json::Value = serde_json::from_str(&outbound.frame).unwrap();
+        if frame["kind"] == "hub.wakeup" {
+            ids.push(TaskId::new(frame["payload"]["taskId"].as_str().unwrap()).unwrap());
+        }
+    }
+    ids
+}
+
+/// A full Worker's highest-priority match in page one keeps covering it when the same sweep
+/// reaches a lower-priority match on page two; the lower match is not hinted.
+#[tokio::test]
+async fn busy_coverage_persists_across_scan_pages_within_one_sweep() {
+    let (_home, state) = test_state();
+    let (worker_id, mut rx) =
+        connect_test_worker(&state, "00000000000A0000", test_inventory(1, &[])).await;
+    let running = submit_queued(&state, "running", TaskPriority::Normal, 1).await;
+    claim_on(&state, &worker_id, &running, "slot-1").await;
+
+    let mut page_one = Vec::new();
+    for index in 0..100 {
+        page_one.push(
+            submit_queued(
+                &state,
+                &format!("page-one-{index}"),
+                TaskPriority::Normal,
+                100 + index as i64,
+            )
+            .await,
+        );
+    }
+    let page_two_low = submit_queued(&state, "page-two-low", TaskPriority::Low, 1_000).await;
+
+    let mut scheduler = Scheduler::default();
+    scheduler.pass(&state).await;
+    assert_eq!(
+        wakeup_ids(&mut rx),
+        vec![page_one[0].clone()],
+        "only the full Worker's page-one head is hinted"
+    );
+
+    scheduler.pass(&state).await;
+    let second = wakeup_ids(&mut rx);
+    assert!(
+        second.is_empty(),
+        "the page-two low Task must not be hinted while page-one coverage holds: {second:?} (low {page_two_low})"
+    );
+}
+
+/// Releasing a slot clears only the hint timer while preserving the Task's Worker rotation,
+/// and an unrelated Worker's release does not disturb either.
+#[tokio::test]
+async fn release_clears_throttle_without_resetting_preferred_worker_rotation() {
+    let (_home, state) = test_state();
+    let (preferred, mut preferred_rx) =
+        connect_test_worker(&state, "00000000000A0000", test_inventory(1, &[])).await;
+    let (free, mut free_rx) =
+        connect_test_worker(&state, "00000000000B0000", test_inventory(1, &[])).await;
+    let running = submit_queued(&state, "running", TaskPriority::Normal, 1).await;
+    claim_on(&state, &preferred, &running, "slot-1").await;
+
+    let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "prefer-a",
+        "prompt": "p",
+        "routing": { "preferredWorkerId": preferred.as_str() },
+    }))
+    .unwrap();
+    let task = submit_definition(&state, "prefer-a", definition, 100).await;
+
+    let mut scheduler = Scheduler::default();
+    scheduler.pass(&state).await;
+    assert_eq!(
+        wakeup_ids(&mut preferred_rx),
+        vec![task.clone()],
+        "the preferred Worker is hinted first"
+    );
+    assert!(wakeup_ids(&mut free_rx).is_empty());
+
+    // An unrelated release must leave the rotation and throttle untouched.
+    slot_released(&state, &free);
+    scheduler.pass(&state).await;
+    assert!(wakeup_ids(&mut preferred_rx).is_empty());
+    assert!(wakeup_ids(&mut free_rx).is_empty());
+
+    // Once the interval elapses the preserved rotation moves on to the free Worker rather
+    // than restarting at the preferred one.
+    scheduler.tasks.get_mut(&task).unwrap().last_hint_at = Some(Instant::now() - HINT_INTERVAL);
+    scheduler.pass(&state).await;
+    assert!(wakeup_ids(&mut preferred_rx).is_empty());
+    assert_eq!(
+        wakeup_ids(&mut free_rx),
+        vec![task.clone()],
+        "rotation advances to the free Worker"
+    );
+}
+
+/// A release for the preferred Worker clears its throttle immediately without resetting
+/// the rotation position, so the next hint rotates to the free Worker instead of returning
+/// to the preferred one.
+#[tokio::test]
+async fn affected_release_clears_throttle_and_keeps_rotation() {
+    let (_home, state) = test_state();
+    let (preferred, mut preferred_rx) =
+        connect_test_worker(&state, "00000000000A0000", test_inventory(1, &[])).await;
+    let (_free, mut free_rx) =
+        connect_test_worker(&state, "00000000000B0000", test_inventory(1, &[])).await;
+    let running = submit_queued(&state, "running", TaskPriority::Normal, 1).await;
+    claim_on(&state, &preferred, &running, "slot-1").await;
+
+    let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "prefer-release",
+        "prompt": "p",
+        "routing": { "preferredWorkerId": preferred.as_str() },
+    }))
+    .unwrap();
+    let task = submit_definition(&state, "prefer-release", definition, 100).await;
+
+    let mut scheduler = Scheduler::default();
+    scheduler.pass(&state).await;
+    assert_eq!(wakeup_ids(&mut preferred_rx), vec![task.clone()]);
+    assert!(wakeup_ids(&mut free_rx).is_empty());
+
+    finish_on(&state, &preferred, &running).await;
+    slot_released(&state, &preferred);
+    scheduler.pass(&state).await;
+    assert_eq!(
+        wakeup_ids(&mut free_rx),
+        vec![task.clone()],
+        "the affected release rotates to the free Worker immediately"
+    );
+    assert!(
+        wakeup_ids(&mut preferred_rx).is_empty(),
+        "the preferred Worker must not be re-offered out of rotation"
+    );
+}
+
+/// A Finish release rewinds only when that released Worker's claimable head sorts at or
+/// before the scan cursor; an ineligible prefix is not rescanned on unrelated releases.
+#[tokio::test]
+async fn frequent_releases_do_not_rewind_past_an_ineligible_prefix() {
+    let (_home, state) = test_state();
+    register_test_capability(&state, "gpu").await;
+    register_test_capability(&state, "shell").await;
+    let (_worker_id, mut rx) =
+        connect_test_worker(&state, "00000000000A0000", test_inventory(1, &["shell"])).await;
+    let (finisher, _finisher_rx) =
+        connect_test_worker(&state, "00000000000B0000", test_inventory(1, &[])).await;
+
+    for index in 0..100 {
+        let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
+            "title": format!("gpu-{index}"),
+            "prompt": "p",
+            "routing": { "requiredCapabilities": ["gpu"] },
+        }))
+        .unwrap();
+        submit_definition(
+            &state,
+            &format!("gpu-{index}"),
+            definition,
+            10 + index as i64,
+        )
+        .await;
+    }
+    let eligible = submit_queued(&state, "shell-page-two", TaskPriority::Normal, 1_000).await;
+
+    let mut scheduler = Scheduler::default();
+    scheduler.pass(&state).await;
+    assert!(
+        wakeup_ids(&mut rx).is_empty(),
+        "the first page is entirely ineligible for this Worker"
+    );
+
+    // Frequent finishes by an unrelated Worker must not reset the scan past the ineligible prefix.
+    for _ in 0..5 {
+        slot_released(&state, &finisher);
+        scheduler.pass(&state).await;
+    }
+    let hints = wakeup_ids(&mut rx);
+    assert!(
+        !hints.is_empty() && hints.iter().all(|id| id == &eligible),
+        "the eligible page-two Task is hinted without rescanning the ineligible prefix: {hints:?}"
+    );
+}
+
+/// A free one-Slot Worker receives only its snapshot free-Slot hint count per pass; after a
+/// forced claim and release between passes, the next pass starts with the queue head.
+#[tokio::test]
+async fn free_worker_hint_budget_preserves_priority_across_claim_and_release() {
+    let (_home, state) = test_state();
+    let (worker_id, mut rx) =
+        connect_test_worker(&state, "00000000000A0000", test_inventory(1, &[])).await;
+    let high = submit_queued(&state, "high", TaskPriority::High, 100).await;
+    let normal = submit_queued(&state, "normal", TaskPriority::Normal, 200).await;
+    let low = submit_queued(&state, "low", TaskPriority::Low, 300).await;
+
+    let mut scheduler = Scheduler::default();
+    scheduler.pass(&state).await;
+    assert_eq!(
+        wakeup_ids(&mut rx),
+        vec![high.clone()],
+        "a free one-Slot Worker gets only one hint in the pass"
+    );
+
+    claim_on(&state, &worker_id, &high, "slot-1").await;
+    finish_on(&state, &worker_id, &high).await;
+    slot_released(&state, &worker_id);
+    scheduler.pass(&state).await;
+    assert_eq!(
+        wakeup_ids(&mut rx),
+        vec![normal.clone()],
+        "after the release the head normal is hinted, not low ({low})"
+    );
+}
+
+/// A partially busy two-Slot Worker has one free Slot's hint budget; after a forced claim
+/// and release interleaving the next pass still offers the next priority Task, not a
+/// lower-priority one.
+#[tokio::test]
+async fn partially_busy_worker_hint_budget_preserves_priority_across_claim_and_release() {
+    let (_home, state) = test_state();
+    let (worker_id, mut rx) =
+        connect_test_worker(&state, "00000000000A0000", test_inventory(2, &[])).await;
+    let running = submit_queued(&state, "running", TaskPriority::High, 1).await;
+    claim_on(&state, &worker_id, &running, "slot-1").await;
+    let normal = submit_queued(&state, "normal", TaskPriority::Normal, 100).await;
+    let low = submit_queued(&state, "low", TaskPriority::Low, 200).await;
+
+    let mut scheduler = Scheduler::default();
+    scheduler.pass(&state).await;
+    assert_eq!(
+        wakeup_ids(&mut rx),
+        vec![normal.clone()],
+        "one free Slot permits only one hint in the pass"
+    );
+
+    claim_on(&state, &worker_id, &normal, "slot-2").await;
+    finish_on(&state, &worker_id, &running).await;
+    slot_released(&state, &worker_id);
+    scheduler.pass(&state).await;
+    assert_eq!(
+        wakeup_ids(&mut rx),
+        vec![low.clone()],
+        "after the release the remaining Task is hinted"
+    );
 }

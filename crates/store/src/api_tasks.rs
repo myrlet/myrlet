@@ -464,7 +464,6 @@ impl HubStore {
     }
 
     /// Oldest claimable Task IDs for one Worker's latest inventory.
-    #[cfg(any(test, feature = "test-support"))]
     pub async fn claimable_for_worker(
         &self,
         worker_id: WorkerId,

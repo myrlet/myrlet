@@ -507,11 +507,13 @@ pub fn list_queued_tasks(
         .last()
         .filter(|_| more)
         .map(|(cursor, _)| cursor.clone());
+    let (positions, tasks): (Vec<_>, Vec<_>) = page
+        .into_iter()
+        .map(|(cursor, definition)| (cursor.clone(), (cursor.id, definition)))
+        .unzip();
     Ok(QueuedPage {
-        tasks: page
-            .into_iter()
-            .map(|(cursor, definition)| (cursor.id, definition))
-            .collect(),
+        tasks,
+        positions,
         next,
     })
 }
@@ -563,6 +565,8 @@ pub fn queued_positions(
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct QueuedPage {
     pub tasks: Vec<(TaskId, protocol::TaskDefinition)>,
+    /// Keyset position of each Task in `tasks`, aligned by index.
+    pub positions: Vec<QueuedCursor>,
     /// The cursor for the next page; `None` when the queue is exhausted.
     pub next: Option<QueuedCursor>,
 }
