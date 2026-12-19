@@ -1317,6 +1317,230 @@ async fn zero_round_terminated_requires_no_open_round_and_a_bounded_diagnostic()
 }
 
 #[tokio::test]
+async fn zero_round_terminated_is_rejected_after_any_round_opened() {
+    // Manual settled Round -> idle, then zero-round Terminated must be refused.
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let manual_idle = submit(&store, "manual-idle", manual_definition("manual-idle"))
+        .await
+        .id;
+    store
+        .claim_task(worker(), claim(&manual_idle), T0)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(worker(), manual_idle.clone(), begin_first(T0), T0)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(
+            worker(),
+            manual_idle.clone(),
+            settle_idle(2, 1, T0 + 1),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    let rejected = store
+        .report_lifecycle(
+            worker(),
+            manual_idle.clone(),
+            report(
+                3,
+                T0 + 2,
+                LifecycleEvent::Terminated {
+                    diagnostic: "should not override".into(),
+                },
+            ),
+            T0 + 2,
+        )
+        .await;
+    assert!(matches!(rejected, Err(StoreError::InvalidTransition)));
+    let after = store.get_task(manual_idle).await.unwrap();
+    assert_eq!(
+        after.state,
+        protocol::TaskState::Execution(TaskStatus::Idle)
+    );
+    assert_eq!(after.failure_diagnostic, None);
+
+    // Auto ordinary settlement -> closing, then zero-round Terminated must be refused.
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let auto_closing = submit(&store, "auto-closing", definition("auto-closing"))
+        .await
+        .id;
+    store
+        .claim_task(worker(), claim(&auto_closing), T0)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(worker(), auto_closing.clone(), begin_first(T0), T0)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(
+            worker(),
+            auto_closing.clone(),
+            settle_idle(2, 1, T0 + 1),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    let rejected = store
+        .report_lifecycle(
+            worker(),
+            auto_closing.clone(),
+            report(
+                3,
+                T0 + 2,
+                LifecycleEvent::Terminated {
+                    diagnostic: "should not override".into(),
+                },
+            ),
+            T0 + 2,
+        )
+        .await;
+    assert!(matches!(rejected, Err(StoreError::InvalidTransition)));
+    assert_eq!(
+        store.get_task(auto_closing).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Closing)
+    );
+
+    // Interrupted Round -> idle, then zero-round Terminated must be refused.
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let interrupted = submit(
+        &store,
+        "interrupted-idle",
+        manual_definition("interrupted-idle"),
+    )
+    .await
+    .id;
+    store
+        .claim_task(worker(), claim(&interrupted), T0)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(worker(), interrupted.clone(), begin_first(T0), T0)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(
+            worker(),
+            interrupted.clone(),
+            settle_event(2, 1, RoundEndReason::Interrupted, T0 + 1),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    let rejected = store
+        .report_lifecycle(
+            worker(),
+            interrupted.clone(),
+            report(
+                3,
+                T0 + 2,
+                LifecycleEvent::Terminated {
+                    diagnostic: "should not override".into(),
+                },
+            ),
+            T0 + 2,
+        )
+        .await;
+    assert!(matches!(rejected, Err(StoreError::InvalidTransition)));
+    assert_eq!(
+        store.get_task(interrupted).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Idle)
+    );
+}
+
+#[tokio::test]
+async fn true_zero_round_idle_and_closing_accept_terminated() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let idle = submit(&store, "zero-idle", manual_definition("zero-idle"))
+        .await
+        .id;
+    store.claim_task(worker(), claim(&idle), T0).await.unwrap();
+    store
+        .report_lifecycle(worker(), idle.clone(), rejected(1, None, T0), T0)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_task(idle.clone()).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Idle)
+    );
+    store
+        .report_lifecycle(
+            worker(),
+            idle.clone(),
+            report(
+                2,
+                T0 + 1,
+                LifecycleEvent::Terminated {
+                    diagnostic: "missing node".into(),
+                },
+            ),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    let failed_idle = store.get_task(idle).await.unwrap();
+    assert_eq!(
+        failed_idle.state,
+        protocol::TaskState::Execution(TaskStatus::Failed)
+    );
+    assert_eq!(failed_idle.rounds.observed, 0);
+    assert_eq!(
+        failed_idle.failure_diagnostic.as_deref(),
+        Some("missing node")
+    );
+
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let closing = submit(&store, "zero-closing", definition("zero-closing"))
+        .await
+        .id;
+    store
+        .claim_task(worker(), claim(&closing), T0)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(worker(), closing.clone(), rejected(1, None, T0), T0)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_task(closing.clone()).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Closing)
+    );
+    store
+        .report_lifecycle(
+            worker(),
+            closing.clone(),
+            report(
+                2,
+                T0 + 1,
+                LifecycleEvent::Terminated {
+                    diagnostic: "missing node".into(),
+                },
+            ),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    let failed_closing = store.get_task(closing).await.unwrap();
+    assert_eq!(
+        failed_closing.state,
+        protocol::TaskState::Execution(TaskStatus::Failed)
+    );
+    assert_eq!(failed_closing.rounds.observed, 0);
+    assert_eq!(
+        failed_closing.failure_diagnostic.as_deref(),
+        Some("missing node")
+    );
+}
+
+#[tokio::test]
 async fn terminated_second_manual_round_marks_failed_and_preserves_round_one_result() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;

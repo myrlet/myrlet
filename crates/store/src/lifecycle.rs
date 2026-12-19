@@ -271,7 +271,7 @@ fn apply(
             }
         }
         LifecycleEvent::Terminated { diagnostic } => {
-            if crate::rounds::open_round(tx, &task.id)?.is_some() {
+            if crate::rounds::latest_number(tx, &task.id)? != 0 {
                 return Err(StoreError::InvalidTransition);
             }
             if cancelled(task) {

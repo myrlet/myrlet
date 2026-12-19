@@ -116,6 +116,11 @@ impl RuntimeCore {
                 }
                 let entry = self.registry.entry(&task_id);
                 let _guard = entry.reconcile.lock().await;
+                if entry.runner_managed() {
+                    // The managed Runner still owns this execution's authoritative exit
+                    // callback (reason and natural-exit status); a probe must not preempt it.
+                    continue;
+                }
                 let Some(execution_ref) = self.store.pending_group_probe(&task_id) else {
                     continue;
                 };
@@ -162,7 +167,7 @@ impl RuntimeCore {
             _ => reason,
         };
         let abnormal_zero_round = reason == RoundEndReason::Terminated
-            && exit_success != Some(true)
+            && exit_success == Some(false)
             && record.open_round().is_none()
             && record.rounds.is_empty();
         let diagnostic =

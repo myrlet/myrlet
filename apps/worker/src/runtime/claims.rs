@@ -228,19 +228,40 @@ impl RuntimeCore {
     /// terminal `failed`; the Slot is released once observing the group gone or the Finish
     /// acknowledgement lands.
     pub(super) async fn record_start_failure(&self, task_id: &TaskId, message: String) {
-        let diagnostic = self
-            .store
-            .get(task_id)
-            .map(|record| failure_diagnostic(&record, Some(&message)))
-            .unwrap_or_else(|| bounded_head(&message, protocol::MAX_FAILURE_DIAGNOSTIC_BYTES));
+        self.record_start_outcome(task_id, message, true).await;
+    }
+
+    /// Persist the end of a spawned process that failed during native Session open. Only an
+    /// authoritative abnormal natural exit (`terminated` with unsuccessful status) becomes a
+    /// zero-round `terminated`; clean exits and timeouts finish through the ordinary path.
+    pub(super) async fn record_started_end(
+        &self,
+        task_id: &TaskId,
+        message: String,
+        reason: protocol::RoundEndReason,
+        exit_success: Option<bool>,
+    ) {
+        let failed = reason == protocol::RoundEndReason::Terminated && exit_success == Some(false);
+        self.record_start_outcome(task_id, message, failed).await;
+    }
+
+    async fn record_start_outcome(&self, task_id: &TaskId, message: String, failed: bool) {
+        let diagnostic = failed.then(|| {
+            self.store
+                .get(task_id)
+                .map(|record| failure_diagnostic(&record, Some(&message)))
+                .unwrap_or_else(|| bounded_head(&message, protocol::MAX_FAILURE_DIAGNOSTIC_BYTES))
+        });
         let now = crate::now_ms();
         match blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
             record.submit_error = Some(message);
             record.mark_finish_pending_at(now);
             record.group_observed_gone = true;
-            record
-                .lifecycle
-                .enqueue(protocol::LifecycleEvent::Terminated { diagnostic }, now);
+            if let Some(diagnostic) = diagnostic {
+                record
+                    .lifecycle
+                    .enqueue(protocol::LifecycleEvent::Terminated { diagnostic }, now);
+            }
             record
                 .lifecycle
                 .enqueue(protocol::LifecycleEvent::Finish, now);

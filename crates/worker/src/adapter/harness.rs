@@ -58,10 +58,17 @@ impl HarnessCliAdapter {
         }
     }
 
-    fn start_error(&self, diagnostic: impl Into<String>) -> AdapterError {
+    fn start_error(
+        &self,
+        diagnostic: impl Into<String>,
+        reason: protocol::RoundEndReason,
+        exit_success: Option<bool>,
+    ) -> AdapterError {
         AdapterError::Start {
             executor: self.kind.program().to_owned(),
             diagnostic: diagnostic.into(),
+            reason,
+            exit_success,
         }
     }
 }
@@ -101,7 +108,11 @@ impl ExecutorAdapter for HarnessCliAdapter {
         let execution_ref = spawned.execution_ref.clone();
         let Some(stdin) = spawned.control_stdin else {
             let _ = self.runner.cancel(&execution_ref).await;
-            return Err(self.start_error("the native control pipe was not created"));
+            return Err(self.start_error(
+                "the native control pipe was not created",
+                protocol::RoundEndReason::Cancelled,
+                None,
+            ));
         };
         let (opened, driver) = self.sessions.start(NativeLaunch {
             harness,
@@ -119,21 +130,44 @@ impl ExecutorAdapter for HarnessCliAdapter {
             lifecycle: Some(req.lifecycle),
             activity_boundaries: req.activity_boundaries,
         });
-        // Only the process watcher can prove termination. Delay its notification until
-        // the driver has consumed and checkpointed the final native records.
-        tokio::spawn(async move {
-            if let Some(ended) = exit_rx.recv().await {
-                let _ = driver.await;
-                let _ = on_exit.send(ended).await;
-            }
-        });
-        match tokio::time::timeout(OPEN_REPLY_MARGIN, opened).await {
+        // Only the process watcher can prove termination. On a normal open its notification
+        // is delayed until the driver has consumed and checkpointed the final native records.
+        let opened = tokio::time::timeout(OPEN_REPLY_MARGIN, opened).await;
+        match opened {
             Ok(Ok(Opened::Failed {
                 diagnostic,
                 terminated: true,
-            })) => Err(self.start_error(diagnostic)),
+            })) => {
+                // The process was spawned and has already ended. The Runner watcher is the
+                // authority for the end reason and natural-exit status; consume its event
+                // here instead of forwarding a second, unclassified exit callback.
+                let ended = tokio::time::timeout(Duration::from_secs(5), exit_rx.recv()).await;
+                let _ = driver.await;
+                match ended {
+                    Ok(Some(ended)) => {
+                        Err(self.start_error(diagnostic, ended.reason, ended.exit_success))
+                    }
+                    // Unknown classification stays unknown; never invent an abnormal end.
+                    _ => {
+                        tokio::spawn(async move {
+                            if let Some(ended) = exit_rx.recv().await {
+                                let _ = on_exit.send(ended).await;
+                            }
+                        });
+                        Ok(execution_ref)
+                    }
+                }
+            }
             // Unconfirmed termination or an ordinary open converge through the ordinary end.
-            _ => Ok(execution_ref),
+            _ => {
+                tokio::spawn(async move {
+                    if let Some(ended) = exit_rx.recv().await {
+                        let _ = driver.await;
+                        let _ = on_exit.send(ended).await;
+                    }
+                });
+                Ok(execution_ref)
+            }
         }
     }
 

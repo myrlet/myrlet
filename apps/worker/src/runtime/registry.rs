@@ -49,6 +49,8 @@ pub(super) struct TaskEntry {
     /// A live driver still owns this execution's native observations and has not yet
     /// checkpointed its final lifecycle transition.
     driver_running: AtomicBool,
+    /// This process's managed Runner owns the spawned execution's authoritative exit event.
+    runner_managed: AtomicBool,
     /// Wakes finalization that must not overtake the driver's last checkpoint.
     driver_done: tokio::sync::Notify,
 }
@@ -66,6 +68,7 @@ impl TaskEntry {
             adapter: Mutex::new(None),
             control_lost: AtomicBool::new(false),
             driver_running: AtomicBool::new(false),
+            runner_managed: AtomicBool::new(false),
             driver_done: tokio::sync::Notify::new(),
         }
     }
@@ -73,6 +76,16 @@ impl TaskEntry {
     /// The serialized driver now owns this execution's native observations.
     pub(super) fn driver_started(&self) {
         self.driver_running.store(true, Ordering::SeqCst);
+    }
+
+    /// This process's managed Runner owns the execution's authoritative exit callback.
+    pub(super) fn set_runner_managed(&self) {
+        self.runner_managed.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether the Slot probe must defer to the managed Runner exit callback.
+    pub(super) fn runner_managed(&self) -> bool {
+        self.runner_managed.load(Ordering::SeqCst)
     }
 
     /// The driver has emitted its last lifecycle transition and will emit none after it.
