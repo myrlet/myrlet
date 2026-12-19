@@ -145,7 +145,10 @@ impl RuntimeCore {
             self.retry_committed_admission();
             return;
         }
-        let adapter = self.adapter_for_kind(kind);
+        let selected_key = self.select_executor_key(kind, &task);
+        let adapter = selected_key
+            .as_ref()
+            .and_then(|key| self.adapter_for_key(key));
         let task_dir =
             match blocking::prepare_task_dir(Arc::clone(&self.store), task_id.clone()).await {
                 Ok(dir) => dir,
@@ -156,6 +159,7 @@ impl RuntimeCore {
                 }
             };
         let mut record = LocalTaskRecord::new(task_id.clone(), slot_id, kind, task_dir.clone());
+        record.executor_name = selected_key.as_ref().and_then(|key| key.name.clone());
         record.claim_context_snapshot = Some(context);
         record.task_definition = Some(task.clone());
         let events_path = record.events_path();
@@ -178,17 +182,21 @@ impl RuntimeCore {
         // finds the local Task and cannot launch a second execution.
         self.session.take_pending();
         let Some(adapter) = adapter else {
+            let label = selected_key
+                .as_ref()
+                .map(|key| match &key.name {
+                    Some(name) => format!("{} ({name})", key.kind.as_str()),
+                    None => key.kind.as_str().to_owned(),
+                })
+                .unwrap_or_else(|| kind.as_str().to_owned());
             tracing::warn!(
                 task = %task_id,
-                kind = kind.as_str(),
-                "committed executor kind is absent from the claim-time adapter snapshot"
+                executor = %label,
+                "committed executor is absent from the claim-time adapter snapshot"
             );
             self.record_start_failure(
                 &task_id,
-                format!(
-                    "executor kind {} was not advertised when the claim was sent",
-                    kind.as_str()
-                ),
+                format!("executor {label} was not advertised when the claim was sent"),
             )
             .await;
             return;

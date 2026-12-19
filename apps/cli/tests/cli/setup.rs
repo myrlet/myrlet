@@ -1,6 +1,7 @@
 //! Worker-local setup commands: offline validation, pairing, and credential import.
 
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
@@ -107,6 +108,70 @@ fn check_config_is_offline_read_only_and_never_locks() {
     assert!(stdout.is_empty(), "{stdout}");
     assert!(stderr.contains("not valid YAML"), "{stderr}");
     drop(lock);
+}
+
+#[test]
+fn check_config_preflights_each_executor_executable() {
+    let (directory, home) = worker_home();
+    let bin = directory.path().join("bin");
+    std::fs::create_dir(&bin).expect("bin dir");
+    let agent = bin.join("dsh");
+    std::fs::write(&agent, "#!/bin/sh\n").expect("agent");
+    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o700)).expect("exec mode");
+    let plain = bin.join("plain");
+    std::fs::write(&plain, "text").expect("plain");
+    std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o600)).expect("mode");
+    let missing = bin.join("missing");
+
+    let yaml = |path: &Path, name: &str| {
+        format!(
+            "hub: http://127.0.0.1:4140\nslots: 1\nexecutors:\n  - kind: acp\n    name: {name}\n    path: {}\n    args: [\"--profile\", \"acp\"]\n",
+            path.display()
+        )
+    };
+
+    config_file(&home, &yaml(&agent, "dsh"));
+    let output = run_cli(directory.path(), &["check", "config"], None);
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stdout.contains("Worker config OK"), "{stdout}");
+
+    config_file(&home, &yaml(&missing, "dsh"));
+    let output = run_cli(directory.path(), &["check", "config"], None);
+    let (stdout, stderr) = text(&output);
+    assert!(!output.status.success());
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains("does not exist"), "{stderr}");
+
+    config_file(&home, &yaml(&plain, "dsh"));
+    let output = run_cli(directory.path(), &["check", "config"], None);
+    let (stdout, stderr) = text(&output);
+    assert!(!output.status.success());
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains("not executable"), "{stderr}");
+
+    config_file(&home, &yaml(&bin, "dsh"));
+    let output = run_cli(directory.path(), &["check", "config"], None);
+    let (stdout, stderr) = text(&output);
+    assert!(!output.status.success());
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains("not a regular executable file"), "{stderr}");
+
+    // Two named ACP instances are validated independently.
+    let second = bin.join("opencode");
+    std::fs::write(&second, "#!/bin/sh\n").expect("second agent");
+    std::fs::set_permissions(&second, std::fs::Permissions::from_mode(0o700))
+        .expect("second exec mode");
+    let multi = format!(
+        "hub: http://127.0.0.1:4140\nslots: 1\nexecutors:\n  - kind: acp\n    name: dsh\n    path: {}\n    args: [\"--profile\", \"acp\"]\n  - kind: acp\n    name: opencode\n    path: {}\n    args: [\"acp\"]\n",
+        agent.display(),
+        second.display()
+    );
+    config_file(&home, &multi);
+    let output = run_cli(directory.path(), &["check", "config"], None);
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stdout.contains("Worker config OK"), "{stdout}");
 }
 
 #[test]

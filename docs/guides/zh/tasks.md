@@ -79,13 +79,13 @@ myrlet --json show '<task-id>'
 | 逻辑分组 | `--space <id>`（默认 `general`） |
 | 必需环境 | `--capability <name>`（来自 Hub capability 列表） |
 | 结构化上下文 | `--input <json>`、`--expected-output <json>`、`--ref <text>` |
-| 软路由 | `--preferred-executor-kind claude\|codex\|pi\|acp\|process` |
+| 软路由 | `--preferred-executor-kind claude\|codex\|pi\|acp\|process`、`--preferred-executor-name <name>` |
 | Harness 模型 | `--preferred-model <model>`（省略则使用 Harness 默认值） |
 | 结束策略 | `--completion-policy auto\|manual` |
 | 领取优先级 | `--priority high\|normal\|low`（默认 `normal`） |
 | 完整定义文件 | `--file task.json` |
 
-`--preferred-model` 会原样传给运行该任务的 Harness。Worker 清单会公布每个 Executor 由操作者维护的模型列表，但该列表仅供参考：未公布的显式值仍会被接受，也不会针对已公布列表进行回退或验证。用 `myrlet show worker:<worker-id>` 检查 Worker（添加 `--json` 可获得相同清单的结构化数据）。
+`--preferred-model` 会原样传给运行该任务的 Harness。Worker 清单会公布每个 Executor 由操作者维护的模型列表，但该列表仅供参考：未公布的显式值仍会被接受，也不会针对已公布列表进行验证。当 Worker 配置多个具名 `acp` 实例时，`--preferred-executor-name` 可按精确别名选择实例，或按已公布模型的精确匹配优先选择该实例；否则按声明顺序选择。用 `myrlet show worker:<worker-id>` 检查 Worker（添加 `--json` 可获得相同清单的结构化数据）。
 
 为新请求使用新的幂等键。用相同键重复完全相同的请求会返回原始回执；不同调用者复用该键会执行自己的操作。任务写操作打印回执（`id`、`status`、`ownerWorkerId`），而不是任务本身；用 `show` 读取当前状态。
 

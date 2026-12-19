@@ -5229,6 +5229,11 @@ components:
       properties:
         kind:
           "$ref": "#/components/schemas/ExecutorKind"
+        name:
+          type:
+            - "string"
+            - "null"
+          description: "Optional alias of a named `acp` Executor instance; omitted for unnamed and non-ACP Executors."
         models:
           type: "array"
           items:
@@ -7505,6 +7510,11 @@ components:
             -
               type: "null"
           description: "Soft Executor-kind preference; never blocks a claim."
+        preferredExecutorName:
+          type:
+            - "string"
+            - "null"
+          description: "Soft named ACP Executor instance preference; omitted when unset."
       description: "Routing constraints; capabilities are hard, while Worker and Executor preferences are soft."
     TaskRoutingUpdate:
       type: "object"
@@ -7527,6 +7537,11 @@ components:
             -
               type: "null"
           description: "Omit to leave unchanged, send `null` to clear, or send a kind to set."
+        preferredExecutorName:
+          type:
+            - "string"
+            - "null"
+          description: "Omit to leave unchanged, send `null` to clear, or send an ACP instance alias to set."
       description: "Partial routing edit on an unclaimed Task; omitted fields retain their stored values."
     TaskState:
       oneOf:

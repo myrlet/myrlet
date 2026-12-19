@@ -51,6 +51,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use execution::config::{ConfigError, WorkerConfig};
+use execution::ExecutorKey;
 use execution::{ExecutorAdapter, HandlingEnded, StoreError, TaskStore};
 use protocol::ExecutorKind;
 use protocol::InstanceLock;
@@ -85,7 +86,7 @@ pub struct WorkerRuntime {
 /// reference on the registry entry.
 pub(super) struct RuntimeSettings {
     pub(super) config: WorkerConfig,
-    pub(super) adapters: HashMap<ExecutorKind, Arc<dyn ExecutorAdapter>>,
+    pub(super) adapters: HashMap<ExecutorKey, Arc<dyn ExecutorAdapter>>,
 }
 
 pub(super) struct RuntimeCore {
@@ -241,7 +242,24 @@ impl WorkerRuntime {
             .get_mut()
             .unwrap_or_else(|error| error.into_inner())
             .adapters
-            .insert(kind, adapter);
+            .insert(ExecutorKey { kind, name: None }, adapter);
+    }
+
+    /// Supply an adapter for one named ACP Executor instance before starting the runtime.
+    #[doc(hidden)]
+    pub fn install_named_adapter(
+        &mut self,
+        kind: ExecutorKind,
+        name: Option<String>,
+        adapter: Arc<dyn ExecutorAdapter>,
+    ) {
+        Arc::get_mut(&mut self.core)
+            .expect("adapter installation precedes run")
+            .settings
+            .get_mut()
+            .unwrap_or_else(|error| error.into_inner())
+            .adapters
+            .insert(ExecutorKey { kind, name }, adapter);
     }
 
     /// Operator-configured graceful shutdown drain bound.
@@ -317,12 +335,30 @@ impl RuntimeCore {
         self.read_settings().config.slot_ids()
     }
 
-    pub(super) fn adapter_for_kind(&self, kind: ExecutorKind) -> Option<Arc<dyn ExecutorAdapter>> {
-        self.read_settings().adapters.get(&kind).cloned()
+    pub(super) fn adapter_for_key(&self, key: &ExecutorKey) -> Option<Arc<dyn ExecutorAdapter>> {
+        self.read_settings().adapters.get(key).cloned()
     }
 
-    pub(super) fn adapters_snapshot(&self) -> HashMap<ExecutorKind, Arc<dyn ExecutorAdapter>> {
+    pub(super) fn adapters_snapshot(&self) -> HashMap<ExecutorKey, Arc<dyn ExecutorAdapter>> {
         self.read_settings().adapters.clone()
+    }
+
+    /// Resolve the configured Executor instance for a committed `kind` using the Task's
+    /// soft ACP name and advisory model preferences, then return its adapter key.
+    pub(super) fn select_executor_key(
+        &self,
+        kind: ExecutorKind,
+        definition: &protocol::TaskDefinition,
+    ) -> Option<ExecutorKey> {
+        let settings = self.read_settings();
+        settings
+            .config
+            .select_executor(
+                kind,
+                definition.routing.preferred_executor_name.as_deref(),
+                definition.execution.preferred_model.as_deref(),
+            )
+            .map(|executor| executor.key())
     }
 
     /// Enter drain mode: stop taking new work, keep serving existing work.

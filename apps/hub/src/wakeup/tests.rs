@@ -99,6 +99,31 @@ fn preferred_executor_kind_matches_reported_inventory() {
     assert_eq!(first_choice(&eligible, &def), 1);
 }
 
+/// A named ACP preference matches reported inventory before a broader kind preference.
+#[test]
+fn preferred_executor_name_matches_reported_inventory() {
+    let a = worker("00000000000A0000");
+    let mut b = worker("00000000000B0000");
+    b.inventory = Some(WorkerInventory {
+        slots: 1,
+        capabilities: Vec::new(),
+        executors: vec![
+            ExecutorKind::Acp.into(),
+            protocol::ExecutorInventory {
+                kind: ExecutorKind::Acp,
+                name: Some("opencode".into()),
+                models: Vec::new(),
+            },
+        ],
+        os_family: None,
+    });
+    let eligible = [&a, &b];
+    let mut def = definition();
+    def.routing.preferred_executor_name = Some("opencode".into());
+    def.routing.preferred_executor_kind = Some(ExecutorKind::Claude);
+    assert_eq!(first_choice(&eligible, &def), 1);
+}
+
 /// Every unmatched preference degrades to the first eligible Worker in ID order.
 #[test]
 fn unmatched_preferences_fall_back_to_id_order() {

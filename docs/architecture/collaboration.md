@@ -24,7 +24,7 @@ A **Role** is a static, Hub-stored Task creation template that bundles reusable 
 | `spaceId` | Optional default Space (`spaces.id`). |
 | `priority` | Optional default claim `TaskPriority` (`high`, `normal`, `low`; default `normal`) applied at submit time when the Task omits `priority`. |
 | `tags` | Default tags merged at submit time (automatically includes `role:<name>`). |
-| `routing` | Default `TaskRouting` (`requiredCapabilities`, `preferredWorkerId`, `preferredExecutorKind`, `preferredModel`). |
+| `routing` | Default `TaskRouting` (`requiredCapabilities`, `preferredWorkerId`, `preferredExecutorKind`, `preferredExecutorName`), plus `execution.preferredModel`. |
 | `execution` | Default `TaskExecution` (`completionPolicy`, `timeoutSeconds`). |
 
 - **Submit-time resolution only:** When a Task is submitted with `role`, Hub fills omitted fields from the Role and composes the Task prompt from `promptKey` plus any task-specific prompt body. Once created, the Task is an ordinary Task with its own immutable snapshot; later edits or deletion of the Role affect only newly submitted Tasks and never mutate existing Tasks.

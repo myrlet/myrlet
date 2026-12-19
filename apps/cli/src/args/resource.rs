@@ -13,8 +13,8 @@ use protocol::{
 };
 
 use super::locator::{
-    canonical_space, canonical_task, canonical_worker, capability_name, create_target, tokens,
-    worker_id, Target,
+    canonical_space, canonical_task, canonical_worker, capability_name, create_target,
+    executor_name, tokens, worker_id, Target,
 };
 use super::task::TaskEdit;
 use super::{
@@ -128,6 +128,9 @@ pub(super) struct CreateArgs {
     /// Role: soft Executor preference
     #[arg(long, value_name = "KIND", value_parser = tokens(ROLE_EXECUTOR_KINDS, ExecutorKind::parse))]
     preferred_executor_kind: Option<ExecutorKind>,
+    /// Role: soft named ACP Executor instance preference
+    #[arg(long, value_name = "NAME", value_parser = executor_name)]
+    preferred_executor_name: Option<String>,
     /// Role: native model passed verbatim
     #[arg(long, value_name = "MODEL")]
     preferred_model: Option<String>,
@@ -222,6 +225,10 @@ impl CreateArgs {
                 "--preferred-executor-kind",
                 self.preferred_executor_kind.is_some(),
             ),
+            (
+                "--preferred-executor-name",
+                self.preferred_executor_name.is_some(),
+            ),
             ("--preferred-model", self.preferred_model.is_some()),
             ("--timeout-seconds", self.timeout_seconds.is_some()),
             ("--completion-policy", self.completion_policy.is_some()),
@@ -303,6 +310,7 @@ impl CreateArgs {
                     || !self.capabilities.is_empty()
                     || self.preferred_worker_id.is_some()
                     || self.preferred_executor_kind.is_some()
+                    || self.preferred_executor_name.is_some()
                     || self.preferred_model.is_some()
                     || self.timeout_seconds.is_some()
                     || self.completion_policy.is_some()
@@ -334,6 +342,7 @@ impl CreateArgs {
                             required_capabilities: self.capabilities,
                             preferred_worker_id: self.preferred_worker_id,
                             preferred_executor_kind: self.preferred_executor_kind,
+                            preferred_executor_name: self.preferred_executor_name,
                         },
                         execution: TaskExecution {
                             preferred_model: self.preferred_model,
@@ -805,6 +814,8 @@ impl UpdateArgs {
                     "--clear-preferred-worker",
                     "--preferred-executor-kind",
                     "--clear-preferred-executor-kind",
+                    "--preferred-executor-name",
+                    "--clear-preferred-executor-name",
                     "--completion-policy",
                 ];
                 if let Some((flag, _)) = task
@@ -861,6 +872,11 @@ impl UpdateArgs {
                                 None
                             } else {
                                 self.task.preferred_executor_kind
+                            },
+                            preferred_executor_name: if self.task.clear_preferred_executor_name {
+                                None
+                            } else {
+                                self.task.preferred_executor_name.clone()
                             },
                         },
                         execution: TaskExecution {

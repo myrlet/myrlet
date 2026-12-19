@@ -31,6 +31,8 @@ fn fixture() -> ClaimFixture {
     ClaimFixture {
         completion_policy: None,
         timeout_seconds: None,
+        preferred_executor_name: None,
+        preferred_model: None,
         space_id: SPACE_ID.to_owned(),
         hub_prompt: Some(HUB_PROMPT.to_owned()),
         space_prompt: Some(SPACE_PROMPT.to_owned()),

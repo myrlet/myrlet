@@ -64,6 +64,125 @@ async fn wait_for_frame(
     None
 }
 
+/// Records that it was chosen for a named ACP instance by failing with its own label.
+struct MarkerAdapter(&'static str);
+
+#[async_trait]
+impl ExecutorAdapter for MarkerAdapter {
+    async fn submit(
+        &self,
+        _req: SubmitRequest,
+        _on_exit: Sender<HandlingEnded>,
+    ) -> Result<ExecutionRef, AdapterError> {
+        Err(AdapterError::Spawn {
+            executor: self.0.to_owned(),
+            source: std::io::Error::new(std::io::ErrorKind::NotFound, "marker"),
+        })
+    }
+
+    async fn cancel(&self, _execution_ref: &ExecutionRef) -> CancelState {
+        CancelState::Unsupported
+    }
+}
+
+/// Boot a Worker with two named ACP instances and return the durable record of the first
+/// claimed Task after its selected adapter reports the submitted failure.
+async fn named_acp_selection(
+    fixture: support::ClaimFixture,
+) -> (LocalTaskRecord, String, MyrletHome) {
+    let mut hub = support::start_with_claim_fixture(ExecutorKind::Acp, fixture).await;
+    let (_directory, home) = temp_home();
+    let yaml = format!(
+        "hub: {}\nslots: 1\nexecutors:\n  - kind: acp\n    name: dsh\n    path: /bin/true\n    models: [deepseek-chat]\n  - kind: acp\n    name: opencode\n    path: /bin/true\n    models: [anthropic/claude-sonnet-4]\n",
+        hub.url
+    );
+    write_config(&home, &yaml);
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    worker_sdk::credentials::save_credentials(
+        &home.worker_credentials(),
+        &support::credentials(),
+        &config.hub,
+    )
+    .expect("credentials");
+    let mut runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    runtime.install_named_adapter(
+        ExecutorKind::Acp,
+        Some("dsh".into()),
+        Arc::new(MarkerAdapter("dsh")),
+    );
+    runtime.install_named_adapter(
+        ExecutorKind::Acp,
+        Some("opencode".into()),
+        Arc::new(MarkerAdapter("opencode")),
+    );
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    hub.complete_handshake().await;
+    let task_id = "ABCDEFGHJKMNPQRS";
+    hub.send_frame(support::wakeup_frame(task_id));
+    let id = TaskId::new(task_id).unwrap();
+    let tasks = home.worker_tasks_dir();
+    assert!(
+        eventually(
+            || TaskStore::open(tasks.clone())
+                .ok()
+                .and_then(|store| store.get(&id))
+                .is_some_and(|record| record.submit_error.is_some()),
+            Duration::from_secs(10),
+        )
+        .await,
+        "the Task recorded its selected adapter's start failure"
+    );
+    let record = TaskStore::open(tasks)
+        .expect("store")
+        .get(&id)
+        .expect("record");
+    let _ = shutdown.send(true);
+    let _ = worker.await;
+    (record, hub.url, home)
+}
+
+/// A soft name preference selects that named ACP adapter and persists its alias; otherwise
+/// an exact model match selects the matching instance.
+#[tokio::test(flavor = "multi_thread")]
+async fn named_acp_instances_route_by_alias_then_listed_model() {
+    let (record, _url, _home) = named_acp_selection(support::ClaimFixture {
+        preferred_executor_name: Some("opencode".into()),
+        preferred_model: Some("deepseek-chat".into()),
+        ..support::ClaimFixture::default()
+    })
+    .await;
+    assert_eq!(record.executor_kind, ExecutorKind::Acp);
+    assert_eq!(record.executor_name.as_deref(), Some("opencode"));
+    assert!(record
+        .submit_error
+        .as_deref()
+        .is_some_and(|error| error.contains("opencode")));
+
+    let (record, _url, _home) = named_acp_selection(support::ClaimFixture {
+        preferred_model: Some("anthropic/claude-sonnet-4".into()),
+        ..support::ClaimFixture::default()
+    })
+    .await;
+    assert_eq!(record.executor_name.as_deref(), Some("opencode"));
+    assert!(record
+        .submit_error
+        .as_deref()
+        .is_some_and(|error| error.contains("opencode")));
+
+    let (record, _url, _home) = named_acp_selection(support::ClaimFixture {
+        preferred_model: Some("unlisted-model".into()),
+        ..support::ClaimFixture::default()
+    })
+    .await;
+    assert_eq!(
+        record.executor_name.as_deref(),
+        Some("dsh"),
+        "an unmatched model falls back to declaration order"
+    );
+}
+
 /// A native Harness adapter whose slow open writes evidence before failing, so an Activity
 /// tracker seeded before submission would upload an Activity timeline that never started.
 struct SlowFailedHarness {
