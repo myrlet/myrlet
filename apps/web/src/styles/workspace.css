@@ -624,10 +624,10 @@ body:has(.bench) .workspace-view-layer * {
 /* --- Centered Task List Popup (over live Canvas) --------------------- */
 
 .workspace-list-panel {
-  width: min(904px, calc(100vw - 32px));
+  width: min(1000px, calc(100vw - 32px));
   max-width: 100%;
   min-width: 0;
-  --finder-columns: minmax(0, 1fr) 114px 108px 52px 84px 76px 28px;
+  --finder-columns: minmax(0, 1fr) 102px 116px 92px 54px 78px 76px 28px;
   height: var(--finder-height, fit-content);
   max-height: min(78vh, 680px);
   min-height: min(280px, 78vh);
@@ -915,7 +915,7 @@ body:has(.bench) .workspace-view-layer * {
 
 /* Drop secondary columns before they squeeze the task name. */
 @media (max-width: 800px) {
-  .workspace-list-panel { --finder-columns: minmax(0, 1fr) 105px 88px 46px 62px 28px; }
+  .workspace-list-panel { --finder-columns: minmax(0, 1fr) 90px 90px 72px 48px 62px 28px; }
   .workspace-list-panel .list-panel-slot-duration { display: none; }
 }
 
@@ -926,11 +926,13 @@ body:has(.bench) .workspace-view-layer * {
     row-gap: var(--space-1);
     padding-block: var(--space-2);
   }
-  .list-panel-task-cell { grid-column: 1 / 5; }
+  .list-panel-task-cell { grid-column: 1 / 4; }
+  .list-panel-row .list-panel-pr { grid-area: 1 / 4; text-align: end; }
   .list-panel-schedule { grid-column: 2 / -3; }
   .list-panel-row:has(.list-panel-schedule) .list-panel-slot-time { grid-column: 4; }
   .list-panel-row-meta .status-badge { margin-inline-start: var(--control-compact); }
   .list-panel-row-meta .list-panel-slot-worker { gap: var(--space-1); }
+  .list-panel-slot-worker .worker-mark { display: none; }
   .list-panel-row-meta .list-panel-slot-steps { margin-inline-end: var(--space-1); }
   .list-panel-detail-btn { grid-column: 5; grid-row: 1 / 3; }
   .workspace-list-panel .list-panel-row-title {
@@ -1044,3 +1046,6 @@ body:has(.bench) .workspace-view-layer * {
 .list-step-bar b { display: block; height: 100%; background: var(--status-running-fg); }
 .list-panel-row { border-bottom: 1px solid var(--border-subtle); }
 .workspace-list-panel { border-inline-start: 1px solid var(--border-subtle); box-shadow: -18px 0 36px -28px rgb(0 0 0 / 30%); }
+
+.list-panel-pr a { color: var(--accent); text-decoration: none; }
+.list-panel-pr a:hover { text-decoration: underline; }

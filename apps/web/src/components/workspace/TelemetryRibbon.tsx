@@ -1,15 +1,17 @@
 import type { SnapshotTaskSummary } from "../../api/types";
-import type { slotMix } from "../../model/dispatch";
+import { useDispatchFacts } from "../../state/DispatchContext";
+import { liveActiveMs, type Sample, type slotMix } from "../../model/dispatch";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
 
 /** Time is summed per execution. Cancelled work has no reliable end in older snapshots. */
-export function scopeTelemetry(tasks: readonly SnapshotTaskSummary[], now: number) {
+export function scopeTelemetry(tasks: readonly SnapshotTaskSummary[], now: number, observations?: ReadonlyMap<string, Sample>) {
   let active = 0, wall = 0, read = 0, input = 0, done = 0, total = 0;
   for (const task of tasks) {
     if (task.kind !== "execution" || task.status === "draft") continue;
     total++;
     if (task.status === "finished") done++;
-    const { usage, activeMs } = task.rounds;
+    const { usage } = task.rounds;
+    const activeMs = liveActiveMs(task, observations?.get(task.id), now);
     if (usage?.inputTokens != null && usage.cacheReadTokens != null) {
       read += usage.cacheReadTokens;
       input += usage.inputTokens + usage.cacheReadTokens + (usage.cacheWriteTokens ?? 0);
@@ -32,7 +34,7 @@ export function SlotTicks({ mix }: { mix: ReturnType<typeof slotMix> }) {
 }
 
 export function TelemetryRibbon({ mix, tasks }: { mix: ReturnType<typeof slotMix>; tasks: readonly SnapshotTaskSummary[] }) {
-  const { done, total, active, cache } = scopeTelemetry(tasks, useTaskCardFacts().nowMs ?? Date.now());
+  const { done, total, active, cache } = scopeTelemetry(tasks, useTaskCardFacts().nowMs ?? Date.now(), useDispatchFacts().observations);
   return <div className="telemetry-ribbon" aria-label="Dispatch telemetry">
     <span className="telemetry-item" title={`All schedulable Workers · ${mix.label}`}>
       {mix.slots ? `${mix.occupied}/${mix.slots} slots` : "Slots —"}<SlotTicks mix={mix} />

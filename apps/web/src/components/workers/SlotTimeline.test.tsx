@@ -1,3 +1,4 @@
+import { concurrency } from "../../model/concurrency";
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { makeSnapshot, makeWorker } from "../../test/fixtures";
@@ -26,4 +27,15 @@ it("orders lanes by displayed Worker and numeric Slot independent of snapshot ar
   expect(labels()).toEqual(expected);
   view.rerender(<SlotTimeline tasks={[...claims].reverse()} />);
   expect(labels()).toEqual(expected);
+});
+
+it("clips concurrency and combines simultaneous handoffs without counting idle or failed markers", () => {
+  const rows = [
+    { start: 0, end: 30, state: "Running" }, { start: 20, end: 45, state: "Running" },
+    { start: 30, end: 50, state: "Running" }, { start: 30, end: 50, state: "Idle" },
+    { start: 0, end: 30, state: "Failed" },
+  ];
+  expect(concurrency(rows, 10, 50)).toEqual({ peak: 2, points: [
+    { time: 10, running: 1 }, { time: 20, running: 2 }, { time: 30, running: 2 }, { time: 45, running: 1 },
+  ] });
 });

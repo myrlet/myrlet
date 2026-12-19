@@ -14,6 +14,14 @@ export function age(ms: number) {
   return elapsed < 60 ? `${elapsed}m` : `${Math.floor(elapsed / 60)}h ${elapsed % 60}m`;
 }
 
+/** Hub activeMs only sums settled rounds. Add the open interval once, while online. */
+export function liveActiveMs(task: Pick<SnapshotTaskSummary, "id" | "status" | "rounds" | "workerOnline">, sample: Sample | undefined, now: number) {
+  const last = sample?.rounds?.at(-1);
+  if (task.status !== "running" || !task.workerOnline || !last || last.taskId !== task.id || last.number !== task.rounds.current ||
+      last.endedAtMs != null || last.startedAtMs > now) return task.rounds.activeMs;
+  return task.rounds.activeMs + now - last.startedAtMs;
+}
+
 export function reviewerTags(tags?: readonly string[]) {
   return tags?.some(tag => /^(?:review(?:er)?|role:(?:[a-z0-9]+-)*review(?:er)?(?:-|$))/i.test(tag)) ?? false;
 }

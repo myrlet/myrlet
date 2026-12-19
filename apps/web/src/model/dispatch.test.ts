@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { RoundSummary, SpaceMessage } from "../api/types";
 import { emptyRoundStats, makeSnapshot, makeTaskRecord, makeWorker } from "../test/fixtures";
 import { chatTarget, targetTask, mentions } from "./chatTargets";
-import { age, reviewerTags, estimates, median, pressure, resourceLevels, reviewStates, silence, slotMix } from "./dispatch";
+import { age, liveActiveMs, reviewerTags, estimates, median, pressure, resourceLevels, reviewStates, silence, slotMix } from "./dispatch";
 import { lineDiff } from "./lineDiff";
 import { dependencyPeersOf } from "./taskDependencyHighlight";
 import { compactInboxPreview, cardFacts } from "./triage";
@@ -101,4 +101,13 @@ it("does not move a merge to a later visit or regress it on a delayed review", (
     markdown: `@owner [${tag}] https://github.com/Org/One/pull/123` }));
   const state = reviewStates(rows, new Map());
   expect(state.get("org/one/pull/123")).toMatchObject({ label: "merged", mergedAtMs: 1 });
+});
+
+it("adds only the matching open round to the measured active time", () => {
+  const last = { taskId: running.id, number: 1, startedAtMs: 100, endedAtMs: null } as RoundSummary;
+  const measured = running.rounds.activeMs;
+  expect(liveActiveMs(running, { rounds: [last] }, 200)).toBe(measured + 100);
+  expect(liveActiveMs(running, { rounds: [{ ...last, endedAtMs: 160 }] }, 200)).toBe(measured);
+  expect(liveActiveMs(running, { rounds: [{ ...last, number: 2 }] }, 200)).toBe(measured);
+  expect(liveActiveMs({ ...running, workerOnline: false }, { rounds: [last] }, 200)).toBe(measured);
 });

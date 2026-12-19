@@ -9,7 +9,9 @@ import { ArrowUpRight, CalendarClock, ChevronRight, ChevronsDownUp, ChevronsUpDo
 import type { WorkerRecord } from "../../api/types";
 import { selectTaskPresentation } from "../../model/taskPresentation";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
-import { formatRoundStepCounts, taskStateMeta } from "../../format";
+import { liveActiveMs } from "../../model/dispatch";
+import { useDispatchFacts } from "../../state/DispatchContext";
+import { formatDuration, formatRoundStepCounts, taskStateMeta } from "../../format";
 import { shortId } from "../../model/shortId";
 import type { TreeRow } from "../../model/taskTree";
 import { workerLabel } from "../../model/workerPresence";
@@ -86,6 +88,7 @@ export function TaskListPanel({
   }, [workers]);
 
   const facts = useTaskCardFacts();
+  const { observations } = useDispatchFacts();
   const trimmed = query.trim().toLowerCase();
   const searching = trimmed.length > 0;
   const searchRows = useMemo(
@@ -296,6 +299,7 @@ export function TaskListPanel({
             <span>Status</span>
             <span className="list-panel-slot-worker">Worker</span>
             <span className="list-panel-slot-steps">Steps</span>
+            <span className="list-panel-pr">PR</span>
             <span className="list-panel-slot-duration" title="Measured execution time across rounds">Active</span>
             <span className="list-panel-slot-time">Updated</span>
             <span className="list-panel-slot-action" />
@@ -322,7 +326,9 @@ export function TaskListPanel({
               const selected = row.id === activeTaskId;
               const progress = row.task.rounds.knownSteps > 0 ? formatRoundStepCounts(row.task.rounds) : null;
               const model = selectTaskPresentation(row.task, { ...facts, workerById });
-              const { activeTime, executorKind } = model;
+              const { executorKind } = model;
+              const linked = model.links.find(link => link.kind === "github_pr");
+              const active = liveActiveMs(row.task, observations.get(row.id), model.nowMs);
               const harness = executorKind && `${model.executorPreferred ? "Preferred harness" : "Harness"} · ${harnessName(executorKind)}`;
               const workerName = model.routingPending
                 ? ""
@@ -338,7 +344,7 @@ export function TaskListPanel({
               return (
                 <li key={row.id} role="none">
                   <div
-                    ref={row.task.claimedWorkerId || isArchived ? undefined : facts.observeCard}
+                    ref={isArchived ? undefined : facts.observeCard}
                     id={`${treeId}-row-${row.id}`}
                     role="treeitem"
                     aria-selected={selected}
@@ -410,7 +416,10 @@ export function TaskListPanel({
                           </> : "—"}
                           {progress && <span className="visually-hidden"> steps</span>}
                         </span>
-                        <span className="list-panel-slot-duration">{activeTime}</span>
+                        <span className="list-panel-pr">{linked ? <a href={linked.url} title={linked.fullLabel}
+                          aria-label={`Open PR ${linked.fullLabel}`} target="_blank" rel="noopener noreferrer"
+                          onClick={event => event.stopPropagation()}>{linked.shortLabel.replace(/^PR /, "")}</a> : "—"}</span>
+                        <span className="list-panel-slot-duration">{active ? formatDuration(0, active) : model.activeTime}</span>
                       </>}
                       <span className="list-panel-slot-time">{model.relativeTime}</span>
                       {onOpenDetail ? (

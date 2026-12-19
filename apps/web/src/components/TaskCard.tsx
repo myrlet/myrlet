@@ -14,7 +14,7 @@ import { TaskCardStatus } from "./StatusBadge";
 import { HarnessGlyph, harnessName } from "./workers/WorkerInventory";
 import { DEPENDENCY_LABELS, formatCount, formatDuration, formatRoundStepCounts, formatTimestamp, slotLabel, taskStateMeta } from "../format";
 import { useDispatchFacts } from "../state/DispatchContext";
-import { age, minutes, pressure, reviewerTags, silence } from "../model/dispatch";
+import { age, liveActiveMs, minutes, pressure, reviewerTags, silence } from "../model/dispatch";
 import { workerLabel } from "../model/workerPresence";
 import { tokenCount } from "../model/triage";
 import type { TaskPresentation } from "../model/taskPresentation";
@@ -189,7 +189,10 @@ export function CardPlan({ model: m, slotShown, expanded, roomy }: {
   const idle = m.status === "idle";
   const stale = signal.tone === "stale";
   const occupancy = slotShown ? (knownSteps ? null : "Between rounds") : `${slotLabel(m.worker.slotId) ?? "Slot"} occupied`;
-  const note = stale ? signal.text : idle ? waiting ?? occupancy : currentPlan?.focus;
+  const idleNote = reviewer && idleMs != null && !slotShown && !expanded
+    ? `Idle ${age(idleMs)} · review ${reviewer.activeTasks}/${reviewer.inventory!.slots} full`
+    : waiting ?? occupancy;
+  const note = stale ? signal.text : idle ? idleNote : currentPlan?.focus;
   const missing = roundNumber == null ? "Running" : `Round ${roundNumber} · running`;
   const recent = roomy && !stale && currentPlan?.recent;
   const room = (currentPlan?.note && !roomy ? 1 : 3) - Number(m.downstreamTasks.length > 0) - Number(!!recent);
@@ -268,6 +271,7 @@ export function CardCopy({ id, handle }: { id: string; handle?: string | null })
         <button
           type="button"
           className="card-reference mono"
+          data-long={handle && handle.length > 12 || undefined}
           aria-label="Copy ID"
           onPointerDown={event => event.stopPropagation()}
           onClick={async (event) => {
@@ -352,7 +356,9 @@ function CardMetrics({ model: m, detailed, planShown }: { model: TaskPresentatio
   const task = dispatch.byId.get(m.id);
   const sample = m.status === "running" && !!dispatch.observations.get(m.id)?.activity?.length;
   const usage = tokenCount(m.usage) !== null;
-  const active = m.activeTime !== "—";
+  const activeMs = task && liveActiveMs(task, dispatch.observations.get(m.id), m.nowMs);
+  const activeTime = activeMs ? formatDuration(0, activeMs) : m.activeTime;
+  const active = activeTime !== "—";
   const timeLabel = m.status === "finished" && m.activeTime === m.duration
     ? "Active time and recorded duration" : "Active time across rounds";
   const showRounds = !planShown && m.observedRounds > 1;
@@ -367,9 +373,9 @@ function CardMetrics({ model: m, detailed, planShown }: { model: TaskPresentatio
         </span>
       )}
       {showRounds && <RoundCount id={m.id} count={m.observedRounds} />}
-      {active && <span title={timeLabel}><Timer aria-hidden /><span className="visually-hidden">{timeLabel} </span>{m.activeTime}</span>}
+      {active && <span title={timeLabel}><Timer aria-hidden /><span className="visually-hidden">{timeLabel} </span>{activeTime}</span>}
       {events && <span title="Activity"><Activity aria-hidden />{formatCount(m.activityCount)}<span className="visually-hidden"> events</span></span>}
-      <CardUsage usage={m.usage} activeMs={task?.rounds.activeMs} />
+      <CardUsage usage={m.usage} activeMs={activeMs} />
       <ActivityPulse model={m} />
     </div>
   );

@@ -12,7 +12,8 @@
 import { ChevronRight, Layers } from "lucide-react";
 
 import { useDispatchFacts } from "../../state/DispatchContext";
-import { age, minutes } from "../../model/dispatch";
+import { useTaskCardFacts } from "../../state/TaskCardFacts";
+import { age, liveActiveMs, minutes } from "../../model/dispatch";
 import { tokenCount } from "../../model/triage";
 import { formatTokens } from "../taskDetail/TokenUsage";
 import { taskDisplayTitle } from "../../model/taskDisplay";
@@ -55,7 +56,8 @@ export function AtlasGroupFrames({
   filteredOutIds,
   onToggleCollapse,
 }: AtlasGroupFramesProps) {
-  const { estimates, prs } = useDispatchFacts();
+  const { estimates, prs, observations } = useDispatchFacts();
+  const now = useTaskCardFacts().nowMs ?? Date.now();
   return (
     <>
       {groups.map((group) => {
@@ -63,7 +65,7 @@ export function AtlasGroupFrames({
         const total = group.tasks.length;
         const jobs = group.tasks.filter(t => t.kind === "execution");
         const pending = jobs.filter(t => !["finished", "cancelled"].includes(t.status)).map(t => estimates.get(t.id)?.finish);
-        const duration = jobs.reduce((sum,t) => sum + t.rounds.activeMs, 0);
+        const duration = jobs.reduce((sum,t) => sum + liveActiveMs(t, observations.get(t.id), now), 0);
         const usage = jobs.flatMap(t => tokenCount(t.rounds.usage) ?? []);
         const links = new Set(jobs.flatMap(t => prs.get(t.id) ?? [])).size;
         const totals = [duration ? `${age(duration)} active` : "", usage.length ? `${formatTokens(usage.reduce((a,b) => a+b,0))} tok` : "",

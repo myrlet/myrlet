@@ -1,3 +1,4 @@
+import { useDispatchFacts } from "../../state/DispatchContext";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { taskStateMeta } from "../../format";
 import { isWorkerOnline } from "../../model/workerPresence";
@@ -44,6 +45,7 @@ export function SlotBar({
   assignments?: readonly SnapshotTaskSummary[];
   onSelectTask?: (id: string) => void;
 }) {
+  const { byId } = useDispatchFacts();
   const slots = worker.inventory?.slots;
   if (!slots) return null;
   const occupied = Math.min(slots, Math.max(worker.activeTasks, 0));
@@ -59,11 +61,19 @@ export function SlotBar({
     if (!task) return <span key={i} />;
     const { label, tone } = taskStateMeta(task);
     const color = online ? `var(--status-${tone}-fg)` : "var(--text-muted)";
-    const description = `Slot ${i + 1} · ${online ? label : `Last reported ${label}`} · ${task.title}`;
+    const handle = task.handle ?? byId.get(task.id)?.handle;
+    const reference = handle ? `@${handle}` : `#${task.id.slice(-6)}`;
+    const { completedSteps, knownSteps } = task.rounds;
+    const description = `Slot ${i + 1} · ${online ? label : `Last reported ${label}`} · ${reference} · ${task.title}`;
     if (!onSelectTask) return <span key={i} title={description} style={{ background: color }} data-busy />;
     return (
       <Tooltip key={i} label={description}>
-        <button type="button" aria-label={description} style={{ color }} data-busy onClick={() => onSelectTask(task.id)} />
+        <button type="button" aria-label={description} style={{ color }} data-busy onClick={() => onSelectTask(task.id)}>
+          <span>{reference}</span>
+          {knownSteps > 0 && <i aria-label={`${completedSteps}/${knownSteps} steps`}>
+            <b style={{ width: `${Math.min(100, 100 * completedSteps / knownSteps)}%` }} />
+          </i>}
+        </button>
       </Tooltip>
     );
   });
