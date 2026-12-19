@@ -349,6 +349,75 @@ fn codex_reasoning_projects_the_app_server_string_summary_and_never_raw_content(
 }
 
 #[test]
+fn codex_empty_reasoning_is_not_emitted_as_activity() {
+    let stream = [
+        json!({"method":"item/started","params":{"item":{"id":"r1","type":"reasoning","summary":[],"content":[]},"threadId":"th","turnId":"tu"}}),
+        json!({"method":"item/completed","params":{"item":{"id":"r1","type":"reasoning","summary":[],"content":["secret raw reasoning"]},"threadId":"th","turnId":"tu"}}),
+        json!({"method":"item/completed","params":{"item":{"id":"r2","type":"reasoning","summary":[" \n\t "],"content":[]},"threadId":"th","turnId":"tu"}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Codex, &stream);
+    assert!(
+        events
+            .iter()
+            .all(|event| !matches!(event.data, p::ActivityData::Reasoning(_))),
+        "empty reasoning items must not create reasoning Activity rows"
+    );
+}
+
+#[test]
+fn codex_known_new_item_kinds_and_notices_do_not_become_unknown() {
+    let stream = [
+        json!({"method":"thread/started","params":{"thread":{"id":"th","model":"gpt-1"}}}),
+        json!({"method":"item/started","params":{"item":{"id":"c1","type":"collabAgentToolCall","tool":"spawnAgent","status":"inProgress","senderThreadId":"th","receiverThreadIds":["child"],"agentsStates":{}},"threadId":"th","turnId":"tu"}}),
+        json!({"method":"item/completed","params":{"item":{"id":"c1","type":"collabAgentToolCall","tool":"spawnAgent","status":"completed","senderThreadId":"th","receiverThreadIds":["child"],"agentsStates":{}},"threadId":"th","turnId":"tu"}}),
+        json!({"method":"item/completed","params":{"item":{"id":"d1","type":"dynamicToolCall","namespace":"ns","tool":"lookup","arguments":{"q":"x"},"status":"completed","success":true,"durationMs":5,"contentItems":[{"type":"inputText","text":"found"}]},"threadId":"th","turnId":"tu"}}),
+        json!({"method":"item/completed","params":{"item":{"id":"f1","type":"functionCallOutput","name":"my_fn","output":[{"type":"input_text","text":"result text"}]},"threadId":"th","turnId":"tu"}}),
+        json!({"method":"item/completed","params":{"item":{"id":"p1","type":"plan","text":"internal plan"},"threadId":"th","turnId":"tu"}}),
+        json!({"method":"item/completed","params":{"item":{"id":"cc1","type":"contextCompaction"},"threadId":"th","turnId":"tu"}}),
+        json!({"method":"thread/compacted","params":{"threadId":"th"}}),
+        json!({"method":"hook/started","params":{"threadId":"th"}}),
+        json!({"method":"account/updated","params":{}}),
+        json!({"method":"mystery/event","params":{}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Codex, &stream);
+    let unknown: Vec<_> = events
+        .iter()
+        .filter(|event| matches!(event.data, p::ActivityData::Unknown(_)))
+        .collect();
+    assert_eq!(
+        unknown.len(),
+        1,
+        "only the truly unknown method remains Unknown: {unknown:?}"
+    );
+    assert_eq!(unknown[0].source_type.as_deref(), Some("mystery/event"));
+    assert!(events.iter().any(|event| matches!(
+        &event.data,
+        p::ActivityData::ToolCall(data)
+            if data.name == "spawnAgent"
+                && data.status == p::ActivityStatus::Completed
+                && data.is_error == Some(false)
+    )));
+    assert!(events.iter().any(|event| matches!(
+        &event.data,
+        p::ActivityData::ToolCall(data)
+            if data.name == "ns/lookup" && data.output.as_deref() == Some("found")
+    )));
+    assert!(events.iter().any(|event| matches!(
+        &event.data,
+        p::ActivityData::ToolCall(data)
+            if data.name == "my_fn" && data.output.as_deref() == Some("result text")
+    )));
+}
+
+#[test]
 fn codex_responses_and_server_requests_never_become_activity() {
     let stream = [
         json!({"id": 1, "result": {"userAgent": "codex-cli/0.172.0"}}),
