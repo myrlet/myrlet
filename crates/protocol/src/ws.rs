@@ -320,6 +320,7 @@ mod tests {
             capabilities: vec!["docker".into()],
             executors: vec![ExecutorInventory {
                 kind: ExecutorKind::Claude,
+                name: None,
                 models: vec!["claude-sonnet-5-5".into()],
             }],
             os_family: None,

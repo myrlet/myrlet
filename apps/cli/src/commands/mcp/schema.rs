@@ -71,6 +71,7 @@ const TOOLS_JSON: &str = r#"[
         "external_references": {"type": "array", "items": {"type": "string"}},
         "preferred_worker_id": {"type": "string"},
         "preferred_executor_kind": {"type": "string", "enum": ["claude", "codex", "pi", "acp", "process"]},
+        "preferred_executor_name": {"type": "string"},
         "preferred_model": {"type": "string"},
         "timeout_seconds": {"type": "integer", "minimum": 1},
         "completion_policy": {"type": "string", "enum": ["auto", "manual"]},

@@ -304,7 +304,8 @@ impl TaskHints {
 }
 
 /// The first Worker to hint: an exact `preferredWorkerId`, else a reported-inventory
-/// match for `preferredExecutorKind`, else the first eligible Worker in ID order.
+/// match for `preferredExecutorName`, else `preferredExecutorKind`, else the first eligible
+/// Worker in ID order.
 fn first_choice(eligible: &[&SchedulingWorker], definition: &TaskDefinition) -> usize {
     let routing = &definition.routing;
     if let Some(preferred) = &routing.preferred_worker_id {
@@ -312,6 +313,16 @@ fn first_choice(eligible: &[&SchedulingWorker], definition: &TaskDefinition) -> 
             .iter()
             .position(|worker| &worker.worker_id == preferred)
         {
+            return index;
+        }
+    }
+    if let Some(name) = &routing.preferred_executor_name {
+        if let Some(index) = eligible.iter().position(|worker| {
+            worker
+                .inventory
+                .as_ref()
+                .is_some_and(|inventory| inventory.named_acp_executor(name).is_some())
+        }) {
             return index;
         }
     }

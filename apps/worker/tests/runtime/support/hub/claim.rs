@@ -33,6 +33,10 @@ pub struct ClaimFixture {
     pub completion_policy: Option<protocol::CompletionPolicy>,
     /// The claimed definition's whole-execution timeout, when a test needs one.
     pub timeout_seconds: Option<u64>,
+    /// Soft preferred named ACP Executor alias, when a test needs one.
+    pub preferred_executor_name: Option<String>,
+    /// Soft preferred native model, when a test needs one.
+    pub preferred_model: Option<String>,
 }
 
 impl ClaimFixture {
@@ -74,6 +78,12 @@ impl ClaimFixture {
         }
         if let Some(timeout) = self.timeout_seconds {
             task.task.execution.timeout_seconds = Some(timeout);
+        }
+        if let Some(name) = &self.preferred_executor_name {
+            task.task.routing.preferred_executor_name = Some(name.clone());
+        }
+        if let Some(model) = &self.preferred_model {
+            task.task.execution.preferred_model = Some(model.clone());
         }
     }
 }

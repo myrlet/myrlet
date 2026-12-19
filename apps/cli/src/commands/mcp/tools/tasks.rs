@@ -90,6 +90,7 @@ pub(super) struct SubmitTaskArgs {
     external_references: Vec<String>,
     preferred_worker_id: Option<WorkerId>,
     preferred_executor_kind: Option<protocol::ExecutorKind>,
+    preferred_executor_name: Option<String>,
     preferred_model: Option<String>,
     timeout_seconds: Option<u64>,
     completion_policy: Option<protocol::CompletionPolicy>,
@@ -107,6 +108,7 @@ pub(super) async fn submit_task(
         routing_required_capabilities: args.capabilities.is_some(),
         routing_preferred_worker_id: args.preferred_worker_id.is_some(),
         routing_preferred_executor_kind: args.preferred_executor_kind.is_some(),
+        routing_preferred_executor_name: args.preferred_executor_name.is_some(),
         execution_preferred_model: args.preferred_model.is_some(),
         execution_timeout_seconds: args.timeout_seconds.is_some(),
         execution_completion_policy: args.completion_policy.is_some(),
@@ -138,6 +140,7 @@ pub(super) async fn submit_task(
             required_capabilities: args.capabilities.unwrap_or_default(),
             preferred_worker_id: args.preferred_worker_id,
             preferred_executor_kind: args.preferred_executor_kind,
+            preferred_executor_name: args.preferred_executor_name,
         },
         execution: protocol::TaskExecution {
             preferred_model: args.preferred_model,

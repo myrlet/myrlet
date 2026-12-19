@@ -9,7 +9,7 @@ use protocol::{
 
 use super::locator::{
     canonical_role, canonical_space, canonical_task, canonical_worker, capability_name,
-    task_handle, tokens,
+    executor_name, task_handle, tokens,
 };
 use super::{usage, Command, TasksCommand, UpdateCommand};
 use crate::CliError;
@@ -83,6 +83,9 @@ struct InlineTask {
     /// Soft Executor preference
     #[arg(long, value_name = "KIND", value_parser = tokens(EXECUTOR_KINDS, ExecutorKind::parse))]
     pub(super) preferred_executor_kind: Option<ExecutorKind>,
+    /// Soft named ACP Executor instance preference
+    #[arg(long, value_name = "NAME", value_parser = executor_name)]
+    pub(super) preferred_executor_name: Option<String>,
     /// Native model, passed verbatim; omit for the Harness default
     #[arg(long, value_name = "MODEL")]
     preferred_model: Option<String>,
@@ -123,6 +126,7 @@ impl InlineTask {
             routing_required_capabilities: !self.capabilities.is_empty(),
             routing_preferred_worker_id: self.preferred_worker_id.is_some(),
             routing_preferred_executor_kind: self.preferred_executor_kind.is_some(),
+            routing_preferred_executor_name: self.preferred_executor_name.is_some(),
             execution_preferred_model: self.preferred_model.is_some(),
             execution_timeout_seconds: self.timeout_seconds.is_some(),
             execution_completion_policy: self.completion_policy.is_some(),
@@ -159,6 +163,7 @@ impl InlineTask {
                 required_capabilities: bounded(self.capabilities)?,
                 preferred_worker_id: self.preferred_worker_id,
                 preferred_executor_kind: self.preferred_executor_kind,
+                preferred_executor_name: self.preferred_executor_name,
             },
             execution: TaskExecution {
                 preferred_model: self.preferred_model,
@@ -207,13 +212,17 @@ pub(super) struct TaskEdit {
     pub(super) preferred_executor_kind: Option<ExecutorKind>,
     #[arg(long, conflicts_with = "preferred_executor_kind")]
     pub(super) clear_preferred_executor_kind: bool,
+    #[arg(long, value_name = "NAME", value_parser = executor_name)]
+    pub(super) preferred_executor_name: Option<String>,
+    #[arg(long, conflicts_with = "preferred_executor_name")]
+    pub(super) clear_preferred_executor_name: bool,
     #[arg(long, value_name = "POLICY", value_parser = tokens(COMPLETION_POLICIES, CompletionPolicy::parse))]
     pub(super) completion_policy: Option<CompletionPolicy>,
 }
 
 impl TaskEdit {
     /// Every edit flag and whether it was given, for target checks.
-    pub(super) fn given(&self) -> [(&'static str, bool); 13] {
+    pub(super) fn given(&self) -> [(&'static str, bool); 15] {
         [
             ("--title", self.title.is_some()),
             ("--prompt", self.prompt.is_some()),
@@ -232,6 +241,14 @@ impl TaskEdit {
             (
                 "--clear-preferred-executor-kind",
                 self.clear_preferred_executor_kind,
+            ),
+            (
+                "--preferred-executor-name",
+                self.preferred_executor_name.is_some(),
+            ),
+            (
+                "--clear-preferred-executor-name",
+                self.clear_preferred_executor_name,
             ),
             ("--completion-policy", self.completion_policy.is_some()),
         ]
@@ -289,6 +306,10 @@ impl TaskEdit {
                 preferred_executor_kind: clearable(
                     self.preferred_executor_kind,
                     self.clear_preferred_executor_kind,
+                ),
+                preferred_executor_name: clearable(
+                    self.preferred_executor_name,
+                    self.clear_preferred_executor_name,
                 ),
             }),
             completion_policy: self.completion_policy,

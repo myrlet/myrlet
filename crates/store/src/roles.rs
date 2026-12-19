@@ -258,6 +258,9 @@ pub fn resolve_submit_definition<R: Clone>(
     if !def.presence.routing_preferred_executor_kind {
         out.routing.preferred_executor_kind = role.routing.preferred_executor_kind;
     }
+    if !def.presence.routing_preferred_executor_name {
+        out.routing.preferred_executor_name = role.routing.preferred_executor_name.clone();
+    }
     if !def.presence.execution_preferred_model {
         out.execution.preferred_model = role.execution.preferred_model.clone();
     }

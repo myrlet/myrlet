@@ -311,6 +311,10 @@ pub struct LocalTaskRecord {
     pub task_id: TaskId,
     pub slot_id: SlotId,
     pub executor_kind: ExecutorKind,
+    /// Optional alias of the selected named `acp` Executor instance; absent for unnamed and
+    /// non-ACP Executors. Durable so recovery and cancellation resolve the same adapter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executor_name: Option<String>,
     /// `worker/tasks/<taskId>/`; the Harness writes `result.md` here and per-Round files
     /// under `rounds/<number>/`.
     pub task_dir: PathBuf,
@@ -377,6 +381,7 @@ impl LocalTaskRecord {
             task_id,
             slot_id,
             executor_kind,
+            executor_name: None,
             task_dir,
             execution_ref: None,
             finish: None,
@@ -398,6 +403,14 @@ impl LocalTaskRecord {
             archived_at_ms: None,
             started_at_ms: None,
             ended_at_ms: None,
+        }
+    }
+
+    /// The configured Executor instance that owns this Task's adapter.
+    pub fn executor_key(&self) -> crate::config::ExecutorKey {
+        crate::config::ExecutorKey {
+            kind: self.executor_kind,
+            name: self.executor_name.clone(),
         }
     }
 

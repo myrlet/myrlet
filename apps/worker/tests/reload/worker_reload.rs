@@ -56,6 +56,7 @@ fn expected_inventory(
         capabilities: capabilities.iter().map(|name| (*name).to_owned()).collect(),
         executors: vec![ExecutorInventory {
             kind: executor,
+            name: None,
             models: models.iter().map(|model| (*model).to_owned()).collect(),
         }],
         os_family: execution::config::detect_os_family(),

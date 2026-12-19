@@ -14,8 +14,10 @@ use crate::id::MAX_SLOTS;
 pub const MAX_INVENTORY_BYTES: usize = 256 * 1024;
 /// Maximum capability names one Worker may report.
 pub const MAX_WORKER_CAPABILITIES: usize = 16;
-/// Maximum configured Executor kinds on one Worker.
+/// Maximum distinct configured Executor kinds on one Worker.
 pub const MAX_EXECUTOR_KINDS: usize = 5;
+/// Maximum configured Executor entries on one Worker, including named ACP instances.
+pub const MAX_EXECUTOR_INSTANCES: usize = 16;
 /// Maximum model names one Executor may report.
 pub const MAX_MODELS_PER_EXECUTOR: usize = 32;
 /// Maximum size of one reported model name in bytes.
@@ -66,11 +68,16 @@ wire_tokens! {
     }
 }
 
-/// One reported Executor: its kind and the operator-declared native model strings.
+/// One reported Executor: its kind, optional operator-configured ACP instance name, and
+/// the operator-declared native model strings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExecutorInventory {
     pub kind: ExecutorKind,
+    /// Optional alias for a named `acp` instance; omitted for unnamed Executors and every
+    /// non-ACP kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// Advisory model names exactly as configured; empty means "Harness default".
     #[serde(default)]
     pub models: Vec<String>,
@@ -80,9 +87,22 @@ impl From<ExecutorKind> for ExecutorInventory {
     fn from(kind: ExecutorKind) -> Self {
         Self {
             kind,
+            name: None,
             models: Vec::new(),
         }
     }
+}
+
+/// Whether `name` is an acceptable named ACP Executor alias: `[a-z0-9][a-z0-9-]*`,
+/// at most 32 bytes.
+pub fn is_executor_name(name: &str) -> bool {
+    is_capability_name(name)
+}
+
+/// The effective identity name of an Executor entry: its configured `name` for an ACP
+/// instance, otherwise the kind token (so an unnamed `acp` instance is named `acp`).
+pub fn effective_executor_name(kind: ExecutorKind, name: Option<&str>) -> &str {
+    name.unwrap_or_else(|| kind.as_str())
 }
 
 /// A Worker's reported scheduling inventory: its flat, latest-only scheduling facts.
@@ -102,7 +122,8 @@ pub struct WorkerInventory {
 }
 
 impl WorkerInventory {
-    /// Enforce the flat inventory bounds and reject duplicated Executor kinds.
+    /// Enforce the flat inventory bounds and reject duplicated Executor kinds or named
+    /// ACP instances.
     pub fn validate(&self) -> Result<(), InventoryValidationError> {
         if self.slots > MAX_SLOTS {
             return Err(InventoryValidationError::TooManySlots {
@@ -126,18 +147,45 @@ impl WorkerInventory {
         if self.executors.is_empty() && self.slots > 0 {
             return Err(InventoryValidationError::NoExecutorKind);
         }
-        if self.executors.len() > MAX_EXECUTOR_KINDS {
-            return Err(InventoryValidationError::TooManyExecutorKinds {
+        if self.executors.len() > MAX_EXECUTOR_INSTANCES {
+            return Err(InventoryValidationError::TooManyExecutors {
                 reported: self.executors.len(),
             });
         }
-        let mut seen = std::collections::HashSet::with_capacity(self.executors.len());
-        if self
-            .executors
-            .iter()
-            .any(|executor| !seen.insert(executor.kind))
-        {
-            return Err(InventoryValidationError::DuplicateExecutorKind);
+        let mut kinds = std::collections::HashSet::with_capacity(self.executors.len());
+        let mut acp_names = std::collections::HashSet::with_capacity(self.executors.len());
+        for executor in &self.executors {
+            if executor.kind == ExecutorKind::Acp {
+                kinds.insert(executor.kind);
+                if let Some(name) = &executor.name {
+                    if !is_executor_name(name) {
+                        return Err(InventoryValidationError::InvalidExecutorName {
+                            name: name.clone(),
+                        });
+                    }
+                }
+                let effective = effective_executor_name(executor.kind, executor.name.as_deref());
+                if !acp_names.insert(effective.to_owned()) {
+                    return Err(InventoryValidationError::DuplicateExecutorName {
+                        name: effective.to_owned(),
+                    });
+                }
+            } else {
+                if let Some(name) = &executor.name {
+                    return Err(InventoryValidationError::UnexpectedExecutorName {
+                        kind: executor.kind.as_str(),
+                        name: name.clone(),
+                    });
+                }
+                if !kinds.insert(executor.kind) {
+                    return Err(InventoryValidationError::DuplicateExecutorKind);
+                }
+            }
+        }
+        if kinds.len() > MAX_EXECUTOR_KINDS {
+            return Err(InventoryValidationError::TooManyExecutorKinds {
+                reported: kinds.len(),
+            });
         }
         for executor in &self.executors {
             if executor.models.len() > MAX_MODELS_PER_EXECUTOR {
@@ -170,14 +218,31 @@ impl WorkerInventory {
         Ok(())
     }
 
-    /// Ordered Executor kinds; the first is the default.
+    /// Ordered distinct Executor kinds; the first is the default. Named ACP instances
+    /// share one kind, so repeated `acp` entries yield `acp` once.
     pub fn executor_kinds(&self) -> impl Iterator<Item = ExecutorKind> + '_ {
-        self.executors.iter().map(|executor| executor.kind)
+        let mut seen = std::collections::HashSet::new();
+        self.executors
+            .iter()
+            .map(|executor| executor.kind)
+            .filter(move |kind| seen.insert(*kind))
     }
 
     /// Whether this inventory configures `kind`.
     pub fn has_executor(&self, kind: ExecutorKind) -> bool {
         self.executors.iter().any(|executor| executor.kind == kind)
+    }
+
+    /// The ACP Executor kind when this inventory configures an ACP instance with the
+    /// effective alias `name`; `None` for any other name or kind.
+    pub fn named_acp_executor(&self, name: &str) -> Option<ExecutorKind> {
+        self.executors
+            .iter()
+            .find(|executor| {
+                executor.kind == ExecutorKind::Acp
+                    && effective_executor_name(executor.kind, executor.name.as_deref()) == name
+            })
+            .map(|executor| executor.kind)
     }
 
     /// The first configured Executor kind, which is the default.
@@ -232,10 +297,18 @@ pub enum InventoryValidationError {
     InvalidCapabilityName(String),
     #[error("inventory reports no Executor kind while it has Slots")]
     NoExecutorKind,
+    #[error("inventory reports {reported} Executors, maximum is {MAX_EXECUTOR_INSTANCES}")]
+    TooManyExecutors { reported: usize },
     #[error("inventory reports {reported} Executor kinds, maximum is {MAX_EXECUTOR_KINDS}")]
     TooManyExecutorKinds { reported: usize },
     #[error("inventory reports a duplicate Executor kind")]
     DuplicateExecutorKind,
+    #[error("inventory names Executor {name:?} more than once")]
+    DuplicateExecutorName { name: String },
+    #[error("inventory Executor name {name:?} is not a valid lowercase alias")]
+    InvalidExecutorName { name: String },
+    #[error("inventory Executor kind {kind:?} must not declare a name ({name:?})")]
+    UnexpectedExecutorName { kind: &'static str, name: String },
     #[error("inventory Executor {kind:?} declares an empty model name")]
     EmptyModelName { kind: &'static str },
     #[error("inventory Executor {kind:?} declares {reported} model names, maximum is {MAX_MODELS_PER_EXECUTOR}")]
@@ -263,14 +336,17 @@ mod tests {
             executors: vec![
                 ExecutorInventory {
                     kind: ExecutorKind::Claude,
+                    name: None,
                     models: vec!["claude-sonnet-5-5".into(), "claude-opus-5-5".into()],
                 },
                 ExecutorInventory {
                     kind: ExecutorKind::Codex,
+                    name: None,
                     models: Vec::new(),
                 },
                 ExecutorInventory {
                     kind: ExecutorKind::Process,
+                    name: None,
                     models: Vec::new(),
                 },
             ],
@@ -345,10 +421,12 @@ mod tests {
         duplicate.executors = vec![
             ExecutorInventory {
                 kind: ExecutorKind::Pi,
+                name: None,
                 models: Vec::new(),
             },
             ExecutorInventory {
                 kind: ExecutorKind::Pi,
+                name: None,
                 models: Vec::new(),
             },
         ];
@@ -473,5 +551,71 @@ mod tests {
         }
         let unknown = r#"{"slots":0,"executors":[],"osFamily":"solaris"}"#;
         assert!(serde_json::from_str::<WorkerInventory>(unknown).is_err());
+    }
+    #[test]
+    fn named_acp_instances_share_a_kind_and_require_unique_effective_names() {
+        let mut named = inventory();
+        named.executors = vec![
+            ExecutorInventory {
+                kind: ExecutorKind::Acp,
+                name: Some("dsh".into()),
+                models: vec!["deepseek-chat".into()],
+            },
+            ExecutorInventory {
+                kind: ExecutorKind::Acp,
+                name: Some("opencode".into()),
+                models: vec!["anthropic/claude-sonnet-4".into()],
+            },
+        ];
+        assert!(named.validate().is_ok());
+        assert_eq!(
+            named.executor_kinds().collect::<Vec<_>>(),
+            vec![ExecutorKind::Acp]
+        );
+        assert_eq!(
+            named.named_acp_executor("opencode"),
+            Some(ExecutorKind::Acp)
+        );
+        assert_eq!(named.named_acp_executor("missing"), None);
+        let value = serde_json::to_value(&named).unwrap();
+        assert_eq!(value["executors"][0]["name"], "dsh");
+        assert_eq!(
+            serde_json::from_value::<WorkerInventory>(value).unwrap(),
+            named
+        );
+
+        // An unnamed single acp and a named one with a distinct effective name coexist;
+        // a second unnamed (or explicitly `acp`) instance collides.
+        let mut compatible = inventory();
+        compatible.executors = vec![
+            ExecutorKind::Acp.into(),
+            ExecutorInventory {
+                kind: ExecutorKind::Acp,
+                name: Some("dsh".into()),
+                models: Vec::new(),
+            },
+        ];
+        assert!(compatible.validate().is_ok());
+        assert_eq!(
+            compatible.named_acp_executor("acp"),
+            Some(ExecutorKind::Acp)
+        );
+        let mut duplicate = compatible.clone();
+        duplicate.executors.push(ExecutorInventory {
+            kind: ExecutorKind::Acp,
+            name: Some("acp".into()),
+            models: Vec::new(),
+        });
+        assert!(matches!(
+            duplicate.validate(),
+            Err(InventoryValidationError::DuplicateExecutorName { .. })
+        ));
+
+        let mut non_acp_name = inventory();
+        non_acp_name.executors[0].name = Some("named".into());
+        assert!(matches!(
+            non_acp_name.validate(),
+            Err(InventoryValidationError::UnexpectedExecutorName { .. })
+        ));
     }
 }

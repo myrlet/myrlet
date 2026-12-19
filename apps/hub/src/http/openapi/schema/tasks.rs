@@ -93,6 +93,13 @@ fn task_routing() -> Node {
                         "Soft Executor-kind preference; never blocks a claim.",
                     ),
                 ),
+                (
+                    "preferredExecutorName",
+                    describe(
+                        nullable_string(),
+                        "Soft named ACP Executor instance preference; omitted when unset.",
+                    ),
+                ),
             ],
         ),
         "Routing constraints; capabilities are hard, while Worker and Executor preferences are soft.",
@@ -258,6 +265,13 @@ fn task_routing_update() -> Node {
                     describe(
                         nullable_ref("ExecutorKind"),
                         "Omit to leave unchanged, send `null` to clear, or send a kind to set.",
+                    ),
+                ),
+                (
+                    "preferredExecutorName",
+                    describe(
+                        nullable_string(),
+                        "Omit to leave unchanged, send `null` to clear, or send an ACP instance alias to set.",
                     ),
                 ),
             ],

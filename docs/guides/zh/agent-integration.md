@@ -132,7 +132,7 @@ myrlet --json watch --after-event '<eventSeq>' --until attention --space '<space
 
 ### 5. 让 Worker 领取
 
-`queued` 任务可领取。Hub 唤醒符合条件的 Worker，恰好一个 claim 获胜；你绝不匹配 claim 选择 Worker。Slot 选择和 `requiredCapabilities` 是硬约束；`preferredWorkerId` 和 `preferredExecutorKind` 是软偏好，绝不阻塞 claim。参见[唤醒与领取](../../architecture/worker-protocol.md#wakeup-and-claim)。
+`queued` 任务可领取。Hub 唤醒符合条件的 Worker，恰好一个 claim 获胜；你绝不匹配 claim 选择 Worker。Slot 选择和 `requiredCapabilities` 是硬约束；`preferredWorkerId`、`preferredExecutorKind` 和 `preferredExecutorName` 是软偏好，绝不阻塞 claim。参见[唤醒与领取](../../architecture/worker-protocol.md#wakeup-and-claim)。
 
 提交的 claim 会把任务移到 `starting`；实际执行打开一个 Round 并进入 `running`。claim 和 Slot 会在多个 Round 之间保留，直到确认 Finish。
 
