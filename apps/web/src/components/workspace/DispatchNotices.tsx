@@ -38,7 +38,7 @@ function CatchUp() {
   }
   for (const [key, review] of reviews) if (during(review.mergedAtMs)) {
     merged++;
-    events.push({ at: review.mergedAtMs, label: `Reported merged · ${key}` });
+    events.push({ at: review.mergedAtMs, label: `Reported merged · ${key.replace("/pull/", "#")}` });
   }
   if (!events.length) return null;
   const away = until - since;
@@ -56,7 +56,9 @@ function CatchUp() {
     </div>
     {open && <div className="digest-body"><p>Loaded Tasks and Space messages · Tokens from complete Tasks or Rounds within the interval</p>
       {events.sort((a,b) => b.at - a.at).map((event, i) => <button key={i} disabled={!event.id} onClick={() => event.id && inspect?.(event.id)}>
-        <time>{formatCompactDateTime(event.at)}</time> {event.label}</button>)}
+        <time dateTime={new Date(event.at).toISOString()}>{formatCompactDateTime(event.at)}</time>
+        <span>{event.label}</span>
+      </button>)}
     </div>}
   </section>;
 }

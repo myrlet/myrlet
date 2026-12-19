@@ -40,6 +40,13 @@
   cursor: pointer;
   white-space: nowrap;
 }
+.log-controls :is(.log-filters, .activity-toolbar-utilities) button {
+  height: var(--control-compact);
+  min-height: var(--control-compact);
+  padding-block: 0;
+  font-variant-numeric: tabular-nums;
+}
+.log-controls .activity-toolbar-utilities button { min-width: var(--control-compact); justify-content: center; }
 .log-filters .tabular { font-size: var(--type-meta); }
 .log-filters .activity-search-total { display: none; }
 .log-filters [data-filter="errors"] .tabular:not([data-zero]) { color: var(--status-cancelled-fg); }

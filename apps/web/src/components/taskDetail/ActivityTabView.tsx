@@ -57,7 +57,7 @@ export interface ActivityTabViewProps {
 }
 
 export function ActivityTabView(props: ActivityTabViewProps) {
-  return <ActivityTimeline key={props.task.id} {...props} />;
+  return <ActivityTimeline key={`${props.task.id}/${props.round ?? "task"}`} {...props} />;
 }
 
 function ActivityTimeline({
@@ -88,7 +88,9 @@ function ActivityTimeline({
     [activity, visibleItems],
   );
   const uiCache = useActivityUiCache();
-  const cachedUi = uiCache.read(task.id);
+  // A Round's log is embedded below its report. Never restore the live Task tail into that reader.
+  const viewKey = roundScoped ? `${task.id}/round/${round}` : task.id;
+  const cachedUi = uiCache.read(viewKey);
   const openBySeq = useRef(cachedUi?.openBySeq ?? new Map<number, boolean>());
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => cachedUi?.expanded ?? new Set());
   const [filter, setFilter] = useState<ActivityFilter>(initialErrors ? "errors" : focusSeq != null ? "all" : (cachedUi?.filter ?? (roundScoped ? "all" : "key")));
@@ -113,7 +115,7 @@ function ActivityTimeline({
     offscreenNewCount,
     goToBottom,
     goToTop,
-  } = useActivityScroll(task.id, displayActivity, focusSeq, uiCache, filter, query);
+  } = useActivityScroll(viewKey, displayActivity, focusSeq, uiCache, filter, query, roundScoped);
   const [located, setLocated] = useState<number | null>(null);
   function jumpToLatest() {
     setLocated(null);
@@ -145,8 +147,8 @@ function ActivityTimeline({
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   useEffect(() => {
-    uiCache.write(task.id, { ...uiCache.read(task.id), filter, query, expanded, openBySeq: openBySeq.current });
-  }, [expanded, filter, query, task.id, uiCache]);
+    uiCache.write(viewKey, { ...uiCache.read(viewKey), filter, query, expanded, openBySeq: openBySeq.current });
+  }, [expanded, filter, query, viewKey, uiCache]);
 
   const toggle = useCallback(
     (seq: number) => {

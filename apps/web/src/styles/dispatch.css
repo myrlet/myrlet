@@ -38,9 +38,22 @@
   .digest button { height: 32px; justify-self: start; }
 }
 .digest-body { position: absolute; inset-inline: 0; max-height: 36dvh; overflow: auto; padding-block: var(--space-2); box-shadow: var(--shadow-card); }
-.digest-body button { display: flex; width: 100%; text-align: left; }
+.digest-body p { margin: 0 0 var(--space-1); padding: var(--space-1) var(--space-2) var(--space-2); border-bottom: 1px solid var(--border-subtle); }
+.digest-body button {
+  display: grid;
+  grid-template-columns: 12ch minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: var(--control-compact);
+  line-height: 1.5;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.digest-body button:enabled { color: var(--text-primary); }
+.digest-body button:focus-visible { outline-offset: -2px; }
 .digest-body button:disabled { cursor: default; }
-.digest-body time { font-variant-numeric: tabular-nums; color: var(--text-muted); margin-right: var(--space-2); }
+.digest-body time { font-variant-numeric: tabular-nums; color: var(--text-muted); white-space: nowrap; }
 .atlas-node[data-dimmed="true"] { opacity: .35; }
 .slot-task-card:has(.triage-open[aria-pressed="true"]), .atlas-node[data-related="true"] { outline: 1px solid var(--selection-ring); outline-offset: 2px; }
 .atlas-rollup { min-width: 0; color: var(--text-secondary); font-size: var(--type-fact); font-variant-numeric: tabular-nums; }

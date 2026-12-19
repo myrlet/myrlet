@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ActivityItem } from "../../api/types";
 import type { TaskActivityState } from "../../state/useTaskActivity";
+import { ActivityUiCacheProvider } from "../../state/ActivityUiCacheContext";
 import { emptyRoundStats, makeTaskRecord } from "../../test/fixtures";
 import { archiveDownloadFilename } from "./activityFacts";
 import { TaskActions } from "./TaskActions";
@@ -1426,4 +1427,20 @@ it("defaults to milestones, jumps to errors and folds successful repeated tools 
   fireEvent.click(view.getByRole("button", { name: /^All / }));
   fireEvent.click(view.getByText("Read 2 files"));
   expect(view.container.querySelector("details.activity-disclosure[open]")).toBeTruthy();
+});
+
+it("keeps a Round's embedded log independent of the live reader's filter and following position", () => {
+  const task = makeTaskRecord("separate", { status: "running", activityCount: 2 });
+  const activity = makeActivityState(allKinds.slice(0, 2));
+  const show = (round?: number) => <ActivityUiCacheProvider>
+    <Timeline task={task} activity={activity} onCopyText={vi.fn()} round={round} />
+  </ActivityUiCacheProvider>;
+  const view = render(show());
+  fireEvent.click(view.getByRole("button", { name: "Errors 1" }));
+  view.rerender(show(1));
+  expect(view.getByRole("button", { name: "All 2" }).getAttribute("aria-pressed")).toBe("true");
+  expect(view.getByLabelText("Bottom").getAttribute("data-following")).toBeNull();
+  fireEvent.click(view.getByRole("button", { name: "Key Milestones" }));
+  view.rerender(show());
+  expect(view.getByRole("button", { name: "Errors 1" }).getAttribute("aria-pressed")).toBe("true");
 });
