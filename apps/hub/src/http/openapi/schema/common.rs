@@ -295,6 +295,11 @@ fn enums() -> Vec<Schema> {
             "Observed status of a logical Activity item.",
         ),
         (
+            "ToolCallCategory",
+            &["shell", "read", "edit", "write", "mcp", "other"],
+            "Normalized optional category of a `toolCall` Activity item.",
+        ),
+        (
             "LifecycleScope",
             &["session", "agent", "turn"],
             "Lifecycle boundary named by a lifecycle Activity item.",

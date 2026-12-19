@@ -249,6 +249,28 @@ pub struct ReasoningData {
     pub estimated_tokens: Option<u64>,
 }
 
+/// Normalized category of a `toolCall`, independent of the Harness's native tool name.
+///
+/// `name` keeps the original Harness vocabulary; `category` is an optional, purely
+/// observational classification that lets clients filter or group tool calls without
+/// hardcoding per-Harness tool names. Absence means unknown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolCallCategory {
+    /// Shell or command execution.
+    Shell,
+    /// Reading files or inspecting file trees.
+    Read,
+    /// Modifying existing files or paths.
+    Edit,
+    /// Writing file contents.
+    Write,
+    /// An MCP server or MCP resource tool.
+    Mcp,
+    /// Any other tool, including tools the adapter cannot classify.
+    Other,
+}
+
 /// `toolCall`: a named tool without a specialized kind.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -261,6 +283,9 @@ pub struct ToolCallData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<String>,
     pub name: String,
+    /// Optional normalized category derived from the native tool kind or name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<ToolCallCategory>,
     /// Structured tool input; file contents are removed before projection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input: Option<serde_json::Value>,

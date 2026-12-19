@@ -4,8 +4,8 @@ use protocol as p;
 
 use super::CodexParser;
 use crate::activity::{
-    bounded, error_event, first_string, input_value, message_event, reasoning_event, string_field,
-    text_content, tool_call_event, ActivityEvent, ActivityStatus,
+    bounded, category, error_event, first_string, input_value, message_event, reasoning_event,
+    string_field, text_content, tool_call_event, ActivityEvent, ActivityStatus,
 };
 
 mod tools;
@@ -180,6 +180,7 @@ impl CodexParser {
                     p::ToolCallData {
                         status,
                         name: kind.into(),
+                        category: Some(category::from_name(kind)),
                         input,
                         output,
                         truncated,
@@ -198,6 +199,7 @@ impl CodexParser {
                     p::ToolCallData {
                         status,
                         name: kind.into(),
+                        category: Some(category::from_name(kind)),
                         input,
                         output: None,
                         truncated: None,
@@ -239,6 +241,7 @@ impl CodexParser {
                         is_error: mcp_tool_is_error(item),
                         progress: previous_tool.and_then(|data| data.progress.clone()),
                         name,
+                        category: Some(category::from_name(kind)),
                         input,
                         output,
                         truncated,
@@ -250,7 +253,14 @@ impl CodexParser {
                 let name = first_string(item, &["query"])
                     .map(|query| format!("web_search: {query}"))
                     .unwrap_or_else(|| "web_search".to_owned());
-                generic_tool(Some(key), name, item, status, completed)
+                generic_tool(
+                    Some(key),
+                    name,
+                    item,
+                    status,
+                    completed,
+                    category::from_name(kind),
+                )
             }
             _ => unreachable!("known item kinds are matched"),
         };
@@ -353,6 +363,7 @@ fn generic_tool(
     item: &Map<String, Value>,
     status: ActivityStatus,
     completed: bool,
+    category: p::ToolCallCategory,
 ) -> ActivityEvent {
     let input = item
         .get("arguments")
@@ -375,6 +386,7 @@ fn generic_tool(
             is_error: item.get("is_error").and_then(Value::as_bool),
             progress: None,
             name,
+            category: Some(category),
             input,
             output,
             truncated: None,

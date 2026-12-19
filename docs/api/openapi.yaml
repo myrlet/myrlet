@@ -7590,6 +7590,16 @@ components:
           type:
             - "number"
             - "null"
+    ToolCallCategory:
+      type: "string"
+      enum:
+        - "shell"
+        - "read"
+        - "edit"
+        - "write"
+        - "mcp"
+        - "other"
+      description: "Normalized optional category of a `toolCall` Activity item."
     ToolCallData:
       type: "object"
       required:
@@ -7608,6 +7618,9 @@ components:
           type: "string"
         name:
           type: "string"
+        category:
+          "$ref": "#/components/schemas/ToolCallCategory"
+          description: "Optional normalized category derived from the native tool kind or name."
         input:
           description: "Any JSON value."
         output:
