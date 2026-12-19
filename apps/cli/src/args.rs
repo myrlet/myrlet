@@ -20,8 +20,8 @@ mod task;
 
 pub use command::{
     AnswerCommand, AuthCommand, ChatCommand, ChatListCommand, ChatPostCommand, Command,
-    CreateCommand, DeleteCommand, DownloadCommand, ExportCommand, ExportFormat, ListCommand,
-    ShowCommand, TasksCommand, UpdateCommand,
+    CompletionShell, CreateCommand, DeleteCommand, DownloadCommand, ExportCommand, ExportFormat,
+    ListCommand, ShowCommand, TasksCommand, UpdateCommand,
 };
 use locator::{
     canonical_space, canonical_task, task_target, tokens, webhook_id, worker_id, Target,
@@ -111,6 +111,26 @@ enum Verb {
     ///
     /// Credential: none.
     Version,
+    /// Run read-only local and Hub diagnostics
+    ///
+    /// Reports the selected credential identity and validated permission tier (never the
+    /// secret itself), Hub `/v1/health` connectivity and round-trip latency, local clock
+    /// skew against the Hub response `Date` header, local `worker.yaml` validity and Executor
+    /// executability (when present), and `MYRLET_HOME` permissions.
+    ///
+    /// Credential: none required; the selected Worker, Owner, or Admin credential is validated read-only when present.
+    Doctor,
+    /// Print a shell completion script for zsh, bash, or fish
+    ///
+    /// Writes the generated script to stdout. Read-only and offline: never contacts the Hub
+    /// or reads credentials. Does not support `--json`.
+    ///
+    /// Credential: none.
+    Completions {
+        /// Target shell
+        #[arg(value_parser = tokens(&["zsh", "bash", "fish"], completion_shell))]
+        shell: CompletionShell,
+    },
     /// List tasks, messages, workers, spaces, prompts, roles, capabilities, or schedules
     #[command(subcommand, arg_required_else_help = false)]
     List(ListCommand),
@@ -827,6 +847,20 @@ fn direction(raw: &str) -> Option<TaskTreeDirection> {
         "descendants" => Some(TaskTreeDirection::Descendants),
         _ => None,
     }
+}
+
+fn completion_shell(raw: &str) -> Option<CompletionShell> {
+    match raw {
+        "bash" => Some(CompletionShell::Bash),
+        "zsh" => Some(CompletionShell::Zsh),
+        "fish" => Some(CompletionShell::Fish),
+        _ => None,
+    }
+}
+
+/// The complete clap command definition, used to generate shell completions.
+pub fn command() -> clap::Command {
+    Cli::command()
 }
 
 /// A parse failure plus whether `--json` was requested, which selects the error format.

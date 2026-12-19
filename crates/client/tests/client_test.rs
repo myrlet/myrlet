@@ -83,6 +83,24 @@ async fn health_and_snapshot_match_the_contract() {
     assert_eq!(snapshot.total_tasks, 0);
 }
 
+#[tokio::test]
+async fn health_probe_reports_latency_and_the_hub_date_header() {
+    let app = Router::new().route(
+        "/v1/health",
+        get(|| async {
+            (
+                [(axum::http::header::DATE, "Sat, 19 Dec 2026 14:28:17 GMT")],
+                Json(json!({ "status": "ok" })),
+            )
+        }),
+    );
+    let client = Client::new(spawn(app).await, "").unwrap();
+    let probe = client.health_probe().await.unwrap();
+    assert_eq!(probe.status, "ok");
+    assert_eq!(probe.server_time_ms, Some(1_797_690_497_000));
+    assert!(probe.latency_ms < 10_000, "{}", probe.latency_ms);
+}
+
 #[derive(Clone, Default)]
 struct Captured(Arc<Mutex<Vec<(String, String)>>>);
 

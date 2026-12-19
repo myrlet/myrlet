@@ -15,6 +15,25 @@ myrlet --json show worker:<worker-id>
 
 A pending Worker can be healthy and connected while claiming nothing. A disconnected Worker is not evidence that its running Harness stopped. Worker connectivity (`workerOnline`) and control availability (`controlAvailable`) are reported separately from Task lifecycle; neither proves that a remote process has ended. Heartbeats carry liveness and freshness only and never change Task status.
 
+### Run local diagnostics
+
+`myrlet doctor` runs a read-only checkup of the CLI environment, the selected credential's identity and permission tier, Hub `/v1/health` reachability and latency, clock skew against the Hub response `Date` header, local `worker/worker.yaml` validity and Executor executability when present, and `MYRLET_HOME` permissions. It never prints a credential or token.
+
+```bash
+myrlet doctor
+myrlet --json doctor
+```
+
+Each check reports `OK`, `WARN`, `FAIL`, or `SKIP`. The command exits `0` when the checkup completes even if a check fails; scripts should inspect the JSON `ok` and `status` fields. Exact check ids, fields, and flags are in the [CLI reference](../../skills/myrlet/references/cli.md#diagnostics-and-shell-completions).
+
+Generate a completion script for your shell when you want tab completion for commands and flags. Generation is offline and never contacts the Hub:
+
+```bash
+myrlet completions zsh > ~/.zfunc/_myrlet
+myrlet completions bash
+myrlet completions fish
+```
+
 ## Observe the fleet
 
 ```bash

@@ -6,12 +6,24 @@ use protocol::{LocalAdminCommand, LocalCommand, PermissionTier, TaskRoutingUpdat
 
 use super::locator::{canonical_space, canonical_task, canonical_worker, tokens};
 
+/// Shells supported by `myrlet completions`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompletionShell {
+    Bash,
+    Zsh,
+    Fish,
+}
+
 /// One validated CLI operation.
 pub enum Command {
     /// Help was requested; the payload is clap's rendered help text.
     Help(String),
     /// Report the package version and embedded Git revision.
     Version,
+    /// Run read-only local and Hub diagnostics.
+    Doctor,
+    /// Write one shell completion script to stdout.
+    Completions(CompletionShell),
     /// Serve the built-in stdio MCP JSON-RPC 2.0 server.
     Mcp,
     /// Validate `$MYRLET_HOME/worker/worker.yaml` without credentials or network access.
@@ -112,6 +124,8 @@ impl Command {
             | Self::Stats { .. }
             | Self::Search { .. }
             | Self::Watch { .. }
+            | Self::Doctor
+            | Self::Completions(_)
             | Self::Backup { .. }
             | Self::Prune { .. }
             | Self::Restore { .. }

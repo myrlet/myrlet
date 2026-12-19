@@ -62,6 +62,104 @@ pub(crate) async fn execute(
         .map_err(map_error)
 }
 
+/// One timed unauthenticated probe response: the body, the end-to-end latency, and the
+/// Hub's `Date` header parsed to Unix milliseconds when the server sent one.
+pub(crate) struct ProbeResponse {
+    pub(crate) latency_ms: u64,
+    pub(crate) server_time_ms: Option<i64>,
+    pub(crate) body: bytes::Bytes,
+}
+
+/// Send one unauthenticated GET and measure its round-trip latency.
+pub(crate) async fn probe(
+    http: &reqwest::Client,
+    url: &str,
+    success: impl FnOnce(u16) -> bool,
+) -> Result<ProbeResponse, ClientError> {
+    let started = std::time::Instant::now();
+    let response = http_transport::send_with_total_timeout(http.get(url), REQUEST_TIMEOUT)
+        .await
+        .map_err(map_error)?;
+    let server_time_ms = response
+        .headers()
+        .get(reqwest::header::DATE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(parse_http_date_ms);
+    if !success(response.status().as_u16()) {
+        return Err(http_error(response).await);
+    }
+    let body = http_transport::read_limited(response, 32 * 1024 * 1024)
+        .await
+        .map_err(map_error)?;
+    let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    Ok(ProbeResponse {
+        latency_ms,
+        server_time_ms,
+        body,
+    })
+}
+
+/// Parse one IMF-fixdate `Date` response header (`Sun, 06 Nov 1994 08:49:37 GMT`) into
+/// Unix milliseconds. Returns `None` for any other shape.
+pub(crate) fn parse_http_date_ms(raw: &str) -> Option<i64> {
+    let (_, rest) = raw.trim().split_once(", ")?;
+    let mut parts = rest.split_ascii_whitespace();
+    let day: i64 = parts.next()?.parse().ok()?;
+    let month = match parts.next()? {
+        "Jan" => 1,
+        "Feb" => 2,
+        "Mar" => 3,
+        "Apr" => 4,
+        "May" => 5,
+        "Jun" => 6,
+        "Jul" => 7,
+        "Aug" => 8,
+        "Sep" => 9,
+        "Oct" => 10,
+        "Nov" => 11,
+        "Dec" => 12,
+        _ => return None,
+    };
+    let year: i64 = parts.next()?.parse().ok()?;
+    let mut time = parts.next()?.split(':');
+    let hour: i64 = time.next()?.parse().ok()?;
+    let minute: i64 = time.next()?.parse().ok()?;
+    let second: i64 = time.next()?.parse().ok()?;
+    if time.next().is_some() || parts.next()? != "GMT" || parts.next().is_some() {
+        return None;
+    }
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days_in_month = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return None,
+    };
+    if !(1..=days_in_month).contains(&day) || hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    let seconds = days_since_epoch(year, month, day)
+        .checked_mul(86_400)?
+        .checked_add(hour * 3_600 + minute * 60 + second)?;
+    seconds.checked_mul(1_000)
+}
+
+/// Days from the Unix epoch to one proleptic Gregorian civil date.
+fn days_since_epoch(year: i64, month: i64, day: i64) -> i64 {
+    let adjusted_year = if month <= 2 { year - 1 } else { year };
+    let era = if adjusted_year >= 0 {
+        adjusted_year
+    } else {
+        adjusted_year - 399
+    } / 400;
+    let year_of_era = adjusted_year - era * 400;
+    let month_prime = (month + 9) % 12;
+    let day_of_year = (153 * month_prime + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
 pub(crate) async fn http_error(response: reqwest::Response) -> ClientError {
     let status = response.status().as_u16();
     let body = tokio::time::timeout(
@@ -118,7 +216,7 @@ async fn open_sse_with_timeout(
 
 #[cfg(test)]
 mod tests {
-    use super::{open_sse_with_timeout, CONNECT_TIMEOUT, REQUEST_TIMEOUT};
+    use super::{open_sse_with_timeout, parse_http_date_ms, CONNECT_TIMEOUT, REQUEST_TIMEOUT};
     use crate::error::ClientError;
     use std::time::{Duration, Instant};
 
@@ -130,6 +228,29 @@ mod tests {
         assert_eq!(CONNECT_TIMEOUT.as_secs(), 10);
         assert_eq!(REQUEST_TIMEOUT.as_secs(), 30);
         assert!(CONNECT_TIMEOUT < REQUEST_TIMEOUT);
+    }
+
+    #[test]
+    fn imf_fixdate_parses_to_unix_milliseconds() {
+        assert_eq!(parse_http_date_ms("Thu, 01 Jan 1970 00:00:00 GMT"), Some(0));
+        assert_eq!(
+            parse_http_date_ms("Sun, 06 Nov 1994 08:49:37 GMT"),
+            Some(784_111_777_000)
+        );
+        assert_eq!(
+            parse_http_date_ms("Sat, 19 Dec 2026 14:28:17 GMT"),
+            Some(1_797_690_497_000)
+        );
+        for invalid in [
+            "",
+            "Sat, 19 Dec 2026 14:28:17 UTC",
+            "Sat, 31 Feb 2026 14:28:17 GMT",
+            "Sat, 19 Dec 2026 24:00:00 GMT",
+            "Sat, 19 Dec 2026 14:28 GMT",
+            "19 Dec 2026 14:28:17 GMT",
+        ] {
+            assert_eq!(parse_http_date_ms(invalid), None, "{invalid:?}");
+        }
     }
 
     #[tokio::test]

@@ -9,6 +9,7 @@ use serde::Serialize;
 
 pub(crate) mod auth;
 mod control;
+pub(crate) mod doctor;
 mod documents;
 mod download;
 mod export;

@@ -19,6 +19,8 @@ impl Verb {
         match self {
             Self::Mcp => Ok(Command::Mcp),
             Self::Version => Ok(Command::Version),
+            Self::Doctor => Ok(Command::Doctor),
+            Self::Completions { shell } => Ok(Command::Completions(shell)),
             Self::List(list) => {
                 if let ListCommand::Messages {
                     summary: false,
