@@ -225,7 +225,32 @@ pub async fn answer_message(
         tokio::time::timeout(timeout, read_bounded_json(body, MAX_BODY_BYTES))
             .await
             .map_err(|_| ApiError::request_timeout())??;
+    let message = answer_message_in_process(&state, caller, key, id, request, Some(permit)).await?;
+    Ok(Json(message).into_response())
+}
 
+/// Record one Inbox answer and forward it to the originating Task with an already-authorized
+/// coordinator.
+pub(crate) async fn answer_message_in_process(
+    state: &HubState,
+    caller: Coordinator,
+    key: String,
+    id: String,
+    request: AnswerMessageRequest,
+    permit: Option<tokio::sync::OwnedSemaphorePermit>,
+) -> Result<InboxMessage, ApiError> {
+    if state.is_shutting_down() {
+        return Err(ApiError::service_unavailable());
+    }
+    let permit = match permit {
+        Some(permit) => permit,
+        None => state
+            .command_permits
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| ApiError::service_unavailable())?,
+    };
+    let timeout = Duration::from_millis(REQUEST_TIMEOUT_MS);
     // Gates and preflight happen before any Append; a timeout here can safely cancel with
     // no side effect. Acquisition order is fixed (idempotency gate before message gate).
     let (key_gate, gate, preflight) = tokio::time::timeout(timeout, async {
@@ -242,7 +267,7 @@ pub async fn answer_message(
     .await
     .map_err(|_| ApiError::request_timeout())??;
     let ready = match preflight {
-        AnswerPreparation::Replay(message) => return Ok(Json(message).into_response()),
+        AnswerPreparation::Replay(message) => return Ok(message),
         AnswerPreparation::Ready(ready) => ready,
     };
 
@@ -287,7 +312,7 @@ pub async fn answer_message(
         Ok::<InboxMessage, ApiError>(message)
     });
     match tokio::time::timeout(timeout, task).await {
-        Ok(Ok(Ok(message))) => Ok(Json(message).into_response()),
+        Ok(Ok(Ok(message))) => Ok(message),
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::internal()),
         Err(_) => Err(ApiError::request_timeout()),

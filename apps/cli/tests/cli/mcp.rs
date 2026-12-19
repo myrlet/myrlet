@@ -228,6 +228,11 @@ async fn mcp_initialize_lists_tools_and_reports_protocol_and_hub_errors() {
         "myrlet_stats",
         "myrlet_list_workers",
         "myrlet_list_roles",
+        "myrlet_claim_task",
+        "myrlet_report_progress",
+        "myrlet_report_result",
+        "myrlet_register_link",
+        "myrlet_settle_task",
     ]
     .into_iter()
     .collect();
@@ -241,6 +246,17 @@ async fn mcp_initialize_lists_tools_and_reports_protocol_and_hub_errors() {
         );
         assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
         assert_eq!(tool["inputSchema"]["additionalProperties"], false, "{tool}");
+        for key in [
+            "readOnlyHint",
+            "destructiveHint",
+            "idempotentHint",
+            "openWorldHint",
+        ] {
+            assert!(
+                tool["annotations"][key].is_boolean(),
+                "{tool} is missing annotation {key}"
+            );
+        }
     }
 
     let unknown = mcp.call(json!(4), "myrlet_missing", json!({})).await;

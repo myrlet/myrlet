@@ -695,6 +695,7 @@ version = "0.1.0"
 dependencies = [
  "async-stream",
  "axum",
+ "base64 0.22.1",
  "flate2",
  "futures",
  "hmac",
@@ -702,6 +703,7 @@ dependencies = [
  "libc",
  "protocol",
  "reqwest",
+ "ring",
  "rusqlite",
  "serde",
  "serde-saphyr",

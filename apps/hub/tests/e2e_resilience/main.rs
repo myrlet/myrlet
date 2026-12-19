@@ -24,6 +24,7 @@ mod long_task;
 mod metrics;
 mod owner_loop;
 mod progress;
+mod pull_worker;
 mod real_harness;
 mod result_boundary;
 mod review_fix;

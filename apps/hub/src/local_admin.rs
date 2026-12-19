@@ -185,6 +185,7 @@ mod tests {
             ui_enabled: false,
             archive_retention_days: None,
             webhooks: Vec::new(),
+            mcp: Default::default(),
         };
         let state = crate::state::HubState::new(
             config,
@@ -243,6 +244,7 @@ mod tests {
             ui_enabled: false,
             archive_retention_days: None,
             webhooks: Vec::new(),
+            mcp: Default::default(),
         };
         let state = crate::state::HubState::new(
             config,

@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use protocol::{
     ControlOutcome, CreateSpaceMessageRequest, MessageDelivery, MessageDeliveryOutcome,
-    MessageSenderKind, SpaceMessage, MAX_CONTROL_MESSAGE_BYTES,
+    MessageSenderKind, SpaceId, SpaceMessage, MAX_CONTROL_MESSAGE_BYTES,
 };
 use store::access::Coordinator;
 use store::chat::{MentionResolution, SpaceMessagePreflight, SpaceMessageSender};
@@ -186,6 +186,32 @@ pub async fn create_message(
         tokio::time::timeout(timeout, read_bounded_json(body, MAX_BODY_BYTES))
             .await
             .map_err(|_| ApiError::request_timeout())??;
+    let message =
+        create_space_message(&state, caller, key, space_id, request, Some(permit)).await?;
+    Ok((StatusCode::CREATED, Json(message)).into_response())
+}
+
+/// Persist one Space Chat message with an already-authorized coordinator.
+pub(crate) async fn create_space_message(
+    state: &HubState,
+    caller: Coordinator,
+    key: String,
+    space_id: SpaceId,
+    request: CreateSpaceMessageRequest,
+    permit: Option<tokio::sync::OwnedSemaphorePermit>,
+) -> Result<SpaceMessage, ApiError> {
+    if state.is_shutting_down() {
+        return Err(ApiError::service_unavailable());
+    }
+    let permit = match permit {
+        Some(permit) => permit,
+        None => state
+            .command_permits
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| ApiError::service_unavailable())?,
+    };
+    let timeout = Duration::from_millis(REQUEST_TIMEOUT_MS);
     let (key_gate, preflight) = tokio::time::timeout(timeout, async {
         let key_gate = state
             .space_message_idempotency_gate(caller.idempotency_caller(), &key)
@@ -199,9 +225,7 @@ pub async fn create_message(
     .await
     .map_err(|_| ApiError::request_timeout())??;
     let plan = match preflight {
-        store::chat::SpaceMessagePreparation::Replay(message) => {
-            return Ok((StatusCode::CREATED, Json(message)).into_response())
-        }
+        store::chat::SpaceMessagePreparation::Replay(message) => return Ok(message),
         store::chat::SpaceMessagePreparation::Ready(plan) => plan,
     };
     let task_state = state.clone();
@@ -244,7 +268,7 @@ pub async fn create_message(
         Ok::<SpaceMessage, ApiError>(message)
     });
     match tokio::time::timeout(timeout, task).await {
-        Ok(Ok(Ok(message))) => Ok((StatusCode::CREATED, Json(message)).into_response()),
+        Ok(Ok(Ok(message))) => Ok(message),
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::internal()),
         Err(_) => Err(ApiError::request_timeout()),

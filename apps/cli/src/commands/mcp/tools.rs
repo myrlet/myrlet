@@ -16,6 +16,7 @@ use crate::CliError;
 mod collab;
 mod observe;
 mod tasks;
+mod worker;
 
 /// A tool call failure: either an unknown name or a reported execution failure.
 pub(super) enum CallError {
@@ -56,6 +57,11 @@ pub(super) async fn call(
         "myrlet_stats" => observe::stats(env, parse(arguments)).await,
         "myrlet_list_workers" => observe::list_workers(env, parse(arguments)).await,
         "myrlet_list_roles" => observe::list_roles(env, parse(arguments)).await,
+        "myrlet_claim_task" => worker::claim_task(env, arguments).await,
+        "myrlet_report_progress" => worker::report_progress(env, arguments).await,
+        "myrlet_report_result" => worker::report_result(env, arguments).await,
+        "myrlet_register_link" => worker::register_link(env, arguments).await,
+        "myrlet_settle_task" => worker::settle_task(env, arguments).await,
         _ => unreachable!("schema and dispatch name lists must stay in sync"),
     };
     result.map_err(CallError::Failed)

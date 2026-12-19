@@ -404,19 +404,35 @@ pub async fn cancel_task(
         body,
         MAX_BODY_BYTES,
         move |request: CancelTaskRequest| async move {
-            let reason = request.reason.clone();
-            let (record, claimed_worker, event, replay) = state
-                .store
-                .cancel_task(key, task_id, request, caller, now_ms())
-                .await?;
-            state.publish_event(event);
-            if let (Some(worker_id), false) = (claimed_worker, replay) {
-                send_cancel(&state, &record.id, &worker_id, reason);
-            }
+            let record = cancel_task_authorized(&state, key, task_id, request, caller).await?;
             Ok(Json(record).into_response())
         },
     )
     .await
+}
+
+/// Cancel one Task with an already-authorized coordinator, publishing its event and
+/// notifying the claiming Worker's live connection.
+pub(crate) async fn cancel_task_authorized(
+    state: &HubState,
+    key: String,
+    task_id: protocol::TaskId,
+    request: CancelTaskRequest,
+    caller: store::access::Coordinator,
+) -> Result<protocol::TaskReceipt, ApiError> {
+    request.validate().map_err(|message| {
+        ApiError::invalid_field("reason", message, "shorten the cancel reason")
+    })?;
+    let reason = request.reason.clone();
+    let (record, claimed_worker, event, replay) = state
+        .store
+        .cancel_task(key, task_id, request, caller, now_ms())
+        .await?;
+    state.publish_event(event);
+    if let (Some(worker_id), false) = (claimed_worker, replay) {
+        send_cancel(state, &record.id, &worker_id, reason);
+    }
+    Ok(record)
 }
 
 /// `POST /v1/tasks/{id}/owner`: unconditionally take ownership of a Task.

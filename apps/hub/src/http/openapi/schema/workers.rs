@@ -36,6 +36,7 @@ pub fn schemas() -> Vec<Schema> {
             create_enrollment_code_response(),
         ),
         named("ClaimContextSnapshot", claim_context_snapshot()),
+        named("ClaimNextRequest", claim_next_request()),
         named("ClaimTaskRequest", claim_task_request()),
         named("ClaimTaskResponse", claim_task_response()),
         named("EligibilityDiagnostics", eligibility_diagnostics()),
@@ -437,6 +438,17 @@ fn claim_task_request() -> Node {
             ("taskId", ref_("TaskId")),
             ("slotId", ref_("SlotId")),
             ("executorKind", nullable_ref("ExecutorKind")),
+        ],
+    )
+}
+
+fn claim_next_request() -> Node {
+    object(
+        &[],
+        &[
+            ("slotId", nullable_ref("SlotId")),
+            ("executorKind", nullable_ref("ExecutorKind")),
+            ("capabilities", array_of(ref_("CapabilityName"))),
         ],
     )
 }

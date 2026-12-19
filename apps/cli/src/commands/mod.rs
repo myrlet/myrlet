@@ -28,6 +28,7 @@ mod local;
 mod mcp;
 mod password;
 mod prompts;
+mod pull;
 mod restore;
 mod roles;
 mod schedules;
@@ -117,7 +118,54 @@ pub async fn execute_with_stdin<W: Write, E: Write>(
         Command::ImportWorker { file, stdin } => {
             worker_setup::import(env, file, stdin, json, stdout)
         }
-        Command::Local(command) => local::execute(env, command, json, stdout),
+        Command::Local(command) => local::execute(env, command, json, stdout).await,
+        Command::Claim {
+            task_id,
+            slot_id,
+            capabilities,
+            executor_kind,
+        } => {
+            pull::run_claim(
+                env,
+                pull::ClaimArgs {
+                    task_id,
+                    slot_id,
+                    capabilities,
+                    executor_kind,
+                },
+                json,
+                stdout,
+            )
+            .await
+        }
+        Command::Finish { task_id } => {
+            pull::run_settle(
+                env,
+                task_id,
+                pull::SettleOutcome::Finished,
+                None,
+                json,
+                stdout,
+            )
+            .await
+        }
+        Command::Fail {
+            task_id,
+            diagnostic,
+        } => {
+            pull::run_settle(
+                env,
+                task_id,
+                pull::SettleOutcome::Failed { diagnostic },
+                None,
+                json,
+                stdout,
+            )
+            .await
+        }
+        Command::Settle { task_id, .. } => {
+            pull::run_settle(env, task_id, pull::SettleOutcome::Idle, None, json, stdout).await
+        }
         Command::Restore {
             input,
             target,

@@ -22,6 +22,22 @@ pub struct ClaimTaskRequest {
     pub executor_kind: Option<ExecutorKind>,
 }
 
+/// `POST /v1/worker/claim-next` request (also used when `POST /v1/worker/claim` omits
+/// `taskId`): claim the highest-priority eligible queued Task for this Worker.
+///
+/// A pull Worker with no reported inventory may supply its claim-time capabilities; `slotId`
+/// defaults to `slot-1` and `executorKind` defaults to `claude` when synthesized.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClaimNextRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_id: Option<SlotId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executor_kind: Option<ExecutorKind>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
+}
+
 /// `POST /v1/worker/claim` response: the one committed claim, written onto the Task.
 ///
 /// `context` is the scoped Prompt snapshot captured by the first committed claim

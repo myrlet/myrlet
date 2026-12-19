@@ -14,6 +14,27 @@ pub enum Command {
     Version,
     /// Serve the built-in stdio MCP JSON-RPC 2.0 server.
     Mcp,
+    /// Claim the next eligible or an explicit Task as a direct-HTTP pull Worker.
+    Claim {
+        task_id: Option<protocol::TaskId>,
+        slot_id: Option<protocol::SlotId>,
+        capabilities: Vec<String>,
+        executor_kind: Option<protocol::ExecutorKind>,
+    },
+    /// Settle the open Round idle and finish a pulled Task.
+    Finish {
+        task_id: protocol::TaskId,
+    },
+    /// Terminate and fail a pulled Task.
+    Fail {
+        task_id: protocol::TaskId,
+        diagnostic: Option<String>,
+    },
+    /// Settle the open Round of a pulled Task idle.
+    Settle {
+        task_id: protocol::TaskId,
+        idle: bool,
+    },
     /// Validate `$MYRLET_HOME/worker/worker.yaml` without credentials or network access.
     CheckConfig,
     /// Redeem an enrollment code from standard input and persist the Worker credential.
@@ -129,7 +150,13 @@ impl Command {
             Self::Update(_) | Self::Delete(_) => true,
             Self::Tasks(_) => false,
             Self::Auth(command) => command.requires_admin(),
-            Self::CheckConfig | Self::Pair { .. } | Self::ImportWorker { .. } => false,
+            Self::CheckConfig
+            | Self::Pair { .. }
+            | Self::ImportWorker { .. }
+            | Self::Claim { .. }
+            | Self::Finish { .. }
+            | Self::Fail { .. }
+            | Self::Settle { .. } => false,
             Self::Local(_) | Self::Help(_) | Self::Version => false,
         }
     }

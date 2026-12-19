@@ -14,9 +14,9 @@ use protocol::{
     LinkRegistrationRequest,
 };
 use protocol::{
-    ClaimTaskRequest, ClaimTaskResponse, ErrorResponse, LifecycleReceipt, LifecycleReport,
-    ProgressReceipt, ProgressReportRequest, ResultReceipt, ResultReportRequest, RoundResultReceipt,
-    RoundResultReport, TaskId, TaskReadResponse, TaskRecord, WorkerResultView,
+    ClaimNextRequest, ClaimTaskRequest, ClaimTaskResponse, ErrorResponse, LifecycleReceipt,
+    LifecycleReport, ProgressReceipt, ProgressReportRequest, ResultReceipt, ResultReportRequest,
+    RoundResultReceipt, RoundResultReport, TaskId, TaskReadResponse, TaskRecord, WorkerResultView,
     CONNECTION_ID_HEADER,
 };
 use serde::Serialize;
@@ -217,12 +217,23 @@ impl HubReporter {
         action: &str,
         body: Option<&B>,
     ) -> Result<bytes::Bytes, ReportError> {
+        self.request_with_connection(method, Some(connection_id), task_id, action, body)
+            .await
+    }
+
+    async fn request_with_connection<B: Serialize>(
+        &self,
+        method: reqwest::Method,
+        connection_id: Option<&str>,
+        task_id: &TaskId,
+        action: &str,
+        body: Option<&B>,
+    ) -> Result<bytes::Bytes, ReportError> {
         let url = self.task_url(task_id, action);
-        let mut builder = self
-            .http
-            .request(method, url)
-            .bearer_auth(&self.bearer)
-            .header(CONNECTION_ID_HEADER, connection_id);
+        let mut builder = self.http.request(method, url).bearer_auth(&self.bearer);
+        if let Some(connection_id) = connection_id {
+            builder = builder.header(CONNECTION_ID_HEADER, connection_id);
+        }
         if let Some(body) = body {
             builder = builder.json(body);
         }
@@ -249,13 +260,28 @@ impl HubReporter {
         meta: &impl Serialize,
         body: reqwest::Body,
     ) -> Result<T, ReportError> {
-        let request = self
+        self.put_bytes_with_connection(Some(connection), id, resource, meta, body)
+            .await
+    }
+
+    async fn put_bytes_with_connection<T: serde::de::DeserializeOwned>(
+        &self,
+        connection: Option<&str>,
+        id: &TaskId,
+        resource: &str,
+        meta: &impl Serialize,
+        body: reqwest::Body,
+    ) -> Result<T, ReportError> {
+        let mut builder = self
             .http
             .put(self.task_url(id, resource))
             .timeout(protocol::UPLOAD_TIMEOUT)
             .query(meta)
-            .bearer_auth(&self.bearer)
-            .header(CONNECTION_ID_HEADER, connection)
+            .bearer_auth(&self.bearer);
+        if let Some(connection) = connection {
+            builder = builder.header(CONNECTION_ID_HEADER, connection);
+        }
+        let request = builder
             .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
             .body(body);
         let response = self.send(id, request).await?;
@@ -340,6 +366,197 @@ impl HubReporter {
         self.request::<()>(
             reqwest::Method::DELETE,
             connection_id,
+            task_id,
+            &format!("deliverable/links/{link_id}"),
+            None,
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Direct pull-Worker claim of one explicit Task (no live WSS connection token).
+    pub async fn claim_direct(
+        &self,
+        request: &ClaimTaskRequest,
+        capabilities: &[String],
+    ) -> Result<ClaimTaskResponse, ReportError> {
+        let url = format!("{}/v1/worker/claim", self.base_url());
+        let body = serde_json::json!({
+            "taskId": request.task_id,
+            "slotId": request.slot_id,
+            "executorKind": request.executor_kind,
+            "capabilities": capabilities,
+        });
+        let response = self.http.post(url).bearer_auth(&self.bearer).json(&body);
+        let (status, bytes) = receive(response).await?;
+        if status.is_success() {
+            return serde_json::from_slice(&bytes)
+                .map_err(|error| ReportError::Decode(format!("invalid claim reply: {error}")));
+        }
+        Err(self.classify(request.task_id.as_str(), status.as_u16(), &bytes))
+    }
+
+    /// Direct pull-Worker claim of the next eligible queued Task (`Ok(None)` when none).
+    pub async fn claim_next_direct(
+        &self,
+        request: &ClaimNextRequest,
+    ) -> Result<Option<ClaimTaskResponse>, ReportError> {
+        let url = format!("{}/v1/worker/claim-next", self.base_url());
+        let response = self.http.post(url).bearer_auth(&self.bearer).json(request);
+        let (status, bytes) = receive(response).await?;
+        if status.as_u16() == 204 {
+            return Ok(None);
+        }
+        if status.is_success() {
+            let value: serde_json::Value = serde_json::from_slice(&bytes)
+                .map_err(|error| ReportError::Decode(format!("invalid claim reply: {error}")))?;
+            if value.get("claimed").is_some_and(serde_json::Value::is_null) {
+                return Ok(None);
+            }
+            return serde_json::from_value(value)
+                .map(Some)
+                .map_err(|error| ReportError::Decode(format!("invalid claim reply: {error}")));
+        }
+        Err(self.classify("claim-next", status.as_u16(), &bytes))
+    }
+
+    /// Direct pull-Worker Progress report (no connection token).
+    pub async fn post_progress_direct(
+        &self,
+        task_id: &TaskId,
+        request: &ProgressReportRequest,
+    ) -> Result<ProgressReceipt, ReportError> {
+        request.validate()?;
+        let body = self
+            .post_with_connection(None, task_id, "progress", request)
+            .await?;
+        serde_json::from_slice(&body)
+            .map_err(|error| ReportError::Decode(format!("invalid Progress receipt: {error}")))
+    }
+
+    /// Direct pull-Worker ordered lifecycle report (no connection token).
+    pub async fn post_lifecycle_direct(
+        &self,
+        task_id: &TaskId,
+        report: &LifecycleReport,
+    ) -> Result<LifecycleReceipt, ReportError> {
+        report.validate()?;
+        let body = self
+            .post_with_connection(None, task_id, "lifecycle", report)
+            .await?;
+        serde_json::from_slice(&body)
+            .map_err(|error| ReportError::Decode(format!("invalid Lifecycle receipt: {error}")))
+    }
+
+    /// Direct pull-Worker Task Result reconciliation (no connection token).
+    pub async fn post_result_direct(
+        &self,
+        task_id: &TaskId,
+        request: &ResultReportRequest,
+    ) -> Result<ResultReceipt, ReportError> {
+        request.validate()?;
+        let body = self
+            .post_with_connection(None, task_id, "result", request)
+            .await?;
+        serde_json::from_slice(&body)
+            .map_err(|error| ReportError::Decode(format!("invalid Result receipt: {error}")))
+    }
+
+    /// Direct pull-Worker Round Result / Usage report (no connection token).
+    pub async fn post_round_result_direct(
+        &self,
+        task_id: &TaskId,
+        number: u32,
+        report: &RoundResultReport,
+    ) -> Result<RoundResultReceipt, ReportError> {
+        let body = self
+            .post_with_connection(None, task_id, &format!("rounds/{number}/result"), report)
+            .await?;
+        serde_json::from_slice(&body)
+            .map_err(|error| ReportError::Decode(format!("invalid Round result receipt: {error}")))
+    }
+
+    async fn post_with_connection<B: Serialize>(
+        &self,
+        connection_id: Option<&str>,
+        task_id: &TaskId,
+        action: &str,
+        body: &B,
+    ) -> Result<bytes::Bytes, ReportError> {
+        self.request_with_connection(
+            reqwest::Method::POST,
+            connection_id,
+            task_id,
+            action,
+            Some(body),
+        )
+        .await
+    }
+
+    /// Direct pull-Worker Artifact upload (no connection token).
+    pub async fn put_artifact_direct(
+        &self,
+        task_id: &TaskId,
+        artifact_id: &str,
+        metadata: &ArtifactRegistrationRequest,
+        bytes: Vec<u8>,
+    ) -> Result<ArtifactUploadReceipt, ReportError> {
+        self.put_bytes_with_connection(
+            None,
+            task_id,
+            &artifact_endpoint(artifact_id),
+            metadata,
+            reqwest::Body::from(bytes),
+        )
+        .await
+    }
+
+    /// Direct pull-Worker Link registration (no connection token).
+    pub async fn put_link_direct(
+        &self,
+        task_id: &TaskId,
+        link_id: &str,
+        request: &LinkRegistrationRequest,
+    ) -> Result<LinkRegistrationReceipt, ReportError> {
+        let body = self
+            .request_with_connection(
+                reqwest::Method::PUT,
+                None,
+                task_id,
+                &format!("deliverable/links/{link_id}"),
+                Some(request),
+            )
+            .await?;
+        serde_json::from_slice(&body)
+            .map_err(|error| ReportError::Decode(format!("invalid Link receipt: {error}")))
+    }
+
+    /// Direct pull-Worker Artifact removal (no connection token).
+    pub async fn delete_artifact_direct(
+        &self,
+        task_id: &TaskId,
+        artifact_id: &str,
+    ) -> Result<(), ReportError> {
+        self.request_with_connection::<()>(
+            reqwest::Method::DELETE,
+            None,
+            task_id,
+            &artifact_endpoint(artifact_id),
+            None,
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Direct pull-Worker Link removal (no connection token).
+    pub async fn delete_link_direct(
+        &self,
+        task_id: &TaskId,
+        link_id: &str,
+    ) -> Result<(), ReportError> {
+        self.request_with_connection::<()>(
+            reqwest::Method::DELETE,
+            None,
             task_id,
             &format!("deliverable/links/{link_id}"),
             None,

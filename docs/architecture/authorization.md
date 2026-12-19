@@ -113,6 +113,15 @@ There is exactly one shared Web login credential per Hub, shared by every browse
 - Worker approval and Owner promotion remain separate Admin actions. Only Admin can promote a Worker to `owner`; pairing never grants Owner.
 - The Worker does not inject Admin credentials, the shared Web login credential or its browser session, or Local Root authority into Harness environments. It removes `MYRLET_ADMIN_TOKEN` and sets `MYRLET_CREDENTIAL_MODE=worker` so CLI calls in a launched Harness select only the Worker credential bound to that Worker's configured Hub, with no Admin fallback. Harnesses act under their Worker's identity and use the Worker-local CLI/control socket; they never issue credentials or run Admin operations.
 
+## Remote MCP Resource Server
+
+Remote MCP (`POST /mcp`) is opt-in and disabled by default. When enabled, the Hub acts strictly as an **OAuth 2.1 Resource Server** backed by an external OIDC/OAuth 2.1 provider: it issues no tokens, runs no authorization server, performs no Dynamic Client Registration, and stores no OAuth credentials or keys. It advertises `GET /.well-known/oauth-protected-resource` and challenges unauthorized `POST /mcp` requests with `401` and `WWW-Authenticate: Bearer resource_metadata="<publicResourceUrl>/.well-known/oauth-protected-resource"`.
+
+- **Token validation:** Bearer JWTs use `RS256` or `ES256` and are verified against a cached OIDC Discovery/JWKS key set (or explicit `mcp.oauth.jwksUrl`). Signature, `iss`, `exp`, optional `nbf`, `aud` when configured, and the strict `allowedSubjects`/`allowedEmails` allowlist must all pass. An empty allowlist fails closed and rejects every token. Discovery and JWKS are cached in process memory only.
+- **Admin Bearer:** An existing per-device Admin CLI bearer is accepted on `POST /mcp` only when `mcp.allowAdminToken` is true (default `false`). The Web cookie is never accepted on `POST /mcp`.
+- **Worker Bearer:** An active Worker credential bearer is accepted on `POST /mcp` and sees only the Worker-execution tools (`myrlet_claim_task`, `myrlet_report_progress`, `myrlet_report_result`, `myrlet_register_link`, `myrlet_settle_task`), still gated by `mcp.mode`; it never sees the Admin/OAuth catalog and cannot use those tools to gain Admin authority. Conversely, Admin/OAuth callers never see or invoke Worker-execution tools.
+- **Authority:** A successfully authenticated OAuth subject or opted-in Admin bearer acts as the Admin coordination principal for in-process tool execution, limited by `mcp.mode` (`read_only`, `light_actions`, or `full`). It is not a Worker principal: it cannot claim Tasks or submit Worker-originated lifecycle, Progress, Result, or Activity reports, and it adds no new persisted principal, permission tier, or credential. Missing, invalid, expired, or non-allowlisted credentials return `401 Unauthorized` with the discovery header.
+
 ## Task Ownership
 
 Task owner assignment is coordination metadata, not an authorization boundary. Per-Agent identity stays out of scope.

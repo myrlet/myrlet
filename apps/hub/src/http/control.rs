@@ -38,18 +38,29 @@ pub async fn task_control(
     let task_id = ids::task_id(task_id)?;
     run_bounded(state.clone(), async move {
         let request: TaskControlRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        request.validate().map_err(invalid_request)?;
-        let target = state
-            .store
-            .control_target(task_id.clone(), credential)
-            .await?;
-        if request.operation() == ControlOperation::Interrupt {
-            interrupt_state(&target)?;
-        }
-        let payload = request.into_payload(task_id);
-        Ok(Json(answer(&state, &target, payload).await).into_response())
+        let reply = control_task(&state, credential, task_id, request).await?;
+        Ok(Json(reply).into_response())
     })
     .await
+}
+
+/// Apply one validated live-control request with an already-authorized coordinator.
+pub(crate) async fn control_task(
+    state: &HubState,
+    credential: store::access::Coordinator,
+    task_id: protocol::TaskId,
+    request: TaskControlRequest,
+) -> Result<TaskControlReply, ApiError> {
+    request.validate().map_err(invalid_request)?;
+    let target = state
+        .store
+        .control_target(task_id.clone(), credential)
+        .await?;
+    if request.operation() == ControlOperation::Interrupt {
+        interrupt_state(&target)?;
+    }
+    let payload = request.into_payload(task_id);
+    Ok(answer(state, &target, payload).await)
 }
 
 /// A malformed control request is `400 InvalidInput`, naming the offending field.

@@ -319,6 +319,44 @@ OpenCode (`opencode.json`):
 
 Verify the connection with the client's MCP tool list (`initialize`, `tools/list`), then call `myrlet_list_tasks` or `myrlet_stats`. All Task, Inbox, Space Chat, and coordinator Document permissions remain enforced by the Hub; an insufficient tier or missing Space grant comes back as the tool error text.
 
+### Remote MCP (Streamable HTTP)
+
+The Hub can also serve MCP remotely at `https://hub.example.com/mcp` for clients that cannot launch a local process, such as ChatGPT Web/App Custom MCP Connectors. This is opt-in in `hub/hub.yaml` and adds no route surface while disabled:
+
+```yaml
+mcp:
+  enabled: true
+  mode: light_actions   # read_only (default) | light_actions | full
+  oauth:
+    issuer: https://id.example.com
+    publicResourceUrl: https://hub.example.com
+    audience: myrlet-mcp
+    allowedSubjects: [your-subject]
+    allowedEmails: [you@example.com]
+```
+
+`POST /mcp` then acts as an OAuth 2.1 protected resource: the Hub advertises `https://hub.example.com/.well-known/oauth-protected-resource` and answers an unauthenticated or invalid request with `401` plus `WWW-Authenticate: Bearer resource_metadata="..."`. JWT access tokens (`RS256`/`ES256`) must match the configured issuer, expiry, optional audience, and allowlist; keep at least one of `allowedSubjects` or `allowedEmails` non-empty. Keys are verified through the provider's OIDC discovery/JWKS (or an explicit `jwksUrl`) and cached only in memory. `mode` limits the exposed tools: `read_only` exposes read tools only, `light_actions` adds `answer_message`, `append_task`, `chat_post`, and `update_doc`, and `full` adds `submit_task`, `close_task`, `cancel_task`, and `retry_task`. Tools reuse the same schemas and annotations as `myrlet mcp` and execute in-process against Hub state, so no Hub credential is stored in the MCP client.
+
+For a non-OAuth MCP client on a trusted path, set `mcp.allowAdminToken: true` and configure the client to send an existing per-device Admin CLI bearer (default `false`). For **ChatGPT Custom MCP Connectors** with **Pocket ID**, Pocket ID supports pre-registered OAuth clients but not Dynamic Client Registration, so add a client in Pocket ID manually using the callback URL ChatGPT displays for the connector, then enter that client ID and secret in ChatGPT's connector authentication settings. Serve the Hub (or its reverse proxy) over HTTPS and forward both `/mcp` and `/.well-known/oauth-protected-resource`; set `publicResourceUrl` to the public Hub origin.
+
+### Pull-Worker execution without a daemon (CLI and MCP)
+
+A Worker credential in `$MYRLET_HOME/worker/credentials.json` can execute Tasks without a resident `myrlet-worker` process or local control socket. This is useful for self-driven cloud/hosted agents:
+
+```bash
+myrlet --json claim --capability shell          # or: myrlet --json claim <task-id>
+# write $MYRLET_HOME/worker/tasks/<task-id>/rounds/1/progress.json and result.md
+myrlet --json progress <task-id>
+myrlet --json result <task-id>
+myrlet --json attach <task-id> ./report.txt
+myrlet --json link <task-id> https://example.com/pr/1 --title PR
+myrlet --json finish <task-id>                  # or: fail --diagnostic "..." / settle --idle
+```
+
+`claim` without a Task ID atomically claims the highest-priority eligible queued Task (`POST /v1/worker/claim-next`) matching the Worker's capabilities and Space grants; with no reported inventory, pass `--capability` names (and optional `--slot` / `--executor`). It prints the Task and claim-captured Context and opens Round 1 immediately. When `worker/control.sock` is absent, `progress`, `result`, `attach`, and `link` fall back to the existing Worker HTTP routes using the Worker credential, while managed Harness runs keep using the local socket. `settle --idle`, `finish`, and `fail` submit the ordered lifecycle reports directly.
+
+The same lifecycle is exposed as MCP tools in both `myrlet mcp` and the opt-in Hub Remote MCP endpoint: `myrlet_claim_task`, `myrlet_report_progress`, `myrlet_report_result`, `myrlet_register_link`, and `myrlet_settle_task` (`outcome: "idle" | "finished" | "failed"`). On Hub `/mcp`, these tools are visible only to an authenticated Worker credential and still obey `mcp.mode` (`light_actions` exposes progress/result/link; `full` also exposes claim/settle); Admin and OAuth callers never see Worker-execution tools, and Worker credentials never see the Admin/OAuth catalog. Progress steps use the canonical `progress.json` field names (`index`, `title`, `status`, `estimateMin`, optional `detail`/`startedAtMs`/`endedAtMs`).
+
 ## Minimal operating rules
 
 - One Task carries one goal in `prompt`; reusable instructions belong to the scoped Prompts and are captured at claim, not copied into every Task. Edit a Prompt with `myrlet update prompt:<id> --file <file>` (Admin credential required) and confirm with `myrlet show prompt:<id>`; a claimed Task keeps its snapshot, so send a rule change intended for a live Task by `append`. Independent named keys such as `review` may be read explicitly with `myrlet show prompt:review` and included in a submitted prompt when the Owner chooses, but they are never captured or injected automatically. Ask execution Harnesses (in the Hub or Space Prompt) to write exact file coordinates, branch/commit references, and conclusions in `result.md` and register patches or files with `myrlet attach` so follow-up work starts fast in a fresh Session. See [Scoped Prompts and Context](../architecture/context.md) and [Hub and Worker Management](hub-worker-management.md).

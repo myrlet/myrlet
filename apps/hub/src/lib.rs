@@ -9,6 +9,7 @@ mod event_stream;
 mod http;
 mod local_admin;
 mod maintenance;
+mod mcp;
 mod state;
 mod wakeup;
 pub mod webhooks;
@@ -24,6 +25,7 @@ pub use config::HubConfig;
 pub use error::ConfigError;
 pub use event_stream::{EventBroadcaster, LIVE_CAPACITY, REPLAY_CAPACITY};
 pub use http::build_router;
+pub use mcp::config::{McpConfig, McpOAuthConfig};
 pub use state::HubState;
 pub use wakeup::spawn_wakeup_loop;
 

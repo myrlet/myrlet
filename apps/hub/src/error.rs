@@ -63,6 +63,11 @@ impl ApiError {
         }
     }
 
+    /// Caller-facing safe message, shared with in-process MCP tool failures.
+    pub(crate) fn client_message(&self) -> &str {
+        &self.message
+    }
+
     /// HTTP status this error maps to.
     #[cfg(test)]
     pub fn status(&self) -> StatusCode {
@@ -275,6 +280,8 @@ pub enum ConfigError {
     InvalidArchiveRetentionDays,
     #[error("invalid webhook configuration: {0}")]
     InvalidWebhook(String),
+    #[error("invalid mcp configuration: {0}")]
+    InvalidMcp(String),
     #[error("hub/hub.yaml is not valid YAML: {message}")]
     Yaml {
         path: std::path::PathBuf,

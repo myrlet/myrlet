@@ -270,6 +270,29 @@ pub struct LocalRound {
     pub tool_pending: bool,
 }
 
+impl LocalRound {
+    /// A freshly opened Round with no observed end or output facts yet.
+    pub fn new(number: u32, started_at_ms: i64) -> Self {
+        Self {
+            number,
+            started_at_ms,
+            ended_at_ms: None,
+            start_offset: None,
+            end_offset: None,
+            request_id: None,
+            result_text: None,
+            usage: None,
+            tool_duration_ms: None,
+            tool_call_count: None,
+            tool_error_count: None,
+            tool_observed_at_ms: None,
+            result_pending: false,
+            usage_pending: false,
+            tool_pending: false,
+        }
+    }
+}
+
 /// One Round's Progress reconciliation state: the latest acknowledged digest, the durable
 /// pending intent, and the observation high-water mark. Progress is Round-local, so a new
 /// Round never inherits an earlier Round's stamp or digest.

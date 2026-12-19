@@ -82,6 +82,7 @@ mod tests {
                 ui_enabled: false,
                 archive_retention_days: None,
                 webhooks: Vec::new(),
+                mcp: Default::default(),
             },
             std::sync::Arc::new(store::HubStore::open_in_memory().unwrap()),
         );

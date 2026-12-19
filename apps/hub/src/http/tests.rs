@@ -19,6 +19,7 @@ fn state() -> HubState {
         ui_enabled: false,
         archive_retention_days: None,
         webhooks: Vec::new(),
+        mcp: Default::default(),
     };
     HubState::new(config, Arc::new(store::HubStore::open_in_memory().unwrap()))
 }
@@ -57,7 +58,7 @@ async fn a_superseded_connection_cannot_commit_under_the_fence() {
         .register_connection(worker.clone(), live("conn_new"))
         .await;
 
-    let result = fenced_write(&state, &worker, "conn_old", || async {
+    let result = fenced_write(&state, &worker, Some("conn_old"), || async {
         Ok::<_, ApiError>("committed")
     })
     .await;
@@ -83,7 +84,7 @@ async fn connection_replacement_cannot_interleave_inside_the_fenced_mutation() {
         let state = state.clone();
         let worker = worker.clone();
         async move {
-            fenced_write(&state, &worker, "conn_current", || async move {
+            fenced_write(&state, &worker, Some("conn_current"), || async move {
                 // The mutation has begun while the fence is held.
                 let _ = entered_tx.send(());
                 let _ = release_rx.await;

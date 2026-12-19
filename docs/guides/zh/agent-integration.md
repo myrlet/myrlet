@@ -314,6 +314,44 @@ OpenCode（`opencode.json`）：
 
 用客户端的 MCP 工具列表（`initialize`、`tools/list`）确认连接，再调用 `myrlet_list_tasks` 或 `myrlet_stats`。所有 Task、Inbox、Space Chat 和协调文档权限仍由 Hub 强制执行；权限层级不足或缺少 Space grant 会作为工具错误文本返回。
 
+### Remote MCP（Streamable HTTP）
+
+Hub 还可以在 `https://hub.example.com/mcp` 提供远程 MCP，供无法启动本地进程的客户端使用，例如 ChatGPT Web/App Custom MCP Connectors。该功能需在 `hub/hub.yaml` 中显式启用；禁用时不会增加任何路由面：
+
+```yaml
+mcp:
+  enabled: true
+  mode: light_actions   # read_only（默认）| light_actions | full
+  oauth:
+    issuer: https://id.example.com
+    publicResourceUrl: https://hub.example.com
+    audience: myrlet-mcp
+    allowedSubjects: [your-subject]
+    allowedEmails: [you@example.com]
+```
+
+启用后，`POST /mcp` 作为 OAuth 2.1 受保护资源运行：Hub 提供 `https://hub.example.com/.well-known/oauth-protected-resource`，并对未认证或无效请求返回 `401` 以及 `WWW-Authenticate: Bearer resource_metadata="..."`。JWT 访问令牌（`RS256`/`ES256`）必须匹配配置的 issuer、有效期、可选 audience 与白名单；`allowedSubjects` 和 `allowedEmails` 至少保留一项。Hub 通过提供方的 OIDC Discovery/JWKS（或显式 `jwksUrl`）校验密钥，并仅在内存中缓存。`mode` 限制可暴露的工具：`read_only` 仅暴露只读工具，`light_actions` 增加 `answer_message`、`append_task`、`chat_post` 和 `update_doc`，`full` 再增加 `submit_task`、`close_task`、`cancel_task` 和 `retry_task`。远程工具复用与 `myrlet mcp` 相同的 schema 与 annotations，并直接在 Hub 进程内执行，因此 MCP 客户端无需保存 Hub 凭据。
+
+对于可信路径上的非 OAuth MCP 客户端，可设置 `mcp.allowAdminToken: true`，并让客户端发送现有的每设备 Admin CLI Bearer（默认 `false`）。使用 **ChatGPT Custom MCP Connectors** 配合 **Pocket ID** 时，Pocket ID 支持预注册 OAuth 客户端但不支持动态客户端注册（DCR），因此请在 Pocket ID 中按 ChatGPT 为该连接器显示的 callback URL 手动创建客户端，再在 ChatGPT 的连接器认证设置中填写 client ID 和 secret。请通过 HTTPS 暴露 Hub（或其反向代理），同时转发 `/mcp` 与 `/.well-known/oauth-protected-resource`，并将 `publicResourceUrl` 设为公开的 Hub origin。
+
+### 无守护进程的 Pull-Worker 执行（CLI 与 MCP）
+
+`$MYRLET_HOME/worker/credentials.json` 中的 Worker 凭据无需常驻 `myrlet-worker` 进程或本地控制 socket 即可执行 Task，适合自驱动的云端/托管 Agent：
+
+```bash
+myrlet --json claim --capability shell          # 或：myrlet --json claim <task-id>
+# 写入 $MYRLET_HOME/worker/tasks/<task-id>/rounds/1/progress.json 与 result.md
+myrlet --json progress <task-id>
+myrlet --json result <task-id>
+myrlet --json attach <task-id> ./report.txt
+myrlet --json link <task-id> https://example.com/pr/1 --title PR
+myrlet --json finish <task-id>                  # 或：fail --diagnostic "..." / settle --idle
+```
+
+不带 Task ID 的 `claim` 会原子领取匹配该 Worker 能力与 Space 授权的最高优先级可领取队列 Task（`POST /v1/worker/claim-next`）；若 Worker 尚未上报 inventory，可传入 `--capability`（以及可选 `--slot` / `--executor`）。它打印 Task 与 claim 捕获的 Context，并立即开启 Round 1。当 `worker/control.sock` 不存在时，`progress`、`result`、`attach`、`link` 会回退为使用 Worker 凭据直接调用现有 Worker HTTP 路由；由 Worker 管理的 Harness 运行仍使用本地 socket。`settle --idle`、`finish`、`fail` 直接提交有序生命周期报告。
+
+同一生命周期也作为 MCP 工具暴露在 `myrlet mcp` 与可选的 Hub Remote MCP 端点中：`myrlet_claim_task`、`myrlet_report_progress`、`myrlet_report_result`、`myrlet_register_link` 和 `myrlet_settle_task`（`outcome: "idle" | "finished" | "failed"`）。在 Hub `/mcp` 中，这些工具仅对已认证的 Worker 凭据可见，并仍遵守 `mcp.mode`（`light_actions` 暴露 progress/result/link，`full` 再暴露 claim/settle）；Admin 与 OAuth 调用方看不到 Worker 执行工具，Worker 凭据也看不到 Admin/OAuth 工具目录。Progress 步骤使用规范 `progress.json` 字段名（`index`、`title`、`status`、`estimateMin`，可选 `detail`/`startedAtMs`/`endedAtMs`）。
+
 ## 最小操作规则
 
 - 一个任务在 `prompt` 中承载一个目标；可复用的指令属于作用域 Prompt，并在 claim 时被捕获，而不是复制到每个任务中。用 `myrlet update prompt:<id> --file <file>`（需要 Admin 凭据）编辑 Prompt，并用 `myrlet show prompt:<id>` 确认；已领取任务保留其快照，因此要给活动任务发送规则变更，应使用 `append`。独立命名 key（例如 `review`）可由 Owner 显式用 `myrlet show prompt:review` 读取并在提交时写入 prompt，但永远不会被自动捕获或注入。要求执行 Harness（在 Hub 或 Space Prompt 中）把确切的文件坐标、分支/提交引用和结论写入 `result.md`，并用 `myrlet attach` 注册补丁或文件，以便后续工作在全新 Session 中快速开始。参见[作用域 Prompt 与 Context](../../architecture/context.md)和 [Hub 与 Worker 管理](hub-worker-management.md)。

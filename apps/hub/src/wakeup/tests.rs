@@ -12,6 +12,7 @@ fn test_state() -> (tempfile::TempDir, HubState) {
         ui_enabled: false,
         archive_retention_days: None,
         webhooks: Vec::new(),
+        mcp: Default::default(),
     };
     let state = HubState::new(config, Arc::new(HubStore::open_in_memory().unwrap()));
     (home, state)

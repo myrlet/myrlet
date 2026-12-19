@@ -6,8 +6,9 @@ use axum::routing::{delete, get, post, put};
 use axum::Router;
 
 use super::{
-    auth, capabilities, chat, context, control, documents, downloads, events, inbox, prometheus,
-    reports, roles, schedules, settings, spaces, stats, tasks, ui, usage_stats, webhooks, workers,
+    auth, capabilities, chat, context, control, documents, downloads, events, inbox, mcp,
+    prometheus, reports, roles, schedules, settings, spaces, stats, tasks, ui, usage_stats,
+    webhooks, workers,
 };
 use crate::{error::ApiError, state::HubState};
 
@@ -102,6 +103,8 @@ macro_rules! define_routes {
 
 define_routes! { auth::same_origin_guard;
         "/v1/health" => get(workers::health),
+        "/mcp" => get(mcp::get_mcp).post(mcp::post_mcp).delete(mcp::delete_mcp),
+        "/.well-known/oauth-protected-resource" => get(mcp::protected_resource),
         "/v1/worker/pair" => post(workers::pair_worker),
         "/v1/auth/web/login" => post(auth::web_login),
         "/v1/auth/web/logout" => post(auth::web_logout),
@@ -153,6 +156,7 @@ define_routes! { auth::same_origin_guard;
         "/v1/workers" => get(workers::list_workers),
         "/v1/worker/connect" => get(crate::ws::connect_worker),
         "/v1/worker/claim" => post(workers::claim_task),
+        "/v1/worker/claim-next" => post(workers::claim_next_task),
         "/v1/workers/:id" => get(workers::get_worker).patch(workers::update_worker),
         "/v1/workers/:id/rotate" => post(workers::rotate_worker),
         "/v1/workers/:id/revoke" => post(workers::revoke_worker),
