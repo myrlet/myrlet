@@ -17,8 +17,8 @@ use protocol as p;
 use super::TextAccum;
 use crate::activity::time::field_ms;
 use crate::activity::{
-    error_event, lifecycle_event, message_event, reasoning_event, string_field, tool_call_event,
-    ActivityEvent, ActivityStatus, RunEndOutcome, RunFacts,
+    category, error_event, lifecycle_event, message_event, reasoning_event, string_field,
+    tool_call_event, ActivityEvent, ActivityStatus, RunEndOutcome, RunFacts,
 };
 
 /// Bounded message and reasoning accumulation; raw stdout stays in the Task archive.
@@ -43,6 +43,7 @@ pub struct AcpParser {
 
 struct ToolState {
     name: String,
+    category: p::ToolCallCategory,
     input: Option<Value>,
     status: ActivityStatus,
     output: Option<String>,
@@ -510,6 +511,9 @@ impl AcpParser {
         let name = string_field(update, "title")
             .or(tool_kind)
             .map(str::to_owned);
+        let derived_category = tool_kind
+            .and_then(category::from_acp_kind)
+            .or_else(|| name.as_deref().map(category::from_name));
         let input = update
             .get("rawInput")
             .and_then(|value| safe_input(tool_kind, value));
@@ -518,6 +522,7 @@ impl AcpParser {
             .entry(id.to_owned())
             .or_insert_with(|| ToolState {
                 name: name.clone().unwrap_or_else(|| "tool".to_owned()),
+                category: derived_category.unwrap_or(p::ToolCallCategory::Other),
                 input: input.clone(),
                 status: status.unwrap_or(ActivityStatus::Running),
                 output: output.clone(),
@@ -525,6 +530,9 @@ impl AcpParser {
             });
         if let Some(name) = name {
             state.name = name;
+        }
+        if let Some(category) = derived_category {
+            state.category = category;
         }
         if let Some(input) = input {
             state.input = Some(input);
@@ -548,6 +556,7 @@ impl AcpParser {
                 is_error: state.is_error,
                 progress: None,
                 name: state.name.clone(),
+                category: Some(state.category),
                 input: state.input.clone(),
                 output: state.output.clone(),
                 truncated: None,

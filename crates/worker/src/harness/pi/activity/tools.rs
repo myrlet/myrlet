@@ -4,8 +4,8 @@ use protocol as p;
 
 use super::{PiParser, ToolState};
 use crate::activity::{
-    bounded, first_string, first_u64, input_value, string_field, text_content, tool_call_event,
-    ActivityEvent, ActivityStatus,
+    bounded, category, first_string, first_u64, input_value, string_field, text_content,
+    tool_call_event, ActivityEvent, ActivityStatus,
 };
 
 impl PiParser {
@@ -192,6 +192,7 @@ impl PiParser {
                     is_error,
                     progress: progress.clone(),
                     name: name.clone(),
+                    category: Some(category::from_name(name)),
                     input: input.clone(),
                     output,
                     truncated: None,
@@ -211,6 +212,7 @@ impl PiParser {
                         is_error,
                         progress: None,
                         name: "unknown".to_owned(),
+                        category: Some(category::from_name("unknown")),
                         input: None,
                         output,
                         truncated: None,

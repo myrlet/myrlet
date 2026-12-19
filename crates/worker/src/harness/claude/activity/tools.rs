@@ -1,6 +1,6 @@
 use super::{attach_parent, tag, ClaudeParser};
 use crate::activity::{
-    first_string, first_u64, input_value, string_field, text_content, tool_call_event,
+    category, first_string, first_u64, input_value, string_field, text_content, tool_call_event,
     ActivityEvent, ActivityStatus,
 };
 use protocol::ToolCallData;
@@ -25,6 +25,7 @@ impl ClaudeParser {
         let data = ToolCallData {
             status: ActivityStatus::Running,
             name: name.into(),
+            category: Some(category::from_name(name)),
             input: input_value(input),
             output: None,
             truncated: None,
@@ -61,12 +62,13 @@ impl ClaudeParser {
             .as_ref()
             .and_then(|pending| pending.timestamp_ms)
             .or(timestamp);
-        let mut data = pending
-            .map(|pending| pending.data)
-            .unwrap_or_else(|| ToolCallData {
+        let mut data = pending.map(|pending| pending.data).unwrap_or_else(|| {
+            let name =
+                first_string(block, &["tool_name", "name"]).unwrap_or_else(|| "unknown".into());
+            ToolCallData {
                 status: ActivityStatus::Completed,
-                name: first_string(block, &["tool_name", "name"])
-                    .unwrap_or_else(|| "unknown".into()),
+                category: Some(category::from_name(&name)),
+                name,
                 duration_ms: None,
                 is_error: None,
                 input: None,
@@ -74,7 +76,8 @@ impl ClaudeParser {
                 truncated: None,
                 original_bytes: None,
                 progress: None,
-            });
+            }
+        });
         data.status = ActivityStatus::Completed;
         data.output = block.get("content").and_then(text_content);
         data.truncated = None;

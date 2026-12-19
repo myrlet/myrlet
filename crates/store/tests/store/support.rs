@@ -324,6 +324,7 @@ pub(crate) fn tool_call(seq: u64, status: ActivityStatus) -> ActivityItem {
             is_error: None,
             progress: None,
             name: "Read".into(),
+            category: None,
             input: Some(serde_json::json!({ "path": "src/lib.rs" })),
             output: None,
             truncated: None,

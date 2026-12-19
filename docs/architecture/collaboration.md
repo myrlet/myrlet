@@ -63,9 +63,12 @@ Key additions on `messages`:
 
 ### Three Hard Routing Rules
 
+Mention parsing is deterministic over `@task:<id>`, `@role:<name>`, `@<handle>`, `@owner`, and `@admin`, ignoring fenced code blocks and inline backtick spans; `@all` is rejected, repeated identical targets are deduplicated, and one message accepts at most five unique targets.
+
 1. **No `@mention` (passive log only):** Persists to the Space timeline (`in_inbox = 0`, `deliveries = []`) and wakes no Task. **`@all` / broadcast is explicitly excluded** to prevent broadcast storms and runaway token spend.
-2. **`@task:<id>` or `@<handle>` (Task-to-Task delivery):** Resolves the target Task within the same Space.
-   - If the target is `finished`, `failed`, or `cancelled`, records `skipped_finished` without failing the post.
+2. **Task target (`@task:<id>`, `@role:<name>`, or `@<handle>`):** Resolves the target Task within the same Space.
+   - `@task:<id>` names one Task; `@<handle>` names the Space's non-terminal Task with that handle. `@role:<name>` resolves to the Space's live Task belonging to that Role — only `running` and `idle` Tasks qualify, and when several qualify the most recently updated live Task wins (ties: newest `created_at_ms`, then highest `taskId`). With no qualifying live Task, the receipt is `rejected`.
+   - If a resolved Task is `finished`, `failed`, or `cancelled`, records `skipped_finished` without failing the post.
    - If the target is live (`starting`, `running`, `idle`, `closing`), applies a lightweight anti-ping-pong rate guard and forwards through the existing `control_relay` `append` path with deterministic `requestId = chat_<msg_id>_<target_id>` and a Hub-verified provenance header (`[from task:<id> (@<handle>)]`).
 3. **`@owner` / `@admin` (Inbox projection):** Sets `in_inbox = 1` on the same row. Preserves [#326](https://github.com/myrlet/myrlet/issues/326) (no automatic Owner process wake-up) and [#353](https://github.com/myrlet/myrlet/issues/353) (no threaded Inbox chat; optional one-shot decision/answer).
 

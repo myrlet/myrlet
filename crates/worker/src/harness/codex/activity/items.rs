@@ -4,14 +4,15 @@ use protocol as p;
 
 use super::CodexParser;
 use crate::activity::{
-    bounded, error_event, first_string, input_value, message_event, reasoning_event, string_field,
-    text_content, tool_call_event, ActivityEvent, ActivityStatus,
+    bounded, category, error_event, first_string, input_value, message_event, reasoning_event,
+    string_field, text_content, tool_call_event, ActivityEvent, ActivityStatus,
 };
 
 mod tools;
 use tools::{
-    command_is_error, file_change_input, is_tool_item, mcp_tool_is_error, mcp_tool_name,
-    mcp_tool_output, native_tool_is_error, tool_data,
+    collab_agent_tool_data, command_is_error, dynamic_tool_data, file_change_input,
+    function_call_output_data, is_tool_item, mcp_tool_is_error, mcp_tool_name, mcp_tool_output,
+    native_tool_is_error, tool_data,
 };
 
 const MAX_TOOL_PROGRESS_BYTES: usize = 1024;
@@ -93,8 +94,10 @@ impl CodexParser {
             return;
         }
         let reported_status = string_field(item, "status");
-        let reported_terminal =
-            matches!(reported_status, Some("completed" | "failed" | "declined"));
+        let reported_terminal = matches!(
+            reported_status,
+            Some("completed" | "failed" | "declined" | "interrupted")
+        );
         let terminal = completed || reported_terminal;
         let status = if terminal {
             ActivityStatus::Completed
@@ -103,7 +106,9 @@ impl CodexParser {
         };
 
         if !is_known_item(kind) {
-            self.unknown_item(kind, id, status, timestamp_ms, out);
+            if !is_ignored_item(kind) {
+                self.unknown_item(kind, id, status, timestamp_ms, out);
+            }
             return;
         }
 
@@ -153,13 +158,19 @@ impl CodexParser {
                 event
             }
             "reasoning" => {
-                let display = reasoning_summary_text(item).or_else(|| reasoning_summary(&fallback));
+                let display = reasoning_summary_text(item)
+                    .or_else(|| reasoning_summary(&fallback))
+                    .filter(|text| !text.trim().is_empty())
+                    .map(|text| bounded(text, 4096));
+                let Some(display) = display else {
+                    return;
+                };
                 reasoning_event(
                     Some(key),
                     p::ReasoningData {
                         status,
                         text: None,
-                        display_summary: display.map(|text| bounded(text, 4096)),
+                        display_summary: Some(display),
                         duration_ms: None,
                         estimated_tokens: None,
                     },
@@ -180,6 +191,7 @@ impl CodexParser {
                     p::ToolCallData {
                         status,
                         name: kind.into(),
+                        category: Some(category::from_name(kind)),
                         input,
                         output,
                         truncated,
@@ -198,6 +210,7 @@ impl CodexParser {
                     p::ToolCallData {
                         status,
                         name: kind.into(),
+                        category: Some(category::from_name(kind)),
                         input,
                         output: None,
                         truncated: None,
@@ -239,6 +252,7 @@ impl CodexParser {
                         is_error: mcp_tool_is_error(item),
                         progress: previous_tool.and_then(|data| data.progress.clone()),
                         name,
+                        category: Some(category::from_name(kind)),
                         input,
                         output,
                         truncated,
@@ -250,8 +264,41 @@ impl CodexParser {
                 let name = first_string(item, &["query"])
                     .map(|query| format!("web_search: {query}"))
                     .unwrap_or_else(|| "web_search".to_owned());
-                generic_tool(Some(key), name, item, status, completed)
+                generic_tool(
+                    Some(key),
+                    name,
+                    item,
+                    status,
+                    completed,
+                    category::from_name(kind),
+                )
             }
+            "collabAgentToolCall" => tool_call_event(
+                Some(key),
+                collab_agent_tool_data(item, status, previous_tool, category::from_name(kind)),
+            ),
+            "dynamicToolCall" => tool_call_event(
+                Some(key),
+                dynamic_tool_data(
+                    item,
+                    status,
+                    terminal,
+                    previous_tool,
+                    category::from_name(kind),
+                ),
+            ),
+            "functionCallOutput" => tool_call_event(
+                Some(key),
+                function_call_output_data(item, status, previous_tool, category::from_name(kind)),
+            ),
+            "imageGeneration" => generic_tool(
+                Some(key),
+                "imageGeneration".to_owned(),
+                item,
+                status,
+                completed,
+                category::from_name(kind),
+            ),
             _ => unreachable!("known item kinds are matched"),
         };
         let mut event = event;
@@ -312,6 +359,25 @@ fn is_known_item(kind: &str) -> bool {
             | "error"
             | "mcpToolCall"
             | "webSearch"
+            | "collabAgentToolCall"
+            | "dynamicToolCall"
+            | "functionCallOutput"
+            | "imageGeneration"
+    )
+}
+
+/// Known Codex item kinds that carry stream/UI state rather than Activity.
+fn is_ignored_item(kind: &str) -> bool {
+    matches!(
+        kind,
+        "hookPrompt"
+            | "plan"
+            | "subAgentActivity"
+            | "imageView"
+            | "sleep"
+            | "enteredReviewMode"
+            | "exitedReviewMode"
+            | "contextCompaction"
     )
 }
 
@@ -343,7 +409,10 @@ fn reasoning_summary_text(item: &Map<String, Value>) -> Option<String> {
             .collect(),
         _ => return None,
     };
-    let texts: Vec<&str> = texts.into_iter().filter(|text| !text.is_empty()).collect();
+    let texts: Vec<&str> = texts
+        .into_iter()
+        .filter(|text| !text.trim().is_empty())
+        .collect();
     (!texts.is_empty()).then(|| texts.join("\n"))
 }
 
@@ -353,6 +422,7 @@ fn generic_tool(
     item: &Map<String, Value>,
     status: ActivityStatus,
     completed: bool,
+    category: p::ToolCallCategory,
 ) -> ActivityEvent {
     let input = item
         .get("arguments")
@@ -375,6 +445,7 @@ fn generic_tool(
             is_error: item.get("is_error").and_then(Value::as_bool),
             progress: None,
             name,
+            category: Some(category),
             input,
             output,
             truncated: None,
