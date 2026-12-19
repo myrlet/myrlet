@@ -31,6 +31,12 @@ pub enum Command {
     Backup {
         output: String,
     },
+    /// Restore one Hub backup archive into a stopped Hub directory.
+    Restore {
+        input: String,
+        target: String,
+        force: bool,
+    },
     /// Read-only export of one Space as JSONL or Markdown.
     Export(ExportCommand),
     Create(CreateCommand),
@@ -86,6 +92,7 @@ impl Command {
             | Self::Stats { .. }
             | Self::Watch { .. }
             | Self::Backup { .. }
+            | Self::Restore { .. }
             | Self::Export(_) => false,
             Self::Create(
                 CreateCommand::Task { .. }

@@ -13,6 +13,7 @@ mod documents;
 mod download;
 mod export;
 mod prompts;
+mod restore;
 mod roles;
 mod schedules;
 mod setup;
@@ -30,6 +31,7 @@ pub use self::documents::{document_revision_list, document_saved};
 pub use self::download::{download_receipt, DownloadReceipt};
 pub use self::export::{export_receipt, ExportReceipt};
 pub use self::prompts::{prompt_list, prompt_removed, prompt_saved};
+pub use self::restore::{restore_receipt, RestoreReceipt};
 pub use self::roles::{role_list, role_record, role_removed};
 pub use self::schedules::{schedule_list, schedule_record, schedule_removed};
 pub use self::setup::{

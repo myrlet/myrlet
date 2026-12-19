@@ -53,6 +53,21 @@ impl Verb {
                 }
                 Ok(Command::Backup { output })
             }
+            Self::Restore {
+                input,
+                target,
+                force,
+                local,
+            } => {
+                if !local {
+                    return Err(resource::require_local("restore"));
+                }
+                Ok(Command::Restore {
+                    input,
+                    target,
+                    force,
+                })
+            }
             Self::Export {
                 space,
                 since,
