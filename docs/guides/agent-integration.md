@@ -319,6 +319,18 @@ OpenCode (`opencode.json`):
 
 Verify the connection with the client's MCP tool list (`initialize`, `tools/list`), then call `myrlet_list_tasks` or `myrlet_stats`. All Task, Inbox, Space Chat, and coordinator Document permissions remain enforced by the Hub; an insufficient tier or missing Space grant comes back as the tool error text.
 
+## Remote MCP and self-driven cloud bots
+
+In addition to local `stdio` MCP and managed `myrlet-worker` daemons, Myrlet is designed to coordinate **hosted cloud bots** (such as ChatGPT / OpenAI `dots`, Claude Cowork / Routines, and Grok Bot) alongside your local CLI harnesses:
+
+- **As an Owner (coordination & approval)**: Connect a cloud AI client over HTTPS to the Hub's Remote MCP endpoint (`POST /mcp` with OAuth 2.1 Bearer authentication) to inspect Tasks, read or update Space Board and Memory documents, answer Inbox decisions, post Space Chat `@handle` handoffs, and submit new Tasks from web or mobile.
+- **As a self-driven Pull-Worker (execution without a resident daemon)**: Cloud agents that run inside their own managed VMs or computer-use sandboxes do not need a resident `myrlet-worker` process or custom Harness adapter. Using an approved Worker credential, they can claim eligible queued Tasks, report progress and deliverables, and settle Rounds directly via the Hub's HTTP API, Remote MCP Worker tools, or the single-binary `myrlet` CLI.
+- **Wake-up patterns**:
+  - *Self-hosted persistent VMs* (such as a dedicated Linux LXC or macOS host): run `myrlet-worker` or `myrlet watch --until attention` for instant WebSocket/SSE wake-ups.
+  - *Event-driven cloud bots* (such as Grok Bot or Claude Code Routines): trigger the bot's inbound webhook from Myrlet Hub's Outbound Webhooks, then let the bot read and write back through Remote MCP or the CLI.
+  - *Scheduled cloud-VM bots* (such as consumer OpenAI `dots` or Claude Cowork): use a lightweight recurring schedule to check for eligible Tasks or `@mention` handoffs via Remote MCP and exit cleanly when idle.
+- **Cross-vendor collaboration**: Never wire point-to-point chats between bots. Route all handoffs through the Hub's three shared primitives: **Tasks & DAG dependencies** for stateful deliverables, **Space Chat (`@handle` / `@role`)** for lightweight relay, and **Space Board & Memory** for durable shared context.
+
 ## Minimal operating rules
 
 - One Task carries one goal in `prompt`; reusable instructions belong to the scoped Prompts and are captured at claim, not copied into every Task. Edit a Prompt with `myrlet update prompt:<id> --file <file>` (Admin credential required) and confirm with `myrlet show prompt:<id>`; a claimed Task keeps its snapshot, so send a rule change intended for a live Task by `append`. Independent named keys such as `review` may be read explicitly with `myrlet show prompt:review` and included in a submitted prompt when the Owner chooses, but they are never captured or injected automatically. Ask execution Harnesses (in the Hub or Space Prompt) to write exact file coordinates, branch/commit references, and conclusions in `result.md` and register patches or files with `myrlet attach` so follow-up work starts fast in a fresh Session. See [Scoped Prompts and Context](../architecture/context.md) and [Hub and Worker Management](hub-worker-management.md).

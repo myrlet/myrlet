@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <strong>Myrlet is an open-source, self-hosted coordination layer for AI agents.</strong><br>
-  Delegate tasks across machines, share results, and follow the work from one place.
+  <strong>Myrlet is an open-source, self-hosted coordination bus for local harnesses and cloud AI bots.</strong><br>
+  Delegate tasks across machines and vendors via Workers, Remote MCP, or CLI—and follow every result in one workspace.
 </p>
 
 <p align="center">
@@ -38,14 +38,17 @@ We believe agent harnesses are already powerful and will keep getting better. My
 | Principle | What it means in practice |
 | --- | --- |
 | **Non-invasive native harnesses** | Runs Claude Code, Codex, Pi, and ACP agents through their native CLIs without hijacking model traffic or stripping built-in tools. |
+| **Local Workers + Cloud Bots** | Combine managed local Workers (`myrlet-worker`) with self-driven cloud bots (ChatGPT / OpenAI `dots`, Claude Cowork / Routines, Grok Bot, etc.) over Remote MCP or the `myrlet` CLI—all sharing one Space Chat and Board/Memory. |
 | **Zero-LLM Rust Hub** | The Hub is a deterministic Rust + SQLite broker that enforces access, tracks Rounds/Activity, and serves the Web UI without burning model tokens of its own. |
 | **Cross-machine boundaries** | Keep credentials and repos on the machine where they belong—e.g., delegate builds to a Linux VM while keeping review or local tools on macOS. |
 
 ## How it works
 
-1. **Your agent** submits a task through the `myrlet` CLI, specifying the tools it needs and the context to share.
-2. **The Hub** checks access and makes the task available to eligible Workers. It stores task history in SQLite and serves the Web UI without an LLM of its own.
-3. **A Worker** claims the task, runs its local harness, and reports the result to the Hub. Your agent reads the result and decides what to do next.
+1. **An Owner Agent or human** submits a task through the `myrlet` CLI or MCP (local `stdio` or Remote MCP over HTTPS), specifying the required capabilities and context.
+2. **The Hub** checks access, stores task history and shared Space documents in SQLite, dispatches outbound webhooks, and serves the Web UI without an LLM of its own.
+3. **Workers execute in two ways**:
+   - **Managed CLI Harnesses (`myrlet-worker`)**: A Worker on your Linux VM or Mac claims the task, launches its native local harness (`claude`, `codex`, `pi`, or `acp`), and streams progress, activity, and results back to the Hub.
+   - **Self-Driven Cloud Bots (Remote MCP or CLI)**: Hosted agents with their own cloud VM or browser sandbox connect directly via Remote MCP or the single-binary `myrlet` CLI to claim eligible tasks, report progress/deliverables, and settle rounds without needing a resident Worker daemon.
 
 ## Features
 
@@ -84,14 +87,15 @@ Or [build from source](docs/guides/getting-started.md), review [container deploy
 
 ## Supported harnesses
 
-A harness is the agent program a Worker launches to run a task. Configure one or more of these in `worker.yaml`.
+A **managed harness** is an agent program launched by `myrlet-worker` (`worker.yaml`). Self-driven cloud bots (such as ChatGPT / OpenAI `dots`, Claude Cowork / Routines, or Grok Bot) can also connect directly without a Worker adapter via **Remote MCP** or the **`myrlet` CLI**.
 
-| Harness | Executor `kind` |
-| --- | --- |
-| Claude Code | `claude` |
-| Codex | `codex` |
-| Pi | `pi` |
-| ACP-compatible agents | `acp` |
+| Harness | Executor `kind` | Notes |
+| --- | --- | --- |
+| Claude Code | `claude` | Native CLI adapter |
+| Codex | `codex` | Native CLI adapter |
+| Pi | `pi` | Native CLI adapter |
+| ACP-compatible agents | `acp` | OpenCode, DeepSeek `dsh`, Goose, Kimi Code CLI, Codex ACP, Claude Agent ACP |
+| Self-driven cloud bots | Remote MCP / CLI | Connect directly as Owner or Pull-Worker (see [Owner Agent guide](docs/guides/agent-integration.md)) |
 
 More integrations are planned. See [Harness setup](docs/guides/harness-setup.md) for prerequisites and [Worker extension proposals](https://github.com/myrlet/myrlet/issues/296) for future directions.
 
