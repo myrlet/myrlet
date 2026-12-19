@@ -28,6 +28,7 @@ mod local;
 mod mcp;
 mod password;
 mod prompts;
+mod restore;
 mod roles;
 mod schedules;
 mod setup;
@@ -115,6 +116,11 @@ pub async fn execute_with_stdin<W: Write, E: Write>(
             worker_setup::import(env, file, stdin, json, stdout)
         }
         Command::Local(command) => local::execute(env, command, json, stdout),
+        Command::Restore {
+            input,
+            target,
+            force,
+        } => restore::execute(input, target, force, json, stdout).await,
         Command::Auth(command) => match command {
             AuthCommand::Login { .. } | AuthCommand::Logout | AuthCommand::Whoami => {
                 auth::execute(env, command, json, stdin_line, stdout, stderr).await

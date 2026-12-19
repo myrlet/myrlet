@@ -1025,6 +1025,7 @@ dependencies = [
  "serde-saphyr",
  "serde_json",
  "sha2",
+ "store",
  "tempfile",
  "tokio",
  "tokio-rustls",
