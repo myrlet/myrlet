@@ -104,13 +104,13 @@ describe("Atlas Task card information allocation", () => {
     expect(identity()?.ink).toBe(color);
     expect(identity()?.initials).toBe("RE");
     expect(view.container.querySelector('.card-runtime[data-harness="codex"][data-same-vendor="true"]')).toBeTruthy();
-    expect(view.container.querySelector('.card-runtime .model-glyph')).toBeNull();
+    expect(view.container.querySelector('.card-runtime .model-glyph')).not.toBeNull();
     expect(view.container.querySelector('.card-runtime-dock')).toBeNull();
     expect(view.container.querySelector('.card-runtime .triage-executor')?.getAttribute("aria-label")).toContain("gpt-5");
     // Same-vendor Claude Code + Claude also collapses.
     view.rerender(card("claude-sonnet-4", "Renamed", "claude"));
     expect(view.container.querySelector('.card-runtime[data-harness="claude"][data-same-vendor="true"]')).toBeTruthy();
-    expect(view.container.querySelector('.card-runtime .model-glyph')).toBeNull();
+    expect(view.container.querySelector('.card-runtime .model-glyph')).not.toBeNull();
     // Unrecognized model family stays cross-vendor with fallback glyph and visible Harness.
     view.rerender(card("custom/model", "Renamed", "codex"));
     expect(view.container.querySelector(".model-glyph[data-family]")).toBeNull();

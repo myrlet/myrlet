@@ -846,3 +846,18 @@
 .atlas-node[data-status="held"], .atlas-node[data-status="queued"] { background: transparent; border-style: dashed; box-shadow: none; }
 .atlas-node[data-status="finished"], .atlas-node[data-status="cancelled"] { opacity: .65; background: transparent; box-shadow: none; }
 .atlas-node[data-status="finished"]:hover, .atlas-node[data-status="cancelled"]:hover { opacity: 1; }
+
+/* Runtime pair language: the harness/model remains visible at a glance, with a restrained vendor dock. */
+.card-runtime { position: relative; padding-bottom: 3px; }
+.card-runtime::after { content: ""; position: absolute; inset-inline: 1px; bottom: 0; height: 2px; border-radius: 1px; background: color-mix(in srgb, var(--accent) 58%, transparent); opacity: .75; }
+.card-runtime[data-harness="claude"]::after { background: #c46d4e; }
+.card-runtime[data-harness="codex"]::after { background: #4b8fcb; }
+.card-runtime[data-harness="pi"]::after { background: #a58bd8; }
+.card-runtime[data-same-vendor="true"]::after { background: color-mix(in srgb, var(--text-secondary) 70%, transparent); }
+.card-runtime :is(.worker-brand-mark, .worker-harness-mark, .model-glyph) { filter: saturate(1.05); }
+
+/* Preserve the runtime pairing cue after the editorial de-boxing pass. */
+.card-runtime[data-runtime-pair] { gap: 3px; }
+.card-runtime[data-runtime-pair] .model-glyph { width: 13px; height: 13px; opacity: .88; }
+.card-runtime[data-same-vendor="true"] .model-glyph { opacity: .62; }
+.card-runtime[data-runtime-pair]::before { content: ""; width: 1px; height: 14px; background: var(--border-subtle); }

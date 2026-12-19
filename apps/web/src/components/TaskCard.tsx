@@ -114,9 +114,9 @@ export function CardRuntime({ model }: { model: TaskPresentation }) {
   return (
     <Tooltip label={<span className="runtime-key"><span>{executorPreferred ? "Preferred harness" : "Harness"}</span><strong>{name}</strong>
       {paired && <><span>Model</span><strong>{trimmedModel}</strong></>}</span>}>
-      <span className="card-runtime" data-harness={executorKind} data-same-vendor={sameVendor || undefined}>
+      <span className="card-runtime" data-harness={executorKind} data-same-vendor={sameVendor || undefined} data-runtime-pair={paired || undefined}>
         {harness}
-        {paired && !sameVendor && <ModelGlyph model={trimmedModel} />}
+        {paired && <ModelGlyph model={trimmedModel} />}
       </span>
     </Tooltip>
   );

@@ -251,6 +251,7 @@
 
 /* Quiet editorial status marks. Meaning stays in the dot, icon and text. */
 .task-card-status { background: transparent !important; border: 0; padding-inline: 0; height: auto; font-weight: 600; }
-.task-card-status[data-status="running"] { color: var(--status-running-fg); }
+.task-card-status[data-status="running"] { color: var(--task-surface); background: var(--status-running-fg) !important; padding-inline: .45em .65em; height: 1.75em; border-radius: var(--radius-md); }
 .task-card-status[data-status="held"], .task-card-status[data-status="queued"] { color: var(--status-queued-fg); }
+.task-card-status[data-status="idle"] { color: var(--status-idle-fg); }
 .task-card-status[data-status="finished"] { opacity: .72; }
