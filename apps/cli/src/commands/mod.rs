@@ -34,6 +34,7 @@ mod schedules;
 mod setup;
 mod spaces;
 mod tasks;
+mod version;
 mod watch;
 mod webhooks;
 mod worker_setup;
@@ -108,6 +109,7 @@ pub async fn execute_with_stdin<W: Write, E: Write>(
     }
     match command {
         Command::Help(_) => Ok(()),
+        Command::Version => version::execute(json, stdout),
         Command::CheckConfig => worker_setup::check_config(env, json, stdout),
         Command::Pair { hub_url, worker_id } => {
             worker_setup::pair(env, hub_url, worker_id, json, stdout, stderr).await

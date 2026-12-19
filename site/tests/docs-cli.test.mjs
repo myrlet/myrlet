@@ -119,11 +119,32 @@ test('the command allowlist is parsed from the CLI reference', () => {
     'context',
     'done',
     'revoke',
+    'version',
   ]) {
     assert.ok(commands.has(command), `the CLI reference is missing ${command}`);
   }
   assert.ok(commands.size >= 33, `the CLI reference lists only ${commands.size} commands`);
   assert.equal(commands.has('tasks'), false, 'tasks is not a command word');
+});
+
+test('the CLI reference documents version flags, the version command, and JSON output', () => {
+  const commands = referenceCommandWords(referenceSource);
+  assert.ok(commands.has('version'), 'the CLI reference is missing version');
+  assert.match(referenceSource, /\| `myrlet version \[--json\]` \|/);
+  assert.match(referenceSource, /`myrlet --version`/);
+  assert.match(referenceSource, /`myrlet -V`/);
+  assert.match(referenceSource, /embedded git revision/i);
+  assert.match(referenceSource, /built outside git|no revision was embedded/i);
+
+  const markdown = [
+    '```bash',
+    'myrlet --version',
+    'myrlet -V',
+    'myrlet version',
+    'myrlet version --json',
+    '```',
+  ].join('\n');
+  assert.deepEqual(commandErrors(markdown, commands), []);
 });
 
 async function markdownFiles(dir) {
