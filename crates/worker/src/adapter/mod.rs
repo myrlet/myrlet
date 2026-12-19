@@ -12,7 +12,8 @@
 use async_trait::async_trait;
 use protocol::ExecutorKind;
 use protocol::{
-    CancelState, ControlAnswer, ControlOutcome, ControlReason, TaskControlPayload, TaskDefinition,
+    CancelState, ControlAnswer, ControlOutcome, ControlReason, RoundEndReason, TaskControlPayload,
+    TaskDefinition,
 };
 use protocol::{ExecutionRef, TaskId};
 use std::collections::HashMap;
@@ -116,6 +117,9 @@ pub trait ExecutorAdapter: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandlingEnded {
     pub reason: protocol::RoundEndReason,
+    /// Whether the observed natural process exit was successful; `None` when the
+    /// execution ended by cancellation, timeout, or an unobservable wait.
+    pub exit_success: Option<bool>,
     pub task_id: TaskId,
     pub execution_ref: ExecutionRef,
 }
@@ -160,12 +164,15 @@ pub enum AdapterError {
         #[source]
         source: std::io::Error,
     },
-    /// The Harness started but natively refused to open its Session, and the execution was
-    /// observed terminated; no startup prompt was delivered.
+    /// The Harness process started but did not open its Session, and the Runner observed the
+    /// execution end. The authoritative end reason and natural-exit classification travel
+    /// with the failure so finalization never hardcodes an abnormal termination.
     #[error("executor {executor} did not start: {diagnostic}")]
     Start {
         executor: String,
         diagnostic: String,
+        reason: RoundEndReason,
+        exit_success: Option<bool>,
     },
 }
 

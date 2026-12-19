@@ -5512,6 +5512,8 @@ components:
         -
           "$ref": "#/components/schemas/LifecycleClosingEvent"
         -
+          "$ref": "#/components/schemas/LifecycleTerminatedEvent"
+        -
           "$ref": "#/components/schemas/LifecycleSettleEvent"
         -
           "$ref": "#/components/schemas/LifecycleFinishEvent"
@@ -5521,6 +5523,7 @@ components:
           begin: "#/components/schemas/LifecycleBeginEvent"
           rejected: "#/components/schemas/LifecycleRejectedEvent"
           closing: "#/components/schemas/LifecycleClosingEvent"
+          terminated: "#/components/schemas/LifecycleTerminatedEvent"
           settle: "#/components/schemas/LifecycleSettleEvent"
           finish: "#/components/schemas/LifecycleFinishEvent"
     LifecycleFinishEvent:
@@ -5602,6 +5605,17 @@ components:
           minimum: 1
         reason:
           "$ref": "#/components/schemas/RoundEndReason"
+    LifecycleTerminatedEvent:
+      type: "object"
+      required:
+        - "kind"
+        - "diagnostic"
+      properties:
+        kind:
+          type: "string"
+          const: "terminated"
+        diagnostic:
+          type: "string"
     LinkId:
       type: "string"
       pattern: "^[a-z][a-z0-9_-]{0,63}$"
@@ -7420,6 +7434,10 @@ components:
                 - "integer"
                 - "null"
               format: "int64"
+            failureDiagnostic:
+              type:
+                - "string"
+                - "null"
             task:
               "$ref": "#/components/schemas/TaskDefinition"
             blockedBy:

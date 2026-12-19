@@ -1019,3 +1019,145 @@ async fn terminated_settlement_is_failed_and_blocks_dependents() {
     assert!(after_finish.1["task"]["finishedAtMs"].is_null());
     assert!(after_finish.1["task"]["claimReleasedAtMs"].is_number());
 }
+
+/// A zero-round abnormal launch reports `terminated` with a bounded diagnostic; the Task
+/// enters terminal `failed`, never writes `finishedAtMs`, and keeps dependents held.
+#[tokio::test]
+async fn zero_round_terminated_is_failed_with_diagnostic_and_blocks_dependents() {
+    let hub = start().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let prereq_definition = json!({ "title": "Missing binary", "prompt": "p" }).to_string();
+    let prereq = hub
+        .post_admin("/v1/tasks", Some("zero-prereq"), Some(&prereq_definition))
+        .await;
+    assert_eq!(prereq.0, 201, "{}", prereq.1);
+    let prereq_id = prereq.1["task"]["id"].as_str().unwrap().to_string();
+    let dependent_definition = json!({
+        "title": "Dependent",
+        "prompt": "p",
+        "dependencies": [{ "taskId": prereq_id, "condition": "finished" }],
+    })
+    .to_string();
+    let dependent = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("zero-dependent"),
+            Some(&dependent_definition),
+        )
+        .await;
+    assert_eq!(dependent.0, 201, "{}", dependent.1);
+    assert_eq!(dependent.1["task"]["status"], "held");
+    let dependent_id = dependent.1["task"]["id"].as_str().unwrap().to_string();
+
+    let wakeup = read_frame(&mut socket).await;
+    assert_eq!(wakeup["kind"], "hub.wakeup");
+    assert_eq!(wakeup["payload"]["taskId"], prereq_id);
+    let claim = hub
+        .post_worker(
+            "/v1/worker/claim",
+            &credential,
+            &connection,
+            &claim_body(&prereq_id),
+        )
+        .await;
+    assert_eq!(claim.0, 200, "{}", claim.1);
+
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &prereq_id,
+        report(
+            1,
+            json!({
+                "kind": "terminated",
+                "diagnostic": "fatal: node: command not found",
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+
+    let failed = hub.get_admin(&format!("/v1/tasks/{prereq_id}")).await;
+    assert_eq!(failed.0, 200, "{}", failed.1);
+    assert_eq!(failed.1["task"]["status"], "failed");
+    assert!(failed.1["task"]["finishedAtMs"].is_null());
+    assert!(failed.1["task"]["terminalAtMs"].is_number());
+    assert_eq!(
+        failed.1["task"]["failureDiagnostic"],
+        "fatal: node: command not found"
+    );
+    assert_eq!(failed.1["task"]["rounds"]["observed"], 0);
+    assert!(failed.1["task"]["claimReleasedAtMs"].is_null());
+
+    let held = hub.get_admin(&format!("/v1/tasks/{dependent_id}")).await;
+    assert_eq!(held.1["task"]["status"], "held");
+    assert_eq!(
+        held.1["task"]["blockedBy"],
+        json!([{ "taskId": prereq_id, "status": "failed", "condition": "finished" }])
+    );
+
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &prereq_id,
+        report(2, json!({ "kind": "finish" })),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let after = hub.get_admin(&format!("/v1/tasks/{prereq_id}")).await;
+    assert_eq!(after.1["task"]["status"], "failed");
+    assert!(after.1["task"]["finishedAtMs"].is_null());
+    assert!(after.1["task"]["claimReleasedAtMs"].is_number());
+}
+
+#[tokio::test]
+async fn an_oversized_or_misplaced_terminated_diagnostic_is_rejected() {
+    let hub = start().await;
+    let (_worker_id, credential, _socket, task_id) = claimed(&hub).await;
+    let connection = hub
+        .state()
+        .current_connection(&WorkerId::new(&_worker_id).unwrap())
+        .expect("live connection");
+
+    let oversized = "x".repeat(protocol::MAX_FAILURE_DIAGNOSTIC_BYTES + 1);
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        report(1, json!({ "kind": "terminated", "diagnostic": oversized })),
+    )
+    .await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["error"], "InvalidInput");
+    assert_eq!(
+        hub.get_admin(&format!("/v1/tasks/{task_id}")).await.1["task"]["status"],
+        "starting"
+    );
+
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        report(1, json!({ "kind": "begin", "roundNumber": 1 })),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        report(2, json!({ "kind": "terminated", "diagnostic": "exit 1" })),
+    )
+    .await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["error"], "InvalidTransition");
+    assert_eq!(
+        hub.get_admin(&format!("/v1/tasks/{task_id}")).await.1["task"]["status"],
+        "running"
+    );
+}

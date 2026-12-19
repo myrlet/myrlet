@@ -12,6 +12,9 @@ use crate::result::sha256_hex;
 use crate::round::RoundEndReason;
 use serde::{Deserialize, Serialize};
 
+/// Upper bound on a Worker-captured abnormal-termination diagnostic (stderr head), in UTF-8 bytes.
+pub const MAX_FAILURE_DIAGNOSTIC_BYTES: usize = 2 * 1024;
+
 /// One observed lifecycle transition with its per-claim monotonic sequence.
 ///
 /// `seq` starts at 1 and increases by exactly one per accepted report; `observedAtMs` is
@@ -54,6 +57,11 @@ pub enum LifecycleEvent {
     /// A graceful Close latched: the Task drains previously accepted work and cannot accept
     /// new input.
     Closing,
+    /// Abnormal termination with no open Round, including a spawn failure or a launch that
+    /// exited before Round 1 opened. `diagnostic` carries the bounded readable failure
+    /// observation (for example the Harness stderr head). It moves the claimed Task to the
+    /// terminal `failed` state and opens no Round.
+    Terminated { diagnostic: String },
     /// Explicitly settle the open Round before any Finish. Output, Usage and Progress are
     /// not lifecycle data; each is reported on its own path.
     Settle {
@@ -95,6 +103,11 @@ impl LifecycleReport {
                     validate_request_id(request_id)?;
                 }
             }
+            LifecycleEvent::Terminated { diagnostic } => {
+                if diagnostic.len() > MAX_FAILURE_DIAGNOSTIC_BYTES {
+                    return Err(LifecycleValidationError::DiagnosticTooLong);
+                }
+            }
             LifecycleEvent::Closing | LifecycleEvent::Finish => {}
         }
         Ok(())
@@ -129,6 +142,8 @@ pub enum LifecycleValidationError {
     ZeroRound,
     #[error("the embedded requestId is not a valid control request ID")]
     InvalidRequestId,
+    #[error("the termination diagnostic exceeds the {MAX_FAILURE_DIAGNOSTIC_BYTES} byte bound")]
+    DiagnosticTooLong,
 }
 
 /// A control request ID must be one this contract can correlate an idle start with.
@@ -169,6 +184,13 @@ mod tests {
         assert_eq!(
             serde_json::to_value(LifecycleEvent::Closing).unwrap(),
             serde_json::json!({ "kind": "closing" })
+        );
+        assert_eq!(
+            serde_json::to_value(LifecycleEvent::Terminated {
+                diagnostic: "missing node".into(),
+            })
+            .unwrap(),
+            serde_json::json!({ "kind": "terminated", "diagnostic": "missing node" })
         );
         assert_eq!(
             serde_json::to_value(LifecycleEvent::Finish).unwrap(),
@@ -225,6 +247,22 @@ mod tests {
             })
             .validate(),
             Err(LifecycleValidationError::InvalidRequestId)
+        ));
+    }
+
+    #[test]
+    fn a_termination_diagnostic_is_bounded_to_two_kib() {
+        assert!(sample(LifecycleEvent::Terminated {
+            diagnostic: "é".repeat(MAX_FAILURE_DIAGNOSTIC_BYTES / 2),
+        })
+        .validate()
+        .is_ok());
+        assert!(matches!(
+            sample(LifecycleEvent::Terminated {
+                diagnostic: "x".repeat(MAX_FAILURE_DIAGNOSTIC_BYTES + 1),
+            })
+            .validate(),
+            Err(LifecycleValidationError::DiagnosticTooLong)
         ));
     }
 

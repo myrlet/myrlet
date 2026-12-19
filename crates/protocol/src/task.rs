@@ -221,7 +221,8 @@ impl TaskStatus {
     /// either policy to `idle`, while a `terminated` settlement moves a `running` or
     /// `closing` Task to the terminal `failed` state. An edit
     /// that makes a `queued` Task wait on a non-`finished` dependency moves it back to
-    /// `held`. Cancellation is allowed from every non-terminal state and is never
+    /// `held`. A zero-round abnormal termination moves `starting`, `idle`, or `closing` to
+    /// `failed`. Cancellation is allowed from every non-terminal state and is never
     /// overwritten. Finish is reachable only from `starting` (no launch happened), `idle`,
     /// or `closing`; a `running` Task must settle its open Round first.
     pub fn can_transition_to(&self, next: TaskStatus) -> bool {
@@ -240,12 +241,14 @@ impl TaskStatus {
                 | (Starting, Idle)
                 | (Starting, Closing)
                 | (Starting, Finished)
+                | (Starting, Failed)
                 | (Running, Idle)
                 | (Running, Closing)
                 | (Running, Failed)
                 | (Idle, Running)
                 | (Idle, Closing)
                 | (Idle, Finished)
+                | (Idle, Failed)
                 | (Closing, Failed)
                 | (Closing, Finished)
         )
@@ -1106,6 +1109,11 @@ pub struct TaskRecord {
     /// When the Hub stored `finished`; it never changes after the Task reaches `finished`,
     /// and it stays `null` for a Task that failed or was cancelled before it finished.
     pub finished_at_ms: Option<i64>,
+    /// Readable abnormal-termination diagnostic captured from Worker stderr (at most
+    /// [`crate::MAX_FAILURE_DIAGNOSTIC_BYTES`] UTF-8 bytes); absent unless a zero-round
+    /// `terminated` report supplied one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_diagnostic: Option<String>,
     pub task: TaskDefinition,
     /// Dependencies that are not `finished`, with their status, in Task-ID order.
     #[serde(default)]
@@ -1295,6 +1303,7 @@ mod tests {
         assert!(TaskStatus::Starting.can_transition_to(TaskStatus::Running));
         assert!(TaskStatus::Starting.can_transition_to(TaskStatus::Idle));
         assert!(TaskStatus::Starting.can_transition_to(TaskStatus::Closing));
+        assert!(TaskStatus::Starting.can_transition_to(TaskStatus::Failed));
         assert!(TaskStatus::Running.can_transition_to(TaskStatus::Idle));
         assert!(TaskStatus::Running.can_transition_to(TaskStatus::Closing));
         assert!(TaskStatus::Running.can_transition_to(TaskStatus::Failed));
@@ -1306,6 +1315,7 @@ mod tests {
         assert!(!TaskStatus::Idle.can_transition_to(TaskStatus::Starting));
         assert!(TaskStatus::Idle.can_transition_to(TaskStatus::Closing));
         assert!(TaskStatus::Idle.can_transition_to(TaskStatus::Running));
+        assert!(TaskStatus::Idle.can_transition_to(TaskStatus::Failed));
         assert!(TaskStatus::Closing.can_transition_to(TaskStatus::Finished));
         assert!(TaskStatus::Closing.can_transition_to(TaskStatus::Failed));
         assert!(!TaskStatus::Closing.can_transition_to(TaskStatus::Idle));
@@ -1338,6 +1348,7 @@ mod tests {
             (Starting, Idle),
             (Starting, Closing),
             (Starting, Finished),
+            (Starting, Failed),
             (Starting, Cancelled),
             (Running, Idle),
             (Running, Closing),
@@ -1346,6 +1357,7 @@ mod tests {
             (Idle, Running),
             (Idle, Closing),
             (Idle, Finished),
+            (Idle, Failed),
             (Idle, Cancelled),
             (Closing, Finished),
             (Closing, Failed),

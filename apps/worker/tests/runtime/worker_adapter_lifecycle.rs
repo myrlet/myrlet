@@ -84,6 +84,8 @@ impl ExecutorAdapter for SlowFailedHarness {
         Err(AdapterError::Start {
             executor: "claude".to_owned(),
             diagnostic: "native session did not open".to_owned(),
+            reason: protocol::RoundEndReason::Terminated,
+            exit_success: Some(false),
         })
     }
 
@@ -119,6 +121,7 @@ impl IdentityWriteFailingHarness {
         sender
             .send(HandlingEnded {
                 reason: protocol::RoundEndReason::Closed,
+                exit_success: Some(true),
                 task_id,
                 execution_ref: self.execution_ref.clone(),
             })
@@ -142,6 +145,62 @@ impl ExecutorAdapter for IdentityWriteFailingHarness {
         // that write fail deterministically while leaving the Activity file readable.
         std::fs::set_permissions(&req.task_dir, std::fs::Permissions::from_mode(0o755))
             .expect("widen task dir mode");
+        *self.exits.lock().unwrap() = Some(on_exit);
+        Ok(self.execution_ref.clone())
+    }
+
+    async fn cancel(&self, _execution_ref: &ExecutionRef) -> CancelState {
+        CancelState::Unsupported
+    }
+}
+
+/// A fake adapter whose Runner exit callback is held until the test releases it, while its
+/// recorded execution reference already probes as gone. The Slot probe must not preempt the
+/// callback's authoritative exit classification.
+struct HoldingExitHarness {
+    execution_ref: ExecutionRef,
+    exits: std::sync::Mutex<Option<Sender<HandlingEnded>>>,
+}
+
+impl HoldingExitHarness {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            execution_ref: ExecutionRef::new(far_past_gone_ref()),
+            exits: std::sync::Mutex::new(None),
+        })
+    }
+
+    async fn finish(
+        &self,
+        task_id: TaskId,
+        reason: protocol::RoundEndReason,
+        exit_success: Option<bool>,
+    ) {
+        let sender = self
+            .exits
+            .lock()
+            .unwrap()
+            .take()
+            .expect("submission stored the exit channel");
+        sender
+            .send(HandlingEnded {
+                reason,
+                exit_success,
+                task_id,
+                execution_ref: self.execution_ref.clone(),
+            })
+            .await
+            .expect("end of handling sent");
+    }
+}
+
+#[async_trait]
+impl ExecutorAdapter for HoldingExitHarness {
+    async fn submit(
+        &self,
+        _req: SubmitRequest,
+        on_exit: Sender<HandlingEnded>,
+    ) -> Result<ExecutionRef, AdapterError> {
         *self.exits.lock().unwrap() = Some(on_exit);
         Ok(self.execution_ref.clone())
     }
@@ -489,6 +548,25 @@ async fn seed_record(
     execution_ref: &str,
     finish: bool,
 ) {
+    seed_record_for_kind(
+        home,
+        task_id,
+        slot,
+        execution_ref,
+        finish,
+        ExecutorKind::Process,
+    )
+    .await;
+}
+
+async fn seed_record_for_kind(
+    home: &MyrletHome,
+    task_id: &str,
+    slot: &str,
+    execution_ref: &str,
+    finish: bool,
+    kind: ExecutorKind,
+) {
     let tasks_dir = home.worker_tasks_dir();
     ensure_private_dir(&tasks_dir).expect("tasks dir");
     let dir = tasks_dir.join(task_id);
@@ -496,7 +574,7 @@ async fn seed_record(
     let mut record = LocalTaskRecord::new(
         TaskId::new(task_id).unwrap(),
         SlotId::new(slot),
-        ExecutorKind::Process,
+        kind,
         dir.clone(),
     );
     record.execution_ref = Some(protocol::ExecutionRef::new(execution_ref));
@@ -622,6 +700,7 @@ async fn a_slow_failed_submission_never_uploads_activity() {
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
 
     let mut saw_activity = false;
+    let mut saw_terminated = false;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
     let finished = loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -630,6 +709,11 @@ async fn a_slow_failed_submission_never_uploads_activity() {
         }
         match tokio::time::timeout(remaining, hub.next_report()).await {
             Ok(Report::Activity { .. }) => saw_activity = true,
+            Ok(Report::Lifecycle {
+                task_id,
+                event: protocol::LifecycleEvent::Terminated { .. },
+                ..
+            }) if task_id == TASK => saw_terminated = true,
             Ok(Report::Lifecycle {
                 task_id,
                 event: protocol::LifecycleEvent::Finish,
@@ -642,6 +726,10 @@ async fn a_slow_failed_submission_never_uploads_activity() {
     assert!(
         finished,
         "a slow failed submission converges through Finish"
+    );
+    assert!(
+        saw_terminated,
+        "a failed submission reports terminated before Finish"
     );
     saw_activity |= hub.saw_activity();
     assert!(
@@ -731,10 +819,10 @@ async fn activity_from_a_successful_submit_survives_an_identity_write_failure() 
 }
 
 /// A post-registration `submit()` failure does not strand the Task: the Worker records the
-/// start failure, reports Finish through the existing channel, releases the Slot, and never
-/// uploads a fabricated Activity `seq 0`.
+/// start failure, reports a zero-round terminated diagnostic before Finish, releases the
+/// Slot, and never uploads a fabricated Activity `seq 0`.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_failed_submission_converges_through_finish_without_activity() {
+async fn a_failed_submission_reports_terminated_without_activity() {
     // The Hub resolves `claude`; the configured binary does not exist, so spawn fails
     // after the Task is durably registered.
     let mut hub = support::start_with_claude_executor().await;
@@ -755,13 +843,36 @@ async fn a_failed_submission_converges_through_finish_without_activity() {
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     wait_for_task(&home, "QFQRDA5W964XHN5D").await;
 
-    let finish = wait_for_report(
-        &mut hub,
-        Duration::from_secs(8),
-        |report| matches!(report, Report::Lifecycle { event: protocol::LifecycleEvent::Finish, task_id, .. } if task_id == "QFQRDA5W964XHN5D"),
-    )
-    .await;
-    assert!(finish.is_some(), "the start failure converges as Finish");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    let mut diagnostic = None;
+    let mut finished = false;
+    while tokio::time::Instant::now() < deadline && !finished {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, hub.next_report()).await {
+            Ok(Report::Lifecycle {
+                task_id,
+                event:
+                    protocol::LifecycleEvent::Terminated {
+                        diagnostic: reported,
+                    },
+                ..
+            }) if task_id == "QFQRDA5W964XHN5D" => diagnostic = Some(reported),
+            Ok(Report::Lifecycle {
+                task_id,
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            }) if task_id == "QFQRDA5W964XHN5D" => finished = true,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    assert!(finished, "the start failure converges as Finish");
+    let diagnostic = diagnostic.expect("a zero-round terminated report precedes Finish");
+    assert!(
+        diagnostic.contains("no-such-harness") || diagnostic.contains("spawn"),
+        "the termination diagnostic names the spawn failure: {diagnostic}"
+    );
+    assert!(diagnostic.len() <= protocol::MAX_FAILURE_DIAGNOSTIC_BYTES);
 
     // No Harness ever ran, so nothing is uploaded as Activity `seq 0`.
     assert!(
@@ -811,6 +922,98 @@ async fn a_failed_submission_converges_through_finish_without_activity() {
     support::stop_worker(worker, shutdown).await;
 }
 
+/// A Harness binary that starts but exits nonzero before Round 1 opens reports a zero-round
+/// `terminated` with the bounded stderr head instead of a normal Finish.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_zero_round_nonzero_exit_reports_terminated_with_bounded_stderr() {
+    const TASK: &str = "M3N4P5Q6R7S8T9V2";
+    let mut hub = support::start_with_claude_executor().await;
+    let (directory, home) = temp_home();
+    let script = directory.path().join("claude-exits-before-round");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\n\
+printf 'fatal: node: command not found\\n' >&2\n\
+i=0\n\
+while [ \"$i\" -lt 400 ]; do printf '0123456789abcdef' >&2; i=$((i + 1)); done\n\
+exit 7\n",
+    )
+    .expect("write failing Harness");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    write_config(
+        &home,
+        &support::claude_yaml(&hub.url, 1, script.to_str().unwrap()),
+    );
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.complete_handshake().await;
+    hub.send_frame(support::wakeup_frame(TASK));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    let mut diagnostic = None;
+    let mut finished = false;
+    let mut saw_round = false;
+    while tokio::time::Instant::now() < deadline && !finished {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, hub.next_report()).await {
+            Ok(Report::Lifecycle {
+                task_id,
+                event:
+                    protocol::LifecycleEvent::Terminated {
+                        diagnostic: reported,
+                    },
+                ..
+            }) if task_id == TASK => diagnostic = Some(reported),
+            Ok(Report::Lifecycle {
+                task_id,
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            }) if task_id == TASK => finished = true,
+            Ok(Report::Lifecycle {
+                task_id,
+                event:
+                    protocol::LifecycleEvent::Begin { .. } | protocol::LifecycleEvent::Settle { .. },
+                ..
+            }) if task_id == TASK => saw_round = true,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    assert!(finished, "the failed launch converges Finish");
+    assert!(
+        !saw_round,
+        "a zero-round launch failure opens and settles no Round"
+    );
+    let diagnostic = diagnostic.expect("terminated precedes Finish");
+    assert!(
+        diagnostic.starts_with("fatal: node: command not found"),
+        "stderr head is the readable diagnostic: {diagnostic}"
+    );
+    assert!(
+        diagnostic.len() <= protocol::MAX_FAILURE_DIAGNOSTIC_BYTES,
+        "diagnostic is bounded to 2 KiB: {} bytes",
+        diagnostic.len()
+    );
+    assert!(!hub.saw_activity(), "a failed launch uploads no Activity");
+    assert!(
+        eventually(
+            || support::occupied_slots(&home).is_empty(),
+            Duration::from_secs(5)
+        )
+        .await,
+        "the failed Slot is released"
+    );
+    support::stop_worker(worker, shutdown).await;
+}
+
 /// The Hub commits `codex`, but the claim-time snapshot advertised only `claude`. Admission
 /// must not launch the other configured adapter: it registers the committed Task, records the
 /// start failure, and converges through the ordinary Finish path with no Activity.
@@ -850,6 +1053,23 @@ async fn a_committed_kind_absent_from_the_snapshot_never_launches_another_adapte
     // The claim snapshot advertises only `claude`; the Hub then commits `codex`.
     hub.release_claim();
 
+    let terminated = wait_for_report(
+        &mut hub,
+        Duration::from_secs(8),
+        |report| matches!(report, Report::Lifecycle { event: protocol::LifecycleEvent::Terminated { .. }, task_id, .. } if task_id == "N4QN64VB1EJ3TVSE"),
+    )
+    .await;
+    let Some(Report::Lifecycle {
+        event: protocol::LifecycleEvent::Terminated { diagnostic },
+        ..
+    }) = terminated
+    else {
+        panic!("the start failure reports terminated");
+    };
+    assert!(
+        diagnostic.contains("not advertised"),
+        "the diagnostic names the missing adapter snapshot: {diagnostic}"
+    );
     let finish = wait_for_report(
         &mut hub,
         Duration::from_secs(8),
@@ -890,4 +1110,284 @@ async fn a_committed_kind_absent_from_the_snapshot_never_launches_another_adapte
     assert!(record.execution_ref.is_none());
 
     support::stop_worker(worker, shutdown).await;
+}
+
+/// Force the Slot probe to run before the Runner exit callback: a normal exit 0, nonzero
+/// exit, and timeout must each be finalized by the authoritative callback, not the probe.
+#[tokio::test(flavor = "multi_thread")]
+async fn slot_probe_waits_for_the_authoritative_runner_exit_classification() {
+    let cases = [
+        (
+            "N5P6Q7R8S9T2V3W4",
+            protocol::RoundEndReason::Terminated,
+            Some(true),
+            false,
+        ),
+        (
+            "X5Y6Z7A8B9C2D3E4",
+            protocol::RoundEndReason::Terminated,
+            Some(false),
+            true,
+        ),
+        (
+            "F5G6H7J8K9M2N3P4",
+            protocol::RoundEndReason::Timeout,
+            None,
+            false,
+        ),
+    ];
+    for (task, reason, exit_success, expect_terminated) in cases {
+        let mut hub = support::start_with_claude_executor().await;
+        let adapter = HoldingExitHarness::new();
+        let running = support::boot_with_adapter(
+            &hub,
+            &support::claude_yaml(&hub.url, 1, "/bin/true"),
+            ExecutorKind::Claude,
+            adapter.clone(),
+        );
+        hub.complete_handshake().await;
+        hub.send_frame(support::wakeup_frame(task));
+        assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+        wait_for_task(&running.home, task).await;
+        assert!(
+            eventually(
+                || support::stored_record(&running.home, task)
+                    .is_some_and(|record| record.execution_ref.is_some()),
+                Duration::from_secs(5)
+            )
+            .await,
+            "the execution identity is recorded before the probe window"
+        );
+
+        // Longer than two Slot-probe intervals: the reference already probes Gone, so the
+        // old probe path would have finalized before the callback below.
+        let quiet_until = tokio::time::Instant::now() + Duration::from_millis(1300);
+        loop {
+            let remaining = quiet_until.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            match tokio::time::timeout(remaining, hub.next_report()).await {
+                Ok(Report::Lifecycle { task_id, event, .. }) if task_id == task => {
+                    panic!("the Slot probe preempted the exit callback with {event:?}")
+                }
+                Ok(_) => continue,
+                Err(_) => break,
+            }
+        }
+
+        adapter
+            .finish(TaskId::new(task).unwrap(), reason, exit_success)
+            .await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+        let mut diagnostic = None;
+        let mut finished = false;
+        while tokio::time::Instant::now() < deadline && !finished {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            match tokio::time::timeout(remaining, hub.next_report()).await {
+                Ok(Report::Lifecycle {
+                    task_id,
+                    event:
+                        protocol::LifecycleEvent::Terminated {
+                            diagnostic: reported,
+                        },
+                    ..
+                }) if task_id == task => diagnostic = Some(reported),
+                Ok(Report::Lifecycle {
+                    task_id,
+                    event: protocol::LifecycleEvent::Finish,
+                    ..
+                }) if task_id == task => finished = true,
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        assert!(finished, "{task}: the authoritative exit converges Finish");
+        assert_eq!(
+            diagnostic.is_some(),
+            expect_terminated,
+            "{task}: terminated diagnostic presence"
+        );
+        if let Some(diagnostic) = diagnostic {
+            assert!(
+                diagnostic.contains("exited abnormally before Round 1 started"),
+                "{task}: {diagnostic}"
+            );
+        }
+        running.stop().await;
+    }
+}
+
+/// Recovery of a zero-round Harness whose group disappeared has no exit classification; it
+/// preserves the unknown status and finishes without fabricating a `terminated` failure.
+#[tokio::test(flavor = "multi_thread")]
+async fn restart_recovery_of_a_zero_round_harness_preserves_unknown_exit_status() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::claude_yaml(&hub.url, 1, "/bin/true"));
+    seed_record_for_kind(
+        &home,
+        "W6X7Y8Z9A2B3C4D5",
+        "slot-1",
+        &far_past_gone_ref(),
+        false,
+        ExecutorKind::Claude,
+    )
+    .await;
+
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    hub.complete_handshake().await;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    let mut finished = false;
+    let mut saw_terminated = false;
+    while tokio::time::Instant::now() < deadline && !finished {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, hub.next_report()).await {
+            Ok(Report::Lifecycle {
+                task_id,
+                event: protocol::LifecycleEvent::Terminated { .. },
+                ..
+            }) if task_id == "W6X7Y8Z9A2B3C4D5" => saw_terminated = true,
+            Ok(Report::Lifecycle {
+                task_id,
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            }) if task_id == "W6X7Y8Z9A2B3C4D5" => finished = true,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    assert!(finished, "a gone zero-round Harness converges Finish");
+    assert!(
+        !saw_terminated,
+        "recovery must not invent terminated from an unknown exit status"
+    );
+    support::stop_worker(worker, shutdown).await;
+}
+
+async fn assert_handshake_end(
+    kind: ExecutorKind,
+    script: &str,
+    timeout_seconds: Option<u64>,
+    expect_terminated: bool,
+) {
+    const TASK: &str = "P7Q8R9S2T3V4W5X6";
+    let mut hub = support::start_with_claim_fixture(
+        kind,
+        support::ClaimFixture {
+            timeout_seconds,
+            ..support::ClaimFixture::default()
+        },
+    )
+    .await;
+    let (directory, home) = temp_home();
+    let program = directory.path().join("fake-harness");
+    std::fs::write(&program, script).expect("write fake Harness");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    let yaml = format!(
+        "hub: {}\nslots: 1\nexecutors:\n  - kind: {}\n    path: {}\n",
+        hub.url,
+        kind.as_str(),
+        program.display()
+    );
+    write_config(&home, &yaml);
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.complete_handshake().await;
+    hub.send_frame(support::wakeup_frame(TASK));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+    let mut diagnostic = None;
+    let mut finished = false;
+    while tokio::time::Instant::now() < deadline && !finished {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, hub.next_report()).await {
+            Ok(Report::Lifecycle {
+                task_id,
+                event:
+                    protocol::LifecycleEvent::Terminated {
+                        diagnostic: reported,
+                    },
+                ..
+            }) if task_id == TASK => diagnostic = Some(reported),
+            Ok(Report::Lifecycle {
+                task_id,
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            }) if task_id == TASK => finished = true,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    assert!(
+        finished,
+        "{}: the started process converges Finish",
+        kind.as_str()
+    );
+    assert_eq!(
+        diagnostic.is_some(),
+        expect_terminated,
+        "{}: terminated diagnostic presence",
+        kind.as_str()
+    );
+    if let Some(diagnostic) = diagnostic {
+        assert!(
+            diagnostic.contains("fatal: handshake exit"),
+            "{}: stderr diagnostic: {diagnostic}",
+            kind.as_str()
+        );
+    }
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn codex_and_acp_handshake_clean_exit_finishes_without_terminated() {
+    for kind in [ExecutorKind::Codex, ExecutorKind::Acp] {
+        assert_handshake_end(
+            kind,
+            "#!/bin/sh\nIFS= read -r line || true\nexit 0\n",
+            None,
+            false,
+        )
+        .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn codex_and_acp_handshake_nonzero_exit_reports_terminated() {
+    for kind in [ExecutorKind::Codex, ExecutorKind::Acp] {
+        assert_handshake_end(
+            kind,
+            "#!/bin/sh\nIFS= read -r line || true\nprintf 'fatal: handshake exit\\n' >&2\nexit 7\n",
+            None,
+            true,
+        )
+        .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn codex_and_acp_handshake_timeout_finishes_without_terminated() {
+    for kind in [ExecutorKind::Codex, ExecutorKind::Acp] {
+        assert_handshake_end(
+            kind,
+            "#!/bin/sh\nIFS= read -r line || true\nexec sleep 60\n",
+            Some(1),
+            false,
+        )
+        .await;
+    }
 }
