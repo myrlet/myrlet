@@ -165,9 +165,11 @@ enum Verb {
     /// Restore one Hub backup archive into a stopped Hub directory
     ///
     /// Verifies manifest.json and every archived file's size and SHA-256, rejects unsafe
-    /// paths, refuses a non-empty target unless --force is given, and refuses while the
-    /// target's hub.lock is held. Restores hub.sqlite, hub.yaml, archives/, and artifacts/,
-    /// sets hub.sqlite to WAL mode, runs PRAGMA integrity_check, and keeps modes 0600/0700.
+    /// paths, refuses target entries other than hub.lock unless --force is given, and
+    /// refuses while the target's hub.lock is held. Restores hub.sqlite, hub.yaml,
+    /// archives/, and artifacts/ into an existing private target directory, preserves the
+    /// target owner/group, verifies the Myrlet schema and PRAGMA integrity_check read-only
+    /// before enabling WAL mode, and keeps modes 0600/0700.
     ///
     /// Credential: Hub-local Root with --local, on the Hub host as the OS administrator.
     Restore {

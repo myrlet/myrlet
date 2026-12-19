@@ -47,7 +47,7 @@ install -m 0600 /var/lib/myrlet-worker/worker/credentials.json /path/to/worker-c
 顺序：停止 Worker、停止 Hub、恢复 Hub 数据库和 Artifact 与归档目录、恢复 Worker 数据根、启动 Hub，然后启动 Worker。请把数据库和 `hub/artifacts/`、`hub/archives/` 一起恢复；未恢复文件的元数据仍会列出，但无法下载。
 
 1. 干净地停止 Worker 和 Hub（`SIGTERM`）。
-2. 在 Hub 主机上以 OS 管理员身份把备份恢复到已停止的 Hub 目录（此处为 `$MYRLET_HOME/hub/`），例如 `sudo env MYRLET_HOME=/var/lib/myrlet myrlet restore --local --input /var/lib/myrlet/hub-backup.tar.gz --target /var/lib/myrlet/hub`。`restore` 会校验 `manifest.json` 及每个文件的大小与 SHA-256，拒绝不安全的路径；除非显式给出 `--force`，否则拒绝非空目标，并且目标 `hub.lock` 被持有时始终拒绝。它恢复 `hub.sqlite`、`hub.yaml`、`archives/` 与 `artifacts/`，移除已有的 `hub.sqlite-wal` 与 `hub.sqlite-shm` 辅助文件，在保持 WAL 模式的同时执行 `PRAGMA integrity_check`，并写入私有的 `0600`/`0700` 权限。不带 `--force` 时目标必须不存在或为空。
+2. 在 Hub 主机上以 OS 管理员身份把备份恢复到已停止的 Hub 目录（此处为 `$MYRLET_HOME/hub/`），例如 `sudo env MYRLET_HOME=/var/lib/myrlet myrlet restore --local --input /var/lib/myrlet/hub-backup.tar.gz --target /var/lib/myrlet/hub`。`restore` 会校验 `manifest.json` 及每个文件的大小与 SHA-256，拒绝不安全的路径；除非显式给出 `--force`，否则拒绝除 `hub.lock` 外还有内容的目标，并且目标 `hub.lock` 被持有时始终拒绝。它恢复 `hub.sqlite`、`hub.yaml`、`archives/` 与 `artifacts/`，移除已有的 `hub.sqlite-wal` 与 `hub.sqlite-shm` 辅助文件，先以只读方式校验数据库（拒绝空库或外来库）再执行 `PRAGMA integrity_check` 并保持 WAL 模式，同时保留目标目录的所有者与组到恢复树和锁文件，并写入私有的 `0600`/`0700` 权限。目标必须是已存在、权限为私有的目录，并归属于 Hub 服务账号；仅在停止 Hub 并确认没有活跃锁后使用 `--force`。
 3. 恢复每个 Worker 的 `worker/` 目录，包括 `credentials.json` 和 `tasks/`。
 4. 恢复 `hub.yaml` 和 `worker.yaml`，并保持文件模式为私有。
 5. 启动 Hub，然后启动 Worker。

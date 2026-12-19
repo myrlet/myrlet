@@ -1,7 +1,7 @@
 //! Offline Hub restore: manifest verification, path safety, force/lock guards, and roundtrip.
 
 use std::io::Read;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
@@ -12,12 +12,32 @@ use protocol::{
 };
 use rusqlite::Connection;
 use store::backup::create_backup;
-use store::restore::{restore_backup, RestoreError};
+use store::restore::{
+    restore_backup, restore_backup_with_failure_after, restore_backup_with_old_move_failure_after,
+    RestoreError,
+};
 use store::HubStore;
 
 const T0: i64 = 1_764_070_000_000;
 const TASK_ID: &str = "ABCDEFGHJKMNPQRS";
 const ARTIFACT_ID: &str = "art_00000000000000000000000000000001";
+
+fn new_target(root: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let target = root.join(name);
+    ensure_private_dir(&target).unwrap();
+    target
+}
+
+fn assert_only_lock(target: &std::path::Path) {
+    let names: Vec<_> = std::fs::read_dir(target)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert!(
+        names.iter().all(|name| name == "hub.lock"),
+        "unexpected target entries: {names:?}"
+    );
+}
 
 fn mode(path: &std::path::Path) -> u32 {
     std::fs::symlink_metadata(path)
@@ -73,7 +93,7 @@ async fn backup_restore_roundtrip_restores_verified_files_and_wal_database() {
     let summary = create_backup(&hub_dir, &backup, T0 + 5).unwrap();
     assert_eq!(summary.files, 4);
 
-    let target = root.path().join("restored-hub");
+    let target = new_target(root.path(), "restored-hub");
     let restored = restore_backup(&backup, &target, false).unwrap();
     assert_eq!(restored.files, 4);
     assert_eq!(restored.target, target.to_string_lossy());
@@ -93,6 +113,7 @@ async fn backup_restore_roundtrip_restores_verified_files_and_wal_database() {
     );
     assert!(target.join("hub.yaml").is_file());
     assert!(target.join("hub.lock").is_file());
+    drop(InstanceLock::acquire(&target.join("hub.lock")).expect("restore releases hub.lock"));
     for absent in [
         "manifest.json",
         "admin.sock",
@@ -193,16 +214,13 @@ async fn a_tampered_archived_file_fails_manifest_verification_before_target_chan
     let bad_backup = root.path().join("tampered.tar.gz");
     write_entries(&bad_backup, &tampered);
 
-    let target = root.path().join("target-hub");
+    let target = new_target(root.path(), "target-hub");
     let error = restore_backup(&bad_backup, &target, false).unwrap_err();
     assert!(
         matches!(&error, RestoreError::DigestMismatch(path) if path == "hub.yaml"),
         "{error:?}"
     );
-    assert!(
-        !target.exists(),
-        "verification fails before touching the target"
-    );
+    assert_only_lock(&target);
 }
 
 #[tokio::test]
@@ -224,11 +242,11 @@ async fn a_path_traversal_entry_is_refused_and_never_written_outside() {
             ("../escape.txt", b"escape"),
         ],
     );
-    let target = root.path().join("target-hub");
+    let target = new_target(root.path(), "target-hub");
     let error = restore_backup(&archive, &target, false).unwrap_err();
     assert!(matches!(error, RestoreError::UnsafePath(_)), "{error:?}");
     assert!(!root.path().join("escape.txt").exists());
-    assert!(!target.exists());
+    assert_only_lock(&target);
 }
 
 #[tokio::test]
@@ -248,10 +266,243 @@ async fn a_corrupt_restored_database_fails_integrity_verification() {
         &archive,
         &[("manifest.json", &manifest_bytes), ("hub.sqlite", bytes)],
     );
-    let target = root.path().join("target-hub");
+    let target = new_target(root.path(), "target-hub");
     let error = restore_backup(&archive, &target, false).unwrap_err();
     assert!(matches!(error, RestoreError::Database(_)), "{error:?}");
-    assert!(!target.exists());
+    assert_only_lock(&target);
+}
+
+#[tokio::test]
+async fn zero_byte_and_foreign_sqlite_databases_are_rejected() {
+    let root = tempfile::tempdir().unwrap();
+    for (name, bytes) in [("empty", Vec::new()), ("foreign", foreign_sqlite_bytes())] {
+        let manifest = serde_json::json!({
+            "formatVersion": 1,
+            "createdAtMs": T0,
+            "hubVersion": "0.1.0",
+            "files": [{ "path": "hub.sqlite", "sizeBytes": bytes.len(), "sha256": sha256_hex(&bytes) }],
+            "excluded": ["admin.sock", "hub.lock"],
+        });
+        let manifest_bytes = serde_json::to_vec(&manifest).unwrap();
+        let archive = root.path().join(format!("{name}.tar.gz"));
+        write_raw_entries(
+            &archive,
+            &[("manifest.json", &manifest_bytes), ("hub.sqlite", &bytes)],
+        );
+        let target = new_target(root.path(), &format!("{name}-target"));
+        let error = restore_backup(&archive, &target, false).unwrap_err();
+        assert!(
+            matches!(error, RestoreError::Database(_)),
+            "{name}: {error:?}"
+        );
+        assert_only_lock(&target);
+    }
+}
+
+fn foreign_sqlite_bytes() -> Vec<u8> {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("foreign.sqlite");
+    let connection = Connection::open(&path).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE foreign_table(value TEXT); INSERT INTO foreign_table VALUES ('x');",
+        )
+        .unwrap();
+    drop(connection);
+    std::fs::read(path).unwrap()
+}
+
+#[tokio::test]
+async fn a_corrupt_gzip_trailer_is_rejected() {
+    let root = tempfile::tempdir().unwrap();
+    let hub_dir = sample_hub(root.path()).await;
+    let backup = root.path().join("hub-backup.tar.gz");
+    create_backup(&hub_dir, &backup, T0).unwrap();
+    let mut bytes = std::fs::read(&backup).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0xff;
+    let corrupt = root.path().join("bad-trailer.tar.gz");
+    std::fs::write(&corrupt, bytes).unwrap();
+    let target = new_target(root.path(), "trailer-target");
+    let error = restore_backup(&corrupt, &target, false).unwrap_err();
+    assert!(
+        matches!(error, RestoreError::InvalidArchive(_)),
+        "{error:?}"
+    );
+    assert_only_lock(&target);
+}
+
+#[tokio::test]
+async fn forced_install_failure_rolls_back_the_old_tree() {
+    let root = tempfile::tempdir().unwrap();
+    let hub_dir = sample_hub(root.path()).await;
+    let backup = root.path().join("hub-backup.tar.gz");
+    create_backup(&hub_dir, &backup, T0).unwrap();
+    let target = new_target(root.path(), "rollback-target");
+    write_private_file_atomic(&target.join("old.txt"), b"old data").unwrap();
+
+    let error = restore_backup_with_failure_after(&backup, &target, true, 1).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("injected restore install failure"),
+        "{error:?}"
+    );
+    assert_eq!(std::fs::read(target.join("old.txt")).unwrap(), b"old data");
+    assert!(!target.join("hub.sqlite").exists());
+    assert!(!target.join("hub.yaml").exists());
+    assert!(!target.join("archives").exists());
+    assert!(!target.join("artifacts").exists());
+}
+
+#[tokio::test]
+async fn partial_old_tree_move_failure_rolls_back_all_old_entries() {
+    let root = tempfile::tempdir().unwrap();
+    let hub_dir = sample_hub(root.path()).await;
+    let backup = root.path().join("hub-backup.tar.gz");
+    create_backup(&hub_dir, &backup, T0).unwrap();
+    let target = new_target(root.path(), "partial-clear-target");
+    write_private_file_atomic(&target.join("old-one.txt"), b"one").unwrap();
+    write_private_file_atomic(&target.join("old-two.txt"), b"two").unwrap();
+
+    let error = restore_backup_with_old_move_failure_after(&backup, &target, true, 1).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("injected restore install failure"),
+        "{error:?}"
+    );
+    assert_eq!(std::fs::read(target.join("old-one.txt")).unwrap(), b"one");
+    assert_eq!(std::fs::read(target.join("old-two.txt")).unwrap(), b"two");
+    assert!(!target.join("hub.sqlite").exists());
+}
+
+#[tokio::test]
+async fn failed_restore_with_only_a_leftover_lock_can_retry_without_force() {
+    let root = tempfile::tempdir().unwrap();
+    let hub_dir = sample_hub(root.path()).await;
+    let backup = root.path().join("hub-backup.tar.gz");
+    create_backup(&hub_dir, &backup, T0).unwrap();
+    let target = new_target(root.path(), "lock-only-target");
+
+    let error = restore_backup_with_failure_after(&backup, &target, false, 0).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("injected restore install failure"),
+        "{error:?}"
+    );
+    assert!(target.join("hub.lock").is_file());
+    assert!(!target.join("hub.sqlite").exists());
+
+    restore_backup(&backup, &target, false).unwrap();
+    assert!(target.join("hub.sqlite").is_file());
+}
+
+#[tokio::test]
+async fn symlinked_or_non_private_target_paths_are_rejected() {
+    let root = tempfile::tempdir().unwrap();
+    let hub_dir = sample_hub(root.path()).await;
+    let backup = root.path().join("hub-backup.tar.gz");
+    create_backup(&hub_dir, &backup, T0).unwrap();
+
+    let real = new_target(root.path(), "real-target");
+    let link = root.path().join("link-target");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    assert!(matches!(
+        restore_backup(&backup, &link, false),
+        Err(RestoreError::InvalidTarget(_))
+    ));
+
+    let writable_parent = root.path().join("writable-parent");
+    ensure_private_dir(&writable_parent).unwrap();
+    std::fs::set_permissions(&writable_parent, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let child = writable_parent.join("hub");
+    ensure_private_dir(&child).unwrap();
+    assert!(matches!(
+        restore_backup(&backup, &child, false),
+        Err(RestoreError::InvalidTarget(_))
+    ));
+
+    let permissive = root.path().join("permissive-target");
+    ensure_private_dir(&permissive).unwrap();
+    std::fs::set_permissions(&permissive, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(
+        restore_backup(&backup, &permissive, false),
+        Err(RestoreError::InvalidTarget(_))
+    ));
+}
+
+#[tokio::test]
+async fn restored_tree_preserves_the_target_directories_owner() {
+    let root = tempfile::tempdir().unwrap();
+    let hub_dir = sample_hub(root.path()).await;
+    let backup = root.path().join("hub-backup.tar.gz");
+    create_backup(&hub_dir, &backup, T0).unwrap();
+    let target = new_target(root.path(), "owner-target");
+    let target_owner = std::fs::metadata(&target).unwrap();
+    restore_backup(&backup, &target, false).unwrap();
+    for path in [
+        target.join("hub.sqlite"),
+        target.join("hub.yaml"),
+        target.join("hub.lock"),
+        target.join("archives"),
+        target.join("artifacts"),
+        target.join("artifacts").join(TASK_ID),
+    ] {
+        let metadata = std::fs::symlink_metadata(&path).unwrap();
+        assert_eq!(metadata.uid(), target_owner.uid(), "{}", path.display());
+        assert_eq!(metadata.gid(), target_owner.gid(), "{}", path.display());
+    }
+}
+
+/// Root-only check for the documented service-account deployment flow.
+#[tokio::test]
+async fn root_restore_preserves_a_non_root_service_owner_and_lock_access() {
+    // SAFETY: geteuid takes no arguments and only reads the current process credential.
+    if unsafe { libc::geteuid() } != 0 {
+        return;
+    }
+    let service_uid = 65_534;
+    let root = tempfile::tempdir().unwrap();
+    let hub_dir = sample_hub(root.path()).await;
+    let backup = root.path().join("hub-backup.tar.gz");
+    create_backup(&hub_dir, &backup, T0).unwrap();
+    let target = new_target(root.path(), "service-target");
+    std::os::unix::fs::chown(&target, Some(service_uid), Some(service_uid)).unwrap();
+
+    restore_backup(&backup, &target, false).unwrap();
+    for path in [
+        target.clone(),
+        target.join("hub.sqlite"),
+        target.join("hub.yaml"),
+        target.join("hub.lock"),
+        target.join("archives"),
+        target.join("artifacts"),
+        target.join("artifacts").join(TASK_ID),
+    ] {
+        let metadata = std::fs::symlink_metadata(&path).unwrap();
+        assert_eq!(metadata.uid(), service_uid, "{}", path.display());
+        assert_eq!(metadata.gid(), service_uid, "{}", path.display());
+    }
+    use std::os::unix::process::CommandExt;
+    let status = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(
+            "test -r \"$1/hub.sqlite\" && test -r \"$1/hub.yaml\" && \
+             if command -v flock >/dev/null 2>&1; then \
+             flock -n \"$1/hub.lock\" true; else test -w \"$1/hub.lock\"; fi",
+        )
+        .arg("sh")
+        .arg(&target)
+        .uid(service_uid)
+        .gid(service_uid)
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "the service account can read restored state and acquire its lock"
+    );
 }
 
 fn read_entries(path: &std::path::Path) -> Vec<(String, Vec<u8>)> {
