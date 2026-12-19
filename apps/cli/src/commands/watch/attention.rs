@@ -110,9 +110,11 @@ struct AttentionResumeState {
     confirmed: Vec<InboxMessage>,
     pending_terminals: Vec<WatchTerminal>,
     pending_workers: Vec<WatchWorkerEvent>,
-    /// True once a Chat poll completed after the latest arm; a poll before the hint must
-    /// not count toward the newly armed scan.
-    chat_polled_after_arm: bool,
+    /// Whether the bounded Chat budget for the latest arm is exhausted (a failed poll, a
+    /// completed scan, or elapsed budget). Successful fast page progress keeps it false so
+    /// later pages are followed before finalizing a held decision.
+    chat_poll_ready: bool,
+    chat_budget_until: Option<Instant>,
 }
 
 impl AttentionResumeState {
@@ -139,6 +141,46 @@ impl AttentionResumeState {
 
     fn has_pending_match(&self) -> bool {
         !self.pending_terminals.is_empty() || !self.pending_workers.is_empty()
+    }
+
+    fn arm_chat(&mut self) {
+        self.chat_armed = true;
+        self.chat_poll_ready = false;
+        self.chat_budget_until = Some(Instant::now() + TARGET_POLL_INTERVAL);
+    }
+
+    fn observe_chat_poll(
+        &mut self,
+        chats: &ChatWatch,
+        progressed: bool,
+        exhausted: bool,
+        now: Instant,
+    ) {
+        if !chats.has_pending_resume() {
+            self.chat_poll_ready = true;
+            return;
+        }
+        if exhausted {
+            self.chat_poll_ready = true;
+            return;
+        }
+        if progressed {
+            if self
+                .chat_budget_until
+                .is_some_and(|deadline| now >= deadline)
+            {
+                self.chat_poll_ready = true;
+            }
+            return;
+        }
+        // A Ready result that still reports pending work means a match returned early.
+        self.chat_poll_ready = true;
+    }
+
+    fn waiting_for_chat_poll(&self, chats: &ChatWatch) -> bool {
+        (self.has_pending_match() || !self.confirmed.is_empty())
+            && chats.has_pending_resume()
+            && !self.chat_poll_ready
     }
 
     fn partial_messages(&self) -> Vec<InboxMessage> {
@@ -192,23 +234,28 @@ fn resume_attention_decision(
 fn finalize_pending_attention(
     state: &mut AttentionResumeState,
     resume: &mut ResumeDriver,
-    chats: &ChatWatch,
+    chats: &mut ChatWatch,
 ) -> Option<WatchDecision> {
     if !state.has_pending_match() && state.confirmed.is_empty() {
         return None;
     }
-    if chats.has_pending_resume() && !state.chat_polled_after_arm {
+    if chats.has_pending_resume() && !state.chat_poll_ready {
         return None;
     }
     if !chats.has_pending_resume() {
         resume.release_cursor();
     }
+    let chat_mentions = chats
+        .take_confirmed_mentions()
+        .into_iter()
+        .map(WatchChatMention::from)
+        .collect();
     let terminals = std::mem::take(&mut state.pending_terminals);
     let workers = std::mem::take(&mut state.pending_workers);
     Some(resume_attention_decision(
         state,
         terminals,
-        Vec::new(),
+        chat_mentions,
         workers,
         None,
     ))
@@ -258,7 +305,12 @@ async fn wait_attention(
                 }
             },
         );
-        resume_state.chat_polled_after_arm = true;
+        let chat_progressed = matches!(&chat_step, Ok(ChatPoll::Progress));
+        let chat_exhausted = matches!(
+            &chat_step,
+            Ok(ChatPoll::Retry | ChatPoll::TimedOut) | Err(_)
+        ) || matches!(&chat_step, Ok(ChatPoll::Ready(_)));
+        resume_state.observe_chat_poll(&chats, chat_progressed, chat_exhausted, Instant::now());
         let mut made_progress = false;
         let mut any_ready = false;
         let mut timed_out = false;
@@ -435,6 +487,9 @@ async fn wait_attention(
                 resume.enabled(),
             ));
         }
+        if resume_state.waiting_for_chat_poll(&chats) {
+            continue;
+        }
         if made_progress {
             backoff.reset();
             continue;
@@ -478,6 +533,9 @@ fn deadline_attention_with_pending(
     resume_enabled: bool,
 ) -> WatchDecision {
     let decision = deadline_attention_decision(inbox, chats);
+    let terminals = resume_state.pending_terminals.clone();
+    let workers = resume_state.pending_workers.clone();
+    let has_pending_match = !terminals.is_empty() || !workers.is_empty();
     let partial = resume_state.partial_messages();
     let mut pending = resume_state.confirmed.clone();
     for message in partial {
@@ -485,7 +543,7 @@ fn deadline_attention_with_pending(
             pending.push(message);
         }
     }
-    if pending.is_empty() && !resume_enabled {
+    if pending.is_empty() && !resume_enabled && !has_pending_match {
         return decision;
     }
     let mut messages = decision.messages;
@@ -502,16 +560,10 @@ fn deadline_attention_with_pending(
     } else {
         decision.inbox_cursor
     };
-    if messages.is_empty() && decision.chat_mentions.is_empty() {
+    if messages.is_empty() && decision.chat_mentions.is_empty() && !has_pending_match {
         return WatchDecision::timeout(Vec::new()).with_inbox_cursor(cursor);
     }
-    WatchDecision::matched_attention(
-        Vec::new(),
-        messages,
-        cursor,
-        decision.chat_mentions,
-        Vec::new(),
-    )
+    WatchDecision::matched_attention(terminals, messages, cursor, decision.chat_mentions, workers)
 }
 
 /// Apply the front resumed-stream event as an attention candidate, confirming it through
@@ -569,8 +621,7 @@ async fn resume_attention_step(
             "inbox.changed" => {
                 if !state.chat_armed {
                     chats.resume_from_ms(event.created_at_ms);
-                    state.chat_armed = true;
-                    state.chat_polled_after_arm = false;
+                    state.arm_chat();
                 }
                 if state.inbox_scan.is_none() {
                     state.inbox_scan = Some(ResumeInboxScan::new(event.created_at_ms, None));
@@ -591,10 +642,15 @@ async fn resume_attention_step(
                         if partial.is_empty() && state.confirmed.is_empty() {
                             return Ok(None);
                         }
+                        let chat_mentions = chats
+                            .take_confirmed_mentions()
+                            .into_iter()
+                            .map(WatchChatMention::from)
+                            .collect();
                         return Ok(Some(resume_attention_decision(
                             state,
                             Vec::new(),
-                            Vec::new(),
+                            chat_mentions,
                             Vec::new(),
                             Some(partial),
                         )));
