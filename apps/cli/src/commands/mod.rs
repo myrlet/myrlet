@@ -18,8 +18,10 @@ mod admin;
 mod auth;
 mod bundle;
 mod chat;
+mod completions;
 mod control_retry;
 mod credential;
+mod doctor;
 mod documents;
 mod download;
 mod export;
@@ -110,6 +112,8 @@ pub async fn execute_with_stdin<W: Write, E: Write>(
     match command {
         Command::Help(_) => Ok(()),
         Command::Version => version::execute(json, stdout),
+        Command::Doctor => doctor::execute(env, json, stdout).await,
+        Command::Completions(shell) => completions::execute(shell, json, stdout),
         Command::CheckConfig => worker_setup::check_config(env, json, stdout),
         Command::Pair { hub_url, worker_id } => {
             worker_setup::pair(env, hub_url, worker_id, json, stdout, stderr).await
@@ -442,7 +446,7 @@ pub(super) fn runtime(error: ClientError) -> CliError {
 }
 
 /// Render one client failure, appending the Hub's structured remediation fields.
-fn client_error_message(error: &ClientError) -> String {
+pub(super) fn client_error_message(error: &ClientError) -> String {
     match error {
         ClientError::Unauthorized(Some(detail)) => {
             let mut message = format!("Hub rejected the bearer credential: {}", detail.message);

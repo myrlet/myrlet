@@ -65,6 +65,20 @@ impl Client {
         )
     }
 
+    /// Unauthenticated liveness probe with round-trip latency and the Hub's `Date`
+    /// header (`GET /v1/health`).
+    pub async fn health_probe(&self) -> Result<HealthProbe, ClientError> {
+        let url = format!("{}/v1/health", self.base_url);
+        let probe =
+            transport::probe(&self.http, &url, |status| (200..300).contains(&status)).await?;
+        let health: HealthResponse = decode_direct(&probe.body)?;
+        Ok(HealthProbe {
+            status: health.status,
+            latency_ms: probe.latency_ms,
+            server_time_ms: probe.server_time_ms,
+        })
+    }
+
     /// Consistent cluster read (`GET /v1/snapshot`).
     pub async fn snapshot(&self) -> Result<GlobalSnapshot, ClientError> {
         decode_direct(&self.get("/v1/snapshot").await?)
@@ -452,6 +466,17 @@ impl Client {
         let bearer = authenticated.then_some(self.bearer.as_str());
         transport::send(&self.http, method, &url, bearer, idempotency_key, body).await
     }
+}
+
+/// One unauthenticated Hub liveness observation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HealthProbe {
+    /// Hub-reported liveness status (`"ok"`).
+    pub status: String,
+    /// End-to-end round-trip time for the probe, in milliseconds.
+    pub latency_ms: u64,
+    /// The Hub response `Date` header parsed to Unix milliseconds, when present.
+    pub server_time_ms: Option<i64>,
 }
 
 /// Single-pass JSON decode into a canonical DTO (never routes through `serde_json::Value`).

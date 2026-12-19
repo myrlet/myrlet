@@ -24,6 +24,6 @@ mod workers;
 
 pub use admin::HubAdmin;
 pub use error::{ClientError, HttpDetail, UnauthorizedDetail};
-pub use ops::Client;
+pub use ops::{Client, HealthProbe};
 pub use stream::EventStream;
 pub use transport::CONNECT_TIMEOUT;

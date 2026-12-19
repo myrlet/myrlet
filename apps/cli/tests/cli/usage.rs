@@ -11,6 +11,8 @@ use crate::support::*;
 const COMMANDS: &[&str] = &[
     "mcp",
     "version",
+    "doctor",
+    "completions",
     "list",
     "show",
     "download",
