@@ -14,6 +14,7 @@ mod error;
 mod inbox;
 mod ops;
 mod roles;
+mod search;
 mod spaces;
 mod sse;
 mod stream;
@@ -24,6 +25,6 @@ mod workers;
 
 pub use admin::HubAdmin;
 pub use error::{ClientError, HttpDetail, UnauthorizedDetail};
-pub use ops::Client;
+pub use ops::{Client, HealthProbe};
 pub use stream::EventStream;
 pub use transport::CONNECT_TIMEOUT;

@@ -1324,7 +1324,7 @@ const siteOrigin =
 const llmsLines = [
   '# Myrlet',
   '',
-  '> Open-source, self-hosted Rust coordination layer for AI coding agents (Claude Code, Codex, Pi, and ACP). Zero-LLM Hub, non-invasive native harnesses, cross-machine task delegation, Space Chat, shared Board/Memory documents, Roles, and Outbound Webhooks.',
+  '> Open-source, self-hosted Rust coordination bus connecting local CLI harnesses (Claude Code, Codex, Pi, and ACP) and self-driven cloud AI bots via Workers, Remote MCP (Streamable HTTP + OAuth 2.1), and CLI. Zero-LLM Hub, non-invasive native harnesses, Space Chat, shared Board/Memory documents, Roles, and Outbound Webhooks.',
   '',
   ...(siteOrigin ? [`- Website: ${siteOrigin}/`] : []),
   '- GitHub: https://github.com/myrlet/myrlet',

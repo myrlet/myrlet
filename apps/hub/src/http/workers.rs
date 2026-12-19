@@ -210,10 +210,13 @@ async fn claim_handler(
                     capabilities: request.capabilities,
                 };
                 return match store.claim_next(worker_id.clone(), next, now_ms).await {
-                    Ok(Some((response, event))) => Ok((
-                        serde_json::to_value(response).map_err(|_| ApiError::internal())?,
-                        event.into_iter().collect(),
-                    )),
+                    Ok(Some((response, event))) => {
+                        request_wakeup(&wakeup);
+                        Ok((
+                            serde_json::to_value(response).map_err(|_| ApiError::internal())?,
+                            event.into_iter().collect(),
+                        ))
+                    }
                     Ok(None) => Ok((serde_json::json!({ "claimed": null }), Vec::new())),
                     Err(error) => Err(error.into()),
                 };
@@ -233,10 +236,15 @@ async fn claim_handler(
                 )
                 .await
             {
-                Ok((response, event)) => Ok((
-                    serde_json::to_value(response).map_err(|_| ApiError::internal())?,
-                    event.into_iter().collect(),
-                )),
+                Ok((response, event)) => {
+                    // The claimed Task left the queue: offer the Worker its next head so
+                    // remaining free Slots fill without waiting for the periodic pass.
+                    request_wakeup(&wakeup);
+                    Ok((
+                        serde_json::to_value(response).map_err(|_| ApiError::internal())?,
+                        event.into_iter().collect(),
+                    ))
+                }
                 Err(error @ StoreError::ContextSnapshotTooLarge { size, limit }) => {
                     crate::wakeup::context_refused(&wakeup, &task_id, &worker_id);
                     tracing::warn!(

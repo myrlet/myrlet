@@ -11,6 +11,8 @@ use crate::support::*;
 const COMMANDS: &[&str] = &[
     "mcp",
     "version",
+    "doctor",
+    "completions",
     "list",
     "show",
     "download",
@@ -40,6 +42,7 @@ const COMMANDS: &[&str] = &[
     "close",
     "watch",
     "stats",
+    "search",
     "context",
     "progress",
     "result",

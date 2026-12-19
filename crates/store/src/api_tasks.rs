@@ -108,6 +108,9 @@ store_facade! {
     list_queued_tasks(after: Option<reads::QueuedCursor>, limit: usize) -> reads::QueuedPage {
         reads::list_queued_tasks(conn, after.as_ref(), limit)
     }
+    queued_task_definition(task_id: TaskId) -> Option<protocol::TaskDefinition> {
+        reads::queued_task_definition(conn, &task_id)
+    }
     queued_positions(task_ids: Vec<TaskId>) -> Vec<reads::QueuedCursor> {
         reads::queued_positions(conn, &task_ids)
     }
@@ -478,7 +481,6 @@ impl HubStore {
     }
 
     /// Oldest claimable Task IDs for one Worker's latest inventory.
-    #[cfg(any(test, feature = "test-support"))]
     pub async fn claimable_for_worker(
         &self,
         worker_id: WorkerId,
@@ -509,6 +511,37 @@ impl HubStore {
     ) -> Result<crate::lifecycle::ClaimLifecycleState, StoreError> {
         self.db
             .call(move |conn| crate::lifecycle::claim_lifecycle_state(conn, &worker_id, &task_id))
+            .await
+    }
+
+    /// One page of claimable Task IDs for one Worker's latest inventory, strictly after
+    /// `after`, with the cursor to continue from.
+    pub async fn claimable_for_worker_page(
+        &self,
+        worker_id: WorkerId,
+        after: Option<reads::QueuedCursor>,
+        limit: usize,
+        online_map: HashSet<WorkerId>,
+    ) -> Result<reads::ClaimablePage, StoreError> {
+        self.db
+            .call(move |conn| {
+                let worker = crate::inventory::get_worker(
+                    conn,
+                    &worker_id,
+                    &online_map,
+                    &Default::default(),
+                )?;
+                if !worker.is_schedulable() {
+                    return Ok(reads::ClaimablePage::default());
+                }
+                reads::claimable_for_worker_page(
+                    conn,
+                    &worker_id,
+                    worker.inventory.as_ref(),
+                    after.as_ref(),
+                    limit,
+                )
+            })
             .await
     }
 }

@@ -19,6 +19,8 @@ impl Verb {
         match self {
             Self::Mcp => Ok(Command::Mcp),
             Self::Version => Ok(Command::Version),
+            Self::Doctor => Ok(Command::Doctor),
+            Self::Completions { shell } => Ok(Command::Completions(shell)),
             Self::List(list) => {
                 if let ListCommand::Messages {
                     summary: false,
@@ -421,6 +423,29 @@ impl Verb {
                     usage: include_usage,
                     space_id: space,
                     since,
+                })
+            }
+            Self::Search {
+                query,
+                space,
+                kind,
+                limit,
+            } => {
+                let query = query.trim().to_owned();
+                if query.is_empty() {
+                    return Err(usage("search query must not be blank"));
+                }
+                if query.len() > protocol::MAX_SEARCH_QUERY_BYTES {
+                    return Err(usage(format!(
+                        "search query must be at most {} bytes",
+                        protocol::MAX_SEARCH_QUERY_BYTES
+                    )));
+                }
+                Ok(Command::Search {
+                    query,
+                    space_id: space,
+                    kind,
+                    limit,
                 })
             }
             Self::Context(task) => local(LocalCommand::Context {

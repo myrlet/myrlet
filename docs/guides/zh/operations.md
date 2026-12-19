@@ -15,6 +15,25 @@ myrlet --json show worker:<worker-id>
 
 待批准的 Worker 可以健康且已连接，同时不领取任何工作。断开的 Worker 不能证明其正在运行的 Harness 已停止。Worker 连接性（`workerOnline`）与控制可用性（`controlAvailable`）同任务生命周期分开报告；两者都不能证明远程进程已结束。心跳只承载存活与新鲜度，绝不改变任务状态。
 
+### 运行本地诊断
+
+`myrlet doctor` 对 CLI 环境、所选凭据的身份与权限层级、Hub `/v1/health` 连通性与延迟、相对 Hub 响应 `Date` 头的时钟偏差、本地 `worker/worker.yaml` 与各 Executor 可执行性（若存在）以及 `MYRLET_HOME` 权限做一次只读体检。它绝不打印凭据或令牌。
+
+```bash
+myrlet doctor
+myrlet --json doctor
+```
+
+每项检查会报告 `OK`、`WARN`、`FAIL` 或 `SKIP`。即使某项检查失败，体检完成时命令仍以 `0` 退出；脚本应读取 JSON 的 `ok` 与 `status` 字段。完整的检查项、字段与参数见 [CLI 参考](../../../skills/myrlet/references/cli.md#diagnostics-and-shell-completions)。
+
+需要命令与参数补全时，可生成对应 Shell 的补全脚本。生成过程离线进行，绝不访问 Hub：
+
+```bash
+myrlet completions zsh > ~/.zfunc/_myrlet
+myrlet completions bash
+myrlet completions fish
+```
+
 ## 观察集群
 
 ```bash

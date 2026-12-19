@@ -80,7 +80,8 @@ pub fn mcp_tool_mode(name: &str) -> Option<McpMode> {
         | "myrlet_watch_attention"
         | "myrlet_stats"
         | "myrlet_list_workers"
-        | "myrlet_list_roles" => Some(McpMode::ReadOnly),
+        | "myrlet_list_roles"
+        | "myrlet_search" => Some(McpMode::ReadOnly),
         "myrlet_answer_message"
         | "myrlet_append_task"
         | "myrlet_chat_post"
@@ -353,6 +354,22 @@ const TOOLS_JSON: &str = r#"[
       "additionalProperties": false
     },
     "annotations": {"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false}
+  },
+  {
+    "name": "myrlet_search",
+    "description": "Full-text search over Task titles and Results, Space Chat messages, and Coordinator Documents within the caller's visibility.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {"type": "string"},
+        "space_id": {"type": "string"},
+        "kind": {"type": "string", "enum": ["task", "message", "doc"]},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 100}
+      },
+      "required": ["query"],
+      "additionalProperties": false
+    },
+    "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}
   },
   {
     "name": "myrlet_watch_attention",

@@ -4,8 +4,8 @@
 use super::super::yaml::{boolean, map, Node};
 use super::{
     array_of, boolean_schema, describe, int64, named, nullable_int64, nullable_ref,
-    nullable_string, object, one_of, ref_, string_schema, tagged_const, tagged_union, uint64,
-    with_minimum, Schema,
+    nullable_string, object, one_of, ref_, string_enum, string_schema, tagged_const, tagged_union,
+    uint64, with_minimum, Schema,
 };
 
 pub fn schemas() -> Vec<Schema> {
@@ -70,7 +70,34 @@ pub fn schemas() -> Vec<Schema> {
         named("RoleListResponse", role_list_response()),
         named("PutRoleRequest", put_role_request()),
         named("DeleteRoleResponse", delete_role_response()),
+        named("SearchKind", search_kind()),
+        named("SearchResult", search_result()),
+        named("SearchResponse", search_response()),
     ]
+}
+
+fn search_kind() -> Node {
+    describe(
+        string_enum(&["task", "message", "doc"]),
+        "Indexed resource family.",
+    )
+}
+
+fn search_result() -> Node {
+    object(
+        &["kind", "id", "spaceId", "snippet", "timestampMs"],
+        &[
+            ("kind", ref_("SearchKind")),
+            ("id", string_schema()),
+            ("spaceId", nullable_ref("SpaceId")),
+            ("snippet", string_schema()),
+            ("timestampMs", int64()),
+        ],
+    )
+}
+
+fn search_response() -> Node {
+    object(&["results"], &[("results", array_of(ref_("SearchResult")))])
 }
 
 fn inbox_choice() -> Node {

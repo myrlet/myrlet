@@ -314,6 +314,18 @@ OpenCode（`opencode.json`）：
 
 用客户端的 MCP 工具列表（`initialize`、`tools/list`）确认连接，再调用 `myrlet_list_tasks` 或 `myrlet_stats`。所有 Task、Inbox、Space Chat 和协调文档权限仍由 Hub 强制执行；权限层级不足或缺少 Space grant 会作为工具错误文本返回。
 
+## 远程 MCP 与云端自主 Bot
+
+除了本地 `stdio` MCP 和托管的 `myrlet-worker` 守护进程外，Myrlet 还支持将**云端托管 Bot**（例如 ChatGPT / OpenAI `dots`、Claude Cowork / Routines、Grok Bot）与本地 CLI Harness 纳入同一套 Hub 协同编排：
+
+- **以 Owner 身份接入（统筹与审批）**：让云端 AI 客户端通过 HTTPS 连接 Hub 的 Remote MCP 端点（`POST /mcp` + OAuth 2.1 Bearer 认证），即可在网页或手机端直接观察任务态势、读写 Space Board / Memory 文档、应答 Inbox 决策请求、在 Space Chat 中 `@handle` 接力或提交新任务。
+- **以自主 Pull-Worker 身份接入（无需常驻守护进程）**：自带云端虚拟电脑或 Computer Use 沙箱的智能 Bot 不需要安装常驻的 `myrlet-worker` 或编写专用 Harness Adapter。持有已批准 Worker 凭据后，它们可以直接通过 Hub HTTP API、Remote MCP Worker 工具或单文件 `myrlet` CLI 自主认领可执行的排队任务、上报进度与交付物并完成 Round 结算。
+- **三类唤醒模式**：
+  - *自托管常驻主机 / VM*（如独立的 Linux LXC 或 macOS 主机）：直接运行 `myrlet-worker` 或 `myrlet watch --until attention`，通过长连接秒级唤醒。
+  - *支持外部触发的云端 Bot*（如 Grok Bot 或 Claude Code Routines）：由 Myrlet Hub 的 Outbound Webhook 触发对方 Inbound Webhook 唤醒，醒来后经 Remote MCP 或 CLI 回写结果。
+  - *按需休眠的云端 VM Bot*（如消费级 OpenAI `dots` 或 Claude Cowork）：配置轻量定时巡检，经 Remote MCP 检查待领任务或 `@mention`，有任务即执行交差、无任务即退出，不受云端休眠影响。
+- **跨厂商协作原则**：不要在多个 Bot 之间建立网状点对点直连，统一通过 Hub 的三个共享原语协同：**Task 与 DAG 依赖**承载正式交付、**Space Chat（`@handle` / `@role`）** 承载轻量接力、**Space Board & Memory** 沉淀长期共享上下文。
+
 ### Remote MCP（Streamable HTTP）
 
 Hub 还可以在 `https://hub.example.com/mcp` 提供远程 MCP，供无法启动本地进程的客户端使用，例如 ChatGPT Web/App Custom MCP Connectors。该功能需在 `hub/hub.yaml` 中显式启用；禁用时不会增加任何路由面：

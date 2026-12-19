@@ -507,3 +507,130 @@ fn acp_tool_duration_uses_start_and_completion_timestamps() {
         .expect("completed tool");
     assert_eq!(completed.duration_ms, Some(250));
 }
+
+fn tool_categories(events: &[execution::ActivityEvent]) -> Vec<p::ToolCallCategory> {
+    events
+        .iter()
+        .filter_map(|event| match &event.data {
+            p::ActivityData::ToolCall(data) => data.category,
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn opencode_fixture_preserves_tool_category_across_kindless_updates() {
+    let (events, facts) = parse(
+        HarnessKind::Acp,
+        include_str!("../fixtures/acp/opencode.jsonl"),
+    );
+    assert_eq!(
+        tool_categories(&events),
+        vec![
+            p::ToolCallCategory::Shell,
+            p::ToolCallCategory::Shell,
+            p::ToolCallCategory::Shell,
+        ]
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter_map(|event| match &event.data {
+                p::ActivityData::ToolCall(data) => Some(data.status),
+                _ => None,
+            })
+            .next_back(),
+        Some(p::ActivityStatus::Completed)
+    );
+    assert_eq!(facts.end_outcome, Some(p::RunEndOutcome::Completed));
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event.data, p::ActivityData::Unknown(_))));
+}
+
+#[test]
+fn claude_fixture_preserves_read_category_and_suppresses_provider_metadata() {
+    let (events, facts) = parse(
+        HarnessKind::Acp,
+        include_str!("../fixtures/acp/claude.jsonl"),
+    );
+    assert_eq!(
+        tool_categories(&events),
+        vec![p::ToolCallCategory::Read, p::ToolCallCategory::Read]
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event.data, p::ActivityData::Unknown(_))),
+        "auth/quota notifications are not unknown Activity: {events:?}"
+    );
+    assert_eq!(facts.end_outcome, Some(p::RunEndOutcome::Completed));
+}
+
+#[test]
+fn goose_fixture_classifies_meta_and_title_prefix_and_suppresses_metadata() {
+    let (events, facts) = parse(
+        HarnessKind::Acp,
+        include_str!("../fixtures/acp/goose.jsonl"),
+    );
+    assert_eq!(
+        tool_categories(&events),
+        vec![
+            p::ToolCallCategory::Shell,
+            p::ToolCallCategory::Shell,
+            p::ToolCallCategory::Read,
+            p::ToolCallCategory::Shell,
+        ],
+        "goose metadata toolName and title prefix classify tools; updates preserve Shell"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event.data, p::ActivityData::Unknown(_))),
+        "session_info_update and usage_update are suppressed: {events:?}"
+    );
+    assert_eq!(facts.end_outcome, Some(p::RunEndOutcome::Completed));
+}
+
+#[test]
+fn codex_fixture_suppresses_metadata_and_keeps_final_message() {
+    let (events, facts) = parse(
+        HarnessKind::Acp,
+        include_str!("../fixtures/acp/codex.jsonl"),
+    );
+    assert_eq!(
+        tool_categories(&events),
+        vec![p::ToolCallCategory::Read, p::ToolCallCategory::Read]
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event.data, p::ActivityData::Unknown(_))),
+        "quota/usage metadata updates are suppressed: {events:?}"
+    );
+    assert_eq!(
+        messages(&events).last().map(String::as_str),
+        Some("Final answer.")
+    );
+    assert_eq!(facts.end_outcome, Some(p::RunEndOutcome::Completed));
+}
+
+#[test]
+fn dsh_kimi_fixture_suppresses_metadata_and_projects_tools() {
+    let (events, facts) = parse(
+        HarnessKind::Acp,
+        include_str!("../fixtures/acp/dsh_kimi.jsonl"),
+    );
+    assert_eq!(
+        tool_categories(&events),
+        vec![p::ToolCallCategory::Shell, p::ToolCallCategory::Shell]
+    );
+    assert_eq!(messages(&events), ["Working on it.", "Kimi result."]);
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event.data, p::ActivityData::Unknown(_))),
+        "session_info_update and usage_update are suppressed: {events:?}"
+    );
+    assert_eq!(facts.end_outcome, Some(p::RunEndOutcome::Completed));
+}

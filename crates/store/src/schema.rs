@@ -47,6 +47,14 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
         migrate_task_failure_diagnostic_column(conn)?;
         migrate_failed_handle_index(conn)?;
         migrate_messages_table(conn)?;
+        migrate_search_index(conn)?;
+        if table_exists(conn, "search_state")?
+            && table_exists(conn, "task_search")?
+            && table_exists(conn, "message_search")?
+            && table_exists(conn, "document_search")?
+        {
+            recover_pending_search_rebuild(conn)?;
+        }
         return Ok(());
     }
     apply(conn, "PRAGMA journal_mode = WAL")?;
@@ -54,6 +62,7 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
     tx.execute_batch(SCHEMA)?;
     tx.execute_batch(&task_archives_ddl("task_archives"))?;
     tx.execute_batch(&messages_schema_sql())?;
+    tx.execute_batch(SEARCH_SCHEMA)?;
     if seed_hub_prompt {
         // A real initialization stamp: the UI renders `updatedAtMs` relative to now, and a
         // zero would present the freshly seeded default as thousands of days old.
@@ -605,6 +614,200 @@ fn messages_schema_sql() -> String {
         "{MESSAGES_TABLE_DDL}{MESSAGES_INDEXES_DDL}{}",
         inbox_answers_ddl("inbox_answers")
     )
+}
+
+/// External-content FTS5 tables and their synchronization triggers for full-text search.
+///
+/// `task_search` indexes Task titles and Task Result Markdown, `message_search` indexes
+/// Space Chat message Markdown (`visibility = 'space'` only), and `document_search` indexes
+/// Coordinator Document Markdown. Credential and token tables are never indexed.
+const SEARCH_SCHEMA: &str = r#"
+CREATE VIRTUAL TABLE IF NOT EXISTS task_search USING fts5(
+    title,
+    deliverable_result_markdown,
+    content='tasks',
+    content_rowid='rowid',
+    tokenize='unicode61'
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS message_search USING fts5(
+    markdown,
+    content='messages',
+    content_rowid='rowid',
+    tokenize='unicode61'
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS document_search USING fts5(
+    markdown,
+    content='documents',
+    content_rowid='rowid',
+    tokenize='unicode61'
+);
+
+CREATE TABLE IF NOT EXISTS search_state (
+    singleton       INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
+    rebuild_pending INTEGER NOT NULL DEFAULT 0 CHECK (rebuild_pending IN (0, 1))
+);
+INSERT OR IGNORE INTO search_state (singleton, rebuild_pending) VALUES (1, 0);
+
+CREATE TRIGGER IF NOT EXISTS task_search_ai AFTER INSERT ON tasks BEGIN
+    INSERT INTO task_search(rowid, title, deliverable_result_markdown)
+    VALUES (new.rowid, new.title, new.deliverable_result_markdown);
+END;
+CREATE TRIGGER IF NOT EXISTS task_search_ad AFTER DELETE ON tasks BEGIN
+    INSERT INTO task_search(task_search, rowid, title, deliverable_result_markdown)
+    VALUES ('delete', old.rowid, old.title, old.deliverable_result_markdown);
+END;
+CREATE TRIGGER IF NOT EXISTS task_search_au AFTER UPDATE OF title, deliverable_result_markdown ON tasks BEGIN
+    INSERT INTO task_search(task_search, rowid, title, deliverable_result_markdown)
+    VALUES ('delete', old.rowid, old.title, old.deliverable_result_markdown);
+    INSERT INTO task_search(rowid, title, deliverable_result_markdown)
+    VALUES (new.rowid, new.title, new.deliverable_result_markdown);
+END;
+
+CREATE TRIGGER IF NOT EXISTS message_search_ai AFTER INSERT ON messages
+WHEN new.visibility = 'space' BEGIN
+    INSERT INTO message_search(rowid, markdown) VALUES (new.rowid, new.markdown);
+END;
+CREATE TRIGGER IF NOT EXISTS message_search_ad AFTER DELETE ON messages
+WHEN old.visibility = 'space' BEGIN
+    INSERT INTO message_search(message_search, rowid, markdown)
+    VALUES ('delete', old.rowid, old.markdown);
+END;
+CREATE TRIGGER IF NOT EXISTS message_search_au AFTER UPDATE OF markdown, visibility ON messages BEGIN
+    INSERT INTO message_search(message_search, rowid, markdown)
+    SELECT 'delete', old.rowid, old.markdown WHERE old.visibility = 'space';
+    INSERT INTO message_search(rowid, markdown)
+    SELECT new.rowid, new.markdown WHERE new.visibility = 'space';
+END;
+
+CREATE TRIGGER IF NOT EXISTS document_search_ai AFTER INSERT ON documents BEGIN
+    INSERT INTO document_search(rowid, markdown) VALUES (new.rowid, new.markdown);
+END;
+CREATE TRIGGER IF NOT EXISTS document_search_ad AFTER DELETE ON documents BEGIN
+    INSERT INTO document_search(document_search, rowid, markdown)
+    VALUES ('delete', old.rowid, old.markdown);
+END;
+CREATE TRIGGER IF NOT EXISTS document_search_au AFTER UPDATE OF markdown ON documents BEGIN
+    INSERT INTO document_search(document_search, rowid, markdown)
+    VALUES ('delete', old.rowid, old.markdown);
+    INSERT INTO document_search(rowid, markdown) VALUES (new.rowid, new.markdown);
+END;
+"#;
+
+/// Persist the pending-rebuild marker before a maintenance `VACUUM` can renumber implicit
+/// rowids. The marker is cleared only by the transactional rebuild that follows.
+pub(crate) fn mark_search_rebuild_pending(conn: &Connection) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "INSERT INTO search_state (singleton, rebuild_pending) VALUES (1, 1) \
+         ON CONFLICT(singleton) DO UPDATE SET rebuild_pending = 1",
+        [],
+    )?;
+    Ok(())
+}
+
+/// Rebuild all three FTS5 indexes inside the caller's transaction. `message_search` is
+/// cleared and repopulated only from `visibility = 'space'` rows so an Inbox-only message
+/// can never enter the index through a rebuild.
+fn rebuild_search_index(conn: &Connection) -> Result<(), rusqlite::Error> {
+    conn.execute_batch(
+        "INSERT INTO task_search(task_search) VALUES('rebuild'); \
+         INSERT INTO document_search(document_search) VALUES('rebuild'); \
+         INSERT INTO message_search(message_search) VALUES('delete-all'); \
+         INSERT INTO message_search(rowid, markdown) \
+         SELECT rowid, markdown FROM messages WHERE visibility = 'space';",
+    )
+}
+
+/// Rebuild the indexes and clear the pending marker in one transaction. Used after a
+/// maintenance `VACUUM` and when startup recovers an interrupted rebuild.
+pub(crate) fn finish_search_rebuild(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let tx = conn.unchecked_transaction()?;
+    rebuild_search_index(&tx)?;
+    tx.execute(
+        "INSERT INTO search_state (singleton, rebuild_pending) VALUES (1, 0) \
+         ON CONFLICT(singleton) DO UPDATE SET rebuild_pending = 0",
+        [],
+    )?;
+    tx.commit()
+}
+
+/// Complete an interrupted maintenance rebuild recorded by the pending marker before the
+/// Hub serves requests.
+fn recover_pending_search_rebuild(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let pending: i64 = conn.query_row(
+        "SELECT COALESCE((SELECT rebuild_pending FROM search_state WHERE singleton = 1), 0)",
+        [],
+        |row| row.get(0),
+    )?;
+    if pending != 0 {
+        finish_search_rebuild(conn)?;
+    }
+    Ok(())
+}
+
+/// Create and backfill the full-text search index for a database carrying the preceding
+/// schema shape (Tasks, unified `messages`, and `documents` present, FTS tables absent).
+///
+/// Existing Space Chat rows are indexed only when `visibility = 'space'`; `inbox_only`
+/// rows remain outside the index. Reopening an already migrated database is idempotent.
+fn migrate_search_index(conn: &Connection) -> Result<(), rusqlite::Error> {
+    if !table_exists(conn, "tasks")?
+        || !table_exists(conn, "messages")?
+        || !table_exists(conn, "documents")?
+    {
+        return Ok(());
+    }
+    let has_columns = |table: &str, expected: &[&str]| -> Result<bool, rusqlite::Error> {
+        let columns = table_columns(conn, table)?;
+        Ok(expected
+            .iter()
+            .all(|column| columns.iter().any(|present| present == column)))
+    };
+    if !has_columns(
+        "tasks",
+        &[
+            "id",
+            "space_id",
+            "title",
+            "deliverable_result_markdown",
+            "updated_at_ms",
+        ],
+    )? || !has_columns(
+        "messages",
+        &["id", "space_id", "markdown", "visibility", "created_at_ms"],
+    )? || !has_columns(
+        "documents",
+        &["id", "space_id", "markdown", "updated_at_ms"],
+    )? {
+        return Ok(());
+    }
+    let task_missing = !table_exists(conn, "task_search")?;
+    let message_missing = !table_exists(conn, "message_search")?;
+    let document_missing = !table_exists(conn, "document_search")?;
+    let state_missing = !table_exists(conn, "search_state")?;
+    if !task_missing && !message_missing && !document_missing && !state_missing {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(SEARCH_SCHEMA)?;
+    if task_missing {
+        tx.execute_batch(
+            "INSERT INTO task_search(rowid, title, deliverable_result_markdown) \
+             SELECT rowid, title, deliverable_result_markdown FROM tasks;",
+        )?;
+    }
+    if message_missing {
+        tx.execute_batch(
+            "INSERT INTO message_search(rowid, markdown) \
+             SELECT rowid, markdown FROM messages WHERE visibility = 'space';",
+        )?;
+    }
+    if document_missing {
+        tx.execute_batch(
+            "INSERT INTO document_search(rowid, markdown) \
+             SELECT rowid, markdown FROM documents;",
+        )?;
+    }
+    tx.commit()
 }
 
 fn table_exists(conn: &Connection, name: &str) -> Result<bool, rusqlite::Error> {
@@ -1748,6 +1951,186 @@ CREATE TABLE roles (
 
         // Reopening an already migrated database is idempotent.
         initialize(&conn, false).unwrap();
+    }
+
+    #[test]
+    fn the_preceding_schema_backfills_the_search_index_and_reopens_idempotently() {
+        let conn = Connection::open_in_memory().unwrap();
+        initialize(&conn, false).unwrap();
+        conn.execute(
+            "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
+             status, created_at_ms, updated_at_ms) \
+             VALUES ('ABCDEFGHJKMNPQRS', 'ABCDEFGHJKMNPQRS', 1, 'general', 'Legacy task title', \
+             '{}', 'queued', 1, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (id, space_id, sender_kind, markdown, in_inbox, visibility, \
+             created_at_ms) VALUES ('msg_00000000000000000000000000000001', 'general', 'admin', \
+             'Legacy space message', 0, 'space', 2)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (id, space_id, sender_kind, markdown, in_inbox, visibility, \
+             created_at_ms) VALUES ('msg_00000000000000000000000000000002', 'general', 'admin', \
+             'Hidden inbox term', 1, 'inbox_only', 3)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO documents (id, space_id, markdown, revision, updated_by_kind, \
+             updated_at_ms) VALUES ('hub:memory', NULL, 'Legacy hub document', 1, 'admin', 4)",
+            [],
+        )
+        .unwrap();
+
+        // Remove the search index to model the immediately preceding database shape.
+        conn.execute_batch(
+            "DROP TRIGGER task_search_ai; DROP TRIGGER task_search_ad; DROP TRIGGER task_search_au; \
+             DROP TRIGGER message_search_ai; DROP TRIGGER message_search_ad; \
+             DROP TRIGGER message_search_au; DROP TRIGGER document_search_ai; \
+             DROP TRIGGER document_search_ad; DROP TRIGGER document_search_au; \
+             DROP TABLE task_search; DROP TABLE message_search; DROP TABLE document_search;",
+        )
+        .unwrap();
+
+        initialize(&conn, false).unwrap();
+        let count = |table: &str, term: &str| -> i64 {
+            conn.query_row(
+                &format!("SELECT COUNT(*) FROM {table} WHERE {table} MATCH '{term}'"),
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(count("task_search", "legacy"), 1);
+        assert_eq!(count("message_search", "legacy"), 1);
+        assert_eq!(count("message_search", "hidden"), 0);
+        assert_eq!(count("document_search", "legacy"), 1);
+
+        // The recreated triggers keep indexing subsequent writes, and reopening is idempotent.
+        conn.execute(
+            "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
+             status, created_at_ms, updated_at_ms) \
+             VALUES ('ABCDEFGHJKMNPQRT', 'ABCDEFGHJKMNPQRT', 1, 'general', 'Fresh trigger title', \
+             '{}', 'queued', 5, 5)",
+            [],
+        )
+        .unwrap();
+        assert_eq!(count("task_search", "trigger"), 1);
+        initialize(&conn, false).unwrap();
+        assert_eq!(count("task_search", "legacy"), 1);
+        assert_eq!(count("task_search", "trigger"), 1);
+    }
+
+    #[test]
+    fn a_pending_search_rebuild_recovers_rowids_and_filters_inbox_only_on_initialize() {
+        let conn = Connection::open_in_memory().unwrap();
+        initialize(&conn, false).unwrap();
+        conn.execute(
+            "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
+             status, created_at_ms, updated_at_ms) \
+             VALUES ('ABCDEFGHJKMNPQRS', 'ABCDEFGHJKMNPQRS', 1, 'general', 'Recovery task', \
+             '{}', 'queued', 1, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (id, space_id, sender_kind, markdown, in_inbox, visibility, \
+             created_at_ms) VALUES ('msg_00000000000000000000000000000001', 'general', 'admin', \
+             'Recovery visible message', 0, 'space', 2)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (id, space_id, sender_kind, markdown, in_inbox, visibility, \
+             created_at_ms) VALUES ('msg_00000000000000000000000000000002', 'general', 'admin', \
+             'Recovery inboxonly message', 1, 'inbox_only', 3)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO documents (id, space_id, markdown, revision, updated_by_kind, \
+             updated_at_ms) VALUES ('hub:memory', NULL, 'Recovery document', 1, 'admin', 4)",
+            [],
+        )
+        .unwrap();
+
+        // Simulate a crash after VACUUM renumbered implicit rowids: move content rowids
+        // without firing the search triggers, leak inbox_only tokens into message_search,
+        // and persist the pending-rebuild marker.
+        conn.execute_batch(
+            "UPDATE tasks SET rowid = rowid + 10; \
+             UPDATE messages SET rowid = rowid + 10; \
+             UPDATE documents SET rowid = rowid + 10; \
+             INSERT INTO message_search(rowid, markdown) \
+                 SELECT rowid, markdown FROM messages WHERE visibility = 'inbox_only'; \
+             UPDATE search_state SET rebuild_pending = 1;",
+        )
+        .unwrap();
+        let leaked: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM message_search WHERE message_search MATCH 'inboxonly'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(leaked, 1, "fixture must leak inbox_only into the FTS index");
+        let misaligned: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM task_search JOIN tasks t ON t.rowid = task_search.rowid \
+                 WHERE task_search MATCH 'Recovery'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(misaligned, 0, "fixture must start with rowid misalignment");
+
+        // Hub initialization completes the pending rebuild before serving requests.
+        initialize(&conn, false).unwrap();
+        let pending: i64 = conn
+            .query_row(
+                "SELECT rebuild_pending FROM search_state WHERE singleton = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(pending, 0);
+        let leaked_after: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM message_search WHERE message_search MATCH 'inboxonly'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            leaked_after, 0,
+            "recovery must remove inbox_only tokens from the underlying FTS index"
+        );
+        for (table, content_table, id) in [
+            ("task_search", "tasks", "ABCDEFGHJKMNPQRS"),
+            (
+                "message_search",
+                "messages",
+                "msg_00000000000000000000000000000001",
+            ),
+            ("document_search", "documents", "hub:memory"),
+        ] {
+            let matched: i64 = conn
+                .query_row(
+                    &format!(
+                        "SELECT COUNT(*) FROM {table} JOIN {content_table} c \
+                         ON c.rowid = {table}.rowid \
+                         WHERE {table} MATCH 'Recovery' AND c.id = ?1"
+                    ),
+                    params![id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(matched, 1, "{table} must be aligned after recovery");
+        }
     }
 
     #[test]

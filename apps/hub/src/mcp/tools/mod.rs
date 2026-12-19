@@ -15,6 +15,7 @@ use crate::state::HubState;
 
 mod collab;
 mod observe;
+mod search;
 mod tasks;
 pub(super) mod worker;
 
@@ -61,6 +62,7 @@ pub(super) async fn call(
         "myrlet_stats" => observe::stats(state, parse(arguments)).await,
         "myrlet_list_workers" => observe::list_workers(state, parse(arguments)).await,
         "myrlet_list_roles" => observe::list_roles(state, parse(arguments)).await,
+        "myrlet_search" => search::search(state, parse(arguments)).await,
         _ => unreachable!("the shared schema and dispatch name lists must stay in sync"),
     };
     result.map_err(CallError::Failed)

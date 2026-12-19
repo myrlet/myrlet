@@ -2,11 +2,45 @@
 //! Capabilities operations.
 
 use super::super::schema::{ref_, string_schema, uint64, with_minimum};
-use super::{integer_bounds, op, route};
+use super::{integer_bounds, op, route, string_bounds};
 use crate::http::openapi::yaml::Node;
 
 pub(super) fn operations() -> Vec<(&'static str, &'static str, Node)> {
     vec![
+        route(
+            "/v1/search",
+            "GET",
+            op(
+                "search",
+                "Search",
+                "Search Tasks, Space Chat messages, and Coordinator Documents",
+            )
+            .description(
+                "Read-only full-text search over Task titles and Results, Space Chat messages, and Coordinator Documents. Owner/Admin search all indexed resources; a Worker credential sees only Tasks it may read (readable Space or its own claim), only messages in readable Spaces, and no Coordinator Documents. A Worker requesting `kind=doc` receives `403 Forbidden`. Results carry a highlighted snippet, kind, ID, Space, and timestamp.",
+            )
+            .query_required(
+                "q",
+                "Search query; whitespace-separated terms are ANDed, 1-256 UTF-8 bytes.",
+                string_bounds(1, 256),
+            )
+            .query(
+                "spaceId",
+                "Restrict results to one Space.",
+                ref_("SpaceId"),
+            )
+            .query(
+                "kind",
+                "Restrict results to one indexed kind.",
+                ref_("SearchKind"),
+            )
+            .query(
+                "limit",
+                "Maximum number of results, 1-100 (default 20).",
+                integer_bounds(1, 100, Some(20)),
+            )
+            .ok("SearchResponse")
+            .errors(&[400, 401, 403, 404, 408, 500, 503]),
+        ),
         route(
             "/v1/inbox",
             "GET",

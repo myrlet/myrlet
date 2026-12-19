@@ -9,7 +9,7 @@ mod list;
 
 use std::collections::HashSet;
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use protocol::{
     BlockingDependency, Dependency, EligibilityDiagnostics, GlobalSnapshot, SpaceAccessLevel,
@@ -333,32 +333,35 @@ fn queued_definition(
     )
 }
 
-/// Claimable `queued` Tasks this Worker's latest inventory could run, in claim order, bounded
-/// by `limit`.
-///
-/// Hard capability filtering happens before the limit: a keyset scan walks `queued` Tasks in
-/// claim order (priority descending, then FIFO `(createdAtMs, id)`), filters each batch, and
-/// collects eligible IDs until `limit` is reached or the queued set is exhausted. Higher
-/// priority and older eligible Tasks are therefore never hidden behind an ineligible prefix.
-/// A corrupt stored definition is an error, never a silently skipped Task.
-pub fn claimable_for_worker(
+/// One page of claimable `queued` Tasks in claim order, with the position to resume after
+/// the last Task in the page.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ClaimablePage {
+    pub tasks: Vec<TaskId>,
+    /// Resume strictly after this position; `None` once the queue was exhausted before the
+    /// page limit was reached.
+    pub next: Option<QueuedCursor>,
+}
+
+fn scan_claimable_for_worker(
     conn: &Connection,
     worker_id: &WorkerId,
     inventory: Option<&protocol::WorkerInventory>,
+    after: Option<&QueuedCursor>,
     limit: usize,
-) -> Result<Vec<TaskId>, StoreError> {
+) -> Result<ClaimablePage, StoreError> {
     let Some(inventory) = inventory else {
-        return Ok(Vec::new());
+        return Ok(ClaimablePage::default());
     };
     if limit == 0 {
-        return Ok(Vec::new());
+        return Ok(ClaimablePage::default());
     }
     let mut accessible: std::collections::HashMap<protocol::SpaceId, bool> =
         std::collections::HashMap::new();
     let batch = i64::try_from(CLAIM_SCAN_BATCH.max(limit)).unwrap_or(i64::MAX);
     let mut stmt = conn.prepare(QUEUED_KEYSET_SQL)?;
     let mut claimable = Vec::new();
-    let mut cursor: Option<QueuedCursor> = None;
+    let mut cursor: Option<QueuedCursor> = after.cloned();
     loop {
         let (after_priority, after_ms, after_id) = queued_keyset_bounds(cursor.as_ref());
         let rows = stmt
@@ -412,23 +415,58 @@ pub fn claimable_for_worker(
                     allowed
                 }
             };
-            if allowed && definition.is_supported_by(inventory) {
-                claimable.push(task_id.clone());
-                if claimable.len() >= limit {
-                    return Ok(claimable);
-                }
-            }
-            cursor = Some(QueuedCursor {
+            let row_cursor = QueuedCursor {
                 priority_rank,
                 created_at_ms,
-                id: task_id,
-            });
+                id: task_id.clone(),
+            };
+            cursor = Some(row_cursor.clone());
+            if allowed && definition.is_supported_by(inventory) {
+                claimable.push(task_id);
+                if claimable.len() >= limit {
+                    return Ok(ClaimablePage {
+                        tasks: claimable,
+                        next: Some(row_cursor),
+                    });
+                }
+            }
         }
         if exhausted {
             break;
         }
     }
-    Ok(claimable)
+    Ok(ClaimablePage {
+        tasks: claimable,
+        next: None,
+    })
+}
+
+/// Claimable `queued` Tasks this Worker's latest inventory could run, in claim order, bounded
+/// by `limit`.
+///
+/// Hard capability filtering happens before the limit: a keyset scan walks `queued` Tasks in
+/// claim order (priority descending, then FIFO `(createdAtMs, id)`), filters each batch, and
+/// collects eligible IDs until `limit` is reached or the queued set is exhausted. Higher
+/// priority and older eligible Tasks are therefore never hidden behind an ineligible prefix.
+/// A corrupt stored definition is an error, never a silently skipped Task.
+pub fn claimable_for_worker(
+    conn: &Connection,
+    worker_id: &WorkerId,
+    inventory: Option<&protocol::WorkerInventory>,
+    limit: usize,
+) -> Result<Vec<TaskId>, StoreError> {
+    Ok(scan_claimable_for_worker(conn, worker_id, inventory, None, limit)?.tasks)
+}
+
+/// One page of claimable `queued` Tasks strictly after `after`, in claim order.
+pub fn claimable_for_worker_page(
+    conn: &Connection,
+    worker_id: &WorkerId,
+    inventory: Option<&protocol::WorkerInventory>,
+    after: Option<&QueuedCursor>,
+    limit: usize,
+) -> Result<ClaimablePage, StoreError> {
+    scan_claimable_for_worker(conn, worker_id, inventory, after, limit)
 }
 
 /// One bounded page of `queued` Tasks in claim order, with their immutable definition, for
@@ -514,6 +552,46 @@ pub fn list_queued_tasks(
             .collect(),
         next,
     })
+}
+
+/// The immutable definition of one currently `queued` Task, or `None` when it is absent or
+/// no longer queued.
+pub fn queued_task_definition(
+    conn: &Connection,
+    task_id: &TaskId,
+) -> Result<Option<protocol::TaskDefinition>, StoreError> {
+    let row = conn
+        .query_row(
+            "SELECT definition_json, title, space_id, parent_task_id, source_task_id, handle, priority \
+             FROM tasks WHERE id = ?1 AND status = 'queued'",
+            params![task_id.as_str()],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, i64>(6)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((definition_json, title, space_id, parent, source, handle, priority_rank)) = row
+    else {
+        return Ok(None);
+    };
+    queued_definition(
+        &definition_json,
+        &title,
+        space_id,
+        parent,
+        source,
+        handle,
+        priority_rank,
+    )
+    .map(Some)
 }
 
 /// Claim-order positions of the given Tasks that are currently `queued`.

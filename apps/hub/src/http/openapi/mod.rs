@@ -73,6 +73,10 @@ fn tags() -> Node {
             "Snapshots, statistics, Prometheus metrics, and live invalidation streams.",
         ),
         (
+            "Search",
+            "Read-only full-text search over Tasks, Space Chat messages, and Coordinator Documents.",
+        ),
+        (
             "Tasks",
             "Task submission, reads, coordination, control, Rounds, Activity, and archives.",
         ),
