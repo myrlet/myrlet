@@ -34,7 +34,10 @@ export function markdownParagraphs(markdown: string) {
     .trim()
     .slice(0, 1024)
     .replace(/!?(?:\[([^\]]*)\])\([^)]*\)/g, "$1")
-    .replace(/^\s*#{1,6}\s*|[*`~]/gm, "")
+    .replace(/^ {0,3}#{1,6}[ \t]+|[*`~]/gm, "")
+    .replace(/^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?[ \t]*$/gm, "")
+    .replace(/^[ \t]*\||\|[ \t]*$/gm, "")
+    .replace(/[ \t]*\|[ \t]*/g, " · ")
     .trim().split(/\n\s*\n/);
 }
 

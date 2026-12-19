@@ -1,34 +1,61 @@
 import { useDispatchFacts } from "../../state/DispatchContext";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { workerLabel } from "../../model/workerPresence";
-import { formatCompactDateTime } from "../../format";
+import { Tooltip } from "../../shared/ui/Tooltip";
+import { formatCompactDateTime, formatDuration } from "../../format";
 import type { SnapshotTaskSummary } from "../../api/types";
 
 type Interval = { start: number; end: number; state: "Running" | "Idle" | "Failed"; task: SnapshotTaskSummary; round: number };
 
+const ticks = [0, 25, 50, 75, 100];
+
+/** Only the bar geometry is clipped. The tooltip describes the original interval. */
+function SlotSegment({ interval, since, now, onOpen }: {
+  interval: Interval; since: number; now: number; onOpen?: (id: string) => void;
+}) {
+  const { task, start, end, round, state } = interval;
+  const percent = (time: number) => Math.min(100, Math.max(0, 100 * (time - since) / (now - since)));
+  const left = percent(state === "Failed" ? end : start);
+  const handle = task.handle ? `@${task.handle}` : task.title.match(/^#\d+\b/)?.[0] ?? `#${task.id.slice(-6)}`;
+  const range = `${formatCompactDateTime(start, "second")} → ${formatCompactDateTime(end, "second")}`;
+  const info = `${handle} · Round ${round} · ${state}`;
+  const duration = formatDuration(start, end);
+  return <Tooltip label={<span className="slot-tip">
+    <strong>{task.title}</strong><span>{info}</span><span>{range} · {duration}</span>
+    <span>Open Task ↗</span>
+  </span>}>
+    <button type="button" data-state={state} onClick={() => onOpen?.(task.id)}
+      aria-label={`Open ${task.title} · ${info} · ${range} · ${duration}`}
+      style={{ left: `${left}%`, width: `${percent(end) - left}%` }}>
+      {state === "Running" && <span className="truncate">{handle}</span>}
+    </button>
+  </Tooltip>;
+}
+
 export function SlotTimeline({ tasks }: { tasks: readonly SnapshotTaskSummary[] }) {
-  const { observations, hours, setHours, inspect } = useDispatchFacts();
+  const { observations, hours, setHours, inspect, byId } = useDispatchFacts();
   const { factsById, workers, nowMs: now = Date.now() } = useTaskCardFacts();
   const duration = hours * 3600000, since = now - duration;
   const lanes = new Map<string, Interval[]>();
   if (hours) for (const t of tasks) {
     if (!t.claimedWorkerId || !t.slotId) continue;
+    const task = byId.get(t.id) ?? t;
     const rows = observations.get(t.id)?.rounds;
     if (!rows) continue;
     const key = `${t.claimedWorkerId}/${t.slotId}`;
     const intervals = lanes.get(key) ?? [];
     for (const [i, r] of rows.entries()) {
       const end = r.endedAtMs ?? (t.rounds.current === r.number ? now : null);
-      if (end == null || r.startedAtMs > now) continue;
+      if (end == null || end < r.startedAtMs || r.startedAtMs > now) continue;
       const facts = factsById.get(t.id);
       if (end >= since) {
         const failed = r.number === t.rounds.observed && facts?.failed && facts.updatedAtMs >= t.updatedAtMs;
-        intervals.push({ start: Math.max(since, r.startedAtMs), end: Math.min(now, end), state: "Running", task: t, round: r.number });
-        if (failed) intervals.push({ start: Math.min(now, end), end, state: "Failed", task: t, round: r.number });
+        intervals.push({ start: r.startedAtMs, end, state: "Running", task, round: r.number });
+        if (failed) intervals.push({ start: r.startedAtMs, end, state: "Failed", task, round: r.number });
       }
       const next = rows[i + 1]?.startedAtMs ?? (t.status === "idle" ? now : null);
-      if (r.reason === "idle" && next && next > end && next > since) {
-        intervals.push({ start: Math.max(since, end), end: Math.min(now, next), state: "Idle", task: t, round: r.number });
+      if (r.reason === "idle" && next && next > end && next > since && end < now) {
+        intervals.push({ start: end, end: next, state: "Idle", task, round: r.number });
       }
     }
     if (intervals.length) lanes.set(key, intervals);
@@ -37,20 +64,27 @@ export function SlotTimeline({ tasks }: { tasks: readonly SnapshotTaskSummary[] 
     <div className="timeline-tools">
       <button aria-expanded={!!hours} onClick={() => setHours(hours ? 0 : 2)}>{hours ? "▾" : "▸"} Timeline</button>
       {!!hours && <>{[2, 12].map(h => <button key={h} aria-pressed={hours === h} onClick={() => setHours(h)}>{h}h</button>)}
-        <span>{formatCompactDateTime(since)} – now · Loaded slots</span>
         <span className="timeline-key"><i>Running</i><i>Idle</i><i>Failed</i></span></>}
     </div>
     {!!hours && (!lanes.size ? <p className="hub-empty-hint">No recorded slot intervals in this window.</p> :
-      Array.from(lanes, ([key, intervals]) => {
+      <>
+      <div className="timeline-axis">
+        <span>Loaded slots</span>
+        <div>{ticks.map(tick => <time key={tick} style={{ left: `${tick}%` }}>
+          {tick === 100 ? "now" : formatCompactDateTime(since + duration * tick / 100).slice(-5)}
+        </time>)}</div>
+      </div>
+      {Array.from(lanes, ([key, intervals]) => {
         const t = intervals[0].task;
         const name = workerLabel(workers.find(w => w.workerId === t.claimedWorkerId)) || t.claimedWorkerId;
         return <div className="timeline-lane" key={key}>
           <span className="truncate" title={key}>{name} · {t.slotId?.replace("slot-", "S")}</span>
-          <div>{intervals.map(({start, end, state, task, round}) =>
-            <button key={`${task.id}-${round}-${state}`} data-state={state} onClick={() => inspect?.(task.id)}
-              title={`${task.title} · R${round} · ${state} · ${formatCompactDateTime(start)} – ${formatCompactDateTime(end)}`}
-              style={{ left: `${100 * (start - since) / duration}%`, width: `${100 * (end - start) / duration}%` }} />)}</div>
+          <div>{intervals.map(interval =>
+            <SlotSegment key={`${interval.task.id}-${interval.round}-${interval.state}`} interval={interval}
+              since={since} now={now} onOpen={inspect} />)}
+          </div>
         </div>;
-      }))}
+      })}
+      </>)}
   </section>;
 }
