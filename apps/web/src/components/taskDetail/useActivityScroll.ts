@@ -85,6 +85,15 @@ export function useActivityScroll(
     target.scrollIntoView({ block: "center", behavior: immediate || expanded ? "auto" : "smooth" });
   }
 
+  // Switching filters remounts the round disclosures. Keep the target anchored
+  // through offscreen row measurement until the user takes over scrolling.
+  const locateEvent = useCallback((row: HTMLElement, immediate: boolean) => {
+    const target = row.querySelector<HTMLElement>(":scope > .log-line") ?? row;
+    jumpTarget.current = target;
+    follow(false);
+    target.scrollIntoView?.({ block: "center", behavior: immediate ? "auto" : "smooth" });
+  }, [follow]);
+
   // A short filtered list can clamp scrollTop before a scroll event arrives.
   // Save the unsearched view before React replaces the rows.
   const changing = useRef(false);
@@ -203,7 +212,7 @@ export function useActivityScroll(
       if (container !== current || container !== event.currentTarget || width !== reader.offsetWidth) return;
       // Shrinking to an empty search must not opt back into live following.
       const end = !!listRef.current && atEnd(container);
-      follow(end);
+      follow(end && !jumpTarget.current);
       position = remember();
       const state = cache.read(viewKey);
       if (state) cache.write(viewKey, { ...state, position });
@@ -291,6 +300,6 @@ export function useActivityScroll(
   }
   return {
     listRef, controlsRef, sentinelRef, following, offscreenNewCount,
-    goToTop, goToBottom, revealEvent, pauseFollow, toggleSection, beforeFilter, beforeBulkToggle, beforeRowToggle,
+    goToTop, goToBottom, revealEvent, locateEvent, pauseFollow, toggleSection, beforeFilter, beforeBulkToggle, beforeRowToggle,
   };
 }

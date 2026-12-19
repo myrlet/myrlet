@@ -1455,3 +1455,20 @@ it("splits long exploration into bounded milestones while keeping every event ex
   expect(view.container.querySelectorAll(".tool-batch-end")).toHaveLength(3);
   expect(view.container.querySelectorAll("li[data-seq]")).toHaveLength(43);
 });
+
+it("locates a timed tool inside a collapsed batch, even when a different filter is active", async () => {
+  const items: ActivityItem[] = [1, 2, 3].map(seq => ({ seq, kind: "toolCall",
+    data: { status: "completed", name: "Read", durationMs: 30 * seq, isError: seq === 3 } }));
+  const view = render(<Timeline task={makeTaskRecord("calls", { activityCount: items.length })}
+    activity={makeActivityState(items)} onCopyText={vi.fn()} />);
+  const bars = view.container.querySelectorAll(".operator-bars button");
+  expect(bars).toHaveLength(3);
+  expect(bars[2].hasAttribute("data-error")).toBe(true);
+  fireEvent.click(view.container.querySelector('[data-filter="errors"]')!);
+  fireEvent.click(bars[1]);
+  await waitFor(() => {
+    const row = view.container.querySelector('.activity-row[data-seq="2"][aria-current="true"]');
+    expect(row).toBeTruthy();
+    expect(row?.closest("details")?.open).toBe(true);
+  });
+});

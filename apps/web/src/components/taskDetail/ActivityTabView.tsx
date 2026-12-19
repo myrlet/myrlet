@@ -1,3 +1,4 @@
+import { InspectorTiming } from "./InspectorTiming";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownToLine, ArrowUpToLine, Activity, ChevronsDownUp, ChevronsUpDown, ChevronRight, Search, X } from "lucide-react";
 
@@ -123,6 +124,7 @@ function ActivityTimeline({
     beforeBulkToggle,
     beforeRowToggle,
     revealEvent,
+    locateEvent,
     pauseFollow,
     toggleSection,
     beforeFilter,
@@ -226,17 +228,23 @@ function ActivityTimeline({
     return row;
   }, [listRef]);
 
+  const [toolTarget, setToolTarget] = useState<{ seq: number } | null>(null);
   const showContext = useCallback((seq: number): void => {
     pauseFollow();
+    setContinueSearch(false);
+    setSearchOpen(false);
     setLocated(seq);
     setFilter("all");
     setQuery("");
-    window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => {
-        revealRow(seq)?.scrollIntoView({ block: "center" });
-      });
-    });
-  }, [pauseFollow, revealRow]);
+    setToolTarget({ seq });
+  }, [pauseFollow]);
+
+  useLayoutEffect(() => {
+    if (!toolTarget) return;
+    const row = revealRow(toolTarget.seq);
+    if (row) locateEvent(row, prefersReducedMotion());
+    setToolTarget(null);
+  }, [toolTarget, revealRow, locateEvent]);
 
   useEffect(() => {
     if (
@@ -389,6 +397,7 @@ function ActivityTimeline({
     <section className="detail-section detail-section-inline log-stream" data-pinned={following || undefined}>
       <div ref={controlsRef} className="activity-controls activity-controls-unified"
         hidden={(!hasTimeline || onlyPlaceholdersLoaded) && !searchOpen && !activity.hasMore}>
+        {!roundScoped && <InspectorTiming task={task} rounds={rounds} items={visibleItems} located={located} onLocate={showContext} />}
         <div className="log-controls">
           <div className="log-filters" role="group" aria-label="Filter Activity">
             <SelectionLine value={filter} />
