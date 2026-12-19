@@ -53,6 +53,7 @@ fn worker(id: &str) -> SchedulingWorker {
             executors: vec![ExecutorKind::Process.into()],
             os_family: None,
         }),
+        active_claims: 0,
     }
 }
 
@@ -220,6 +221,7 @@ fn a_refused_pair_is_skipped_until_the_context_changes() {
             .collect(),
         context_changed: changed,
         queued_changed: HashSet::new(),
+        slot_released: false,
     };
     let chosen = |scheduler: &Scheduler| {
         let refs: Vec<&SchedulingWorker> = workers.iter().collect();

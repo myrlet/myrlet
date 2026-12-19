@@ -25,6 +25,13 @@
 //! A refused `(task, worker)` pair receives no further hint until the next Context change
 //! signal; the following claim measures the Context again. The loop never measures a Context
 //! itself, and all of this state lives in memory only.
+//!
+//! A Worker whose active claims fill its reported `slots` is busy: in one pass it is
+//! offered at most the highest-priority eligible queued Task, and lower-priority Tasks are
+//! held back rather than fanned out behind it. When a confirmed Finish releases the claim,
+//! the next pass rewinds to the head of the claim order (and clears hint throttling), so
+//! the freed Slot selects the highest-priority queued Task instead of accepting a
+//! lower-priority hint that arrived behind a dropped one.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::PoisonError;
@@ -54,6 +61,9 @@ pub(crate) struct WakeupSignals {
     /// queued, or edited). A changed Task that is now queued at or before the scan cursor
     /// rewinds the next pass to the head of the claim order.
     queued_changed: HashSet<TaskId>,
+    /// A claim was released by a confirmed Finish; the next pass restarts at the head of
+    /// the claim order so the freed Slot selects the highest-priority queued Task.
+    slot_released: bool,
 }
 
 /// Request one coalesced wakeup pass.
@@ -72,6 +82,13 @@ pub(crate) fn context_refused(state: &HubState, task_id: &TaskId, worker_id: &Wo
 /// next pass can rewind when it now sorts at or before the resume cursor.
 pub(crate) fn queued_task_changed(state: &HubState, task_id: TaskId) {
     signals(state).queued_changed.insert(task_id);
+}
+
+/// A confirmed Finish released a Slot; restart the next scan at the head of the claim order
+/// so the freed capacity is offered the highest-priority queued Task first.
+pub(crate) fn slot_released(state: &HubState) {
+    signals(state).slot_released = true;
+    request_wakeup(state);
 }
 
 /// A Task edit may have changed a Context: hint refused pairs again.
@@ -119,6 +136,14 @@ struct TaskHints {
 impl Scheduler {
     async fn pass(&mut self, state: &HubState) {
         let signals = std::mem::take(&mut *signals(state));
+        if signals.slot_released {
+            self.after = None;
+            // A released Slot must offer the head of the claim order first, not skip it
+            // because a busy-period hint was sent less than one hint interval ago.
+            for hints in self.tasks.values_mut() {
+                hints.last = None;
+            }
+        }
         self.rewind_if_reordered(state, &signals.queued_changed)
             .await;
         self.absorb(signals);
@@ -146,6 +171,12 @@ impl Scheduler {
         self.visit(page.tasks.iter().map(|(id, _)| id));
         self.advance(page.next);
         let mut space_workers: HashMap<protocol::SpaceId, HashSet<WorkerId>> = HashMap::new();
+        // Busy Workers (every configured Slot already has an active claim) receive at most
+        // the highest-priority eligible Task from one pass. Lower-priority Tasks are held
+        // back while a higher-priority one is queued for the same Worker, so an earlier
+        // hint cannot be dropped while busy and a later lower-priority hint accepted after
+        // the Slot frees. The Task order remains the Hub's claim order.
+        let mut busy_covered: HashSet<WorkerId> = HashSet::new();
         for (task_id, definition) in page.tasks {
             if state.is_shutting_down() {
                 return;
@@ -171,10 +202,21 @@ impl Scheduler {
             let allowed = &space_workers[&definition.space_id];
             let eligible_workers: Vec<&SchedulingWorker> = workers
                 .iter()
-                .filter(|worker| allowed.contains(&worker.worker_id))
+                .filter(|worker| {
+                    allowed.contains(&worker.worker_id) && !busy_covered.contains(&worker.worker_id)
+                })
                 .collect();
             let hints = self.tasks.entry(task_id.clone()).or_default();
-            let Some(worker) = hints.next_worker(&eligible_workers, &definition) else {
+            let choice = hints.next_worker(&eligible_workers, &definition);
+            for worker in &eligible_workers {
+                if !worker.has_free_slot()
+                    && worker.supports(&definition)
+                    && !hints.refused.contains(&worker.worker_id)
+                {
+                    busy_covered.insert(worker.worker_id.clone());
+                }
+            }
+            let Some(worker) = choice else {
                 continue;
             };
             let payload = HubWakeupPayload { task_id };
@@ -223,6 +265,7 @@ impl Scheduler {
             refused,
             context_changed,
             queued_changed: _,
+            slot_released: _,
         } = signals;
         let sweep = self.sweep;
         for (task_id, worker_id) in refused {

@@ -247,3 +247,169 @@ async fn a_task_preferring_the_non_default_executor_runs_on_that_kind() {
     shutdown(&mut worker_guard.0, "worker");
     shutdown(&mut hub_guard.0, "hub");
 }
+
+/// Quote a path for a single-quoted shell word.
+fn shell_quote_path(path: &std::path::Path) -> String {
+    path.display().to_string().replace('\'', r"'\''")
+}
+
+/// A one-Slot Worker whose `process` Executor logs the Task ID it starts and then waits for a
+/// per-Task release file, so the test controls when its Slot is released.
+fn priority_worker_yaml(
+    hub_url: &str,
+    start_log: &std::path::Path,
+    release_dir: &std::path::Path,
+) -> String {
+    let document = r#"hub: 'HUB_URL'
+slots: 1
+capabilities: [shell]
+executors:
+  - kind: process
+    path: /bin/sh
+    args:
+      - -c
+      - |
+        task=""
+        while IFS= read -r line; do
+          case "$line" in
+            'Run myrlet context '*) task="${line#Run myrlet context }"; task="${task%.}" ;;
+          esac
+        done
+        printf '%s\n' "$task" >> 'START_LOG'
+        while [ ! -e 'RELEASE_DIR/'"$task" ]; do sleep 0.02; done
+"#;
+    document
+        .replace("HUB_URL", hub_url)
+        .replace("START_LOG", &shell_quote_path(start_log))
+        .replace("RELEASE_DIR", &shell_quote_path(release_dir))
+}
+
+fn submit_prioritized(
+    cli: &crate::harness::Cli<'_>,
+    key: &str,
+    title: &str,
+    capability: &str,
+    priority: &str,
+) -> String {
+    let created = cli.run(&[
+        "--json",
+        "submit",
+        "--idempotency-key",
+        key,
+        "--title",
+        title,
+        "--prompt",
+        "resilience",
+        "--capability",
+        capability,
+        "--priority",
+        priority,
+    ]);
+    assert_eq!(status(&created), "queued", "submit {key}: {created}");
+    created["id"].as_str().expect("id").to_owned()
+}
+
+fn started_tasks(log: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Regression for the slot-release priority inversion: with `low`, `normal`, and `high`
+/// queued on an offline one-Slot Worker, the Worker must claim strictly `high` -> `normal`
+/// -> `low` as each Slot is released, never letting a lower-priority wakeup jump ahead of a
+/// higher-priority Task that was queued when the Slot was busy.
+#[tokio::test]
+async fn slot_release_claims_a_multi_priority_queue_high_then_normal_then_low() {
+    let (hub_bin, worker_bin, cli_bin) = binaries();
+    let directory = tempfile::tempdir().expect("temp dir");
+    let home = directory.path().join("home");
+    protocol::ensure_private_dir(&home).expect("create home");
+    let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
+    let cli = cli(&cli_bin, &home, &hub_url);
+    register_capability(&cli, "shell");
+
+    let start_log = directory.path().join("starts.log");
+    let release_dir = directory.path().join("release");
+    protocol::ensure_private_dir(&release_dir).expect("release dir");
+
+    // Arrival order is low, normal, high while no Worker is online.
+    let low = submit_prioritized(&cli, "slot-low", "Low", "shell", "low");
+    let normal = submit_prioritized(&cli, "slot-normal", "Normal", "shell", "normal");
+    let high = submit_prioritized(&cli, "slot-high", "High", "shell", "high");
+    for id in [&low, &normal, &high] {
+        assert_eq!(show_status(&show(&cli, id)), "queued");
+    }
+
+    enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
+    protocol::write_private_file_atomic(
+        &home.join("worker/worker.yaml"),
+        priority_worker_yaml(&hub_url, &start_log, &release_dir).as_bytes(),
+    )
+    .expect("write worker.yaml");
+    run_cli_once(&cli_bin, &home, &["check", "config"]);
+    let mut worker_guard = spawn_daemon(
+        &worker_bin,
+        &[("MYRLET_HOME", home.to_str().unwrap()), SHARED_BOUNDARY],
+    );
+    poll("priority worker online", Duration::from_secs(10), || {
+        online(&cli)
+    });
+    clear_trust_gates(&cli);
+
+    // The free Slot claims the highest-priority Task first.
+    poll(
+        "high starts on the one Slot",
+        Duration::from_secs(15),
+        || (started_tasks(&start_log) == vec![high.clone()]).then_some(()),
+    );
+    assert_eq!(show_status(&show(&cli, &normal)), "queued");
+    assert_eq!(show_status(&show(&cli, &low)), "queued");
+
+    // Keep the Slot busy across several wakeup passes. A busy Worker must not accept a
+    // lower-priority hint; both lower-priority Tasks stay queued.
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert_eq!(started_tasks(&start_log), vec![high.clone()]);
+
+    // Interleaved release: freeing high must claim normal, the head of the claim order,
+    // before low even though low was also queued while the Slot was busy.
+    protocol::write_private_file_atomic(&release_dir.join(&high), b"release")
+        .expect("release high");
+    poll(
+        "normal starts after high releases the Slot",
+        Duration::from_secs(15),
+        || (started_tasks(&start_log).len() >= 2).then_some(()),
+    );
+    assert_eq!(
+        started_tasks(&start_log),
+        vec![high.clone(), normal.clone()]
+    );
+    assert_eq!(show_status(&show(&cli, &low)), "queued");
+
+    protocol::write_private_file_atomic(&release_dir.join(&normal), b"release")
+        .expect("release normal");
+    poll(
+        "low starts after normal releases the Slot",
+        Duration::from_secs(15),
+        || (started_tasks(&start_log).len() >= 3).then_some(()),
+    );
+    protocol::write_private_file_atomic(&release_dir.join(&low), b"release").expect("release low");
+
+    assert_eq!(
+        started_tasks(&start_log),
+        vec![high.clone(), normal.clone(), low.clone()],
+        "claims must follow the Hub's authoritative priority order"
+    );
+    poll("all priority Tasks finish", Duration::from_secs(15), || {
+        [&low, &normal, &high]
+            .iter()
+            .all(|id| finished(&cli, id).is_some())
+            .then_some(())
+    });
+
+    shutdown(&mut worker_guard.0, "worker");
+    shutdown(&mut hub_guard.0, "hub");
+}

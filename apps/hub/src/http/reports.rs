@@ -119,15 +119,24 @@ pub async fn report_lifecycle(
     body: Body,
 ) -> Result<Response, ApiError> {
     let wake = state.clone();
+    let released = state.clone();
     let response = worker_write(
         state,
         headers,
         body,
-        move |store, worker_id, request, now_ms| async move {
-            let task_id = ids::task_id(task_id)?;
-            Ok(store
-                .report_lifecycle(worker_id, task_id, request, now_ms)
-                .await?)
+        move |store, worker_id, request: protocol::LifecycleReport, now_ms| {
+            let released = released.clone();
+            async move {
+                let task_id = ids::task_id(task_id)?;
+                let finish = matches!(request.event, protocol::LifecycleEvent::Finish);
+                let result = store
+                    .report_lifecycle(worker_id, task_id, request, now_ms)
+                    .await?;
+                if finish {
+                    crate::wakeup::slot_released(&released);
+                }
+                Ok(result)
+            }
         },
     )
     .await?;

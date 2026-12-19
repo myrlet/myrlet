@@ -371,6 +371,14 @@ async fn eligibility_counts_configured_slots_even_with_an_active_claim() {
         eligibility.diagnostics.online_eligible_worker_count, 1,
         "the documented predicate is configured slots > 0, not live free capacity"
     );
+
+    // Wakeup scheduling separately observes the active claim: the 1-Slot Worker has no
+    // free Slot while the claim is held, so it is not a wakeup candidate.
+    let online: HashSet<WorkerId> = [worker()].into_iter().collect();
+    let workers = store.scheduling_workers(online).await.unwrap();
+    assert_eq!(workers.len(), 1);
+    assert_eq!(workers[0].active_claims, 1);
+    assert!(!workers[0].has_free_slot());
 }
 
 /// Two Workers each satisfy one of two required capabilities but neither satisfies both;
