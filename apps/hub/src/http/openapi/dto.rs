@@ -53,6 +53,10 @@ const NON_HTTP_WIRE_TYPES: &[(&str, &str)] = &[
         "compact Hub-local backup receipt in the local Admin CLI reply",
     ),
     (
+        "PruneSummary",
+        "compact Hub-local prune receipt in the local Admin CLI reply",
+    ),
+    (
         "CapabilityChangedPayload",
         "SSE/WS invalidation event payload",
     ),

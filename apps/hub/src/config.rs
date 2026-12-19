@@ -26,7 +26,7 @@ const SHUTDOWN_TIMEOUT_MS: u64 = 30_000;
 /// Redeemed or expired pairing codes are kept this long for debugging, then pruned.
 pub(crate) const PAIRING_CODE_RETENTION_MS: i64 = 24 * 60 * 60 * 1_000;
 /// `Idempotency-Key` rows are kept this long; no caller replays one this old.
-pub(crate) const IDEMPOTENCY_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
+pub(crate) const IDEMPOTENCY_RETENTION_MS: i64 = store::idempotency::RETENTION_MS;
 /// Abandoned, unconfirmed Artifact uploads are swept after this age; confirmed Artifacts
 /// never expire.
 pub(crate) const ARTIFACT_UPLOAD_RETENTION_MS: i64 = protocol::ARTIFACT_UPLOAD_RETENTION_MS;

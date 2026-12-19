@@ -69,6 +69,7 @@ pub mod lifecycle;
 pub mod messages;
 pub mod metrics;
 pub mod progress;
+pub mod prune;
 #[cfg(any(test, feature = "test-support"))]
 mod query_plan;
 pub mod reads;

@@ -16,6 +16,7 @@ mod local;
 mod mcp;
 mod password_pty;
 mod prompts;
+mod prune;
 mod restore;
 mod roles;
 mod schedules;

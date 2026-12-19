@@ -122,35 +122,19 @@ pub fn parse_since(raw: &str, now_ms: i64) -> Result<i64, String> {
     let digits_end = raw
         .find(|character: char| !character.is_ascii_digit())
         .unwrap_or(raw.len());
-    if digits_end > 0 {
-        if let Some(unit_ms) = duration_unit_ms(&raw[digits_end..]) {
-            let amount: u64 = raw[..digits_end]
-                .parse()
-                .map_err(|_| "since duration is too large".to_string())?;
-            if amount == 0 {
-                return Err("since duration must be positive".to_string());
+    if digits_end > 0 && crate::duration_unit_ms(&raw[digits_end..]).is_some() {
+        let duration_ms = crate::parse_positive_duration_ms(raw).map_err(|message| {
+            if message.contains("positive") {
+                "since duration must be positive".to_string()
+            } else {
+                "since duration is too large".to_string()
             }
-            let duration_ms = amount
-                .checked_mul(unit_ms)
-                .ok_or_else(|| "since duration is too large".to_string())?;
-            return Ok(now_ms.saturating_sub(i64::try_from(duration_ms).unwrap_or(i64::MAX)));
-        }
+        })?;
+        return Ok(now_ms.saturating_sub(i64::try_from(duration_ms).unwrap_or(i64::MAX)));
     }
     parse_rfc3339_ms(raw).map_err(|reason| {
         format!("since must be a positive duration such as 24h or an RFC3339 timestamp: {reason}")
     })
-}
-
-fn duration_unit_ms(unit: &str) -> Option<u64> {
-    match unit {
-        "ms" => Some(1),
-        "s" => Some(1_000),
-        "m" => Some(60_000),
-        "h" => Some(3_600_000),
-        "d" => Some(86_400_000),
-        "w" => Some(604_800_000),
-        _ => None,
-    }
 }
 
 fn parse_rfc3339_ms(raw: &str) -> Result<i64, &'static str> {

@@ -57,6 +57,11 @@ pub fn run_local_admin(
                 "a backup runs before the store writer; this path never handles it",
             ));
         }
+        LocalAdminCommand::Prune { .. } => {
+            return Err(StoreError::internal(
+                "a prune requires the archive root; this path never handles it",
+            ));
+        }
         LocalAdminCommand::WebPasswordCreate { verifier }
         | LocalAdminCommand::WebPasswordRotate { verifier } => {
             let create_only = matches!(command, LocalAdminCommand::WebPasswordCreate { .. });

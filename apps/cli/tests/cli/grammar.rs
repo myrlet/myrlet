@@ -56,6 +56,8 @@ fn label(command: &Command) -> &'static str {
         Command::Show(ShowCommand::Policy) => "show policy",
         Command::Download(_) => "download",
         Command::Backup { .. } => "backup",
+        Command::Prune { dry_run: false, .. } => "prune",
+        Command::Prune { dry_run: true, .. } => "prune --dry-run",
         Command::Restore { .. } => "restore",
         Command::Export(_) => "export",
         Command::Create(CreateCommand::Task { .. }) => "create task",
@@ -421,6 +423,11 @@ fn every_command_parses_to_its_operation() {
         (&["unlink", "R1DX502S605EFK24", "link_1"], "unlink"),
         (&["done", "R1DX502S605EFK24"], "done"),
         (&["login"], "login"),
+        (&["prune", "--local", "--older-than", "30d"], "prune"),
+        (
+            &["prune", "--local", "--older-than", "24h", "--dry-run"],
+            "prune --dry-run",
+        ),
         (
             &[
                 "restore",

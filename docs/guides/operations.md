@@ -109,7 +109,7 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 
 Hub and Worker log to `stdout`/`stderr` for the supervisor (`systemd`, `launchd`, Docker). The layout and file permissions are owned by [Storage, configuration, and runtime state](../architecture/storage.md#data-root-myrlet_home).
 
-To retain or inspect a Space before cleanup, `myrlet export --space <id> --output <path>` writes a read-only JSONL or Markdown summary of its Tasks, Rounds, Usage, Links, Space Chat, and Inbox summary without credentials. `myrlet backup --local --output <path.tar.gz>` archives the Hub database snapshot, configuration, Archives, and Artifacts with a SHA-256 manifest; see [Backup and recovery](backup-and-recovery.md#back-up-the-hub-database-and-artifacts).
+To retain or inspect a Space before cleanup, `myrlet export --space <id> --output <path>` writes a read-only JSONL or Markdown summary of its Tasks, Rounds, Usage, Links, Space Chat, and Inbox summary without credentials. `myrlet backup --local --output <path.tar.gz>` archives the Hub database snapshot, configuration, Archives, and Artifacts with a SHA-256 manifest; see [Backup and recovery](backup-and-recovery.md#back-up-the-hub-database-and-artifacts). To reclaim space from old terminal Task archives and expired idempotency keys without deleting Task metadata, use `myrlet prune --local --older-than <duration> [--dry-run]`; see [Backup and recovery — Prune old Task archives](backup-and-recovery.md#prune-old-task-archives-and-expired-idempotency-keys).
 
 ## Drain and shutdown
 

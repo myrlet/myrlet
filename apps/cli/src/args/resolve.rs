@@ -53,6 +53,23 @@ impl Verb {
                 }
                 Ok(Command::Backup { output })
             }
+            Self::Prune {
+                older_than,
+                dry_run,
+                local,
+            } => {
+                if !local {
+                    return Err(resource::require_local("prune"));
+                }
+                let older_than_ms = protocol::parse_positive_duration_ms(&older_than)
+                    .map_err(|message| usage(format!("--older-than: {message}")))?;
+                let older_than_ms =
+                    i64::try_from(older_than_ms).map_err(|_| usage("--older-than is too large"))?;
+                Ok(Command::Prune {
+                    older_than_ms,
+                    dry_run,
+                })
+            }
             Self::Restore {
                 input,
                 target,

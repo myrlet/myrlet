@@ -109,7 +109,7 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 
 Hub 和 Worker 把日志写入 `stdout`/`stderr`，交给 supervisor（`systemd`、`launchd`、Docker）。布局和文件权限由[存储、配置与运行时状态](../../architecture/storage.md#data-root-myrlet_home)定义。
 
-要在清理前留存或检查某个 Space，`myrlet export --space <id> --output <path>` 会写出只读 JSONL 或 Markdown 摘要，包含该 Space 的 Tasks、Rounds、Usage、Links、Space Chat 与 Inbox 摘要且不含凭据。`myrlet backup --local --output <path.tar.gz>` 会归档 Hub 数据库快照、配置、Archive 与 Artifact 及 SHA-256 清单；参见[备份与恢复](backup-and-recovery.md#备份-hub-数据库与-artifact)。
+要在清理前留存或检查某个 Space，`myrlet export --space <id> --output <path>` 会写出只读 JSONL 或 Markdown 摘要，包含该 Space 的 Tasks、Rounds、Usage、Links、Space Chat 与 Inbox 摘要且不含凭据。`myrlet backup --local --output <path.tar.gz>` 会归档 Hub 数据库快照、配置、Archive 与 Artifact 及 SHA-256 清单；参见[备份与恢复](backup-and-recovery.md#备份-hub-数据库与-artifact)。若要在不删除任务元数据的情况下回收旧终态任务归档与过期幂等键占用的空间，可使用 `myrlet prune --local --older-than <duration> [--dry-run]`；参见[备份与恢复 — 清理旧任务归档与过期幂等键](backup-and-recovery.md#清理旧任务归档与过期幂等键)。
 
 ## Drain 与关闭
 
