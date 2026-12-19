@@ -51,6 +51,12 @@ const inlineComponents = {
 export default function ResultMarkdown({ markdown, onSections, onCopyText, renderText, compactGitHubLinks }: ResultMarkdownProps) {
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    const tables = root.current?.querySelectorAll<HTMLElement>(".result-table-scroll");
+    const update = (node: HTMLElement) => node.dataset.scrollEnd = node.scrollLeft + node.clientWidth >= node.scrollWidth - 2 ? "true" : "false";
+    const cleanups = Array.from(tables ?? [], node => { update(node); const fn = () => update(node); node.addEventListener("scroll", fn, { passive: true }); return () => node.removeEventListener("scroll", fn); });
+    return () => cleanups.forEach(cleanup => cleanup());
+  }, [markdown]);
+  useEffect(() => {
     if (onSections && root.current) {
       const headings = Array.from(root.current.querySelectorAll<HTMLElement>(":scope > :is(h1,h2,h3)"));
       for (const level of ["H1", "H2", "H3"]) {

@@ -686,7 +686,7 @@ it("weights all reported steps and refuses partial or invalid estimates", () => 
 });
 
 it("switches overview and open-round detail only outside the balanced zoom range", () => {
-  expect([.6, .749, .75, 1, 1.15, 1.151, 1.3].map(densityFor)).toEqual([
+  expect([.5, .549, .55, 1, 1.15, 1.151, 1.3].map(densityFor)).toEqual([
     "compact", "compact", "regular", "regular", "detail", "expanded", "expanded",
   ]);
 });

@@ -485,3 +485,14 @@
 .docs-pane .drawer-tools[role="group"] { border-bottom: 1px solid var(--border-subtle); }
 .docs-pane .drawer-tools[role="group"] button { border: 0; border-radius: 0; border-bottom: 2px solid transparent; background: transparent; }
 .docs-pane .drawer-tools[role="group"] button[aria-pressed="true"] { border-bottom-color: var(--accent); color: var(--accent); background: transparent; }
+.chat-routes { border-bottom: 1px solid var(--border-subtle); padding-block: 8px 6px; }
+.chat-routes button { padding: 3px 8px; border-radius: 4px; }
+.chat-routes button:hover { background: var(--bg-hover); }
+.chat-routes button::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--status-idle-fg); flex: none; }
+.chat-routes button[data-status="running"]::before { background: var(--status-running-fg); }
+.chat-routes button[data-status="held"], .chat-routes button[data-status="queued"]::before { background: var(--status-queued-fg); }
+.chat-message { padding: 14px 18px; border-inline-start: 2px solid transparent; }
+.chat-message[data-status="approved"], .chat-message[data-status="merged"] { border-inline-start-color: var(--status-idle-fg); }
+.chat-message[data-status="changes-requested"], .chat-message[data-status="blocked"] { border-inline-start-color: var(--status-queued-fg); }
+.chat-message[data-status="review-requested"] { border-inline-start-color: var(--status-running-fg); }
+.chat-message .chat-pr, .chat-message .chat-sha { font-family: var(--font-mono); }

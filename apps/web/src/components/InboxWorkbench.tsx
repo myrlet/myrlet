@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, 
 import { ArrowLeft, ArrowUpRight, ChevronDown, ListFilter, Mail, MailOpen } from "lucide-react";
 import type { AnswerInboxRequest, InboxMessage, SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { formatCompactDateTime, formatTimestamp } from "../format";
-import { compactInboxPreview } from "../model/triage";
+import { compactInboxPreview, inboxSemantic } from "../model/triage";
 import { workerOsFamily } from "../model/workerInventory";
 import { workerLabel } from "../model/workerPresence";
 import type { useInbox } from "../state/useInbox";
@@ -116,6 +116,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, foc
     </>;
   }
   const previews = useMemo(() => messages.map(message => compactInboxPreview(message.markdown)), [messages]);
+  const semantic = current ? inboxSemantic(current.markdown) : { semantic: null, markdown: "" };
   const busy = marker !== null && !marker.error;
   const decisionBusy = decisionAction != null && !decisionAction.error;
   const unread = current?.readAtMs === null;
@@ -271,6 +272,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, foc
                 tabIndex={message.id === current.id ? 0 : -1}
                 data-unread={message.readAtMs === null || undefined}
                 data-decision={dState ?? undefined}
+                data-semantic={inboxSemantic(message.markdown).semantic ?? undefined}
                 onClick={() => select(message.id)}>
                 <span className="inbox-sender truncate" title={title}>{title}</span>
                 <time className="tabular" title={formatTimestamp(message.createdAtMs)}>{formatCompactDateTime(message.createdAtMs)}</time>
@@ -287,7 +289,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, foc
             {error === "more" && <p role="alert" className="text-muted">Could not load older messages.</p>}
             {more}
           </nav>
-          <article key={current.id} className="inbox-reader" aria-label="Message">
+          <article key={current.id} className="inbox-reader" data-semantic={semantic.semantic ?? undefined} aria-label="Message">
             <header>
               <button type="button" className="inbox-task" title={current.taskId}
                 aria-label={`Open task ${taskTitle(current.taskId)}`} onClick={() => onOpenTask(current.taskId)}>
@@ -328,7 +330,8 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, foc
               onKeyDown={event => {
                 if (event.key === "ArrowUp" || event.key === "ArrowDown") event.stopPropagation();
               }}>
-              <MarkdownText compactGitHubLinks markdown={current.markdown} />
+              <div className="inbox-semantic-label" data-semantic={semantic.semantic ?? undefined}>{semantic.semantic && semantic.semantic.replace(/^./, c => c.toUpperCase())}</div>
+              <MarkdownText compactGitHubLinks markdown={semantic.markdown} />
               {current.decision && (
                 <section className="inbox-decision-panel" aria-label="Decision request">
                   {current.answer ? (

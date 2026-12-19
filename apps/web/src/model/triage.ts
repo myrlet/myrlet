@@ -172,9 +172,18 @@ export function githubLabel(href: string) {
 }
 
 export function compactInboxPreview(markdown: string) {
-  const [heading, body] = markdownParagraphs(markdown);
+  const clean = inboxSemantic(markdown).markdown;
+  const [heading, body] = markdownParagraphs(clean);
   return [heading, body].filter(Boolean).join(" · ")
     .replace(/\b([a-f0-9]{7})[a-f0-9]{33}\b/gi, "$1")
     .replace(/https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|issues)\/\d+\b(?:[/?#][\w./?=#&%-]*)?/gi,
-      url => githubLabel(url) ?? url).slice(0, 240);
+      url => githubLabel(url) ?? url).replace(/\bPR\s+PR\s+#/gi, "PR #").slice(0, 240);
+}
+
+export type InboxSemantic = "merged" | "blocked" | "decision" | "failed" | null;
+export function inboxSemantic(markdown: string) {
+  const match = /^\s*\[([a-z-]+)\]\s*/i.exec(markdown);
+  const raw = match?.[1].toLowerCase();
+  const semantic: InboxSemantic = raw === "merged" || raw === "blocked" || raw === "decision" || raw === "failed" ? raw : null;
+  return { semantic, markdown: semantic ? markdown.slice(match![0].length) : markdown };
 }

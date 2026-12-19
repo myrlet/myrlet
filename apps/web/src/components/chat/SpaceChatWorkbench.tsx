@@ -36,7 +36,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, workers, canPost, feed,
     const deliveries = msg.deliveries.map(d => ({ ...d, ...chatTarget(msg, d.target, tasks) }));
     return { msg, task, deliveries, header: chatHeader(msg.markdown) };
   }), [feed.messages, tasks]);
-  const routes = new Map<string, { from: string; to: string; id: string; pr?: string }>();
+  const routes = new Map<string, { from: string; to: string; id: string; pr?: string; status?: string }>();
   for (let n = messages.length - 1; n >= 0 && routes.size < 3; n--) {
     const { task, deliveries, header } = messages[n];
     if (!task) continue;
@@ -44,7 +44,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, workers, canPost, feed,
       if (routes.size === 3) break;
       if (d.outcome !== "appended" || !d.task || isTaskTerminal(d.task)) continue;
       const key = `${task.id}/${d.task.id}`;
-      if (!routes.has(key)) routes.set(key, { from: chatTaskName(task), to: d.label, id: d.task.id, pr: header.pr });
+      if (!routes.has(key)) routes.set(key, { from: chatTaskName(task), to: d.label, id: d.task.id, pr: header.pr, status: d.task.status });
     }
   }
   const visible = messages.filter(({ task, deliveries, header }) => filter === "All" || (filter === "Handoffs"
@@ -106,7 +106,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, workers, canPost, feed,
     actions={<button className="icon-button" aria-label="Refresh Space Chat" disabled={feed.busy || !spaceId} onClick={() => void feed.load()}><RefreshCw size={14} /></button>}>
     {feed.error && <p role="status" className="hub-empty-hint">{feed.error}</p>}
     {!!routes.size && <nav className="chat-routes" aria-label="Recent handoffs">
-      {[...routes].map(([key, route]) => <button key={key} onClick={() => onOpenTask(route.id)} aria-pressed={route.id === selected}>
+      {[...routes].map(([key, route]) => <button key={key} data-status={route.status} onClick={() => onOpenTask(route.id)} aria-pressed={route.id === selected}>
         <span>{route.from}</span> → <strong>{route.to}</strong>{route.pr && <small>PR #{route.pr}</small>}
       </button>)}
     </nav>}
@@ -129,7 +129,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, workers, canPost, feed,
           const destination = recipient?.task;
           const prose = destination && recipient && body.startsWith(`@${recipient.target} `) ? body.slice(recipient.target.length + 2) : body;
           const timestamp = formatCompactDateTime(msg.createdAtMs);
-          return <article key={msg.id} className="chat-message">
+          return <article key={msg.id} className="chat-message" data-status={status ?? undefined}>
             <header className="chat-msg-header">
               {task && !isTaskTerminal(task)
                 ? <button className="chat-link chat-sender truncate" title={`${sender} · ${task.title}`} onClick={() => onOpenTask(task.id)}>{sender}</button>

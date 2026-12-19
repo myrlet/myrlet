@@ -302,3 +302,14 @@
 .inbox-list button[data-decision="pending"] { box-shadow: inset 2px 0 var(--status-cancelled-fg); }
 .inbox-list button[data-decision="pending"]::before { display: none; }
 .inbox-content .github-ref { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.inbox-list button[data-semantic] { border-inline-start: 2px solid var(--semantic-color, transparent); padding-inline-start: calc(var(--space-5) - 2px); }
+.inbox-list button[data-semantic="merged"], .inbox-reader[data-semantic="merged"] { --semantic-color: var(--status-idle-fg); }
+.inbox-list button[data-semantic="blocked"], .inbox-reader[data-semantic="blocked"] { --semantic-color: var(--status-queued-fg); }
+.inbox-list button[data-semantic="decision"], .inbox-reader[data-semantic="decision"] { --semantic-color: var(--status-running-fg); }
+.inbox-list button[data-semantic="failed"], .inbox-reader[data-semantic="failed"] { --semantic-color: var(--status-cancelled-fg); }
+.inbox-reader[data-semantic] { border-inline-start: 2px solid var(--semantic-color); }
+.inbox-semantic-label { display: inline-flex; align-items: center; gap: 5px; margin-bottom: 8px; color: var(--semantic-color, transparent); font-size: var(--type-meta); font-weight: 600; }
+.inbox-semantic-label:empty { display: none; }
+.inbox-semantic-label::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.inbox-list button[data-decision="pending"] { background: color-mix(in srgb, var(--status-queued-bg) 55%, transparent); }
+.inbox-list button[data-unread] .inbox-preview { color: var(--text-primary); }

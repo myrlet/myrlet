@@ -411,7 +411,7 @@ export function TaskListPanel({
                         </span>
                         <span className="list-panel-slot-steps" title={model.progress.ariaText}>
                           {model.progress.knownSteps > 0 ? <>
-                            <i className="list-step-bar" aria-hidden><b style={{ width: `${Math.min(100, model.progress.completedSteps / model.progress.knownSteps * 100)}%` }} /></i>
+                            <i className={`list-step-bar${(model.status === "finished" || (model.status === "idle" && model.progress.knownSteps > 0 && model.progress.completedSteps === model.progress.knownSteps)) ? " list-step-bar-done" : ""}`} aria-hidden><b style={{ width: `${Math.min(100, model.progress.completedSteps / model.progress.knownSteps * 100)}%` }} /></i>
                             <span>{progress}</span>
                           </> : "—"}
                           {progress && <span className="visually-hidden"> steps</span>}

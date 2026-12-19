@@ -22,7 +22,7 @@ export const WHEEL_ZOOM_FACTOR = 1.12;
 export const DRAG_THRESHOLD = 5;
 const SNAP_STEP = 12;
 
-const COMPACT_SCALE = 0.75;
+const COMPACT_SCALE = 0.55;
 export const MINIMAP_WIDTH = 176;
 export const MINIMAP_HEIGHT = 112;
 /** Inset that keeps minimap cards and the viewport rectangle off the frame. */

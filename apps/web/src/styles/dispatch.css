@@ -242,3 +242,9 @@
 .atlas-stage[data-low-zoom] .atlas-node .triage-footer:has(.review-label) .triage-swap:last-child { flex: 0 1 auto; }
 .atlas-stage[data-dense] .atlas-node .triage-footer:has(.review-label) .triage-swap:last-child { min-width: 0; flex: none; }
 .atlas-stage[data-dense] .atlas-node .triage-footer:has(.review-label) .triage-actions { max-width: none; }
+.atlas-cluster-left .atlas-cluster-row { border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--bg-surface) 82%, transparent); backdrop-filter: blur(14px); box-shadow: 0 8px 24px -20px rgb(0 0 0 / 35%); }
+.atlas-cluster-left .atlas-pill-btn[aria-pressed="true"] { color: var(--accent); background: var(--bg-selected); }
+.atlas-group-frame[data-ended][data-collapsed="true"] { border-bottom: 1px solid var(--border-subtle); }
+.atlas-group-frame[data-ended][data-collapsed="true"] .atlas-group-head:hover { background: var(--bg-hover); }
+.atlas-group-frame[data-ended][data-collapsed="true"] .atlas-group-head .atlas-rollup { margin-left: 18px; }
+.list-step-bar-done b { background: var(--status-idle-fg); }
