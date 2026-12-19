@@ -473,3 +473,7 @@
 .workspace-stage > .workspace-drawer { border-inline-start: 1px solid var(--border-subtle); box-shadow: -18px 0 36px -28px rgb(0 0 0 / 30%); }
 .chat-message, .chat-msg-header :is(.chat-sender, .chat-pr, .chat-sha, .chat-status), .chat-pr, .chat-sha { border-radius: 0; background: transparent; }
 .chat-message:hover { background: color-mix(in srgb, var(--bg-hover) 55%, transparent); }
+
+.docs-pane .drawer-tools[role="group"] { border-bottom: 1px solid var(--border-subtle); }
+.docs-pane .drawer-tools[role="group"] button { border: 0; border-radius: 0; border-bottom: 2px solid transparent; background: transparent; }
+.docs-pane .drawer-tools[role="group"] button[aria-pressed="true"] { border-bottom-color: var(--accent); color: var(--accent); background: transparent; }

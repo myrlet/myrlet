@@ -973,3 +973,5 @@
 .worker-card .triage-footer { border-top: 1px solid var(--border-subtle); padding-top: 8px; }
 .worker-section-body { padding-block: 0 18px; }
 .worker-section { margin-block: 0 20px; }
+
+.worker-slots-view > .worker-cluster { border-bottom: 1px solid var(--border-subtle); background: transparent; }

@@ -289,3 +289,12 @@
   .inbox-content { margin-top: var(--space-1); }
   .inbox-reader .result-markdown { padding-top: var(--space-2); }
 }
+
+/* Inbox is a message stream with one decision surface, not a stack of cards. */
+.inbox-list { padding: 0; }
+.inbox-list button { border-radius: 0; border-bottom: 1px solid var(--border-subtle); padding-inline-start: 16px; }
+.inbox-list button[data-unread]::before { width: 2px; height: 28px; border-radius: 0; inset: 50% auto auto 0; transform: translateY(-50%); background: var(--accent); }
+.inbox-list button[aria-current] { background: var(--bg-hover); }
+.inbox-decision-panel { border: 0; border-top: 1px solid var(--border-default); border-radius: 0; background: transparent; padding-inline: 0; }
+.inbox-choice-btn { border: 0; border-bottom: 1px solid var(--border-subtle); border-radius: 0; background: transparent; padding-inline: 0; }
+.inbox-choice-btn[data-selected="true"] { border-color: var(--accent); background: transparent; color: var(--accent); }
