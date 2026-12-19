@@ -31,6 +31,7 @@ mod prompts;
 mod restore;
 mod roles;
 mod schedules;
+mod search;
 mod setup;
 mod spaces;
 mod tasks;
@@ -333,6 +334,12 @@ async fn run_hub<W: Write>(
             space_id,
             since,
         } => setup::stats(client, usage, space_id, since, json, stdout).await,
+        Command::Search {
+            query,
+            space_id,
+            kind,
+            limit,
+        } => search::execute(client, query, space_id, kind, limit, json, stdout).await,
         Command::Watch {
             limit,
             targets,

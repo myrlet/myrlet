@@ -423,6 +423,29 @@ impl Verb {
                     since,
                 })
             }
+            Self::Search {
+                query,
+                space,
+                kind,
+                limit,
+            } => {
+                let query = query.trim().to_owned();
+                if query.is_empty() {
+                    return Err(usage("search query must not be blank"));
+                }
+                if query.len() > protocol::MAX_SEARCH_QUERY_BYTES {
+                    return Err(usage(format!(
+                        "search query must be at most {} bytes",
+                        protocol::MAX_SEARCH_QUERY_BYTES
+                    )));
+                }
+                Ok(Command::Search {
+                    query,
+                    space_id: space,
+                    kind,
+                    limit,
+                })
+            }
             Self::Context(task) => local(LocalCommand::Context {
                 task_id: TaskId::new(task.task_id)
                     .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
