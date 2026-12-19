@@ -615,7 +615,8 @@ async fn worker_ordering_is_invariant_to_unreadable_space_rows() {
 #[tokio::test]
 async fn prune_vacuum_keeps_search_aligned_and_excludes_inbox_only() {
     let dir = tempfile::tempdir().unwrap();
-    let store = HubStore::open(&dir.path().join("hub").join("hub.sqlite")).unwrap();
+    let db_path = dir.path().join("hub").join("hub.sqlite");
+    let store = HubStore::open(&db_path).unwrap();
     let admin = Coordinator::Admin;
 
     let task = submit_at(
@@ -645,11 +646,41 @@ async fn prune_vacuum_keeps_search_aligned_and_excludes_inbox_only() {
         .await
         .unwrap();
 
-    // Retention pruning runs VACUUM on a file-backed Hub and then rebuilds the search index.
+    // Simulate rowid renumbering without firing the search triggers, then run retention
+    // pruning, which records the pending marker before VACUUM and rebuilds transactionally.
+    store
+        .execute_test_sql(
+            "UPDATE tasks SET rowid = rowid + 100; \
+             UPDATE messages SET rowid = rowid + 100; \
+             UPDATE documents SET rowid = rowid + 100;"
+                .to_owned(),
+        )
+        .await
+        .unwrap();
     store
         .prune(24 * 60 * 60 * 1_000, false, T0 + 31 * 24 * 60 * 60 * 1_000)
         .await
         .unwrap();
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    let pending: i64 = conn
+        .query_row(
+            "SELECT rebuild_pending FROM search_state WHERE singleton = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(pending, 0, "prune must clear the pending-rebuild marker");
+    let leaked: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM message_search WHERE message_search MATCH 'inbox'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        leaked, 0,
+        "inbox_only tokens must be absent from the underlying FTS index"
+    );
 
     let tasks = store
         .search(

@@ -96,7 +96,10 @@ fn prune(
     tx.commit()?;
 
     if hub_dir.is_some() {
+        crate::schema::mark_search_rebuild_pending(conn)?;
         reclaim_sqlite(conn)?;
+        crate::schema::finish_search_rebuild(conn)?;
+        checkpoint_truncate(conn)?;
     }
     let database_bytes_after = hub_dir.map_or(0, sqlite_disk_bytes);
     let database_freed = database_bytes_before.saturating_sub(database_bytes_after);
@@ -186,8 +189,8 @@ fn sqlite_disk_bytes(hub_dir: &Path) -> u64 {
         .sum()
 }
 
-fn reclaim_sqlite(conn: &Connection) -> Result<(), StoreError> {
-    let ignore_busy = |error: rusqlite::Error| match &error {
+fn ignore_busy(error: rusqlite::Error) -> Result<(), rusqlite::Error> {
+    match &error {
         rusqlite::Error::SqliteFailure(code, _)
             if matches!(
                 code.code,
@@ -197,14 +200,20 @@ fn reclaim_sqlite(conn: &Connection) -> Result<(), StoreError> {
             Ok(())
         }
         _ => Err(error),
-    };
+    }
+}
+
+fn reclaim_sqlite(conn: &Connection) -> Result<(), StoreError> {
     conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))
         .or_else(ignore_busy)?;
     match conn.execute_batch("VACUUM") {
         Ok(()) => {}
         Err(error) => ignore_busy(error)?,
     }
-    crate::schema::rebuild_search_index(conn)?;
+    Ok(())
+}
+
+fn checkpoint_truncate(conn: &Connection) -> Result<(), StoreError> {
     conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
         .or_else(ignore_busy)?;
     Ok(())
