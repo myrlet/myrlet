@@ -37,7 +37,10 @@ struct ResumeState {
     /// Last contiguous position whose event checks completed and whose matches are included.
     decision_after: u64,
     decision_epoch: Option<String>,
+    /// Sticky warning recorded as soon as the pump receives any resync hint.
     resync_required: bool,
+    /// Latest resync marker received by the pump, even before it is consumed.
+    received_resync: Option<(u64, String)>,
 }
 
 /// Background event-stream reader with separate transport and decision cursors.
@@ -58,6 +61,7 @@ impl EventResume {
             decision_after: after_event,
             decision_epoch: None,
             resync_required: false,
+            received_resync: None,
         }));
         let (tx, rx) = mpsc::channel(256);
         let task = tokio::spawn(pump(client, tx, state.clone()));
@@ -93,9 +97,15 @@ impl EventResume {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         if event.kind == EVENT_RESYNC_REQUIRED {
             state.resync_required = true;
+            state.received_resync = None;
         }
         state.decision_after = event.event_seq;
         state.decision_epoch = Some(event.epoch_id.clone());
+    }
+
+    fn decision_position(&self) -> (u64, Option<String>) {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        (state.decision_after, state.decision_epoch.clone())
     }
 
     fn decision_cursor(&self) -> (u64, Option<String>, bool) {
@@ -105,6 +115,18 @@ impl EventResume {
             state.decision_epoch.clone(),
             state.resync_required,
         )
+    }
+
+    /// Absorb a pump-recorded resync marker when the message channel has not yielded it yet.
+    fn absorb_received_resync(&mut self) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let Some((event_seq, epoch_id)) = state.received_resync.take() else {
+            return false;
+        };
+        state.resync_required = true;
+        state.decision_after = event_seq;
+        state.decision_epoch = Some(epoch_id);
+        true
     }
 
     /// Sleep for `delay` or until the next stream message arrives, whichever comes first.
@@ -142,6 +164,9 @@ impl Drop for EventResume {
 pub(super) struct ResumeDriver {
     resume: Option<EventResume>,
     pending: Option<HubStreamEvent>,
+    /// Safe decision position held while acknowledged work (for example a slow Chat scan)
+    /// is still unfinished; decoration reports this instead of advancing across the gap.
+    held: Option<(u64, Option<String>)>,
 }
 
 impl ResumeDriver {
@@ -149,7 +174,31 @@ impl ResumeDriver {
         Self {
             resume: after_event.map(|seq| EventResume::spawn(client.clone(), seq)),
             pending: None,
+            held: None,
         }
+    }
+
+    pub(super) fn enabled(&self) -> bool {
+        self.resume.is_some()
+    }
+
+    /// Hold the decision cursor at the current safe position before acknowledging an event
+    /// whose related background work is still in progress.
+    pub(super) fn hold_cursor(&mut self) {
+        if self.held.is_some() {
+            return;
+        }
+        if let Some(resume) = &self.resume {
+            self.held = Some(resume.decision_position());
+        }
+    }
+
+    pub(super) fn release_cursor(&mut self) {
+        self.held = None;
+    }
+
+    pub(super) fn is_holding(&self) -> bool {
+        self.held.is_some()
     }
 
     /// The next unclassified event, auto-acknowledging position-only `resyncRequired` hints.
@@ -161,7 +210,10 @@ impl ResumeDriver {
         loop {
             let message = resume.try_recv()?;
             match message {
-                ResumeMessage::Resync(event) => resume.acknowledge(&event),
+                ResumeMessage::Resync(event) => {
+                    self.held = None;
+                    resume.acknowledge(&event);
+                }
                 ResumeMessage::Event(event) => {
                     self.pending = Some(event.clone());
                     return Some(event);
@@ -179,10 +231,6 @@ impl ResumeDriver {
         }
     }
 
-    pub(super) fn pending_event(&self) -> Option<&HubStreamEvent> {
-        self.pending.as_ref()
-    }
-
     pub(super) async fn pause(
         &mut self,
         deadline: Option<Instant>,
@@ -194,11 +242,32 @@ impl ResumeDriver {
         }
     }
 
-    pub(super) fn decorate(&self, mut decision: WatchDecision) -> WatchDecision {
+    /// Consume any leading position-only resync marker before final decoration, without
+    /// advancing past an unresolved ordinary frame held at the front.
+    fn finalize_cursor(&mut self) {
+        if self.pending.is_none() {
+            let _ = self.front_event();
+        }
+        if self.pending.is_none() {
+            if let Some(resume) = self.resume.as_mut() {
+                if resume.absorb_received_resync() {
+                    self.held = None;
+                }
+            }
+        }
+    }
+
+    pub(super) fn decorate(&mut self, mut decision: WatchDecision) -> WatchDecision {
+        self.finalize_cursor();
         if let Some(resume) = &self.resume {
             let (event_seq, epoch_id, resync_required) = resume.decision_cursor();
-            decision.event_seq = Some(event_seq);
-            decision.epoch_id = epoch_id;
+            if let Some((held_seq, held_epoch)) = self.held.clone() {
+                decision.event_seq = Some(held_seq);
+                decision.epoch_id = held_epoch;
+            } else {
+                decision.event_seq = Some(event_seq);
+                decision.epoch_id = epoch_id;
+            }
             decision.resync_required = resync_required;
         }
         decision
@@ -244,6 +313,10 @@ async fn pump(client: Client, tx: mpsc::Sender<ResumeMessage>, state: Arc<Mutex<
                         let mut state = state.lock().unwrap_or_else(|error| error.into_inner());
                         state.transport_after = event.event_seq;
                         state.transport_epoch = Some(event.epoch_id.clone());
+                        if resync {
+                            state.resync_required = true;
+                            state.received_resync = Some((event.event_seq, event.epoch_id.clone()));
+                        }
                     }
                     let message = if resync {
                         ResumeMessage::Resync(event)
@@ -480,12 +553,13 @@ impl ResumeInboxScan {
         };
         let mut reached_older = false;
         for message in page.messages {
-            let older_than_since = message.created_at_ms < self.since_ms;
-            let not_newer_than_boundary = self
-                .boundary
-                .as_ref()
-                .is_some_and(|cursor| !inbox_is_newer(&message, cursor));
-            if older_than_since || not_newer_than_boundary {
+            // An explicit resume cursor is the complete boundary; otherwise scan from the
+            // event timestamp back to the beginning of the Inbox.
+            let past_boundary = match &self.boundary {
+                Some(cursor) => !inbox_is_newer(&message, cursor),
+                None => message.created_at_ms < self.since_ms,
+            };
+            if past_boundary {
                 reached_older = true;
                 break;
             }

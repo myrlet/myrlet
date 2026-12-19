@@ -13,6 +13,7 @@ mod export;
 mod grammar;
 mod inbox;
 mod local;
+mod mcp;
 mod password_pty;
 mod prompts;
 mod roles;

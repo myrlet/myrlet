@@ -62,6 +62,31 @@ fn deadline_attention_decision(inbox: &mut InboxWatch, chats: &mut ChatWatch) ->
     WatchDecision::matched_attention(Vec::new(), messages, cursor, chat_mentions, Vec::new())
 }
 
+/// Attention decision shared by the CLI wait and the MCP tool.
+pub(crate) async fn decision(
+    client: &Client,
+    space: Option<SpaceId>,
+    timeout_seconds: Option<u64>,
+) -> Result<WatchDecision, CliError> {
+    let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
+    run_attention(client, space, None, deadline).await
+}
+
+async fn run_attention(
+    client: &Client,
+    space: Option<SpaceId>,
+    after_event: Option<u64>,
+    deadline: Option<Instant>,
+) -> Result<WatchDecision, CliError> {
+    let mut resume = ResumeDriver::spawn(client, after_event);
+    let result = match wait_attention(client, space, deadline, &mut resume).await {
+        Ok(decision) => Ok(decision),
+        Err(CliError::Timeout) => Ok(WatchDecision::timeout(Vec::new())),
+        Err(error) => Err(error),
+    };
+    result.map(|decision| resume.decorate(decision))
+}
+
 /// Attention wait: block until any high-signal Owner event is observed.
 pub(super) async fn watch_attention<W: Write>(
     client: &Client,
@@ -72,40 +97,45 @@ pub(super) async fn watch_attention<W: Write>(
     stdout: &mut W,
 ) -> Result<(), CliError> {
     let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
-    let mut resume = ResumeDriver::spawn(client, after_event);
-    let result = match wait_attention(client, space, deadline, &mut resume).await {
-        Ok(decision) => Ok(decision),
-        Err(CliError::Timeout) => Ok(WatchDecision::timeout(Vec::new())),
-        Err(error) => Err(error),
-    }
-    .map(|decision| resume.decorate(decision));
+    let result = run_attention(client, space, after_event, deadline).await;
     finish_wait(result, Vec::new(), json, stdout).await
 }
 
-/// Pending asynchronous work for the one unclassified `inbox.changed` resume event.
+/// Resume-scan state accumulated while walking replayed `inbox.changed` signals.
 #[derive(Default)]
 struct AttentionResumeState {
     position: Option<(u64, String)>,
     inbox_scan: Option<ResumeInboxScan>,
-    inbox_complete: Option<Vec<InboxMessage>>,
     chat_armed: bool,
+    confirmed: Vec<InboxMessage>,
+    /// Whether one bounded poll should be allowed before reporting confirmed signals while
+    /// a Chat resume scan is still incomplete.
+    must_poll: bool,
 }
 
 impl AttentionResumeState {
     fn for_event(&mut self, event_seq: u64, epoch_id: &str) {
         let position = (event_seq, epoch_id.to_owned());
         if self.position.as_ref() != Some(&position) {
-            *self = Self {
-                position: Some(position),
-                ..Self::default()
-            };
+            self.position = Some(position);
+            self.inbox_scan = None;
+            self.chat_armed = false;
         }
     }
 
-    fn confirmed_messages(&self) -> Vec<InboxMessage> {
-        if let Some(messages) = &self.inbox_complete {
-            return messages.clone();
+    fn add_confirmed(&mut self, messages: Vec<InboxMessage>) {
+        for message in messages {
+            if !self
+                .confirmed
+                .iter()
+                .any(|existing| existing.id == message.id)
+            {
+                self.confirmed.push(message);
+            }
         }
+    }
+
+    fn partial_messages(&self) -> Vec<InboxMessage> {
         self.inbox_scan
             .as_ref()
             .map(|scan| {
@@ -117,6 +147,62 @@ impl AttentionResumeState {
             })
             .unwrap_or_default()
     }
+}
+
+fn resume_attention_decision(
+    state: &AttentionResumeState,
+    terminals: Vec<WatchTerminal>,
+    chat_mentions: Vec<WatchChatMention>,
+    workers: Vec<WatchWorkerEvent>,
+    partial: Option<Vec<InboxMessage>>,
+) -> WatchDecision {
+    let mut messages = state.confirmed.clone();
+    let partial_present = partial.is_some();
+    if let Some(partial) = partial {
+        for message in partial {
+            if !messages.iter().any(|existing| existing.id == message.id) {
+                messages.push(message);
+            }
+        }
+    }
+    let cursor = if partial_present {
+        None
+    } else {
+        resume::newest_inbox_cursor(&messages)
+    };
+    WatchDecision::matched_attention(
+        terminals,
+        resume::watch_inbox_messages(messages),
+        cursor,
+        chat_mentions,
+        workers,
+    )
+}
+
+/// Return already-confirmed resume signals once one bounded poll has been allowed to run.
+fn ready_confirmed_attention(
+    state: &mut AttentionResumeState,
+    resume: &mut ResumeDriver,
+    chats: &ChatWatch,
+    polled: bool,
+) -> Option<WatchDecision> {
+    if state.confirmed.is_empty() {
+        return None;
+    }
+    if chats.has_pending_resume() && state.must_poll && !polled {
+        state.must_poll = false;
+        return None;
+    }
+    if !chats.has_pending_resume() {
+        resume.release_cursor();
+    }
+    Some(resume_attention_decision(
+        state,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        None,
+    ))
 }
 
 async fn wait_attention(
@@ -140,10 +226,10 @@ async fn wait_attention(
         if let Some(decision) = resume_attention_step(
             client,
             resume,
-            &inbox,
             &mut chats,
             &mut resume_state,
             deadline,
+            false,
         )
         .await?
         {
@@ -224,6 +310,10 @@ async fn wait_attention(
             Err(error) => return Err(error),
         }
 
+        if resume.is_holding() && !chats.has_pending_resume() {
+            resume.release_cursor();
+        }
+
         let mut worker_events: Vec<WatchWorkerEvent> = Vec::new();
         match worker_step {
             Ok(WorkerStep::Ready(events)) => {
@@ -268,10 +358,10 @@ async fn wait_attention(
             if let Some(decision) = resume_attention_step(
                 client,
                 resume,
-                &inbox,
                 &mut chats,
                 &mut resume_state,
                 deadline,
+                true,
             )
             .await?
             {
@@ -303,25 +393,16 @@ async fn wait_attention(
                     .into_iter()
                     .map(WatchChatMention::from),
             );
-            if let Some(event) = resume.pending_event() {
-                if event.kind == "inbox.changed" {
-                    if let Some(complete) = &resume_state.inbox_complete {
-                        let pending_messages = complete.clone();
-                        if let Some(newest) = resume::newest_inbox_cursor(&pending_messages) {
-                            inbox_cursor = Some(newest);
-                        }
-                        for message in pending_messages {
-                            if !inbox_messages
-                                .iter()
-                                .any(|existing| existing.id == message.id)
-                            {
-                                inbox_messages.push(WatchInboxMessage::from(message));
-                            }
-                        }
-                        if !chats.has_pending_resume() {
-                            resume_state.inbox_complete = None;
-                            resume.resolve();
-                        }
+            if !resume_state.confirmed.is_empty() {
+                if let Some(newest) = resume::newest_inbox_cursor(&resume_state.confirmed) {
+                    inbox_cursor = Some(newest);
+                }
+                for message in resume_state.confirmed.clone() {
+                    if !inbox_messages
+                        .iter()
+                        .any(|existing| existing.id == message.id)
+                    {
+                        inbox_messages.push(WatchInboxMessage::from(message));
                     }
                 }
             }
@@ -339,6 +420,7 @@ async fn wait_attention(
                 &mut inbox,
                 &mut chats,
                 &resume_state,
+                resume.enabled(),
             ));
         }
         if made_progress {
@@ -356,6 +438,7 @@ async fn wait_attention(
                     &mut inbox,
                     &mut chats,
                     &resume_state,
+                    resume.enabled(),
                 ));
             }
             continue;
@@ -368,6 +451,7 @@ async fn wait_attention(
                 &mut inbox,
                 &mut chats,
                 &resume_state,
+                resume.enabled(),
             ));
         }
     }
@@ -379,10 +463,17 @@ fn deadline_attention_with_pending(
     inbox: &mut InboxWatch,
     chats: &mut ChatWatch,
     resume_state: &AttentionResumeState,
+    resume_enabled: bool,
 ) -> WatchDecision {
     let decision = deadline_attention_decision(inbox, chats);
-    let pending = resume_state.confirmed_messages();
-    if pending.is_empty() {
+    let partial = resume_state.partial_messages();
+    let mut pending = resume_state.confirmed.clone();
+    for message in partial {
+        if !pending.iter().any(|existing| existing.id == message.id) {
+            pending.push(message);
+        }
+    }
+    if pending.is_empty() && !resume_enabled {
         return decision;
     }
     let mut messages = decision.messages;
@@ -391,28 +482,66 @@ fn deadline_attention_with_pending(
             messages.push(WatchInboxMessage::from(message));
         }
     }
+    let partial_present = resume_state.inbox_scan.is_some();
+    let cursor = if partial_present || (resume_enabled && messages.is_empty()) {
+        None
+    } else if !resume_state.confirmed.is_empty() {
+        resume::newest_inbox_cursor(&resume_state.confirmed)
+    } else {
+        decision.inbox_cursor
+    };
+    if messages.is_empty() && decision.chat_mentions.is_empty() {
+        return WatchDecision::timeout(Vec::new()).with_inbox_cursor(cursor);
+    }
     WatchDecision::matched_attention(
         Vec::new(),
         messages,
-        decision.inbox_cursor,
+        cursor,
         decision.chat_mentions,
         Vec::new(),
     )
 }
 
+fn ready_confirmed_or_none(
+    state: &mut AttentionResumeState,
+    resume: &mut ResumeDriver,
+    chats: &ChatWatch,
+    polled: bool,
+) -> Result<Option<WatchDecision>, CliError> {
+    Ok(ready_confirmed_attention(state, resume, chats, polled))
+}
+
 /// Apply the front resumed-stream event as an attention candidate, confirming it through
-/// authoritative reads before acknowledging the decision cursor.
+/// authoritative reads before acknowledging the decision cursor. Confirmed Inbox signals are
+/// returned after one bounded poll even while a slow Space scan is still incomplete, with the
+/// cursor held before the unfinished work.
 async fn resume_attention_step(
     client: &Client,
     resume: &mut ResumeDriver,
-    inbox: &InboxWatch,
     chats: &mut ChatWatch,
     state: &mut AttentionResumeState,
     deadline: Option<Instant>,
+    polled: bool,
 ) -> Result<Option<WatchDecision>, CliError> {
     loop {
         let Some(event) = resume.front_event() else {
-            return Ok(None);
+            if state.confirmed.is_empty() {
+                return Ok(None);
+            }
+            if !chats.has_pending_resume() {
+                resume.release_cursor();
+            }
+            if chats.has_pending_resume() && state.must_poll && !polled {
+                state.must_poll = false;
+                return Ok(None);
+            }
+            return Ok(Some(resume_attention_decision(
+                state,
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                None,
+            )));
         };
         state.for_event(event.event_seq, &event.epoch_id);
         match event.kind.as_str() {
@@ -428,19 +557,21 @@ async fn resume_attention_step(
                 };
                 let end = resume::check_end(deadline);
                 match resume::failed_task(client, &task_id, end).await? {
-                    Check::Unresolved => return Ok(None),
+                    Check::Unresolved => {
+                        return ready_confirmed_or_none(state, resume, chats, polled);
+                    }
                     Check::Resolved(None) => {
                         resume.resolve();
                         continue;
                     }
                     Check::Resolved(Some(terminal)) => {
                         resume.resolve();
-                        return Ok(Some(WatchDecision::matched_attention(
+                        return Ok(Some(resume_attention_decision(
+                            state,
                             vec![terminal],
                             Vec::new(),
-                            inbox.cursor_string(),
                             Vec::new(),
-                            Vec::new(),
+                            None,
                         )));
                     }
                 }
@@ -457,52 +588,46 @@ async fn resume_attention_step(
                 if state.inbox_scan.is_none() {
                     state.inbox_scan = Some(ResumeInboxScan::new(event.created_at_ms, None));
                 }
-                if state.inbox_complete.is_none() {
-                    let step = state
-                        .inbox_scan
-                        .as_mut()
-                        .expect("inbox scan was just created")
-                        .next_step(client, deadline)
-                        .await?;
-                    match step {
-                        InboxScanStep::Progress => continue,
-                        InboxScanStep::Retry => return Ok(None),
-                        InboxScanStep::TimedOut => {
-                            let partial = state.confirmed_messages();
-                            if partial.is_empty() {
-                                return Ok(None);
-                            }
-                            return Ok(Some(WatchDecision::matched_attention(
-                                Vec::new(),
-                                resume::watch_inbox_messages(partial),
-                                inbox.cursor_string(),
-                                Vec::new(),
-                                Vec::new(),
-                            )));
+                let step = state
+                    .inbox_scan
+                    .as_mut()
+                    .expect("inbox scan was just created")
+                    .next_step(client, deadline)
+                    .await?;
+                match step {
+                    InboxScanStep::Progress => continue,
+                    InboxScanStep::Retry => {
+                        return ready_confirmed_or_none(state, resume, chats, polled);
+                    }
+                    InboxScanStep::TimedOut => {
+                        let partial = state.partial_messages();
+                        if partial.is_empty() && state.confirmed.is_empty() {
+                            return Ok(None);
                         }
-                        InboxScanStep::Complete(messages) => {
-                            state.inbox_complete =
-                                Some(messages.into_iter().filter(is_inbox_attention).collect());
+                        return Ok(Some(resume_attention_decision(
+                            state,
+                            Vec::new(),
+                            Vec::new(),
+                            Vec::new(),
+                            Some(partial),
+                        )));
+                    }
+                    InboxScanStep::Complete(messages) => {
+                        let matched: Vec<InboxMessage> =
+                            messages.into_iter().filter(is_inbox_attention).collect();
+                        state.add_confirmed(matched);
+                        if chats.has_pending_resume() {
+                            resume.hold_cursor();
                         }
+                        resume.resolve();
+                        state.inbox_scan = None;
+                        state.chat_armed = false;
+                        if !state.confirmed.is_empty() {
+                            state.must_poll = true;
+                        }
+                        continue;
                     }
                 }
-                if chats.has_pending_resume() {
-                    return Ok(None);
-                }
-                let messages = state.inbox_complete.take().unwrap_or_default();
-                resume.resolve();
-                if messages.is_empty() {
-                    continue;
-                }
-                let cursor =
-                    resume::newest_inbox_cursor(&messages).or_else(|| inbox.cursor_string());
-                return Ok(Some(WatchDecision::matched_attention(
-                    Vec::new(),
-                    resume::watch_inbox_messages(messages),
-                    cursor,
-                    Vec::new(),
-                    Vec::new(),
-                )));
             }
             "worker.presence"
                 if event
@@ -522,18 +647,20 @@ async fn resume_attention_step(
                 };
                 let end = resume::check_end(deadline);
                 match resume::worker_events(client, &[worker_id], &[], end).await? {
-                    Check::Unresolved => return Ok(None),
+                    Check::Unresolved => {
+                        return ready_confirmed_or_none(state, resume, chats, polled);
+                    }
                     Check::Resolved(events) => {
                         resume.resolve();
                         if events.is_empty() {
                             continue;
                         }
-                        return Ok(Some(WatchDecision::matched_attention(
+                        return Ok(Some(resume_attention_decision(
+                            state,
                             Vec::new(),
-                            Vec::new(),
-                            inbox.cursor_string(),
                             Vec::new(),
                             events,
+                            None,
                         )));
                     }
                 }
@@ -556,18 +683,20 @@ async fn resume_attention_step(
                 };
                 let end = resume::check_end(deadline);
                 match resume::worker_events(client, &[], &[worker_id], end).await? {
-                    Check::Unresolved => return Ok(None),
+                    Check::Unresolved => {
+                        return ready_confirmed_or_none(state, resume, chats, polled);
+                    }
                     Check::Resolved(events) => {
                         resume.resolve();
                         if events.is_empty() {
                             continue;
                         }
-                        return Ok(Some(WatchDecision::matched_attention(
+                        return Ok(Some(resume_attention_decision(
+                            state,
                             Vec::new(),
-                            Vec::new(),
-                            inbox.cursor_string(),
                             Vec::new(),
                             events,
+                            None,
                         )));
                     }
                 }

@@ -9,6 +9,7 @@ use crate::support::*;
 
 /// Every one-word command documented by the CLI reference.
 const COMMANDS: &[&str] = &[
+    "mcp",
     "list",
     "show",
     "download",

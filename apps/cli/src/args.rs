@@ -94,6 +94,14 @@ struct LocalTask {
 
 #[derive(Subcommand)]
 enum Verb {
+    /// Run the built-in stdio MCP (Model Context Protocol) JSON-RPC 2.0 server
+    ///
+    /// Reads newline-delimited JSON-RPC requests on standard input and writes only MCP
+    /// protocol frames to standard output; diagnostics go to standard error. Tools reuse
+    /// the existing Hub URL, credential selection, and server-side authorization.
+    ///
+    /// Credential: the selected Worker, Owner, or Admin credential for each tool call.
+    Mcp,
     /// List tasks, messages, workers, spaces, prompts, roles, capabilities, or schedules
     #[command(subcommand, arg_required_else_help = false)]
     List(ListCommand),

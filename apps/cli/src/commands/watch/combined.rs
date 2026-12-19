@@ -42,7 +42,6 @@ impl CombinedResumeState {
 async fn resume_any_step(
     client: &Client,
     resume: &mut ResumeDriver,
-    inbox: &InboxWatch,
     after: Option<&InboxCursor>,
     state: &mut CombinedResumeState,
     deadline: Option<Instant>,
@@ -81,7 +80,7 @@ async fn resume_any_step(
                         return Ok(Some(WatchDecision::matched_any(
                             vec![terminal],
                             Vec::new(),
-                            inbox.cursor_string(),
+                            after.map(InboxCursor::encode),
                         )));
                     }
                 }
@@ -109,13 +108,10 @@ async fn resume_any_step(
                         if partial.is_empty() {
                             return Ok(None);
                         }
-                        let cursor = after
-                            .map(InboxCursor::encode)
-                            .or_else(|| inbox.cursor_string());
                         return Ok(Some(WatchDecision::matched_any(
                             Vec::new(),
                             resume::watch_inbox_messages(partial),
-                            cursor,
+                            after.map(InboxCursor::encode),
                         )));
                     }
                     InboxScanStep::Complete(messages) => {
@@ -123,8 +119,7 @@ async fn resume_any_step(
                         if messages.is_empty() {
                             continue;
                         }
-                        let cursor = resume::newest_inbox_cursor(&messages)
-                            .or_else(|| inbox.cursor_string());
+                        let cursor = resume::newest_inbox_cursor(&messages);
                         return Ok(Some(WatchDecision::matched_any(
                             Vec::new(),
                             resume::watch_inbox_messages(messages),
@@ -141,14 +136,35 @@ async fn resume_any_step(
     }
 }
 
-fn deadline_any_decision(inbox: &mut InboxWatch) -> WatchDecision {
+fn deadline_any_decision(
+    inbox: &mut InboxWatch,
+    after: Option<&InboxCursor>,
+    resume_state: &CombinedResumeState,
+    resume_enabled: bool,
+) -> WatchDecision {
     let poll = inbox.take_deadline_poll();
-    if poll.messages.is_empty() {
-        return inbox.timeout_decision();
+    let mut raw_messages = poll.messages;
+    if let Some(scan) = &resume_state.inbox_scan {
+        for message in scan.messages() {
+            if !raw_messages
+                .iter()
+                .any(|existing| existing.id == message.id)
+            {
+                raw_messages.push(message.clone());
+            }
+        }
     }
-    let cursor = inbox.cursor_string();
-    let messages = poll
-        .messages
+    let cursor = if let Some(after) = after {
+        Some(after.encode())
+    } else if resume_enabled {
+        None
+    } else {
+        inbox.cursor_string()
+    };
+    if raw_messages.is_empty() {
+        return WatchDecision::timeout(Vec::new()).with_inbox_cursor(cursor);
+    }
+    let messages = raw_messages
         .into_iter()
         .map(WatchInboxMessage::from)
         .collect();
@@ -199,7 +215,6 @@ async fn wait_any(
         if let Some(decision) = resume_any_step(
             client,
             resume,
-            &inbox,
             resume_after.as_ref(),
             &mut resume_state,
             deadline,
@@ -344,22 +359,52 @@ async fn wait_any(
                 any_ready = true;
             }
         }
-        let (matched_messages, cursor) = match inbox_poll {
-            Some(poll) => {
-                let matched_cursor = poll.cursor.map(|cursor| cursor.encode());
-                let messages = poll
-                    .messages
-                    .into_iter()
-                    .map(WatchInboxMessage::from)
-                    .collect();
-                (messages, matched_cursor.or_else(|| inbox.cursor_string()))
-            }
-            None => (Vec::new(), inbox.cursor_string()),
-        };
+        let (mut matched_messages, mut cursor): (Vec<WatchInboxMessage>, Option<String>) =
+            match inbox_poll {
+                Some(poll) => {
+                    let matched_cursor = poll.cursor.map(|cursor| cursor.encode());
+                    let messages = poll
+                        .messages
+                        .into_iter()
+                        .map(WatchInboxMessage::from)
+                        .collect();
+                    let fallback = if resume.enabled() && resume_after.is_none() {
+                        None
+                    } else {
+                        inbox.cursor_string()
+                    };
+                    (messages, matched_cursor.or(fallback))
+                }
+                None => (
+                    Vec::new(),
+                    if resume.enabled() && resume_after.is_none() {
+                        None
+                    } else {
+                        inbox.cursor_string()
+                    },
+                ),
+            };
         if let Some(error) = watermark_error {
             return Err(error);
         }
         if !matched_rounds.is_empty() || !matched_messages.is_empty() {
+            if let Some(scan) = &resume_state.inbox_scan {
+                let partial = scan.messages();
+                if !partial.is_empty() {
+                    for message in partial {
+                        if !matched_messages
+                            .iter()
+                            .any(|existing| existing.id == message.id)
+                        {
+                            matched_messages.push(WatchInboxMessage::from(message.clone()));
+                        }
+                    }
+                    cursor = resume_after.as_ref().map(InboxCursor::encode);
+                }
+            }
+            if resume.enabled() && resume_after.is_none() {
+                cursor = None;
+            }
             return Ok(WatchDecision::matched_any(
                 matched_rounds,
                 matched_messages,
@@ -367,7 +412,12 @@ async fn wait_any(
             ));
         }
         if watermark_timed_out || baseline_timed_out || task_timed_out || inbox_timed_out {
-            return Ok(deadline_any_decision(&mut inbox));
+            return Ok(deadline_any_decision(
+                &mut inbox,
+                resume_after.as_ref(),
+                &resume_state,
+                resume.enabled(),
+            ));
         }
         if made_progress {
             backoff.reset();
@@ -380,7 +430,12 @@ async fn wait_any(
                 .await
                 .is_err()
             {
-                return Ok(deadline_any_decision(&mut inbox));
+                return Ok(deadline_any_decision(
+                    &mut inbox,
+                    resume_after.as_ref(),
+                    &resume_state,
+                    resume.enabled(),
+                ));
             }
             continue;
         }
@@ -388,7 +443,12 @@ async fn wait_any(
             .await
             .is_err()
         {
-            return Ok(deadline_any_decision(&mut inbox));
+            return Ok(deadline_any_decision(
+                &mut inbox,
+                resume_after.as_ref(),
+                &resume_state,
+                resume.enabled(),
+            ));
         }
     }
 }

@@ -23,6 +23,15 @@ mod targeted;
 
 pub(crate) use append_wait::wait_for_append;
 
+/// Run the high-signal attention wait and return its decision without rendering it.
+pub(crate) async fn watch_attention_decision(
+    client: &client::Client,
+    space: Option<protocol::SpaceId>,
+    timeout_seconds: Option<u64>,
+) -> Result<output::WatchDecision, CliError> {
+    attention::decision(client, space, timeout_seconds).await
+}
+
 type NativeClient = client::Client;
 
 /// Bound for one wait read, and the target period between polling rounds.

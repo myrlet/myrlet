@@ -249,6 +249,76 @@ Long-running Owner sessions quickly accumulate context when they wake on every R
 - **Reset Owner sessions between drained waves:** once a coordinated batch finishes and only an idle standing reviewer remains, record a concise handoff summary and start a fresh Owner session for the next wave to prevent long-context drift.
 - **Planned Space collaboration extensions:** the target architecture for reusable static **Roles** and readable Task `@handle`s, **Space Chat** (keeping routine peer handoffs out of the shared Inbox unless `@owner` is mentioned), and coordinator-only **`Hub Memory` / `Space Memory` / `Space Board`** is specified in [Space Collaboration, Roles, and Coordinator Documents](../architecture/collaboration.md).
 
+## MCP clients
+
+Instead of invoking the CLI through bash, an MCP-capable client can launch `myrlet mcp` as a stdio MCP server. It speaks newline-delimited JSON-RPC 2.0 on standard input/output; standard output carries only MCP frames and diagnostics go to standard error. Every tool call uses the same `MYRLET_HUB_URL`, credential selection, and server-side authorization as the CLI, so existing Worker/Owner/Admin boundaries apply unchanged and `MYRLET_CREDENTIAL_MODE=worker` still limits a Worker-launched process to its bound Worker credential. Do not put tokens in the command line or client JSON; use `MYRLET_HOME` (Worker credential or stored Admin credential) or the client's inherited environment.
+
+The server exposes `myrlet_list_tasks`, `myrlet_show_task`, `myrlet_submit_task` (including `role`, `handle`, `depends_on`, and `depends_on_idle`), `myrlet_append_task`, `myrlet_close_task`, `myrlet_cancel_task`, `myrlet_retry_task`, `myrlet_chat_post`, `myrlet_chat_list`, `myrlet_list_messages`, `myrlet_answer_message`, `myrlet_show_doc`, `myrlet_update_doc` (with `expected_revision`), `myrlet_watch_attention` (`space_id` and `timeout_seconds`, default 300), `myrlet_stats`, `myrlet_list_workers`, and `myrlet_list_roles`. Arguments use `snake_case` as shown by `tools/list`. Successful results carry compact JSON in the text content; a Hub or argument failure returns `isError: true` with the error text, while an unknown tool is a JSON-RPC `-32602` error. `myrlet_watch_attention` returns `outcome: "attention"` when it captured confirmed high-signal signals; a deadline with no signal returns `outcome: "timeout"`. Tool calls run concurrently with stdin processing so `ping`, other requests, and `notifications/cancelled` remain responsive during a long wait. When launched inside a Worker Harness, preserve `MYRLET_CREDENTIAL_MODE=worker` in the client environment alongside `MYRLET_HOME` so a shared HOME never causes an Admin credential to be selected instead of the bound Worker credential.
+
+Claude Code (`.mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "myrlet": {
+      "command": "myrlet",
+      "args": ["mcp"],
+      "env": {
+        "MYRLET_HUB_URL": "https://hub.example.com",
+        "MYRLET_HOME": "/var/lib/myrlet-agent"
+      }
+    }
+  }
+}
+```
+
+Codex (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.myrlet]
+command = "myrlet"
+args = ["mcp"]
+env = { MYRLET_HUB_URL = "https://hub.example.com", MYRLET_HOME = "/var/lib/myrlet-agent" }
+```
+
+DeepSeek Harness (`dsh`): register a stdio MCP server in the installed `dsh` version's MCP configuration with command `myrlet` and argument `mcp`; where it accepts the common server object, use the same `command`/`args`/`env` shape as above, for example:
+
+```json
+{
+  "mcpServers": {
+    "myrlet": {
+      "command": "myrlet",
+      "args": ["mcp"],
+      "env": {
+        "MYRLET_HUB_URL": "https://hub.example.com",
+        "MYRLET_HOME": "/var/lib/myrlet-agent"
+      }
+    }
+  }
+}
+```
+
+OpenCode (`opencode.json`):
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "myrlet": {
+      "type": "local",
+      "command": ["myrlet", "mcp"],
+      "enabled": true,
+      "environment": {
+        "MYRLET_HUB_URL": "https://hub.example.com",
+        "MYRLET_HOME": "/var/lib/myrlet-agent"
+      }
+    }
+  }
+}
+```
+
+Verify the connection with the client's MCP tool list (`initialize`, `tools/list`), then call `myrlet_list_tasks` or `myrlet_stats`. All Task, Inbox, Space Chat, and coordinator Document permissions remain enforced by the Hub; an insufficient tier or missing Space grant comes back as the tool error text.
+
 ## Minimal operating rules
 
 - One Task carries one goal in `prompt`; reusable instructions belong to the scoped Prompts and are captured at claim, not copied into every Task. Edit a Prompt with `myrlet update prompt:<id> --file <file>` (Admin credential required) and confirm with `myrlet show prompt:<id>`; a claimed Task keeps its snapshot, so send a rule change intended for a live Task by `append`. Independent named keys such as `review` may be read explicitly with `myrlet show prompt:review` and included in a submitted prompt when the Owner chooses, but they are never captured or injected automatically. Ask execution Harnesses (in the Hub or Space Prompt) to write exact file coordinates, branch/commit references, and conclusions in `result.md` and register patches or files with `myrlet attach` so follow-up work starts fast in a fresh Session. See [Scoped Prompts and Context](../architecture/context.md) and [Hub and Worker Management](hub-worker-management.md).
