@@ -3,8 +3,8 @@
 
 use protocol::{
     CancelTaskRequest, CreateSpaceMessageRequest, CreateSpaceRequest, InboxChoice, InboxDecision,
-    MessageDeliveryOutcome, MessageSenderKind, MessageVisibility, PermissionTier,
-    PutSpaceGrantRequest, SpaceAccessLevel, SpaceId, TaskHandle, WorkerUpdateRequest,
+    MessageDeliveryOutcome, MessageSenderKind, MessageVisibility, PermissionTier, PutRoleRequest,
+    PutSpaceGrantRequest, RoleName, SpaceAccessLevel, SpaceId, TaskHandle, WorkerUpdateRequest,
 };
 use store::access::Coordinator;
 use store::chat::{MentionResolution, SpaceMessagePreparation};
@@ -43,6 +43,18 @@ async fn create_space(store: &HubStore, id: &str) {
             },
             T0,
         )
+        .await
+        .unwrap();
+}
+
+async fn create_role(store: &HubStore, name: &str, space_id: &str) {
+    let request: PutRoleRequest = serde_json::from_value(serde_json::json!({
+        "spaceId": space_id,
+        "execution": {"completionPolicy": "manual"}
+    }))
+    .unwrap();
+    store
+        .put_role(RoleName::new(name).unwrap(), request, T0)
         .await
         .unwrap();
 }
@@ -404,6 +416,145 @@ async fn mention_resolution_covers_handles_live_terminal_queued_unknown_and_dupl
         plan.resolutions,
         vec![MentionResolution::Immediate {
             target: "missing-handle".into(),
+            outcome: MessageDeliveryOutcome::Rejected,
+        }]
+    );
+}
+
+#[tokio::test]
+async fn role_mentions_route_to_the_most_recent_live_task_in_the_same_space() {
+    let store = HubStore::open_in_memory().unwrap();
+    create_space(&store, "ops").await;
+    create_space(&store, "other").await;
+    let (worker_id, credential) = pair_as(&store, "0000000000000000").await;
+    enable_second_slot(&store, &worker_id).await;
+    store.approve_worker(worker_id.clone(), T0).await.unwrap();
+    grant(&store, "ops", &worker_id).await;
+
+    let role = "pr-reviewer";
+    create_role(&store, role, "ops").await;
+
+    let mut source = definition("Source");
+    source.space_id = space("ops");
+    let source_id = submit(&store, "ops-source", source).await;
+    store
+        .claim_task(worker_id.clone(), claim(&source_id), T0)
+        .await
+        .unwrap();
+
+    let mut old_reviewer = definition("Old reviewer");
+    old_reviewer.space_id = space("ops");
+    old_reviewer.role = Some(RoleName::new(role).unwrap());
+    let old_id = submit(&store, "ops-old-reviewer", old_reviewer).await;
+
+    let mut new_reviewer = definition("New reviewer");
+    new_reviewer.space_id = space("ops");
+    new_reviewer.role = Some(RoleName::new(role).unwrap());
+    let new_id = submit(&store, "ops-new-reviewer", new_reviewer).await;
+
+    let mut latest_reviewer = definition("Latest reviewer");
+    latest_reviewer.space_id = space("ops");
+    latest_reviewer.role = Some(RoleName::new(role).unwrap());
+    let latest_id = submit(&store, "ops-latest-reviewer", latest_reviewer).await;
+
+    let other_reviewer: protocol::TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Other Space reviewer",
+        "prompt": "do the thing",
+        "spaceId": "other",
+        "role": role,
+    }))
+    .unwrap();
+    let other_id = submit(&store, "other-reviewer", other_reviewer).await;
+
+    store
+        .execute_test_sql(format!(
+            "UPDATE tasks SET status = 'finished', updated_at_ms = 100 WHERE id = '{old_id}'; \
+             UPDATE tasks SET status = 'running', updated_at_ms = 200 WHERE id = '{new_id}'; \
+             UPDATE tasks SET status = 'idle', updated_at_ms = 300 WHERE id = '{latest_id}'; \
+             UPDATE tasks SET status = 'running', updated_at_ms = 900 WHERE id = '{other_id}';"
+        ))
+        .await
+        .unwrap();
+
+    let caller = Coordinator::worker(worker_id, &credential);
+    let markdown =
+        format!("@role:{role}\n```\n@task:{other_id}\n@all\n```\nand `@admin` and ``@owner``");
+    let plan = ready(
+        &store,
+        "role-live",
+        caller.clone(),
+        &space("ops"),
+        &request(&markdown, Some(source_id.clone())),
+    )
+    .await;
+    assert_eq!(plan.mentions, vec![format!("role:{role}")]);
+    assert_eq!(
+        plan.resolutions,
+        vec![MentionResolution::LiveTask {
+            target: format!("role:{role}"),
+            task_id: latest_id.clone(),
+        }]
+    );
+
+    // Retiring the newest instance falls back to the remaining live Role Task.
+    store
+        .execute_test_sql(format!(
+            "UPDATE tasks SET status = 'finished', updated_at_ms = 400 WHERE id = '{latest_id}';"
+        ))
+        .await
+        .unwrap();
+    let plan = ready(
+        &store,
+        "role-fallback",
+        caller.clone(),
+        &space("ops"),
+        &request(&format!("@role:{role}"), Some(source_id.clone())),
+    )
+    .await;
+    assert_eq!(
+        plan.resolutions,
+        vec![MentionResolution::LiveTask {
+            target: format!("role:{role}"),
+            task_id: new_id.clone(),
+        }]
+    );
+
+    // With no running or idle Task for the Role, the receipt is an explicit rejection.
+    store
+        .execute_test_sql(format!(
+            "UPDATE tasks SET status = 'closing' WHERE id = '{new_id}';"
+        ))
+        .await
+        .unwrap();
+    let plan = ready(
+        &store,
+        "role-none-live",
+        caller.clone(),
+        &space("ops"),
+        &request(&format!("@role:{role}"), Some(source_id.clone())),
+    )
+    .await;
+    assert_eq!(
+        plan.resolutions,
+        vec![MentionResolution::Immediate {
+            target: format!("role:{role}"),
+            outcome: MessageDeliveryOutcome::Rejected,
+        }]
+    );
+
+    // An unknown Role also rejects rather than falling through to a handle or silently dropping.
+    let plan = ready(
+        &store,
+        "role-unknown",
+        caller,
+        &space("ops"),
+        &request("@role:missing-role", Some(source_id)),
+    )
+    .await;
+    assert_eq!(
+        plan.resolutions,
+        vec![MentionResolution::Immediate {
+            target: "role:missing-role".into(),
             outcome: MessageDeliveryOutcome::Rejected,
         }]
     );

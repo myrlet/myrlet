@@ -178,6 +178,26 @@ fn resolve_mention(
             let task_id = stored_id::<TaskId>("tasks.id", raw_id)?;
             Ok(classify_status(target, task_id, raw_status.as_deref()))
         }
+        MentionTarget::Role(role) => {
+            let found: Option<String> = conn
+                .query_row(
+                    "SELECT id FROM tasks WHERE space_id = ?1 \
+                     AND json_extract(definition_json, '$.role') = ?2 \
+                     AND status IN ('running', 'idle') \
+                     ORDER BY updated_at_ms DESC, created_at_ms DESC, id DESC LIMIT 1",
+                    params![space_id.as_str(), role.as_str()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(raw_id) = found else {
+                return Ok(MentionResolution::Immediate {
+                    target,
+                    outcome: MessageDeliveryOutcome::Rejected,
+                });
+            };
+            let task_id = stored_id::<TaskId>("tasks.id", raw_id)?;
+            Ok(MentionResolution::LiveTask { target, task_id })
+        }
     }
 }
 

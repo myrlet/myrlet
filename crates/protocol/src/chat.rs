@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::id::{SpaceId, TaskId, WorkerId};
 use crate::inbox::{InboxAnswer, InboxDecision, InboxValidationError, MAX_INBOX_MARKDOWN_BYTES};
+use crate::role::RoleName;
 use crate::task::is_task_handle;
 
 /// Maximum explicit mention targets routed by one Space Chat message.
@@ -143,6 +144,7 @@ pub enum MentionTarget {
     Admin,
     Task(TaskId),
     Handle(String),
+    Role(RoleName),
 }
 
 impl MentionTarget {
@@ -153,6 +155,7 @@ impl MentionTarget {
             Self::Admin => "admin".to_owned(),
             Self::Task(id) => format!("task:{id}"),
             Self::Handle(handle) => handle.clone(),
+            Self::Role(role) => format!("role:{role}"),
         }
     }
 }
@@ -203,6 +206,8 @@ pub enum SpaceMessageValidationError {
     BroadcastNotAllowed,
     #[error("a task mention requires a canonical 16-character task ID")]
     InvalidTaskMention,
+    #[error("a role mention requires a valid Role name")]
+    InvalidRoleMention,
     #[error("a message may mention at most {MAX_SPACE_MESSAGE_MENTIONS} targets")]
     TooManyMentions,
     #[error(transparent)]
@@ -219,18 +224,138 @@ fn validate_markdown(markdown: &str) -> Result<(), SpaceMessageValidationError> 
     Ok(())
 }
 
+/// Return the index just past a fenced code block that opens at `start`, or `None` when
+/// `start` does not begin a CommonMark-style backtick or tilde fence.
+fn fenced_code_block_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut cursor = start;
+    let mut spaces = 0;
+    while cursor < bytes.len() && bytes[cursor] == b' ' && spaces < 4 {
+        cursor += 1;
+        spaces += 1;
+    }
+    if spaces > 3 {
+        return None;
+    }
+    let fence = *bytes.get(cursor)?;
+    if fence != b'`' && fence != b'~' {
+        return None;
+    }
+    let mut fence_len = 0;
+    while cursor + fence_len < bytes.len() && bytes[cursor + fence_len] == fence {
+        fence_len += 1;
+    }
+    if fence_len < 3 {
+        return None;
+    }
+    let opening_end = bytes[cursor + fence_len..]
+        .iter()
+        .position(|&byte| byte == b'\n')
+        .map(|offset| cursor + fence_len + offset)
+        .unwrap_or(bytes.len());
+    let info = &bytes[cursor + fence_len..opening_end];
+    let info = info.strip_suffix(b"\r").unwrap_or(info);
+    if fence == b'`' && info.contains(&b'`') {
+        return None;
+    }
+    let mut line_start = if opening_end < bytes.len() {
+        opening_end + 1
+    } else {
+        bytes.len()
+    };
+    while line_start < bytes.len() {
+        let mut candidate = line_start;
+        let mut leading = 0;
+        while candidate < bytes.len() && bytes[candidate] == b' ' && leading < 4 {
+            candidate += 1;
+            leading += 1;
+        }
+        if leading <= 3 {
+            let mut closing_len = 0;
+            while candidate + closing_len < bytes.len() && bytes[candidate + closing_len] == fence {
+                closing_len += 1;
+            }
+            if closing_len >= fence_len {
+                let line_end = bytes[candidate + closing_len..]
+                    .iter()
+                    .position(|&byte| byte == b'\n')
+                    .map(|offset| candidate + closing_len + offset)
+                    .unwrap_or(bytes.len());
+                let rest = &bytes[candidate + closing_len..line_end];
+                let rest = rest.strip_suffix(b"\r").unwrap_or(rest);
+                if rest.iter().all(|&byte| matches!(byte, b' ' | b'\t')) {
+                    return Some(if line_end < bytes.len() {
+                        line_end + 1
+                    } else {
+                        bytes.len()
+                    });
+                }
+            }
+        }
+        line_start = bytes[line_start..]
+            .iter()
+            .position(|&byte| byte == b'\n')
+            .map(|offset| line_start + offset + 1)
+            .unwrap_or(bytes.len());
+    }
+    // An unclosed fence runs through the end of the document.
+    Some(bytes.len())
+}
+
+/// Return the index just past an inline code span starting with the backtick run at `start`.
+fn inline_code_span_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut opening_len = 0;
+    while start + opening_len < bytes.len() && bytes[start + opening_len] == b'`' {
+        opening_len += 1;
+    }
+    let mut cursor = start + opening_len;
+    while cursor < bytes.len() {
+        if bytes[cursor] != b'`' {
+            cursor += 1;
+            continue;
+        }
+        let mut run = 0;
+        while cursor + run < bytes.len() && bytes[cursor + run] == b'`' {
+            run += 1;
+        }
+        if run == opening_len {
+            return Some(cursor + run);
+        }
+        cursor += run;
+    }
+    None
+}
+
 /// Parse the supported explicit mention tokens out of Markdown.
 ///
-/// Only `@task:<id>`, `@<non-reserved-handle>`, `@owner`, `@admin`, and the rejected
-/// `@all` are recognized. A mention starts at a token boundary so ordinary email addresses
-/// are ignored; repeated identical targets are deduplicated and at most
-/// [`MAX_SPACE_MESSAGE_MENTIONS`] unique targets are accepted.
+/// Only `@task:<id>`, `@role:<name>`, `@<non-reserved-handle>`, `@owner`, `@admin`, and the
+/// rejected `@all` are recognized outside fenced code blocks and inline backtick spans. A
+/// mention starts at a token boundary so ordinary email addresses are ignored; repeated
+/// identical targets are deduplicated and at most [`MAX_SPACE_MESSAGE_MENTIONS`] unique
+/// targets are accepted.
 pub fn parse_mentions(markdown: &str) -> Result<Vec<MentionTarget>, SpaceMessageValidationError> {
     let bytes = markdown.as_bytes();
     let mut found = Vec::new();
     let mut seen = HashSet::new();
     let mut index = 0;
     while index < bytes.len() {
+        if index == 0 || bytes[index - 1] == b'\n' {
+            if let Some(after_fence) = fenced_code_block_end(bytes, index) {
+                index = after_fence;
+                continue;
+            }
+        }
+        if bytes[index] == b'`' {
+            let mut run_end = index;
+            while run_end < bytes.len() && bytes[run_end] == b'`' {
+                run_end += 1;
+            }
+            if let Some(after_span) = inline_code_span_end(bytes, index) {
+                index = after_span;
+            } else {
+                index = run_end;
+            }
+            continue;
+        }
         if bytes[index] != b'@' {
             index += 1;
             continue;
@@ -243,6 +368,28 @@ pub fn parse_mentions(markdown: &str) -> Result<Vec<MentionTarget>, SpaceMessage
             continue;
         }
         let start = index + 1;
+        if bytes[start..].starts_with(b"role:") {
+            let name_start = start + "role:".len();
+            let mut name_end = name_start;
+            while name_end < bytes.len()
+                && (bytes[name_end].is_ascii_alphanumeric()
+                    || matches!(bytes[name_end], b'.' | b'_' | b'-'))
+            {
+                name_end += 1;
+            }
+            while name_end > name_start && bytes[name_end - 1] == b'.' {
+                name_end -= 1;
+            }
+            let role = RoleName::new(&markdown[name_start..name_end])
+                .map_err(|_| SpaceMessageValidationError::InvalidRoleMention)?;
+            let target = MentionTarget::Role(role);
+            let key = target.target();
+            if seen.insert(key) {
+                found.push(target);
+            }
+            index = name_end;
+            continue;
+        }
         let mut end = start;
         while end < bytes.len()
             && (bytes[end].is_ascii_alphanumeric() || matches!(bytes[end], b'-' | b'_' | b':'))
@@ -368,6 +515,72 @@ mod tests {
         assert_eq!(mentions, vec![MentionTarget::Owner]);
         let mentions = parse_mentions("@review-a @review-a").unwrap();
         assert_eq!(mentions, vec![MentionTarget::Handle("review-a".into())]);
+    }
+
+    #[test]
+    fn ignores_mentions_inside_fenced_code_blocks_and_inline_code_spans() {
+        let task = "ABCDEFGHJKMNPQRS";
+        let markdown = format!(
+            "`@all` and ``@owner`` and ```@admin``` stay literal.\n\
+```rust\n@task:{task}\n@role:reviewer\n```\n\
+~~~\n@all\n~~~\n\
+   ```\n@admin\n   ```\n\
+Real: @review-a and @role:reviewer."
+        );
+        let mentions = parse_mentions(&markdown).unwrap();
+        assert_eq!(
+            mentions,
+            vec![
+                MentionTarget::Handle("review-a".into()),
+                MentionTarget::Role(RoleName::new("reviewer").unwrap()),
+            ]
+        );
+
+        // An unclosed fence hides the rest of the document; an unmatched backtick is literal.
+        assert_eq!(parse_mentions("```\n@owner @all").unwrap(), vec![]);
+        assert_eq!(
+            parse_mentions("` unmatched @owner").unwrap(),
+            vec![MentionTarget::Owner]
+        );
+        assert_eq!(
+            parse_mentions("`` unmatched ` @owner").unwrap(),
+            vec![MentionTarget::Owner]
+        );
+        assert_eq!(
+            parse_mentions("`code` then @role:pr-review-chatgpt.").unwrap(),
+            vec![MentionTarget::Role(
+                RoleName::new("pr-review-chatgpt").unwrap()
+            )]
+        );
+    }
+
+    #[test]
+    fn parses_canonical_role_mentions_and_rejects_invalid_names() {
+        let mentions = parse_mentions(
+            "@role:pr-review-chatgpt @role:pr-review-chatgpt @role:team.review_1-2: ping",
+        )
+        .unwrap();
+        assert_eq!(
+            mentions,
+            vec![
+                MentionTarget::Role(RoleName::new("pr-review-chatgpt").unwrap()),
+                MentionTarget::Role(RoleName::new("team.review_1-2").unwrap()),
+            ]
+        );
+        assert_eq!(mentions[0].target(), "role:pr-review-chatgpt".to_owned());
+        for invalid in [
+            "@role:",
+            "@role:Reviewer",
+            "@role:pr-Reviewer",
+            "@role:-bad",
+            "@role:.bad",
+        ] {
+            assert_eq!(
+                parse_mentions(invalid),
+                Err(SpaceMessageValidationError::InvalidRoleMention),
+                "{invalid}"
+            );
+        }
     }
 
     #[test]
