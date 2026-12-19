@@ -33,6 +33,15 @@ fn resolve_executor_kind(
     if let Some(kind) = request.executor_kind {
         return policy.supports_executor(kind).then_some(kind);
     }
+    if let Some(kind) = definition
+        .routing
+        .preferred_executor_name
+        .as_deref()
+        .and_then(|name| inventory.named_acp_executor(name))
+        .filter(|kind| policy.supports_executor(*kind))
+    {
+        return Some(kind);
+    }
     definition
         .routing
         .preferred_executor_kind

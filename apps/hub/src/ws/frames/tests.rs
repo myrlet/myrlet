@@ -390,6 +390,7 @@ async fn a_current_session_heartbeat_can_refresh_inventory() {
         capabilities: vec!["docker".to_string()],
         executors: vec![ExecutorInventory {
             kind: ExecutorKind::Claude,
+            name: None,
             models: vec!["claude-sonnet-5-5".to_string()],
         }],
         os_family: None,

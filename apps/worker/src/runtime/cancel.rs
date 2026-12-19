@@ -143,7 +143,7 @@ impl RuntimeCore {
         self.registry
             .get(&record.task_id)
             .and_then(|entry| entry.adapter())
-            .or_else(|| self.adapter_for_kind(record.executor_kind))
+            .or_else(|| self.adapter_for_key(&record.executor_key()))
     }
 
     /// Wait for owned executions to end, then cancel what still runs, all inside one absolute

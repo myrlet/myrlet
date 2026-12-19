@@ -8,6 +8,7 @@ fn config() -> WorkerConfig {
         capabilities: Vec::new(),
         executors: vec![ExecutorConfig {
             kind: ExecutorKind::Claude,
+            name: None,
             path: Some("/bin/true".into()),
             args: None,
             models: vec!["claude-sonnet-5-5".into()],
@@ -39,12 +40,14 @@ fn inventory_preserves_each_executors_models_and_default_order() {
     config.executors = vec![
         ExecutorConfig {
             kind: ExecutorKind::Claude,
+            name: None,
             path: None,
             args: None,
             models: vec!["claude-sonnet-5-5".into(), "claude-opus-5-5".into()],
         },
         ExecutorConfig {
             kind: ExecutorKind::Codex,
+            name: None,
             path: None,
             args: None,
             models: Vec::new(),
@@ -125,6 +128,7 @@ fn reload_accepts_inventory_and_new_claim_executor_changes() {
     next.executors[0].models = vec!["claude-sonnet-5-5".into(), "group/grok".into()];
     next.executors.push(ExecutorConfig {
         kind: ExecutorKind::Process,
+        name: None,
         path: Some("/bin/sh".into()),
         args: Some(vec!["-c".into(), "true".into()]),
         models: Vec::new(),
@@ -170,6 +174,7 @@ fn acp_executor_accepts_configured_path_args_and_models() {
     let mut config = config();
     config.executors = vec![ExecutorConfig {
         kind: ExecutorKind::Acp,
+        name: None,
         path: Some("/usr/local/bin/dsh".into()),
         args: Some(vec!["--profile".into(), "acp".into()]),
         models: vec!["deepseek-chat".into()],
@@ -196,5 +201,171 @@ fn args_stay_rejected_for_fixed_launch_harnesses() {
     assert!(matches!(
         config.validate(),
         Err(ConfigError::UnexpectedArgs { kind: "claude" })
+    ));
+}
+
+#[test]
+fn multiple_named_acp_instances_are_valid_and_reported() {
+    let mut config = config();
+    config.executors = vec![
+        ExecutorConfig {
+            kind: ExecutorKind::Acp,
+            name: Some("dsh".into()),
+            path: Some("/usr/local/bin/dsh".into()),
+            args: Some(vec!["--profile".into(), "acp".into()]),
+            models: vec!["deepseek-chat".into()],
+        },
+        ExecutorConfig {
+            kind: ExecutorKind::Acp,
+            name: Some("opencode".into()),
+            path: Some("/usr/local/bin/opencode".into()),
+            args: Some(vec!["acp".into()]),
+            models: vec!["anthropic/claude-sonnet-4".into()],
+        },
+    ];
+    assert!(config.validate().is_ok());
+    let inventory = config.inventory();
+    assert_eq!(
+        inventory.executor_kinds().collect::<Vec<_>>(),
+        vec![ExecutorKind::Acp],
+        "named ACP instances share one kind"
+    );
+    assert_eq!(inventory.executors.len(), 2);
+    assert_eq!(inventory.executors[0].name.as_deref(), Some("dsh"));
+    assert_eq!(inventory.executors[1].name.as_deref(), Some("opencode"));
+    let wire = serde_json::to_value(&inventory).unwrap();
+    assert_eq!(wire["executors"][0]["name"], "dsh");
+    assert_eq!(wire["executors"][1]["kind"], "acp");
+}
+
+#[test]
+fn named_acp_instances_validate_names_and_remain_optional() {
+    let mut single = config();
+    single.executors = vec![ExecutorConfig {
+        kind: ExecutorKind::Acp,
+        name: None,
+        path: None,
+        args: Some(vec!["--profile".into(), "acp".into()]),
+        models: Vec::new(),
+    }];
+    assert!(single.validate().is_ok());
+    let wire = serde_json::to_value(single.inventory()).unwrap();
+    assert!(wire["executors"][0].get("name").is_none());
+
+    for bad in ["", "  ", "Dsh", "-dsh", "dsh_more", "a".repeat(33).as_str()] {
+        let mut invalid = single.clone();
+        invalid.executors[0].name = Some(bad.to_owned());
+        assert!(invalid.validate().is_err(), "{bad:?} must be rejected");
+    }
+
+    let mut duplicate = single.clone();
+    duplicate.executors.push(single.executors[0].clone());
+    assert!(matches!(
+        duplicate.validate(),
+        Err(ConfigError::DuplicateExecutorName { .. })
+    ));
+
+    let mut non_acp = config();
+    non_acp.executors[0].name = Some("named".into());
+    assert!(matches!(
+        non_acp.validate(),
+        Err(ConfigError::UnexpectedName { kind: "claude", .. })
+    ));
+
+    let mut too_many = single.clone();
+    too_many.executors = (0..=protocol::MAX_EXECUTOR_INSTANCES)
+        .map(|index| ExecutorConfig {
+            kind: ExecutorKind::Acp,
+            name: Some(format!("acp-{index}")),
+            path: None,
+            args: None,
+            models: Vec::new(),
+        })
+        .collect();
+    assert!(matches!(
+        too_many.validate(),
+        Err(ConfigError::TooManyExecutors { reported: 17 })
+    ));
+}
+
+#[test]
+fn select_executor_uses_soft_name_then_model_then_config_order() {
+    let mut config = config();
+    config.executors = vec![
+        ExecutorConfig {
+            kind: ExecutorKind::Acp,
+            name: Some("dsh".into()),
+            path: None,
+            args: None,
+            models: vec!["deepseek-chat".into()],
+        },
+        ExecutorConfig {
+            kind: ExecutorKind::Acp,
+            name: Some("opencode".into()),
+            path: None,
+            args: None,
+            models: vec!["anthropic/claude-sonnet-4".into()],
+        },
+    ];
+    assert_eq!(
+        config
+            .select_executor(ExecutorKind::Acp, Some("opencode"), None)
+            .and_then(|executor| executor.name.as_deref()),
+        Some("opencode")
+    );
+    assert_eq!(
+        config
+            .select_executor(ExecutorKind::Acp, None, Some("deepseek-chat"))
+            .and_then(|executor| executor.name.as_deref()),
+        Some("dsh")
+    );
+    assert_eq!(
+        config
+            .select_executor(ExecutorKind::Acp, Some("missing"), Some("unknown"))
+            .and_then(|executor| executor.name.as_deref()),
+        Some("dsh")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn check_executables_rejects_missing_directories_and_non_executable_files() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let executable = directory.path().join("agent");
+    std::fs::write(&executable, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let non_executable = directory.path().join("plain");
+    std::fs::write(&non_executable, "text").unwrap();
+    std::fs::set_permissions(&non_executable, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let missing = directory.path().join("missing");
+
+    let mut config = config();
+    config.executors = vec![ExecutorConfig {
+        kind: ExecutorKind::Acp,
+        name: Some("dsh".into()),
+        path: Some(executable),
+        args: None,
+        models: Vec::new(),
+    }];
+    assert!(config.check_executables().is_ok());
+
+    config.executors[0].path = Some(missing);
+    assert!(matches!(
+        config.check_executables(),
+        Err(ConfigError::ExecutableNotFound { .. })
+    ));
+
+    config.executors[0].path = Some(non_executable);
+    assert!(matches!(
+        config.check_executables(),
+        Err(ConfigError::ExecutableNotExecutable { .. })
+    ));
+
+    config.executors[0].path = Some(directory.path().to_path_buf());
+    assert!(matches!(
+        config.check_executables(),
+        Err(ConfigError::ExecutableNotFile { .. })
     ));
 }

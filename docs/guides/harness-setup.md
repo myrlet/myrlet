@@ -12,7 +12,7 @@ The adapter contract and launch behavior are owned by [Harness integration](../a
 2. The executable reachable through the Worker process's `PATH`, or an absolute `path` in `worker.yaml`.
 3. A usable model or service configuration for that Harness.
 4. An `executors` entry with the matching `kind` in `worker.yaml`.
-5. A successful `myrlet check config`.
+5. A successful `myrlet check config` (it also verifies every configured Executor executable exists, is a regular file, and is executable).
 6. One real invocation from the Worker environment that returns the Harness's own output.
 
 Only configure the Harness types you intend to use. A Worker can expose any nonempty subset of the supported Executor kinds. The first configured Executor is the default.
@@ -34,15 +34,37 @@ executors:
 
 Replace the placeholder Hub URL with the Worker's real Hub. The example then matches the required `worker.yaml` shape and is ready for `myrlet check config` once the named executables exist.
 
-Each kind appears at most once. The `process` kind is for tests, demos, and custom bridges; it captures no Activity and has no session.
+Each non-ACP kind appears at most once; `acp` may appear multiple times with unique `name` aliases. The `process` kind is for tests, demos, and custom bridges; it captures no Activity and has no session.
 
 ### ACP agents
 
-`kind: acp` runs any Agent Client Protocol agent over stdio JSON-RPC 2.0. Give its executable as `path` and its invocation arguments as `args`; an omitted `path` resolves `acp` from `PATH`. One Worker configures at most one `kind: acp` Executor, and `worker.yaml` has no `name`/alias for named instances, so mounting two ACP agents on the same Worker needs separate Workers today. A Task's `preferredModel` is passed unchanged to the agent through `session/set_model`; omit it to use the agent default.
+`kind: acp` runs any Agent Client Protocol agent over stdio JSON-RPC 2.0. Give its executable as `path` and its invocation arguments as `args`; an omitted `path` resolves `acp` from `PATH`. A Worker may configure several named `kind: acp` instances in one `worker.yaml`: give each a unique lowercase `name` (`[a-z0-9][a-z0-9-]*`, at most 32 chars). A single unnamed entry remains valid and keeps the legacy behavior.
 
 The Myrlet ACP client never drives an interactive approval prompt: by design it cancels every agent-initiated `session/request_permission` (and declines filesystem and terminal requests) because there is no interactive user. Configure each harness for unattended, non-interactive execution before using it with Myrlet.
 
-`worker.yaml` has no environment map and rejects unknown keys. The Worker inherits its own environment into launched Harnesses, so set variables such as `DSH_PERMISSION_MODE` or `GOOSE_MODE` in the Worker service environment, or point `path` at a small executable wrapper that exports the variable and `exec`s the real binary. The examples below show the minimal Executor configuration; adjust installed paths to your environment and keep your own `hub` and other Worker settings.
+`worker.yaml` has no environment map and rejects unknown keys. The Worker inherits its own environment into launched Harnesses, so set variables such as `DSH_PERMISSION_MODE` or `GOOSE_MODE` in the Worker service environment, or point `path` at a small executable wrapper that exports the variable and `exec`s the real binary. The examples below show minimal Executor configurations; adjust installed paths to your environment and keep your own `hub` and other Worker settings.
+
+Mount DeepSeek Harness (`dsh --profile acp`) and OpenCode (`opencode acp`) on one Worker:
+
+```yaml
+hub: https://hub.example.invalid
+slots: 2
+executors:
+  - kind: acp
+    name: dsh
+    path: /usr/local/bin/dsh
+    args: ["--profile", "acp"]
+    models: [deepseek-chat]
+  - kind: acp
+    name: opencode
+    path: /usr/local/bin/opencode
+    args: ["acp"]
+    models: [anthropic/claude-sonnet-4]
+```
+
+A Task selects among same-kind ACP instances with the soft `preferredExecutorName` (exact `name`) or an exact `preferredModel` match against an instance's advisory `models` list; otherwise declaration order applies. A Task's `preferredModel` is always passed unchanged to the selected agent through `session/set_model`; omit it to use the agent default.
+
+Each entry below is a minimal single-ACP configuration; add a unique `name` to mount several ACP agents on one Worker.
 
 #### OpenCode (`opencode acp`)
 

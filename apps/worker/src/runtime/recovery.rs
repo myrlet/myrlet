@@ -41,7 +41,7 @@ impl RuntimeCore {
                 continue;
             }
             let entry = self.registry.entry(&record.task_id);
-            if let Some(adapter) = adapters.get(&record.executor_kind).cloned() {
+            if let Some(adapter) = adapters.get(&record.executor_key()).cloned() {
                 entry.set_adapter(adapter);
             }
             // An observed exit or an accepted events prefix can outlive the execution reference.
@@ -149,7 +149,7 @@ impl RuntimeCore {
         let entry = self.registry.entry(&record.task_id);
         let adapter = entry
             .adapter()
-            .or_else(|| self.adapter_for_kind(record.executor_kind));
+            .or_else(|| self.adapter_for_key(&record.executor_key()));
         let interactive = HarnessKind::for_kind(record.executor_kind).is_some();
         if interactive {
             entry.mark_control_lost();

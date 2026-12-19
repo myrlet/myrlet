@@ -10,7 +10,6 @@
 //! has conclusively ended.
 
 use async_trait::async_trait;
-use protocol::ExecutorKind;
 use protocol::{
     CancelState, ControlAnswer, ControlOutcome, ControlReason, RoundEndReason, TaskControlPayload,
     TaskDefinition,
@@ -24,7 +23,7 @@ use thiserror::Error;
 use tokio::sync::mpsc::Sender;
 
 use crate::activity::tail::RoundBoundaryStore;
-use crate::config::ExecutorConfig;
+use crate::config::{ExecutorConfig, ExecutorKey};
 use crate::harness::HarnessKind;
 use crate::harness::RoundSignal;
 use harness::HarnessCliAdapter;
@@ -183,11 +182,12 @@ pub fn build_startup_prompt(task_id: &TaskId) -> String {
     format!("Run myrlet context {task_id}.\n")
 }
 
-/// One adapter per configured Executor kind: the native Harness Adapter for a kind with a
-/// native interactive interface, the plain Process Adapter otherwise.
+/// One adapter per configured Executor instance: the native Harness Adapter for a kind
+/// with a native interactive interface, the plain Process Adapter otherwise. The key
+/// includes the optional ACP alias so named ACP instances launch independently.
 pub fn build_adapters(
     executors: &[ExecutorConfig],
-) -> HashMap<ExecutorKind, Arc<dyn ExecutorAdapter>> {
+) -> HashMap<ExecutorKey, Arc<dyn ExecutorAdapter>> {
     executors
         .iter()
         .map(|executor| {
@@ -197,7 +197,7 @@ pub fn build_adapters(
                 Some(kind) => Arc::new(HarnessCliAdapter::with_args(kind, path, args)),
                 None => Arc::new(ProcessAdapter::new(path, args)),
             };
-            (executor.kind, adapter)
+            (executor.key(), adapter)
         })
         .collect()
 }

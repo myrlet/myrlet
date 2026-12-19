@@ -12,7 +12,7 @@
 2. 该可执行文件可通过 Worker 进程的 `PATH` 访问，或在 `worker.yaml` 中给出绝对 `path`。
 3. 该 Harness 可用的模型或服务配置。
 4. `worker.yaml` 中一个 `kind` 匹配的 `executors` 条目。
-5. 成功的 `myrlet check config`。
+5. 成功的 `myrlet check config`（它还会校验每个已配置 Executor 的可执行文件存在、是普通文件且具备可执行权限）。
 6. 从 Worker 环境发起一次真实调用，并返回 Harness 自己的输出。
 
 只配置你打算使用的 Harness 类型。Worker 可以暴露受支持 Executor 类型的任意非空子集。第一个配置的 Executor 是默认值。
@@ -34,15 +34,37 @@ executors:
 
 把占位 Hub URL 替换为 Worker 的真实 Hub。示例随后符合要求的 `worker.yaml` 结构，并且在具名可执行文件存在后即可运行 `myrlet check config`。
 
-每种 kind 最多出现一次。`process` kind 用于测试、演示和自定义桥接；它不捕获 Activity，也没有 session。
+每种非 ACP kind 最多出现一次；`acp` 可以带唯一 `name` 别名出现多次。`process` kind 用于测试、演示和自定义桥接；它不捕获 Activity，也没有 session。
 
 ### ACP Agent
 
-`kind: acp` 通过 stdio JSON-RPC 2.0 运行任意 Agent Client Protocol Agent。用 `path` 给出可执行文件，用 `args` 给出调用参数；省略 `path` 时会从 `PATH` 解析 `acp`。一个 Worker 最多配置一个 `kind: acp` Executor，`worker.yaml` 不支持用 `name`/别名命名多个实例，因此要在同一 Worker 上挂载两个 ACP Agent 目前需要拆成不同 Worker。Task 的 `preferredModel` 会通过 `session/set_model` 原样传给 Agent；省略则使用 Agent 默认模型。
+`kind: acp` 通过 stdio JSON-RPC 2.0 运行任意 Agent Client Protocol Agent。用 `path` 给出可执行文件，用 `args` 给出调用参数；省略 `path` 时会从 `PATH` 解析 `acp`。一个 Worker 可以在同一份 `worker.yaml` 中配置多个具名 `kind: acp` 实例：为每个实例给出唯一的小写 `name`（`[a-z0-9][a-z0-9-]*`，最多 32 字符）。单个无名条目仍然有效并保持向后兼容。
 
 Myrlet 的 ACP 客户端不会进行交互式审批：按设计，它会取消所有 Agent 发起的 `session/request_permission`（并拒绝文件系统与终端请求），因为没有交互用户。在 Myrlet 中使用每个 Harness 前，必须将其配置为非交互、无人值守执行。
 
 `worker.yaml` 没有环境变量映射，且拒绝未知键。Worker 会把自身环境继承给启动的 Harness，因此请把 `DSH_PERMISSION_MODE`、`GOOSE_MODE` 等变量设置到 Worker 服务环境中，或把 `path` 指向一个设置变量后 `exec` 真实程序的小包装脚本。以下示例只展示最小 Executor 配置；请按实际安装位置调整路径，并保留你自己的 `hub` 等 Worker 设置。
+
+在同一 Worker 上挂载 DeepSeek Harness（`dsh --profile acp`）与 OpenCode（`opencode acp`）：
+
+```yaml
+hub: https://hub.example.invalid
+slots: 2
+executors:
+  - kind: acp
+    name: dsh
+    path: /usr/local/bin/dsh
+    args: ["--profile", "acp"]
+    models: [deepseek-chat]
+  - kind: acp
+    name: opencode
+    path: /usr/local/bin/opencode
+    args: ["acp"]
+    models: [anthropic/claude-sonnet-4]
+```
+
+Task 通过软偏好 `preferredExecutorName`（精确匹配 `name`）或在实例的参考性 `models` 列表中精确匹配 `preferredModel` 来选择同类 ACP 实例；否则按声明顺序选择。Task 的 `preferredModel` 始终通过 `session/set_model` 原样传给选中的 Agent；省略则使用 Agent 默认模型。
+
+以下每个条目都是最小单 ACP 配置；要在同一 Worker 上挂载多个 ACP Agent，请为每个条目添加唯一 `name`。
 
 #### OpenCode（`opencode acp`）
 

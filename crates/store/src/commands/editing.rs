@@ -69,7 +69,7 @@ fn submit_digest(def: &TaskDefinition) -> Result<String, StoreError> {
     #[derive(Serialize)]
     struct SubmitDigest<'a> {
         definition: &'a TaskDefinition,
-        presence: [bool; 9],
+        presence: [bool; 10],
     }
     let presence = TaskDefinitionPresence {
         space_id: def.presence.space_id,
@@ -77,6 +77,7 @@ fn submit_digest(def: &TaskDefinition) -> Result<String, StoreError> {
         routing_required_capabilities: def.presence.routing_required_capabilities,
         routing_preferred_worker_id: def.presence.routing_preferred_worker_id,
         routing_preferred_executor_kind: def.presence.routing_preferred_executor_kind,
+        routing_preferred_executor_name: def.presence.routing_preferred_executor_name,
         execution_preferred_model: def.presence.execution_preferred_model,
         execution_timeout_seconds: def.presence.execution_timeout_seconds,
         execution_completion_policy: def.presence.execution_completion_policy,
@@ -90,6 +91,7 @@ fn submit_digest(def: &TaskDefinition) -> Result<String, StoreError> {
             presence.routing_required_capabilities,
             presence.routing_preferred_worker_id,
             presence.routing_preferred_executor_kind,
+            presence.routing_preferred_executor_name,
             presence.execution_preferred_model,
             presence.execution_timeout_seconds,
             presence.execution_completion_policy,
@@ -245,6 +247,9 @@ fn apply_pending_update(def: &mut TaskDefinition, update: &PendingTaskUpdate) {
         }
         if let Some(kind) = value.preferred_executor_kind {
             def.routing.preferred_executor_kind = kind;
+        }
+        if let Some(name) = value.preferred_executor_name {
+            def.routing.preferred_executor_name = name;
         }
     }
     if let Some(value) = update.execution {

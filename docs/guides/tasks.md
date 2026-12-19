@@ -79,13 +79,13 @@ Common submission options:
 | A logical grouping | `--space <id>` (default `general`) |
 | Required environment | `--capability <name>` (from the Hub capability list) |
 | Structured context | `--input <json>`, `--expected-output <json>`, `--ref <text>` |
-| Soft routing | `--preferred-executor-kind claude\|codex\|pi\|acp\|process` |
+| Soft routing | `--preferred-executor-kind claude\|codex\|pi\|acp\|process`, `--preferred-executor-name <name>` |
 | Harness model | `--preferred-model <model>` (omit for the Harness default) |
 | Completion policy | `--completion-policy auto\|manual` |
 | Claim priority | `--priority high\|normal\|low` (default `normal`) |
 | A full definition file | `--file task.json` |
 
-`--preferred-model` is passed unchanged to the Harness that runs the Task. Worker inventory advertises the operator-maintained model lists per Executor, but the list is advisory: an explicit value that is not advertised is still accepted, and no fallback or validation against the advertised list occurs. Inspect a Worker with `myrlet show worker:<worker-id>` (add `--json` for the same inventory as structured data).
+`--preferred-model` is passed unchanged to the Harness that runs the Task. Worker inventory advertises the operator-maintained model lists per Executor, but the list is advisory: an explicit value that is not advertised is still accepted, and no validation against the advertised list occurs. When a Worker configures several named `acp` instances, `--preferred-executor-name` selects one by its exact alias, or an exact advertised model match prefers that instance; otherwise declaration order applies. Inspect a Worker with `myrlet show worker:<worker-id>` (add `--json` for the same inventory as structured data).
 
 Use a fresh idempotency key for a new request. Repeating the exact request with the same key returns the original receipt; a different caller reusing that key performs its own operation. Task writes print a receipt (`id`, `status`, `ownerWorkerId`), not the Task; read the current state with `show`.
 

@@ -397,6 +397,9 @@ pub struct TaskRouting {
     #[serde(default, deserialize_with = "deserialize_optional_worker_id")]
     pub preferred_worker_id: Option<WorkerId>,
     pub preferred_executor_kind: Option<ExecutorKind>,
+    /// Optional soft preference for a named `acp` Executor instance; never blocks a claim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferred_executor_name: Option<String>,
 }
 
 fn deserialize_optional_worker_id<'de, D>(deserializer: D) -> Result<Option<WorkerId>, D::Error>
@@ -567,6 +570,7 @@ pub struct TaskDefinitionPresence {
     pub routing_required_capabilities: bool,
     pub routing_preferred_worker_id: bool,
     pub routing_preferred_executor_kind: bool,
+    pub routing_preferred_executor_name: bool,
     pub execution_preferred_model: bool,
     pub execution_timeout_seconds: bool,
     pub execution_completion_policy: bool,
@@ -590,6 +594,7 @@ impl TaskDefinitionPresence {
             routing_required_capabilities: true,
             routing_preferred_worker_id: true,
             routing_preferred_executor_kind: true,
+            routing_preferred_executor_name: true,
             execution_preferred_model: true,
             execution_timeout_seconds: true,
             execution_completion_policy: true,
@@ -616,6 +621,8 @@ struct RawTaskRouting {
     preferred_worker_id: Option<Option<WorkerId>>,
     #[serde(default, deserialize_with = "crate::api::present")]
     preferred_executor_kind: Option<Option<ExecutorKind>>,
+    #[serde(default, deserialize_with = "crate::api::present")]
+    preferred_executor_name: Option<Option<String>>,
 }
 
 #[derive(Deserialize)]
@@ -746,6 +753,10 @@ where
                 routing.preferred_executor_kind = value;
                 presence.routing_preferred_executor_kind = true;
             }
+            if let Some(value) = raw.preferred_executor_name {
+                routing.preferred_executor_name = value;
+                presence.routing_preferred_executor_name = true;
+            }
         }
         let mut execution = TaskExecution::default();
         if let Some(raw) = wire.execution {
@@ -839,6 +850,9 @@ impl<R: Serialize> TaskDefinition<R> {
                 }
                 if !self.presence.routing_preferred_executor_kind {
                     routing.remove("preferredExecutorKind");
+                }
+                if !self.presence.routing_preferred_executor_name {
+                    routing.remove("preferredExecutorName");
                 }
                 routing.is_empty()
             }
@@ -957,6 +971,11 @@ impl<R: AsRef<str>> TaskDefinition<R> {
         {
             return Err(TaskValidationError::InvalidCapability);
         }
+        if let Some(name) = &self.routing.preferred_executor_name {
+            if !crate::is_executor_name(name) {
+                return Err(TaskValidationError::InvalidExecutorName);
+            }
+        }
         if let Some(model) = &self.execution.preferred_model {
             if model.len() > MAX_PREFERRED_MODEL_BYTES {
                 return Err(TaskValidationError::PreferredModelTooLong);
@@ -1044,6 +1063,8 @@ pub enum TaskValidationError {
     TooManyRequiredCapabilities,
     #[error("invalid capability name")]
     InvalidCapability,
+    #[error("routing.preferredExecutorName is not a valid lowercase Executor alias")]
+    InvalidExecutorName,
     #[error("execution.preferredModel exceeds the maximum size")]
     PreferredModelTooLong,
 }
@@ -1503,15 +1524,36 @@ mod tests {
     }
 
     #[test]
-    fn routing_uses_executor_kind_not_executor_id() {
-        let routing: TaskRouting =
-            serde_json::from_str(r#"{"preferredExecutorKind":"codex"}"#).unwrap();
-        assert_eq!(routing.preferred_executor_kind, Some(ExecutorKind::Codex));
+    fn routing_uses_executor_kind_and_named_acp_alias() {
+        let routing: TaskRouting = serde_json::from_str(
+            r#"{"preferredExecutorKind":"acp","preferredExecutorName":"dsh"}"#,
+        )
+        .unwrap();
+        assert_eq!(routing.preferred_executor_kind, Some(ExecutorKind::Acp));
+        assert_eq!(routing.preferred_executor_name.as_deref(), Some("dsh"));
         assert!(serde_json::from_str::<TaskRouting>(r#"{"preferredExecutorId":"x"}"#).is_err());
         assert!(serde_json::from_str::<TaskRouting>(r#"{"preferredRole":"builder"}"#).is_err());
+        assert!(
+            serde_json::from_str::<TaskRouting>(r#"{"preferredExecutorName":"Not An Alias"}"#)
+                .is_ok(),
+            "format is validated at TaskDefinition validate, not raw routing parse"
+        );
         assert_eq!(
             serde_json::to_value(TaskRouting::default()).unwrap()["preferredExecutorKind"],
             serde_json::Value::Null
+        );
+        assert!(serde_json::to_value(TaskRouting::default())
+            .unwrap()
+            .get("preferredExecutorName")
+            .is_none());
+
+        let mut task = definition();
+        task.routing.preferred_executor_name = Some("dsh".into());
+        assert!(task.validate().is_ok());
+        task.routing.preferred_executor_name = Some("Not An Alias".into());
+        assert_eq!(
+            task.validate(),
+            Err(TaskValidationError::InvalidExecutorName)
         );
     }
 

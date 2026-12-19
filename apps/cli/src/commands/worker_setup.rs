@@ -17,6 +17,7 @@ pub(super) fn check_config<W: Write>(
 ) -> Result<(), CliError> {
     let home = resolve_worker_home(env)?;
     let config = WorkerConfig::load(&home.worker_config()).map_err(runtime)?;
+    config.check_executables().map_err(runtime)?;
     let hub = config.hub;
     let slots = config.slots;
     let capabilities = config.capabilities.len();

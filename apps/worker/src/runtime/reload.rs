@@ -111,18 +111,21 @@ impl RuntimeCore {
         let built = execution::build_adapters(&next.executors);
         let mut adapters = HashMap::with_capacity(next.executors.len());
         for executor in &next.executors {
+            let key = executor.key();
             // Reuse the live adapter instance when the launch definition is unchanged, so
             // its native session registry and any test-installed adapter survive a reload
             // that only changes models, capabilities, or slots.
             let existing = settings
                 .config
-                .executor(executor.kind)
+                .executors
+                .iter()
+                .find(|old| old.key() == key)
                 .filter(|old| old.same_launch_as(executor))
-                .and_then(|_| settings.adapters.get(&executor.kind).cloned());
+                .and_then(|_| settings.adapters.get(&key).cloned());
             let adapter = existing
-                .or_else(|| built.get(&executor.kind).cloned())
-                .expect("build_adapters covers every configured Executor kind");
-            adapters.insert(executor.kind, adapter);
+                .or_else(|| built.get(&key).cloned())
+                .expect("build_adapters covers every configured Executor");
+            adapters.insert(key, adapter);
         }
         settings.config = next;
         settings.adapters = adapters;

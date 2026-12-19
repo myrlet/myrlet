@@ -68,6 +68,13 @@ fn executor_inventory() -> Node {
         &["kind", "models"],
         &[
             ("kind", ref_("ExecutorKind")),
+            (
+                "name",
+                describe(
+                    nullable_string(),
+                    "Optional alias of a named `acp` Executor instance; omitted for unnamed and non-ACP Executors.",
+                ),
+            ),
             ("models", array_of(string_schema())),
         ],
     )

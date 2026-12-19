@@ -158,6 +158,16 @@ pub(super) fn role_name(raw: &str) -> Result<String, String> {
         .map_err(|error| format!("{error}, got {raw:?}"))
 }
 
+/// An Executor instance alias with the protocol rule.
+pub(super) fn executor_name(raw: &str) -> Result<String, String> {
+    if !protocol::is_executor_name(raw) {
+        return Err(format!(
+            "an executor name must match [a-z0-9][a-z0-9-]* (at most 32 characters), got {raw:?}"
+        ));
+    }
+    Ok(raw.to_string())
+}
+
 /// A capability name with the protocol rule.
 pub(super) fn capability_name(raw: &str) -> Result<String, String> {
     if !protocol::is_capability_name(raw) {

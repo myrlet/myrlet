@@ -155,6 +155,12 @@ pub struct TaskRoutingUpdate {
         skip_serializing_if = "Option::is_none"
     )]
     pub preferred_executor_kind: Option<Option<crate::ExecutorKind>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub preferred_executor_name: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
