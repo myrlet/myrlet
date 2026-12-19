@@ -40,6 +40,10 @@ install -m 0600 /var/lib/myrlet-worker/worker/credentials.json /path/to/worker-c
 
 复制 `worker/tasks/` 或对 Worker 数据卷做快照。它包含 `task.json`、Task 级 `result.md` 和 `rounds/<number>/progress.json`。重启时复用同一数据目录，以便任务记录、当前 Round 和待发送的生命周期报告得以保留。
 
+## 清理旧任务归档与过期幂等键
+
+若要在不清空 Hub 数据库的情况下回收磁盘空间，可在 Hub 主机上以 OS 管理员身份通过 `$MYRLET_HOME/hub/admin.sock` 运行 `myrlet prune --local --older-than <duration> [--dry-run]`，例如 `sudo env MYRLET_HOME=/var/lib/myrlet myrlet prune --local --older-than 30d --dry-run`。时长单位为 `ms`、`s`、`m`、`h`、`d` 或 `w`，且必须为正数。`--older-than` 只作用于状态为 `finished`、`failed` 或 `cancelled` 且 `terminalAtMs` 早于阈值的任务的已确认 `hub/archives/<taskId>.gz` 文件；活跃任务永远不会被触碰。过期的 `idempotency_keys` 继续使用固定的七天保留期，凭据、Space、Role、Prompt 与 Coordinator Document 也绝不会被删除。清理会保留所有 Task 与 `task_archives` 元数据行以便审计，写入 `pruned_at_ms`，并使归档下载返回 `404`。真实运行随后会执行 WAL checkpoint 与 SQLite `VACUUM`，并报告删除的归档文件数、过期幂等键数与释放字节数；`--dry-run` 仅报告可清理项，不修改文件或数据库。如需保留原始归档字节，请先备份。
+
 ## 恢复
 
 恢复每个 Worker 的 `worker/tasks/` 目录对 Result 与 Round 同步很重要。卷缺失、读取失败或不完整恢复都无法证明操作者清除了 Result，因此它会保留 Hub 副本；只有恢复后确认缺失或为空才会清除它。旧的 Round 目录在恢复后绝不能归到更新的 Round；Worker 从自己的串行化状态解析当前 Round，而不是按文件顺序。

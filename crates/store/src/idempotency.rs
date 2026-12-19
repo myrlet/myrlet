@@ -7,6 +7,9 @@ use crate::error::StoreError;
 
 const HEX: &[u8; 16] = b"0123456789abcdef";
 
+/// `Idempotency-Key` rows are kept this long; no caller replays one this old.
+pub const RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
+
 /// A previously committed response replayed for a repeated `Idempotency-Key`.
 pub struct IdempotencyHit {
     pub response_json: String,

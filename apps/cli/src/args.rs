@@ -171,6 +171,28 @@ enum Verb {
         #[arg(long)]
         local: bool,
     },
+    /// Prune old terminal Task archives and expired idempotency keys, then reclaim SQLite space
+    ///
+    /// Deletes only `hub/archives/<taskId>.gz` files for `finished`, `failed`, or `cancelled`
+    /// Tasks whose `terminalAtMs` is older than --older-than, stamps `pruned_at_ms`, and
+    /// retains every metadata row. Expired `Idempotency-Key` rows are deleted at the fixed
+    /// seven-day retention. Active Tasks, credentials, Spaces, Roles, Prompts, and Documents
+    /// are never touched. The Hub then checkpoints the WAL and runs VACUUM to reclaim space.
+    /// --dry-run reports eligible archive files, expired idempotency keys, and bytes without
+    /// changing files or the database.
+    ///
+    /// Credential: Hub-local Root with --local, on the Hub host as the OS administrator.
+    Prune {
+        /// Delete only terminal Tasks whose terminal time is older than this duration (for example 30d, 24h, 30m)
+        #[arg(long, value_name = "DURATION", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        older_than: String,
+        /// Report eligible archive files, idempotency keys, and bytes without changing anything
+        #[arg(long)]
+        dry_run: bool,
+        /// Run as Hub-local Root over hub/admin.sock
+        #[arg(long)]
+        local: bool,
+    },
     /// Restore one Hub backup archive into a stopped Hub directory
     ///
     /// Verifies manifest.json and every archived file's size and SHA-256, rejects unsafe

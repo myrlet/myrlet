@@ -33,6 +33,11 @@ pub enum Command {
     Backup {
         output: String,
     },
+    /// Prune old terminal Task archives and expired idempotency keys, then reclaim SQLite space.
+    Prune {
+        older_than_ms: i64,
+        dry_run: bool,
+    },
     /// Restore one Hub backup archive into a stopped Hub directory.
     Restore {
         input: String,
@@ -100,6 +105,7 @@ impl Command {
             | Self::Stats { .. }
             | Self::Watch { .. }
             | Self::Backup { .. }
+            | Self::Prune { .. }
             | Self::Restore { .. }
             | Self::Export(_) => false,
             Self::Create(
@@ -142,6 +148,13 @@ impl Command {
             Self::Create(CreateCommand::Credential) => Some(LocalAdminCommand::CredentialIssue),
             Self::Backup { output } => Some(LocalAdminCommand::Backup {
                 output: output.clone(),
+            }),
+            Self::Prune {
+                older_than_ms,
+                dry_run,
+            } => Some(LocalAdminCommand::Prune {
+                older_than_ms: *older_than_ms,
+                dry_run: *dry_run,
             }),
             Self::Auth(command) => command.local_admin(),
             _ => None,

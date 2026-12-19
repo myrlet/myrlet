@@ -40,6 +40,10 @@ install -m 0600 /var/lib/myrlet-worker/worker/credentials.json /path/to/worker-c
 
 Copy `worker/tasks/` or snapshot the Worker data volume. It holds `task.json`, the Task-wide `result.md`, and `rounds/<number>/progress.json`. Reuse the same data directory on restart so Task records, the current Round, and pending lifecycle reports survive.
 
+## Prune old Task archives and expired idempotency keys
+
+To reclaim disk space without clearing the Hub database, run `myrlet prune --local --older-than <duration> [--dry-run]` on the Hub host as the OS administrator over `$MYRLET_HOME/hub/admin.sock`, for example `sudo env MYRLET_HOME=/var/lib/myrlet myrlet prune --local --older-than 30d --dry-run`. Durations use `ms`, `s`, `m`, `h`, `d`, or `w`, and must be positive. `--older-than` applies to confirmed `hub/archives/<taskId>.gz` files whose Task is `finished`, `failed`, or `cancelled` and whose `terminalAtMs` is older than the threshold; active Tasks are never touched. Expired `idempotency_keys` use the fixed seven-day retention, and credentials, Spaces, Roles, Prompts, and Coordinator Documents are never deleted. Pruning keeps every Task and `task_archives` metadata row for audit, stamps `pruned_at_ms`, and makes the archive download answer `404`. A real run then checkpoints the WAL and runs SQLite `VACUUM`, reporting the removed archive files, expired idempotency keys, and freed bytes; `--dry-run` reports eligible work without changing files or the database. Back up first when you need to preserve raw archive bytes.
+
 ## Restore
 
 Restoring each Worker's `worker/tasks/` directory matters for Result and Round reconciliation. A missing volume, failed read, or incomplete restore cannot establish that an operator cleared a Result, so it preserves the Hub copy; only confirmed absence or emptiness after recovery clears it. A restored old Round directory must not be attributed to a newer Round; the Worker resolves the current Round from its own serialized state, not from file ordering.

@@ -141,6 +141,17 @@ pub fn local_admin_reply<W: Write>(out: &mut W, reply: &LocalAdminReply) -> io::
         writeln!(out, "  SHA-256:     {}", backup.sha256)?;
         return Ok(());
     }
+    if let Some(prune) = &reply.prune {
+        if prune.dry_run {
+            writeln!(out, "Prune dry run: no files or rows were changed")?;
+        } else {
+            writeln!(out, "Prune complete")?;
+        }
+        writeln!(out, "  Archive files:     {}", prune.files)?;
+        writeln!(out, "  Idempotency keys:  {}", prune.idempotency_keys)?;
+        writeln!(out, "  Bytes freed:       {}", prune.bytes_freed)?;
+        return Ok(());
+    }
     if !reply.credentials.is_empty() {
         return credential_list(out, &reply.credentials);
     }
