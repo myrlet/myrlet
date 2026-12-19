@@ -426,3 +426,28 @@ async fn worker_mcp_tools_are_hidden_in_read_only_mode() {
     .await;
     assert_eq!(claim.1["error"]["code"], -32602);
 }
+
+#[tokio::test]
+async fn worker_mcp_tools_reject_a_live_wss_connected_worker() {
+    let hub = start_mcp(McpMode::Full).await;
+    let (worker_id, credential, _socket, _connection) = hub.enrolled().await;
+    let task_id = queued_task(&hub, "live-mcp", "Live WSS MCP").await;
+
+    let listed = rpc(&hub, &credential, 1, "tools/list", None).await;
+    assert_eq!(listed.0, 409, "{}", listed.1);
+    assert_eq!(listed.1["error"], "StaleWrite");
+
+    let claim = rpc(
+        &hub,
+        &credential,
+        2,
+        "tools/call",
+        Some(json!({"name": "myrlet_claim_task", "arguments": {}})),
+    )
+    .await;
+    assert_eq!(claim.0, 409, "{}", claim.1);
+    assert_eq!(claim.1["error"], "StaleWrite");
+    let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(shown.1["task"]["status"], "queued", "{}", shown.1);
+    let _ = worker_id;
+}

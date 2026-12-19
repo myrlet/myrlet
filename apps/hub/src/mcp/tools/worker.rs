@@ -30,7 +30,7 @@ fn publish(state: &HubState, events: Vec<protocol::HubEventEnvelope>) {
 pub(crate) async fn call(
     state: &HubState,
     worker_id: &WorkerId,
-    credential: &str,
+    _credential: &str,
     name: &str,
     arguments: Option<Value>,
 ) -> Result<String, CallError> {
@@ -40,7 +40,16 @@ pub(crate) async fn call(
             "tool arguments must be a JSON object".to_owned(),
         ));
     }
-    let _ = credential;
+    // Reuse the direct-HTTP Worker fence boundary: hold the per-Worker fence across the
+    // complete tool mutation and re-check that no WSS connection installed after
+    // authentication. Any live connection makes this unfenced bearer path unavailable.
+    let fence = state.fence(worker_id).await;
+    if state.current_connection(worker_id).is_some() {
+        drop(fence);
+        return Err(CallError::Failed(
+            "a live Worker WSS connection is active; Worker-execution MCP tools are available only in direct-HTTP mode without a live connection".to_owned(),
+        ));
+    }
     let result = match name {
         "myrlet_claim_task" => claim_task(state, worker_id, parse(arguments)).await,
         "myrlet_report_progress" => report_progress(state, worker_id, parse(arguments)).await,
@@ -49,6 +58,7 @@ pub(crate) async fn call(
         "myrlet_settle_task" => settle_task(state, worker_id, parse(arguments)).await,
         _ => return Err(CallError::UnknownTool(name.to_owned())),
     };
+    drop(fence);
     result.map_err(CallError::Failed)
 }
 

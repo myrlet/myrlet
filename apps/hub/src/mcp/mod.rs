@@ -73,10 +73,16 @@ pub(crate) async fn authenticate(
     // the Admin/OAuth tool catalog.
     match state.store.authenticate_worker(token.to_string()).await {
         Ok(worker) => {
+            // Worker-execution MCP tools are direct-HTTP mode only. A Worker that already
+            // holds a live WSS connection must use that serialized driver and its
+            // connection-fenced HTTP routes, never this unfenced bearer path.
+            if state.current_connection(&worker.worker_id).is_some() {
+                return Err(worker_live_connection_error());
+            }
             return Ok(McpCaller::Worker {
                 worker_id: worker.worker_id,
                 credential: token.to_owned(),
-            })
+            });
         }
         Err(store::StoreError::Unauthorized) => {}
         Err(error) => return Err(ApiError::from(error)),
@@ -89,6 +95,15 @@ pub(crate) async fn authenticate(
         .await
         .map_err(|_| ApiError::unauthorized())?;
     Ok(McpCaller::OAuth(subject))
+}
+
+/// Refusal for Worker-execution MCP while that Worker has a live WSS connection.
+pub(crate) fn worker_live_connection_error() -> ApiError {
+    ApiError::new(
+        axum::http::StatusCode::CONFLICT,
+        "StaleWrite",
+        "a live Worker WSS connection is active; Worker-execution MCP tools are available only in direct-HTTP mode without a live connection",
+    )
 }
 
 /// The HTTP outcome of one JSON-RPC body.
