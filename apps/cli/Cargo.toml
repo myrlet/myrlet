@@ -17,6 +17,7 @@ client.workspace = true
 execution.workspace = true
 worker-sdk.workspace = true
 protocol.workspace = true
+store.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde-saphyr.workspace = true

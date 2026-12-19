@@ -119,7 +119,7 @@ pub fn create_backup(
         let manifest = Manifest {
             format_version: 1,
             created_at_ms: now_ms,
-            hub_version: env!("CARGO_PKG_VERSION"),
+            hub_version: env!("CARGO_PKG_VERSION").to_string(),
             files,
             excluded: vec!["admin.sock".to_string(), "hub.lock".to_string()],
         };
@@ -280,20 +280,20 @@ fn digest_file(path: &Path) -> Result<(u64, String), BackupError> {
 }
 
 /// Manifest listing every archived file other than the manifest itself.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Manifest {
-    format_version: u32,
-    created_at_ms: i64,
-    hub_version: &'static str,
-    files: Vec<ManifestFile>,
-    excluded: Vec<String>,
+pub(crate) struct Manifest {
+    pub(crate) format_version: u32,
+    pub(crate) created_at_ms: i64,
+    pub(crate) hub_version: String,
+    pub(crate) files: Vec<ManifestFile>,
+    pub(crate) excluded: Vec<String>,
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ManifestFile {
-    path: String,
-    size_bytes: u64,
-    sha256: String,
+pub(crate) struct ManifestFile {
+    pub(crate) path: String,
+    pub(crate) size_bytes: u64,
+    pub(crate) sha256: String,
 }
