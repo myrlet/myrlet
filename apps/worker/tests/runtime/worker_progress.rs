@@ -89,6 +89,7 @@ fn seed_task(home: &MyrletHome, task_id: &str) {
         tool_duration_ms: None,
         tool_call_count: None,
         tool_error_count: None,
+        tool_observed_at_ms: None,
         result_pending: false,
         usage_pending: false,
         tool_pending: false,

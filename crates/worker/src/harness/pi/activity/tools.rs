@@ -28,11 +28,6 @@ impl PiParser {
         let is_error = msg.get("isError").and_then(Value::as_bool);
         let duration = first_u64(msg, &["durationMs", "duration_ms"]);
         let timestamp = super::messages::timestamp_of(msg);
-        if let Some(state) = self.tools.get_mut(id) {
-            if state.timestamp_ms.is_none() {
-                state.timestamp_ms = timestamp;
-            }
-        }
         if let Some(event) = self.tool_event(
             id,
             ActivityStatus::Completed,
@@ -63,6 +58,11 @@ impl PiParser {
             .unwrap_or(Value::Null);
         let timestamp = super::messages::timestamp_of(obj);
         self.upsert_tool(id, name, &args, ActivityStatus::Running, timestamp, out);
+        if let Some(state) = self.tools.get_mut(id) {
+            if state.started_ms.is_none() {
+                state.started_ms = timestamp;
+            }
+        }
     }
 
     pub(super) fn tool_update(&mut self, obj: &Map<String, Value>, out: &mut Vec<ActivityEvent>) {
@@ -114,11 +114,6 @@ impl PiParser {
                     .unwrap_or(Value::Null);
                 self.tools
                     .insert(id.to_owned(), tool_state(name, &args, timestamp));
-            }
-        }
-        if let Some(state) = self.tools.get_mut(id) {
-            if state.timestamp_ms.is_none() {
-                state.timestamp_ms = timestamp;
             }
         }
         let is_error = obj.get("isError").and_then(Value::as_bool);
@@ -178,9 +173,10 @@ impl PiParser {
         let source = Some(id.to_owned());
         let state = self.tools.get(id);
         let retained_timestamp = state.and_then(|state| state.timestamp_ms);
+        let started_ms = state.and_then(|state| state.started_ms);
         let duration = duration.or_else(|| {
             (status == ActivityStatus::Completed)
-                .then(|| crate::activity::elapsed_ms(retained_timestamp, timestamp))
+                .then(|| crate::activity::elapsed_ms(started_ms, timestamp))
                 .flatten()
         });
         let mut event = match state {
@@ -189,6 +185,7 @@ impl PiParser {
                 input,
                 progress,
                 timestamp_ms: _,
+                started_ms: _,
             }) => tool_call_event(
                 key,
                 p::ToolCallData {
@@ -274,11 +271,6 @@ impl PiParser {
                 let output = block.get("content").and_then(text_content);
                 let is_error = block.get("isError").and_then(Value::as_bool);
                 let timestamp = super::messages::timestamp_of(message);
-                if let Some(state) = self.tools.get_mut(id) {
-                    if state.timestamp_ms.is_none() {
-                        state.timestamp_ms = timestamp;
-                    }
-                }
                 if let Some(event) = self.tool_event(
                     id,
                     ActivityStatus::Completed,
@@ -301,5 +293,6 @@ fn tool_state(name: &str, args: &Value, timestamp_ms: Option<i64>) -> ToolState 
         input: input_value(Some(args)),
         progress: None,
         timestamp_ms,
+        started_ms: None,
     }
 }

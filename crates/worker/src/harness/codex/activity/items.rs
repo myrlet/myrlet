@@ -127,6 +127,7 @@ impl CodexParser {
             None
         };
         let previous_tool = tool_data(&fallback);
+        let tool_duration = tool_duration_ms(item, previous_timestamp);
         let event = match kind {
             "userMessage" => {
                 let text = user_message_text(item).or_else(|| message_text(&fallback));
@@ -186,7 +187,7 @@ impl CodexParser {
                         truncated,
                         original_bytes,
                         is_error: command_is_error(item),
-                        duration_ms: tool_duration_ms(item),
+                        duration_ms: tool_duration,
                         progress: previous_tool.and_then(|data| data.progress.clone()),
                     },
                 )
@@ -205,7 +206,7 @@ impl CodexParser {
                         truncated: None,
                         original_bytes: None,
                         is_error: native_tool_is_error(item),
-                        duration_ms: tool_duration_ms(item),
+                        duration_ms: tool_duration,
                         progress: previous_tool.and_then(|data| data.progress.clone()),
                     },
                 )
@@ -237,7 +238,7 @@ impl CodexParser {
                     Some(key),
                     p::ToolCallData {
                         status,
-                        duration_ms: tool_duration_ms(item),
+                        duration_ms: tool_duration,
                         is_error: mcp_tool_is_error(item),
                         progress: previous_tool.and_then(|data| data.progress.clone()),
                         name,
@@ -260,6 +261,7 @@ impl CodexParser {
                     status,
                     completed,
                     category::from_name(kind),
+                    previous_timestamp,
                 )
             }
             _ => unreachable!("known item kinds are matched"),
@@ -364,6 +366,7 @@ fn generic_tool(
     status: ActivityStatus,
     completed: bool,
     category: p::ToolCallCategory,
+    previous_timestamp: Option<i64>,
 ) -> ActivityEvent {
     let input = item
         .get("arguments")
@@ -382,7 +385,7 @@ fn generic_tool(
         key,
         p::ToolCallData {
             status,
-            duration_ms: tool_duration_ms(item),
+            duration_ms: tool_duration_ms(item, previous_timestamp),
             is_error: item.get("is_error").and_then(Value::as_bool),
             progress: None,
             name,
@@ -395,10 +398,11 @@ fn generic_tool(
     )
 }
 
-fn tool_duration_ms(item: &Map<String, Value>) -> Option<u64> {
+fn tool_duration_ms(item: &Map<String, Value>, previous_timestamp: Option<i64>) -> Option<u64> {
     item.get("durationMs").and_then(Value::as_u64).or_else(|| {
+        let started = crate::activity::time::field_ms(item, "startedAtMs").or(previous_timestamp);
         crate::activity::elapsed_ms(
-            crate::activity::time::field_ms(item, "startedAtMs"),
+            started,
             crate::activity::time::field_ms(item, "completedAtMs"),
         )
     })

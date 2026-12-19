@@ -57,6 +57,14 @@ pub struct ActivityCheckpoint {
     /// Per-Round completed tool-call counters accumulated from toolCall Activity events.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_metrics: Vec<RoundToolMetricEntry>,
+    /// Rounds whose tool-call observation was incomplete (for example an omitted oversized
+    /// record or a checkpoint predating tool metrics); they never report observed zeros.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub incomplete_tool_rounds: Vec<u32>,
+    /// Whether this checkpoint was written with per-Round tool tracking enabled. Older
+    /// checkpoints omit it; a nonzero offset then means earlier bytes were untracked.
+    #[serde(default)]
+    pub tool_metrics_tracked: bool,
 }
 
 /// One Round's persisted tool-call counters. Unknown stays absent; an observed zero stays
@@ -99,6 +107,8 @@ impl ActivityCheckpoint {
             parser_state: None,
             rounds: Vec::new(),
             tool_metrics: Vec::new(),
+            incomplete_tool_rounds: Vec::new(),
+            tool_metrics_tracked: false,
         }
     }
 }

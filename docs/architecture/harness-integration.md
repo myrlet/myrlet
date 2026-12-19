@@ -164,7 +164,7 @@ Each item carries an optional native source `timestampMs` only when the Harness 
 
 Claude pairs `tool_use`, `tool_progress` and `tool_result` by native ID. Pi pairs `tool_execution_*` and native tool messages. Codex uses item IDs within its thread. ACP accumulates `agent_message_chunk` / `agent_thought_chunk` updates and pairs `tool_call` with `tool_call_update` by `toolCallId`, mapping JSON-RPC errors to `error` items while keeping responses to handshake/control requests and Agent-initiated requests out of Activity; diff bodies are omitted and previews stay bounded. All four use `toolCall` including shell commands, reads and edits. Each adapter fills the optional normalized `category` while preserving the native `name`: `shell` for command execution, `read` for file reads and file search, `edit` for modifying paths, `write` for writing file contents, `mcp` for MCP server or resource tools, and `other` for any remaining or unclassified tool. ACP prefers its native `kind` and falls back to the tool title only when `kind` is absent or generic `other`; classification never inspects projected input or output, and an absent `category` means unknown. Omit file bodies and patch text from structured tool inputs. Keep only emitted non-redacted reasoning and provider-designated summaries. Signatures and encrypted blocks stay in the archive.
 
-Source time is mapped from the native record itself: Pi message timestamps (retained across block updates and tool execution records), Claude Code record `timestamp` or `written_at` RFC 3339 values, and Codex item timing or notification `emittedAtMs`. An absent, malformed or negative value stays unknown rather than falling back to a Worker clock. When a Harness omits an explicit tool `durationMs`, a completed `toolCall` derives its duration from its native start/end event timestamps when both are known; otherwise the duration stays unknown.
+Source time is mapped from the native record itself: Pi message timestamps (retained across block updates and tool execution records), Claude Code record `timestamp` or `written_at` RFC 3339 values, and Codex item timing or notification `emittedAtMs`. An absent, malformed or negative value stays unknown rather than falling back to a Worker clock. When a Harness omits an explicit tool `durationMs`, a completed `toolCall` derives its duration from its native start/end event timestamps when both are known for the same tool identity; a completion-only observation or missing start never fabricates a zero duration, and a checkpoint-restored open tool keeps the observed start timestamp needed to derive a later completion duration.
 
 ### Run and Round Result sources
 
@@ -233,8 +233,14 @@ completed tool call counts once, `isError: true` counts as an error, and its nat
 call whose duration is unknown still counts as a call and contributes nothing to the
 duration. At Round settlement the Worker clamps `toolDurationMs` to the settled Round's
 `endedAtMs - startedAtMs` so concurrent or overlapping tool calls never exceed the Round
-duration. Unknown metrics are absent, never invented as zero; a Round with an observed
-parser pass and no completed tools reports observed zeroes. The metrics are reported through
+duration. Unknown metrics are absent, never invented as zero; a Round whose observed byte
+range was complete and had no completed tools reports observed zeroes, while an incomplete
+range (an omitted oversized record, an older checkpoint without tool tracking, or bytes read
+before the Round boundary was known) leaves metrics unknown and is excluded from latency
+denominators. A completion keeps the immutable Round provenance assigned when its logical
+`toolCall` item was first observed, even when the completion arrives after that Round settled
+or the next Round began; the Worker reports any changed metrics with a newer Round-owned
+observation stamp instead of moving them to the other Round. The metrics are reported through
 the Round-owned Result/Usage route and persisted with the Round, never as Activity rows.
 
 ### Upload and Reads

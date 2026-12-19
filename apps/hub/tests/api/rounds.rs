@@ -442,6 +442,70 @@ async fn a_non_harness_worker_reports_rounds_without_native_turns() {
     assert_eq!(rejected.0, 400, "{}", rejected.1);
 }
 
+#[tokio::test]
+async fn tool_metrics_require_a_settled_round() {
+    let hub = start().await;
+    let (worker_id, credential, _socket, task_id) = claimed(&hub).await;
+    let connection = hub
+        .state()
+        .current_connection(&WorkerId::new(&worker_id).unwrap())
+        .expect("live connection");
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        report(1, json!({ "kind": "begin", "roundNumber": 1 })),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+
+    let open_tools = json!({
+        "observedAtMs": 1_500,
+        "toolDurationMs": 1,
+        "toolCallCount": 1,
+        "toolErrorCount": 0
+    });
+    let (status, body) = hub
+        .post_worker(
+            &format!("/v1/worker/tasks/{task_id}/rounds/1/result"),
+            &credential,
+            &connection,
+            &open_tools.to_string(),
+        )
+        .await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["error"], "InvalidTransition");
+
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        report(
+            2,
+            json!({ "kind": "settle", "roundNumber": 1, "reason": "idle" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = hub
+        .post_worker(
+            &format!("/v1/worker/tasks/{task_id}/rounds/1/result"),
+            &credential,
+            &connection,
+            &open_tools.to_string(),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let detail = hub
+        .get_admin(&format!("/v1/tasks/{task_id}/rounds/1"))
+        .await;
+    assert_eq!(detail.1["toolDurationMs"], 1);
+    assert_eq!(detail.1["toolCallCount"], 1);
+    assert_eq!(detail.1["toolErrorCount"], 0);
+}
+
 /// Rounds follow the Space read boundary: the claiming Worker reads its own Task's Rounds,
 /// while a related Task in a restricted Space stays concealed.
 #[tokio::test]

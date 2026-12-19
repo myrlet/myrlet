@@ -1041,6 +1041,129 @@ fn restart_preserves_a_pending_items_round_after_the_next_round_begins() {
         .find(|item| matches!(&item.data, ActivityData::Message(data) if data.text == "round two message"))
         .expect("the new round item");
     assert_eq!(message.round_number, Some(2));
+    assert_eq!(
+        resumed.settled_tool_metrics(),
+        vec![
+            (
+                1,
+                RoundToolMetrics {
+                    duration_ms: 0,
+                    call_count: 1,
+                    error_count: 0,
+                },
+            ),
+            (2, RoundToolMetrics::default()),
+        ],
+        "a late completion stays in its immutable item Round; the next Round reports observed zero"
+    );
+}
+
+#[test]
+fn incompletely_observed_tool_ranges_report_unknown_instead_of_zero() {
+    let task = protocol::TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
+    // An older checkpoint at a nonzero offset cannot reconstruct earlier tool bytes.
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    append(
+        &events,
+        &json!({"type":"tool_execution_end","toolCallId":"t1","toolName":"bash","durationMs":5}),
+    );
+    let len = std::fs::metadata(&events).unwrap().len();
+    let old_checkpoint = ActivityCheckpoint {
+        offset: len,
+        rounds: vec![ActivityRoundCollector {
+            task_id: task.clone(),
+            round_number: 1,
+            start_offset: 0,
+            end_offset: Some(len),
+        }],
+        ..ActivityCheckpoint::fresh()
+    };
+    let mut old = test_tailer(HarnessKind::Pi, old_checkpoint).with_task_id(task.clone());
+    assert!(old.settled_tool_metrics().is_empty());
+
+    // Bytes parsed before the Begin boundary arrived cannot prove Round tool metrics.
+    let boundaries = Arc::new(RoundBoundaryStore::new());
+    let mut early = test_tailer(HarnessKind::Pi, ActivityCheckpoint::fresh())
+        .with_task_id(task.clone())
+        .with_boundaries(boundaries.clone());
+    let _ = early.poll(&events);
+    boundaries.begin(task.clone(), 1, 0);
+    boundaries.settle(&task, 1, len);
+    assert!(early.settled_tool_metrics().is_empty());
+
+    // An omitted oversized record inside a closed Round also makes its tool range unknown.
+    let temp = tempfile::tempdir().unwrap();
+    let huge = temp.path().join("events.jsonl");
+    let task2 = protocol::TaskId::new("ABCDEFGHJKMNPQRT").unwrap();
+    let boundaries = Arc::new(RoundBoundaryStore::new());
+    boundaries.begin(task2.clone(), 1, 0);
+    let line = format!("{}\n", "x".repeat(POLL_READ_LIMIT as usize + 8));
+    std::fs::write(&huge, line).unwrap();
+    let len = std::fs::metadata(&huge).unwrap().len();
+    boundaries.settle(&task2, 1, len);
+    let mut oversized = test_tailer(HarnessKind::Pi, ActivityCheckpoint::fresh())
+        .with_task_id(task2)
+        .with_boundaries(boundaries);
+    let _ = oversized.poll(&huge);
+    let _ = oversized.poll(&huge);
+    assert!(oversized.settled_tool_metrics().is_empty());
+}
+
+#[test]
+fn restart_completion_uses_the_open_items_start_timestamp_for_duration() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let task = protocol::TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
+    let boundaries = Arc::new(RoundBoundaryStore::new());
+    boundaries.begin(task.clone(), 1, 0);
+    append(
+        &events,
+        &json!({"type":"assistant","timestamp":"2026-12-19T12:00:00Z","message":{"content":[
+            {"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sleep"}}
+        ]},"parent_tool_use_id":null,"uuid":"u1"}),
+    );
+    let mut first = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh())
+        .with_task_id(task.clone())
+        .with_boundaries(boundaries.clone());
+    let _ = first.poll(&events);
+    let checkpoint = first.checkpoint();
+    let round_end = std::fs::metadata(&events).unwrap().len();
+    boundaries.settle(&task, 1, round_end);
+    append(
+        &events,
+        &json!({"type":"user","timestamp":"2026-12-19T12:00:00.250Z","message":{"content":[
+            {"type":"tool_result","tool_use_id":"t1","content":"done","is_error":false}
+        ]},"parent_tool_use_id":null,"uuid":"u2"}),
+    );
+    let len = std::fs::metadata(&events).unwrap().len();
+    let mut resumed = test_tailer(HarnessKind::Claude, checkpoint)
+        .with_task_id(task)
+        .with_boundaries(boundaries);
+    let batch = resumed.poll(&events);
+    let completion = batch
+        .items
+        .iter()
+        .find(|item| item.seq == 0)
+        .expect("completed tool item");
+    assert!(matches!(
+        &completion.data,
+        ActivityData::ToolCall(data)
+            if data.status == ActivityStatus::Completed
+                && data.duration_ms == Some(250)
+    ));
+    assert!(len > round_end);
+    assert_eq!(
+        resumed.settled_tool_metrics(),
+        vec![(
+            1,
+            RoundToolMetrics {
+                duration_ms: 250,
+                call_count: 1,
+                error_count: 0,
+            },
+        )]
+    );
 }
 
 #[test]

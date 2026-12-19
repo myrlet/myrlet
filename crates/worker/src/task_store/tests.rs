@@ -362,6 +362,7 @@ fn pending_round_facts_keep_the_task_in_the_work_set_after_finish() {
                 tool_duration_ms: None,
                 tool_call_count: None,
                 tool_error_count: None,
+                tool_observed_at_ms: None,
                 result_pending: true,
                 usage_pending: false,
                 tool_pending: false,

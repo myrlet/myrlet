@@ -427,14 +427,15 @@ pub fn record_round_result(
     let tool_metrics = report.tool_metrics().map_err(StoreError::invalid)?;
     let row = load_round(conn, task_id, number)?;
     if let Some((duration, _, _)) = tool_metrics {
-        if let Some(ended_at_ms) = row.ended_at_ms {
-            let round_duration =
-                u64::try_from(ended_at_ms.saturating_sub(row.started_at_ms)).unwrap_or(0);
-            if duration > round_duration {
-                return Err(StoreError::invalid(
-                    "tool duration exceeds the Round duration",
-                ));
-            }
+        let Some(ended_at_ms) = row.ended_at_ms else {
+            return Err(StoreError::InvalidTransition);
+        };
+        let round_duration =
+            u64::try_from(ended_at_ms.saturating_sub(row.started_at_ms)).unwrap_or(0);
+        if duration > round_duration {
+            return Err(StoreError::invalid(
+                "tool duration exceeds the Round duration",
+            ));
         }
     }
     let (result_stamp, usage_stamp, tool_stamp): (Option<i64>, Option<i64>, Option<i64>) = conn
@@ -956,12 +957,17 @@ mod tests {
     fn tool_metrics_round_trip_while_absent_fields_leave_stored_values_unchanged() {
         let (conn, id) = task_connection();
         insert_open_round(&conn, &id, 1, None, 100).unwrap();
-        let mut metrics = report(20, Some("final"), None);
-        metrics.tool_duration_ms = Some(400);
-        metrics.tool_call_count = Some(3);
-        metrics.tool_error_count = Some(1);
-        record_round_result(&conn, &id, 1, &metrics).unwrap();
+        let mut open_metrics = report(20, None, None);
+        open_metrics.tool_duration_ms = Some(400);
+        open_metrics.tool_call_count = Some(3);
+        open_metrics.tool_error_count = Some(1);
+        assert!(matches!(
+            record_round_result(&conn, &id, 1, &open_metrics),
+            Err(StoreError::InvalidTransition)
+        ));
         close_round(&conn, &id, 1, RoundEndReason::Idle, 600, 605).unwrap();
+        record_round_result(&conn, &id, 1, &report(20, Some("final"), None)).unwrap();
+        record_round_result(&conn, &id, 1, &open_metrics).unwrap();
 
         let detail = read_round_detail(&conn, &id, 1).unwrap();
         assert_eq!(detail.summary.tool_duration_ms, Some(400));
@@ -974,6 +980,17 @@ mod tests {
         assert_eq!(detail.result.as_deref(), Some("updated"));
         assert_eq!(detail.summary.tool_duration_ms, Some(400));
         assert_eq!(detail.summary.tool_call_count, Some(3));
+        assert_eq!(detail.summary.tool_error_count, Some(1));
+
+        // A later completion may correct a settled Round's metrics with a newer stamp.
+        let mut corrected = report(35, None, None);
+        corrected.tool_duration_ms = Some(350);
+        corrected.tool_call_count = Some(4);
+        corrected.tool_error_count = Some(1);
+        record_round_result(&conn, &id, 1, &corrected).unwrap();
+        let detail = read_round_detail(&conn, &id, 1).unwrap();
+        assert_eq!(detail.summary.tool_duration_ms, Some(350));
+        assert_eq!(detail.summary.tool_call_count, Some(4));
         assert_eq!(detail.summary.tool_error_count, Some(1));
 
         // A rejected partial triple or duration beyond the settled Round is InvalidInput.
@@ -992,7 +1009,7 @@ mod tests {
             Err(StoreError::InvalidInput(_))
         ));
         let detail = read_round_detail(&conn, &id, 1).unwrap();
-        assert_eq!(detail.summary.tool_duration_ms, Some(400));
+        assert_eq!(detail.summary.tool_duration_ms, Some(350));
     }
 
     #[test]

@@ -256,6 +256,9 @@ pub struct LocalRound {
     /// Completed tool-call error count observed for this Round.
     #[serde(default)]
     pub tool_error_count: Option<u64>,
+    /// Observation stamp of the latest pending or acknowledged tool-metric report.
+    #[serde(default)]
+    pub tool_observed_at_ms: Option<i64>,
     /// The result text has not been acknowledged by the Hub.
     #[serde(default)]
     pub result_pending: bool,

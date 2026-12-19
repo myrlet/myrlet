@@ -320,6 +320,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
         tool_duration_ms: None,
         tool_call_count: None,
         tool_error_count: None,
+        tool_observed_at_ms: None,
         result_pending: false,
         usage_pending: false,
         tool_pending: false,
@@ -336,6 +337,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
         tool_duration_ms: None,
         tool_call_count: None,
         tool_error_count: None,
+        tool_observed_at_ms: None,
         result_pending: false,
         usage_pending: false,
         tool_pending: false,
@@ -385,6 +387,8 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
             end_offset: None,
         }],
         tool_metrics: Vec::new(),
+        incomplete_tool_rounds: Vec::new(),
+        tool_metrics_tracked: true,
     };
     execution::save_activity_checkpoint(&events_dir.join("activity.json"), &checkpoint)
         .expect("activity checkpoint");

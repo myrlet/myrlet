@@ -619,3 +619,26 @@ fn pi_native_message_timestamps_map_to_activity_and_missing_times_stay_absent() 
         .expect("untimed message");
     assert_eq!(untimed.timestamp_ms, None);
 }
+
+#[test]
+fn pi_completion_only_without_duration_does_not_fabricate_zero() {
+    let stream = [
+        json!({"type":"tool_execution_end","toolCallId":"b1","toolName":"bash",
+               "args":{"command":"echo hi"},
+               "result":{"content":[{"type":"text","text":"hi"}]},
+               "isError":false}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Pi, &stream);
+    let data = events
+        .iter()
+        .find_map(|event| match &event.data {
+            p::ActivityData::ToolCall(data) => Some(data),
+            _ => None,
+        })
+        .expect("completion-only tool");
+    assert_eq!(data.duration_ms, None);
+}

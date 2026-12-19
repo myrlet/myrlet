@@ -535,7 +535,9 @@ impl AcpParser {
                 status: status.unwrap_or(ActivityStatus::Running),
                 output: output.clone(),
                 is_error,
-                started_ms: timestamp,
+                started_ms: (kind == "tool_call" && status != Some(ActivityStatus::Completed))
+                    .then_some(timestamp)
+                    .flatten(),
             });
         if let Some(name) = name {
             state.name = name;

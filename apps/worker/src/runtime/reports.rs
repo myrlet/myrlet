@@ -330,6 +330,7 @@ impl RuntimeCore {
         if metrics.is_empty() {
             return;
         }
+        let now_ms = crate::now_ms();
         let result =
             blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
                 for (number, raw) in metrics {
@@ -343,15 +344,30 @@ impl RuntimeCore {
                     let Some(ended_at_ms) = round.ended_at_ms else {
                         continue;
                     };
-                    if round.tool_call_count.is_some() || round.tool_pending {
-                        continue;
-                    }
                     let round_duration_ms =
                         u64::try_from(ended_at_ms.saturating_sub(round.started_at_ms)).unwrap_or(0);
                     let clamped = raw.clamp_duration_to(round_duration_ms);
-                    round.tool_duration_ms = Some(clamped.duration_ms);
-                    round.tool_call_count = Some(clamped.call_count);
-                    round.tool_error_count = Some(clamped.error_count);
+                    let reported = (
+                        Some(clamped.duration_ms),
+                        Some(clamped.call_count),
+                        Some(clamped.error_count),
+                    );
+                    let stored = (
+                        round.tool_duration_ms,
+                        round.tool_call_count,
+                        round.tool_error_count,
+                    );
+                    if reported == stored {
+                        continue;
+                    }
+                    round.tool_duration_ms = reported.0;
+                    round.tool_call_count = reported.1;
+                    round.tool_error_count = reported.2;
+                    round.tool_observed_at_ms = Some(
+                        round
+                            .tool_observed_at_ms
+                            .map_or(now_ms, |previous| now_ms.max(previous.saturating_add(1))),
+                    );
                     round.tool_pending = true;
                 }
             })
@@ -372,8 +388,13 @@ impl RuntimeCore {
             if !round.result_pending && !round.usage_pending && !round.tool_pending {
                 continue;
             }
+            let observed_at_ms = round
+                .tool_pending
+                .then_some(round.tool_observed_at_ms)
+                .flatten()
+                .unwrap_or_else(|| round.ended_at_ms.unwrap_or_else(crate::now_ms));
             let report = protocol::RoundResultReport {
-                observed_at_ms: round.ended_at_ms.unwrap_or_else(crate::now_ms),
+                observed_at_ms,
                 text: round
                     .result_pending
                     .then(|| round.result_text.clone())
