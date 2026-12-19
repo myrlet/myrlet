@@ -93,6 +93,8 @@ pub(crate) struct Hub {
     pub(crate) fleet_page_failures: Arc<Mutex<usize>>,
     /// Scripted SSE frames returned by `GET /v1/events`; absent serves the default pair.
     pub(crate) event_frames: Arc<Mutex<Option<Vec<Value>>>>,
+    /// Optional delay before the stub answers `GET /v1/events`.
+    pub(crate) event_delay_ms: Arc<Mutex<Option<u64>>>,
     /// Override `generatedAtMs` on `GET /v1/stats` for watermark tests.
     pub(crate) stats_generated_at_ms: Arc<Mutex<Option<i64>>>,
     /// Delay `GET /v1/stats` responses to exercise independent Inbox polling.
@@ -134,6 +136,8 @@ pub(crate) struct Hub {
     pub(crate) control_failures: Arc<Mutex<HashMap<String, usize>>>,
     /// Remaining scripted server failures keyed by `METHOD /path`.
     pub(crate) scripted_server_errors: Arc<Mutex<HashMap<String, usize>>>,
+    /// Remaining scripted retryable `503` replies keyed by `METHOD /path`.
+    pub(crate) scripted_retryable_errors: Arc<Mutex<HashMap<String, usize>>>,
 }
 
 /// Tracks concurrent full Task reads in the stub and the peak observed.
@@ -261,6 +265,17 @@ pub(crate) async fn capture(
         if *remaining > 0 {
             *remaining -= 1;
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    }
+    if let Some(remaining) = hub
+        .scripted_retryable_errors
+        .lock()
+        .unwrap()
+        .get_mut(&failure_key)
+    {
+        if *remaining > 0 {
+            *remaining -= 1;
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
         }
     }
     next.run(axum::extract::Request::from_parts(parts, Body::from(bytes)))
@@ -1523,9 +1538,15 @@ pub(crate) fn router(hub: Hub) -> Router {
             "/v1/events",
             get({
                 let event_frames = Arc::clone(&hub.event_frames);
+                let event_delay_ms = Arc::clone(&hub.event_delay_ms);
                 move |axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>| {
                     let event_frames = Arc::clone(&event_frames);
+                    let event_delay_ms = Arc::clone(&event_delay_ms);
                     async move {
+                        let delay = event_delay_ms.lock().unwrap().unwrap_or(0);
+                        if delay > 0 {
+                            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                        }
                         let frames = event_frames.lock().unwrap().clone();
                         events_response(frames, &query)
                     }

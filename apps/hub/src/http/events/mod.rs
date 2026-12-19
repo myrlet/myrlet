@@ -116,8 +116,9 @@ fn event_stream(
                 Some(subscription.cursor),
             ),
         };
+        let mut gate = RevalidationGate::new(interval);
         for event in initial {
-            match frame_for(&state, &auth, &event).await {
+            match frame_for(&state, &auth, &event, &mut gate).await {
                 Some(frame) => yield Ok(frame),
                 None => return,
             }
@@ -130,6 +131,7 @@ fn event_stream(
                     if !reauthorize(&state, &auth).await || *shutdown.borrow() {
                         break;
                     }
+                    gate.reset();
                     None
                 }
                 message = rx.recv() => Some(message),
@@ -142,10 +144,14 @@ fn event_stream(
                             continue;
                         }
                         if event.event_seq != current + 1 {
+                            if !reauthorize(&state, &auth).await || *shutdown.borrow() {
+                                return;
+                            }
+                            gate.reset();
                             match state.events.catch_up(current) {
                                 CatchUp::Events(events) => {
                                     for event in events {
-                                        match frame_for(&state, &auth, &event).await {
+                                        match frame_for(&state, &auth, &event, &mut gate).await {
                                             Some(frame) => yield Ok(frame),
                                             None => return,
                                         }
@@ -153,7 +159,7 @@ fn event_stream(
                                     }
                                 }
                                 CatchUp::Resync(event) => {
-                                    match frame_for(&state, &auth, &event).await {
+                                    match frame_for(&state, &auth, &event, &mut gate).await {
                                         Some(frame) => yield Ok(frame),
                                         None => return,
                                     }
@@ -163,7 +169,7 @@ fn event_stream(
                             continue;
                         }
                     }
-                    match frame_for(&state, &auth, &event).await {
+                    match frame_for(&state, &auth, &event, &mut gate).await {
                         Some(frame) => {
                             yield Ok(frame);
                             if cursor.is_some() {
@@ -175,10 +181,16 @@ fn event_stream(
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     let Some(current) = cursor else { break };
+                    // The skipped interval may contain a credential or tier change that
+                    // cannot be inspected, so revalidate before delivering anything across it.
+                    if !reauthorize(&state, &auth).await || *shutdown.borrow() {
+                        return;
+                    }
+                    gate.reset();
                     match state.events.catch_up(current) {
                         CatchUp::Events(events) => {
                             for event in events {
-                                match frame_for(&state, &auth, &event).await {
+                                match frame_for(&state, &auth, &event, &mut gate).await {
                                     Some(frame) => yield Ok(frame),
                                     None => return,
                                 }
@@ -186,7 +198,7 @@ fn event_stream(
                             }
                         }
                         CatchUp::Resync(event) => {
-                            match frame_for(&state, &auth, &event).await {
+                            match frame_for(&state, &auth, &event, &mut gate).await {
                                 Some(frame) => yield Ok(frame),
                                 None => return,
                             }
@@ -200,9 +212,44 @@ fn event_stream(
     }
 }
 
+/// Periodic authority revalidation that also runs inside long replay and catch-up batches.
+struct RevalidationGate {
+    interval: Duration,
+    next_check: tokio::time::Instant,
+}
+
+impl RevalidationGate {
+    fn new(interval: Duration) -> Self {
+        Self {
+            interval,
+            next_check: tokio::time::Instant::now() + interval,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.next_check = tokio::time::Instant::now() + self.interval;
+    }
+
+    async fn checkpoint(&mut self, state: &HubState, auth: &StreamAuth) -> bool {
+        if tokio::time::Instant::now() < self.next_check {
+            return true;
+        }
+        self.reset();
+        reauthorize(state, auth).await
+    }
+}
+
 /// Revalidate before emitting one frame; `None` ends the stream on lost authority or drain.
-async fn frame_for(state: &HubState, auth: &StreamAuth, event: &HubStreamEvent) -> Option<Event> {
+async fn frame_for(
+    state: &HubState,
+    auth: &StreamAuth,
+    event: &HubStreamEvent,
+    gate: &mut RevalidationGate,
+) -> Option<Event> {
     if *state.shutdown_signal().borrow() {
+        return None;
+    }
+    if !gate.checkpoint(state, auth).await {
         return None;
     }
     if affects_authority(auth, &event.kind, &event.payload) && !reauthorize(state, auth).await {

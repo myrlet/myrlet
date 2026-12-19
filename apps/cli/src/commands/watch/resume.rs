@@ -1,8 +1,9 @@
 //! Resumable Hub event-stream pump for `watch --after-event`.
 //!
-//! The pump keeps the last observed `eventSeq`/`epochId`, reconnects from it with bounded
-//! backoff, and forwards replayed plus live events to the wait loop. Every wait still
-//! confirms a matching condition through authoritative reads.
+//! The pump keeps the transport read position (`eventSeq`/`epochId`) for reconnects, while
+//! the wait loop advances a separate decision cursor only after each event has been fully
+//! classified and its authoritative check has completed. Events whose checks are still
+//! unresolved stay at the front and are retried instead of being skipped.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -26,16 +27,20 @@ use crate::CliError;
 /// One routed item from the resumed event stream.
 pub(super) enum ResumeMessage {
     Event(HubStreamEvent),
-    Resync,
+    Resync(HubStreamEvent),
 }
 
 struct ResumeState {
-    after_event: u64,
-    epoch: Option<String>,
+    /// Transport position used only to reconnect the pump.
+    transport_after: u64,
+    transport_epoch: Option<String>,
+    /// Last contiguous position whose event checks completed and whose matches are included.
+    decision_after: u64,
+    decision_epoch: Option<String>,
     resync_required: bool,
 }
 
-/// Background event-stream reader with a shared resume cursor.
+/// Background event-stream reader with separate transport and decision cursors.
 pub(super) struct EventResume {
     rx: mpsc::Receiver<ResumeMessage>,
     pending: VecDeque<ResumeMessage>,
@@ -48,8 +53,10 @@ impl EventResume {
     /// Open a resumable subscription starting after `after_event`.
     pub(super) fn spawn(client: Client, after_event: u64) -> Self {
         let state = Arc::new(Mutex::new(ResumeState {
-            after_event,
-            epoch: None,
+            transport_after: after_event,
+            transport_epoch: None,
+            decision_after: after_event,
+            decision_epoch: None,
             resync_required: false,
         }));
         let (tx, rx) = mpsc::channel(256);
@@ -64,7 +71,7 @@ impl EventResume {
     }
 
     /// Next queued or immediately available message, if any.
-    pub(super) fn try_recv(&mut self) -> Option<ResumeMessage> {
+    fn try_recv(&mut self) -> Option<ResumeMessage> {
         if let Some(message) = self.pending.pop_front() {
             return Some(message);
         }
@@ -81,25 +88,27 @@ impl EventResume {
         }
     }
 
-    /// Current cursor observed by the pump.
-    pub(super) fn cursor(&self) -> (u64, Option<String>) {
-        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        (state.after_event, state.epoch.clone())
+    /// Mark one consumed event as fully handled for the decision cursor.
+    fn acknowledge(&mut self, event: &HubStreamEvent) {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        if event.kind == EVENT_RESYNC_REQUIRED {
+            state.resync_required = true;
+        }
+        state.decision_after = event.event_seq;
+        state.decision_epoch = Some(event.epoch_id.clone());
     }
 
-    pub(super) fn resync_required(&self) -> bool {
-        self.state
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .resync_required
+    fn decision_cursor(&self) -> (u64, Option<String>, bool) {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        (
+            state.decision_after,
+            state.decision_epoch.clone(),
+            state.resync_required,
+        )
     }
 
     /// Sleep for `delay` or until the next stream message arrives, whichever comes first.
-    pub(super) async fn pause(
-        &mut self,
-        deadline: Option<Instant>,
-        delay: Duration,
-    ) -> Result<(), CliError> {
+    async fn pause(&mut self, deadline: Option<Instant>, delay: Duration) -> Result<(), CliError> {
         if self.closed {
             return super::pause(deadline, delay).await;
         }
@@ -129,27 +138,80 @@ impl Drop for EventResume {
     }
 }
 
-/// Attach the observed stream cursor to a wait decision.
-pub(super) fn decorate(mut decision: WatchDecision, resume: &Option<EventResume>) -> WatchDecision {
-    if let Some(resume) = resume {
-        let (event_seq, epoch_id) = resume.cursor();
-        decision.event_seq = Some(event_seq);
-        decision.epoch_id = epoch_id;
-        decision.resync_required = resume.resync_required();
+/// Owns the optional pump plus the one front event currently awaiting resolution.
+pub(super) struct ResumeDriver {
+    resume: Option<EventResume>,
+    pending: Option<HubStreamEvent>,
+}
+
+impl ResumeDriver {
+    pub(super) fn spawn(client: &Client, after_event: Option<u64>) -> Self {
+        Self {
+            resume: after_event.map(|seq| EventResume::spawn(client.clone(), seq)),
+            pending: None,
+        }
     }
-    decision
+
+    /// The next unclassified event, auto-acknowledging position-only `resyncRequired` hints.
+    pub(super) fn front_event(&mut self) -> Option<HubStreamEvent> {
+        if let Some(event) = &self.pending {
+            return Some(event.clone());
+        }
+        let resume = self.resume.as_mut()?;
+        loop {
+            let message = resume.try_recv()?;
+            match message {
+                ResumeMessage::Resync(event) => resume.acknowledge(&event),
+                ResumeMessage::Event(event) => {
+                    self.pending = Some(event.clone());
+                    return Some(event);
+                }
+            }
+        }
+    }
+
+    /// The front event is fully handled; advance the safe decision cursor past it.
+    pub(super) fn resolve(&mut self) {
+        if let Some(event) = self.pending.take() {
+            if let Some(resume) = self.resume.as_mut() {
+                resume.acknowledge(&event);
+            }
+        }
+    }
+
+    pub(super) fn pending_event(&self) -> Option<&HubStreamEvent> {
+        self.pending.as_ref()
+    }
+
+    pub(super) async fn pause(
+        &mut self,
+        deadline: Option<Instant>,
+        delay: Duration,
+    ) -> Result<(), CliError> {
+        match self.resume.as_mut() {
+            Some(resume) => resume.pause(deadline, delay).await,
+            None => super::pause(deadline, delay).await,
+        }
+    }
+
+    pub(super) fn decorate(&self, mut decision: WatchDecision) -> WatchDecision {
+        if let Some(resume) = &self.resume {
+            let (event_seq, epoch_id, resync_required) = resume.decision_cursor();
+            decision.event_seq = Some(event_seq);
+            decision.epoch_id = epoch_id;
+            decision.resync_required = resync_required;
+        }
+        decision
+    }
 }
 
 /// Pause between wait polls while also waking on resumed stream activity.
 pub(super) async fn pause_or_event(
-    resume: &mut Option<EventResume>,
+    resume: &mut ResumeDriver,
     deadline: Option<Instant>,
     delay: Duration,
 ) -> Result<(), CliError> {
-    match resume {
-        Some(resume) => resume.pause(deadline, delay).await,
-        None => super::pause(deadline, delay).await,
-    }
+    resume.pause(deadline, delay).await
 }
 
 async fn pump(client: Client, tx: mpsc::Sender<ResumeMessage>, state: Arc<Mutex<ResumeState>>) {
@@ -160,7 +222,7 @@ async fn pump(client: Client, tx: mpsc::Sender<ResumeMessage>, state: Arc<Mutex<
         }
         let (after_event, epoch) = {
             let state = state.lock().unwrap_or_else(|error| error.into_inner());
-            (state.after_event, state.epoch.clone())
+            (state.transport_after, state.transport_epoch.clone())
         };
         let mut stream = match client
             .open_events(Some(after_event), epoch.as_deref())
@@ -180,12 +242,11 @@ async fn pump(client: Client, tx: mpsc::Sender<ResumeMessage>, state: Arc<Mutex<
                     let resync = event.kind == EVENT_RESYNC_REQUIRED;
                     {
                         let mut state = state.lock().unwrap_or_else(|error| error.into_inner());
-                        state.after_event = event.event_seq;
-                        state.epoch = Some(event.epoch_id.clone());
-                        state.resync_required |= resync;
+                        state.transport_after = event.event_seq;
+                        state.transport_epoch = Some(event.epoch_id.clone());
                     }
                     let message = if resync {
-                        ResumeMessage::Resync
+                        ResumeMessage::Resync(event)
                     } else {
                         ResumeMessage::Event(event)
                     };
@@ -206,10 +267,46 @@ async fn pump(client: Client, tx: mpsc::Sender<ResumeMessage>, state: Arc<Mutex<
     }
 }
 
+/// Result of one authoritative check; transient failure leaves the event unresolved.
+pub(super) enum Check<T> {
+    Resolved(T),
+    Unresolved,
+}
+
 /// A bounded time budget for one resumed-event authoritative check.
 pub(super) fn check_end(deadline: Option<Instant>) -> Instant {
     let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
     deadline.map_or(interval_end, |deadline| deadline.min(interval_end))
+}
+
+/// Whether a lifecycle hint is the report that actually entered the terminal `failed` state.
+pub(super) fn is_failed_entry(event: &HubStreamEvent) -> bool {
+    if event.kind != "task.lifecycle" && event.kind != "task.finished" {
+        return false;
+    }
+    if event
+        .payload
+        .get("status")
+        .and_then(serde_json::Value::as_str)
+        != Some("failed")
+    {
+        return false;
+    }
+    match event
+        .payload
+        .get("enteredFailed")
+        .and_then(serde_json::Value::as_bool)
+    {
+        Some(entered) => entered,
+        // Older events without the flag: only a settle could have entered failed directly.
+        None => {
+            event
+                .payload
+                .get("kind")
+                .and_then(serde_json::Value::as_str)
+                != Some("finish")
+        }
+    }
 }
 
 /// Confirm a replayed failed-Task signal through the full Task read.
@@ -217,20 +314,25 @@ pub(super) async fn failed_task(
     client: &Client,
     task_id: &TaskId,
     end: Instant,
-) -> Result<Option<WatchTerminal>, CliError> {
+) -> Result<Check<Option<WatchTerminal>>, CliError> {
     if Instant::now() >= end {
-        return Ok(None);
+        return Ok(Check::Unresolved);
     }
     match tokio::time::timeout_at(end, client.get_task(task_id)).await {
         Ok(Ok(TaskReadResponse::Full { task, .. }))
             if matches!(task.state, TaskState::Execution(TaskStatus::Failed)) =>
         {
-            Ok(Some(WatchTerminal::task(task.id.to_string(), task.state)))
+            Ok(Check::Resolved(Some(WatchTerminal::task(
+                task.id.to_string(),
+                task.state,
+            ))))
         }
-        Ok(Ok(_)) => Ok(None),
-        Ok(Err(error)) if error.is_retryable() || super::is_not_found(&error) => Ok(None),
+        Ok(Ok(_)) => Ok(Check::Resolved(None)),
+        Ok(Err(error)) if error.is_retryable() || super::is_not_found(&error) => {
+            Ok(Check::Unresolved)
+        }
         Ok(Err(error)) => Err(runtime(error)),
-        Err(_) => Ok(None),
+        Err(_) => Ok(Check::Unresolved),
     }
 }
 
@@ -240,9 +342,9 @@ pub(super) async fn settled_task(
     task_id: &TaskId,
     observed_at_ms: i64,
     end: Instant,
-) -> Result<Option<WatchTerminal>, CliError> {
+) -> Result<Check<Option<WatchTerminal>>, CliError> {
     if Instant::now() >= end {
-        return Ok(None);
+        return Ok(Check::Unresolved);
     }
     match tokio::time::timeout_at(end, client.get_task(task_id)).await {
         Ok(Ok(TaskReadResponse::Full { task, .. }))
@@ -252,15 +354,17 @@ pub(super) async fn settled_task(
                     .settled_received_at_ms
                     .is_none_or(|received| received >= observed_at_ms) =>
         {
-            Ok(Some(WatchTerminal::round(
+            Ok(Check::Resolved(Some(WatchTerminal::round(
                 task.id.to_string(),
                 task.rounds.settled,
-            )))
+            ))))
         }
-        Ok(Ok(_)) => Ok(None),
-        Ok(Err(error)) if error.is_retryable() || super::is_not_found(&error) => Ok(None),
+        Ok(Ok(_)) => Ok(Check::Resolved(None)),
+        Ok(Err(error)) if error.is_retryable() || super::is_not_found(&error) => {
+            Ok(Check::Unresolved)
+        }
         Ok(Err(error)) => Err(runtime(error)),
-        Err(_) => Ok(None),
+        Err(_) => Ok(Check::Unresolved),
     }
 }
 
@@ -270,15 +374,18 @@ pub(super) async fn worker_events(
     offline: &[WorkerId],
     pending: &[WorkerId],
     end: Instant,
-) -> Result<Vec<WatchWorkerEvent>, CliError> {
-    if (offline.is_empty() && pending.is_empty()) || Instant::now() >= end {
-        return Ok(Vec::new());
+) -> Result<Check<Vec<WatchWorkerEvent>>, CliError> {
+    if offline.is_empty() && pending.is_empty() {
+        return Ok(Check::Resolved(Vec::new()));
+    }
+    if Instant::now() >= end {
+        return Ok(Check::Unresolved);
     }
     let workers = match tokio::time::timeout_at(end, client.list_workers()).await {
         Ok(Ok(response)) => response.workers,
-        Ok(Err(error)) if error.is_retryable() => return Ok(Vec::new()),
+        Ok(Err(error)) if error.is_retryable() => return Ok(Check::Unresolved),
         Ok(Err(error)) => return Err(runtime(error)),
-        Err(_) => return Ok(Vec::new()),
+        Err(_) => return Ok(Check::Unresolved),
     };
     let mut events = Vec::new();
     for worker in workers {
@@ -301,56 +408,104 @@ pub(super) async fn worker_events(
             ));
         }
     }
-    Ok(events)
+    Ok(Check::Resolved(events))
 }
 
-/// Scan visible Inbox pages for messages created at or after `since_ms`.
-pub(super) async fn inbox_since(
-    client: &Client,
+/// Incremental scan of Inbox pages for messages created at or after `since_ms` and newer
+/// than an optional explicit cursor. Progress survives retries and partial deadlines.
+pub(super) struct ResumeInboxScan {
     since_ms: i64,
-    end: Instant,
-) -> Result<Vec<InboxMessage>, CliError> {
-    let mut messages = Vec::new();
-    let mut before: Option<String> = None;
-    loop {
+    boundary: Option<InboxCursor>,
+    scan_before: Option<String>,
+    messages: Vec<InboxMessage>,
+}
+
+/// One bounded read step of [`ResumeInboxScan`].
+pub(super) enum InboxScanStep {
+    Progress,
+    Retry,
+    TimedOut,
+    Complete(Vec<InboxMessage>),
+}
+
+impl ResumeInboxScan {
+    pub(super) fn new(since_ms: i64, boundary: Option<InboxCursor>) -> Self {
+        Self {
+            since_ms,
+            boundary,
+            scan_before: None,
+            messages: Vec::new(),
+        }
+    }
+
+    /// Confirmed messages from completed pages, retained on retry or timeout.
+    pub(super) fn messages(&self) -> &[InboxMessage] {
+        &self.messages
+    }
+
+    pub(super) async fn next_step(
+        &mut self,
+        client: &Client,
+        deadline: Option<Instant>,
+    ) -> Result<InboxScanStep, CliError> {
+        let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
+        let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
         if Instant::now() >= end {
-            return Ok(messages);
+            return Ok(
+                if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                    InboxScanStep::TimedOut
+                } else {
+                    InboxScanStep::Retry
+                },
+            );
         }
         let page = match tokio::time::timeout_at(
             end,
-            client.list_messages(Some(MAX_INBOX_LIMIT as u8), before.as_deref()),
+            client.list_messages(Some(MAX_INBOX_LIMIT as u8), self.scan_before.as_deref()),
         )
         .await
         {
             Ok(Ok(page)) => page,
-            Ok(Err(error)) if error.is_retryable() => return Ok(messages),
+            Ok(Err(error)) if error.is_retryable() => return Ok(InboxScanStep::Retry),
             Ok(Err(error)) => return Err(runtime(error)),
-            Err(_) => return Ok(messages),
+            Err(_) => {
+                return Ok(
+                    if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                        InboxScanStep::TimedOut
+                    } else {
+                        InboxScanStep::Retry
+                    },
+                )
+            }
         };
         let mut reached_older = false;
         for message in page.messages {
-            if message.created_at_ms < since_ms {
+            let older_than_since = message.created_at_ms < self.since_ms;
+            let not_newer_than_boundary = self
+                .boundary
+                .as_ref()
+                .is_some_and(|cursor| !inbox_is_newer(&message, cursor));
+            if older_than_since || not_newer_than_boundary {
                 reached_older = true;
                 break;
             }
-            messages.push(message);
+            self.messages.push(message);
         }
         let repeated = matches!(
-            (&before, &page.next_cursor),
+            (&self.scan_before, &page.next_cursor),
             (Some(current), Some(next)) if current == next
         );
         if reached_older || repeated || page.next_cursor.is_none() {
-            return Ok(messages);
+            self.scan_before = None;
+            return Ok(InboxScanStep::Complete(std::mem::take(&mut self.messages)));
         }
-        before = page.next_cursor;
+        self.scan_before = page.next_cursor;
+        Ok(InboxScanStep::Progress)
     }
 }
 
-/// Append an item only when not already present, preserving first-seen order.
-pub(super) fn push_unique<T: PartialEq>(items: &mut Vec<T>, item: T) {
-    if !items.contains(&item) {
-        items.push(item);
-    }
+fn inbox_is_newer(message: &InboxMessage, cursor: &InboxCursor) -> bool {
+    (message.created_at_ms, message.id.as_str()) > (cursor.created_at_ms, cursor.id.as_str())
 }
 
 /// Newest Inbox cursor among matched messages.

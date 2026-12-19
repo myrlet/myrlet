@@ -248,3 +248,85 @@ async fn a_demotion_between_admission_and_subscription_fences_the_first_hint() {
         .unwrap()
         .is_none());
 }
+
+fn positioned_events(state: &HubState, start: i64, count: i64) {
+    for offset in 0..count {
+        state.publish_event(Some(protocol::HubEventEnvelope {
+            kind: "task.updated".into(),
+            created_at_ms: start + offset,
+            payload: serde_json::json!({}),
+        }));
+    }
+}
+
+/// A resumed reader that lags past the live backlog must revalidate its credential before
+/// skipping missed events, because the skipped interval could contain a revocation/demotion.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lagging_resumed_stream_revalidates_before_skipping_missed_events() {
+    let (state, worker_id) = test_state();
+    let auth = owner(&state, &worker_id).await;
+    positioned_events(&state, 1, 1);
+    let stream = event_stream(
+        state.clone(),
+        auth,
+        Duration::from_secs(60),
+        StreamStart::Resume(state.events.resume(0, None)),
+    );
+    tokio::pin!(stream);
+    let first = tokio::time::timeout(Duration::from_secs(2), stream.next())
+        .await
+        .expect("the initial replay yields promptly");
+    assert!(
+        first.is_some(),
+        "the authorized stream yields its first frame"
+    );
+
+    positioned_events(&state, 2, 200);
+    let revoke = state
+        .store
+        .revoke_worker(worker_id, 1_000)
+        .await
+        .expect("revoke worker");
+    state.publish_event(Some(revoke));
+
+    let ended = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .expect("the lagged stream must settle instead of hanging");
+    assert!(
+        ended.is_none(),
+        "a revoked reader must not receive catch-up frames after lag"
+    );
+}
+
+/// A long initial replay batch must still run the periodic authority revalidation check.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_long_replay_revalidates_authority_between_frames() {
+    let (state, worker_id) = test_state();
+    let auth = owner(&state, &worker_id).await;
+    positioned_events(&state, 1, 10);
+    let stream = event_stream(
+        state.clone(),
+        auth,
+        Duration::from_millis(50),
+        StreamStart::Resume(state.events.resume(0, None)),
+    );
+    tokio::pin!(stream);
+    let first = tokio::time::timeout(Duration::from_secs(2), stream.next())
+        .await
+        .expect("the initial replay yields promptly");
+    assert!(first.is_some());
+
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    state
+        .store
+        .revoke_worker(worker_id, 1_000)
+        .await
+        .expect("revoke worker");
+    let ended = tokio::time::timeout(Duration::from_secs(2), stream.next())
+        .await
+        .expect("replay ends when authority is lost");
+    assert!(
+        ended.is_none(),
+        "the replay safety tick must stop a revoked reader between frames"
+    );
+}

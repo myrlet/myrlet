@@ -89,22 +89,33 @@ impl ChatWatch {
     }
 
     /// Scan messages created at or after `since_ms` as new attention candidates before
-    /// returning to the ordinary live baseline.
+    /// returning to the ordinary live baseline. A scan already in progress keeps its page
+    /// progress and merges a lower timestamp instead of restarting.
     pub(super) fn resume_from_ms(&mut self, since_ms: i64) {
         self.pending_resume_since_ms = Some(
             self.pending_resume_since_ms
                 .map_or(since_ms, |previous| previous.min(since_ms)),
         );
         for state in self.spaces.values_mut() {
-            let since = state
-                .resume_since_ms
-                .map_or(since_ms, |previous| previous.min(since_ms));
-            state.resume_since_ms = Some(since);
-            state.armed = false;
-            state.cursor = None;
-            state.scan_before = None;
-            state.scan_messages.clear();
+            if let Some(previous) = state.resume_since_ms {
+                state.resume_since_ms = Some(previous.min(since_ms));
+            } else {
+                state.resume_since_ms = Some(since_ms);
+                state.armed = false;
+                state.cursor = None;
+                state.scan_before = None;
+                state.scan_messages.clear();
+            }
         }
+    }
+
+    /// Whether any Space still has an unfinished resumed scan.
+    pub(super) fn has_pending_resume(&self) -> bool {
+        self.pending_resume_since_ms.is_some()
+            || self
+                .spaces
+                .values()
+                .any(|state| state.resume_since_ms.is_some())
     }
 
     /// Confirmed Space Chat mentions from partially scanned pages.
@@ -150,14 +161,15 @@ impl ChatWatch {
             .map(|space| {
                 let mut state = self.spaces.remove(space.as_str()).unwrap_or_default();
                 if let Some(since) = pending_resume {
-                    let since = state
-                        .resume_since_ms
-                        .map_or(since, |previous| previous.min(since));
-                    state.resume_since_ms = Some(since);
-                    state.armed = false;
-                    state.cursor = None;
-                    state.scan_before = None;
-                    state.scan_messages.clear();
+                    if let Some(previous) = state.resume_since_ms {
+                        state.resume_since_ms = Some(previous.min(since));
+                    } else {
+                        state.resume_since_ms = Some(since);
+                        state.armed = false;
+                        state.cursor = None;
+                        state.scan_before = None;
+                        state.scan_messages.clear();
+                    }
                 }
                 (space, state)
             })
@@ -408,6 +420,30 @@ mod tests {
             in_inbox: false,
             visibility: MessageVisibility::Space,
         }
+    }
+
+    #[test]
+    fn a_further_resume_hint_keeps_in_progress_chat_page_state() {
+        let mut watch = ChatWatch::new(None);
+        watch.spaces.insert(
+            "myrlet".to_owned(),
+            SpaceState {
+                armed: true,
+                cursor: Some(SpaceMessageCursor {
+                    created_at_ms: 200,
+                    id: "msg_00000000000000000000000000000002".to_owned(),
+                }),
+                scan_before: Some("page-two-cursor".to_owned()),
+                scan_messages: vec![message(&["owner"])],
+                resume_since_ms: Some(100),
+            },
+        );
+        watch.resume_from_ms(50);
+        let state = watch.spaces.get("myrlet").unwrap();
+        assert_eq!(state.resume_since_ms, Some(50));
+        assert_eq!(state.scan_before.as_deref(), Some("page-two-cursor"));
+        assert_eq!(state.scan_messages.len(), 1);
+        assert!(watch.has_pending_resume());
     }
 
     #[test]

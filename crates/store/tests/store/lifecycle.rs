@@ -1136,12 +1136,12 @@ async fn terminated_settlement_marks_task_failed_and_blocks_dependents() {
         failed.claim_released_at_ms, None,
         "the failed Task keeps its claim until Finish proves the process gone"
     );
-    assert!(
-        events
-            .iter()
-            .any(|event| event.kind == "task.lifecycle" && event.payload["status"] == "failed"),
-        "entering failed emits a visible status-change event: {events:?}"
-    );
+    let failed_event = events
+        .iter()
+        .find(|event| event.kind == "task.lifecycle" && event.payload["status"] == "failed")
+        .expect("entering failed emits a visible status-change event");
+    assert_eq!(failed_event.payload["kind"], "settle");
+    assert_eq!(failed_event.payload["enteredFailed"], true);
     let round = store.task_round(crashed.id.clone(), 1).await.unwrap();
     assert_eq!(round.summary.reason, Some(RoundEndReason::Terminated));
 
@@ -1160,10 +1160,19 @@ async fn terminated_settlement_marks_task_failed_and_blocks_dependents() {
         assert_eq!(eligibility.blocked_by[0].status, TaskStatus::Failed);
     }
 
-    store
+    let (_, finish_events) = store
         .report_lifecycle(worker(), crashed.id.clone(), finish_at(3, T0 + 11), T0 + 11)
         .await
         .unwrap();
+    let finish_event = finish_events
+        .iter()
+        .find(|event| event.kind == "task.lifecycle" && event.payload["status"] == "failed")
+        .expect("the failed Finish still emits a lifecycle invalidation");
+    assert_eq!(finish_event.payload["kind"], "finish");
+    assert_eq!(
+        finish_event.payload["enteredFailed"], false,
+        "Finish after a terminated settlement does not re-enter failed"
+    );
     let after_finish = store.get_task(crashed.id).await.unwrap();
     assert_eq!(
         after_finish.state,
@@ -1307,11 +1316,14 @@ async fn legacy_closing_terminated_task_finishes_as_failed() {
     assert_eq!(after.terminal_at_ms, Some(T0 + 10));
     assert_eq!(after.finished_at_ms, None);
     assert_eq!(after.claim_released_at_ms, Some(T0 + 10));
-    assert!(
-        events
-            .iter()
-            .any(|event| event.kind == "task.lifecycle" && event.payload["status"] == "failed"),
-        "{events:?}"
+    let failed_event = events
+        .iter()
+        .find(|event| event.kind == "task.lifecycle" && event.payload["status"] == "failed")
+        .expect("legacy terminated Finish emits failed status");
+    assert_eq!(failed_event.payload["kind"], "finish");
+    assert_eq!(
+        failed_event.payload["enteredFailed"], true,
+        "the legacy Closing -> Failed Finish is the actual entry into failed"
     );
     assert!(
         !events.iter().any(|event| event.kind == "task.finished"),
