@@ -12,7 +12,7 @@ use url::{Host, Url};
 /// Maximum `webhooks` entries in one `hub.yaml`.
 pub const MAX_WEBHOOKS: usize = 64;
 /// Maximum webhook `id` length in chars (`[a-z0-9][a-z0-9._-]*`).
-pub const MAX_ID_CHARS: usize = 64;
+pub const MAX_ID_CHARS: usize = protocol::MAX_WEBHOOK_ID_CHARS;
 /// Maximum webhook `url` length in UTF-8 bytes.
 pub const MAX_URL_BYTES: usize = 2048;
 /// Maximum webhook `secret` length in UTF-8 bytes.
@@ -157,17 +157,7 @@ pub fn validate(raw: Vec<RawWebhook>) -> Result<Vec<Webhook>, String> {
 }
 
 fn valid_id(id: &str) -> bool {
-    let mut chars = id.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if !first.is_ascii_lowercase() && !first.is_ascii_digit() {
-        return false;
-    }
-    id.chars().count() <= MAX_ID_CHARS
-        && chars.all(|ch| {
-            ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '.' | '_' | '-')
-        })
+    protocol::is_webhook_id(id)
 }
 
 /// Only `https://` targets and loopback `http://` targets are accepted; embedded credentials

@@ -23,7 +23,9 @@ pub use command::{
     CreateCommand, DeleteCommand, DownloadCommand, ExportCommand, ExportFormat, ListCommand,
     ShowCommand, TasksCommand, UpdateCommand,
 };
-use locator::{canonical_space, canonical_task, task_target, tokens, worker_id, Target};
+use locator::{
+    canonical_space, canonical_task, task_target, tokens, webhook_id, worker_id, Target,
+};
 
 /// Default Hub base URL when `MYRLET_HUB_URL` is unset.
 pub const DEFAULT_HUB_URL: &str = "http://127.0.0.1:4140";
@@ -256,6 +258,17 @@ enum Verb {
     Chat {
         #[command(subcommand)]
         command: ChatVerb,
+    },
+    /// Test outbound webhook connectivity
+    ///
+    /// webhook test <id> sends one signed `webhook.test` event to the configured webhook
+    /// and reports the target HTTP status code, elapsed latency, and coarse error. It makes
+    /// one attempt with no retries and also works for a disabled entry.
+    ///
+    /// Credential: Admin.
+    Webhook {
+        #[command(subcommand)]
+        command: WebhookVerb,
     },
     /// Delete space:<id>, prompt:<id>, role:<name>, capability:<name>, or schedule:<id>
     ///
@@ -682,6 +695,18 @@ enum ChatVerb {
         /// Opaque cursor from a previous page's nextCursor
         #[arg(long, value_name = "CURSOR")]
         before: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum WebhookVerb {
+    /// Send one `webhook.test` event to the configured webhook and report the outcome
+    ///
+    /// Credential: Admin.
+    Test {
+        /// Webhook id declared in hub.yaml
+        #[arg(value_parser = webhook_id)]
+        id: String,
     },
 }
 

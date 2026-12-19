@@ -393,3 +393,109 @@ async fn a_non_2xx_retry_reuses_the_same_event_id() {
     assert_eq!(first.body, second.body);
     assert_quiet(&mut seen).await;
 }
+
+#[tokio::test]
+async fn admin_webhook_test_and_delivery_receipts_routes() {
+    let (base, mut seen) = start_mock(&[500], Duration::ZERO).await;
+    let yaml = format!(
+        "webhooks:\n\
+         \x20 - id: ops\n\
+         \x20   url: {base}/hook\n\
+         \x20   secret: top-secret\n\
+         \x20   events: [task.failed]\n\
+         \x20 - id: off\n\
+         \x20   url: {base}/off\n\
+         \x20   events: [task.failed]\n\
+         \x20   enabled: false\n"
+    );
+    let config = load_yaml(&yaml).unwrap();
+    let hub = start_with_config(move |hub_config| {
+        hub_config.webhooks = config.webhooks.clone();
+    })
+    .await;
+
+    let (status, _) = hub
+        .request("POST", "/v1/webhooks/ops/test", None, None, None)
+        .await;
+    assert_eq!(status, 401);
+    let (status, _) = hub
+        .request("GET", "/v1/webhook-deliveries", None, None, None)
+        .await;
+    assert_eq!(status, 401);
+
+    let (_worker_id, credential, _socket, _connection) = hub.enrolled().await;
+    let (status, _) = hub
+        .request(
+            "POST",
+            "/v1/webhooks/ops/test",
+            Some(&credential),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, 403);
+    let (status, _) = hub
+        .request(
+            "GET",
+            "/v1/webhook-deliveries",
+            Some(&credential),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, 403);
+
+    let (status, body) = hub.post_admin("/v1/webhooks/Bad!/test", None, None).await;
+    assert_eq!(status, 400, "{body}");
+    let (status, body) = hub
+        .post_admin("/v1/webhooks/missing/test", None, None)
+        .await;
+    assert_eq!(status, 404, "{body}");
+
+    let (status, body) = hub.post_admin("/v1/webhooks/ops/test", None, None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["webhookId"], "ops");
+    let event_id = body["eventId"].as_str().unwrap().to_owned();
+    assert!(event_id.starts_with("evt_"), "{event_id}");
+    assert_eq!(body["statusCode"], 500);
+    assert!(body["latencyMs"].is_u64(), "{body}");
+    assert_eq!(body["error"], "non-2xx response");
+
+    let captured = recv(&mut seen).await;
+    assert_eq!(captured.path, "/hook");
+    assert_eq!(captured.header("x-myrlet-event"), Some("webhook.test"));
+    assert_eq!(
+        captured.header("x-myrlet-event-id"),
+        Some(event_id.as_str())
+    );
+    assert_eq!(captured.json()["event"], "webhook.test");
+    assert_eq!(
+        captured.header("x-myrlet-signature-256"),
+        Some(signature_header("top-secret", &captured.body).as_str())
+    );
+
+    // An explicit test also reaches a disabled entry, unsigned when it has no secret.
+    let (status, body) = hub.post_admin("/v1/webhooks/off/test", None, None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["statusCode"], 200);
+    assert!(body["error"].is_null(), "{body}");
+    let captured = recv(&mut seen).await;
+    assert_eq!(captured.path, "/off");
+    assert_eq!(captured.header("x-myrlet-signature-256"), None);
+
+    let (status, body) = hub.get_admin("/v1/webhook-deliveries").await;
+    assert_eq!(status, 200, "{body}");
+    let serialized = body.to_string();
+    assert!(!serialized.contains("top-secret"), "{serialized}");
+    let deliveries = body["deliveries"].as_array().unwrap();
+    assert_eq!(deliveries.len(), 2);
+    assert_eq!(deliveries[0]["webhookId"], "off");
+    assert_eq!(deliveries[1]["webhookId"], "ops");
+    assert_eq!(deliveries[1]["eventId"], event_id);
+    assert_eq!(deliveries[1]["eventType"], "webhook.test");
+    assert_eq!(deliveries[1]["attempts"], 1);
+    assert_eq!(deliveries[1]["statusCode"], 500);
+    assert_eq!(deliveries[1]["error"], "non-2xx response");
+    assert!(deliveries[1]["timestampMs"].as_i64().unwrap() > 0);
+    assert_quiet(&mut seen).await;
+}

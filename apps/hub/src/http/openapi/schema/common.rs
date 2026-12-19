@@ -110,6 +110,13 @@ pub fn schemas() -> Vec<Schema> {
                 "Lowercase hexadecimal SHA-256 digest.",
             ),
         ),
+        named(
+            "WebhookId",
+            patterned(
+                "^[a-z0-9][a-z0-9._-]{0,63}$",
+                "Outbound webhook identifier from `hub.yaml`: 1-64 lowercase ASCII letters, digits, `.`, `_`, or `-`, starting alphanumeric.",
+            ),
+        ),
     ];
 
     let mut all = ids;

@@ -59,6 +59,7 @@ mod task;
 mod time;
 mod trust;
 mod usage_stats;
+mod webhook;
 mod worker_api;
 mod ws;
 
@@ -95,5 +96,6 @@ pub use task::*;
 pub use time::*;
 pub use trust::*;
 pub use usage_stats::*;
+pub use webhook::*;
 pub use worker_api::*;
 pub use ws::*;

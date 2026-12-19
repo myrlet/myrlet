@@ -8,6 +8,18 @@ use protocol::{is_deliverable_id, is_message_id, is_space_id, RoleName, TaskId, 
 
 use crate::error::ApiError;
 
+/// Bound one path segment to a valid `hub.yaml` webhook identifier.
+pub fn webhook_id(raw: String) -> Result<String, ApiError> {
+    if protocol::is_webhook_id(&raw) {
+        return Ok(raw);
+    }
+    Err(ApiError::invalid_param(
+        "webhookId",
+        "webhookId is not a valid webhook identifier",
+        "webhook ids match [a-z0-9][a-z0-9._-]* and are at most 64 characters",
+    ))
+}
+
 /// Bound one path segment to a canonical Task identifier before it reaches the store.
 pub fn task_id(raw: String) -> Result<TaskId, ApiError> {
     TaskId::new(raw).map_err(|_| {

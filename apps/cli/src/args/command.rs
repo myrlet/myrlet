@@ -37,6 +37,10 @@ pub enum Command {
     Update(UpdateCommand),
     Answer(AnswerCommand),
     Chat(ChatCommand),
+    /// Send one explicit `webhook.test` event to a configured outbound webhook.
+    WebhookTest {
+        id: String,
+    },
     Delete(DeleteCommand),
     Tasks(TasksCommand),
     Stats {
@@ -78,7 +82,9 @@ impl Command {
     /// Whether this command needs an Admin credential (never a Worker fallback).
     pub(crate) fn requires_admin(&self) -> bool {
         match self {
-            Self::List(ListCommand::Credentials { local: false }) => true,
+            Self::List(ListCommand::Credentials { local: false })
+            | Self::List(ListCommand::WebhookDeliveries)
+            | Self::WebhookTest { .. } => true,
             Self::Mcp
             | Self::List(_)
             | Self::Show(_)
@@ -218,6 +224,10 @@ pub enum ListCommand {
     ///
     /// Credential: Owner or Admin.
     Schedules,
+    /// Recent outbound webhook delivery receipts, newest first (at most 50)
+    ///
+    /// Credential: Admin.
+    WebhookDeliveries,
 }
 
 /// `show <target>`.

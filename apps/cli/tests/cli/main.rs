@@ -27,4 +27,5 @@ mod tasks_update;
 mod tls;
 mod usage;
 mod watch;
+mod webhooks;
 mod workers;

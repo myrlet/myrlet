@@ -8,6 +8,7 @@ use super::yaml::{boolean, int, map, map_owned, seq, string, Node};
 mod collab;
 mod core;
 mod tasks;
+mod webhooks;
 mod workers;
 
 /// Build the deterministically ordered `paths` object from [`ROUTE_SPECS`].
@@ -69,6 +70,7 @@ fn all_operations() -> Vec<(&'static str, &'static str, Node)> {
     all.extend(core::operations());
     all.extend(tasks::operations());
     all.extend(collab::operations());
+    all.extend(webhooks::operations());
     all.extend(workers::operations());
     all
 }

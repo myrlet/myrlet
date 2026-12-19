@@ -1535,6 +1535,37 @@ pub(crate) fn router(hub: Hub) -> Router {
             ),
         )
         .route(
+            "/v1/webhook-deliveries",
+            get(|| async {
+                Json(json!({
+                    "deliveries": [{
+                        "eventId": "evt_0123456789abcdef0123456789abcdef",
+                        "webhookId": "ops-alerts",
+                        "eventType": "task.failed",
+                        "statusCode": 200,
+                        "attempts": 2,
+                        "latencyMs": 15,
+                        "timestampMs": 1_700_000_000_000_i64,
+                        "error": null
+                    }]
+                }))
+            }),
+        )
+        .route(
+            "/v1/webhooks/:id/test",
+            post(
+                |axum::extract::Path(id): axum::extract::Path<String>| async move {
+                    Json(json!({
+                        "webhookId": id,
+                        "eventId": "evt_0123456789abcdef0123456789abcdef",
+                        "statusCode": 500,
+                        "latencyMs": 12,
+                        "error": "non-2xx response"
+                    }))
+                },
+            ),
+        )
+        .route(
             "/v1/events",
             get({
                 let event_frames = Arc::clone(&hub.event_frames);

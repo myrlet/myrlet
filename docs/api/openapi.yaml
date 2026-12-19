@@ -49,6 +49,9 @@ tags:
   -
     name: "Inbox"
     description: "Shared operator Inbox notices, decisions, answers, and read markers."
+  -
+    name: "Webhooks"
+    description: "Outbound webhook connectivity tests and in-memory recent delivery receipts."
 paths:
   "/metrics":
     get:
@@ -3075,6 +3078,76 @@ paths:
           "$ref": "#/components/responses/Conflict"
         "413":
           "$ref": "#/components/responses/PayloadTooLarge"
+        "500":
+          "$ref": "#/components/responses/InternalServerError"
+        "503":
+          "$ref": "#/components/responses/ServiceUnavailable"
+  "/v1/webhook-deliveries":
+    get:
+      tags:
+        - "Webhooks"
+      summary: "List recent outbound webhook delivery receipts"
+      description: "Admin-only read of the bounded in-memory recent delivery receipts (at most 50), newest first. Receipts cover automatic fan-out deliveries and explicit `webhook.test` deliveries; they never include webhook secrets, request bodies, target URLs, or response bodies, and are cleared on Hub restart."
+      operationId: "listWebhookDeliveries"
+      security:
+        -
+          bearerAuth: []
+        -
+          adminCookie: []
+      responses:
+        "200":
+          description: "The request succeeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/WebhookDeliveryListResponse"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "408":
+          "$ref": "#/components/responses/RequestTimeout"
+        "500":
+          "$ref": "#/components/responses/InternalServerError"
+        "503":
+          "$ref": "#/components/responses/ServiceUnavailable"
+  "/v1/webhooks/{id}/test":
+    post:
+      tags:
+        - "Webhooks"
+      summary: "Send one explicit webhook.test event"
+      description: "Admin-only synchronous connectivity test. Sends one `webhook.test` event to the configured webhook `id` (including a disabled entry) with the ordinary body shape, headers, optional HMAC-SHA256 signature, verified-TLS/no-proxy/no-redirect transport policy, and 10 s timeout. It makes exactly one attempt with no queue or retries and returns the target HTTP status code, elapsed latency, and a coarse error reason in a `200` response body; target failures are reported there with `error` set rather than as a Hub error."
+      operationId: "testWebhook"
+      security:
+        -
+          bearerAuth: []
+        -
+          adminCookie: []
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          description: "Outbound webhook identifier from `hub.yaml`."
+          required: true
+          schema:
+            "$ref": "#/components/schemas/WebhookId"
+      responses:
+        "200":
+          description: "The request succeeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/WebhookTestResponse"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "408":
+          "$ref": "#/components/responses/RequestTimeout"
         "500":
           "$ref": "#/components/responses/InternalServerError"
         "503":
@@ -7825,6 +7898,99 @@ components:
           type: "integer"
           format: "int64"
           minimum: 0
+    WebhookDeliveryListResponse:
+      type: "object"
+      required:
+        - "deliveries"
+      properties:
+        deliveries:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/WebhookDeliveryReceipt"
+          description: "Most recent completed delivery receipts, newest first, at most 50; cleared on Hub restart."
+    WebhookDeliveryReceipt:
+      type: "object"
+      required:
+        - "eventId"
+        - "webhookId"
+        - "eventType"
+        - "statusCode"
+        - "attempts"
+        - "latencyMs"
+        - "timestampMs"
+        - "error"
+      properties:
+        eventId:
+          type: "string"
+          pattern: "^evt_[0-9a-f]{32}$"
+          description: "Stable event occurrence identifier: `evt_` followed by 32 lowercase hex characters."
+        webhookId:
+          "$ref": "#/components/schemas/WebhookId"
+        eventType:
+          type: "string"
+          description: "Event name (`task.failed`, …, or `webhook.test` for an explicit test)."
+        statusCode:
+          type:
+            - "integer"
+            - "null"
+          format: "int32"
+          minimum: 0
+          description: "HTTP status of the final attempt, or `null` when no response was received."
+        attempts:
+          type: "integer"
+          format: "int32"
+          minimum: 0
+          description: "Attempts made for this delivery (1-4; an explicit test makes 1)."
+        latencyMs:
+          type: "integer"
+          format: "int64"
+          minimum: 0
+          description: "Wall-clock milliseconds from the first attempt start through the recorded outcome, including retry delays."
+        timestampMs:
+          type: "integer"
+          format: "int64"
+          description: "Completion time when the outcome was recorded, in Unix milliseconds."
+        error:
+          type:
+            - "string"
+            - "null"
+          description: "Coarse failure reason, or `null` on a 2xx outcome. Never includes a secret, request body, URL, or response body."
+    WebhookId:
+      type: "string"
+      pattern: "^[a-z0-9][a-z0-9._-]{0,63}$"
+      description: "Outbound webhook identifier from `hub.yaml`: 1-64 lowercase ASCII letters, digits, `.`, `_`, or `-`, starting alphanumeric."
+    WebhookTestResponse:
+      type: "object"
+      required:
+        - "webhookId"
+        - "eventId"
+        - "statusCode"
+        - "latencyMs"
+        - "error"
+      properties:
+        webhookId:
+          "$ref": "#/components/schemas/WebhookId"
+        eventId:
+          type: "string"
+          pattern: "^evt_[0-9a-f]{32}$"
+          description: "Stable event occurrence identifier: `evt_` followed by 32 lowercase hex characters."
+        statusCode:
+          type:
+            - "integer"
+            - "null"
+          format: "int32"
+          minimum: 0
+          description: "Target HTTP status code from the single attempt; `null` when no HTTP response was received."
+        latencyMs:
+          type: "integer"
+          format: "int64"
+          minimum: 0
+          description: "Elapsed wall-clock milliseconds of the single attempt."
+        error:
+          type:
+            - "string"
+            - "null"
+          description: "Coarse failure reason (`non-2xx response`, `redirect refused`, `timed out`, or `request failed`), or `null` on a 2xx outcome."
     WorkerApprovalStatus:
       type: "string"
       enum:

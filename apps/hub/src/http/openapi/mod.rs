@@ -100,6 +100,10 @@ fn tags() -> Node {
             "Inbox",
             "Shared operator Inbox notices, decisions, answers, and read markers.",
         ),
+        (
+            "Webhooks",
+            "Outbound webhook connectivity tests and in-memory recent delivery receipts.",
+        ),
     ];
     seq(entries
         .into_iter()
