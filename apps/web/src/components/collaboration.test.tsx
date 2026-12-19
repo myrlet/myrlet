@@ -102,7 +102,7 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
       senderKind: "task",
       senderWorkerId: "w1",
       taskId: "task-a",
-      markdown: "Ready for review @owner",
+      markdown: `[review-requested] https://github.com/example/repo/pull/43 head ${"abcdef01".repeat(5)} Ready for review @owner`,
       createdAtMs: 1_700_000_000_000,
       mentions: ["owner"],
       deliveries: [{ target: "owner", outcome: "inbox" }],
@@ -126,9 +126,10 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
       postSpaceMessage,
     } as unknown as HubClient;
 
+    const copy = vi.fn();
     function Chat() {
       const feed = useSpaceFeed(client, "myrlet", true, 0, true);
-      return <SpaceChatWorkbench clientRef={{ current: client }} spaceId="myrlet" feed={feed}
+      return <SpaceChatWorkbench onCopyText={copy} clientRef={{ current: client }} spaceId="myrlet" feed={feed}
         workers={[makeWorker("w1", { name: "Mac mini" })]}
         canPost
         fallbackRef={createRef<HTMLButtonElement>()}
@@ -140,6 +141,10 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
     const view = render(<Chat />);
     await waitFor(() => expect(view.getByText(/Ready for review/)).toBeTruthy());
     expect(view.getByText(/In Inbox/)).toBeTruthy();
+    expect(view.getByText("PR #43").getAttribute("href")).toBe("https://github.com/example/repo/pull/43");
+    expect(view.getByText("Review Requested")).toBeTruthy();
+    fireEvent.click(view.getByText("abcdef0"));
+    expect(copy).toHaveBeenCalledWith("commit SHA", "abcdef01".repeat(5));
 
     const textarea = view.getByLabelText("Message myrlet");
     fireEvent.change(textarea, { target: { value: "Hello @all" } });
@@ -224,7 +229,7 @@ it("shows unavailable 404 surfaces without local stand-ins or write controls", a
   } as unknown as HubClient;
   function Chat() {
     const feed = useSpaceFeed(client, "myrlet", true, 0, true);
-    return <SpaceChatWorkbench clientRef={{current: client}} spaceId="myrlet" workers={[]} canPost feed={feed}
+    return <SpaceChatWorkbench onCopyText={vi.fn()} clientRef={{current: client}} spaceId="myrlet" workers={[]} canPost feed={feed}
       fallbackRef={createRef()} onOpenTask={vi.fn()} onClose={vi.fn()} />;
   }
   const view = render(<Chat />);

@@ -331,7 +331,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             {chatOpen && (
               <SpaceChatWorkbench key={drawerSpace} clientRef={hub.clientRef} spaceId={drawerSpace}
                 workers={workers} canPost={canWrite} feed={feed}
-                fallbackRef={chatTriggerRef} onOpenTask={locate}
+                fallbackRef={chatTriggerRef} onOpenTask={locate} onCopyText={copyText}
                 onOpenInbox={inboxEnabled ? id => openInbox(undefined, id) : undefined} onClose={closeSurface} />
             )}
             {surface === "documents" && (

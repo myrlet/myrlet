@@ -10,7 +10,8 @@ import { mentions, targetTask } from "../../model/chatTargets";
 import { useDispatchFacts } from "../../state/DispatchContext";
 import type { useSpaceFeed } from "../../state/useSpaceFeed";
 import { WorkspaceDrawer } from "../workspace/WorkspaceDrawer";
-import { MarkdownText } from "../taskDetail/MarkdownText";
+import { ChatBody } from "./ChatBody";
+import { chatHeader } from "../../model/chatHeader";
 
 interface Props {
   clientRef: RefObject<HubClient | null>;
@@ -19,12 +20,13 @@ interface Props {
   canPost: boolean;
   feed: ReturnType<typeof useSpaceFeed>;
   fallbackRef: RefObject<HTMLButtonElement | null>;
+  onCopyText: (label: string, text: string) => void;
   onOpenTask: (id: string) => void;
   onOpenInbox?: (id: string) => void;
   onClose: () => void;
 }
 
-export function SpaceChatWorkbench({ clientRef, spaceId, workers, canPost, feed, fallbackRef, onOpenTask, onOpenInbox, onClose }: Props) {
+export function SpaceChatWorkbench({ clientRef, spaceId, workers, canPost, feed, fallbackRef, onCopyText, onOpenTask, onOpenInbox, onClose }: Props) {
   const { tasks } = useDispatchFacts();
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -62,9 +64,15 @@ export function SpaceChatWorkbench({ clientRef, spaceId, workers, canPost, feed,
     } catch (err) { setError(describeHubError(err, "Could not send message.")); }
     finally { setSending(false); }
   }
+  function commitChip(sha: string) {
+    return <button className="chat-sha" title={`Copy ${sha}`} aria-label={`Copy commit ${sha}`}
+      onClick={() => onCopyText("commit SHA", sha)}>{sha.slice(0, 7)}</button>;
+  }
   function renderText(text: string, message: SpaceMessage) {
     return text.split(new RegExp(`(${mentions.source})`, "g")).map((part, i) => {
-      if (i % 2 === 0 || !message.mentions.includes(part.slice(1))) return part;
+      if (i % 2 === 0) return part.split(/(?<=\b(?:head|merge|commit) )([a-f0-9]{40})\b/i).map((token, j) =>
+        j % 2 ? <span key={j}>{commitChip(token)}</span> : token);
+      if (!message.mentions.includes(part.slice(1))) return part;
       const task = targetTask(message, part.slice(1), targets);
       return task ? <button key={i} className="chat-link" title={task.title} onClick={() => onOpenTask(task.id)}>{part}</button>
         : <span key={i} className="chat-mention">{part}</span>;
@@ -84,10 +92,20 @@ export function SpaceChatWorkbench({ clientRef, spaceId, workers, canPost, feed,
           const worker = workers.find(w => w.workerId === msg.senderWorkerId);
           const sender = msg.senderKind === "admin" ? "Admin" : msg.senderKind === "owner" ? `Owner · ${worker ? workerLabel(worker) : msg.senderWorkerId ?? ""}` : task?.handle ? `@${task.handle}` : `#${msg.taskId?.slice(-6)}`;
           const decision = !msg.decision ? "In Inbox" : msg.answer ? "Decision answered" : msg.withdrawnAtMs ? "Decision withdrawn" : "Review decision";
+          const { body, status, label, href, pr, sha } = chatHeader(msg.markdown);
+          const timestamp = formatCompactDateTime(msg.createdAtMs);
           return <article key={msg.id} className="chat-message">
-            <header>{task && !isTaskTerminal(task) ? <button className="chat-link truncate" title={task.title} onClick={() => onOpenTask(task.id)}>{sender}</button> : <strong>{sender}</strong>}
-              <time>{formatCompactDateTime(msg.createdAtMs)}</time></header>
-            <MarkdownText compactGitHubLinks markdown={msg.markdown} renderText={text => renderText(text, msg)} />
+            <header className="chat-msg-header">
+              {task && !isTaskTerminal(task)
+                ? <button className="chat-link chat-sender truncate" title={`${sender} · ${task.title}`} onClick={() => onOpenTask(task.id)}>{sender}</button>
+                : <strong className="chat-sender truncate" title={sender}>{sender}</strong>}
+              <time title={timestamp} dateTime={new Date(msg.createdAtMs).toISOString()}>{timestamp.slice(-5)}</time>
+              {label && <span className="chat-status" data-status={status}>{label}</span>}
+              {href ? <a className="chat-pr" href={href} title={href} rel="noopener noreferrer" target="_blank">PR #{pr}</a>
+                : pr && <span className="chat-pr">PR #{pr}</span>}
+              {sha && commitChip(sha)}
+            </header>
+            {body && <ChatBody markdown={body} renderText={text => renderText(text, msg)} onToggle={() => { follow.current = false; }} />}
             {msg.inInbox && (onOpenInbox ? <button className="chat-link" onClick={() => onOpenInbox(msg.id)}>{decision} ↗</button> : <span>{decision}</span>)}
             {msg.deliveries.filter(d => d.outcome !== "inbox" || !msg.inInbox).map(d =>
               <span className="chat-receipt" key={d.target} data-outcome={d.outcome} title={d.requestId ?? undefined}>@{d.target} <span>{d.outcome.replaceAll("_", " ")}</span></span>)}
