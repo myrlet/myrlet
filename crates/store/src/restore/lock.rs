@@ -1,6 +1,7 @@
 //! Target `hub.lock` acquisition and ownership normalization.
 
-use std::fs::File;
+use std::ffi::OsStr;
+use std::fs::{File, Metadata};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
@@ -10,7 +11,7 @@ use super::RestoreError;
 pub(super) const HUB_LOCK_NAME: &str = "hub.lock";
 
 pub(super) struct TargetLock {
-    _file: File,
+    file: File,
 }
 
 impl TargetLock {
@@ -29,6 +30,12 @@ impl TargetLock {
                 "target hub.lock is accessible by group or others".into(),
             ));
         }
+        if metadata.nlink() != 1 {
+            return Err(RestoreError::Lock(
+                "target hub.lock has multiple hard links".into(),
+            ));
+        }
+        verify_lock_entry(target, &metadata)?;
         match file.try_lock() {
             Ok(()) => {}
             Err(std::fs::TryLockError::WouldBlock) => {
@@ -52,6 +59,42 @@ impl TargetLock {
         file.set_len(0)?;
         file.seek(SeekFrom::Start(0))?;
         file.write_all(format!("{}\n", std::process::id()).as_bytes())?;
-        Ok(Self { _file: file })
+        let updated = file.metadata()?;
+        if updated.nlink() != 1 {
+            return Err(RestoreError::Lock(
+                "target hub.lock gained a hard link during restore".into(),
+            ));
+        }
+        verify_lock_entry(target, &updated)?;
+        Ok(Self { file })
     }
+
+    /// Confirm the opened lock descriptor is still the directory's single-link lock entry.
+    pub(super) fn verify(&self, target: &DirHandle) -> Result<(), RestoreError> {
+        let metadata = self.file.metadata()?;
+        if metadata.nlink() != 1 {
+            return Err(RestoreError::Lock(
+                "target hub.lock gained a hard link during restore".into(),
+            ));
+        }
+        verify_lock_entry(target, &metadata)
+    }
+}
+
+fn verify_lock_entry(target: &DirHandle, metadata: &Metadata) -> Result<(), RestoreError> {
+    let entry = target
+        .entry_stat(OsStr::new(HUB_LOCK_NAME))
+        .map_err(|error| {
+            RestoreError::Lock(format!("cannot re-check target {HUB_LOCK_NAME}: {error}"))
+        })?;
+    if entry.is_dir
+        || entry.dev != metadata.dev()
+        || entry.ino != metadata.ino()
+        || entry.nlink != 1
+    {
+        return Err(RestoreError::Lock(
+            "target hub.lock changed during restore".into(),
+        ));
+    }
+    Ok(())
 }

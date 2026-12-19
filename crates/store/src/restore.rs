@@ -2,53 +2,26 @@
 //!
 //! Restore runs against a stopped Hub's existing directory. The archive is fully verified
 //! against its `manifest.json`, the restored SQLite database is checked read-only before any
-//! WAL change, and every privileged target operation is bound to one opened directory handle.
-//! Existing target contents are moved aside while the replacement is installed and restored
-//! on failure.
+//! WAL change, and every privileged target and staging operation is bound to opened directory
+//! descriptors. Existing target contents are moved aside while the replacement is installed
+//! and restored on failure.
 
 mod archive;
+mod database;
 mod fsops;
 mod lock;
 
-use std::collections::HashSet;
+use std::ffi::OsString;
 use std::fs;
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
 use archive::extract_and_verify;
-use fsops::DirHandle;
-use lock::TargetLock;
-
-use rusqlite::{Connection, OpenFlags};
-
-const REQUIRED_TABLES: &[&str] = &[
-    "admin_credentials",
-    "capabilities",
-    "document_revisions",
-    "documents",
-    "enrollment_codes",
-    "hub_settings",
-    "idempotency_keys",
-    "inbox_answers",
-    "messages",
-    "prompts",
-    "roles",
-    "schedule_occurrences",
-    "schedules",
-    "space_worker_grants",
-    "spaces",
-    "task_activity",
-    "task_archives",
-    "task_artifacts",
-    "task_claims",
-    "task_dependencies",
-    "task_links",
-    "task_rounds",
-    "tasks",
-    "web_admin_sessions",
-    "workers",
-];
+use database::verify_staged_database;
+use fsops::{DirHandle, TempDirHandle};
+use lock::{TargetLock, HUB_LOCK_NAME};
 
 /// Restore-specific failures with operator-safe messages.
 #[derive(Debug, thiserror::Error)]
@@ -161,13 +134,7 @@ fn restore_backup_impl(
     if !input.is_absolute() || !target.is_absolute() {
         return Err(RestoreError::RelativePath);
     }
-    validate_target_path(target)?;
-    let parent = target
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .ok_or_else(|| RestoreError::InvalidTarget("target has no parent directory".into()))?;
-    let target_dir = open_target(target)?;
-    let target_meta = target_dir.metadata()?;
+    let (target_dir, parent_dir, target_meta) = open_target_chain(target)?;
     if !force && has_non_lock_entries(&target_dir)? {
         return Err(RestoreError::TargetNotEmpty(target.to_path_buf()));
     }
@@ -176,20 +143,23 @@ fn restore_backup_impl(
         return Err(RestoreError::TargetNotEmpty(target.to_path_buf()));
     }
 
-    let staging = {
-        tempfile::Builder::new()
-            .prefix(".myrlet-restore-")
-            .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir_in(parent)?
-    };
-    let extracted = extract_and_verify(input, staging.path())?;
-    verify_database(&staging.path().join("hub.sqlite"))?;
-    remove_sqlite_sidecars(&staging.path().join("hub.sqlite"))?;
-    let staging_dir = DirHandle::open(staging.path())?;
+    let staging = TempDirHandle::create(&parent_dir, ".myrlet-restore-")?;
+    let staging_dir = staging.dir();
+    let extracted = extract_and_verify(input, staging_dir)?;
+    verify_staged_database(staging_dir)?;
     staging_dir.chown_tree(target_meta.uid(), target_meta.gid())?;
 
     verify_target_identity(target, &target_meta)?;
-    swap_into_target(&target_dir, staging.path(), parent, fail_point)?;
+    lock.verify(&target_dir)?;
+    swap_into_target(
+        &target_dir,
+        staging_dir,
+        &parent_dir,
+        target,
+        force,
+        &lock,
+        fail_point,
+    )?;
     drop(lock);
 
     Ok(RestoreSummary {
@@ -200,68 +170,85 @@ fn restore_backup_impl(
     })
 }
 
-fn validate_target_path(target: &Path) -> Result<(), RestoreError> {
+fn open_target_chain(target: &Path) -> Result<(DirHandle, DirHandle, fs::Metadata), RestoreError> {
     if !target.is_absolute() {
         return Err(RestoreError::RelativePath);
     }
-    if target
-        .components()
-        .any(|component| matches!(component, Component::ParentDir))
-    {
+    let raw = target.as_os_str().as_bytes();
+    if raw.ends_with(b"/") || raw.ends_with(b"/.") {
         return Err(RestoreError::InvalidTarget(
-            "the target must not contain `..` components".into(),
+            "the target must not end with a trailing separator or `.` component".into(),
         ));
     }
-    if target.file_name().is_none() {
+    let mut names: Vec<OsString> = Vec::new();
+    let mut components = target.components();
+    match components.next() {
+        Some(Component::RootDir) => {}
+        _ => {
+            return Err(RestoreError::InvalidTarget(
+                "the target must be an absolute directory path".into(),
+            ))
+        }
+    }
+    for component in components {
+        match component {
+            Component::Normal(part) => names.push(part.to_os_string()),
+            _ => {
+                return Err(RestoreError::InvalidTarget(
+                    "the target must not contain `.` or `..` components".into(),
+                ))
+            }
+        }
+    }
+    if names.is_empty() {
         return Err(RestoreError::InvalidTarget(
             "the target must name a Hub directory".into(),
         ));
     }
-    for ancestor in target.ancestors() {
-        let metadata = fs::symlink_metadata(ancestor).map_err(|error| {
+    let root = DirHandle::open(Path::new("/")).map_err(|error| {
+        RestoreError::InvalidTarget(format!("cannot open the filesystem root: {error}"))
+    })?;
+    validate_ancestor(&root.metadata()?, target)?;
+    let last_index = names.len() - 1;
+    let mut current = root;
+    for (index, name) in names.iter().enumerate() {
+        let next = current.open_child_dir(name).map_err(|error| {
             RestoreError::InvalidTarget(format!(
-                "the target directory must exist and be accessible: {}: {error}",
-                ancestor.display()
+                "cannot open target path component {:?} under {}: {error}",
+                name,
+                target.display()
             ))
         })?;
-        if metadata.file_type().is_symlink() {
-            return Err(RestoreError::InvalidTarget(format!(
-                "{} must not be a symlink",
-                ancestor.display()
-            )));
+        let metadata = next.metadata()?;
+        if index == last_index {
+            if metadata.permissions().mode() & 0o077 != 0 {
+                return Err(RestoreError::InvalidTarget(
+                    "the target directory must be private (mode 0700)".into(),
+                ));
+            }
+            return Ok((next, current, metadata));
         }
-        if !metadata.is_dir() {
-            return Err(RestoreError::InvalidTarget(format!(
-                "{} must be a directory",
-                ancestor.display()
-            )));
-        }
-        let mode = metadata.permissions().mode();
-        if mode & 0o022 != 0 && mode & 0o1000 == 0 {
-            return Err(RestoreError::InvalidTarget(format!(
-                "{} is writable by non-owner users",
-                ancestor.display()
-            )));
-        }
+        validate_ancestor(&metadata, target)?;
+        current = next;
     }
-    Ok(())
+    unreachable!("a target with at least one normal component returns from the loop")
 }
 
-fn open_target(target: &Path) -> Result<DirHandle, RestoreError> {
-    let handle = DirHandle::open(target).map_err(|error| {
-        RestoreError::InvalidTarget(format!(
-            "cannot open target directory {}: {error}",
+fn validate_ancestor(metadata: &fs::Metadata, target: &Path) -> Result<(), RestoreError> {
+    if !metadata.is_dir() {
+        return Err(RestoreError::InvalidTarget(format!(
+            "an ancestor of {} is not a directory",
             target.display()
-        ))
-    })?;
-    let metadata = handle.metadata()?;
-    if metadata.permissions().mode() & 0o077 != 0 {
-        return Err(RestoreError::InvalidTarget(
-            "the target directory must be private (mode 0700)".into(),
-        ));
+        )));
     }
-    verify_target_identity(target, &metadata)?;
-    Ok(handle)
+    let mode = metadata.permissions().mode();
+    if mode & 0o022 != 0 && mode & 0o1000 == 0 {
+        return Err(RestoreError::InvalidTarget(format!(
+            "an ancestor of {} is writable by non-owner users",
+            target.display()
+        )));
+    }
+    Ok(())
 }
 
 fn verify_target_identity(target: &Path, expected: &fs::Metadata) -> Result<(), RestoreError> {
@@ -287,30 +274,34 @@ fn has_non_lock_entries(target: &DirHandle) -> Result<bool, RestoreError> {
     Ok(target
         .read_names()?
         .iter()
-        .any(|name| name != lock::HUB_LOCK_NAME))
+        .any(|name| name != HUB_LOCK_NAME))
 }
 
 fn swap_into_target(
     target_dir: &DirHandle,
-    staging_path: &Path,
-    parent: &Path,
+    staging_dir: &DirHandle,
+    parent: &DirHandle,
+    target_path: &Path,
+    force: bool,
+    lock: &TargetLock,
     fail_point: FailPoint,
 ) -> Result<(), RestoreError> {
-    let backup_temp = tempfile::Builder::new()
-        .prefix(".myrlet-restore-backup-")
-        .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir_in(parent)?;
-    let backup_dir = DirHandle::open(backup_temp.path())?;
-    let staging_dir = DirHandle::open(staging_path)?;
-    let mut installed = Vec::new();
+    let mut backup_temp = TempDirHandle::create(parent, ".myrlet-restore-backup-")?;
+    let backup_dir = backup_temp.dir();
+    let mut installed: Vec<OsString> = Vec::new();
 
     let result = (|| -> Result<(), RestoreError> {
+        lock.verify(target_dir)?;
+        let target_names = target_dir.read_names()?;
+        if !force && target_names.iter().any(|name| name != HUB_LOCK_NAME) {
+            return Err(RestoreError::TargetNotEmpty(target_path.to_path_buf()));
+        }
         let mut moved_old = 0;
-        for name in target_dir.read_names()? {
-            if name == lock::HUB_LOCK_NAME {
+        for name in target_names {
+            if name == HUB_LOCK_NAME {
                 continue;
             }
-            target_dir.rename_to(&name, &backup_dir, &name)?;
+            target_dir.rename_to(&name, backup_dir, &name)?;
             moved_old += 1;
             if fail_point.after_old_moved == Some(moved_old) {
                 return Err(injected_failure());
@@ -321,7 +312,18 @@ fn swap_into_target(
         if fail_point.after_installed == Some(0) {
             return Err(injected_failure());
         }
-        for name in staging_dir.read_names()? {
+        lock.verify(target_dir)?;
+        if !force {
+            let current_names = target_dir.read_names()?;
+            if current_names.iter().any(|name| name != HUB_LOCK_NAME) {
+                return Err(RestoreError::TargetNotEmpty(target_path.to_path_buf()));
+            }
+        }
+        let staging_names = staging_dir.read_names()?;
+        for name in staging_names {
+            if !force && target_dir.entry_stat(&name).is_ok() {
+                return Err(RestoreError::TargetNotEmpty(target_path.to_path_buf()));
+            }
             staging_dir.rename_to(&name, target_dir, &name)?;
             installed.push(name);
             if fail_point.after_installed == Some(installed.len()) {
@@ -333,26 +335,29 @@ fn swap_into_target(
     })();
 
     if let Err(error) = result {
-        return match rollback_swap(target_dir, &backup_dir, &installed) {
+        return match rollback_swap(target_dir, backup_dir, &installed) {
             Ok(()) => Err(error),
             Err(rollback_error) => {
-                let preserved = backup_temp.keep();
+                let name = backup_temp.preserve();
                 Err(RestoreError::Io(io::Error::other(format!(
-                    "{error}; rollback failed ({rollback_error}); old target entries remain at {}",
-                    preserved.display()
+                    "{error}; rollback failed ({rollback_error}); old target entries remain under {}",
+                    target_path
+                        .parent()
+                        .unwrap_or_else(|| Path::new("."))
+                        .join(&name)
+                        .display()
                 ))))
             }
         };
     }
-    drop(backup_dir);
-    drop(backup_temp);
+    backup_temp.cleanup()?;
     Ok(())
 }
 
 fn rollback_swap(
     target_dir: &DirHandle,
     backup_dir: &DirHandle,
-    installed: &[std::ffi::OsString],
+    installed: &[OsString],
 ) -> io::Result<()> {
     let mut first_error = None;
     for name in installed.iter().rev() {
@@ -379,89 +384,4 @@ fn rollback_swap(
 
 fn injected_failure() -> RestoreError {
     RestoreError::Io(io::Error::other("injected restore install failure"))
-}
-
-fn verify_database(path: &Path) -> Result<(), RestoreError> {
-    let metadata = fs::symlink_metadata(path)?;
-    if !metadata.is_file() || metadata.len() == 0 {
-        return Err(RestoreError::Database(
-            "hub.sqlite is empty or not a regular file".into(),
-        ));
-    }
-    let read_only = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
-    let mut statement = read_only.prepare("PRAGMA integrity_check")?;
-    let results: Vec<String> = statement
-        .query_map([], |row| row.get(0))?
-        .collect::<Result<_, _>>()?;
-    if results.len() != 1 || results[0] != "ok" {
-        return Err(RestoreError::Database(format!(
-            "PRAGMA integrity_check failed: {}",
-            results.join("; ")
-        )));
-    }
-    let tables: HashSet<String> = {
-        let mut statement = read_only.prepare(
-            "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
-        )?;
-        let names = statement
-            .query_map([], |row| row.get(0))?
-            .collect::<Result<_, _>>()?;
-        names
-    };
-    for required in REQUIRED_TABLES {
-        if !tables.contains(*required) {
-            return Err(RestoreError::Database(format!(
-                "hub.sqlite is not a Myrlet database: missing table {required}"
-            )));
-        }
-    }
-    let has_general: bool = read_only.query_row(
-        "SELECT EXISTS(SELECT 1 FROM spaces WHERE id = 'general')",
-        [],
-        |row| row.get(0),
-    )?;
-    if !has_general {
-        return Err(RestoreError::Database(
-            "hub.sqlite is not a Myrlet database: missing general Space".into(),
-        ));
-    }
-    drop(statement);
-    drop(read_only);
-    remove_sqlite_sidecars(path)?;
-
-    let connection = Connection::open(path)?;
-    let mode: String = connection.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
-    if !mode.eq_ignore_ascii_case("wal") {
-        return Err(RestoreError::Database(format!(
-            "PRAGMA journal_mode returned {mode:?}, expected wal"
-        )));
-    }
-    let (busy, _log, _checkpointed): (i64, i64, i64) =
-        connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })?;
-    if busy != 0 {
-        return Err(RestoreError::Database(
-            "PRAGMA wal_checkpoint(TRUNCATE) reported a busy checkpoint".into(),
-        ));
-    }
-    drop(connection);
-    remove_sqlite_sidecars(path)?;
-    Ok(())
-}
-
-fn remove_sqlite_sidecars(database: &Path) -> Result<(), RestoreError> {
-    for suffix in ["-wal", "-shm", "-journal"] {
-        let mut sidecar = database.as_os_str().to_owned();
-        sidecar.push(suffix);
-        match fs::remove_file(Path::new(&sidecar)) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(RestoreError::Io(error)),
-        }
-    }
-    Ok(())
 }

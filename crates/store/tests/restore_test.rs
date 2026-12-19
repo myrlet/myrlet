@@ -413,6 +413,16 @@ async fn symlinked_or_non_private_target_paths_are_rejected() {
         restore_backup(&backup, &link, false),
         Err(RestoreError::InvalidTarget(_))
     ));
+    let trailing_slash = std::path::PathBuf::from(format!("{}/", link.display()));
+    assert!(matches!(
+        restore_backup(&backup, &trailing_slash, false),
+        Err(RestoreError::InvalidTarget(_))
+    ));
+    let trailing_dot = link.join(".");
+    assert!(matches!(
+        restore_backup(&backup, &trailing_dot, false),
+        Err(RestoreError::InvalidTarget(_))
+    ));
 
     let writable_parent = root.path().join("writable-parent");
     ensure_private_dir(&writable_parent).unwrap();
@@ -503,6 +513,54 @@ async fn root_restore_preserves_a_non_root_service_owner_and_lock_access() {
         status.success(),
         "the service account can read restored state and acquire its lock"
     );
+}
+
+#[tokio::test]
+async fn a_hard_linked_lock_file_is_rejected_without_truncating_old_data() {
+    let root = tempfile::tempdir().unwrap();
+    let hub_dir = sample_hub(root.path()).await;
+    let backup = root.path().join("hub-backup.tar.gz");
+    create_backup(&hub_dir, &backup, T0).unwrap();
+    let target = new_target(root.path(), "hardlink-target");
+    write_private_file_atomic(&target.join("hub.sqlite"), b"old database bytes").unwrap();
+    std::fs::hard_link(target.join("hub.sqlite"), target.join("hub.lock")).unwrap();
+
+    let error = restore_backup(&backup, &target, true).unwrap_err();
+    assert!(matches!(error, RestoreError::Lock(_)), "{error:?}");
+    assert_eq!(
+        std::fs::read(target.join("hub.sqlite")).unwrap(),
+        b"old database bytes"
+    );
+    assert_eq!(
+        std::fs::symlink_metadata(target.join("hub.lock"))
+            .unwrap()
+            .nlink(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn a_valid_manifest_larger_than_16_mib_restores() {
+    let root = tempfile::tempdir().unwrap();
+    let hub_dir = sample_hub(root.path()).await;
+    let backup = root.path().join("hub-backup.tar.gz");
+    create_backup(&hub_dir, &backup, T0).unwrap();
+    let mut entries = read_entries(&backup);
+    let manifest_index = entries
+        .iter()
+        .position(|(path, _)| path == "manifest.json")
+        .unwrap();
+    let mut padded = entries[manifest_index].1.clone();
+    let target_len = 17 * 1024 * 1024;
+    assert!(padded.len() < target_len);
+    padded.resize(target_len, b' ');
+    entries[manifest_index].1 = padded;
+    let large_backup = root.path().join("large-manifest.tar.gz");
+    write_entries(&large_backup, &entries);
+
+    let target = new_target(root.path(), "large-manifest-target");
+    restore_backup(&large_backup, &target, false).unwrap();
+    assert!(target.join("hub.sqlite").is_file());
 }
 
 fn read_entries(path: &std::path::Path) -> Vec<(String, Vec<u8>)> {

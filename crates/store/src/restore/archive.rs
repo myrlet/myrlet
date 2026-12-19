@@ -1,20 +1,20 @@
 //! Archive extraction, path validation, and manifest/SHA-256 verification for restore.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::ffi::{OsStr, OsString};
+use std::fs::File;
 use std::io::{Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Component, Path};
+use std::path::Path;
 
 use flate2::read::GzDecoder;
-use protocol::{ensure_private_dir, hex_lower};
+use protocol::hex_lower;
 use sha2::{Digest, Sha256};
 use tar::Archive;
 
+use super::fsops::DirHandle;
 use super::RestoreError;
 use crate::backup::Manifest;
 
-const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
 
 pub(super) struct ExtractedFile {
@@ -24,12 +24,12 @@ pub(super) struct ExtractedFile {
 
 pub(super) fn extract_and_verify(
     input: &Path,
-    staging: &Path,
+    staging: &DirHandle,
 ) -> Result<BTreeMap<String, ExtractedFile>, RestoreError> {
     let file = File::open(input)?;
     let decoder = GzDecoder::new(file);
     let mut archive = Archive::new(decoder);
-    let mut manifest_bytes: Option<Vec<u8>> = None;
+    let mut manifest: Option<Manifest> = None;
     let mut extracted = BTreeMap::new();
 
     for entry in archive.entries()? {
@@ -46,22 +46,16 @@ pub(super) fn extract_and_verify(
             .ok_or_else(|| RestoreError::UnsafePath("<non-UTF-8 path>".into()))?
             .to_string();
         if path == "manifest.json" {
-            if manifest_bytes.is_some() {
+            if manifest.is_some() {
                 return Err(RestoreError::ManifestInvalid(
                     "the archive contains more than one manifest.json".into(),
                 ));
             }
-            let mut bytes = Vec::new();
-            entry
-                .by_ref()
-                .take(MAX_MANIFEST_BYTES + 1)
-                .read_to_end(&mut bytes)?;
-            if bytes.len() as u64 > MAX_MANIFEST_BYTES {
-                return Err(RestoreError::ManifestInvalid(
-                    "the manifest exceeds the size bound".into(),
-                ));
-            }
-            manifest_bytes = Some(bytes);
+            let parsed: Manifest = serde_json::from_reader(&mut entry)
+                .map_err(|error| RestoreError::ManifestInvalid(error.to_string()))?;
+            let mut remainder = [0u8; 1024];
+            while entry.read(&mut remainder)? != 0 {}
+            manifest = Some(parsed);
             continue;
         }
         validate_archive_path(&path)?;
@@ -70,9 +64,7 @@ pub(super) fn extract_and_verify(
                 "duplicate archive entry {path}"
             )));
         }
-        let staged_path = staging.join(&path);
-        create_staged_parents(staging, &staged_path)?;
-        let (size, sha256) = write_staged_entry(&mut entry, &staged_path)?;
+        let (size, sha256) = write_staged_entry(&mut entry, staging, &path)?;
         extracted.insert(path, ExtractedFile { size, sha256 });
     }
     let mut decoder = archive.into_inner();
@@ -86,9 +78,7 @@ pub(super) fn extract_and_verify(
         }
     }
 
-    let manifest_bytes = manifest_bytes.ok_or(RestoreError::ManifestMissing)?;
-    let manifest: Manifest = serde_json::from_slice(&manifest_bytes)
-        .map_err(|error| RestoreError::ManifestInvalid(error.to_string()))?;
+    let manifest = manifest.ok_or(RestoreError::ManifestMissing)?;
     if manifest.format_version != 1 {
         return Err(RestoreError::UnsupportedFormat(manifest.format_version));
     }
@@ -164,32 +154,13 @@ fn validate_archive_path(path: &str) -> Result<(), RestoreError> {
     Ok(())
 }
 
-fn create_staged_parents(staging: &Path, staged_path: &Path) -> Result<(), RestoreError> {
-    let relative = staged_path
-        .strip_prefix(staging)
-        .map_err(|_| RestoreError::UnsafePath(staged_path.to_string_lossy().into_owned()))?;
-    let mut current = staging.to_path_buf();
-    if let Some(parent) = relative.parent() {
-        for component in parent.components() {
-            let Component::Normal(part) = component else {
-                return Err(RestoreError::UnsafePath(
-                    relative.to_string_lossy().into_owned(),
-                ));
-            };
-            current.push(part);
-            ensure_private_dir(&current)?;
-        }
-    }
-    Ok(())
-}
-
 fn write_staged_entry<R: Read>(
     reader: &mut R,
-    staged_path: &Path,
+    staging: &DirHandle,
+    path: &str,
 ) -> Result<(u64, String), RestoreError> {
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true).mode(0o600);
-    let mut file = options.open(staged_path)?;
+    let (parent, file_name) = staged_parent(staging, path)?;
+    let mut file = parent.create_file_new(&file_name)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; COPY_BUFFER_BYTES];
     let mut size = 0u64;
@@ -204,4 +175,16 @@ fn write_staged_entry<R: Read>(
     }
     file.sync_all()?;
     Ok((size, hex_lower(hasher.finalize())))
+}
+
+fn staged_parent(staging: &DirHandle, path: &str) -> Result<(DirHandle, OsString), RestoreError> {
+    let segments: Vec<&str> = path.split('/').collect();
+    let (file_name, parents) = segments
+        .split_last()
+        .ok_or_else(|| RestoreError::UnsafePath(path.to_string()))?;
+    let mut current = staging.reopen()?;
+    for segment in parents {
+        current = current.ensure_subdir(OsStr::new(segment))?;
+    }
+    Ok((current, OsString::from(file_name)))
 }
