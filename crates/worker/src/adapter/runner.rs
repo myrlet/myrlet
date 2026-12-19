@@ -189,6 +189,10 @@ impl ProcessRunner {
                 End::CancelRequested => protocol::RoundEndReason::Cancelled,
                 End::Exited(_) => protocol::RoundEndReason::Terminated,
             };
+            let exit_success = match &end {
+                End::Exited(Ok(status)) => Some(status.success()),
+                _ => None,
+            };
             let ended = match end {
                 // The leader exiting does **not** prove handling ended: descendants that
                 // inherited the original process group may still be running. Keep watching
@@ -270,6 +274,7 @@ impl ProcessRunner {
                 if on_exit
                     .send(HandlingEnded {
                         reason,
+                        exit_success,
                         task_id: watched_task,
                         execution_ref: watched,
                     })

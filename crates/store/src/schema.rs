@@ -43,6 +43,7 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
         migrate_worker_draining_column(conn)?;
         migrate_round_summary_columns(conn)?;
         migrate_task_definition_payload(conn)?;
+        migrate_task_failure_diagnostic_column(conn)?;
         migrate_failed_handle_index(conn)?;
         migrate_messages_table(conn)?;
         return Ok(());
@@ -212,6 +213,25 @@ fn migrate_task_definition_payload(conn: &Connection) -> Result<(), rusqlite::Er
         [],
     )
     .map_err(|error| migration_error(format!("stored Task definition is unreadable: {error}")))?;
+    tx.commit()
+}
+
+/// Add the nullable Task failure diagnostic column to a database carrying the immediately
+/// preceding complete Tasks shape. The fresh schema already includes it.
+fn migrate_task_failure_diagnostic_column(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let columns = table_columns(conn, "tasks")?;
+    if columns.is_empty() || columns.iter().any(|column| column == "failure_diagnostic") {
+        return Ok(());
+    }
+    let is_preceding_shape = columns.len() == TASKS_TABLE_COLUMNS.len()
+        && TASKS_TABLE_COLUMNS
+            .iter()
+            .all(|column| columns.iter().any(|present| present == column));
+    if !is_preceding_shape {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch("ALTER TABLE tasks ADD COLUMN failure_diagnostic TEXT;")?;
     tx.commit()
 }
 
@@ -707,7 +727,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     updated_at_ms          INTEGER NOT NULL,
     finished_at_ms         INTEGER,
     terminal_at_ms         INTEGER,
-    archived_at_ms         INTEGER
+    archived_at_ms         INTEGER,
+    failure_diagnostic     TEXT
 );
 
 -- One claim per Task, retained until the Worker proves execution is gone (Finish) or

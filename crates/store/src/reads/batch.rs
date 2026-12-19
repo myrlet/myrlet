@@ -240,6 +240,7 @@ impl Derived {
             terminal_at_ms: row.terminal_at_ms,
             archived_at_ms: row.archived_at_ms,
             finished_at_ms: row.finished_at_ms,
+            failure_diagnostic: row.failure_diagnostic.clone(),
             task: protocol::TaskDefinition {
                 dependencies,
                 ..definition
