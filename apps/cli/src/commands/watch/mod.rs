@@ -11,6 +11,9 @@ use crate::output::{self, WatchDecision, WatchTerminal};
 use crate::CliError;
 
 mod append_wait;
+mod attention;
+mod attention_chat;
+mod attention_workers;
 mod combined;
 mod fleet;
 mod fleet_scan;
@@ -142,6 +145,10 @@ pub(super) struct Request {
     pub until_inbox: bool,
     /// Wait for either a new Round settlement on the fleet or a new Inbox message.
     pub until_any: bool,
+    /// Wait for high-signal Owner attention signals only.
+    pub until_attention: bool,
+    /// Space whose Space Chat mentions attention polling tracks; absent polls all Spaces.
+    pub space: Option<protocol::SpaceId>,
     /// Inbox cursor to wait after; absent establishes the wait's own baseline.
     pub inbox_after: Option<protocol::InboxCursor>,
     /// Wait for this Round to be durably settled.
@@ -158,6 +165,7 @@ pub(super) enum Target {
     Round(u32),
     Inbox,
     Any,
+    Attention,
 }
 
 impl Target {
@@ -170,6 +178,8 @@ impl Target {
             Self::Inbox
         } else if request.until_any {
             Self::Any
+        } else if request.until_attention {
+            Self::Attention
         } else if let Some(round) = request.round {
             Self::Round(round)
         } else {
@@ -185,6 +195,16 @@ pub(super) async fn watch<W: Write>(
     stdout: &mut W,
 ) -> Result<(), CliError> {
     if request.targets.is_empty() {
+        if request.until_attention {
+            return attention::watch_attention(
+                client,
+                request.space,
+                request.timeout_seconds,
+                json,
+                stdout,
+            )
+            .await;
+        }
         if request.until_idle || request.until_settled || request.round.is_some() {
             let target = Target::from_request(&request);
             return fleet::watch_fleet(client, target, request.timeout_seconds, json, stdout).await;

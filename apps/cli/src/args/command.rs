@@ -55,6 +55,10 @@ pub enum Command {
         until_inbox: bool,
         /// Wait for a fleet Round settlement or a new Inbox message.
         until_any: bool,
+        /// Wait for high-signal Owner attention signals only.
+        until_attention: bool,
+        /// Space whose Space Chat mentions attention polling tracks; absent polls all Spaces.
+        space: Option<protocol::SpaceId>,
         /// Inbox cursor to wait after; absent establishes the wait's own baseline.
         inbox_after: Option<protocol::InboxCursor>,
         /// A Round number that must be durably settled for the observed Task(s).

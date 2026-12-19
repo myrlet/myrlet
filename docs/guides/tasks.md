@@ -366,6 +366,10 @@ myrlet --json watch --until inbox --after '<inboxCursor>' --timeout 600
 
 # Combined wait: a new fleet Round settlement or a new Inbox message
 myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
+
+# Attention wait: only high-signal Owner signals (Space Chat @owner/@admin,
+# Inbox attention, newly failed Tasks, Worker offline/pending approval)
+myrlet --json watch --until attention --space '<space-id>' --timeout 600
 ```
 
 - The default targeted wait is terminal-only: `finished`, `failed`, or `cancelled` (a coordination group when derived `finished`). It does not wake on Progress, Activity, or a non-terminal status change.
@@ -373,6 +377,7 @@ myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
 - `--round <n>` wakes only after that Round has a durable settlement. It is the right boundary before reading a Round Result and deciding on Review/Fix input.
 - Omitting Task IDs with `--until idle`, `--until settled`, or `--round <n>` polls the visible non-archived fleet fresh on every round, so Tasks created or changing after the wait starts are included. `--until settled` uses the first successful fleet read as its settled-Round baseline and wakes only on a newer settlement; `--round <n>` wakes on any visible Task whose Round `n` is durably settled. Candidates are re-read authoritatively before the decision is printed, and SSE loss cannot hide the wake-up. A fleet decision has `remaining: []`.
 - `--until inbox` walks visible Inbox pages from newest toward `--after <cursor>` (or the baseline established on the first successful read), collects every newer message, and wakes when any exists. Its decision carries `messages` metadata and `inboxCursor`; pass that cursor to the next `--after`. `--until any` combines the fleet settlement baseline with the Inbox cursor and wakes on either a new Round settlement or a new Inbox message, returning outcome `any` with `terminal` and/or `messages`. Message creation, answers, and withdrawals emit the existing `inbox.changed` invalidation on Admin and Owner-tier streams; the waits use authoritative reads and do not depend on SSE delivery. Admin and Owner-tier Workers share Inbox visibility; ordinary Worker-tier credentials receive `403`. These waits are explicit polling and never automatically wake an Agent.
+- `--until attention` is a high-signal Owner wait over explicit `@owner`/`@admin` Space Chat mentions (`--space <id>` scopes Space Chat to one Space; omit it to poll every visible Space), new unread or pending-decision Inbox messages, newly `failed` Tasks, approved Worker offline transitions, and new pending Workers. Routine Task transitions and peer chatter never wake it. It returns outcome `attention` with `terminal` (`failed` entries), `messages` with `inboxCursor`, `chatMentions`, and `workers`; already-failed Tasks and already-pending Workers on the first successful read are baseline.
 - Every wait rereads authoritative state after reconnecting; SSE events are invalidation hints only. A missing or forbidden named target is fatal. A timeout is exit `8` with a decision object, not an error. Exact output and exit rules are in [CLI reference — Watch](../../skills/myrlet/references/cli.md#watch).
 
 ## Owner-driven Review/Fix example

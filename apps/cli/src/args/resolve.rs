@@ -307,16 +307,24 @@ impl Verb {
                 task_ids,
                 limit,
                 until,
+                space,
                 round,
                 after,
                 timeout,
             } => {
                 task::distinct(&task_ids)?;
                 let inbox_wait = matches!(until.as_deref(), Some("inbox" | "any"));
+                let attention_wait = until.as_deref() == Some("attention");
                 if inbox_wait && !task_ids.is_empty() {
                     return Err(usage(
                         "--until inbox and --until any do not accept Task IDs",
                     ));
+                }
+                if attention_wait && !task_ids.is_empty() {
+                    return Err(usage("--until attention does not accept Task IDs"));
+                }
+                if space.is_some() && !attention_wait {
+                    return Err(usage("--space applies only to --until attention"));
                 }
                 if after.is_some() && !inbox_wait {
                     return Err(usage(
@@ -342,6 +350,8 @@ impl Verb {
                     until_settled: until.as_deref() == Some("settled"),
                     until_inbox: until.as_deref() == Some("inbox"),
                     until_any: until.as_deref() == Some("any"),
+                    until_attention: attention_wait,
+                    space,
                     inbox_after,
                     round,
                     timeout_seconds: timeout,
