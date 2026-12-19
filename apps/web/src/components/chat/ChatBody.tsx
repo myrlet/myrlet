@@ -15,7 +15,7 @@ export function ChatBody({ markdown, renderText, onToggle }: {
     if (typeof ResizeObserver === "undefined") return;
     // Observe the unclamped contents, including lazy Markdown and font reflow.
     const observer = new ResizeObserver(() => {
-      setLong(node.offsetHeight > 4 * parseFloat(getComputedStyle(node).lineHeight) + 1);
+      setLong(node.offsetHeight > 3 * parseFloat(getComputedStyle(node).lineHeight) + 1);
     });
     observer.observe(node);
     return () => observer.disconnect();

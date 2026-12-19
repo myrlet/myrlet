@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { RoundSummary, SpaceMessage } from "../api/types";
 import { emptyRoundStats, makeSnapshot, makeTaskRecord, makeWorker } from "../test/fixtures";
-import { targetTask, mentions } from "./chatTargets";
+import { chatTarget, targetTask, mentions } from "./chatTargets";
 import { age, reviewerTags, estimates, median, pressure, resourceLevels, reviewStates, silence, slotMix } from "./dispatch";
 import { lineDiff } from "./lineDiff";
 import { dependencyPeersOf } from "./taskDependencyHighlight";
-import { cardFacts } from "./triage";
+import { compactInboxPreview, cardFacts } from "./triage";
 import { selectTaskPresentation } from "./taskPresentation";
 
 const sample = makeSnapshot("sample", { status: "finished", rounds: emptyRoundStats({ observed: 1, settled: 1, activeMs: 600000 }) });
@@ -60,6 +60,11 @@ describe("dispatch projections", () => {
     expect(selectTaskPresentation(running, { factsById }).handle).toBe("live");
     expect(selectTaskPresentation({ ...running, updatedAtMs: 3 }, { factsById }).handle).toBeNull();
     expect(selectTaskPresentation({ ...running, handle: "served" }, { factsById }).handle).toBe("served");
+  });
+  it("hides internal delivery ids and compacts links before clipping Inbox previews", () => {
+    expect(chatTarget(message, "task:work", [{ ...running, handle: "dev" }]).label).toBe("@dev");
+    expect(chatTarget(message, "task:unknown", [running]).label).toBe("Task");
+    expect(compactInboxPreview("https://github.com/a/b/pull/42 and https://github.com/a/b/issues/99")).toBe("PR #42 and Issue #99");
   });
   it("keeps routed mentions bound to their original Task and Space", () => {
     const reused = makeSnapshot("recent", { handle: "dev", createdAtMs: 10 });

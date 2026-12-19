@@ -159,3 +159,19 @@ export function cardRound(round: RoundDetail, updatedAtMs: number) {
 }
 
 export type CardRound = ReturnType<typeof cardRound>;
+
+/** Compact only bare GitHub URLs. Preserve authored link text and the exact destination. */
+export function githubLabel(href: string) {
+  const match = /^https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)(?=[/?#]|$)/i.exec(href);
+  if (!match) return;
+  if (match[1].toLowerCase() === "issues") return `Issue #${match[2]}`;
+  const review = /#(?:pullrequestreview-|discussion_r)|\/reviews\//i.test(href);
+  return `PR #${match[2]}${review ? " · review" : ""}`;
+}
+
+export function compactInboxPreview(markdown: string) {
+  const [heading, body] = markdownParagraphs(markdown);
+  return [heading, body].filter(Boolean).join(" · ")
+    .replace(/https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|issues)\/\d+\b(?:[/?#][\w./?=#&%-]*)?/gi,
+      url => githubLabel(url) ?? url).slice(0, 240);
+}

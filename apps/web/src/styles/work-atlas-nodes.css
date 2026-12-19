@@ -386,6 +386,7 @@
 }
 .atlas-stage[data-low-zoom] .task-card-status .status-icon { width: 1em; height: 1em; }
 .atlas-stage[data-low-zoom] .triage-agent { --runtime-size: 19px; }
+.atlas-stage[data-low-zoom] .triage-head:has(.round-ring) .worker-mark { display: none; }
 .atlas-stage[data-low-zoom] .triage-progress {
   gap: 4px;
 }

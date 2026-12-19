@@ -298,3 +298,7 @@
 .inbox-decision-panel { border: 0; border-top: 1px solid var(--border-default); border-radius: 0; background: transparent; padding-inline: 0; }
 .inbox-choice-btn { border: 0; border-bottom: 1px solid var(--border-subtle); border-radius: 0; background: transparent; padding-inline: 0; }
 .inbox-choice-btn[data-selected="true"] { border-color: var(--accent); background: transparent; color: var(--accent); }
+
+.inbox-list button[data-decision="pending"] { box-shadow: inset 2px 0 var(--status-cancelled-fg); }
+.inbox-list button[data-decision="pending"]::before { display: none; }
+.inbox-content .github-ref { white-space: nowrap; font-variant-numeric: tabular-nums; }

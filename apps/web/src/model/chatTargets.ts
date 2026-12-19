@@ -12,3 +12,14 @@ export function targetTask(message: SpaceMessage, target: string, tasks: readonl
   return tasks.find(t => t.spaceId === message.spaceId && (id ? t.id === id :
     t.handle === target && !isTaskTerminal(t) && t.createdAtMs <= message.createdAtMs));
 }
+
+export function chatTaskName(task?: SnapshotTaskSummary) {
+  if (task?.handle) return `@${task.handle}`;
+  const title = task?.title.trim();
+  return title ? title.length > 32 ? `${title.slice(0, 31)}…` : title : "Task";
+}
+
+export function chatTarget(message: SpaceMessage, target: string, tasks: readonly SnapshotTaskSummary[]) {
+  const task = targetTask(message, target, tasks);
+  return { task, label: target.startsWith("task:") ? chatTaskName(task) : `@${target}` };
+}

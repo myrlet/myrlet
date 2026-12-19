@@ -1,3 +1,4 @@
+import { githubLabel } from "../model/triage";
 /**
  * Read-only rendering of the latest Harness-written Markdown result.
  *
@@ -46,15 +47,6 @@ const inlineComponents = {
   p: inlineElement("p"), li: inlineElement("li"), strong: inlineElement("strong"), em: inlineElement("em"),
   h1: inlineElement("h1"), h2: inlineElement("h2"), h3: inlineElement("h3"),
 };
-
-/** Compact only bare GitHub URLs. Preserve authored link text and the exact destination. */
-function githubLabel(href: string) {
-  const match = /^https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)(?=[/?#]|$)/i.exec(href);
-  if (!match) return;
-  if (match[1].toLowerCase() === "issues") return `Issue #${match[2]}`;
-  const review = /#(?:pullrequestreview-|discussion_r)|\/reviews\//i.test(href);
-  return `PR #${match[2]}${review ? " · review" : ""}`;
-}
 
 export default function ResultMarkdown({ markdown, onSections, onCopyText, renderText, compactGitHubLinks }: ResultMarkdownProps) {
   const root = useRef<HTMLDivElement>(null);

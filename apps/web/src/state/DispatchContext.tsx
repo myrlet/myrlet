@@ -1,3 +1,4 @@
+import { WorkerSamples } from "./WorkerSamples";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { HubClient } from "../api/client";
 import type { SnapshotTaskSummary, SpaceMessage } from "../api/types";
@@ -30,7 +31,7 @@ export function DispatchProvider({ client, connected, tasks, feed, inspect, chil
   client: HubClient | null; connected: boolean; tasks: readonly SnapshotTaskSummary[];
   feed: ReturnType<typeof useSpaceFeed>; inspect: (id: string) => void; children: ReactNode; byWorker: boolean;
 }) {
-  const { factsById, nowMs } = useTaskCardFacts();
+  const { factsById, nowMs, workers } = useTaskCardFacts();
   const [hours, setHours] = useState(0);
   const observations = useObservations(client, tasks, byWorker ? hours : 0, connected);
   const forecast = useMemo(() => estimates(tasks, observations, nowMs ?? Date.now()), [tasks, observations, nowMs]);
@@ -60,5 +61,7 @@ export function DispatchProvider({ client, connected, tasks, feed, inspect, chil
     return () => window.clearTimeout(timer);
   }, [feed.arrivals]);
   return <Dispatch.Provider value={{ tasks: resolved, byId, observations, estimates: forecast, prs, reviews, visit, partialHistory: history.partial, pulses,
-    hours, setHours, messages: feed.messages, inspect }}>{children}</Dispatch.Provider>;
+    hours, setHours, messages: feed.messages, inspect }}>
+    <WorkerSamples workers={workers} session={connected ? client : null}>{children}</WorkerSamples>
+  </Dispatch.Provider>;
 }

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, 
 import { ArrowLeft, ArrowUpRight, ChevronDown, ListFilter, Mail, MailOpen } from "lucide-react";
 import type { AnswerInboxRequest, InboxMessage, SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { formatCompactDateTime, formatTimestamp } from "../format";
-import { markdownParagraphs } from "../model/triage";
+import { compactInboxPreview } from "../model/triage";
 import { workerOsFamily } from "../model/workerInventory";
 import { workerLabel } from "../model/workerPresence";
 import type { useInbox } from "../state/useInbox";
@@ -93,7 +93,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, foc
     let list = loaded;
     if (taskFilter) list = list.filter((message) => message.taskId === taskFilter);
     if (unreadOnly) list = list.filter((message) => message.readAtMs === null || message.id === selected);
-    return list;
+    return [...list].sort((a, b) => Number(decisionStateOf(b) === "pending") - Number(decisionStateOf(a) === "pending"));
   }, [loaded, taskFilter, unreadOnly, selected]);
   const current = messages.find(message => message.id === selected) ?? (selected && selected === focusMessageId ? undefined : messages[0]);
   const index = current ? messages.indexOf(current) : -1;
@@ -115,10 +115,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, foc
       <span className="truncate" title={id}>{name}</span>
     </>;
   }
-  const previews = useMemo(() => messages.map(message => {
-    const [heading, body] = markdownParagraphs(message.markdown);
-    return [heading, body].filter(Boolean).join(" · ").slice(0, 240);
-  }), [messages]);
+  const previews = useMemo(() => messages.map(message => compactInboxPreview(message.markdown)), [messages]);
   const busy = marker !== null && !marker.error;
   const decisionBusy = decisionAction != null && !decisionAction.error;
   const unread = current?.readAtMs === null;
@@ -331,7 +328,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, foc
               onKeyDown={event => {
                 if (event.key === "ArrowUp" || event.key === "ArrowDown") event.stopPropagation();
               }}>
-              <MarkdownText markdown={current.markdown} />
+              <MarkdownText compactGitHubLinks markdown={current.markdown} />
               {current.decision && (
                 <section className="inbox-decision-panel" aria-label="Decision request">
                   {current.answer ? (
