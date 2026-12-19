@@ -2505,3 +2505,83 @@ async fn attention_watch_verifies_all_failed_candidates_with_slow_detail_reads()
         "confirmed historical failures are cached instead of re-read every cycle"
     );
 }
+
+#[tokio::test]
+async fn attention_watch_rotates_pending_failed_candidates_after_budget_timeout() {
+    let hub = Hub::default();
+    let candidates: Vec<String> = (0..9).map(|index| format!("ATPEND{index:010}")).collect();
+    let healthy = candidates.last().unwrap().clone();
+    let mut summaries = Vec::new();
+    for (index, id) in candidates.iter().enumerate() {
+        set_status(&hub, id, "failed");
+        set_terminal_at_ms(&hub, id, if index == 8 { 200 } else { 20 });
+        delay_task_read(&hub, id, Duration::from_millis(600));
+        if index < 8 {
+            hub.unavailable_tasks.lock().unwrap().insert(id.clone());
+        }
+        summaries.push(fleet_task_summary(id, "failed", false, 0, 1));
+    }
+    set_fleet_tasks(&hub, summaries);
+    let url = start(hub.clone()).await;
+    let args = [
+        "--json",
+        "watch",
+        "--until",
+        "attention",
+        "--space",
+        "myrlet",
+        "--timeout",
+        "7",
+    ];
+    let (out, err) = ok(&args, &url).await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(
+        decision["terminal"],
+        json!([{"id": healthy, "kind": "execution", "status": "failed"}])
+    );
+}
+
+#[tokio::test]
+async fn attention_watch_keeps_verifying_pending_failures_when_fleet_pages_retry() {
+    let hub = Hub::default();
+    let candidates: Vec<String> = (0..9).map(|index| format!("ATPAGE{index:010}")).collect();
+    let newest = candidates.last().unwrap().clone();
+    let mut tasks = Vec::new();
+    for (index, id) in candidates.iter().enumerate() {
+        set_status(&hub, id, "failed");
+        set_terminal_at_ms(&hub, id, if index == 8 { 200 } else { 20 });
+        delay_task_read(&hub, id, Duration::from_millis(600));
+        tasks.push(fleet_task_summary(id, "failed", false, 0, 1));
+    }
+    tasks.push(fleet_task_summary(
+        "ATDXYZ0000000000",
+        "running",
+        false,
+        0,
+        1,
+    ));
+    set_fleet_tasks(&hub, tasks);
+    *hub.fleet_page_size.lock().unwrap() = Some(9);
+    *hub.fleet_page_failures.lock().unwrap() = 100;
+    let url = start(hub.clone()).await;
+    let args = [
+        "--json",
+        "watch",
+        "--until",
+        "attention",
+        "--space",
+        "myrlet",
+        "--timeout",
+        "7",
+    ];
+    let (out, err) = ok(&args, &url).await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(
+        decision["terminal"],
+        json!([{"id": newest, "kind": "execution", "status": "failed"}])
+    );
+}

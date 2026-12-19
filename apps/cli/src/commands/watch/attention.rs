@@ -190,7 +190,12 @@ async fn wait_attention(
                         made_progress = true;
                     }
                 }
-                Ok(TaskStep::Retry) => {}
+                Ok(TaskStep::Retry) => {
+                    let watermark = watermark.expect("task scan follows watermark acquisition");
+                    failed_tasks = failed_watch
+                        .observe(client, &[], watermark, deadline)
+                        .await?;
+                }
                 Err(CliError::Timeout) => timed_out = true,
                 Err(error) => return Err(error),
             }
@@ -265,7 +270,6 @@ enum FailedCheck {
     New(WatchTerminal),
     Historical,
     Pending,
-    Skipped,
 }
 
 impl FailedWatch {
@@ -302,7 +306,6 @@ impl FailedWatch {
         results.sort_by_key(|(index, _, _)| *index);
         let mut matched = Vec::new();
         let mut next_pending = Vec::new();
-        let mut first_skipped: Option<TaskId> = None;
         for (_, task_id, outcome) in results {
             match outcome? {
                 FailedCheck::New(terminal) => matched.push(terminal),
@@ -310,18 +313,11 @@ impl FailedWatch {
                     self.historical.insert(task_id);
                 }
                 FailedCheck::Pending => next_pending.push(task_id),
-                FailedCheck::Skipped => {
-                    if first_skipped.is_none() {
-                        first_skipped = Some(task_id.clone());
-                    }
-                    next_pending.push(task_id);
-                }
             }
         }
-        if let Some(skipped) = first_skipped {
-            if let Some(index) = next_pending.iter().position(|id| id == &skipped) {
-                next_pending.rotate_left(index);
-            }
+        if !next_pending.is_empty() {
+            let step = TARGET_READ_CONCURRENCY.min(next_pending.len()) % next_pending.len();
+            next_pending.rotate_left(step);
         }
         self.pending = next_pending;
         Ok(matched)
@@ -335,24 +331,19 @@ async fn verify_failed(
     end: Instant,
 ) -> Result<FailedCheck, CliError> {
     if Instant::now() >= end {
-        return Ok(FailedCheck::Skipped);
+        return Ok(FailedCheck::Pending);
     }
     match tokio::time::timeout_at(end, client.get_task(task_id)).await {
         Ok(Ok(TaskReadResponse::Full { task, .. }))
-            if matches!(task.state, TaskState::Execution(TaskStatus::Failed))
-                && task
-                    .terminal_at_ms
-                    .is_some_and(|terminal_at_ms| terminal_at_ms >= watermark) =>
-        {
-            Ok(FailedCheck::New(WatchTerminal::task(
-                task.id.to_string(),
-                task.state,
-            )))
-        }
-        Ok(Ok(TaskReadResponse::Full { task, .. }))
             if matches!(task.state, TaskState::Execution(TaskStatus::Failed)) =>
         {
-            Ok(FailedCheck::Historical)
+            match task.terminal_at_ms {
+                Some(terminal_at_ms) if terminal_at_ms >= watermark => Ok(FailedCheck::New(
+                    WatchTerminal::task(task.id.to_string(), task.state),
+                )),
+                Some(_) => Ok(FailedCheck::Historical),
+                None => Ok(FailedCheck::Pending),
+            }
         }
         Ok(Ok(_)) => Ok(FailedCheck::Pending),
         Ok(Err(error)) if error.is_retryable() || is_not_found(&error) => Ok(FailedCheck::Pending),
