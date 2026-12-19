@@ -296,6 +296,7 @@ pub(super) fn stub_task(
         terminal_at_ms: Some(1),
         archived_at_ms: None,
         finished_at_ms: None,
+        failure_diagnostic: None,
         task: definition,
         blocked_by: Vec::new(),
         claimed_worker_id: Some(protocol::WorkerId::new(crate::support::WORKER_ID).unwrap()),

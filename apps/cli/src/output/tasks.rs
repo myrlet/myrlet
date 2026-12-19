@@ -246,6 +246,12 @@ pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()>
     }
     write_claim(out, record)?;
     write_rounds(out, &record.rounds)?;
+    if let Some(diagnostic) = &record.failure_diagnostic {
+        writeln!(out, "FailureDiagnostic:")?;
+        for line in diagnostic.lines() {
+            writeln!(out, "  {}", sanitize_terminal(line))?;
+        }
+    }
     if let Some(result) = &record.deliverable.result {
         writeln!(out, "Result:")?;
         writeln!(out, "  RecordedAtMs: {}", result.recorded_at_ms)?;

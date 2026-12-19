@@ -58,7 +58,8 @@ impl RuntimeCore {
             // `conclude_handling` is the one finalization boundary: it waits (bounded) for
             // the active driver's last checkpoint, then records the pending Finish, so this
             // path never closes the door on an observation the driver has not persisted.
-            self.conclude_handling(&ended.task_id, ended.reason).await;
+            self.conclude_handling(&ended.task_id, ended.reason, ended.exit_success)
+                .await;
             // Network and file reconciliation run on the existing bounded report loop.
         }
     }
@@ -128,16 +129,22 @@ impl RuntimeCore {
                 // settle the Round under the driver or append Finish before its final
                 // Settle. The durable observed-gone flag it records also stops this probe
                 // from selecting the Task again.
-                self.conclude_handling(&task_id, RoundEndReason::Terminated)
+                self.conclude_handling(&task_id, RoundEndReason::Terminated, None)
                     .await;
             }
         }
     }
 
     /// Durably append the closing lifecycle reports: an explicit Settle for an open Round,
-    /// then Finish. Both are observed facts; neither is invented when the Round already
-    /// settled or never began.
-    pub(super) async fn conclude_handling(&self, task_id: &TaskId, reason: RoundEndReason) {
+    /// or a zero-round `terminated` report when an abnormal exit happened before Round 1
+    /// opened, then Finish. Both are observed facts; neither is invented when the Round
+    /// already settled or the exit was an ordinary close.
+    pub(super) async fn conclude_handling(
+        &self,
+        task_id: &TaskId,
+        reason: RoundEndReason,
+        exit_success: Option<bool>,
+    ) {
         // A driver may still be checkpointing its final authoritative observation. Wait for
         // it (bounded) so finalization never overtakes it; no driver means immediate.
         if let Some(entry) = self.registry.get(task_id) {
@@ -154,6 +161,12 @@ impl RuntimeCore {
             (protocol::ExecutorKind::Process, RoundEndReason::Terminated) => RoundEndReason::Closed,
             _ => reason,
         };
+        let abnormal_zero_round = reason == RoundEndReason::Terminated
+            && exit_success != Some(true)
+            && record.open_round().is_none()
+            && record.rounds.is_empty();
+        let diagnostic =
+            abnormal_zero_round.then(|| super::claims::failure_diagnostic(&record, None));
         let now = crate::now_ms();
         if let Err(error) =
             blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
@@ -198,6 +211,12 @@ impl RuntimeCore {
                     {
                         record.lifecycle.enqueue(settle, now);
                     }
+                } else if let Some(diagnostic) = diagnostic {
+                    if !record.lifecycle_is_finishing() {
+                        record
+                            .lifecycle
+                            .enqueue(LifecycleEvent::Terminated { diagnostic }, now);
+                    }
                 }
                 if !record.lifecycle_is_finishing() {
                     record.lifecycle.enqueue(LifecycleEvent::Finish, now);
@@ -239,7 +258,7 @@ impl RuntimeCore {
         }
         let ended = record.finish_pending();
         if ended && !record.finish_acknowledged_or_owed() {
-            self.conclude_handling(task_id, RoundEndReason::Terminated)
+            self.conclude_handling(task_id, RoundEndReason::Terminated, None)
                 .await;
         }
         // Establish Round identity before sending observations that reference it.

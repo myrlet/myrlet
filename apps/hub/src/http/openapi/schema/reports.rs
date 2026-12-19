@@ -15,6 +15,7 @@ pub fn schemas() -> Vec<Schema> {
         named("LifecycleBeginEvent", lifecycle_begin_event()),
         named("LifecycleRejectedEvent", lifecycle_rejected_event()),
         named("LifecycleClosingEvent", lifecycle_closing_event()),
+        named("LifecycleTerminatedEvent", lifecycle_terminated_event()),
         named("LifecycleSettleEvent", lifecycle_settle_event()),
         named("LifecycleFinishEvent", lifecycle_finish_event()),
         named("LifecycleEvent", lifecycle_event()),
@@ -163,6 +164,16 @@ fn lifecycle_closing_event() -> Node {
     object(&["kind"], &[("kind", tagged_const("closing"))])
 }
 
+fn lifecycle_terminated_event() -> Node {
+    object(
+        &["kind", "diagnostic"],
+        &[
+            ("kind", tagged_const("terminated")),
+            ("diagnostic", string_schema()),
+        ],
+    )
+}
+
 fn lifecycle_settle_event() -> Node {
     object(
         &["kind", "roundNumber", "reason"],
@@ -185,6 +196,7 @@ fn lifecycle_event() -> Node {
             ("begin", "LifecycleBeginEvent"),
             ("rejected", "LifecycleRejectedEvent"),
             ("closing", "LifecycleClosingEvent"),
+            ("terminated", "LifecycleTerminatedEvent"),
             ("settle", "LifecycleSettleEvent"),
             ("finish", "LifecycleFinishEvent"),
         ],

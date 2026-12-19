@@ -142,7 +142,7 @@ kill -HUP <worker-pid>
 
 ### Harness 退出后任务仍被 claim
 
-任务只有在两个事实都成立后才达到 `finished`：Worker 证明原进程组已消失或确实从未启动，且 Hub 接受了有序的 Finish 报告。任何打开的 Round 都会在该 Finish 之前结算。异常终止（`reason=terminated`）会使任务进入终态 `failed` 而非 `finished`。在此之前 Worker 保留 claim 和 Slot；仅 `cancelled` 或 `failed` 不会释放它。不能仅凭心跳消失判断执行结束。
+任务只有在两个事实都成立后才达到 `finished`：Worker 证明原进程组已消失或确实从未启动，且 Hub 接受了有序的 Finish 报告。任何打开的 Round 都会在该 Finish 之前结算。异常终止（`reason=terminated`），包括 spawn 失败或 Round 1 之前提前异常退出（以零 Round 的 `terminated` 事件和受限 stderr 诊断上报），会使任务进入终态 `failed` 而非 `finished`；上报了诊断时，Task 详情会暴露可读的 `failureDiagnostic`。在此之前 Worker 保留 claim 和 Slot；仅 `cancelled` 或 `failed` 不会释放它。不能仅凭心跳消失判断执行结束。
 
 1. 检查 `myrlet show <task-id>` 和领取任务的 Worker 日志。出现 `recorded execution identity is unprovable` 或 `registered execution has no provable identity`，表示 Worker 无法证明进程已结束，因此其 Slot 保持占用，且不上报任何结果。
 2. 如果进程仍在运行，等待它结束或取消任务。进程组消失后（包括操作者手动结束它），Worker 的探测会观察到并上报 Finish。

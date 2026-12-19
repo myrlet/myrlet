@@ -116,6 +116,9 @@ pub trait ExecutorAdapter: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandlingEnded {
     pub reason: protocol::RoundEndReason,
+    /// Whether the observed natural process exit was successful; `None` when the
+    /// execution ended by cancellation, timeout, or an unobservable wait.
+    pub exit_success: Option<bool>,
     pub task_id: TaskId,
     pub execution_ref: ExecutionRef,
 }

@@ -343,19 +343,31 @@ async fn an_oversized_context_is_rejected_explicitly_and_never_started() {
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame(TASK_ID));
 
-    // Admission refuses before submitting: the Task converges through Finish with an
-    // explicit start-failure diagnostic instead of launching a Harness.
+    // Admission refuses before submitting: the Task reports a zero-round terminated
+    // diagnostic, then finishes instead of launching a Harness.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
-    while tokio::time::Instant::now() < deadline {
+    let mut terminated = None;
+    let mut finished = false;
+    while tokio::time::Instant::now() < deadline && !finished {
         match tokio::time::timeout(Duration::from_secs(5), hub.next_report()).await {
+            Ok(Report::Lifecycle {
+                event: protocol::LifecycleEvent::Terminated { diagnostic },
+                ..
+            }) => terminated = Some(diagnostic),
             Ok(Report::Lifecycle {
                 event: protocol::LifecycleEvent::Finish,
                 ..
-            }) => break,
+            }) => finished = true,
             Ok(_) => {}
             Err(_) => break,
         }
     }
+    assert!(finished, "the rejected Context converges Finish");
+    let reported = terminated.expect("a zero-round terminated report precedes Finish");
+    assert!(
+        reported.contains("exceeding the") && reported.contains(&MAX_LOCAL_REPLY_BYTES.to_string()),
+        "the termination diagnostic names the size and the limit: {reported}"
+    );
     let record = support::stored_record(&home, TASK_ID).expect("record");
     let diagnostic = record.submit_error.expect("the start failure is recorded");
     assert!(

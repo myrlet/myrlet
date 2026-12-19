@@ -10,8 +10,8 @@ use crate::fixtures::{
     clear_trust_gates, show, show_status, status, submit_task, submit_task_preferring,
 };
 use crate::harness::{
-    binaries, cli, enroll_and_pair, poll, register_capability, run_cli_once, shutdown,
-    spawn_daemon, start_hub, write_script, SHARED_BOUNDARY,
+    binaries, cli, enroll_and_pair, online, poll, record, register_capability, run_cli_once,
+    shutdown, spawn_daemon, start_hub, write_script, SHARED_BOUNDARY,
 };
 
 /// Quote a path for a single-quoted shell word, escaping any embedded `'`.
@@ -424,6 +424,91 @@ async fn harness_cli_registers_an_artifact_and_link() {
     assert_eq!(deliverable["links"][0]["url"], "https://example.com/report");
     assert_eq!(deliverable["links"][0]["title"], "Hosted report");
     assert_eq!(deliverable["result"], serde_json::Value::Null);
+
+    shutdown(&mut worker_guard.0, "worker");
+    shutdown(&mut hub_guard.0, "hub");
+}
+
+/// A spawn failure before Round 1 marks the Task terminal `failed` with its readable
+/// diagnostic and keeps a `depends_on: finished` dependent `held`.
+#[tokio::test]
+async fn a_missing_executor_marks_the_task_failed_and_keeps_dependents_held() {
+    let (hub_bin, worker_bin, cli_bin) = binaries();
+    let directory = tempfile::tempdir().expect("temp dir");
+    let home = directory.path().join("home");
+    protocol::ensure_private_dir(&home).expect("create home");
+    let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
+    let cli = cli(&cli_bin, &home, &hub_url);
+    let env_home = home.to_str().expect("utf-8 home");
+    register_capability(&cli, "shell");
+
+    enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
+    let missing = home.join("no-such-executor");
+    let yaml = format!(
+        "hub: '{hub_url}'\nslots: 1\ncapabilities: [shell]\nexecutors:\n  - kind: process\n    path: '{}'\n",
+        missing.display()
+    );
+    protocol::write_private_file_atomic(&home.join("worker/worker.yaml"), yaml.as_bytes())
+        .expect("write worker.yaml");
+
+    let prereq = submit_task(
+        &cli,
+        "missing-executor",
+        "Missing executor",
+        "resilience",
+        "shell",
+        None,
+    );
+    let dependent_json = cli.run(&[
+        "--json",
+        "submit",
+        "--idempotency-key",
+        "missing-executor-dependent",
+        "--title",
+        "Dependent",
+        "--prompt",
+        "resilience",
+        "--capability",
+        "shell",
+        "--depends-on",
+        &prereq,
+    ]);
+    assert_eq!(status(&dependent_json), "held");
+    let dependent = dependent_json["id"].as_str().expect("id").to_owned();
+
+    let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home), SHARED_BOUNDARY]);
+    poll("worker online", Duration::from_secs(10), || online(&cli));
+    clear_trust_gates(&cli);
+
+    let failed = poll(
+        "the spawn-failed Task to enter failed",
+        Duration::from_secs(15),
+        || {
+            let shown = show(&cli, &prereq);
+            (show_status(&shown) == "failed").then_some(shown)
+        },
+    );
+    let task = record(&failed).expect("Task record");
+    assert!(task["finishedAtMs"].is_null(), "{task}");
+    assert!(task["terminalAtMs"].is_number(), "{task}");
+    assert_eq!(task["rounds"]["observed"], 0, "{task}");
+    let diagnostic = task["failureDiagnostic"]
+        .as_str()
+        .expect("the spawn failure retains a readable diagnostic");
+    assert!(
+        diagnostic.contains("no-such-executor") || diagnostic.contains("spawn"),
+        "diagnostic: {diagnostic}"
+    );
+
+    let held = show(&cli, &dependent);
+    assert_eq!(show_status(&held), "held", "{held}");
+    let blocked = record(&held).expect("Task record")["blockedBy"]
+        .as_array()
+        .expect("blockedBy");
+    assert_eq!(blocked[0]["taskId"], prereq.as_str());
+    assert_eq!(blocked[0]["status"], "failed");
+    let eligibility = cli.run(&["--json", "eligibility", &dependent]);
+    assert_eq!(eligibility["claimable"], false, "{eligibility}");
 
     shutdown(&mut worker_guard.0, "worker");
     shutdown(&mut hub_guard.0, "hub");

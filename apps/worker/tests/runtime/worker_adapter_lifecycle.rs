@@ -119,6 +119,7 @@ impl IdentityWriteFailingHarness {
         sender
             .send(HandlingEnded {
                 reason: protocol::RoundEndReason::Closed,
+                exit_success: Some(true),
                 task_id,
                 execution_ref: self.execution_ref.clone(),
             })
@@ -622,6 +623,7 @@ async fn a_slow_failed_submission_never_uploads_activity() {
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
 
     let mut saw_activity = false;
+    let mut saw_terminated = false;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
     let finished = loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -630,6 +632,11 @@ async fn a_slow_failed_submission_never_uploads_activity() {
         }
         match tokio::time::timeout(remaining, hub.next_report()).await {
             Ok(Report::Activity { .. }) => saw_activity = true,
+            Ok(Report::Lifecycle {
+                task_id,
+                event: protocol::LifecycleEvent::Terminated { .. },
+                ..
+            }) if task_id == TASK => saw_terminated = true,
             Ok(Report::Lifecycle {
                 task_id,
                 event: protocol::LifecycleEvent::Finish,
@@ -642,6 +649,10 @@ async fn a_slow_failed_submission_never_uploads_activity() {
     assert!(
         finished,
         "a slow failed submission converges through Finish"
+    );
+    assert!(
+        saw_terminated,
+        "a failed submission reports terminated before Finish"
     );
     saw_activity |= hub.saw_activity();
     assert!(
@@ -731,10 +742,10 @@ async fn activity_from_a_successful_submit_survives_an_identity_write_failure() 
 }
 
 /// A post-registration `submit()` failure does not strand the Task: the Worker records the
-/// start failure, reports Finish through the existing channel, releases the Slot, and never
-/// uploads a fabricated Activity `seq 0`.
+/// start failure, reports a zero-round terminated diagnostic before Finish, releases the
+/// Slot, and never uploads a fabricated Activity `seq 0`.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_failed_submission_converges_through_finish_without_activity() {
+async fn a_failed_submission_reports_terminated_without_activity() {
     // The Hub resolves `claude`; the configured binary does not exist, so spawn fails
     // after the Task is durably registered.
     let mut hub = support::start_with_claude_executor().await;
@@ -755,13 +766,36 @@ async fn a_failed_submission_converges_through_finish_without_activity() {
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     wait_for_task(&home, "QFQRDA5W964XHN5D").await;
 
-    let finish = wait_for_report(
-        &mut hub,
-        Duration::from_secs(8),
-        |report| matches!(report, Report::Lifecycle { event: protocol::LifecycleEvent::Finish, task_id, .. } if task_id == "QFQRDA5W964XHN5D"),
-    )
-    .await;
-    assert!(finish.is_some(), "the start failure converges as Finish");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    let mut diagnostic = None;
+    let mut finished = false;
+    while tokio::time::Instant::now() < deadline && !finished {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, hub.next_report()).await {
+            Ok(Report::Lifecycle {
+                task_id,
+                event:
+                    protocol::LifecycleEvent::Terminated {
+                        diagnostic: reported,
+                    },
+                ..
+            }) if task_id == "QFQRDA5W964XHN5D" => diagnostic = Some(reported),
+            Ok(Report::Lifecycle {
+                task_id,
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            }) if task_id == "QFQRDA5W964XHN5D" => finished = true,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    assert!(finished, "the start failure converges as Finish");
+    let diagnostic = diagnostic.expect("a zero-round terminated report precedes Finish");
+    assert!(
+        diagnostic.contains("no-such-harness") || diagnostic.contains("spawn"),
+        "the termination diagnostic names the spawn failure: {diagnostic}"
+    );
+    assert!(diagnostic.len() <= protocol::MAX_FAILURE_DIAGNOSTIC_BYTES);
 
     // No Harness ever ran, so nothing is uploaded as Activity `seq 0`.
     assert!(
@@ -811,6 +845,98 @@ async fn a_failed_submission_converges_through_finish_without_activity() {
     support::stop_worker(worker, shutdown).await;
 }
 
+/// A Harness binary that starts but exits nonzero before Round 1 opens reports a zero-round
+/// `terminated` with the bounded stderr head instead of a normal Finish.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_zero_round_nonzero_exit_reports_terminated_with_bounded_stderr() {
+    const TASK: &str = "M3N4P5Q6R7S8T9V2";
+    let mut hub = support::start_with_claude_executor().await;
+    let (directory, home) = temp_home();
+    let script = directory.path().join("claude-exits-before-round");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\n\
+printf 'fatal: node: command not found\\n' >&2\n\
+i=0\n\
+while [ \"$i\" -lt 400 ]; do printf '0123456789abcdef' >&2; i=$((i + 1)); done\n\
+exit 7\n",
+    )
+    .expect("write failing Harness");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    write_config(
+        &home,
+        &support::claude_yaml(&hub.url, 1, script.to_str().unwrap()),
+    );
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.complete_handshake().await;
+    hub.send_frame(support::wakeup_frame(TASK));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    let mut diagnostic = None;
+    let mut finished = false;
+    let mut saw_round = false;
+    while tokio::time::Instant::now() < deadline && !finished {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, hub.next_report()).await {
+            Ok(Report::Lifecycle {
+                task_id,
+                event:
+                    protocol::LifecycleEvent::Terminated {
+                        diagnostic: reported,
+                    },
+                ..
+            }) if task_id == TASK => diagnostic = Some(reported),
+            Ok(Report::Lifecycle {
+                task_id,
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            }) if task_id == TASK => finished = true,
+            Ok(Report::Lifecycle {
+                task_id,
+                event:
+                    protocol::LifecycleEvent::Begin { .. } | protocol::LifecycleEvent::Settle { .. },
+                ..
+            }) if task_id == TASK => saw_round = true,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    assert!(finished, "the failed launch converges Finish");
+    assert!(
+        !saw_round,
+        "a zero-round launch failure opens and settles no Round"
+    );
+    let diagnostic = diagnostic.expect("terminated precedes Finish");
+    assert!(
+        diagnostic.starts_with("fatal: node: command not found"),
+        "stderr head is the readable diagnostic: {diagnostic}"
+    );
+    assert!(
+        diagnostic.len() <= protocol::MAX_FAILURE_DIAGNOSTIC_BYTES,
+        "diagnostic is bounded to 2 KiB: {} bytes",
+        diagnostic.len()
+    );
+    assert!(!hub.saw_activity(), "a failed launch uploads no Activity");
+    assert!(
+        eventually(
+            || support::occupied_slots(&home).is_empty(),
+            Duration::from_secs(5)
+        )
+        .await,
+        "the failed Slot is released"
+    );
+    support::stop_worker(worker, shutdown).await;
+}
+
 /// The Hub commits `codex`, but the claim-time snapshot advertised only `claude`. Admission
 /// must not launch the other configured adapter: it registers the committed Task, records the
 /// start failure, and converges through the ordinary Finish path with no Activity.
@@ -850,6 +976,23 @@ async fn a_committed_kind_absent_from_the_snapshot_never_launches_another_adapte
     // The claim snapshot advertises only `claude`; the Hub then commits `codex`.
     hub.release_claim();
 
+    let terminated = wait_for_report(
+        &mut hub,
+        Duration::from_secs(8),
+        |report| matches!(report, Report::Lifecycle { event: protocol::LifecycleEvent::Terminated { .. }, task_id, .. } if task_id == "N4QN64VB1EJ3TVSE"),
+    )
+    .await;
+    let Some(Report::Lifecycle {
+        event: protocol::LifecycleEvent::Terminated { diagnostic },
+        ..
+    }) = terminated
+    else {
+        panic!("the start failure reports terminated");
+    };
+    assert!(
+        diagnostic.contains("not advertised"),
+        "the diagnostic names the missing adapter snapshot: {diagnostic}"
+    );
     let finish = wait_for_report(
         &mut hub,
         Duration::from_secs(8),

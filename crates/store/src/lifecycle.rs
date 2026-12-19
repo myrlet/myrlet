@@ -124,6 +124,7 @@ fn event_kind(event: &LifecycleEvent) -> &'static str {
         LifecycleEvent::Begin { .. } => "begin",
         LifecycleEvent::Rejected { .. } => "rejected",
         LifecycleEvent::Closing => "closing",
+        LifecycleEvent::Terminated { .. } => "terminated",
         LifecycleEvent::Settle { .. } => "settle",
         LifecycleEvent::Finish => "finish",
     }
@@ -268,6 +269,27 @@ fn apply(
                 transition_task(tx, task, TaskStatus::Closing, now_ms)?;
                 task.status = Some(TaskStatus::Closing);
             }
+        }
+        LifecycleEvent::Terminated { diagnostic } => {
+            if crate::rounds::open_round(tx, &task.id)?.is_some() {
+                return Err(StoreError::InvalidTransition);
+            }
+            if cancelled(task) {
+                return Ok(());
+            }
+            if task.status != Some(TaskStatus::Starting)
+                && task.status != Some(TaskStatus::Idle)
+                && task.status != Some(TaskStatus::Closing)
+            {
+                return Err(StoreError::InvalidTransition);
+            }
+            transition_task(tx, task, TaskStatus::Failed, now_ms)?;
+            tx.execute(
+                "UPDATE tasks SET failure_diagnostic = ?1 WHERE id = ?2",
+                params![diagnostic, task.id.as_str()],
+            )?;
+            task.status = Some(TaskStatus::Failed);
+            task.failure_diagnostic = Some(diagnostic.clone());
         }
         LifecycleEvent::Settle {
             round_number,

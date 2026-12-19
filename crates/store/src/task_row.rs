@@ -20,7 +20,7 @@ macro_rules! task_columns {
              t.priority, t.title, t.status, t.owner_worker_id, t.created_by_worker_id, t.cancel_state, t.cancel_reason, t.deliverable_result_sha256, \
              t.deliverable_result_observed_at_ms, t.deliverable_result_recorded_at_ms, \
              t.created_at_ms, t.updated_at_ms, \
-             t.finished_at_ms, t.terminal_at_ms, t.archived_at_ms"
+             t.finished_at_ms, t.terminal_at_ms, t.archived_at_ms, t.failure_diagnostic"
             $(, ", ", $extra)*
         )
     };
@@ -111,6 +111,8 @@ pub struct TaskRow {
     pub terminal_at_ms: Option<i64>,
     /// Set once the Hub marks the terminal Task Archived; never cleared.
     pub archived_at_ms: Option<i64>,
+    /// Readable abnormal-termination diagnostic supplied with a zero-round terminated report.
+    pub failure_diagnostic: Option<String>,
 }
 
 impl TaskRow {
@@ -324,6 +326,7 @@ fn read_row(row: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<TaskRow> {
         finished_at_ms: row.get("finished_at_ms")?,
         terminal_at_ms: row.get("terminal_at_ms")?,
         archived_at_ms: row.get("archived_at_ms")?,
+        failure_diagnostic: row.get("failure_diagnostic")?,
     })
 }
 
