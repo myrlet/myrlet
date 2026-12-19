@@ -810,3 +810,11 @@
   .list-panel-schedule { grid-column: 2 / 5; }
   .list-panel-row:has(.list-panel-schedule) .list-panel-slot-time { display: none; }
 }
+
+/* Task detail is a document sheet, not a dialog containing little cards. */
+.task-sheet { border: 0 !important; border-radius: 0 !important; background: var(--bg-surface); box-shadow: -18px 0 36px -28px rgb(0 0 0 / 30%); }
+.task-sheet > header { border-bottom: 1px solid var(--border-subtle); padding-inline: var(--space-4); }
+.task-sheet > div { padding-inline: clamp(16px, 4vw, 44px); }
+.task-sheet .detail-section, .task-sheet .context-section { border: 0; border-top: 1px solid var(--border-subtle); border-radius: 0; background: transparent; padding-block: var(--space-4); }
+.usage-composition { margin-block: var(--space-2) var(--space-4); }
+.usage-bar { height: 4px; border-radius: 0; }

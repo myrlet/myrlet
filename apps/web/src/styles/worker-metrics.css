@@ -34,3 +34,9 @@
   .resource-reading h4 span { margin-left: 0; }
   .worker-metric-bar { grid-column: 1 / -1; margin: 0; }
 }
+
+.resource-reading { border-bottom: 1px solid var(--border-subtle); padding-block: 8px; }
+.resource-reading:last-child { border-bottom: 0; }
+.worker-metric-bar { border-radius: 0; }
+.worker-metric-bar-fill { border-radius: 0; }
+.worker-metrics-notice { color: var(--text-muted); }

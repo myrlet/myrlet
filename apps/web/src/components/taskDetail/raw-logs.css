@@ -516,3 +516,9 @@
   overflow-wrap: anywhere;
   line-height: 1.6;
 }
+
+/* Activity rows share one baseline and reveal evidence inline. */
+.log-line { border-radius: 0; margin-block: 0; min-height: 36px; padding-inline: 0; border-bottom: 1px solid var(--border-subtle); background: transparent; }
+.log-stream .activity-row > button.log-line:is(:hover, [aria-expanded="true"]) { background: var(--bg-hover); }
+.log-stream [data-error] > .log-line { background: transparent; box-shadow: inset 2px 0 var(--status-cancelled-fg); }
+.activity-duration-badge { border-radius: 0; }
