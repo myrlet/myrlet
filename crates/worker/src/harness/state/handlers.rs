@@ -4,7 +4,7 @@ use protocol::{ControlOutcome, ControlReason};
 
 use super::{
     running_correlation, Command, InFlight, Machine, NativeReply, Op, Purpose, Timer, Written,
-    RESPONSE_BOUND,
+    RESPONSE_BOUND, STAGED_LOAD_BOUND,
 };
 
 impl Machine {
@@ -20,7 +20,7 @@ impl Machine {
             if let Some(flight) = self.inflight.get_mut(&op) {
                 flight.staged = true;
             }
-            self.arm(Timer::Staged(op), RESPONSE_BOUND);
+            self.arm(Timer::Staged(op), STAGED_LOAD_BOUND);
             return;
         }
         if result == Written::Ok {

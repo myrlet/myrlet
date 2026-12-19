@@ -2350,8 +2350,8 @@ fn acp_staged_load_defers_idle_append_ack_until_the_prompt_write() {
         action,
         Action::Arm {
             timer: Timer::Staged(armed),
-            ..
-        } if *armed == op
+            after,
+        } if *armed == op && *after == STAGED_LOAD_BOUND
     )));
     let delivered = machine.written(op, Written::Ok);
     let answer = reply(&delivered, 1);

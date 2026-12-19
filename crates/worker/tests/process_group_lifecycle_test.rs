@@ -1,6 +1,7 @@
 //! Process-group lifecycle: a leader exiting must not be mistaken for the whole group
-//! ending. A descendant that inherited the original process group keeps handling alive and
-//! the Slot occupied until the group is confirmed gone (issue #72).
+//! ending. A descendant that inherited the original process group keeps handling alive
+//! through a bounded grace, then the runner terminates the remaining group and reports the
+//! abnormal end so the Slot is released (issues #72, #466).
 
 #![cfg(unix)]
 
@@ -45,14 +46,15 @@ fn pgid_of(execution_ref: &ExecutionRef) -> i32 {
         .pgid
 }
 
-/// The leader exits while a same-group descendant stays alive: no end of handling is
-/// reported, and the group (and therefore the Slot) is retained until it disappears.
+/// An abnormal leader exit with a surviving same-group descendant keeps handling open
+/// during a bounded grace, then terminates the remaining group, reports the abnormal end
+/// with its unsuccessful exit status, and releases the Slot path.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_surviving_same_group_child_keeps_handling_open_after_the_leader_exits() {
+async fn a_surviving_same_group_child_is_terminated_after_the_leader_exits() {
     let directory = tempfile::tempdir().expect("temp dir");
     let events = directory.path().join("events.jsonl");
     let stderr = directory.path().join("stderr.log");
-    let args = vec!["-c".to_owned(), "sleep 30 & exit 0".to_owned()];
+    let args = vec!["-c".to_owned(), "sleep 30 & exit 7".to_owned()];
 
     let (tx, mut rx) = mpsc::channel::<HandlingEnded>(4);
     let runner = ProcessRunner::new();
@@ -72,26 +74,39 @@ async fn a_surviving_same_group_child_keeps_handling_open_after_the_leader_exits
         .execution_ref;
     let pgid = pgid_of(&execution_ref);
 
-    // The leader exits almost immediately; the descendant keeps the group alive. Give the
-    // watcher ample time to observe the leader exit before asserting nothing was reported.
+    // The leader exits almost immediately; the descendant keeps the group alive. During the
+    // bounded grace no end is reported yet and the group remains alive.
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert!(
         rx.try_recv().is_err(),
-        "no end of handling may be reported while a same-group descendant is alive"
+        "no end of handling may be reported during the orphan grace while a descendant lives"
     );
     assert!(
         execution::group_alive(Some(pgid as u32)),
-        "the original process group is still alive"
+        "the original process group is still alive during the grace"
     );
 
-    // Confirming the original group gone is what releases handling.
-    support::kill_group(pgid);
-    let ended = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+    // The bounded grace expires and the runner terminates the remaining group itself.
+    let ended = tokio::time::timeout(Duration::from_secs(10), rx.recv())
         .await
-        .expect("end of handling is reported once the group is gone")
+        .expect("end of handling is reported after the bounded orphan grace")
         .expect("end-of-handling channel stays open");
     assert_eq!(ended.task_id, TaskId::new("EYFKX7YHX060SSXW").unwrap());
     assert_eq!(ended.execution_ref, execution_ref);
+    assert_eq!(
+        ended.reason,
+        protocol::RoundEndReason::Terminated,
+        "an orphaned descendant is an abnormal termination, never a clean end"
+    );
+    assert_eq!(
+        ended.exit_success,
+        Some(false),
+        "the abnormal exit status drives failed/terminated convergence"
+    );
+    assert!(
+        !execution::group_alive(Some(pgid as u32)),
+        "the remaining process group is gone before handling is reported ended"
+    );
 }
 
 /// Harness children inherit the same umask as ordinary children of the Worker.

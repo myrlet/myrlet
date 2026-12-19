@@ -709,6 +709,65 @@ async fn acp_load_rejection_rejects_idle_append_without_sending_prompt() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn acp_slow_load_within_the_dedicated_bound_completes_the_idle_append() {
+    let Some((mut fixture, submitted)) = launch_with_args(
+        "first turn",
+        protocol::CompletionPolicy::Manual,
+        vec![
+            "--profile".to_owned(),
+            "acp".to_owned(),
+            "--slow-load".to_owned(),
+        ],
+    )
+    .await
+    else {
+        return;
+    };
+    let execution_ref = submitted.expect("submit");
+    wait_idle(&mut fixture, 1).await;
+    let mut request = append("idle-slow-load", "second turn");
+    request.after_round = Some(1);
+    let answer = tokio::time::timeout(
+        Duration::from_secs(12),
+        fixture.adapter.control(&execution_ref, &request),
+    )
+    .await
+    .expect("the slow session/load answers within the adapter control bound");
+    assert_eq!(
+        answer.outcome,
+        ControlOutcome::Accepted,
+        "a slow load inside the dedicated bound is accepted delivery: {answer:?}"
+    );
+    assert!(answer.starts_round);
+    assert_eq!(answer.round_number, Some(2));
+    wait_idle(&mut fixture, 2).await;
+    let methods = methods(&fixture.task_dir);
+    assert_eq!(
+        methods
+            .iter()
+            .filter(|method| *method == "session/load")
+            .count(),
+        1
+    );
+    assert_eq!(
+        methods
+            .iter()
+            .filter(|method| *method == "session/prompt")
+            .count(),
+        2
+    );
+    assert_eq!(
+        fixture
+            .adapter
+            .control(&execution_ref, &close("close-slow-load"))
+            .await
+            .outcome,
+        ControlOutcome::Accepted
+    );
+    ended(&mut fixture).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn acp_load_timeout_makes_idle_append_uncertain() {
     let Some((mut fixture, submitted)) = launch_with_args(
         "first turn",
@@ -728,7 +787,7 @@ async fn acp_load_timeout_makes_idle_append_uncertain() {
     let mut request = append("idle-timeout-load", "second turn");
     request.after_round = Some(1);
     let answer = tokio::time::timeout(
-        Duration::from_secs(10),
+        Duration::from_secs(15),
         fixture.adapter.control(&execution_ref, &request),
     )
     .await

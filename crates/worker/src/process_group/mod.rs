@@ -141,6 +141,27 @@ fn leader_exited(pid: i32) -> bool {
     }
 }
 
+/// Terminate a still-existing group whose leader was already reaped: `SIGTERM`, a bounded
+/// wait, then `SIGKILL`, reporting whether the group disappeared.
+///
+/// The caller must have observed the group alive first. While any member remains the PGID
+/// cannot be reused, but the group could disappear between that observation and the signal;
+/// this has the same narrow best-effort PID-reuse window as [`terminate_foreign_group`].
+pub async fn terminate_orphaned_group(pgid: Option<u32>) -> bool {
+    let Some(pid) = pgid
+        .and_then(|id| i32::try_from(id).ok())
+        .filter(|id| *id > 0)
+    else {
+        return false;
+    };
+    signal_group(pid, libc::SIGTERM);
+    if await_group_gone(pid, CANCEL_GRACE).await {
+        return true;
+    }
+    signal_group(pid, libc::SIGKILL);
+    await_group_gone(pid, KILL_GRACE.saturating_add(GROUP_SETTLE)).await
+}
+
 /// Terminate a process group this process did not spawn: `SIGTERM`, a bounded wait, then
 /// `SIGKILL`, and report whether the group disappeared within [`TERMINATION_BOUND`].
 ///

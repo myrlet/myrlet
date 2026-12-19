@@ -2,7 +2,8 @@
 //!
 //! It records argv/cwd/stdin/stdout in the working directory, advertises `loadSession`
 //! (unless `--no-load`), replays its history on `session/load` (unless `--reject-load` /
-//! `--ignore-load`), and branches on markers in the prompt text: `WAIT` keeps the turn open
+//! `--ignore-load`), and delays `session/load` replies when `--slow-load` is passed. It
+//! branches on markers in the prompt text: `WAIT` keeps the turn open
 //! until `session/cancel`, `CRASH` exits without answering `session/prompt`, `REJECT_META`
 //! sends metadata updates then rejects the prompt, and `MISSING_STOP` answers without a
 //! `stopReason`.
@@ -40,6 +41,7 @@ fn main() {
     let load_supported = !args.iter().any(|arg| arg == "--no-load");
     let reject_load = args.iter().any(|arg| arg == "--reject-load");
     let ignore_load = args.iter().any(|arg| arg == "--ignore-load");
+    let slow_load = args.iter().any(|arg| arg == "--slow-load");
     let bad_version = args.iter().any(|arg| arg == "--bad-version");
     let stdin = std::io::stdin();
     let mut active_prompt: Option<String> = None;
@@ -78,6 +80,11 @@ fn main() {
         } else if line.contains("\"method\":\"session/load\"") {
             if ignore_load {
                 continue;
+            }
+            if slow_load {
+                // Longer than the old 5 s ordinary response bound, inside the dedicated
+                // staged-load bound.
+                std::thread::sleep(std::time::Duration::from_millis(5_500));
             }
             if reject_load {
                 emit(&format!(

@@ -18,14 +18,18 @@ use tokio::sync::{oneshot, watch};
 
 use super::{AdapterError, HandlingEnded, SpawnSpec, StdinMode};
 use crate::process_group::{
-    configure_process_group, group_alive, terminate_process_group, ProcessIdentity,
-    CANCEL_ACK_BOUND, CANCEL_GRACE,
+    configure_process_group, group_alive, terminate_orphaned_group, terminate_process_group,
+    ProcessIdentity, CANCEL_ACK_BOUND, CANCEL_GRACE,
 };
 #[cfg(unix)]
 use crate::process_group::{probe_identity, terminate_foreign_group, Probe};
 
 /// How often a leader-exited group is re-checked for surviving descendants.
 const GROUP_POLL: Duration = Duration::from_millis(25);
+/// Bounded grace for an orphaned process group to exit on its own after its leader exited.
+/// Expiry terminates the remaining group so a surviving descendant cannot retain the Slot
+/// indefinitely.
+const ORPHAN_GRACE: Duration = Duration::from_secs(2);
 
 /// Cancellation rendezvous for one running execution. The exiting task owns the child
 /// process; this handle only asks it to stop and reports what it observed.
@@ -195,11 +199,9 @@ impl ProcessRunner {
             };
             let ended = match end {
                 // The leader exiting does **not** prove handling ended: descendants that
-                // inherited the original process group may still be running. Keep watching
-                // that group and report end only once it is observed gone. The group is
-                // only ever probed (`kill(.., 0)`), never signalled after the leader was
-                // reaped, so a recycled PGID can at worst retain the Slot longer, never
-                // free a still-running original group.
+                // inherited the original process group may still be running. Give them a
+                // bounded grace to exit on their own, then terminate the remaining group so
+                // an orphaned descendant cannot retain the Slot indefinitely.
                 End::Exited(Ok(_)) => {
                     if !group_alive(pgid) {
                         true
@@ -208,28 +210,49 @@ impl ProcessRunner {
                             task = %watched_task,
                             ?pgid,
                             "leader exited while its process group is still alive; \
-                             retaining the Slot until the group disappears"
+                             waiting a bounded grace before terminating the remaining group"
                         );
-                        // A cancellation that arrives here cannot be signalled safely (the
-                        // leader is already reaped), so it is answered honestly as
-                        // unconfirmed while the group is retained. The request channel is
-                        // consumed once; later requests find no live handle.
+                        let deadline = tokio::time::Instant::now() + ORPHAN_GRACE;
                         let mut confirmed_tx = Some(confirmed_tx);
-                        let mut cancel_open = true;
+                        let mut terminate_now = false;
                         loop {
+                            if !group_alive(pgid) {
+                                break;
+                            }
+                            let now = tokio::time::Instant::now();
+                            if now >= deadline {
+                                terminate_now = true;
+                                break;
+                            }
+                            let poll = tokio::time::sleep(
+                                GROUP_POLL.min(deadline.saturating_duration_since(now)),
+                            );
                             tokio::select! {
-                                _ = &mut cancel_rx, if cancel_open => {
-                                    cancel_open = false;
-                                    if let Some(sender) = confirmed_tx.take() {
-                                        let _ = sender.send(false);
-                                    }
+                                _ = &mut cancel_rx => {
+                                    terminate_now = true;
+                                    break;
                                 }
-                                () = tokio::time::sleep(GROUP_POLL) => {
-                                    if !group_alive(pgid) {
-                                        break true;
-                                    }
+                                () = poll => {}
+                            }
+                        }
+                        if terminate_now {
+                            tracing::warn!(
+                                task = %watched_task,
+                                ?pgid,
+                                "orphaned process group survived its grace; terminating it"
+                            );
+                            let ended = terminate_orphaned_group(pgid).await;
+                            if let Some(sender) = confirmed_tx.take() {
+                                let _ = sender.send(ended);
+                            }
+                            ended
+                        } else {
+                            if cancel_rx.try_recv().is_ok() {
+                                if let Some(sender) = confirmed_tx.take() {
+                                    let _ = sender.send(true);
                                 }
                             }
+                            true
                         }
                     }
                 }
