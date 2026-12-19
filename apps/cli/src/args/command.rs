@@ -10,6 +10,8 @@ use super::locator::{canonical_space, canonical_task, canonical_worker, tokens};
 pub enum Command {
     /// Help was requested; the payload is clap's rendered help text.
     Help(String),
+    /// Serve the built-in stdio MCP JSON-RPC 2.0 server.
+    Mcp,
     /// Validate `$MYRLET_HOME/worker/worker.yaml` without credentials or network access.
     CheckConfig,
     /// Redeem an enrollment code from standard input and persist the Worker credential.
@@ -75,7 +77,8 @@ impl Command {
     pub(crate) fn requires_admin(&self) -> bool {
         match self {
             Self::List(ListCommand::Credentials { local: false }) => true,
-            Self::List(_)
+            Self::Mcp
+            | Self::List(_)
             | Self::Show(_)
             | Self::Download(_)
             | Self::Stats { .. }

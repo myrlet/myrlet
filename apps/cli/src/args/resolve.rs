@@ -17,6 +17,7 @@ impl Verb {
         let auth =
             |command: AuthCommand| -> Result<Command, CliError> { Ok(Command::Auth(command)) };
         match self {
+            Self::Mcp => Ok(Command::Mcp),
             Self::List(list) => {
                 if let ListCommand::Messages {
                     summary: false,

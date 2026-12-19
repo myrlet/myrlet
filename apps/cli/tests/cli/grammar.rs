@@ -18,6 +18,7 @@ fn parsed(argv: &[&str]) -> Command {
 fn label(command: &Command) -> &'static str {
     match command {
         Command::Help(_) => "help",
+        Command::Mcp => "mcp",
         Command::CheckConfig => "check config",
         Command::Pair { .. } => "pair",
         Command::ImportWorker { .. } => "import worker",
@@ -121,6 +122,7 @@ fn label(command: &Command) -> &'static str {
 #[test]
 fn every_command_parses_to_its_operation() {
     let cases: &[(&[&str], &str)] = &[
+        (&["mcp"], "mcp"),
         (&["list", "tasks"], "list tasks"),
         (
             &[

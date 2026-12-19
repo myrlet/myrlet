@@ -240,6 +240,76 @@ myrlet --json close <修复 ID> 和 myrlet --json close <评审 ID>，继续等�
 - **按波次重置长 Owner 会话**：一个协调批次全部排空、只剩空闲常驻审查任务时，整理简洁交接并开启新的 Owner 会话，避免长上下文漂移。
 - **规划中的 Space 协作架构**：静态 **Role**（岗位模板）与可读 `@handle`、**Space Chat**（日常同行交接留在群聊、仅 `@owner` 进入 Inbox）以及协调层专属 **`Hub Memory` / `Space Memory` / `Space Board`** 的目标契约见 [Space 协作、Role 与协调文档](../../architecture/collaboration.md)。
 
+## MCP 客户端
+
+支持 MCP 的客户端可以直接启动 `myrlet mcp` 作为 stdio MCP Server，无需通过 bash 拼接 CLI。它通过标准输入/输出交换按行分隔的 JSON-RPC 2.0 消息；标准输出只承载 MCP 协议帧，诊断写入标准错误。每次工具调用都沿用与 CLI 相同的 `MYRLET_HUB_URL`、凭据选择和服务端授权，因此现有的 Worker/Owner/Admin 权限边界不变；Worker 启动的进程设置 `MYRLET_CREDENTIAL_MODE=worker` 时，仍只能使用绑定的 Worker 凭据。不要把 token 写入命令行或客户端 JSON；使用 `MYRLET_HOME`（Worker 凭据或已保存的 Admin 凭据）或客户端继承的环境变量。
+
+服务暴露 `myrlet_list_tasks`、`myrlet_show_task`、`myrlet_submit_task`（支持 `role`、`handle`、`depends_on`、`depends_on_idle`）、`myrlet_append_task`、`myrlet_close_task`、`myrlet_cancel_task`、`myrlet_retry_task`、`myrlet_chat_post`、`myrlet_chat_list`、`myrlet_list_messages`、`myrlet_answer_message`、`myrlet_show_doc`、`myrlet_update_doc`（带 `expected_revision`）、`myrlet_watch_attention`（`space_id` 与 `timeout_seconds`，默认 300）、`myrlet_stats`、`myrlet_list_workers` 和 `myrlet_list_roles`。参数名按 `tools/list` 的 schema 使用 `snake_case`。成功结果在文本内容中返回紧凑 JSON；Hub 或参数错误返回 `isError: true` 的错误文本，未知工具返回 JSON-RPC `-32602` 错误。`myrlet_watch_attention` 捕获到已确认的高信噪比信号时返回 `outcome: "attention"`；截止时没有信号则返回 `outcome: "timeout"`。工具调用与标准输入读取并发执行，长等待期间仍可响应 `ping`、其他请求和 `notifications/cancelled`。在 Worker Harness 内启动时，请在客户端环境中同时保留 `MYRLET_HOME` 与 `MYRLET_CREDENTIAL_MODE=worker`，避免共享 HOME 时错误选中 Admin 凭据而不是绑定的 Worker 凭据。
+
+Claude Code（`.mcp.json`）：
+
+```json
+{
+  "mcpServers": {
+    "myrlet": {
+      "command": "myrlet",
+      "args": ["mcp"],
+      "env": {
+        "MYRLET_HUB_URL": "https://hub.example.com",
+        "MYRLET_HOME": "/var/lib/myrlet-agent"
+      }
+    }
+  }
+}
+```
+
+Codex（`~/.codex/config.toml`）：
+
+```toml
+[mcp_servers.myrlet]
+command = "myrlet"
+args = ["mcp"]
+env = { MYRLET_HUB_URL = "https://hub.example.com", MYRLET_HOME = "/var/lib/myrlet-agent" }
+```
+
+DeepSeek Harness（`dsh`）：在已安装版本的 MCP 配置中登记 stdio MCP Server，命令为 `myrlet`，参数为 `mcp`；如果它接受通用 server 对象，可使用与上文相同的 `command`/`args`/`env` 形状，例如：
+
+```json
+{
+  "mcpServers": {
+    "myrlet": {
+      "command": "myrlet",
+      "args": ["mcp"],
+      "env": {
+        "MYRLET_HUB_URL": "https://hub.example.com",
+        "MYRLET_HOME": "/var/lib/myrlet-agent"
+      }
+    }
+  }
+}
+```
+
+OpenCode（`opencode.json`）：
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "myrlet": {
+      "type": "local",
+      "command": ["myrlet", "mcp"],
+      "enabled": true,
+      "environment": {
+        "MYRLET_HUB_URL": "https://hub.example.com",
+        "MYRLET_HOME": "/var/lib/myrlet-agent"
+      }
+    }
+  }
+}
+```
+
+用客户端的 MCP 工具列表（`initialize`、`tools/list`）确认连接，再调用 `myrlet_list_tasks` 或 `myrlet_stats`。所有 Task、Inbox、Space Chat 和协调文档权限仍由 Hub 强制执行；权限层级不足或缺少 Space grant 会作为工具错误文本返回。
+
 ## 最小操作规则
 
 - 一个任务在 `prompt` 中承载一个目标；可复用的指令属于作用域 Prompt，并在 claim 时被捕获，而不是复制到每个任务中。用 `myrlet update prompt:<id> --file <file>`（需要 Admin 凭据）编辑 Prompt，并用 `myrlet show prompt:<id>` 确认；已领取任务保留其快照，因此要给活动任务发送规则变更，应使用 `append`。独立命名 key（例如 `review`）可由 Owner 显式用 `myrlet show prompt:review` 读取并在提交时写入 prompt，但永远不会被自动捕获或注入。要求执行 Harness（在 Hub 或 Space Prompt 中）把确切的文件坐标、分支/提交引用和结论写入 `result.md`，并用 `myrlet attach` 注册补丁或文件，以便后续工作在全新 Session 中快速开始。参见[作用域 Prompt 与 Context](../../architecture/context.md)和 [Hub 与 Worker 管理](hub-worker-management.md)。

@@ -61,6 +61,16 @@ fn deadline_attention_decision(inbox: &mut InboxWatch, chats: &mut ChatWatch) ->
     WatchDecision::matched_attention(Vec::new(), messages, cursor, chat_mentions, Vec::new())
 }
 
+/// Attention decision shared by the CLI wait and the MCP tool.
+pub(crate) async fn decision(
+    client: &Client,
+    space: Option<SpaceId>,
+    timeout_seconds: Option<u64>,
+) -> Result<WatchDecision, CliError> {
+    let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
+    wait_attention(client, space, deadline).await
+}
+
 /// Attention wait: block until any high-signal Owner event is observed.
 pub(super) async fn watch_attention<W: Write>(
     client: &Client,
@@ -69,8 +79,7 @@ pub(super) async fn watch_attention<W: Write>(
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
-    let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
-    let result = wait_attention(client, space, deadline).await;
+    let result = decision(client, space, timeout_seconds).await;
     finish_wait(result, Vec::new(), json, stdout).await
 }
 
