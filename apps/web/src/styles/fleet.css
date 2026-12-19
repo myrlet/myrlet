@@ -1,5 +1,5 @@
 .workspace-bar .fleet-trigger {
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   gap: 5px;
   white-space: nowrap;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type RefObject } from "react";
-import { BookOpen, ChevronDown, History, RefreshCw } from "lucide-react";
+import { BookOpen, ChevronDown, History, Maximize2, RefreshCw, X } from "lucide-react";
 import type { HubClient } from "../../api/client";
 import type { DocumentRecord, DocumentRevision, WorkerRecord } from "../../api/types";
 import { describeHubError } from "../../api/errors";
@@ -7,6 +7,7 @@ import { HubApiError } from "../../api/http";
 import { formatCompactDateTime } from "../../format";
 import { workerLabel } from "../../model/workerPresence";
 import { lineDiff } from "../../model/lineDiff";
+import { Dialog } from "../../shared/ui/Dialog";
 import { DropdownMenu, MenuItem } from "../../shared/ui/DropdownMenu";
 import { WorkspaceDrawer } from "../workspace/WorkspaceDrawer";
 import { MarkdownText } from "../taskDetail/MarkdownText";
@@ -25,20 +26,26 @@ export function DocumentsModal(props: Props) {
   const { spaceId } = props;
   const [tab, setTab] = useState(spaceId ? "Board" : "Hub memory");
   const [editing, setEditing] = useState(false);
+  const [wide, setWide] = useState(false);
   const [version, refresh] = useState(0);
   const id = tab === "Hub memory" ? "hub:memory" : `space:${spaceId}:${tab.toLowerCase()}`;
   return <WorkspaceDrawer label="Board & Memory" className="docs-pane" fallbackRef={props.returnFocusRef} onClose={props.onClose}
     header={<h2><BookOpen size={16} />Board &amp; Memory <small className="truncate">{spaceId}</small></h2>}
-    actions={<button className="icon-button" aria-label="Refresh document" disabled={editing} onClick={() => refresh(v => v + 1)}><RefreshCw size={14} /></button>}>
+    actions={<>
+      <button className="icon-button" aria-label="Wide reading" title="Wide reading" onClick={() => setWide(true)}><Maximize2 size={15} /></button>
+      <button className="icon-button" aria-label="Refresh document" disabled={editing} onClick={() => refresh(v => v + 1)}><RefreshCw size={14} /></button>
+    </>}>
     <div className="drawer-tools" role="group" aria-label="Document slots">
       {[...(spaceId ? ["Board", "Memory"] : []), "Hub memory"].map(name =>
         <button className="button button-sm button-ghost" key={name} disabled={editing} aria-pressed={tab === name} onClick={() => setTab(name)}>{name}</button>)}
     </div>
-    <DocumentSlot key={`${id}-${version}`} {...props} id={id} setEditing={setEditing} />
+    <DocumentSlot key={`${id}-${version}`} {...props} id={id} setEditing={setEditing} wide={wide} closeWide={() => setWide(false)} />
   </WorkspaceDrawer>;
 }
 
-function DocumentSlot({ clientRef, id, canManage, workers, onCopyText, setEditing }: Props & { id: string; setEditing: (editing: boolean) => void }) {
+function DocumentSlot({ clientRef, id, canManage, workers, onCopyText, setEditing, wide, closeWide }: Props & {
+  id: string; setEditing: (editing: boolean) => void; wide: boolean; closeWide: () => void;
+}) {
   const [doc, setDoc] = useState<DocumentRecord>();
   const [error, setError] = useState("");
   const [draft, setDraft] = useState<string | null>(null);
@@ -94,6 +101,12 @@ function DocumentSlot({ clientRef, id, canManage, workers, onCopyText, setEditin
   const author = doc?.updatedBy;
   const worker = author?.kind === "worker" && workers.find(w => w.workerId === author.workerId);
   return <>
+    {wide && <Dialog label="Wide reading" className="document-wide" onClose={closeWide}>
+      <header className="drawer-tools"><strong>{id}</strong><span className="header-spacer" />
+        <button className="icon-button" aria-label="Close wide reading" onClick={closeWide}><X size={16} /></button>
+      </header>
+      <div className="docs-reader">{doc ? <MarkdownText markdown={draft ?? doc.markdown} onCopyText={onCopyText} /> : error || "Loading document…"}</div>
+    </Dialog>}
     {error && <div role="status" className="hub-empty-hint">{error}
       {draft !== null && <div><button className="button button-sm" onClick={() => onCopyText("draft", draft)}>Copy draft</button>
         <button className="button button-sm" onClick={() => { edit(null); setDoc(undefined); refresh(n => n + 1); }}>Discard &amp; reload</button></div>}

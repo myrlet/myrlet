@@ -199,9 +199,20 @@
   & :not(pre) > code[data-short] { display: inline-block; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
   & .result-table-scroll { margin-block: var(--space-3); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); }
   & table { font-size: var(--type-fact); line-height: 1.45; font-variant-numeric: tabular-nums; }
-  & :is(th, td) { padding: 6px; min-width: 3.5em; border-width: 0; overflow-wrap: anywhere; }
+  & :is(th, td) { padding: 8px 10px; min-width: 7ch; border-width: 0; overflow-wrap: normal; word-break: normal; }
+  & :is(th, td[data-short], td code[data-short]) { white-space: nowrap; }
+  & td:not([data-short]) > span { display: block; min-width: 14ch; max-width: 42ch; overflow-wrap: break-word; }
+  & td code[data-short] { max-width: none; }
+  & table { width: max-content; min-width: 100%; max-width: none; }
   & tr + tr td, & tbody tr:first-child td { border-top: 1px solid var(--border-subtle); }
   & td :is(code, code[data-short]) { background: transparent; border: 0; padding: 0; }
   & td:first-child:has(code[data-short]) { min-width: 6em; }
   & tbody tr:hover { background: var(--bg-hover); }
 }
+
+.document-wide { width: min(1180px, 94vw); height: 86dvh; display: flex; flex-direction: column; box-shadow: var(--shadow-overlay); }
+.document-wide > header { border-bottom: 1px solid var(--border-subtle); }
+.document-wide .docs-reader { padding: clamp(16px, 3vw, 40px); }
+.document-wide .result-markdown { max-width: none; }
+.document-wide .result-markdown > :not(.result-table-scroll) { max-width: 78ch; }
+.docs-reader .result-table-scroll { overflow-x: auto; max-width: 100%; overscroll-behavior-inline: contain; }

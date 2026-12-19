@@ -1,4 +1,4 @@
-/** Workspace navigation chrome: one 48px row with brand, Space scope, projection switcher, filters, fleet, List, and Settings. */
+/** Workspace navigation chrome: one navigation row with brand, Space scope, projection switcher, filters, fleet, List, and Settings. */
 
 import { isPlainKey } from "../../shared/ui/isPlainKey";
 import { BookOpen, CircleAlert, GitBranch, Inbox, Layers, ListTree, MessageSquare, Server, WifiOff } from "lucide-react";
@@ -16,7 +16,6 @@ import type { ConnectionStatus } from "../../state/useHub";
 import { FilterPopover, LeftIsland, RightIsland } from "../CanvasIslands";
 import { useDispatchFacts } from "../../state/DispatchContext";
 import { slotMix } from "../../model/dispatch";
-import { CapacityBar } from "../workers/SlotBar";
 import { SpacePicker } from "../SpacePicker";
 import { TelemetryRibbon } from "./TelemetryRibbon";
 
@@ -183,7 +182,6 @@ export function WorkspaceChrome({
           data-active-projection={projection}
           onKeyDown={onProjectionKeyDown}
         >
-          <span className="projection-switch-thumb" aria-hidden="true" data-projection={projection} />
           <button
             ref={(element) => {
               if (element === null) projectionRefs.current.delete("topology");
@@ -225,7 +223,7 @@ export function WorkspaceChrome({
         <div className="workspace-bar-right">
           <button
             type="button"
-            className="workspace-bar-action fleet-trigger tabular rounded-full border border-line bg-well"
+            className="workspace-bar-action fleet-trigger tabular"
             title={workerTooltip}
             aria-label={`Workers ${workerTotalLabel} · ${slotLabel}${nonHealthy ? " · Last reported" : ""}`}
             aria-haspopup="dialog"
@@ -237,8 +235,7 @@ export function WorkspaceChrome({
             <span className="fleet-occupancy">
               {reported.length ? (
                 <>
-                  <CapacityBar compact mix={mix} occupied={occupiedSlotCount} slots={totalSlotCount} />
-                  {occupiedSlotCount}/{totalSlotCount} slots
+                  · {occupiedSlotCount}/{totalSlotCount}
                 </>
               ) : "Slots —"}
             </span>
@@ -333,7 +330,7 @@ export function WorkspaceChrome({
           />
         </div>
       </div>
-      <TelemetryRibbon workers={workers} tasks={tasks} />
+      <TelemetryRibbon mix={mix} tasks={currentSpace ? tasks.filter(task => task.spaceId === currentSpace) : tasks} />
       {(nonHealthy || spacesError) && (
         <div className="workspace-notices" role="status">
           {nonHealthy && (

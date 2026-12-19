@@ -107,7 +107,7 @@ export default function ResultMarkdown({ markdown, onSections, onCopyText, rende
             return <th {...props} scope="col">{children}</th>;
           },
           td({ children, node: _node, ...props }) {
-            return <td {...props}><span>{children}</span></td>;
+            return <td {...props} data-short={typeof children === "string" && children.length <= 24 || undefined}><span>{children}</span></td>;
           },
           // Keep wide tables inside the reading pane.
           table({ children }) {

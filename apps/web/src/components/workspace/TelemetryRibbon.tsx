@@ -1,51 +1,54 @@
-import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
-import { slotMix } from "../../model/dispatch";
-import { isWorkerSchedulable } from "../../model/workerPresence";
-import { tokenCount } from "../../model/triage";
-import { useDispatchFacts } from "../../state/DispatchContext";
+import type { SnapshotTaskSummary } from "../../api/types";
+import type { slotMix } from "../../model/dispatch";
+import { useTaskCardFacts } from "../../state/TaskCardFacts";
 
-export function TelemetryRibbon({ workers, tasks }: { workers: readonly WorkerRecord[]; tasks: readonly SnapshotTaskSummary[] }) {
-  const { observations } = useDispatchFacts();
-  const mix = slotMix(workers, tasks);
-  const reported = workers.filter(w => isWorkerSchedulable(w) && w.inventory);
-  const capacity = reported.reduce((n, w) => n + w.inventory!.slots, 0);
-  const occupied = Math.min(capacity, reported.reduce((n, w) => n + Math.max(0, w.activeTasks), 0));
-  const completed = tasks.filter(t => t.status === "finished" || t.status === "cancelled").length;
-  const known = tasks.length;
-  const usage = tasks.reduce((sum, task) => {
-    const total = tokenCount(task.rounds.usage);
-    return total == null ? sum : sum + total;
-  }, 0);
-  const cacheRead = tasks.reduce((sum, task) => sum + (task.rounds.usage?.cacheReadTokens ?? 0), 0);
-  const input = tasks.reduce((sum, task) => sum + (task.rounds.usage?.inputTokens ?? 0), 0);
-  const cacheHit = input + cacheRead > 0 ? Math.round(cacheRead / (input + cacheRead) * 100) : null;
-  const activeMs = tasks.reduce((sum, task) => sum + Math.max(0, task.rounds.activeMs), 0);
-  const idleMs = tasks.reduce((sum, task) => {
-    const last = observations.get(task.id)?.rounds?.at(-1);
-    return sum + (task.status === "idle" && last?.endedAtMs ? Math.max(0, Date.now() - last.endedAtMs) : 0);
-  }, 0);
-  const totalTime = activeMs + idleMs;
-  const activeWidth = totalTime > 0 ? Math.max(4, activeMs / totalTime * 100) : 0;
-  const cacheLabel = cacheHit == null ? null : `Cache ${cacheHit}%`;
+/** Time is summed per execution. Cancelled work has no reliable end in older snapshots. */
+export function scopeTelemetry(tasks: readonly SnapshotTaskSummary[], now: number) {
+  let active = 0, wall = 0, read = 0, input = 0, done = 0, total = 0;
+  for (const task of tasks) {
+    if (task.kind !== "execution" || task.status === "draft") continue;
+    total++;
+    if (task.status === "finished") done++;
+    const { usage, activeMs } = task.rounds;
+    if (usage?.inputTokens != null && usage.cacheReadTokens != null) {
+      read += usage.cacheReadTokens;
+      input += usage.inputTokens + usage.cacheReadTokens + (usage.cacheWriteTokens ?? 0);
+    }
+    const end = task.status === "finished" || task.status === "cancelled" ? task.finishedAtMs : now;
+    if (end == null || end < task.createdAtMs + activeMs) continue;
+    wall += end - task.createdAtMs;
+    active += activeMs;
+  }
+  return { done, total, active: wall ? active / wall : null, cache: input ? read / input : null };
+}
+
+export function SlotTicks({ mix }: { mix: ReturnType<typeof slotMix> }) {
+  if (!mix.slots) return null;
+  return <span className="telemetry-slot-grid" role="img" aria-label={mix.label} title={mix.label}>
+    {(["running", "idle", "other", "free"] as const).map(state => mix[state] > 0 && (mix.slots <= 16
+      ? Array.from({ length: mix[state] }, (_, i) => <i key={`${state}-${i}`} data-state={state} />)
+      : <i key={state} data-state={state} style={{ flex: mix[state] }} />))}
+  </span>;
+}
+
+export function TelemetryRibbon({ mix, tasks }: { mix: ReturnType<typeof slotMix>; tasks: readonly SnapshotTaskSummary[] }) {
+  const { done, total, active, cache } = scopeTelemetry(tasks, useTaskCardFacts().nowMs ?? Date.now());
   return <div className="telemetry-ribbon" aria-label="Dispatch telemetry">
-    <span className="telemetry-item telemetry-slots" title={mix.label}>
-      <span className="telemetry-label tabular">{occupied}/{capacity || "—"} slots</span>
-      {capacity > 0 && <span className="telemetry-slot-grid" aria-hidden>{Array.from({ length: Math.min(capacity, 12) }, (_, i) => {
-        const state = i < mix.running ? "running" : i < mix.running + mix.idle ? "idle" : i < occupied ? "other" : "free";
-        return <i key={i} data-state={state} />;
-      })}</span>}
+    <span className="telemetry-item" title={`All schedulable Workers · ${mix.label}`}>
+      {mix.slots ? `${mix.occupied}/${mix.slots} slots` : "Slots —"}<SlotTicks mix={mix} />
     </span>
-    <span className="telemetry-rule" aria-hidden />
-    <span className="telemetry-item" title={totalTime ? "Measured Round active time and observed idle wait" : "No measured Round time yet"}>
-      <span className="telemetry-label">Time split</span>
-      {totalTime > 0 && <span className="telemetry-split" aria-hidden><i style={{ width: `${activeWidth}%` }} /><i style={{ width: `${100 - activeWidth}%` }} /></span>}
-      <span className="telemetry-note tabular">{totalTime ? `${Math.round(activeWidth)}% active` : "—"}</span>
+    <span className="telemetry-item telemetry-time" title="Measured Round active time / total Task wall time in scope. Remaining time includes queue and idle waits.">
+      <span>Time split</span>
+      {active != null && <span className="telemetry-split" aria-hidden><i style={{ width: `${active * 100}%` }} /></span>}
+      {active == null ? "—" : `${Math.round(active * 100)}% active`}
     </span>
-    <span className="telemetry-rule" aria-hidden />
-    <span className="telemetry-item telemetry-progress" title={known ? `${completed}/${known} terminal Tasks` : "No Tasks loaded"}>
-      <span className="telemetry-ring" style={{ "--progress": known ? completed / known : 0 } as React.CSSProperties} aria-hidden><b>{known ? `${completed}/${known}` : "—"}</b></span>
-      <span className="telemetry-label">{known ? `${completed} done` : "No Tasks"}</span>
+    <span className="telemetry-item telemetry-progress" title="Finished / loaded executions in scope, excluding drafts">
+      {total > 0 && <svg width="18" height="18" viewBox="0 0 18 18" className="telemetry-ring" aria-hidden>
+        <circle cx="9" cy="9" r="7" stroke="var(--border-default)" />
+        <circle cx="9" cy="9" r="7" pathLength="100" stroke="var(--status-online-fg)" strokeDasharray={`${100 * done / total} 100`} transform="rotate(-90 9 9)" />
+      </svg>}
+      {total ? `${done}/${total} done` : "No Tasks"}
     </span>
-    {cacheLabel && <><span className="telemetry-rule" aria-hidden /><span className="telemetry-item tabular" title={`${usage.toLocaleString()} reported tokens`}>{cacheLabel}</span></>}
+    {cache != null && <span className="telemetry-item" title="Cache reads / reported input, including cache writes">Cache {Math.round(cache * 100)}%</span>}
   </div>;
 }

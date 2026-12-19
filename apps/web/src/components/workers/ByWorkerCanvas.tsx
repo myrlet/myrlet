@@ -10,7 +10,6 @@ import { useTaskCardFacts, useTaskPresentation } from "../../state/TaskCardFacts
 import { NODE_HEIGHT, NODE_HEIGHT_COMPACT } from "../workAtlasLayout";
 import { slotLabel } from "../../format";
 import { TaskCard, taskCardAriaParts } from "../TaskCard";
-import { ClusterSlotSummary } from "./WorkerClusterSlots";
 import { SlotTimeline } from "./SlotTimeline";
 import { LaneNavigation } from "./LaneNavigation";
 import { WorkerLaneHeader } from "./WorkerLaneHeader";
@@ -126,7 +125,6 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
       aria-label="By Worker"
       data-staging-empty={!staging.length || undefined}
     >
-      <ClusterSlotSummary workers={workers} tasks={relationTasks ?? tasks} />
       <SlotTimeline tasks={tasks} />
       <LaneNavigation sections={sections} lanes={lanes} waiting={staging.length} />
       <div ref={sections} className="worker-sections">
