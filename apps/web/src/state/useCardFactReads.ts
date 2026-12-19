@@ -73,6 +73,7 @@ export function useCardFactReads(
   selected: TaskRecord | null,
   tree: readonly TaskRecord[],
   invalidateCardsRef?: CardInvalidationRef,
+  chatSpace?: string,
 ) {
   const { cards, observeCard } = useVisibleCards();
   const [loaded, setLoaded] = useState<{ client: HubClient; facts: CardFactsMap; rounds: CardRoundsMap }>();
@@ -99,8 +100,17 @@ export function useCardFactReads(
     };
   }, [reads, invalidateCardsRef]);
   useLayoutEffect(() => {
-    reads?.update(tasks, cards.ids, readingId, selected, tree, cards.expanded);
-  }, [reads, tasks, cards, readingId, selected, tree, revision]);
+    // SnapshotTaskSummary in #404 omits handles. Share the bounded card queue with Chat.
+    const demand = new Set(cards.ids);
+    // A small recent terminal sample supplies reported failures and PR links outside the viewport.
+    for (const t of tasks.filter(t => t.kind === "execution" && t.status === "finished" && !t.archivedAtMs)
+      .sort((a,b) => b.updatedAtMs - a.updatedAtMs).slice(0, 12)) demand.add(t.id);
+    if (chatSpace) for (const task of tasks) {
+      if (task.spaceId === chatSpace && task.kind === "execution" && task.status !== "finished" &&
+          task.status !== "cancelled" && task.handle === undefined) demand.add(task.id);
+    }
+    reads?.update(tasks, demand, readingId, selected, tree, cards.expanded);
+  }, [reads, tasks, cards, readingId, selected, tree, revision, chatSpace]);
   return {
     observeCard,
     factsById: loaded?.client === client ? loaded.facts : EMPTY,

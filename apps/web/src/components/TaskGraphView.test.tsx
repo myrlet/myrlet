@@ -328,7 +328,8 @@ describe("TaskGraphView relation groups", () => {
     stageSize(view.container.querySelector<HTMLElement>(".atlas-stage")!);
     fireEvent(window, new Event("resize"));
     const toggle = view.getByRole("button", { name: "Expand Upstream" });
-    expect(toggle.textContent).toContain("1 finished · 1 cancelled");
+    expect(toggle.getAttribute("aria-description")).toBe("1 finished · 1 cancelled");
+    expect(toggle.querySelectorAll(".chain-dots i")).toHaveLength(2);
     expect(view.container.querySelectorAll(".atlas-node")).toHaveLength(0);
     fireEvent.click(toggle);
     expect(view.container.querySelectorAll(".atlas-node")).toHaveLength(2);
@@ -387,10 +388,10 @@ describe("TaskGraphView relation groups", () => {
     });
     expect(view.container.querySelector('.atlas-node[data-task-id="task-dependent"]')).toBeNull();
     expect(view.container.querySelector('.atlas-node[data-task-id="task-source"]')).not.toBeNull();
-    const totals = view.container.querySelector(".atlas-group-totals");
+    const totals = view.container.querySelector(".chain-dots");
     expect(totals?.getAttribute("aria-label")).toBe("1 queued · 1 finished");
-    expect(totals?.querySelector('[data-status="finished"]')?.textContent).toBe("1");
-    expect(totals?.querySelector('[data-status="queued"]')?.textContent).toBe("1");
+    expect(totals?.querySelectorAll('[data-status="finished"]')).toHaveLength(1);
+    expect(totals?.querySelectorAll('[data-status="queued"]')).toHaveLength(1);
   });
 });
 
@@ -433,6 +434,17 @@ describe("TaskGraphView narrow stage", () => {
       .toEqual(["Running", "Queued", "Queued"]);
     expect(stage?.textContent).toContain("Linked A");
     expect(stage?.textContent).toContain("Independent C");
+  });
+
+  it("keeps finished references and the update time without duplicating telemetry on phones", async () => {
+    const task = makeSnapshot("done", { title: "Completed", status: "finished", handle: "dev-12" });
+    const view = renderNarrow([task, ...linked], 390, 844);
+    await settle(30);
+    const row = view.container.querySelector('.atlas-compact-row[data-task-id="done"]');
+    expect(row?.querySelector(".compact-references .triage-handle")?.textContent).toBe("@dev-12");
+    expect(row?.querySelector(".compact-references .atlas-compact-updated")?.textContent).toBeTruthy();
+    expect(row?.querySelector(".atlas-compact-meta")).toBeNull();
+    expect(view.container.querySelector('.atlas-compact-row[data-status="running"] .atlas-compact-meta')).toBeTruthy();
   });
 
   it("keeps keyboard selection on a row and opens its relations in place", async () => {

@@ -68,6 +68,11 @@ pub struct MyrletHome {
 }
 
 impl MyrletHome {
+    /// The resolved `MYRLET_HOME` root directory.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// Resolve from an explicit override, else `MYRLET_HOME`. The root must be
     /// absolute, free of `..`, outside a Git checkout, unsymlinked, and a directory.
     pub fn resolve(override_root: Option<&Path>) -> Result<Self, PathError> {

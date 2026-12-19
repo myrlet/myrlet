@@ -75,3 +75,11 @@ it("uses registered links alone even when the report links another PR", () => {
   }) });
   expect(cardFacts(task).links.map(link => link.shortLabel)).toEqual(["PR #42"]);
 });
+
+it("turns Markdown tables into readable card text while preserving issue numbers", () => {
+  const markdown = "## Review\n\n| PR | Result |\n| :--- | ---: |\n| #433 | `Approved` |\n\n#417 still pending";
+  const { resultPreview } = outputsOf(makeDeliverable({ result: { markdown, recordedAtMs: 1, sha256: "a" } }));
+  expect(resultPreview).toContain("#433 · Approved");
+  expect(resultPreview).toContain("#417 still pending");
+  expect(resultPreview).not.toMatch(/---|\||`|##/);
+});

@@ -2,13 +2,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, 
 import { ArrowLeft, ArrowUpRight, ChevronDown, ListFilter, Mail, MailOpen } from "lucide-react";
 import type { AnswerInboxRequest, InboxMessage, SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { formatCompactDateTime, formatTimestamp } from "../format";
-import { markdownParagraphs } from "../model/triage";
+import { compactInboxPreview, inboxSemantic } from "../model/triage";
 import { workerOsFamily } from "../model/workerInventory";
 import { workerLabel } from "../model/workerPresence";
 import type { useInbox } from "../state/useInbox";
 import { Popover } from "../shared/ui/Popover";
 import { isPlainKey } from "../shared/ui/isPlainKey";
-import { WorkbenchShell } from "./WorkbenchShell";
+import { WorkspaceDrawer } from "./workspace/WorkspaceDrawer";
 import { TrailAnt } from "./TrailAnt";
 import { WorkerMark } from "./workers/WorkerMark";
 import { useReportPosition } from "./taskDetail/useReportPosition";
@@ -31,6 +31,9 @@ interface Props {
   workers: readonly WorkerRecord[];
   tasks: readonly SnapshotTaskSummary[];
   connected: boolean;
+  readOnly?: boolean;
+  focusMessageId?: string;
+  focusTaskId?: string | null;
   fallbackRef: RefObject<HTMLButtonElement | null>;
   onOpenTask: (id: string) => void;
   onClose: () => void;
@@ -55,7 +58,7 @@ function appendOutcomeLabel(outcome: string): string {
   }
 }
 
-export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, onOpenTask, onClose, children }: Props) {
+export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, focusMessageId, focusTaskId, fallbackRef, onOpenTask, onClose, children }: Props) {
   const {
     messages: loaded,
     marker,
@@ -69,8 +72,14 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
     withdrawMessage,
   } = inbox;
   const [unreadOnly, setUnreadOnly] = useState(false);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [reading, setReading] = useState(false);
+  const [taskFilter, setTaskFilter] = useState<string | null>(focusTaskId ?? null);
+  const [selected, setSelected] = useState<string | null>(focusMessageId ?? null);
+  useEffect(() => {
+    setTaskFilter(focusTaskId ?? null);
+    setSelected(focusMessageId ?? null);
+    setReading(!!focusMessageId);
+  }, [focusTaskId, focusMessageId]);
+  const [reading, setReading] = useState(!!focusMessageId);
   const [selectedChoiceId, setSelectedChoiceId] = useState<string | null>(null);
   const [freeTextAnswer, setFreeTextAnswer] = useState("");
   const split = useRef<HTMLDivElement>(null);
@@ -80,11 +89,14 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
   const filter = useRef<HTMLButtonElement>(null);
   const paging = useRef<{ button: HTMLButtonElement; last: string } | null>(null);
   // Never replace a message under the reader when its shared marker changes.
-  const messages = useMemo(() => unreadOnly
-    ? loaded.filter(message => message.readAtMs === null || message.id === selected)
-    : loaded, [loaded, unreadOnly, selected]);
-  const current = messages.find(message => message.id === selected) ?? messages[0];
-  const index = messages.indexOf(current);
+  const messages = useMemo(() => {
+    let list = loaded;
+    if (taskFilter) list = list.filter((message) => message.taskId === taskFilter);
+    if (unreadOnly) list = list.filter((message) => message.readAtMs === null || message.id === selected);
+    return [...list].sort((a, b) => Number(decisionStateOf(b) === "pending") - Number(decisionStateOf(a) === "pending"));
+  }, [loaded, taskFilter, unreadOnly, selected]);
+  const current = messages.find(message => message.id === selected) ?? (selected && selected === focusMessageId ? undefined : messages[0]);
+  const index = current ? messages.indexOf(current) : -1;
   // A confirmed unread marker can be beyond the current page. Only advance
   // on an empty filtered view, never underneath a pinned message.
   const findUnread = unreadOnly && !current && hasMore && inbox.olderMatch && !error;
@@ -103,10 +115,8 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
       <span className="truncate" title={id}>{name}</span>
     </>;
   }
-  const previews = useMemo(() => messages.map(message => {
-    const [heading, body] = markdownParagraphs(message.markdown);
-    return [heading, body].filter(Boolean).join(" · ").slice(0, 240);
-  }), [messages]);
+  const previews = useMemo(() => messages.map(message => compactInboxPreview(message.markdown)), [messages]);
+  const semantic = current ? inboxSemantic(current.markdown) : { semantic: null, markdown: "" };
   const busy = marker !== null && !marker.error;
   const decisionBusy = decisionAction != null && !decisionAction.error;
   const unread = current?.readAtMs === null;
@@ -119,7 +129,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
   }, [current?.id]);
 
   async function submitDecision(message: InboxMessage) {
-    if (!connected || decisionBusy || !answerMessage) return;
+    if (readOnly || !connected || decisionBusy || !answerMessage) return;
     const trimmed = freeTextAnswer.trim();
     const payload: AnswerInboxRequest | null = selectedChoiceId
       ? { choiceId: selectedChoiceId }
@@ -188,7 +198,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
     }}>{loading && paging.current ? "Loading…" : error === "more" ? "Retry" : "Load older messages"}</button>;
 
   return (
-    <WorkbenchShell label="Inbox" className="inbox-bench" fallbackRef={fallbackRef} onClose={onClose}
+    <WorkspaceDrawer label="Inbox" className="inbox-bench" fallbackRef={fallbackRef} onClose={onClose}
       onStep={children ? undefined : delta => {
         const next = messages[index + delta];
         if (next) select(next.id);
@@ -213,7 +223,18 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
           setReading(false);
         }}><ArrowLeft size={16} aria-hidden /></button>
         <h2>Inbox</h2>
-        <span className="text-muted inbox-shared">{connected ? "Shared" : "Reconnecting…"}</span>
+        <span className="text-muted inbox-shared">{readOnly ? "Read only" : connected ? "Shared" : "Reconnecting…"}</span>
+        {taskFilter && (
+          <button
+            type="button"
+            className="hub-pill hub-pill-accent inbox-task-filter-chip"
+            title={`Filtered to ${taskTitle(taskFilter)} · Click to show all Inbox messages`}
+            onClick={() => setTaskFilter(null)}
+          >
+            <span className="truncate">{taskTitle(taskFilter)}</span>
+            <span aria-hidden="true">×</span>
+          </button>
+        )}
       </div>}
     >
       {error === "refresh" && <div className="alert alert-error" role="alert">Could not refresh Inbox.
@@ -251,6 +272,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
                 tabIndex={message.id === current.id ? 0 : -1}
                 data-unread={message.readAtMs === null || undefined}
                 data-decision={dState ?? undefined}
+                data-semantic={inboxSemantic(message.markdown).semantic ?? undefined}
                 onClick={() => select(message.id)}>
                 <span className="inbox-sender truncate" title={title}>{title}</span>
                 <time className="tabular" title={formatTimestamp(message.createdAtMs)}>{formatCompactDateTime(message.createdAtMs)}</time>
@@ -267,7 +289,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
             {error === "more" && <p role="alert" className="text-muted">Could not load older messages.</p>}
             {more}
           </nav>
-          <article key={current.id} className="inbox-reader" aria-label="Message">
+          <article key={current.id} className="inbox-reader" data-semantic={semantic.semantic ?? undefined} aria-label="Message">
             <header>
               <button type="button" className="inbox-task" title={current.taskId}
                 aria-label={`Open task ${taskTitle(current.taskId)}`} onClick={() => onOpenTask(current.taskId)}>
@@ -292,10 +314,10 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
                   <div><dt>Shared status</dt><dd>{current.readAtMs === null ? "Unread" : `Read ${formatTimestamp(current.readAtMs)}`}</dd></div>
                 </dl>
               </Popover>
-              <button type="button" className="bench-copy" aria-disabled={!connected || busy || undefined}
+              <button type="button" className="bench-copy" aria-disabled={readOnly || !connected || busy || undefined}
                 aria-busy={busy && marker.id === current.id || undefined}
                 title="Changes the read status for all operators" onClick={() => {
-                  if (connected && !busy) void toggleRead(current);
+                  if (!readOnly && connected && !busy) void toggleRead(current);
                 }}>
                 {unread ? <MailOpen size={15} aria-hidden /> : <Mail size={15} aria-hidden />}
                 {busy && marker.id === current.id ? "Saving…" : unread ? "Mark as read" : "Mark as unread"}
@@ -308,7 +330,8 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
               onKeyDown={event => {
                 if (event.key === "ArrowUp" || event.key === "ArrowDown") event.stopPropagation();
               }}>
-              <MarkdownText markdown={current.markdown} />
+              <div className="inbox-semantic-label" data-semantic={semantic.semantic ?? undefined}>{semantic.semantic && semantic.semantic.replace(/^./, c => c.toUpperCase())}</div>
+              <MarkdownText compactGitHubLinks markdown={semantic.markdown} />
               {current.decision && (
                 <section className="inbox-decision-panel" aria-label="Decision request">
                   {current.answer ? (
@@ -367,7 +390,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
                                 aria-checked={active}
                                 className="inbox-choice-btn"
                                 data-selected={active || undefined}
-                                disabled={!connected || decisionBusy}
+                                disabled={readOnly || !connected || decisionBusy}
                                 onClick={() => {
                                   setSelectedChoiceId(active ? null : choice.id);
                                   if (!active) setFreeTextAnswer("");
@@ -393,7 +416,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
                             : "Write a response to forward to the originating Task…"
                         }
                         value={freeTextAnswer}
-                        disabled={!connected || decisionBusy}
+                        disabled={readOnly || !connected || decisionBusy}
                         onChange={(event) => {
                           setFreeTextAnswer(event.target.value);
                           if (event.target.value.trim()) setSelectedChoiceId(null);
@@ -408,7 +431,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
                         <button
                           type="submit"
                           className="button button-primary button-sm"
-                          disabled={!connected || decisionBusy || (!selectedChoiceId && !freeTextAnswer.trim())}
+                          disabled={readOnly || !connected || decisionBusy || (!selectedChoiceId && !freeTextAnswer.trim())}
                         >
                           {decisionBusy && decisionAction?.kind === "answer" ? "Submitting…" : "Submit answer"}
                         </button>
@@ -416,7 +439,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
                           <button
                             type="button"
                             className="button button-sm button-ghost"
-                            disabled={!connected || decisionBusy}
+                            disabled={readOnly || !connected || decisionBusy}
                             onClick={() => void withdrawMessage(current)}
                           >
                             {decisionBusy && decisionAction?.kind === "withdraw" ? "Withdrawing…" : "Withdraw"}
@@ -432,6 +455,6 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, fallbackRef, 
         </div>
       )}
       {children}
-    </WorkbenchShell>
+    </WorkspaceDrawer>
   );
 }

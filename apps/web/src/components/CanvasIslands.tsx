@@ -12,17 +12,21 @@
 import { DropdownMenu, MenuCheckbox, MenuItem, MenuRadio, MenuRadioGroup } from "../shared/ui/DropdownMenu";
 import { useRef, type RefObject } from "react";
 import {
+  BookOpen,
   BookText,
+  CalendarClock,
   Cpu,
   ChevronRight,
   FolderKanban,
   Layers,
   KeyRound,
   Keyboard,
+  MessageSquare,
   Monitor,
   Moon,
   Power,
   Settings,
+  Shield,
   SlidersHorizontal,
   Sun,
   X,
@@ -220,6 +224,10 @@ export interface RightIslandProps {
   readonly onOpenWorkers: () => void;
   readonly onOpenSpaces: () => void;
   readonly onOpenPrompts: () => void;
+  readonly onOpenRoles: () => void;
+  readonly onOpenSchedules: () => void;
+  readonly onOpenDocuments: () => void;
+  readonly onOpenChat: () => void;
   readonly onOpenCapabilities: () => void;
   readonly onOpenAdminAccess: () => void;
   readonly settings: SecurityTrustSettings | null;
@@ -239,6 +247,10 @@ export function RightIsland(props: RightIslandProps) {
     onOpenWorkers,
     onOpenSpaces,
     onOpenPrompts,
+    onOpenRoles,
+    onOpenSchedules,
+    onOpenDocuments,
+    onOpenChat,
     onOpenCapabilities,
     onOpenAdminAccess,
     settings,
@@ -252,6 +264,7 @@ export function RightIsland(props: RightIslandProps) {
       <DropdownMenu
         label="Settings"
         className="settings-popover"
+        finalFocus={interaction => interaction === "keyboard"}
         trigger={
           <button
             ref={settingsTriggerRef}
@@ -264,6 +277,20 @@ export function RightIsland(props: RightIslandProps) {
           </button>
         }
       >
+        <div className="settings-section-label mobile-drawer-item">Workspace</div>
+        <MenuItem className="settings-menu-item mobile-drawer-item" onClick={onOpenDocuments}>
+          <BookOpen size={14} aria-hidden />
+          <span className="settings-menu-item-label">Board &amp; Memory</span>
+          <ChevronRight size={13} aria-hidden />
+        </MenuItem>
+
+        <MenuItem className="settings-menu-item mobile-drawer-item" onClick={onOpenChat}>
+          <MessageSquare size={14} aria-hidden />
+          <span className="settings-menu-item-label">Space Chat</span>
+          <ChevronRight size={13} aria-hidden />
+        </MenuItem>
+
+        <div className="settings-divider mobile-drawer-item" role="separator" />
         <div className="settings-section-label">Appearance</div>
         <MenuRadioGroup className="theme-segment" aria-label="Appearance" value={theme} onValueChange={onChangeTheme}>
           {THEMES.map((option) => {
@@ -336,6 +363,18 @@ export function RightIsland(props: RightIslandProps) {
         <MenuItem className="settings-menu-item" onClick={onOpenPrompts}>
           <BookText size={14} aria-hidden />
           <span className="settings-menu-item-label">Prompts</span>
+          <ChevronRight size={13} aria-hidden />
+        </MenuItem>
+
+        <MenuItem className="settings-menu-item" onClick={onOpenRoles}>
+          <Shield size={14} aria-hidden />
+          <span className="settings-menu-item-label">Roles</span>
+          <ChevronRight size={13} aria-hidden />
+        </MenuItem>
+
+        <MenuItem className="settings-menu-item" onClick={onOpenSchedules}>
+          <CalendarClock size={14} aria-hidden />
+          <span className="settings-menu-item-label">Schedules</span>
           <ChevronRight size={13} aria-hidden />
         </MenuItem>
 

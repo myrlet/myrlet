@@ -6,7 +6,7 @@ import { formatDuration } from "../../format";
 
 import { makeSnapshot, makeWorker, makeTaskRecord, makeDeliverable, emptyRoundStats } from "../../test/fixtures";
 import type { RoundStats } from "../../api/types";
-import { cardRound } from "../../model/triage";
+import { cardRound, weightedPlan } from "../../model/triage";
 import { buildTaskRelationIndex } from "../../model/taskRelations";
 import { selectTaskPresentation } from "../../model/taskPresentation";
 import { TaskCard } from "../TaskCard";
@@ -16,7 +16,7 @@ import { AtlasTaskNode } from "./AtlasTaskNode";
 afterEach(cleanup);
 
 const NOOP = (): void => undefined;
-const emptyPlan = { timing: null, recent: null, settled: null, startedAtMs: 1 };
+const emptyPlan = { steps: [], weighted: undefined, timing: null, recent: null, settled: null, startedAtMs: 1 };
 const CREATED_MS = 1_700_000_000_000;
 
 /** Derived Round statistics with a reported step count. */
@@ -63,10 +63,30 @@ function visibleFacts(container: HTMLElement): readonly string[] {
 }
 
 describe("Atlas Task card information allocation", () => {
+  it("keeps priority visible on held Tasks without repeating the routing capability", () => {
+    const task = makeTaskRecord("held", { status: "held", task: {
+      handle: "dev-438", priority: "high", routing: { requiredCapabilities: ["engineering"] },
+    } });
+    const view = render(<TaskCard presentation={selectTaskPresentation(task)} />);
+    expect(textOf(view.container, ".task-priority")).toBe("↑ High");
+    expect(textOf(view.container, ".triage-footer")).toContain("@dev-438");
+    expect(textOf(view.container, ".triage-footer")).not.toContain("engineering");
+  });
+
+  it("reads priority from the snapshot and stays quiet for normal or older Hubs", () => {
+    const view = renderCard(makeSnapshot("pending", { priority: "low" }));
+    expect(textOf(view.container, ".task-priority")).toBe("↓ Low");
+    expect(view.container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("low priority");
+    for (const priority of ["normal", undefined] as const) {
+      view.rerender(cardElement(makeSnapshot("pending", { priority }), false));
+      expect(view.container.querySelector(".task-priority")).toBeNull();
+    }
+  });
+
   it("distinguishes a worker from its harness and the model reported by the run", () => {
-    const card = (model: string | null, name: string) => {
-      const task = makeTaskRecord("identity", { status: "running", claimedWorkerId: "machine", executorKind: "codex",
-        run: { executorKind: "codex", model, startedAtMs: 1, endedAtMs: null, sessionId: null } });
+    const card = (model: string | null, name: string, executorKind: "codex" | "claude" = "codex") => {
+      const task = makeTaskRecord("identity", { status: "running", claimedWorkerId: "machine", executorKind,
+        run: { executorKind, model, startedAtMs: 1, endedAtMs: null, sessionId: null } });
       return <TaskCard presentation={selectTaskPresentation(task, { workers: [makeWorker("machine", { name })] })} />;
     };
     const view = render(card("gateway/deepseek-v3", "Build A"));
@@ -74,19 +94,35 @@ describe("Atlas Task card information allocation", () => {
     const color = identity()?.ink;
     expect(color).toBeDefined();
     expect(identity()?.initials).toBe("BA");
-    expect(view.container.querySelector('.triage-executor [data-kind="codex"]')).toBeTruthy();
-    expect(view.container.querySelector('.card-runtime .triage-executor + [data-family="deepseek"]')).toBeTruthy();
+    expect(view.container.querySelector('.card-runtime[data-harness="codex"]:not([data-same-vendor])')).toBeTruthy();
+    expect(view.container.querySelector('.card-runtime .triage-executor [data-kind="codex"]')).toBeTruthy();
+    expect(view.container.querySelector('.card-runtime .model-glyph[data-family="deepseek"]')).toBeTruthy();
+    expect(view.container.querySelector('.card-runtime-dock')).toBeTruthy();
+    expect(view.container.querySelector('.card-runtime-reveal [data-kind="codex"]')).toBeTruthy();
     expect(view.container.querySelector('.card-runtime .worker-mark')).toBeNull();
-    view.rerender(card("gpt-5", "Renamed"));
+    // Same-vendor Codex + OpenAI collapses into a single brand icon while keeping both in aria-label.
+    view.rerender(card("gpt-5", "Renamed", "codex"));
     expect(identity()?.ink).toBe(color);
     expect(identity()?.initials).toBe("RE");
-    expect(view.container.querySelector('.model-glyph[data-family="openai"]')).toBeTruthy();
-    view.rerender(card("custom/model", "Renamed"));
+    expect(view.container.querySelector('.card-runtime[data-harness="codex"][data-same-vendor="true"]')).toBeTruthy();
+    expect(view.container.querySelector('.card-runtime .model-glyph')).toBeNull();
+    expect(view.container.querySelector('.card-runtime-reveal')).toBeNull();
+    expect(view.container.querySelector('.card-runtime-dock')).toBeNull();
+    expect(view.container.querySelector('.card-runtime .triage-executor')?.getAttribute("aria-label")).toContain("gpt-5");
+    // Same-vendor Claude Code + Claude also collapses.
+    view.rerender(card("claude-sonnet-4", "Renamed", "claude"));
+    expect(view.container.querySelector('.card-runtime[data-harness="claude"][data-same-vendor="true"]')).toBeTruthy();
+    expect(view.container.querySelector('.card-runtime .model-glyph')).toBeNull();
+    expect(view.container.querySelector('.card-runtime-reveal')).toBeNull();
+    // Unrecognized model family stays cross-vendor with fallback glyph and visible Harness.
+    view.rerender(card("custom/model", "Renamed", "codex"));
     expect(view.container.querySelector(".model-glyph[data-family]")).toBeNull();
     expect(view.container.querySelector(".model-glyph")?.getAttribute("title")).toContain("custom/model");
-    view.rerender(card(null, "Renamed"));
+    expect(view.container.querySelector(".card-runtime .triage-executor")).toBeTruthy();
+    view.rerender(card(null, "Renamed", "codex"));
     expect(view.container.querySelector(".model-glyph")).toBeNull();
-    expect(view.container.querySelector(".card-runtime")).toBeNull();
+    expect(view.container.querySelector(".card-runtime-dock, .card-runtime-reveal")).toBeNull();
+    expect(view.container.querySelector(".card-runtime .triage-executor")).toBeTruthy();
   });
 
   it("keeps the Worker, Harness and live Round separate from cumulative counts in Fit", () => {
@@ -109,7 +145,7 @@ describe("Atlas Task card information allocation", () => {
     expect(view.container.textContent).not.toContain("Check build");
     expect(view.container.textContent).toContain("11/13 total");
     view.rerender(card({ ...task, rounds: emptyRoundStats({ current: 4, observed: 4 }) }));
-    expect(view.container.textContent).toContain("No steps reported");
+    expect(view.container.textContent).toContain("Round 4 · running");
     expect(view.queryByRole("progressbar")).toBeNull();
   });
 
@@ -120,17 +156,25 @@ describe("Atlas Task card information allocation", () => {
       activeMs: 90_000, completedSteps: 36, knownSteps: 36, usage,
     }) });
     const view = renderCard(task);
-    expect(textOf(view.container, ".triage-rounds")).toBe("9 rounds");
-    expect(view.getByText("176M tok").parentElement?.title).toContain("175,989,539 reported tokens");
+    if (status === "finished") {
+      expect(view.container.querySelector(".triage-metrics")).toBeNull();
+      expect(view.container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("9 rounds");
+    } else {
+      if (status === "running") {
+        expect(textOf(view.container, ".card-round-number")).toBe("R9");
+        expect(view.container.querySelector(".triage-rounds")).toBeNull();
+      } else expect(textOf(view.container, ".triage-rounds")).toBe("9 rounds");
+      expect(view.getByText("176M · 99%").parentElement?.title).toContain("175,989,539 reported tokens");
+    }
     expect(view.container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("175,989,539 reported tokens");
     const card = (zoom: number) => <TaskCard presentation={selectTaskPresentation(task)} density={densityFor(zoom)} summaryOnly />;
     for (const zoom of [1, 1.15, 1.5]) {
       view.rerender(card(zoom));
-      expect(view.container.querySelectorAll(".triage-rounds")).toHaveLength(1);
-      expect(view.getAllByText("176M tok")).toHaveLength(1);
+      expect(view.container.querySelectorAll(".triage-rounds, .card-round-number")).toHaveLength(1);
+      expect(view.getAllByText("176M · 99%")).toHaveLength(1);
     }
     view.rerender(card(.45));
-    expect(view.queryByText("176M tok")).toBeNull();
+    expect(view.queryByText("176M · 99%")).toBeNull();
   });
 
   it("distinguishes a measured zero from unreported usage and includes cache totals", () => {
@@ -144,7 +188,7 @@ describe("Atlas Task card information allocation", () => {
     view.rerender(card(0, null));
     expect(view.getByText("0 tok")).toBeTruthy();
     view.rerender(card(654_578, 500_000));
-    expect(view.getByText("1.2M tok")).toBeTruthy();
+    expect(view.getByText("1.2M · 43%")).toBeTruthy();
   });
 
   it("adds real metrics and a step note as a live card gains room, and removes them on zoom out", () => {
@@ -210,7 +254,7 @@ describe("Atlas Task card information allocation", () => {
       requestId: null, usage: null, knownSteps: 0, completedSteps: 0, hasResult: false, result: null, progress: null }, task.updatedAtMs);
     const presentation = selectTaskPresentation(task, { nowMs: 121000, roundsById: new Map([[task.id, round]]) });
     const view = render(<TaskCard presentation={presentation} density="expanded" tileSize="large" />);
-    expect(view.container.querySelector(".card-runtime .model-glyph")?.getAttribute("aria-label")).toContain("gpt-5");
+    expect(view.container.querySelector(".card-runtime .triage-executor")?.getAttribute("aria-label")).toContain("gpt-5");
     expect(textOf(view.container, ".triage-footer")).not.toContain("gpt-5");
     expect(view.container.textContent).not.toContain("Original instructions");
     expect(view.container.textContent).toContain("This round · 2m");
@@ -282,7 +326,7 @@ describe("Atlas Task card information allocation", () => {
       focus: null, note: null, additional: 0, remaining: [] };
     const model = selectTaskPresentation(task, { roundsById: new Map([[task.id, plan]]) });
     const view = render(<TaskCard presentation={model} density="expanded" />);
-    expect(textOf(view.container, ".triage-line")).toContain("No steps reported");
+    expect(textOf(view.container, ".triage-line")).toContain("Round 4 · running");
     expect(textOf(view.container, ".triage-metrics")).toContain("13/13 total");
     expect(view.queryByRole("progressbar")).toBeNull();
   });
@@ -345,9 +389,11 @@ describe("Atlas Task card information allocation", () => {
     const unselected = renderCard(task, false);
     const unselectedNode = unselected.container.querySelector<HTMLElement>(".atlas-node");
     const facts = visibleFacts(unselected.container);
-    expect(facts).toEqual(["Finished", "Stable card", "2m 5s"]);
+    expect(facts).toEqual(["", "Stable card", ""]);
+    expect(unselectedNode?.dataset.outcome).toBe("done");
+    expect(unselectedNode?.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("2m 5s");
     expect(unselectedNode?.style.width).toBe("320px");
-    expect(unselectedNode?.style.height).toBe("176px");
+    expect(unselectedNode?.style.height).toBe("104px");
     unselected.unmount();
 
     const selected = renderCard(task, true);
@@ -355,7 +401,7 @@ describe("Atlas Task card information allocation", () => {
     expect(selectedNode?.getAttribute("data-selected")).toBe("true");
     expect(visibleFacts(selected.container)).toEqual(facts);
     expect(selectedNode?.style.width).toBe("320px");
-    expect(selectedNode?.style.height).toBe("176px");
+    expect(selectedNode?.style.height).toBe("104px");
   });
 
   it("explains Idle even when all reported steps are complete", () => {
@@ -395,12 +441,9 @@ describe("Atlas Task card information allocation", () => {
     view.rerender(cardElement(finished, true));
 
     const node = view.container.querySelector<HTMLElement>(".atlas-node");
-    expect(node?.style.height).toBe("176px");
-    expect(visibleFacts(view.container)).toEqual([
-      "Finished",
-      "Long running",
-      "3/5 steps · 3m 5s",
-    ]);
+    expect(node?.style.height).toBe("104px");
+    expect(view.container.querySelector(".triage-open")?.getAttribute("aria-label")).toMatch(/Long running.*Finished.*3m 5s.*3\/5 steps/);
+    expect(view.queryByRole("progressbar")).toBeNull();
     // No Result excerpt or StepSegments leak back onto the card, and a
     // terminal Task never shows an active progress frontier.
     expect(view.container.querySelector(".atlas-node-document")).toBeNull();
@@ -483,13 +526,13 @@ describe("Atlas Task card information allocation", () => {
       finishedAtMs: CREATED_MS + 305_000,
     });
     const withRecord = renderCard(finished);
-    expect(textOf(withRecord.container, ".triage-footer > .truncate")).toBe(
+    expect(withRecord.container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain(
       formatDuration(CREATED_MS, CREATED_MS + 305_000),
     );
-    expect(textOf(withRecord.container, ".triage-footer > .truncate")).toContain("5m 5s");
+    expect(withRecord.container.textContent).not.toContain("5m 5s");
   });
 
-  it("shows the executor name beside its glyph without a duplicate space label", () => {
+  it("keeps the executor in the completed card accessible description", () => {
     const task = makeSnapshot("task-compact-tokens", {
       title: "Compact metadata",
       executorKind: "claude",
@@ -517,7 +560,7 @@ describe("Atlas Task card information allocation", () => {
       />,
     );
 
-    expect(container.querySelector(".triage-executor")?.getAttribute("aria-label")).toBe("Harness · Claude");
+    expect(container.querySelector(".triage-executor")).toBeNull();
     expect(container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("Harness Claude");
     expect(container.querySelector(".task-card-space")).toBeNull();
     // Archived stays a quiet data flag instead of a visible token.
@@ -533,9 +576,9 @@ describe("Atlas Task card information allocation", () => {
       rounds: rounds(4, 5),
     });
     const view1 = renderCard(withSteps);
-    expect(textOf(view1.container, ".triage-footer")).toContain("4/5 steps");
-    expect(view1.container.querySelector(".triage-footer .triage-swap")?.textContent).toBeTruthy();
-    expect(view1.container.querySelector(".triage-executor")).not.toBeNull();
+    expect(view1.container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("4/5 steps");
+    expect(view1.container.querySelector(".atlas-outcome-time")?.textContent).toBeTruthy();
+    expect(view1.container.querySelector(".triage-executor")).toBeNull();
     view1.unmount();
 
     const withoutSteps = makeSnapshot("task-micro-no-steps", {
@@ -547,7 +590,7 @@ describe("Atlas Task card information allocation", () => {
     const view2 = renderCard(withoutSteps);
     expect(view2.container.querySelector(".task-card-steps")).toBeNull();
     expect(view2.container.querySelector(".triage-executor")).toBeNull();
-    expect(view2.container.querySelector(".triage-footer .triage-swap")?.textContent).toBeTruthy();
+    expect(view2.container.querySelector(".atlas-outcome-time")?.textContent).toBeTruthy();
     view2.unmount();
 
     const heldBlocked = makeSnapshot("task-micro-held", {
@@ -631,4 +674,19 @@ describe("Atlas Task card information allocation", () => {
     expect(statusName(container)).toBe("Group pending");
     expect(textOf(container, ".triage-body")).toContain("No executions in this group");
   });
+});
+
+it("weights all reported steps and refuses partial or invalid estimates", () => {
+  const steps = [1, 2, 3, 4, 5].map(index => ({ index, title: String(index), estimateMin: index,
+    status: index === 1 ? "done" as const : index === 2 ? "skipped" as const : "running" as const }));
+  expect(weightedPlan(steps, 5)?.ratio).toBe(3 / 15);
+  expect(weightedPlan(steps, 6)).toBeUndefined();
+  expect(weightedPlan([], 0)).toBeUndefined();
+  expect(weightedPlan([{ ...steps[0], estimateMin: 0 }], 1)).toBeUndefined();
+});
+
+it("switches overview and open-round detail only outside the balanced zoom range", () => {
+  expect([.5, .549, .55, 1, 1.15, 1.151, 1.3].map(densityFor)).toEqual([
+    "compact", "compact", "regular", "regular", "detail", "expanded", "expanded",
+  ]);
 });

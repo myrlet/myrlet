@@ -192,6 +192,8 @@ export interface Dependency {
   condition: DependencyCondition;
 }
 
+/** Older Hubs omit priority. Only the Hub decides claim order. */
+
 export interface TaskDefinition {
   /** The submitted kind, repeated from the record's `kind`. */
   kind: TaskKind;
@@ -200,6 +202,8 @@ export interface TaskDefinition {
   sourceTaskId: TaskId | null;
   dependencies: Dependency[];
   spaceId: SpaceId;
+  /** Optional readable per-Space handle (unique across non-terminal Tasks). */
+  handle?: string | null;
   /** Claim ordering priority; omitted on the wire means `normal`. */
   priority?: TaskPriority;
   tags: string[];
@@ -574,8 +578,10 @@ export interface SnapshotTaskSummaryFields {
   /** Dependencies that are not `finished`, so `held` has a visible reason. */
   blockedBy: BlockingDependency[];
   spaceId: SpaceId;
-  /** Claim ordering priority, always present on a summary. */
-  priority: TaskPriority;
+  /** Optional readable per-Space handle, unique across non-terminal Tasks. */
+  handle?: string | null;
+  /** Claim ordering priority; older Hubs may omit it. */
+  priority?: TaskPriority;
   title: string;
   createdAtMs: number;
   updatedAtMs: number;
@@ -1006,6 +1012,150 @@ export interface RemovePromptResponse {
 }
 
 /* --------------------------------------------------------------------- */
+/* Roles (static Task blueprints)                                         */
+/* --------------------------------------------------------------------- */
+
+/** Static Role blueprint returned by `GET /v1/roles` and `GET`/`PUT /v1/roles/{name}`. */
+export interface RoleRecord {
+  name: string;
+  description: string;
+  promptKey: string | null;
+  spaceId: SpaceId | null;
+  tags: string[];
+  routing: TaskRoutingHints;
+  execution: TaskExecutionHints;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface RoleListResponse {
+  roles: RoleRecord[];
+}
+
+/* --------------------------------------------------------------------- */
+/* Coordinator Documents & Space Board                                    */
+/* --------------------------------------------------------------------- */
+
+export type DocumentAuthor =
+  | { kind: "admin" }
+  | { kind: "worker"; workerId: WorkerId };
+
+/** Coordinator-only Markdown slot (`hub:memory`, `space:<id>:board`, `space:<id>:memory`). */
+export interface DocumentRecord {
+  id: string;
+  spaceId: SpaceId | null;
+  markdown: string;
+  revision: number;
+  updatedBy: DocumentAuthor | null;
+  updatedAtMs: number | null;
+}
+
+export interface PutDocumentRequest {
+  markdown: string;
+  expectedRevision: number;
+}
+
+export interface DocumentRevision {
+  revision: number;
+  markdown: string;
+  updatedBy: DocumentAuthor | null;
+  savedAtMs: number;
+}
+
+export interface DocumentRevisionsResponse {
+  revisions: DocumentRevision[];
+}
+
+/* --------------------------------------------------------------------- */
+/* Space Chat & Unified Messages                                          */
+/* --------------------------------------------------------------------- */
+
+export type MessageSenderKind = "task" | "owner" | "admin";
+export type MessageVisibility = "space" | "inbox_only";
+export type ChatDeliveryOutcome = "appended" | "skipped_finished" | "inbox" | "rate_limited" | "rejected";
+
+export interface ChatDelivery {
+  target: string;
+  outcome: ChatDeliveryOutcome;
+  requestId?: string | null;
+}
+
+/** Space Chat message row (`visibility === "space"`) from the unified `messages` table. */
+export interface SpaceMessage {
+  id: string;
+  spaceId: SpaceId;
+  senderKind: MessageSenderKind;
+  senderWorkerId?: WorkerId | null;
+  taskId?: TaskId | null;
+  markdown: string;
+  createdAtMs: number;
+  decision?: InboxDecision | null;
+  answer?: InboxAnswer | null;
+  withdrawnAtMs?: number | null;
+  mentions: string[];
+  deliveries: ChatDelivery[];
+  inInbox: boolean;
+  visibility: MessageVisibility;
+}
+
+export interface SpaceMessagesPage {
+  messages: SpaceMessage[];
+  nextCursor: string | null;
+}
+
+export interface PostSpaceMessageRequest {
+  markdown: string;
+}
+
+/* --------------------------------------------------------------------- */
+/* Standalone Schedules                                                   */
+/* --------------------------------------------------------------------- */
+
+/** Standalone Schedule record (`GET /v1/schedules`). */
+export interface ScheduleRecord {
+  id: string;
+  name: string;
+  enabled: boolean;
+  nextTriggerAtMs: number | null;
+  repeatEverySeconds: number | null;
+  createdByWorkerId: WorkerId | null;
+  createdAtMs: number;
+  updatedAtMs: number;
+  definition: Partial<TaskDefinition> & { title: string; prompt: string; spaceId?: SpaceId };
+}
+
+export interface ScheduleListResponse {
+  schedules: ScheduleRecord[];
+}
+
+export interface CreateScheduleRequest {
+  name: string;
+  definition: {
+    title: string;
+    prompt: string;
+    spaceId?: SpaceId;
+    role?: string;
+    handle?: string;
+    tags?: string[];
+  };
+  nextTriggerAtMs: number | null;
+  repeatEverySeconds?: number | null;
+  enabled?: boolean;
+}
+
+export interface UpdateScheduleRequest {
+  name?: string;
+  enabled?: boolean;
+  nextTriggerAtMs?: number | null;
+  repeatEverySeconds?: number | null;
+}
+
+export interface DeleteScheduleResponse {
+  id: string;
+  removed: true;
+}
+
+/* --------------------------------------------------------------------- */
 /* Task commands                                                          */
 /* --------------------------------------------------------------------- */
 
@@ -1055,6 +1205,8 @@ export interface ErrorResponse {
   /** Present only on a permission-tier denial. */
   requiredTier?: PermissionTier | "admin";
   currentTier?: PermissionTier | "admin";
+  /** Present on a Document optimistic-locking `409 Conflict`. */
+  revision?: number;
 }
 
 /** One newly issued per-device Admin CLI credential; the secret is returned once. */

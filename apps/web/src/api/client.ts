@@ -16,26 +16,38 @@ import type {
   CreateCapabilityResponse,
   CreateEnrollmentCodeRequest,
   CreateEnrollmentCodeResponse,
+  CreateScheduleRequest,
   CreateSpaceRequest,
+  DeleteScheduleResponse,
   DeleteSpaceGrantResponse,
   DeleteSpaceResponse,
+  DocumentRecord,
+  DocumentRevisionsResponse,
   GlobalSnapshot,
   InboxMessage,
   InboxPage,
   InboxSummaryPage,
+  PostSpaceMessageRequest,
   PromptListResponse,
   PromptRecord,
+  PutDocumentRequest,
   PutSpaceGrantRequest,
   RemoveCapabilityResponse,
   RemovePromptResponse,
+  RoleListResponse,
+  RoleRecord,
   RotateWorkerResponse,
   RoundDetail,
   RoundPage,
+  ScheduleListResponse,
+  ScheduleRecord,
   SecurityTrustSettings,
   Space,
   SpaceGrant,
   SpaceGrantList,
   SpaceListResponse,
+  SpaceMessage,
+  SpaceMessagesPage,
   TaskEligibility,
   TaskActivityResponse,
   TaskListResponse,
@@ -43,6 +55,7 @@ import type {
   TaskTreeDirection,
   TaskTreeResponse,
   UpdatePromptRequest,
+  UpdateScheduleRequest,
   UpdateSecurityTrustRequest,
   UpdateSpaceRequest,
   WorkerDetail,
@@ -462,6 +475,122 @@ export class HubClient {
       "DELETE",
       `/v1/admin/credentials/${encodeURIComponent(credentialId)}`,
     );
+  }
+
+  /* ------------------------------- Roles ------------------------------- */
+
+  /** List all static Role blueprints, name-ordered. */
+  async listRoles(signal?: AbortSignal): Promise<RoleListResponse> {
+    return this.request<RoleListResponse>("GET", "/v1/roles", { signal });
+  }
+
+  /** Read one Role blueprint by canonical slug. */
+  async getRole(name: string, signal?: AbortSignal): Promise<RoleRecord> {
+    return this.request<RoleRecord>("GET", `/v1/roles/${encodeURIComponent(name)}`, { signal });
+  }
+
+  /* ----------------------- Coordinator Documents ----------------------- */
+
+  /** Read a coordinator document (`hub:memory`, `space:<id>:board`, `space:<id>:memory`). */
+  async getDocument(id: string, signal?: AbortSignal): Promise<DocumentRecord> {
+    return this.request<DocumentRecord>("GET", `/v1/documents/${encodeURIComponent(id)}`, { signal });
+  }
+
+  /** Replace a coordinator document with optimistic locking (`expectedRevision`). */
+  async putDocument(id: string, request: PutDocumentRequest, signal?: AbortSignal): Promise<DocumentRecord> {
+    return this.request<DocumentRecord>("PUT", `/v1/documents/${encodeURIComponent(id)}`, {
+      body: request,
+      signal,
+    });
+  }
+
+  /** List up to five retained prior revisions for a coordinator document. */
+  async listDocumentRevisions(
+    id: string,
+    revision?: number,
+    signal?: AbortSignal,
+  ): Promise<DocumentRevisionsResponse> {
+    return this.request<DocumentRevisionsResponse>(
+      "GET",
+      `/v1/documents/${encodeURIComponent(id)}/revisions`,
+      { query: { revision }, signal },
+    );
+  }
+
+  /* ----------------------------- Space Chat ---------------------------- */
+
+  /** List bounded Space Chat messages (`visibility = 'space'`), newest first. */
+  async listSpaceMessages(
+    spaceId: string,
+    before: string | null = null,
+    signal?: AbortSignal,
+    limit = 30,
+  ): Promise<SpaceMessagesPage> {
+    return this.request<SpaceMessagesPage>(
+      "GET",
+      `/v1/spaces/${encodeURIComponent(spaceId)}/messages`,
+      { query: { before: before ?? undefined, limit }, signal },
+    );
+  }
+
+  /** Post a standalone Admin message to Space Chat with optional `@mention` routing. */
+  async postSpaceMessage(
+    spaceId: string,
+    request: PostSpaceMessageRequest,
+    idempotencyKey: string,
+    signal?: AbortSignal,
+  ): Promise<SpaceMessage> {
+    return this.request<SpaceMessage>(
+      "POST",
+      `/v1/spaces/${encodeURIComponent(spaceId)}/messages`,
+      { body: request, idempotencyKey, signal },
+    );
+  }
+
+  /* ----------------------------- Schedules ----------------------------- */
+
+  /** List all standalone Schedules (Owner/Admin). */
+  async listSchedules(signal?: AbortSignal): Promise<ScheduleListResponse> {
+    return this.request<ScheduleListResponse>("GET", "/v1/schedules", { signal });
+  }
+
+  /** Create a standalone Schedule (`Idempotency-Key` required). */
+  async createSchedule(
+    request: CreateScheduleRequest,
+    idempotencyKey: string,
+    signal?: AbortSignal,
+  ): Promise<ScheduleRecord> {
+    return this.request<ScheduleRecord>("POST", "/v1/schedules", {
+      body: request,
+      idempotencyKey,
+      signal,
+    });
+  }
+
+  /** Update a standalone Schedule (`Idempotency-Key` required). */
+  async updateSchedule(
+    id: string,
+    request: UpdateScheduleRequest,
+    idempotencyKey: string,
+    signal?: AbortSignal,
+  ): Promise<ScheduleRecord> {
+    return this.request<ScheduleRecord>("PATCH", `/v1/schedules/${encodeURIComponent(id)}`, {
+      body: request,
+      idempotencyKey,
+      signal,
+    });
+  }
+
+  /** Delete a standalone Schedule (`Idempotency-Key` required). */
+  async deleteSchedule(
+    id: string,
+    idempotencyKey: string,
+    signal?: AbortSignal,
+  ): Promise<DeleteScheduleResponse> {
+    return this.request<DeleteScheduleResponse>("DELETE", `/v1/schedules/${encodeURIComponent(id)}`, {
+      idempotencyKey,
+      signal,
+    });
   }
 
   /* -------------------------------- SSE -------------------------------- */

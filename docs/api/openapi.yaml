@@ -20,6 +20,9 @@ tags:
     name: "Operations"
     description: "Snapshots, statistics, Prometheus metrics, and live invalidation streams."
   -
+    name: "Search"
+    description: "Read-only full-text search over Tasks, Space Chat messages, and Coordinator Documents."
+  -
     name: "Tasks"
     description: "Task submission, reads, coordination, control, Rounds, Activity, and archives."
   -
@@ -1487,6 +1490,71 @@ paths:
           "$ref": "#/components/responses/RequestTimeout"
         "409":
           "$ref": "#/components/responses/Conflict"
+        "500":
+          "$ref": "#/components/responses/InternalServerError"
+        "503":
+          "$ref": "#/components/responses/ServiceUnavailable"
+  "/v1/search":
+    get:
+      tags:
+        - "Search"
+      summary: "Search Tasks, Space Chat messages, and Coordinator Documents"
+      description: "Read-only full-text search over Task titles and Results, Space Chat messages, and Coordinator Documents. Owner/Admin search all indexed resources; a Worker credential sees only Tasks it may read (readable Space or its own claim), only messages in readable Spaces, and no Coordinator Documents. A Worker requesting `kind=doc` receives `403 Forbidden`. Results carry a highlighted snippet, kind, ID, Space, and timestamp."
+      operationId: "search"
+      security:
+        -
+          bearerAuth: []
+        -
+          adminCookie: []
+      parameters:
+        -
+          name: "kind"
+          in: "query"
+          description: "Restrict results to one indexed kind."
+          schema:
+            "$ref": "#/components/schemas/SearchKind"
+        -
+          name: "limit"
+          in: "query"
+          description: "Maximum number of results, 1-100 (default 20)."
+          schema:
+            type: "integer"
+            format: "int64"
+            minimum: 1
+            maximum: 100
+            default: 20
+        -
+          name: "q"
+          in: "query"
+          description: "Search query; whitespace-separated terms are ANDed, 1-256 UTF-8 bytes."
+          required: true
+          schema:
+            type: "string"
+            minLength: 1
+            maxLength: 256
+        -
+          name: "spaceId"
+          in: "query"
+          description: "Restrict results to one Space."
+          schema:
+            "$ref": "#/components/schemas/SpaceId"
+      responses:
+        "200":
+          description: "The request succeeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/SearchResponse"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "408":
+          "$ref": "#/components/responses/RequestTimeout"
         "500":
           "$ref": "#/components/responses/InternalServerError"
         "503":
@@ -6568,6 +6636,46 @@ components:
           type: "array"
           items:
             "$ref": "#/components/schemas/Schedule"
+    SearchKind:
+      type: "string"
+      enum:
+        - "task"
+        - "message"
+        - "doc"
+      description: "Indexed resource family."
+    SearchResponse:
+      type: "object"
+      required:
+        - "results"
+      properties:
+        results:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/SearchResult"
+    SearchResult:
+      type: "object"
+      required:
+        - "kind"
+        - "id"
+        - "spaceId"
+        - "snippet"
+        - "timestampMs"
+      properties:
+        kind:
+          "$ref": "#/components/schemas/SearchKind"
+        id:
+          type: "string"
+        spaceId:
+          oneOf:
+            -
+              "$ref": "#/components/schemas/SpaceId"
+            -
+              type: "null"
+        snippet:
+          type: "string"
+        timestampMs:
+          type: "integer"
+          format: "int64"
     SecurityTrustSettings:
       type: "object"
       required:

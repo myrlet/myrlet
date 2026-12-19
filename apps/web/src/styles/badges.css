@@ -223,34 +223,16 @@
   flex: none;
   align-items: center;
   gap: .3em;
-  height: 1.75em;
-  padding-inline: .45em .65em;
-  border-radius: var(--radius-md);
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1;
   white-space: nowrap;
 }
-.task-card-status .status-icon { width: 1.3em; height: 1.3em; }
-.task-card-status[data-status="draft"] { color: var(--status-draft-fg); background: var(--status-draft-bg); }
-.task-card-status[data-status="held"] {
-  color: var(--atlas-held-ink);
-  background: color-mix(in srgb, var(--atlas-queued-amber) 12%, transparent);
-}
-.task-card-status[data-status="queued"] { color: var(--status-queued-fg); background: var(--status-queued-bg); }
-.task-card-status[data-status="starting"] { color: var(--status-starting-fg); background: var(--status-starting-bg); }
-.task-card-status[data-status="running"] {
-  color: var(--status-running-fg);
-  background: var(--status-running-bg);
-}
-/* An offline observation or derived group is distinct from an executing Task. */
-.task-card-status[data-status="running"][data-kind="execution"]:not([data-stale]) {
-  color: var(--task-surface);
-  background: var(--status-running-fg);
-}
-.task-card-status[data-status="idle"] {
-  color: var(--status-idle-fg);
-  background: color-mix(in srgb, currentColor 12%, transparent);
-}
-.task-card-status[data-status="closing"] { color: var(--status-closing-fg); background: var(--status-closing-bg); }
-.task-card-status[data-status="finished"] { color: var(--status-finished-fg); padding-inline: 0; }
-.task-card-status[data-status="failed"], .task-card-status[data-status="cancelled"] { color: var(--status-cancelled-fg); background: var(--status-cancelled-bg); }
+.task-card-status .status-icon { width: 1.2em; height: 1.2em; }
+.task-card-status[data-status="draft"] { color: var(--status-draft-fg); }
+.task-card-status[data-status="held"], .task-card-status[data-status="queued"] { color: var(--status-queued-fg); }
+.task-card-status[data-status="starting"] { color: var(--status-starting-fg); }
+.task-card-status[data-status="running"] { color: var(--status-running-fg); }
+.task-card-status[data-status="idle"] { color: var(--status-idle-fg); }
+.task-card-status[data-status="closing"] { color: var(--status-closing-fg); }
+.task-card-status[data-status="finished"] { color: var(--status-finished-fg); }
+.task-card-status[data-status="failed"], .task-card-status[data-status="cancelled"] { color: var(--status-cancelled-fg); }

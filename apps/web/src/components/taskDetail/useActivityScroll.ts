@@ -54,14 +54,15 @@ function restorePosition(port: HTMLElement, controls: HTMLElement, list: HTMLEle
 
 /** The live end is a position, not a one-shot scroll to a cached pixel offset. */
 export function useActivityScroll(
-  taskId: string, activity: TaskActivityState, focusSeq: number | null, cache: ActivityUiCache,
-  filter: ActivityFilter, query: string,
+  viewKey: string, activity: TaskActivityState, focusSeq: number | null, cache: ActivityUiCache,
+  filter: ActivityFilter, query: string, embedded: boolean,
 ) {
   const controlsRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
-  const initialScroll = useRef(cache.read(taskId)?.position);
-  const pinned = useRef(focusSeq === null && (initialScroll.current == null || initialScroll.current === "end"));
+  // Round history owns the surrounding report's initial position and scroll restoration.
+  const initialScroll = useRef(embedded ? undefined : cache.read(viewKey)?.position);
+  const pinned = useRef(!embedded && focusSeq === null && (initialScroll.current == null || initialScroll.current === "end"));
   const [following, setFollowing] = useState(pinned.current);
   const [offscreenNewCount, setOffscreenNewCount] = useState(0);
   const seenMax = useRef<number | null>(null);
@@ -84,32 +85,41 @@ export function useActivityScroll(
     target.scrollIntoView({ block: "center", behavior: immediate || expanded ? "auto" : "smooth" });
   }
 
+  // Switching filters remounts the round disclosures. Keep the target anchored
+  // through offscreen row measurement until the user takes over scrolling.
+  const locateEvent = useCallback((row: HTMLElement, immediate: boolean) => {
+    const target = row.querySelector<HTMLElement>(":scope > .log-line") ?? row;
+    jumpTarget.current = target;
+    follow(false);
+    target.scrollIntoView?.({ block: "center", behavior: immediate ? "auto" : "smooth" });
+  }, [follow]);
+
   // A short filtered list can clamp scrollTop before a scroll event arrives.
   // Save the unsearched view before React replaces the rows.
   const changing = useRef(false);
   const beforeFilter = useCallback(() => {
     const port = scrollport(controlsRef.current);
-    const state = cache.read(taskId);
+    const state = cache.read(viewKey);
     if (port && controlsRef.current && state && !query.trim()) {
       const saved = pinned.current && atEnd(port) ? "end" : capturePosition(port, controlsRef.current, listRef.current);
-      cache.write(taskId, { ...state, positions: { ...state.positions, [filter]: saved } });
+      cache.write(viewKey, { ...state, positions: { ...state.positions, [filter]: saved } });
     }
     changing.current = true;
     setOffscreenNewCount(0);
     pauseFollow();
-  }, [cache, taskId, filter, query, pauseFollow]);
+  }, [cache, viewKey, filter, query, pauseFollow]);
   useLayoutEffect(() => {
     if (!changing.current) return;
     changing.current = false;
     const controls = controlsRef.current;
     const port = scrollport(controls);
     if (!port || !controls) return;
-    const state = cache.read(taskId);
+    const state = cache.read(viewKey);
     const position = query.trim() ? "top" : state?.positions?.[filter] ?? "top";
     follow(position === "end");
     restorePosition(port, controls, listRef.current, position);
-    if (state) cache.write(taskId, { ...state, position });
-  }, [cache, taskId, filter, query, follow]);
+    if (state) cache.write(viewKey, { ...state, position });
+  }, [cache, viewKey, filter, query, follow]);
 
   // A page can land before the preceding scroll event is delivered. Pin in
   // the same commit so that event never sees a stale bottom offset.
@@ -202,10 +212,10 @@ export function useActivityScroll(
       if (container !== current || container !== event.currentTarget || width !== reader.offsetWidth) return;
       // Shrinking to an empty search must not opt back into live following.
       const end = !!listRef.current && atEnd(container);
-      follow(end);
+      follow(end && !jumpTarget.current);
       position = remember();
-      const state = cache.read(taskId);
-      if (state) cache.write(taskId, { ...state, position });
+      const state = cache.read(viewKey);
+      if (state) cache.write(viewKey, { ...state, position });
     };
     const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
       const next = scrollport(controls);
@@ -243,7 +253,7 @@ export function useActivityScroll(
       reader?.removeEventListener("scroll", onScroll);
       split?.removeEventListener("scroll", onScroll);
     };
-  }, [cache, focusSeq, follow, hasItems, taskId]);
+  }, [cache, focusSeq, follow, hasItems, viewKey]);
 
   useEffect(() => {
     if (lastSeq == null) return;
@@ -290,6 +300,6 @@ export function useActivityScroll(
   }
   return {
     listRef, controlsRef, sentinelRef, following, offscreenNewCount,
-    goToTop, goToBottom, revealEvent, pauseFollow, toggleSection, beforeFilter, beforeBulkToggle, beforeRowToggle,
+    goToTop, goToBottom, revealEvent, locateEvent, pauseFollow, toggleSection, beforeFilter, beforeBulkToggle, beforeRowToggle,
   };
 }

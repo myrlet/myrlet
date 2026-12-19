@@ -16,6 +16,7 @@ import { isTaskTerminal } from "../../model/taskState";
 import type { SpatialGroup, StandaloneZone } from "../spatialLayout";
 import { FRAME_RIGHT_GUTTER, GROUP_HEADER_HEIGHT, GROUP_PADDING, STANDALONE_HEADER_HEIGHT } from "../spatialLayout";
 import {
+  FINISHED_HEIGHT,
   NODE_HEIGHT,
   NODE_HEIGHT_COMPACT,
   NODE_WIDTH,
@@ -111,6 +112,7 @@ export function projectedCardHeight(
   state: TaskState,
   metrics: AtlasCardMetrics,
 ): number {
+  if (state.kind === "execution" && state.status === "finished") return Math.min(metrics.compactHeight, FINISHED_HEIGHT);
   return isTaskTerminal(state)
     ? metrics.compactHeight
     : metrics.standardHeight;

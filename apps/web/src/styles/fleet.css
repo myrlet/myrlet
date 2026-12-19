@@ -1,5 +1,5 @@
 .workspace-bar .fleet-trigger {
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   gap: 5px;
   white-space: nowrap;
 }
@@ -114,11 +114,13 @@
   .worker-cluster .worker-cluster-bar { order: 1; flex-basis: 100%; max-width: none; }
 }
 .worker-sections {
+  background: var(--workspace-dots) 0 0 / 24px 24px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: var(--space-4) clamp(16px, 2.5vw, 28px) var(--space-8);
+  padding: 0 clamp(16px, 2.5vw, 28px) 24px;
+  scroll-padding-block: var(--space-4);
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
 }
@@ -132,9 +134,9 @@
 }
 .worker-staging-bar,
 .worker-section {
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-xl);
-  background: var(--bg-surface);
+  background: var(--workspace-tint);
   overflow: hidden;
 }
 .worker-staging-bar:focus-visible,
@@ -147,8 +149,8 @@
   justify-content: space-between;
   gap: var(--space-3);
   width: 100%;
-  min-height: 44px;
-  padding: 9px 14px;
+  min-height: 36px;
+  padding: 6px 0;
   background: transparent;
   border: 0;
   color: var(--text-secondary);
@@ -321,13 +323,16 @@
   flex-direction: column;
   gap: 10px;
   padding: 12px 14px 14px;
-  background: var(--bg-canvas);
 }
 .worker-task-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
   gap: 12px;
   align-items: stretch;
+}
+/* A four-slot Worker fits in one row on a wide canvas, even with Timeline open. */
+.worker-section-body .worker-task-grid:has(> :nth-child(4)) {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
 }
 .worker-task-grid .slot-task-card {
   --atlas-zoom: 1;
@@ -796,7 +801,7 @@
     display: none;
   }
   .worker-sections {
-    padding: var(--space-3) 12px var(--space-6);
+    padding: var(--space-3) 12px 24px;
   }
   .lane-identity {
     min-width: 0;
@@ -812,23 +817,7 @@
     gap: 6px;
   }
 }
-@media (max-width: 540px) {
-  .workspace-bar .workspace-brand,
-  .workspace-bar .workspace-nav-slash,
-  .workspace-bar .mode-switch-list > span {
-    display: none;
-  }
-  .workspace-bar .workspace-bar-right {
-    gap: 3px;
-  }
-  .workspace-bar .workspace-bar-action {
-    padding-inline: 5px;
-  }
-  .workspace-bar :is(.mode-switch-btn, .icon-button, .fleet-trigger, .space-picker-trigger) {
-    min-height: 44px;
-    min-width: 44px;
-  }
-}
+
 .workspace-bar :is(.mode-switch-btn, .fleet-trigger, .space-picker-trigger) {
   line-height: 16px;
 }
@@ -917,32 +906,20 @@
 .fleet-main .worker-claim + .worker-claim {border-top: 1px solid var(--border-subtle);}
 .fleet-main .worker-backend-row {padding-inline:5px;}
 .fleet-slot-actions {
-  flex: 1 1 max-content;
-  display: flex;
-  min-width: 0;
-  gap: 2px;
-  align-items: center;
-}
-.fleet-slot-actions > * {
   display: grid;
-  align-items: center;
-  min-width: 0;
-  flex: 1 1 var(--control-compact);
-  width: var(--control-compact);
-  height: var(--control-compact);
-  padding: 0;
-  border: 0;
-  background: none;
+  width: 100%;
+  grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
+  gap: 10px;
 }
-.fleet-slot-actions > *::before { content: ""; height: 6px; background: var(--border-default); border-radius: var(--radius-xs); }
-.fleet-slot-actions > [data-busy]::before { background: currentColor; }
-.fleet-slot-actions button { cursor: pointer; }
-@media (prefers-reduced-motion: no-preference) {
-  .fleet-slot-actions button::before { transition: transform var(--duration-fast) var(--ease-out); }
+.fleet-slot-actions > span { border-bottom: 1px dashed var(--border-default); }
+.fleet-slot-actions button {
+  display: grid; gap: 5px; align-content: start; min-height: 32px; padding: 3px 0;
+  font-size: var(--type-fact); font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+  text-align: left; background: none; border: 0; cursor: pointer;
 }
-@media (hover: hover) and (pointer: fine) {
-  .fleet-slot-actions button:hover::before { transform: scaleY(1.5); }
-}
+.fleet-slot-actions button:hover { background: var(--bg-hover); }
+.fleet-slot-actions i { height: 3px; background: var(--border-subtle); }
+.fleet-slot-actions b { display: block; height: 100%; background: currentColor; }
 .fleet-strip {flex-wrap:wrap;gap:6px 12px;}
 
 
@@ -970,3 +947,23 @@
   flex: 1 1 auto;
   min-width: 0;
 }
+
+/* Worker lanes use a hairline header and one row of task entities. */
+.worker-staging-bar, .worker-section { border: 0; border-top: 1px solid var(--border-subtle); border-radius: 0; background: transparent; }
+.worker-section-body { padding-inline: 0; background: transparent; }
+.worker-lane-header { padding: 8px 0; min-height: 40px; }
+.worker-sections-inner:has(.worker-staging-bar:not([data-open])) { gap: 0; }
+.worker-task-grid { padding-inline: 0; }
+
+/* Timeline owns the worker history summary. Keep the lane list as a quiet hairline navigation. */
+.lane-navigation { display: none; }
+.worker-card .triage-note { display: none; }
+.worker-card .triage-title { max-width: 100%; }
+.worker-card .triage-footer { border-top: 1px solid var(--border-subtle); padding-top: 8px; }
+.worker-section-body { padding-block: 14px 0; }
+.worker-section { margin-bottom: 14px; border: 0; overflow: visible; }
+.worker-section:last-child { margin-bottom: 0; }
+.worker-staging-title .lane-count, .worker-lane-header :is(.lane-count, .lane-scope) { padding: 0; background: transparent; border: 0; }
+.worker-slots-view .slot-task-card:is([data-status="idle"], [data-status="held"], [data-status="queued"]) { background: transparent; box-shadow: none; }
+
+.worker-slots-view > .worker-cluster { border-bottom: 1px solid var(--border-subtle); background: transparent; }

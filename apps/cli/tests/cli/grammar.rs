@@ -19,6 +19,8 @@ fn label(command: &Command) -> &'static str {
     match command {
         Command::Help(_) => "help",
         Command::Version => "version",
+        Command::Doctor => "doctor",
+        Command::Completions(_) => "completions",
         Command::Mcp => "mcp",
         Command::CheckConfig => "check config",
         Command::Pair { .. } => "pair",
@@ -97,6 +99,7 @@ fn label(command: &Command) -> &'static str {
         Command::Watch { .. } => "watch",
         Command::Stats { usage: false, .. } => "stats",
         Command::Stats { usage: true, .. } => "stats --usage",
+        Command::Search { .. } => "search",
         Command::Auth(AuthCommand::Login { .. }) => "login",
         Command::Auth(AuthCommand::Logout) => "logout",
         Command::Auth(AuthCommand::Whoami) => "whoami",
@@ -130,6 +133,10 @@ fn every_command_parses_to_its_operation() {
     let cases: &[(&[&str], &str)] = &[
         (&["mcp"], "mcp"),
         (&["version"], "version"),
+        (&["doctor"], "doctor"),
+        (&["completions", "bash"], "completions"),
+        (&["completions", "zsh"], "completions"),
+        (&["completions", "fish"], "completions"),
         (&["--version"], "version"),
         (&["-V"], "version"),
         (&["list", "tasks"], "list tasks"),
@@ -409,6 +416,13 @@ fn every_command_parses_to_its_operation() {
         (
             &["stats", "--usage", "--space", "ops", "--since", "24h"],
             "stats --usage",
+        ),
+        (&["search", "nebula"], "search"),
+        (
+            &[
+                "search", "nebula", "--space", "general", "--kind", "doc", "--limit", "5",
+            ],
+            "search",
         ),
         (&["context", "R1DX502S605EFK24"], "context"),
         (&["progress", "R1DX502S605EFK24"], "progress"),

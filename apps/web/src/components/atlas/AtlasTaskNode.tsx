@@ -2,7 +2,10 @@
 
 import { memo, useMemo } from "react";
 
-import { TaskCard, taskCardAriaParts } from "../TaskCard";
+import { CircleCheck, CircleX, ZoomIn, ZoomOut } from "lucide-react";
+import { Tooltip } from "../../shared/ui/Tooltip";
+import { CardPullRequests } from "../CardOutputs";
+import { CardCopy, PriorityMark, TaskCard, taskCardAriaParts } from "../TaskCard";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { formatCount, slotLabel } from "../../format";
 import { isLiveState } from "../../model/taskState";
@@ -63,7 +66,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   const resolvedWidth = cardWidth ?? NODE_WIDTH;
   const cardHeight = cardHeightProp ?? nodeHeightFor(task);
   const presentation = useTaskPresentation(task, worker);
-  const { observeCard } = useTaskCardFacts();
+  const { observeCard, factsById } = useTaskCardFacts();
   // Crossing the reading threshold changes demand even without an intersection change.
   const expanded = density === "expanded" && !filteredOut;
   const observe = useMemo(() => expanded ? (node: HTMLElement | null) => observeCard?.(node) : observeCard,
@@ -87,9 +90,28 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
     slotLabel: slot,
   });
 
+  const finished = execution && task.status === "finished";
+  const facts = factsById.get(task.id);
+  const failed = facts?.failed && facts.updatedAtMs >= task.updatedAtMs;
+  const outcome = failed ? "failed" : presentation.signal.tone === "blocked" ? "blocked" : finished ? "done" : undefined;
+  const Marker = failed ? CircleX : CircleCheck;
+  const Zoom = props.onFit ? ZoomOut : ZoomIn;
+  const zoom = props.onFit ?? (props.onZoom ? () => props.onZoom?.(task.id, x + resolvedWidth / 2, y + cardHeight / 2) : undefined);
+  if (failed) accessibleParts.push("Failed run");
+  if (finished) {
+    const { duration, progress, activeTime } = presentation;
+    if (duration) accessibleParts.push(duration);
+    if (activeTime !== "—" && activeTime !== duration) accessibleParts.push(`${activeTime} active`);
+    if (progress.knownSteps) accessibleParts.push(`${progress.completedSteps}/${progress.knownSteps} steps`);
+  }
+  const open = (
+    <button type="button" className="triage-open" disabled={filteredOut}
+      aria-label={accessibleParts.join(" — ")} aria-pressed={selected} />
+  );
   const commonProps = {
+    "data-outcome": outcome,
     "data-related": relatedToSelection || undefined,
-    className: "atlas-node flex flex-col overflow-hidden rounded-card bg-card text-ink",
+    className: "atlas-node flex flex-col overflow-hidden rounded-card text-ink",
     "data-task-id": task.id,
     "data-status": task.status,
     "data-kind": task.kind,
@@ -123,16 +145,27 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
 
   return (
     <div {...commonProps} ref={execution ? observe : undefined} inert={filteredOut || undefined}>
-      <button
-        type="button"
-        className="triage-open"
-        disabled={filteredOut}
-        aria-label={accessibleParts.join(" — ")}
-        aria-pressed={selected}
-      />
-      <TaskCard tileSize={props.tileSize} presentation={presentation} summaryOnly={props.summaryOnly} density={density}
-        zoomed={!!props.onFit}
-        onZoom={props.onFit ?? (props.onZoom ? () => props.onZoom?.(task.id, x + resolvedWidth / 2, y + cardHeight / 2) : undefined)} />
+      {finished ? <>
+        <Tooltip label={<span className="atlas-outcome-tip">{accessibleParts.join(" · ")}</span>}>{open}</Tooltip>
+        <div className="atlas-outcome-title">
+          <Marker role="img" aria-label={failed ? "Failed" : "Finished"} />
+          <span className="triage-title"><PriorityMark priority={presentation.priority} />{failed && <strong>Failed · </strong>}{presentation.title}</span>
+        </div>
+        <div className="triage-footer atlas-outcome-footer">
+          <CardCopy id={task.id} handle={presentation.handle} />
+          <CardPullRequests links={presentation.links} limit={1} />
+          <span className="atlas-outcome-time" title={presentation.relativeTime}>
+            <span className="age-long">{presentation.relativeTime}</span>
+            <span className="age-short">{presentation.relativeTime.replace(/ ago$/, "").replace("just now", "now")}</span>
+          </span>
+          {zoom && <button type="button" className="atlas-outcome-zoom" aria-label={props.onFit ? "Fit overview" : `Zoom to ${presentation.title}`}
+            onClick={event => { event.stopPropagation(); zoom(); }}><Zoom size={16} aria-hidden /></button>}
+        </div>
+      </> : <>
+        {open}
+        <TaskCard tileSize={props.tileSize} presentation={presentation} summaryOnly={props.summaryOnly} density={density}
+          zoomed={!!props.onFit} onZoom={zoom} />
+      </>}
       {relatedToSelection ? <span className="visually-hidden">Related to the selected Task</span> : null}
       {task.kind === "execution" && task.status === "cancelled" ? (
         <span className="atlas-cancel-label visually-hidden">

@@ -1,0 +1,10 @@
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":false}}}
+{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1","models":{"currentModelId":"claude-acp-model"}}}
+{"jsonrpc":"2.0","method":"_auth/status_update","params":{"status":"authenticated"}}
+{"jsonrpc":"2.0","method":"auth/status_update","params":{"status":"authenticated"}}
+{"jsonrpc":"2.0","method":"quota/status_update","params":{"remaining":1000}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","messageId":"claude-msg-1","content":{"type":"text","text":"Let me read it."}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"tool-1","title":"Read","kind":"read","status":"in_progress","rawInput":{"path":"/tmp/config.toml"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tool-1","title":"/tmp/config.toml","status":"completed","rawOutput":"mode = \"safe\""}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","messageId":"claude-msg-2","content":{"type":"text","text":"The config is safe."}}}}
+{"jsonrpc":"2.0","id":5,"result":{"stopReason":"end_turn","usage":{"inputTokens":50,"outputTokens":10,"cachedReadTokens":20,"cachedWriteTokens":0}}}

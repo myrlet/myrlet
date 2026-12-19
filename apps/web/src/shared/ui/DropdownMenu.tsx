@@ -1,5 +1,5 @@
 import { Menu } from "@base-ui/react/menu";
-import type { ReactElement, ReactNode } from "react";
+import type { ComponentProps, ReactElement, ReactNode } from "react";
 
 export function DropdownMenu({
   label,
@@ -20,7 +20,7 @@ export function DropdownMenu({
   matchWidth?: boolean;
   onOpenChange?: (open: boolean) => void;
   onOpenChangeComplete?: (open: boolean) => void;
-  finalFocus?: () => boolean;
+  finalFocus?: ComponentProps<typeof Menu.Popup>["finalFocus"];
 }) {
   return (
     <Menu.Root modal={false} onOpenChange={onOpenChange} onOpenChangeComplete={onOpenChangeComplete}>

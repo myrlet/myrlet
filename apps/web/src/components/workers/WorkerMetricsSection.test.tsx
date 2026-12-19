@@ -2,6 +2,8 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { WorkerSamples } from "../../state/WorkerSamples";
+import { diskWarning } from "../../model/workerMetrics";
 import { makeWorker } from "../../test/fixtures";
 import { WorkerMetricsSection } from "./WorkerMetricsSection";
 
@@ -79,4 +81,24 @@ describe("WorkerMetricsSection", () => {
     expect(screen.getByText("Disk I/O")).toBeTruthy();
     expect(screen.getByText("Write 0 B/s")).toBeTruthy();
   });
+});
+
+it("plots distinct samples only, drops history on reset, and omits a memory gauge without capacity", () => {
+  const session = {};
+  function panel(seq: number) {
+    const latest = { ...SAMPLE, sampleSeq: seq, sampledAtMs: seq * 1000, memory: { ...SAMPLE.memory, capacityBytes: null } };
+    const worker = makeWorker("dev", { online: true, metrics: { latest, freshness: "fresh" } });
+    return <WorkerSamples workers={[worker]} session={session}><WorkerMetricsSection worker={worker} online /></WorkerSamples>;
+  }
+  const view = render(panel(1));
+  view.rerender(panel(1));
+  expect(view.container.querySelectorAll("polyline")).toHaveLength(0);
+  expect(screen.getByText("1 GiB").parentElement?.textContent).toBe("1 GiB used");
+  expect(view.container.querySelectorAll(".worker-metric-bar")).toHaveLength(2);
+  view.rerender(panel(2));
+  expect(view.container.querySelectorAll("polyline")).toHaveLength(3);
+  view.rerender(panel(1));
+  expect(view.container.querySelectorAll("polyline")).toHaveLength(0);
+  expect([35, 34, 20, 19, null].map(availableBytes => diskWarning({ ...SAMPLE.disk, totalBytes: 100, availableBytes })))
+    .toEqual([undefined, "warning", "warning", "critical", undefined]);
 });

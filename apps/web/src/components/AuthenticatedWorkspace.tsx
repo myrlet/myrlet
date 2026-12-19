@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { DispatchProvider } from "../state/DispatchContext";
+import { useSpaceFeed } from "../state/useSpaceFeed";
+import { DispatchNotices } from "./workspace/DispatchNotices";
 import { ALL_TASKS } from "../model/taskSpaces";
 import { TaskCardFactsProvider } from "../state/TaskCardFacts";
 import { ActivityUiCacheProvider } from "../state/ActivityUiCacheContext";
@@ -15,6 +18,10 @@ import { useInbox } from "../state/useInbox";
 import { InboxWorkbench } from "./InboxWorkbench";
 import { TaskWorkbench } from "./TaskWorkbench";
 import { PromptsModal } from "./prompts/PromptsModal";
+import { RolesModal } from "./roles/RolesModal";
+import { SchedulesModal } from "./schedules/SchedulesModal";
+import { DocumentsModal } from "./documents/DocumentsModal";
+import { SpaceChatWorkbench } from "./chat/SpaceChatWorkbench";
 import { ShortcutsModal } from "./ShortcutsModal";
 
 import type { TaskGraphControls } from "./TaskGraphView";
@@ -46,10 +53,16 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const [inspection, setInspection] = useState<typeof reading>(null);
   const inspectingTask = !!inspection && (reading === inspection || fromWorkers || surface === "workers");
   const fromInbox = reading?.origin === "Inbox" || (inspectingTask && inspection?.origin === "Inbox");
+  const readOnly = !!document.querySelector('meta[name="myrlet-read-only"][content="true"]');
+  const canWrite = !readOnly && hub.adminAuthorization === "confirmed" && hub.connection === "connected";
+  const inboxMessageId = useWorkspaceStore(s => s.surface?.kind === "inbox" ? s.surface.messageId : undefined);
   const inboxEnabled = hub.adminAuthorization === "confirmed";
   const inboxOpen = surface === "inbox" || fromInbox;
-  const inbox = useInbox(inboxEnabled ? hub.clientRef.current : null, hub.inboxRevision, inboxOpen, hub.failSession);
+  const chatOpen = surface === "chat";
+  const inbox = useInbox(inboxEnabled ? hub.clientRef.current : null, hub.inboxRevision, inboxOpen, hub.failSession, inboxMessageId);
   const inboxTriggerRef = useRef<HTMLButtonElement>(null);
+  const chatTriggerRef = useRef<HTMLButtonElement>(null);
+  const docsTriggerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!inspectingTask) setInspection(null);
   }, [inspectingTask]);
@@ -66,7 +79,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const workersOpen = surface === "workers" || fromWorkers || inspectingTask;
   // Heartbeats have no SSE hint. Any newer Snapshot satisfies this read and
   // defers the next one by one sampling interval. The Hub handles tab resume.
-  const metricsVisible = (inspectingTask && !fromWorkers) || surface === "workers" || (!surface && projection === "workers");
+  const metricsVisible = (inspectingTask && !fromWorkers) || surface === "workers" || ((!surface || chatOpen || surface === "documents" || surface === "inbox") && projection === "workers");
   const { connection, lastSyncedAtMs, refreshSnapshot } = hub;
   useEffect(() => {
     if (!metricsVisible || connection !== "connected" || lastSyncedAtMs == null || !workers.some(w => w.online)) return;
@@ -76,6 +89,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     return () => window.clearTimeout(timer);
   }, [metricsVisible, connection, lastSyncedAtMs, workers, refreshSnapshot]);
   const inspectSpace = useWorkspaceStore(s => s.surface?.kind === "workers" ? s.surface.spaceId : undefined);
+  const inboxTaskId = useWorkspaceStore((s) => (s.surface?.kind === "inbox" ? s.surface.taskId ?? null : null));
+  const openInbox = useWorkspaceStore((s) => s.openInbox);
   const openOverlay = useWorkspaceStore((s) => s.openOverlay);
   const closeSurface = useWorkspaceStore((s) => s.closeSurface);
   useEffect(() => {
@@ -121,6 +136,26 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     clearFilter,
     focusWorkerName,
   } = model;
+
+  const activeSpace = tasks.find(t => t.kind === "execution" && t.status === "running")?.spaceId
+    ?? tasks.find(t => t.kind === "execution" && !["finished", "cancelled", "draft"].includes(t.status))?.spaceId;
+  const [scope, setScope] = useState<string>();
+  const drawerSpace = currentSpace || (scope && spaces.some(s => s.id === scope) ? scope : activeSpace || spaces[0]?.id);
+  const scopeOpen = chatOpen || surface === "documents";
+  // Pin the default while the reader is open. A Task finishing must not switch a document mid-edit.
+  useEffect(() => {
+    setScope(scopeOpen && !currentSpace ? drawerSpace : undefined);
+  }, [scopeOpen, drawerSpace, currentSpace]);
+  const feed = useSpaceFeed(hub.clientRef.current, drawerSpace, connection === "connected", hub.inboxRevision, chatOpen);
+  const inspect = useCallback((id: string) => navigation.open(id, projection === "workers" ? "By Worker" : "Topology"), [navigation.open, projection]);
+  const locate = (id: string) => {
+    clearStatuses();
+    setPerspective("all");
+    setFocusWorkerId(null);
+    const state = useWorkspaceStore.getState();
+    state.locateTask(id);
+    if (window.matchMedia?.("(max-width: 760px)").matches) closeSurface();
+  };
 
   /* ------------------------------ Selection ---------------------------- */
 
@@ -215,13 +250,16 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       workers={workers}
       tasks={tasks}
       graph={model.graph}
+      chatSpace={chatOpen ? drawerSpace : undefined}
       readingId={reading?.id}
       tree={hub.selectedTree?.tasks}
       selected={hub.selectedTask}
       client={hub.clientRef.current}
       invalidateCardsRef={hub.invalidateCardsRef}
       inboxSummaryByTask={inbox.summaryByTask}
+      onOpenInboxForTask={inboxEnabled ? (taskId) => openInbox(taskId) : undefined}
     >
+      <DispatchProvider client={hub.clientRef.current} tasks={tasks} feed={feed} connected={connection === "connected"} inspect={inspect} byWorker={projection === "workers"}>
       <ActivityUiCacheProvider>
         <div className="workspace-root" data-hub-offline={hub.connection !== "connected" ? "true" : undefined}>
           <WorkspaceChrome
@@ -238,6 +276,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             settingsTriggerRef={settingsTriggerRef}
             listTriggerRef={listTriggerRef}
             inboxTriggerRef={inboxEnabled ? inboxTriggerRef : undefined}
+            chatTriggerRef={chatTriggerRef}
+            docsTriggerRef={docsTriggerRef}
             hasUnread={inbox.hasUnread}
             perspective={perspective}
             activeCount={activeCount}
@@ -277,28 +317,44 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             </div>
           )}
 
-          <WorkspaceViewStack
-            model={model}
-            nav={navigation}
-            workspaceRef={workspaceRef}
-            atlasRef={atlasRef}
-            listTriggerRef={listTriggerRef}
-            relationTasks={tasks}
-          />
-          {!fromWorkers && !fromInbox && taskPanel}
-          {inboxEnabled && inboxOpen && (
-            <InboxWorkbench
-              inbox={inbox}
-              workers={workers}
-              tasks={tasks}
-              connected={hub.connection === "connected"}
-              fallbackRef={inboxTriggerRef}
-              onOpenTask={id => navigation.open(id, "Inbox")}
-              onClose={closeSurface}
-            >
-              {fromInbox && !fromWorkers && taskPanel}
-            </InboxWorkbench>
-          )}
+          <DispatchNotices inbox={inbox} connected={connection === "connected"} />
+          <div className="workspace-stage">
+            <WorkspaceViewStack
+              model={model}
+              nav={navigation}
+              workspaceRef={workspaceRef}
+              atlasRef={atlasRef}
+              listTriggerRef={listTriggerRef}
+              relationTasks={tasks}
+            />
+            {!fromWorkers && !fromInbox && taskPanel}
+            {chatOpen && (
+              <SpaceChatWorkbench key={drawerSpace} clientRef={hub.clientRef} spaceId={drawerSpace}
+                workers={workers} canPost={canWrite} feed={feed}
+                fallbackRef={chatTriggerRef} onOpenTask={locate} onCopyText={copyText}
+                onOpenInbox={inboxEnabled ? id => openInbox(undefined, id) : undefined} onClose={closeSurface} />
+            )}
+            {surface === "documents" && (
+              <DocumentsModal key={drawerSpace} clientRef={hub.clientRef} spaceId={drawerSpace} workers={workers}
+                canManage={canWrite} returnFocusRef={docsTriggerRef} onClose={closeSurface} onCopyText={copyText} />
+            )}
+            {inboxEnabled && inboxOpen && (
+              <InboxWorkbench
+                inbox={inbox}
+                workers={workers}
+                tasks={tasks}
+                connected={hub.connection === "connected"}
+                focusTaskId={inboxTaskId}
+                focusMessageId={inboxMessageId}
+                readOnly={readOnly}
+                fallbackRef={inboxTriggerRef}
+                onOpenTask={id => navigation.open(id, "Inbox")}
+                onClose={closeSurface}
+              >
+                {fromInbox && !fromWorkers && taskPanel}
+              </InboxWorkbench>
+            )}
+          </div>
           {workersPanel}
           {surface === "prompts" ? (
             <PromptsModal
@@ -309,6 +365,25 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               returnFocusRef={settingsTriggerRef}
               onClose={closeSurface}
               onCopyText={copyText}
+            />
+          ) : null}
+
+          {surface === "roles" ? (
+            <RolesModal
+              clientRef={hub.clientRef}
+              returnFocusRef={settingsTriggerRef}
+              onClose={closeSurface}
+              onCopyText={copyText}
+            />
+          ) : null}
+
+          {surface === "schedules" ? (
+            <SchedulesModal
+              clientRef={hub.clientRef}
+              spaces={spaces}
+              canManage={canWrite}
+              returnFocusRef={settingsTriggerRef}
+              onClose={closeSurface}
             />
           ) : null}
 
@@ -345,6 +420,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           />
         </div>
       </ActivityUiCacheProvider>
+      </DispatchProvider>
     </TaskCardFactsProvider>
   );
 }

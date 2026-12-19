@@ -1,7 +1,7 @@
-/** Workspace navigation chrome: one 48px row with brand, Space scope, projection switcher, filters, fleet, List, and Settings. */
+/** Workspace navigation chrome: one navigation row with brand, Space scope, projection switcher, filters, fleet, List, and Settings. */
 
 import { isPlainKey } from "../../shared/ui/isPlainKey";
-import { CircleAlert, GitBranch, Inbox, Layers, ListTree, Server, WifiOff } from "lucide-react";
+import { BookOpen, CircleAlert, GitBranch, Inbox, Layers, ListTree, MessageSquare, Server, WifiOff } from "lucide-react";
 import { useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
@@ -14,8 +14,10 @@ import type { WorkspaceProjection } from "../../model/workspaceMode";
 import type { Theme } from "../../state/useAppearance";
 import type { ConnectionStatus } from "../../state/useHub";
 import { FilterPopover, LeftIsland, RightIsland } from "../CanvasIslands";
-import { CapacityBar } from "../workers/SlotBar";
+import { useDispatchFacts } from "../../state/DispatchContext";
+import { slotMix } from "../../model/dispatch";
 import { SpacePicker } from "../SpacePicker";
+import { TelemetryRibbon } from "./TelemetryRibbon";
 
 const CONNECTION_LABELS: Readonly<Record<ConnectionStatus, string>> = {
   connected: "Hub live",
@@ -44,6 +46,8 @@ export interface WorkspaceChromeProps {
   readonly onChangeSecurityTrust: (request: UpdateSecurityTrustRequest) => Promise<void>;
   readonly settingsTriggerRef?: RefObject<HTMLButtonElement | null>;
   readonly inboxTriggerRef?: RefObject<HTMLButtonElement | null>;
+  readonly chatTriggerRef?: RefObject<HTMLButtonElement | null>;
+  readonly docsTriggerRef?: RefObject<HTMLButtonElement | null>;
   readonly hasUnread?: boolean;
   readonly listTriggerRef?: RefObject<HTMLButtonElement | null>;
   readonly perspective: TaskPerspective;
@@ -81,6 +85,8 @@ export function WorkspaceChrome({
   settingsTriggerRef,
   listTriggerRef,
   inboxTriggerRef,
+  chatTriggerRef,
+  docsTriggerRef,
   hasUnread,
   perspective,
   activeCount,
@@ -102,7 +108,8 @@ export function WorkspaceChrome({
   spacesError,
   onSelectProjection,
 }: WorkspaceChromeProps) {
-  const listOpen = useWorkspaceStore((s) => s.surface?.kind === "list");
+  const panel = useWorkspaceStore(s => s.surface?.kind);
+  const listOpen = panel === "list";
   const closeSurface = useWorkspaceStore((s) => s.closeSurface);
   const projection = useWorkspaceStore((s) => s.layoutMode);
   const openOverlay = useWorkspaceStore((s) => s.openOverlay);
@@ -110,6 +117,8 @@ export function WorkspaceChrome({
   const openWorkers = useWorkspaceStore((s) => s.openWorkersWorkbench);
   const onToggleWorkers = () => openWorkers();
   const workerSlotsActive = projection === "workers";
+  const { tasks } = useDispatchFacts();
+  const mix = slotMix(workers, tasks);
   const online = workers.filter(isWorkerOnline);
   const onlineWorkerCount = online.length;
   const totalWorkerCount = workers.length;
@@ -120,7 +129,7 @@ export function WorkspaceChrome({
   const workerTotalLabel = `${onlineWorkerCount}/${totalWorkerCount}`;
   const slotLabel = reported.length ? `${occupiedSlotCount}/${totalSlotCount} slots occupied` : "Slot capacity unavailable";
   const pendingLabel = pendingWorkerCount > 0 ? ` · ${pendingWorkerCount} pending approval` : "";
-  const workerTooltip = `${CONNECTION_LABELS[connection]} · ${onlineWorkerCount}/${totalWorkerCount} Workers online · ${slotLabel}${pendingLabel}`;
+  const workerTooltip = `${CONNECTION_LABELS[connection]} · ${onlineWorkerCount}/${totalWorkerCount} Workers online · ${slotLabel}${pendingLabel} · ${mix.label}`;
   const nonHealthy = connection !== "connected";
 
   /* Roving tabindex: the selected tab is the only stop; Arrow keys move
@@ -173,7 +182,6 @@ export function WorkspaceChrome({
           data-active-projection={projection}
           onKeyDown={onProjectionKeyDown}
         >
-          <span className="projection-switch-thumb" aria-hidden="true" data-projection={projection} />
           <button
             ref={(element) => {
               if (element === null) projectionRefs.current.delete("topology");
@@ -215,7 +223,7 @@ export function WorkspaceChrome({
         <div className="workspace-bar-right">
           <button
             type="button"
-            className="workspace-bar-action fleet-trigger tabular rounded-full border border-line bg-well"
+            className="workspace-bar-action fleet-trigger tabular"
             title={workerTooltip}
             aria-label={`Workers ${workerTotalLabel} · ${slotLabel}${nonHealthy ? " · Last reported" : ""}`}
             aria-haspopup="dialog"
@@ -227,8 +235,7 @@ export function WorkspaceChrome({
             <span className="fleet-occupancy">
               {reported.length ? (
                 <>
-                  <CapacityBar compact occupied={occupiedSlotCount} slots={totalSlotCount} />
-                  {occupiedSlotCount}/{totalSlotCount} slots
+                  · {occupiedSlotCount}/{totalSlotCount}
                 </>
               ) : "Slots —"}
             </span>
@@ -266,11 +273,37 @@ export function WorkspaceChrome({
             </button>
           </div>
 
+          {chatTriggerRef && (
+            <button
+              type="button"
+              ref={chatTriggerRef}
+              className="icon-button drawer-trigger"
+              title="Space Chat"
+              aria-label="Space Chat"
+              aria-haspopup="dialog"
+              aria-expanded={panel === "chat"} onClick={() => panel === "chat" ? closeSurface() : openOverlay("chat")}
+            >
+              <MessageSquare size={15} strokeWidth={1.8} aria-hidden />
+            </button>
+          )}
+          {docsTriggerRef && (
+            <button
+              type="button"
+              ref={docsTriggerRef}
+              className="icon-button drawer-trigger"
+              title="Board & Memory"
+              aria-label="Board and Memory"
+              aria-haspopup="dialog"
+              aria-expanded={panel === "documents"} onClick={() => panel === "documents" ? closeSurface() : openOverlay("documents")}
+            >
+              <BookOpen size={15} strokeWidth={1.8} aria-hidden />
+            </button>
+          )}
           {inboxTriggerRef && (
             <button type="button" ref={inboxTriggerRef} className="icon-button inbox-trigger"
               title={hasUnread ? "Inbox · Unread messages" : "Inbox"} aria-label="Inbox"
               aria-description={hasUnread ? "Unread messages" : undefined} aria-haspopup="dialog"
-              data-unread={hasUnread || undefined} onClick={() => openOverlay("inbox")}>
+              data-unread={hasUnread || undefined} aria-expanded={panel === "inbox"} onClick={() => panel === "inbox" ? closeSurface() : openOverlay("inbox")}>
               <Inbox size={16} strokeWidth={1.8} aria-hidden />
             </button>
           )}
@@ -283,6 +316,10 @@ export function WorkspaceChrome({
             onOpenWorkers={onToggleWorkers}
             onOpenSpaces={() => openOverlay("spaces")}
             onOpenPrompts={() => openOverlay("prompts")}
+            onOpenRoles={() => openOverlay("roles")}
+            onOpenSchedules={() => openOverlay("schedules")}
+            onOpenDocuments={() => openOverlay("documents")}
+            onOpenChat={() => openOverlay("chat")}
             onOpenCapabilities={() => openOverlay("capabilities")}
             onOpenAdminAccess={() => openOverlay("adminAccess")}
             settings={settings}
@@ -293,6 +330,7 @@ export function WorkspaceChrome({
           />
         </div>
       </div>
+      <TelemetryRibbon mix={mix} tasks={currentSpace ? tasks.filter(task => task.spaceId === currentSpace) : tasks} />
       {(nonHealthy || spacesError) && (
         <div className="workspace-notices" role="status">
           {nonHealthy && (
