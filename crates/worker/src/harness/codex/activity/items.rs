@@ -275,15 +275,21 @@ impl CodexParser {
             }
             "collabAgentToolCall" => tool_call_event(
                 Some(key),
-                collab_agent_tool_data(item, status, previous_tool),
+                collab_agent_tool_data(item, status, previous_tool, category::from_name(kind)),
             ),
             "dynamicToolCall" => tool_call_event(
                 Some(key),
-                dynamic_tool_data(item, status, terminal, previous_tool),
+                dynamic_tool_data(
+                    item,
+                    status,
+                    terminal,
+                    previous_tool,
+                    category::from_name(kind),
+                ),
             ),
             "functionCallOutput" => tool_call_event(
                 Some(key),
-                function_call_output_data(item, status, previous_tool),
+                function_call_output_data(item, status, previous_tool, category::from_name(kind)),
             ),
             "imageGeneration" => generic_tool(
                 Some(key),
@@ -291,6 +297,7 @@ impl CodexParser {
                 item,
                 status,
                 completed,
+                category::from_name(kind),
             ),
             _ => unreachable!("known item kinds are matched"),
         };
