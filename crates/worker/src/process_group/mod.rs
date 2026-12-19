@@ -241,35 +241,32 @@ fn other_members(pgid: i32) -> Option<bool> {
 
 #[cfg(target_os = "macos")]
 fn other_members(pgid: i32) -> Option<bool> {
-    let query = |buffer: Option<&mut [libc::c_int]>| -> i32 {
-        let (pointer, size): (*mut libc::c_void, libc::c_int) = match buffer {
-            Some(buffer) => (
-                buffer.as_mut_ptr().cast(),
-                (buffer.len() * std::mem::size_of::<libc::c_int>()) as libc::c_int,
-            ),
-            None => (std::ptr::null_mut(), 0),
-        };
-        // SAFETY: `proc_listpgrppids` writes at most `size` bytes into `pointer` and reads
-        // none; a null pointer with zero size only queries the required buffer size.
-        unsafe { libc::proc_listpgrppids(pgid, pointer, size) }
-    };
-    let element = std::mem::size_of::<libc::c_int>();
-    let needed = query(None);
-    if needed <= 0 || needed as usize % element != 0 {
-        return None;
+    const INITIAL_CAPACITY: usize = 64;
+    const MAX_CAPACITY: usize = 4096;
+
+    let mut capacity = INITIAL_CAPACITY;
+    loop {
+        let bytes = capacity
+            .checked_mul(std::mem::size_of::<libc::c_int>())
+            .and_then(|bytes| libc::c_int::try_from(bytes).ok())?;
+        let mut pids = vec![0 as libc::c_int; capacity];
+        // SAFETY: `proc_listpgrppids` writes at most `bytes` bytes into `pids` and reads
+        // none; `pids` is a valid writable allocation of exactly that byte length. The API
+        // takes the buffer size in bytes and returns the number of PIDs written.
+        let returned = unsafe { libc::proc_listpgrppids(pgid, pids.as_mut_ptr().cast(), bytes) };
+        if returned < 0 {
+            return None;
+        }
+        let count = returned as usize;
+        if count < capacity {
+            return Some(pids[..count].iter().any(|pid| *pid > 0 && *pid != pgid));
+        }
+        // A full buffer may be truncated; grow within a fixed bound or report unproven.
+        if capacity >= MAX_CAPACITY {
+            return None;
+        }
+        capacity = (capacity * 2).min(MAX_CAPACITY);
     }
-    let capacity = needed as usize / element + 16;
-    let mut pids = vec![0 as libc::c_int; capacity];
-    let written = query(Some(&mut pids));
-    if written <= 0 || written as usize % element != 0 {
-        return None;
-    }
-    let count = written as usize / element;
-    // A full buffer means membership may have been truncated; report it as unproven.
-    if count >= capacity || written as usize >= capacity * element {
-        return None;
-    }
-    Some(pids[..count].iter().any(|pid| *pid > 0 && *pid != pgid))
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -392,5 +389,39 @@ mod tests {
     async fn unconfirmed_wait_is_not_reported_as_exit() {
         assert!(!wait_confirmed(async { Err(Error::from(ErrorKind::Other)) }, CANCEL_GRACE).await);
         assert!(!wait_confirmed(std::future::pending(), Duration::from_millis(1)).await);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn macos_proc_listpgrppids_detects_and_terminates_an_orphan_descendant() {
+        let mut command = tokio::process::Command::new("/bin/sh");
+        command
+            .args(["-c", "sleep 5 & exit 0"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        configure_process_group(&mut command);
+        let mut leader = command.spawn().expect("spawn group leader");
+        let pgid = leader.id().expect("leader pid");
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while !leader_exited(pgid as i32) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "leader exited without being reaped"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        assert_eq!(
+            group_has_other_members(Some(pgid)),
+            Some(true),
+            "proc_listpgrppids must return the actual PID count and detect the descendant"
+        );
+        let termination = terminate_pinned_group(&mut leader, Some(pgid), CANCEL_GRACE, None).await;
+        assert!(
+            termination.confirmed(),
+            "the detected descendant is terminated and the pinned group is confirmed gone"
+        );
+        assert!(!group_alive(Some(pgid)));
     }
 }
