@@ -164,7 +164,12 @@ pub async fn claim_task(
         move |store, worker_id, request: ClaimTaskRequest, now_ms| async move {
             let task_id = request.task_id.clone();
             match store.claim_task(worker_id.clone(), request, now_ms).await {
-                Ok((response, event)) => Ok((response, event.into_iter().collect())),
+                Ok((response, event)) => {
+                    // The claimed Task left the queue: offer the Worker its next head so
+                    // remaining free Slots fill without waiting for the periodic pass.
+                    request_wakeup(&wakeup);
+                    Ok((response, event.into_iter().collect()))
+                }
                 Err(error @ StoreError::ContextSnapshotTooLarge { size, limit }) => {
                     crate::wakeup::context_refused(&wakeup, &task_id, &worker_id);
                     tracing::warn!(

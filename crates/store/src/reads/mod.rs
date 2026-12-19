@@ -9,7 +9,7 @@ mod list;
 
 use std::collections::HashSet;
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use protocol::{
     BlockingDependency, Dependency, EligibilityDiagnostics, GlobalSnapshot, SpaceAccessLevel,
@@ -507,15 +507,53 @@ pub fn list_queued_tasks(
         .last()
         .filter(|_| more)
         .map(|(cursor, _)| cursor.clone());
-    let (positions, tasks): (Vec<_>, Vec<_>) = page
-        .into_iter()
-        .map(|(cursor, definition)| (cursor.clone(), (cursor.id, definition)))
-        .unzip();
     Ok(QueuedPage {
-        tasks,
-        positions,
+        tasks: page
+            .into_iter()
+            .map(|(cursor, definition)| (cursor.id, definition))
+            .collect(),
         next,
     })
+}
+
+/// The immutable definition of one currently `queued` Task, or `None` when it is absent or
+/// no longer queued.
+pub fn queued_task_definition(
+    conn: &Connection,
+    task_id: &TaskId,
+) -> Result<Option<protocol::TaskDefinition>, StoreError> {
+    let row = conn
+        .query_row(
+            "SELECT definition_json, title, space_id, parent_task_id, source_task_id, handle, priority \
+             FROM tasks WHERE id = ?1 AND status = 'queued'",
+            params![task_id.as_str()],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, i64>(6)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((definition_json, title, space_id, parent, source, handle, priority_rank)) = row
+    else {
+        return Ok(None);
+    };
+    queued_definition(
+        &definition_json,
+        &title,
+        space_id,
+        parent,
+        source,
+        handle,
+        priority_rank,
+    )
+    .map(Some)
 }
 
 /// Claim-order positions of the given Tasks that are currently `queued`.
@@ -565,8 +603,6 @@ pub fn queued_positions(
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct QueuedPage {
     pub tasks: Vec<(TaskId, protocol::TaskDefinition)>,
-    /// Keyset position of each Task in `tasks`, aligned by index.
-    pub positions: Vec<QueuedCursor>,
     /// The cursor for the next page; `None` when the queue is exhausted.
     pub next: Option<QueuedCursor>,
 }

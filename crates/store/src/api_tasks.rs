@@ -108,6 +108,9 @@ store_facade! {
     list_queued_tasks(after: Option<reads::QueuedCursor>, limit: usize) -> reads::QueuedPage {
         reads::list_queued_tasks(conn, after.as_ref(), limit)
     }
+    queued_task_definition(task_id: TaskId) -> Option<protocol::TaskDefinition> {
+        reads::queued_task_definition(conn, &task_id)
+    }
     queued_positions(task_ids: Vec<TaskId>) -> Vec<reads::QueuedCursor> {
         reads::queued_positions(conn, &task_ids)
     }

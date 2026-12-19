@@ -54,7 +54,6 @@ fn worker(id: &str) -> SchedulingWorker {
             executors: vec![ExecutorKind::Process.into()],
             os_family: None,
         }),
-        active_claims: 0,
     }
 }
 
@@ -640,51 +639,149 @@ async fn affected_release_clears_throttle_and_keeps_rotation() {
     );
 }
 
-/// A Finish release rewinds only when that released Worker's claimable head sorts at or
-/// before the scan cursor; an ineligible prefix is not rescanned on unrelated releases.
+/// A throttled higher-priority Task keeps suppressing lower-priority hints to the same free
+/// Worker across passes; once the head resolves, the next head is offered.
 #[tokio::test]
-async fn frequent_releases_do_not_rewind_past_an_ineligible_prefix() {
+async fn a_throttled_high_task_suppresses_lower_priority_hints_across_passes() {
     let (_home, state) = test_state();
-    register_test_capability(&state, "gpu").await;
-    register_test_capability(&state, "shell").await;
-    let (_worker_id, mut rx) =
-        connect_test_worker(&state, "00000000000A0000", test_inventory(1, &["shell"])).await;
-    let (finisher, _finisher_rx) =
-        connect_test_worker(&state, "00000000000B0000", test_inventory(1, &[])).await;
-
-    for index in 0..100 {
-        let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
-            "title": format!("gpu-{index}"),
-            "prompt": "p",
-            "routing": { "requiredCapabilities": ["gpu"] },
-        }))
-        .unwrap();
-        submit_definition(
-            &state,
-            &format!("gpu-{index}"),
-            definition,
-            10 + index as i64,
-        )
-        .await;
-    }
-    let eligible = submit_queued(&state, "shell-page-two", TaskPriority::Normal, 1_000).await;
+    let (worker_id, mut rx) =
+        connect_test_worker(&state, "00000000000A0000", test_inventory(1, &[])).await;
+    let high = submit_queued(&state, "cross-pass-high", TaskPriority::High, 100).await;
+    let normal = submit_queued(&state, "cross-pass-normal", TaskPriority::Normal, 200).await;
+    let low = submit_queued(&state, "cross-pass-low", TaskPriority::Low, 300).await;
 
     let mut scheduler = Scheduler::default();
     scheduler.pass(&state).await;
+    assert_eq!(wakeup_ids(&mut rx), vec![high.clone()]);
+
+    // Next pass within HINT_INTERVAL: the throttled High suppresses Normal and Low.
+    scheduler.pass(&state).await;
     assert!(
         wakeup_ids(&mut rx).is_empty(),
-        "the first page is entirely ineligible for this Worker"
+        "a throttled higher-priority head must not let a lower Task use the budget"
     );
 
-    // Frequent finishes by an unrelated Worker must not reset the scan past the ineligible prefix.
-    for _ in 0..5 {
-        slot_released(&state, &finisher);
-        scheduler.pass(&state).await;
+    // Even after the throttle expires while High is still queued, only High is re-offered.
+    scheduler.tasks.get_mut(&high).unwrap().last_hint_at = Some(Instant::now() - HINT_INTERVAL);
+    scheduler.pass(&state).await;
+    assert_eq!(
+        wakeup_ids(&mut rx),
+        vec![high.clone()],
+        "High stays the only head offered while it remains queued"
+    );
+
+    claim_on(&state, &worker_id, &high, "slot-1").await;
+    scheduler.pass(&state).await;
+    assert_eq!(
+        wakeup_ids(&mut rx),
+        vec![normal.clone()],
+        "once High is claimed the next head Normal is offered (not Low {low})"
+    );
+}
+
+/// A long A-only backlog cannot pin the global scan cursor: an idle B Worker's head on a
+/// later page is still offered while A's budget is busy with its own head.
+#[tokio::test]
+async fn an_a_only_backlog_does_not_block_an_idle_worker_on_a_later_page() {
+    let (_home, state) = test_state();
+    register_test_capability(&state, "a-only").await;
+    register_test_capability(&state, "b-only").await;
+    let (_worker_a, mut rx_a) =
+        connect_test_worker(&state, "00000000000A0000", test_inventory(1, &["a-only"])).await;
+    let (_worker_b, mut rx_b) =
+        connect_test_worker(&state, "00000000000B0000", test_inventory(1, &["b-only"])).await;
+
+    for index in 0..150 {
+        let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
+            "title": format!("a-{index}"),
+            "prompt": "p",
+            "routing": { "requiredCapabilities": ["a-only"] },
+        }))
+        .unwrap();
+        submit_definition(&state, &format!("a-{index}"), definition, 10 + index as i64).await;
     }
-    let hints = wakeup_ids(&mut rx);
+    let b_definition: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "b-later-page",
+        "prompt": "p",
+        "priority": "low",
+        "routing": { "requiredCapabilities": ["b-only"] },
+    }))
+    .unwrap();
+    let b_task = submit_definition(&state, "b-later-page", b_definition, 1_000).await;
+
+    let mut scheduler = Scheduler::default();
+    scheduler.pass(&state).await;
+    let a_hints = wakeup_ids(&mut rx_a);
+    assert_eq!(a_hints.len(), 1, "A is offered only its head: {a_hints:?}");
+    assert_eq!(
+        wakeup_ids(&mut rx_b),
+        vec![b_task.clone()],
+        "the idle B Worker's later-page head is offered in the same pass"
+    );
     assert!(
-        !hints.is_empty() && hints.iter().all(|id| id == &eligible),
-        "the eligible page-two Task is hinted without rescanning the ineligible prefix: {hints:?}"
+        scheduler.after.is_some(),
+        "the global scan cursor advanced past the first page instead of being pinned"
+    );
+}
+
+/// Repeated legitimate A Finishes re-offer A's next head locally without resetting the
+/// global cursor, so an idle B Worker's later-page head is still reached.
+#[tokio::test]
+async fn repeated_a_finishes_reoffer_a_heads_without_starving_b() {
+    let (_home, state) = test_state();
+    register_test_capability(&state, "a-only").await;
+    register_test_capability(&state, "b-only").await;
+    let (worker_a, mut rx_a) =
+        connect_test_worker(&state, "00000000000A0000", test_inventory(1, &["a-only"])).await;
+    let (_worker_b, mut rx_b) =
+        connect_test_worker(&state, "00000000000B0000", test_inventory(1, &["b-only"])).await;
+
+    let mut a_tasks = Vec::new();
+    for index in 0..150 {
+        let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
+            "title": format!("a-finish-{index}"),
+            "prompt": "p",
+            "routing": { "requiredCapabilities": ["a-only"] },
+        }))
+        .unwrap();
+        a_tasks.push(
+            submit_definition(
+                &state,
+                &format!("a-finish-{index}"),
+                definition,
+                10 + index as i64,
+            )
+            .await,
+        );
+    }
+    let b_definition: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "b-after-finishes",
+        "prompt": "p",
+        "priority": "low",
+        "routing": { "requiredCapabilities": ["b-only"] },
+    }))
+    .unwrap();
+    let b_task = submit_definition(&state, "b-after-finishes", b_definition, 1_000).await;
+
+    let mut scheduler = Scheduler::default();
+    scheduler.pass(&state).await;
+    assert_eq!(wakeup_ids(&mut rx_a), vec![a_tasks[0].clone()]);
+    assert_eq!(wakeup_ids(&mut rx_b), vec![b_task.clone()]);
+
+    for index in 0..5 {
+        claim_on(&state, &worker_a, &a_tasks[index], "slot-1").await;
+        finish_on(&state, &worker_a, &a_tasks[index]).await;
+        slot_released(&state, &worker_a);
+        scheduler.pass(&state).await;
+        assert_eq!(
+            wakeup_ids(&mut rx_a),
+            vec![a_tasks[index + 1].clone()],
+            "the released Worker's next head is re-offered locally"
+        );
+    }
+    assert!(
+        wakeup_ids(&mut rx_b).iter().all(|id| id == &b_task),
+        "B was never offered any A-only Task"
     );
 }
 

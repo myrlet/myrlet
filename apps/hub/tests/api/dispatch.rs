@@ -350,7 +350,14 @@ async fn claim_order_is_priority_descending_then_fifo() {
 
     // The Worker reports its inventory on connect; both the wakeup scan and the Admin
     // claimable projection follow the same order and exclude the held Task.
-    let (mut socket, connection) = hub.connect(&worker_id, &credential).await;
+    let inventory = json!({
+        "slots": 4,
+        "capabilities": ["shell"],
+        "executors": [{"kind": "claude", "models": []}],
+    });
+    let (mut socket, connection) = hub
+        .connect_with_inventory(&worker_id, &credential, inventory)
+        .await;
     let detail = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
     assert_eq!(detail.0, 200, "{}", detail.1);
     let claimable: Vec<String> = detail.1["claimableTaskIds"]
@@ -362,29 +369,42 @@ async fn claim_order_is_priority_descending_then_fifo() {
     assert_eq!(claimable, expected);
     assert!(!claimable.contains(&blocked_id));
 
+    // Each Worker is offered only its authoritative head. Claiming the offered head advances
+    // to the next Task in claim order; duplicates of an already-claimed Task are ignored.
     let mut hinted = Vec::new();
-    while hinted.len() < expected.len() {
-        let frame = read_frame(&mut socket).await;
-        if frame["kind"] == "hub.wakeup" {
-            hinted.push(frame["payload"]["taskId"].as_str().unwrap().to_string());
+    for (index, expected_id) in expected.iter().enumerate() {
+        loop {
+            let frame = read_frame(&mut socket).await;
+            if frame["kind"] != "hub.wakeup" {
+                continue;
+            }
+            let got = frame["payload"]["taskId"].as_str().unwrap().to_string();
+            if expected[..index].contains(&got) {
+                continue;
+            }
+            assert_eq!(&got, expected_id, "hint order must follow claim order");
+            hinted.push(got);
+            break;
+        }
+        let claim =
+            json!({ "taskId": expected_id, "slotId": format!("slot-{}", index + 1) }).to_string();
+        let claimed = hub
+            .post_worker("/v1/worker/claim", &credential, &connection, &claim)
+            .await;
+        assert_eq!(claimed.0, 200, "{}", claimed.1);
+        if index == 0 {
+            // Claiming the first Task leaves the rest in the same relative order.
+            let detail = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
+            let claimable: Vec<String> = detail.1["claimableTaskIds"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|id| id.as_str().unwrap().to_string())
+                .collect();
+            assert_eq!(claimable, expected[1..]);
         }
     }
     assert_eq!(hinted, expected);
-
-    // Claiming the first Task leaves the rest in the same relative order.
-    let claim = json!({ "taskId": expected[0], "slotId": "slot-1" }).to_string();
-    let claimed = hub
-        .post_worker("/v1/worker/claim", &credential, &connection, &claim)
-        .await;
-    assert_eq!(claimed.0, 200, "{}", claimed.1);
-    let detail = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
-    let claimable: Vec<String> = detail.1["claimableTaskIds"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|id| id.as_str().unwrap().to_string())
-        .collect();
-    assert_eq!(claimable, expected[1..]);
 }
 
 /// A new high-priority Task that sorts before the wakeup scan's resume cursor rewinds the
@@ -529,15 +549,10 @@ async fn a_busy_worker_is_not_hinted_lower_priority_tasks_and_releases_in_priori
     hub.approve(&worker_id).await;
     let (mut socket, connection) = hub.connect(&worker_id, &credential).await;
 
-    // Successive bounded passes hint the free Worker the three ready Tasks in claim order.
-    let mut hinted = Vec::new();
-    while hinted.len() < 3 {
-        let frame = read_frame(&mut socket).await;
-        if frame["kind"] == "hub.wakeup" {
-            hinted.push(frame["payload"]["taskId"].as_str().unwrap().to_string());
-        }
-    }
-    assert_eq!(hinted, vec![high.clone(), normal.clone(), low.clone()]);
+    // The free Worker is offered only its authoritative head, high.
+    let first = read_frame(&mut socket).await;
+    assert_eq!(first["kind"], "hub.wakeup");
+    assert_eq!(first["payload"]["taskId"], high);
 
     let claim = |task_id: &str| json!({ "taskId": task_id, "slotId": "slot-1" }).to_string();
     let claimed = hub

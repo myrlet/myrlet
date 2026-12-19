@@ -273,8 +273,6 @@ fn into_snapshot_projected(
 pub struct SchedulingWorker {
     pub worker_id: WorkerId,
     pub inventory: Option<WorkerInventory>,
-    /// Active (unreleased) claims the Hub currently holds for this Worker.
-    pub active_claims: u64,
 }
 
 impl SchedulingWorker {
@@ -283,23 +281,6 @@ impl SchedulingWorker {
             .as_ref()
             .is_some_and(|inventory| task.is_supported_by(inventory))
     }
-
-    /// Configured Slots not occupied by an active Hub claim.
-    pub fn free_slots(&self) -> u64 {
-        self.inventory.as_ref().map_or(0, |inventory| {
-            u64::from(inventory.slots).saturating_sub(self.active_claims)
-        })
-    }
-
-    /// Whether the Worker has a configured Slot that no active claim occupies.
-    ///
-    /// The Hub's active claims bound the Slots a Worker can still fill: a Worker counts as
-    /// free only while fewer claims are held than its reported `slots`. Wakeup uses this so
-    /// a busy Worker is not hinted lower-priority Tasks; eligibility diagnostics keep the
-    /// separate configured-capacity predicate.
-    pub fn has_free_slot(&self) -> bool {
-        self.free_slots() > 0
-    }
 }
 
 /// Keep the Worker-ID order from list_worker_rows for round-robin wakeups.
@@ -307,16 +288,13 @@ pub fn scheduling_workers(
     conn: &rusqlite::Connection,
     online: &HashSet<WorkerId>,
 ) -> Result<Vec<SchedulingWorker>, StoreError> {
-    let active_claims = claimed_task_counts(conn)?;
     list_worker_rows(conn)?
         .into_iter()
         .filter(|row| row.may_claim() && online.contains(&row.worker_id))
         .map(|row| {
-            let active = active_claims.get(&row.worker_id).copied().unwrap_or(0);
             Ok(SchedulingWorker {
                 inventory: row.inventory()?,
                 worker_id: row.worker_id,
-                active_claims: active,
             })
         })
         .collect()
