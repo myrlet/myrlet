@@ -36,7 +36,7 @@ export function CardPullRequests({ links, limit, compactReview }: {
       onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
       {prs.slice(0, visible).map((link, i) => {
         const review = reviews.get(prKey(link));
-        const reviewLabel = compactReview ? review?.label.replace(/ reviewing$/, "") : review?.label;
+        const reviewLabel = compactReview ? review?.label.replace(/ (reviewing|rework)$/, "") : review?.label;
         const detail = [linkSource(link), review?.label, review?.sourceRound && `Reported in Round ${review.sourceRound}`].filter(Boolean).join(" · ");
         return (
         <a key={link.id} href={link.url} target="_blank" rel="noopener noreferrer"

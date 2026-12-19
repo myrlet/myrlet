@@ -125,6 +125,34 @@ export function CardRuntime({ model }: { model: TaskPresentation }) {
   );
 }
 
+export function RoundRing({ model }: { model: TaskPresentation }) {
+  if (model.status !== "running" || model.kind !== "execution") return null;
+  const ratio = model.currentPlan?.weighted?.ratio;
+  const description = ratio == null ? "Progress estimate unavailable" : `${Math.round(ratio * 100)}% of estimated step time complete`;
+  return <span className="round-ring" role="img" aria-label={description} title={description} data-unknown={ratio == null || undefined}>
+    <svg viewBox="0 0 36 36" aria-hidden>
+      <circle cx="18" cy="18" r="16" />
+      <circle cx="18" cy="18" r="16" pathLength="100" strokeDasharray="100" strokeDashoffset={ratio == null ? 74 : 100 * (1 - ratio)} />
+    </svg>
+    {model.roundNumber != null && `R${model.roundNumber}`}
+  </span>;
+}
+
+export function ActivityPulse({ model }: { model: TaskPresentation }) {
+  const sample = useDispatchFacts().observations.get(model.id);
+  if (model.status !== "running" || !sample?.activity?.length) return null;
+  const bins = Array<number>(9).fill(0);
+  for (const [, time] of sample.activity) {
+    const index = 8 - Math.floor((model.nowMs - time) / 20000);
+    if (index >= 0 && index < bins.length) bins[index]++;
+  }
+  const peak = Math.max(1, ...bins);
+  const label = `Recent activity · 20s intervals · ${bins.join(" / ")} events (last 100 reports)`;
+  return <span className="activity-pulse" role="img" title={label} aria-label={label}>
+    {bins.map((n, i) => <i key={i} style={{ height: `${100 * n / peak}%` }} />)}
+  </span>;
+}
+
 function RoundCount({ count, id }: { count: number; id: string }) {
   const sample = useDispatchFacts().observations.get(id);
   const high = count >= 6 || pressure(sample?.rounds);
@@ -143,7 +171,7 @@ export function CardPlan({ model: m, slotShown, expanded, roomy }: {
   const { observations, estimates, byId, prs, reviews, tasks } = useDispatchFacts();
   const { workers, factsById } = useTaskCardFacts();
   const sample = observations.get(m.id);
-  const eta = m.status === "running" ? estimates.get(m.id)?.finish : undefined;
+  const eta = m.status === "running" && currentPlan?.knownSteps ? estimates.get(m.id)?.finish : undefined;
   const last = sample?.rounds?.at(-1);
   const idleMs = m.status === "idle" && last?.endedAtMs && last.number === m.observedRounds ? m.nowMs - last.endedAtMs : null;
   const task = byId.get(m.id);
@@ -162,7 +190,7 @@ export function CardPlan({ model: m, slotShown, expanded, roomy }: {
   const stale = signal.tone === "stale";
   const occupancy = slotShown ? (knownSteps ? null : "Between rounds") : `${slotLabel(m.worker.slotId) ?? "Slot"} occupied`;
   const note = stale ? signal.text : idle ? waiting ?? occupancy : currentPlan?.focus;
-  const missing = currentPlan && m.observedRounds > 1 ? "No steps reported this round" : "No steps reported";
+  const missing = roundNumber == null ? "Running" : `Round ${roundNumber} · running`;
   const recent = roomy && !stale && currentPlan?.recent;
   const room = (currentPlan?.note && !roomy ? 1 : 3) - Number(m.downstreamTasks.length > 0) - Number(!!recent);
   const remaining = expanded && !stale ? currentPlan?.remaining.slice(0, room) : undefined;
@@ -177,16 +205,16 @@ export function CardPlan({ model: m, slotShown, expanded, roomy }: {
       )}
       {(expanded || slotShown) && !stale && currentPlan?.note && <span className="triage-note">{currentPlan.note}</span>}
       <span className="triage-line tabular">
-        {m.observedRounds > 1 && <RoundCount id={m.id} count={m.observedRounds} />}
+        {m.observedRounds > 1 && (knownSteps > 0 || idle) && <RoundCount id={m.id} count={m.observedRounds} />}
         {knownSteps > 0 ? (
           <>
-            <ProgressMeter completed={completedSteps} known={knownSteps} label={label} />
+            <ProgressMeter completed={completedSteps} known={knownSteps} label={label} weighted={currentPlan?.weighted} nowMs={m.nowMs} />
             <span title={label}>{completedSteps}/{knownSteps}{total ? " total" : <span className="visually-hidden"> steps</span>}</span>
           </>
         ) : !note && (
           <span className="truncate">{m.status === "running" ? missing : m.stateFacts?.detail}</span>
         )}
-        {!stale && eta && <span className="card-eta" title="Estimate from current Round pace and available Space Round durations. Excludes queue and review delays.">~{minutes(eta)} left</span>}
+        {!stale && eta && <span className="card-eta" title="Estimate from current Round pace and available Space Round durations. Excludes queue and review delays.">est. {minutes(eta)} left</span>}
         {expanded && !eta && !stale && currentPlan && !knownSteps && currentPlan.startedAtMs <= m.nowMs && (
           <span className="card-round-age tabular" title="Time in the current round">This round · {formatDuration(currentPlan.startedAtMs, m.nowMs)}</span>
         )}
@@ -320,7 +348,9 @@ function TriageBody({ model: m, density, suppressResult }: { model: TaskPresenta
 }
 
 function CardMetrics({ model: m, detailed, planShown }: { model: TaskPresentation; detailed: boolean; planShown: boolean }) {
-  const task = useDispatchFacts().byId.get(m.id);
+  const dispatch = useDispatchFacts();
+  const task = dispatch.byId.get(m.id);
+  const sample = m.status === "running" && !!dispatch.observations.get(m.id)?.activity?.length;
   const usage = tokenCount(m.usage) !== null;
   const active = m.activeTime !== "—";
   const timeLabel = m.status === "finished" && m.activeTime === m.duration
@@ -328,7 +358,7 @@ function CardMetrics({ model: m, detailed, planShown }: { model: TaskPresentatio
   const showRounds = !planShown && m.observedRounds > 1;
   const cumulative = detailed && m.currentPlan && m.observedRounds > 1 && m.progress.knownSteps > m.currentPlan.knownSteps;
   const events = detailed && m.activityCount > 0 && !(usage && cumulative);
-  if (!active && !events && !showRounds && !cumulative && !usage) return null;
+  if (!sample && !usage && !showRounds && !cumulative && (!detailed || (!active && !events))) return null;
   return (
     <div className="triage-metrics tabular">
       {cumulative && (
@@ -340,6 +370,7 @@ function CardMetrics({ model: m, detailed, planShown }: { model: TaskPresentatio
       {active && <span title={timeLabel}><Timer aria-hidden /><span className="visually-hidden">{timeLabel} </span>{m.activeTime}</span>}
       {events && <span title="Activity"><Activity aria-hidden />{formatCount(m.activityCount)}<span className="visually-hidden"> events</span></span>}
       <CardUsage usage={m.usage} activeMs={task?.rounds.activeMs} />
+      <ActivityPulse model={m} />
     </div>
   );
 }
@@ -368,7 +399,7 @@ export const TaskCard = memo(function TaskCard({
   const showHistory = (status === "cancelled" || (summaryOnly && status === "finished")) && m.progress.knownSteps > 0;
   const planShown = showHistory || !!m.stateFacts;
   const showMetrics = m.kind === "execution" && (density !== "compact" || status === "running") &&
-    (detailed || tokenCount(m.usage) !== null || (!planShown && m.observedRounds > 1));
+    (status === "running" || detailed || tokenCount(m.usage) !== null || (!planShown && m.observedRounds > 1));
   const steps = !showHistory && m.progress.knownSteps > 0 && `${m.progress.completedSteps}/${m.progress.knownSteps} steps`;
   let facts: string | null = null;
   if (status === "finished") {
@@ -380,7 +411,7 @@ export const TaskCard = memo(function TaskCard({
   const task = byId.get(m.id);
   const source = task?.sourceTaskId;
   const impact = estimates.get(m.id)?.impact;
-  const weight = impact ? <span className="unlock-weight" title="Downstream Tasks with a remaining dependency path">Unlocks {impact}</span> : null;
+  const weight = impact ? <span className="unlock-weight" title="Downstream Tasks with a remaining dependency path"><span>Unlocks </span>{impact}</span> : null;
   const activity = status === "running" && task?.workerOnline ? silence(observations.get(m.id), m.nowMs) : undefined;
   const { inboxSummaryByTask, onOpenInboxForTask } = useTaskCardFacts();
   const inboxSummary = inboxSummaryByTask.get(m.id);
@@ -401,6 +432,7 @@ export const TaskCard = memo(function TaskCard({
       data-arrival={pulses.has(m.id) || undefined}
     >
       <div className="triage-head">
+        <RoundRing model={m} />
         <TaskCardStatus state={m} stale={m.signal.tone === "stale"} />
         {pendingDecisions > 0 && (
           openInbox ? (
@@ -483,7 +515,7 @@ export const TaskCard = memo(function TaskCard({
       <div className="triage-footer flex items-center gap-1 text-muted">
         <CardCopy id={m.id} handle={m.handle} />
         {!showOutputs && m.kind === "execution" && (status !== "finished" || summaryOnly) && (
-          <CardPullRequests links={m.links} compactReview={summaryOnly && !!impact} limit={summaryOnly ? 1 : expanded && !tileSize ? 4 : 2} />
+          <CardPullRequests links={m.links} compactReview={!expanded} limit={expanded && !tileSize ? 4 : 1} />
         )}
         {source && inspect && <button type="button" className="retry-link truncate" onPointerDown={e => e.stopPropagation()}
           onClick={e => { e.stopPropagation(); inspect(source); }} title={source}>Retry of #{source.slice(-6)}</button>}

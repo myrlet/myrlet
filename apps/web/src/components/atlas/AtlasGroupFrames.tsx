@@ -12,10 +12,9 @@
 import { ChevronRight, Layers } from "lucide-react";
 
 import { useDispatchFacts } from "../../state/DispatchContext";
-import { minutes } from "../../model/dispatch";
+import { age, minutes } from "../../model/dispatch";
 import { tokenCount } from "../../model/triage";
 import { formatTokens } from "../taskDetail/TokenUsage";
-import { formatDuration } from "../../format";
 import { taskDisplayTitle } from "../../model/taskDisplay";
 import { TaskStatusIcon } from "../StatusBadge";
 import type { TaskStatus } from "../../api/types";
@@ -67,7 +66,7 @@ export function AtlasGroupFrames({
         const duration = jobs.reduce((sum,t) => sum + t.rounds.activeMs, 0);
         const usage = jobs.flatMap(t => tokenCount(t.rounds.usage) ?? []);
         const links = new Set(jobs.flatMap(t => prs.get(t.id) ?? [])).size;
-        const totals = [duration ? `${formatDuration(0, duration)} active` : "", usage.length ? `${formatTokens(usage.reduce((a,b) => a+b,0))} tok` : "",
+        const totals = [duration ? `${age(duration)} active` : "", usage.length ? `${formatTokens(usage.reduce((a,b) => a+b,0))} tok` : "",
           links ? `${links}/${jobs.length} PRs` : "", pending.length && pending.every(Boolean) ? `~${minutes(Math.max(...pending as number[]))} left` : ""].filter(Boolean).join(" · ");
         const compact = group.ended && group.collapsed;
         const chain = !group.collapsed && total > 2 && group.tasks.every((task, i) =>

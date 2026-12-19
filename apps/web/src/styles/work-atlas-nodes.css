@@ -803,7 +803,7 @@
     inset-inline: 0;
     top: 50%;
     transform: translateY(-50%);
-    height: var(--action-height);
+    height: min(100% + 16px, var(--action-height));
   }
 }
 
@@ -882,3 +882,42 @@
 .atlas-node[data-status="held"], .atlas-node[data-status="queued"] { background: transparent; border-style: dashed; box-shadow: none; }
 .atlas-node[data-status="finished"], .atlas-node[data-status="cancelled"] { opacity: .65; background: transparent; box-shadow: none; }
 .atlas-node[data-status="finished"]:hover, .atlas-node[data-status="cancelled"]:hover { opacity: 1; }
+
+/* The ring describes the open round. Keep the status word even with no plan. */
+.round-ring {
+  display: inline-grid;
+  place-items: center;
+  position: relative;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  color: var(--status-running-fg);
+  font: 600 11px/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+.round-ring svg { position: absolute; inset: 0; width: 100%; transform: rotate(-90deg); fill: none; stroke: var(--border-default); stroke-width: 3; }
+.round-ring circle:last-child { stroke: currentColor; }
+.round-ring + .task-card-status .status-icon { display: none; }
+.atlas-compact-select > .round-ring { grid-area: 1 / 1; }
+.atlas-compact-select:has(.round-ring) .atlas-compact-title { margin-left: 40px; }
+.triage .task-card-steps { height: 3px; }
+.task-card-step[data-phase="running"] { background: color-mix(in srgb, var(--status-running-fg) 60%, transparent); }
+.task-card-step[data-phase="blocked"] { background: var(--status-cancelled-fg); }
+.task-card-step[data-phase="overrun"] { background: var(--atlas-queued-amber); }
+.triage-metrics > .activity-pulse, .activity-pulse {
+  display: inline-flex;
+  flex: none;
+  align-items: end;
+  gap: 2px;
+  height: 16px;
+  margin-inline-start: auto;
+  color: var(--status-running-fg);
+}
+.activity-pulse i { width: 3px; background: currentColor; border-radius: 1px; }
+.activity-age[data-tone="quiet"] { color: var(--status-queued-fg); }
+@media (prefers-reduced-motion: no-preference) {
+  .round-ring[data-unknown] svg { animation: round-rotation 3s linear infinite; }
+  .round-ring:not([data-unknown]) circle:last-child { transition: stroke-dashoffset 260ms cubic-bezier(.22,1,.36,1); }
+  .activity-pulse i:last-child { transition: height 160ms ease-out; }
+}
+@keyframes round-rotation { to { transform: rotate(270deg); } }

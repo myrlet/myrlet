@@ -6,7 +6,7 @@ import { formatDuration } from "../../format";
 
 import { makeSnapshot, makeWorker, makeTaskRecord, makeDeliverable, emptyRoundStats } from "../../test/fixtures";
 import type { RoundStats } from "../../api/types";
-import { cardRound } from "../../model/triage";
+import { cardRound, weightedPlan } from "../../model/triage";
 import { buildTaskRelationIndex } from "../../model/taskRelations";
 import { selectTaskPresentation } from "../../model/taskPresentation";
 import { TaskCard } from "../TaskCard";
@@ -16,7 +16,7 @@ import { AtlasTaskNode } from "./AtlasTaskNode";
 afterEach(cleanup);
 
 const NOOP = (): void => undefined;
-const emptyPlan = { timing: null, recent: null, settled: null, startedAtMs: 1 };
+const emptyPlan = { weighted: undefined, timing: null, recent: null, settled: null, startedAtMs: 1 };
 const CREATED_MS = 1_700_000_000_000;
 
 /** Derived Round statistics with a reported step count. */
@@ -145,7 +145,7 @@ describe("Atlas Task card information allocation", () => {
     expect(view.container.textContent).not.toContain("Check build");
     expect(view.container.textContent).toContain("11/13 total");
     view.rerender(card({ ...task, rounds: emptyRoundStats({ current: 4, observed: 4 }) }));
-    expect(view.container.textContent).toContain("No steps reported");
+    expect(view.container.textContent).toContain("Round 4 · running");
     expect(view.queryByRole("progressbar")).toBeNull();
   });
 
@@ -323,7 +323,7 @@ describe("Atlas Task card information allocation", () => {
       focus: null, note: null, additional: 0, remaining: [] };
     const model = selectTaskPresentation(task, { roundsById: new Map([[task.id, plan]]) });
     const view = render(<TaskCard presentation={model} density="expanded" />);
-    expect(textOf(view.container, ".triage-line")).toContain("No steps reported");
+    expect(textOf(view.container, ".triage-line")).toContain("Round 4 · running");
     expect(textOf(view.container, ".triage-metrics")).toContain("13/13 total");
     expect(view.queryByRole("progressbar")).toBeNull();
   });
@@ -671,4 +671,13 @@ describe("Atlas Task card information allocation", () => {
     expect(statusName(container)).toBe("Group pending");
     expect(textOf(container, ".triage-body")).toContain("No executions in this group");
   });
+});
+
+it("weights all reported steps and refuses partial or invalid estimates", () => {
+  const steps = [1, 2, 3, 4, 5].map(index => ({ index, title: String(index), estimateMin: index,
+    status: index === 1 ? "done" as const : index === 2 ? "skipped" as const : "running" as const }));
+  expect(weightedPlan(steps, 5)?.ratio).toBe(3 / 15);
+  expect(weightedPlan(steps, 6)).toBeUndefined();
+  expect(weightedPlan([], 0)).toBeUndefined();
+  expect(weightedPlan([{ ...steps[0], estimateMin: 0 }], 1)).toBeUndefined();
 });

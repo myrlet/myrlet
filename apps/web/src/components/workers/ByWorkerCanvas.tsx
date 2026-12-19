@@ -42,7 +42,7 @@ function LaneTask({
   return (
     <div
       ref={observeCard}
-      className="slot-task-card worker-card relative flex cursor-pointer overflow-hidden rounded-card bg-card"
+      className="slot-task-card worker-card relative flex cursor-pointer overflow-hidden rounded-card"
       style={{ minHeight: isTaskTerminal(task) ? NODE_HEIGHT_COMPACT : NODE_HEIGHT }}
       data-task-id={task.id}
       data-status={task.status}

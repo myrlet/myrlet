@@ -38,6 +38,7 @@ it("loads only the visible current Round, ignores a late reply and retains only 
     reads.update([running(3)], visible, undefined, null, []);
     resolve(detail(2));
     await waitFor(() => expect(rounds.get("run")).toEqual({
+      weighted: { ratio: 0, segments: [{ status: "pending", estimateMin: 1 }, { status: "running", estimateMin: 1 }] },
       startedAtMs: 1, settled: null, timing: { status: "running", estimateMin: 1 }, recent: null,
       number: 3, updatedAtMs: 3, knownSteps: 2, completedSteps: 0, focus: "Verify", note: "Long note", additional: 0,
       remaining: [{ index: 1, title: "Pending", status: "pending", estimateMin: 1 }],

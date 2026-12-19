@@ -16,6 +16,7 @@ it("follows sparse Activity sequences and keeps the last event even when Round r
   const tasks = [makeSnapshot("run", { status: "running", activityCount: 400, rounds: emptyRoundStats({ observed: 1 }) })];
   const hook = renderHook(() => useObservations(client, tasks, 0, true));
   await waitFor(() => expect(hook.result.current.get("run")?.last).toEqual({ time: 555, seq: 902, label: "Read" }));
+  expect(hook.result.current.get("run")?.activity).toEqual([[902, 555]]);
   expect(getTaskActivity).toHaveBeenLastCalledWith("run", 800, 100, expect.any(AbortSignal));
   hook.unmount();
   expect(getTaskActivity.mock.calls[0][3].aborted).toBe(true);

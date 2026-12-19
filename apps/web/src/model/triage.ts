@@ -116,6 +116,17 @@ export function cardRoundNumber(task: SnapshotTaskSummary | TaskRecord, expanded
 }
 
 /** Bounded text for zoomed cards. The full plan and Result stay in the reader. */
+export function weightedPlan(steps: readonly ProgressStep[], known: number) {
+  if (!known || steps.length !== known || steps.some(s => !Number.isSafeInteger(s.estimateMin) || s.estimateMin < 1)) return;
+  let total = 0, complete = 0;
+  const segments = steps.map(({ status, estimateMin, startedAtMs, endedAtMs }) => {
+    total += estimateMin;
+    if (status === "done" || status === "skipped") complete += estimateMin;
+    return { status, estimateMin, startedAtMs, endedAtMs };
+  });
+  return { segments, ratio: complete / total };
+}
+
 export function cardRound(round: RoundDetail, updatedAtMs: number) {
   const steps = [...(round.progress ?? [])].sort((a, b) => a.index - b.index);
   const active = round.endedAtMs === null ? steps.filter(step => step.status === "running" || step.status === "blocked") : [];
@@ -126,6 +137,7 @@ export function cardRound(round: RoundDetail, updatedAtMs: number) {
   const result = round.endedAtMs != null && round.result
     ? markdownParagraphs(round.result).join(" · ").replace(/\s+/g, " ").trim().slice(0, 320) : null;
   return {
+    weighted: weightedPlan(steps, round.knownSteps),
     updatedAtMs,
     number: round.number,
     startedAtMs: round.startedAtMs,

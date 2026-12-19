@@ -13,7 +13,7 @@
 .fleet-water i { margin-top: var(--space-1); background: var(--border-subtle); }
 .fleet-water b { background: currentColor; }
 .fleet-water [data-low], .triage-focus[data-waiting], .review-label[data-cap], .activity-age[data-tone="stalled?"] { color: var(--atlas-queued-amber); }
-.slot-timeline { flex: none; padding: 0 var(--space-4); max-height: 28%; overflow: auto; font-size: var(--type-fact); color: var(--text-secondary); border-bottom: 1px solid var(--border-subtle); }
+.slot-timeline { flex: none; padding: 0 var(--space-4); max-height: 36%; overflow: auto; font-size: var(--type-fact); color: var(--text-secondary); border-bottom: 1px solid var(--border-subtle); }
 .timeline-tools, .signal-strip { display: flex; gap: var(--space-2); align-items: center; min-height: 30px; }
 .timeline-tools { flex-wrap: wrap; position: sticky; top: 0; background: var(--bg-canvas); z-index: 3; }
 .timeline-tools button, .signal-strip button, .digest-body button, .jump-errors { display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-2); color: inherit; background: transparent; border: none; border-radius: var(--radius-md); font: inherit; cursor: pointer; }
@@ -21,7 +21,7 @@
 .timeline-key { margin-left: auto; }
 .timeline-lane, .timeline-axis {
   display: grid; grid-template-columns: clamp(104px, 13%, 184px) minmax(0,1fr); gap: var(--space-2);
-  align-items: center; min-height: 26px; font-variant-numeric: tabular-nums;
+  align-items: center; min-height: 22px; font-variant-numeric: tabular-nums;
 }
 .timeline-axis { font-size: var(--type-meta); color: var(--text-secondary); }
 .timeline-axis > div, .timeline-lane > div { position: relative; height: 18px; }
@@ -39,7 +39,7 @@
   container: segment / inline-size; color: var(--bg-surface); text-align: start; font-size: var(--type-meta); font-weight: 550;
 }
 .timeline-lane button span { display: block; padding-inline: 4px; }
-@container segment (width < 56px) { .timeline-lane button span { display: none; } }
+@container segment (width < 80px) { .timeline-lane button span { display: none; } }
 .timeline-lane button:is(:hover, :focus-visible) { outline: 2px solid var(--text-primary); outline-offset: 1px; z-index: 2; }
 .timeline-lane [data-state="Failed"] { min-width: 4px; transform: translateX(-100%); background: var(--status-cancelled-fg); z-index: 1; }
 .slot-tip { display: grid; max-width: min(36ch, 80vw); gap: 3px; font-variant-numeric: tabular-nums; white-space: normal; overflow-wrap: anywhere; }
@@ -86,7 +86,7 @@
 .card-eta { margin-left: auto; color: var(--text-secondary); font-size: var(--card-meta); }
 .unlock-weight { color: var(--accent); white-space: nowrap; }
 .triage-footer .card-reference {
-  position: relative; display: block; min-width: 48px; max-width: 42%; flex-shrink: 1;
+  position: relative; display: block; min-width: 48px; flex: none;
   color: var(--text-muted); font-size: inherit; text-align: left; background: transparent;
   border: none; padding: 0; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
@@ -129,11 +129,9 @@
 .timeline-key i::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: var(--space-1); border-radius: 2px; background: var(--status-running-fg); }
 .timeline-key i:nth-child(2)::before { background: var(--status-idle-fg); }
 .timeline-key i:nth-child(3)::before { background: var(--status-cancelled-fg); }
-.triage-footer .card-prs { min-width: 0; flex-shrink: 1; }
-.triage-footer .card-prs a, .triage-footer .review-label { min-width: 0; }
-.triage-footer .review-label { overflow: hidden; text-overflow: ellipsis; }
+.triage-footer .card-prs { flex: none; }
 @media (max-width: 960px) { .workspace-bar .fleet-occupancy { display: none; } }
-.atlas-group-head .atlas-rollup { font-size: clamp(var(--type-fact), calc(10px / var(--atlas-zoom, 1)), 17px); flex: none; max-width: 48%; }
+.atlas-group-head .atlas-rollup { font-size: clamp(var(--type-fact), calc(10px / var(--atlas-zoom, 1)), 17px); flex: none; max-width: 54%; }
 .atlas-group-head:has(.atlas-rollup) .atlas-group-title { max-width: 34%; }
 .atlas-rollup + .atlas-group-summary { margin-inline-start: var(--space-2); }
 /* In two-column groups the status breakdown already conveys the count and mix. */
@@ -144,12 +142,11 @@
   .atlas-group-head:has(.atlas-rollup) .atlas-group-summary { max-width: 26%; }
 }
 .age-short { display: none; }
-.atlas-stage[data-dense] .triage-footer:has(.review-label) .age-long { display: none; }
-.atlas-stage[data-dense] .triage-footer:has(.review-label) .age-short { display: inline; }
-.atlas-stage[data-low-zoom] .triage-footer:has(.review-label) .card-prs { flex: 0 1 auto; max-width: 61%; font-size: 14px; gap: 2px; }
+.triage-footer .age-long { display: none; }
+.triage-footer .age-short { display: inline; }
+.atlas-stage[data-low-zoom] .triage-footer:has(.review-label) .card-prs { font-size: 14px; gap: 2px; }
 .atlas-stage[data-low-zoom] .triage-footer:has(.review-label) .card-prs a { padding-inline: 0; gap: 2px; }
 .atlas-stage[data-low-zoom] .triage-footer:has(.review-label) > .truncate { display: none; }
-.atlas-stage[data-low-zoom] .triage-footer:has(.review-label) .card-reference { flex: none; max-width: 34%; }
 .atlas-stage[data-low-zoom] .triage-footer:has(.review-label) .triage-swap:last-child { min-width: max(40px, var(--action-size, 0px)); flex: none; }
 
 .task-priority {
@@ -157,9 +154,10 @@
   letter-spacing: normal; white-space: nowrap; color: var(--text-secondary);
 }
 .task-priority[data-priority="high"] { color: var(--status-queued-fg); }
-.triage-footer:has(.unlock-weight) .card-reference { flex: none; max-width: 34%; }
 .triage-footer:has(.unlock-weight):has(.card-prs) {
   & .card-prs svg { display: none; }
+  & .unlock-weight span { position: absolute; clip-path: inset(50%); }
+  & .unlock-weight::before { content: "↳ "; }
   & .card-prs a { padding-inline: 0; }
 }
 .atlas-stage[data-low-zoom] .triage-footer:has(.unlock-weight):has(.card-prs) {
@@ -193,7 +191,7 @@
 .atlas-node:is(:hover, :focus-within) .atlas-outcome-time { visibility: hidden; }
 .atlas-node:is(:hover, :focus-within) .atlas-outcome-zoom { opacity: 1; }
 .atlas-stage[data-low-zoom] .atlas-node .triage-footer:is(.atlas-outcome-footer, :has(.review-label)) :is(.card-reference, .card-prs),
-.atlas-stage[data-low-zoom] .atlas-node :is(.triage-metrics, .triage-swap, .triage-line, .triage-focus) { font-size: min(20px, 10px / var(--atlas-zoom)); line-height: 1.25; }
+.atlas-stage[data-low-zoom] .atlas-node :is(.triage-metrics, .triage-swap, .triage-line, .triage-focus) { font-size: min(17px, 10px / var(--atlas-zoom)); line-height: 1.25; }
 .atlas-stage[data-low-zoom] .triage-footer:has(.review-label) .card-prs svg { display: none; }
 .atlas-stage[data-low-zoom] .atlas-node .triage-metrics { gap: 10px; padding-top: 2px; }
 .atlas-stage[data-low-zoom] .atlas-node .triage-progress { gap: 2px; }

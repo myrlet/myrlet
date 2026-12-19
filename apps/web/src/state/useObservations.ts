@@ -5,20 +5,27 @@ import { isLiveState } from "../model/taskState";
 
 export interface Observation {
   rounds?: readonly RoundSummary[];
+  activity?: readonly [seq: number, time: number][];
   last?: { seq: number; time: number; label: string };
 }
 
 /** Activity sequences may have gaps. The count is only a lower bound, never a cursor for the last row. */
 async function lastActivity(client: HubClient, task: SnapshotTaskSummary, previous: Observation | undefined, signal: AbortSignal) {
-  let after: number | undefined = Math.max(0, task.activityCount - 2, (previous?.last?.seq ?? 1) - 1) || undefined;
+  const stamps = new Map(previous?.activity);
+  let after: number | undefined = Math.max(0, task.activityCount - 100, (previous?.last?.seq ?? 1) - 1) || undefined;
   for (let page = 0; page < 12; page++) {
     const result = await client.getTaskActivity(task.id, after, 100, signal);
     if (signal.aborted || result.taskId !== task.id) return;
+    const now = Date.now();
+    for (const row of result.items) {
+      const at = row.timestampMs && row.timestampMs > 0 && row.timestampMs <= now ? row.timestampMs : row.receivedAtMs;
+      if (at != null && at <= now) stamps.set(row.seq, at);
+    }
     if (result.nextSeq != null && result.nextSeq > (after ?? -1)) { after = result.nextSeq; continue; }
     const item = result.items.at(-1);
-    const time = item?.timestampMs && item.timestampMs > 0 && item.timestampMs <= Date.now() ? item.timestampMs : item?.receivedAtMs;
+    const time = item && stamps.get(item.seq);
     if (result.truncated || !item || time == null) return;
-    return { seq: item.seq, time, label: item.kind === "toolCall" ? item.data.name.slice(0, 48) : item.kind };
+    return { activity: [...stamps].slice(-100), last: { seq: item.seq, time, label: item.kind === "toolCall" ? item.data.name.slice(0, 48) : item.kind } };
   }
 }
 
@@ -35,7 +42,7 @@ async function recentRounds(client: HubClient, task: SnapshotTaskSummary, signal
   return rows;
 }
 
-/** Keep only recent summaries and one activity stamp. Two reads leave room for SSE, navigation and cards. */
+/** Keep only recent summaries and a bounded activity window. Two reads leave room for SSE, navigation and cards. */
 export function useObservations(client: HubClient | null, tasks: readonly SnapshotTaskSummary[], hours: number, connected: boolean) {
   const cache = useRef(new Map<string, { version: string; data: Observation }>());
   const [rows, setRows] = useState(new Map<string, Observation>());
@@ -76,10 +83,10 @@ export function useObservations(client: HubClient | null, tasks: readonly Snapsh
         const version = [t.status, t.rounds.observed, t.rounds.settled, t.activityCount, t.updatedAtMs].join("/");
         const old = cache.current.get(t.id);
         if (old?.version === version) continue;
-        let last: Observation["last"], rounds: Observation["rounds"];
+        let sample: Observation | undefined, rounds: Observation["rounds"];
         let incomplete = false;
         if (t.status === "running" && t.activityCount > 0) {
-          try { last = await lastActivity(client, t, old?.data, signal); }
+          try { sample = await lastActivity(client, t, old?.data, signal); }
           catch { incomplete = true; }
         }
         if (signal.aborted) return;
@@ -89,7 +96,7 @@ export function useObservations(client: HubClient | null, tasks: readonly Snapsh
         }
         if (signal.aborted) return;
         failed ||= incomplete;
-        cache.current.set(t.id, { version: incomplete ? "" : version, data: { last, rounds } });
+        cache.current.set(t.id, { version: incomplete ? "" : version, data: { ...sample, rounds } });
         timer ??= window.setTimeout(publish, 100);
       }
     };

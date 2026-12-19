@@ -6,7 +6,7 @@ import { StepMark } from "./taskDetail/ExecutionPlan";
 import { hasStepEstimate, reportedStepDurationMs, stepPace } from "./taskDetail/planSegments";
 import { CardUsage } from "./taskDetail/TokenUsage";
 
-export function ProgressMeter({ completed, known, label }: { completed: number; known: number; label: string }) {
+export function ProgressMeter({ completed, known, label, weighted, nowMs }: { completed: number; known: number; label: string; weighted?: CardRound["weighted"]; nowMs?: number }) {
   // One cell per reported step while they fit. A longer report uses a
   // continuous ratio rather than implying a shorter sequence of steps.
   const segments = known <= 24 ? known : 1;
@@ -20,8 +20,12 @@ export function ProgressMeter({ completed, known, label }: { completed: number; 
       aria-valuenow={completed}
     >
       {Array.from({ length: segments }, (_, index) => {
-        const fill = Math.min(1, Math.max(0, (completed * segments) / known - index));
-        return <span key={index} className="task-card-step"><span style={{ transform: `scaleX(${fill})` }} /></span>;
+        const step = known <= 24 ? weighted?.segments[index] : undefined;
+        const fill = step ? Number(step.status === "done" || step.status === "skipped")
+          : weighted?.ratio ?? Math.min(1, Math.max(0, (completed * segments) / known - index));
+        const over = step && nowMs != null && stepPace(step, nowMs).isOverrun;
+        return <span key={index} className="task-card-step" style={{ flexGrow: step?.estimateMin }}
+          data-phase={over ? "overrun" : step?.status}><span style={{ transform: `scaleX(${fill})` }} /></span>;
       })}
     </span>
   );

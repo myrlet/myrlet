@@ -14,7 +14,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "rea
 
 import { slotLabel } from "../../format";
 import type { SnapshotTaskSummary } from "../../api/types";
-import { CardRuntime, CardPlan, PriorityMark, taskCardAriaParts } from "../TaskCard";
+import { ActivityPulse, RoundRing, CardRuntime, CardPlan, PriorityMark, taskCardAriaParts } from "../TaskCard";
 import {
   buildTaskRelationIndex,
   relatedTaskIds,
@@ -91,6 +91,7 @@ function CompactRow({
         aria-label={[...taskCardAriaParts(presentation, { slotLabel: slot }), failed && "Failed run"].filter(Boolean).join(" — ")}
         onClick={() => onSelectTask(task.id)}
       >
+        <RoundRing model={presentation} />
         {failed ? <strong className="task-card-status">Failed</strong>
           : <TaskCardStatus state={task} stale={presentation.signal.tone === "stale"} />}
         <span className="atlas-compact-title" title={title}>
@@ -109,6 +110,7 @@ function CompactRow({
               {worker.kind === "preferred" && !presentation.executorPreferred ? `Pref ${worker.label}` : worker.label}
             </span>}
             {slot && <span className="atlas-compact-slot">{slot}</span>}
+            <ActivityPulse model={presentation} />
             <CardUsage usage={presentation.usage} activeMs={task.rounds.activeMs} compact />
             {!activity && <span className="atlas-compact-updated">{relativeTime}</span>}
           </span>
@@ -133,7 +135,7 @@ function CompactRow({
         {!filteredOut && <CardPullRequests links={presentation.links} limit={2} />}
         {!!forecast?.impact && <span className="unlock-weight">Unlocks {forecast.impact}</span>}
         {finished && <span className="atlas-compact-updated tabular">{relativeTime}</span>}
-        {activity && <span className="activity-age" data-tone={activity.tone} title={activity.text}>{activity.text}</span>}
+        {activity && <span className="activity-age" data-tone={activity.tone} title={activity.text}>{activity.tone} {activity.elapsed}</span>}
       </div>}
     </li>
   );
