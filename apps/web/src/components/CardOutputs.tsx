@@ -9,7 +9,9 @@ import { OutputLink } from "./taskDetail/OutputLink";
 const numberLabel = (link: ClassifiedLink) => link.shortLabel.replace(/^PR /, "");
 
 /** Multiple registrations can reference the same PR. */
-export function CardPullRequests({ links, limit }: { links: readonly ClassifiedLink[]; limit: number }) {
+export function CardPullRequests({ links, limit, compactReview }: {
+  links: readonly ClassifiedLink[]; limit: number; compactReview?: boolean;
+}) {
   const { reviews } = useDispatchFacts();
   const seen = new Set<string>();
   const prs = links.filter(link => {
@@ -34,6 +36,7 @@ export function CardPullRequests({ links, limit }: { links: readonly ClassifiedL
       onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
       {prs.slice(0, visible).map((link, i) => {
         const review = reviews.get(prKey(link));
+        const reviewLabel = compactReview ? review?.label.replace(/ reviewing$/, "") : review?.label;
         const detail = [linkSource(link), review?.label, review?.sourceRound && `Reported in Round ${review.sourceRound}`].filter(Boolean).join(" · ");
         return (
         <a key={link.id} href={link.url} target="_blank" rel="noopener noreferrer"
@@ -41,7 +44,7 @@ export function CardPullRequests({ links, limit }: { links: readonly ClassifiedL
           title={[link.fullLabel, detail, link.url].filter(Boolean).join(" · ")}>
           {i === 0 && <GitPullRequest size={13} aria-hidden />}
           {numberLabel(link)}
-          {review && <span className="review-label" data-cap={review.label === "R3 cap" || undefined}> · {review.label}</span>}
+          {review && <span className="review-label" data-cap={review.label === "R3 cap" || undefined}> · {reviewLabel}</span>}
         </a>
         );
       })}

@@ -43,6 +43,7 @@ export function taskCardAriaParts(
   } = {},
 ): string[] {
   const parts = [presentation.title, presentation.statusLabel];
+  if (presentation.priority !== "normal") parts.push(`${presentation.priority} priority`);
   if (presentation.handle) {
     parts.push(`@${presentation.handle}`);
   }
@@ -219,6 +220,13 @@ function CapabilityDiff({ model }: { model: TaskPresentation }) {
   );
 }
 
+export function PriorityMark({ priority }: Pick<TaskPresentation, "priority">) {
+  if (priority !== "high" && priority !== "low") return null;
+  return <span className="task-priority" data-priority={priority} title={`${priority} claim priority`}>
+    {priority === "high" ? "↑ High" : "↓ Low"}
+  </span>;
+}
+
 export function CardCopy({ id, handle }: { id: string; handle?: string | null }) {
   const [feedback, setFeedback] = useState("");
   const timer = useRef<number>(undefined);
@@ -363,13 +371,11 @@ export const TaskCard = memo(function TaskCard({
     facts = [steps, duration].filter(Boolean).join(" · ");
   }
   if (status === "cancelled" && showHistory) facts = m.signal.text;
-  if (status === "held") facts = m.requiredCapabilities[0];
   const { byId, pulses, estimates, inspect, observations } = useDispatchFacts();
   const task = byId.get(m.id);
   const source = task?.sourceTaskId;
   const impact = estimates.get(m.id)?.impact;
   const weight = impact ? <span className="unlock-weight" title="Downstream Tasks with a remaining dependency path">Unlocks {impact}</span> : null;
-  const hasPr = m.links.some(l => l.kind === "github_pr");
   const activity = status === "running" && task?.workerOnline ? silence(observations.get(m.id), m.nowMs) : undefined;
   const { inboxSummaryByTask, onOpenInboxForTask } = useTaskCardFacts();
   const inboxSummary = inboxSummaryByTask.get(m.id);
@@ -435,7 +441,6 @@ export const TaskCard = memo(function TaskCard({
             </span>
           )
         )}
-        {hasPr && weight}
         <span className="triage-agent">
           <CardRuntime model={m} />
           {!slot && worker.kind === "assigned" && worker.workerId && <WorkerMark id={worker.workerId} label={worker.label} osFamily={worker.osFamily} />}
@@ -446,7 +451,7 @@ export const TaskCard = memo(function TaskCard({
         </span>
       </div>
       <div className="triage-title" title={m.title}>
-        {m.title}
+        <PriorityMark priority={m.priority} />{m.title}
       </div>
       <div className="triage-body">
         {showHistory && !summaryOnly && (m.cancelReason || m.promptExcerpt) && (
@@ -473,11 +478,11 @@ export const TaskCard = memo(function TaskCard({
       <div className="triage-footer flex items-center gap-1 text-muted">
         <CardCopy id={m.id} handle={m.handle} />
         {!showOutputs && m.kind === "execution" && (status !== "finished" || summaryOnly) && (
-          <CardPullRequests links={m.links} limit={summaryOnly ? 1 : expanded && !tileSize ? 4 : 2} />
+          <CardPullRequests links={m.links} compactReview={summaryOnly && !!impact} limit={summaryOnly ? 1 : expanded && !tileSize ? 4 : 2} />
         )}
         {source && inspect && <button type="button" className="retry-link truncate" onPointerDown={e => e.stopPropagation()}
           onClick={e => { e.stopPropagation(); inspect(source); }} title={source}>Retry of #{source.slice(-6)}</button>}
-        {!hasPr && weight}
+        {weight}
         {!weight && !expanded && !!downstreamTasks.length && m.stateFacts && (
           <span className="triage-downstream truncate" title={`Blocks: ${downstreamTasks.map(task => task.title).join(", ")}`}>
             <CornerDownRight size={12} aria-hidden /> {downstreamTasks.length}
@@ -490,7 +495,7 @@ export const TaskCard = memo(function TaskCard({
           {activity ? (
             <span className="activity-age truncate" data-tone={activity.tone} title={activity.text}>
               <span className="age-long">{activity.text}</span>
-              <span className="age-short">{activity.tone === "active" ? activity.elapsed : activity.tone}</span>
+              <span className="age-short">{activity.tone === "active" ? activity.elapsed : `${activity.tone} ${activity.elapsed}`}</span>
             </span>
           ) : <span title={formatTimestamp(m.updatedAtMs)}>
             <span className="age-long">{m.relativeTime}</span>

@@ -498,6 +498,7 @@
 
 
 .atlas-group-head {
+  container: group-head / inline-size;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -570,7 +571,8 @@
 }
 .atlas-group-summary {
   min-width: 0;
-  flex: 0 1 auto;
+  max-width: 44%;
+  flex: none;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

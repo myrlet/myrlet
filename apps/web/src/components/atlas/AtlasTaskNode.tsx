@@ -5,7 +5,7 @@ import { memo, useMemo } from "react";
 import { CircleCheck, CircleX, ZoomIn, ZoomOut } from "lucide-react";
 import { Tooltip } from "../../shared/ui/Tooltip";
 import { CardPullRequests } from "../CardOutputs";
-import { CardCopy, TaskCard, taskCardAriaParts } from "../TaskCard";
+import { CardCopy, PriorityMark, TaskCard, taskCardAriaParts } from "../TaskCard";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { formatCount, slotLabel } from "../../format";
 import { isLiveState } from "../../model/taskState";
@@ -149,7 +149,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
         <Tooltip label={<span className="atlas-outcome-tip">{accessibleParts.join(" · ")}</span>}>{open}</Tooltip>
         <div className="atlas-outcome-title">
           <Marker role="img" aria-label={failed ? "Failed" : "Finished"} />
-          <span className="triage-title">{failed && <strong>Failed · </strong>}{presentation.title}</span>
+          <span className="triage-title"><PriorityMark priority={presentation.priority} />{failed && <strong>Failed · </strong>}{presentation.title}</span>
         </div>
         <div className="triage-footer atlas-outcome-footer">
           <CardCopy id={task.id} handle={presentation.handle} />

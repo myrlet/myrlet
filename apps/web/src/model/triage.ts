@@ -93,6 +93,7 @@ export function cardFacts(record: TaskRecord) {
     failed: record.run?.endOutcome === "failed",
     tags: record.task.tags,
     handle: record.task.handle ?? null,
+    priority: record.task.priority,
     routing: record.task.routing,
     completionPolicy: record.task.execution?.completionPolicy,
     rounds: record.rounds,

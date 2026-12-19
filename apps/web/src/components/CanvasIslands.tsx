@@ -264,6 +264,7 @@ export function RightIsland(props: RightIslandProps) {
       <DropdownMenu
         label="Settings"
         className="settings-popover"
+        finalFocus={interaction => interaction === "keyboard"}
         trigger={
           <button
             ref={settingsTriggerRef}

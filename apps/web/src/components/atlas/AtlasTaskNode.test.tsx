@@ -63,6 +63,26 @@ function visibleFacts(container: HTMLElement): readonly string[] {
 }
 
 describe("Atlas Task card information allocation", () => {
+  it("keeps priority visible on held Tasks without repeating the routing capability", () => {
+    const task = makeTaskRecord("held", { status: "held", task: {
+      handle: "dev-438", priority: "high", routing: { requiredCapabilities: ["engineering"] },
+    } });
+    const view = render(<TaskCard presentation={selectTaskPresentation(task)} />);
+    expect(textOf(view.container, ".task-priority")).toBe("↑ High");
+    expect(textOf(view.container, ".triage-footer")).toContain("@dev-438");
+    expect(textOf(view.container, ".triage-footer")).not.toContain("engineering");
+  });
+
+  it("reads priority from the snapshot and stays quiet for normal or older Hubs", () => {
+    const view = renderCard(makeSnapshot("pending", { priority: "low" }));
+    expect(textOf(view.container, ".task-priority")).toBe("↓ Low");
+    expect(view.container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("low priority");
+    for (const priority of ["normal", undefined] as const) {
+      view.rerender(cardElement(makeSnapshot("pending", { priority }), false));
+      expect(view.container.querySelector(".task-priority")).toBeNull();
+    }
+  });
+
   it("distinguishes a worker from its harness and the model reported by the run", () => {
     const card = (model: string | null, name: string, executorKind: "codex" | "claude" = "codex") => {
       const task = makeTaskRecord("identity", { status: "running", claimedWorkerId: "machine", executorKind,

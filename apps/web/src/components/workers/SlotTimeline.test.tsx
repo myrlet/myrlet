@@ -1,0 +1,29 @@
+import { cleanup, render } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { makeSnapshot, makeWorker } from "../../test/fixtures";
+import { SlotTimeline } from "./SlotTimeline";
+
+const tasks = [["z", 10], ["a", 1], ["z", 2], ["z", 1], ["a", 2]] as const;
+const claims = tasks.map(([worker, slot]) => makeSnapshot(`${worker}-${slot}`, {
+  claimedWorkerId: worker, slotId: `slot-${slot}`,
+}));
+vi.mock("../../state/TaskCardFacts", () => ({
+  useTaskCardFacts: () => ({ nowMs: 100, factsById: new Map(), workerById: new Map([
+    ["a", makeWorker("a", { name: "mac-mini" })], ["z", makeWorker("z", { name: "dev" })],
+  ]) }),
+}));
+vi.mock("../../state/DispatchContext", () => ({
+  useDispatchFacts: () => ({ hours: 2, byId: new Map(), observations: new Map(claims.map(({ id }) =>
+    [id, { rounds: [{ number: 1, startedAtMs: 1, endedAtMs: 80 }] }])) }),
+}));
+
+afterEach(cleanup);
+
+it("orders lanes by displayed Worker and numeric Slot independent of snapshot arrival", () => {
+  const view = render(<SlotTimeline tasks={claims} />);
+  const labels = () => Array.from(view.container.querySelectorAll(".timeline-lane > span"), n => n.textContent);
+  const expected = ["dev · S1", "dev · S2", "dev · S10", "mac-mini · S1", "mac-mini · S2"];
+  expect(labels()).toEqual(expected);
+  view.rerender(<SlotTimeline tasks={[...claims].reverse()} />);
+  expect(labels()).toEqual(expected);
+});

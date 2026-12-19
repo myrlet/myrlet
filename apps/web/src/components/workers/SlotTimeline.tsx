@@ -1,5 +1,6 @@
 import { useDispatchFacts } from "../../state/DispatchContext";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
+import { compareSlotOrder } from "../../model/taskRouting";
 import { workerLabel } from "../../model/workerPresence";
 import { Tooltip } from "../../shared/ui/Tooltip";
 import { formatCompactDateTime, formatDuration } from "../../format";
@@ -34,16 +35,16 @@ function SlotSegment({ interval, since, now, onOpen }: {
 
 export function SlotTimeline({ tasks }: { tasks: readonly SnapshotTaskSummary[] }) {
   const { observations, hours, setHours, inspect, byId } = useDispatchFacts();
-  const { factsById, workers, nowMs: now = Date.now() } = useTaskCardFacts();
+  const { factsById, workerById, nowMs: now = Date.now() } = useTaskCardFacts();
   const duration = hours * 3600000, since = now - duration;
-  const lanes = new Map<string, Interval[]>();
+  const lanes = new Map<string, { key: string; id: string; name: string; slotId: string; intervals: Interval[] }>();
   if (hours) for (const t of tasks) {
     if (!t.claimedWorkerId || !t.slotId) continue;
     const task = byId.get(t.id) ?? t;
     const rows = observations.get(t.id)?.rounds;
     if (!rows) continue;
     const key = `${t.claimedWorkerId}/${t.slotId}`;
-    const intervals = lanes.get(key) ?? [];
+    const intervals = lanes.get(key)?.intervals ?? [];
     for (const [i, r] of rows.entries()) {
       const end = r.endedAtMs ?? (t.rounds.current === r.number ? now : null);
       if (end == null || end < r.startedAtMs || r.startedAtMs > now) continue;
@@ -58,8 +59,14 @@ export function SlotTimeline({ tasks }: { tasks: readonly SnapshotTaskSummary[] 
         intervals.push({ start: end, end: next, state: "Idle", task, round: r.number });
       }
     }
-    if (intervals.length) lanes.set(key, intervals);
+    if (intervals.length && !lanes.has(key)) {
+      const id = t.claimedWorkerId;
+      lanes.set(key, { key, id, name: workerLabel(workerById.get(id)) || id, slotId: t.slotId, intervals });
+    }
   }
+  // Snapshot order changes with activity. Keep each machine's Slots together.
+  const ordered = [...lanes.values()].sort((a, b) =>
+    a.name.localeCompare(b.name) || compareSlotOrder(a, b));
   return <section className="slot-timeline" aria-label="Slot timeline">
     <div className="timeline-tools">
       <button aria-expanded={!!hours} onClick={() => setHours(hours ? 0 : 2)}>{hours ? "▾" : "▸"} Timeline</button>
@@ -74,17 +81,15 @@ export function SlotTimeline({ tasks }: { tasks: readonly SnapshotTaskSummary[] 
           {tick === 100 ? "now" : formatCompactDateTime(since + duration * tick / 100).slice(-5)}
         </time>)}</div>
       </div>
-      {Array.from(lanes, ([key, intervals]) => {
-        const t = intervals[0].task;
-        const name = workerLabel(workers.find(w => w.workerId === t.claimedWorkerId)) || t.claimedWorkerId;
-        return <div className="timeline-lane" key={key}>
-          <span className="truncate" title={key}>{name} · {t.slotId?.replace("slot-", "S")}</span>
+      {ordered.map(({key, intervals, name, slotId}) => (
+        <div className="timeline-lane" key={key}>
+          <span className="truncate" title={key}>{name} · {slotId.replace("slot-", "S")}</span>
           <div>{intervals.map(interval =>
             <SlotSegment key={`${interval.task.id}-${interval.round}-${interval.state}`} interval={interval}
               since={since} now={now} onOpen={inspect} />)}
           </div>
-        </div>;
-      })}
+        </div>
+      ))}
       </>)}
   </section>;
 }

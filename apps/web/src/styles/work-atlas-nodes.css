@@ -370,9 +370,6 @@
 .atlas-node .triage-swap {
   font-size: clamp(var(--type-meta), calc(10px / var(--atlas-zoom, 1)), 15px);
 }
-.atlas-stage[data-low-zoom] .triage-agent {
-  max-width: 55%;
-}
 .atlas-stage[data-low-zoom] :is(.triage-excerpt, .triage-downstream),
 .atlas-stage[data-low-zoom] .triage[data-kind="execution"][data-status="finished"] .triage-body:not(:has(.triage-plan)),
 .atlas-stage[data-low-zoom] .triage[data-status="held"] .triage-line:nth-child(n+3) {

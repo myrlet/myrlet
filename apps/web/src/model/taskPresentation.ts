@@ -4,6 +4,7 @@ import type {
   ExecutionCompletionPolicy,
   ExecutorKind,
   RoundStats,
+  TaskPriority,
   TaskRoutingHints,
   TaskState,
   TaskStatus,
@@ -294,6 +295,7 @@ interface TaskPresentationFields {
   readonly downstreamTasks: readonly TaskGraphRow[];
   readonly id: string;
   readonly handle: string | null;
+  readonly priority: TaskPriority;
   readonly title: string;
   readonly statusLabel: string;
   /** The status token family the state is drawn in. */
@@ -409,6 +411,7 @@ export function selectTaskPresentation(
     downstreamTasks: graph?.dependedOnBy.get(task.id) ?? [],
     id: task.id,
     handle: "task" in task ? task.task.handle ?? null : task.handle ?? facts?.handle ?? null,
+    priority: ("task" in task ? task.task.priority : task.priority ?? facts?.priority) ?? "normal",
     title: sourceTitle(task),
     ...taskStateOf(task),
     statusLabel: taskStateMeta(task).label,

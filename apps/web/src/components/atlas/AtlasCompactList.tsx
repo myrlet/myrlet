@@ -14,7 +14,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "rea
 
 import { slotLabel } from "../../format";
 import type { SnapshotTaskSummary } from "../../api/types";
-import { CardRuntime, CardPlan, taskCardAriaParts } from "../TaskCard";
+import { CardRuntime, CardPlan, PriorityMark, taskCardAriaParts } from "../TaskCard";
 import {
   buildTaskRelationIndex,
   relatedTaskIds,
@@ -94,7 +94,7 @@ function CompactRow({
         {failed ? <strong className="task-card-status">Failed</strong>
           : <TaskCardStatus state={task} stale={presentation.signal.tone === "stale"} />}
         <span className="atlas-compact-title" title={title}>
-          {title}
+          <PriorityMark priority={presentation.priority} />{title}
         </span>
         {!finished && <>
           {stateFacts ? <CardPlan model={presentation} slotShown={!!slot} /> : (

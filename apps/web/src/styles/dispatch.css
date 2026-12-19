@@ -133,9 +133,16 @@
 .triage-footer .card-prs a, .triage-footer .review-label { min-width: 0; }
 .triage-footer .review-label { overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 960px) { .workspace-bar .fleet-occupancy { display: none; } }
-.atlas-group-head .atlas-rollup { font-size: clamp(var(--type-fact), calc(10px / var(--atlas-zoom, 1)), 17px); flex: 0 0 auto; max-width: 52%; }
+.atlas-group-head .atlas-rollup { font-size: clamp(var(--type-fact), calc(10px / var(--atlas-zoom, 1)), 17px); flex: none; max-width: 48%; }
 .atlas-group-head:has(.atlas-rollup) .atlas-group-title { max-width: 34%; }
-.atlas-stage[data-low-zoom] .atlas-group-head:has(.atlas-rollup) .atlas-group-summary { display: none; }
+.atlas-rollup + .atlas-group-summary { margin-inline-start: var(--space-2); }
+/* In two-column groups the status breakdown already conveys the count and mix. */
+@container group-head (max-width: 840px) {
+  .atlas-group-head:has(.atlas-group-summary) :is(.atlas-group-bar, .atlas-group-count) { display: none; }
+}
+@container group-head (min-width: 841px) {
+  .atlas-group-head:has(.atlas-rollup) .atlas-group-summary { max-width: 26%; }
+}
 .age-short { display: none; }
 .atlas-stage[data-dense] .triage-footer:has(.review-label) .age-long { display: none; }
 .atlas-stage[data-dense] .triage-footer:has(.review-label) .age-short { display: inline; }
@@ -145,9 +152,20 @@
 .atlas-stage[data-low-zoom] .triage-footer:has(.review-label) .card-reference { flex: none; max-width: 34%; }
 .atlas-stage[data-low-zoom] .triage-footer:has(.review-label) .triage-swap:last-child { min-width: max(40px, var(--action-size, 0px)); flex: none; }
 
-.triage-head .unlock-weight { font-size: var(--card-meta); font-weight: 500; white-space: nowrap; }
-.triage-head:has(.unlock-weight) .triage-agent { flex-shrink: 1; }
-.triage-head:has(.unlock-weight):has(.inbox-card-action) .triage-owner { display: none; }
+.task-priority {
+  display: inline-block; margin-inline-end: .5em; font-size: .84em; font-weight: 600;
+  letter-spacing: normal; white-space: nowrap; color: var(--text-secondary);
+}
+.task-priority[data-priority="high"] { color: var(--status-queued-fg); }
+.triage-footer:has(.unlock-weight) .card-reference { flex: none; max-width: 34%; }
+.triage-footer:has(.unlock-weight):has(.card-prs) {
+  & .card-prs svg { display: none; }
+  & .card-prs a { padding-inline: 0; }
+}
+.atlas-stage[data-low-zoom] .triage-footer:has(.unlock-weight):has(.card-prs) {
+  & .age-long { display: none; }
+  & .age-short { display: inline; }
+}
 
 /* Topology gives outcomes a single caption and reserves telemetry for live work. */
 .atlas-node[data-outcome="done"]:not([data-selected="true"], [data-related], :hover, :focus-within) {

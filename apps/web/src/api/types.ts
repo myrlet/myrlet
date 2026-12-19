@@ -186,6 +186,9 @@ export interface Dependency {
   condition: DependencyCondition;
 }
 
+/** Older Hubs omit priority. Only the Hub decides claim order. */
+export type TaskPriority = "high" | "normal" | "low";
+
 export interface TaskDefinition {
   /** The submitted kind, repeated from the record's `kind`. */
   kind: TaskKind;
@@ -196,6 +199,7 @@ export interface TaskDefinition {
   spaceId: SpaceId;
   /** Optional readable per-Space handle (unique across non-terminal Tasks). */
   handle?: string | null;
+  priority?: TaskPriority;
   tags: string[];
   title: string;
   prompt: string;
@@ -570,6 +574,7 @@ export interface SnapshotTaskSummaryFields {
   spaceId: SpaceId;
   /** Optional readable per-Space handle, unique across non-terminal Tasks. */
   handle?: string | null;
+  priority?: TaskPriority;
   title: string;
   createdAtMs: number;
   updatedAtMs: number;
