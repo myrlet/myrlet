@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// Current on-disk record layout. Any other value is rejected.
-pub const RECORD_VERSION: u32 = 4;
+pub const RECORD_VERSION: u32 = 3;
 
 /// One Progress write the Worker has decided to send and not yet had acknowledged.
 ///
