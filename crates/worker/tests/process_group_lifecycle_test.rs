@@ -46,6 +46,13 @@ fn pgid_of(execution_ref: &ExecutionRef) -> i32 {
         .pgid
 }
 
+#[cfg(target_os = "linux")]
+fn process_state(pid: i32) -> Option<char> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (_, rest) = stat.rsplit_once(')')?;
+    rest.split_whitespace().next()?.chars().next()
+}
+
 /// An abnormal leader exit with a surviving same-group descendant keeps handling open
 /// during a bounded grace, then terminates the remaining group, reports the abnormal end
 /// with its unsuccessful exit status, and releases the Slot path.
@@ -75,8 +82,9 @@ async fn a_surviving_same_group_child_is_terminated_after_the_leader_exits() {
     let pgid = pgid_of(&execution_ref);
 
     // The leader exits almost immediately; the descendant keeps the group alive. During the
-    // bounded grace no end is reported yet and the group remains alive.
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    // bounded grace no end is reported yet, the group remains alive, and the leader stays
+    // unreaped as a zombie that pins the PGID for safe signaling.
+    tokio::time::sleep(Duration::from_millis(250)).await;
     assert!(
         rx.try_recv().is_err(),
         "no end of handling may be reported during the orphan grace while a descendant lives"
@@ -84,6 +92,12 @@ async fn a_surviving_same_group_child_is_terminated_after_the_leader_exits() {
     assert!(
         execution::group_alive(Some(pgid as u32)),
         "the original process group is still alive during the grace"
+    );
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        process_state(pgid),
+        Some('Z'),
+        "the exited leader must remain unreaped to pin the PGID before signaling"
     );
 
     // The bounded grace expires and the runner terminates the remaining group itself.
@@ -177,4 +191,171 @@ async fn a_leader_exit_with_no_descendants_reports_handling_ended() {
         .expect("end of handling is reported")
         .expect("end-of-handling channel stays open");
     assert_eq!(ended.execution_ref, execution_ref);
+}
+
+/// An exit-0 leader whose same-group descendant survives grace is still a forced abnormal
+/// cleanup: it must report `Terminated` with `exit_success = Some(false)` so the zero-round
+/// path enters failed/terminated instead of finished.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_zero_exit_leader_with_a_surviving_child_is_forced_to_failed_termination() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let events = directory.path().join("events.jsonl");
+    let stderr = directory.path().join("stderr.log");
+    let args = vec!["-c".to_owned(), "sleep 30 & exit 0".to_owned()];
+
+    let (tx, mut rx) = mpsc::channel::<HandlingEnded>(4);
+    let runner = ProcessRunner::new();
+    let execution_ref = runner
+        .spawn(
+            "process",
+            &TaskId::new("CW8Z8X0ZX8T4KQ9C").unwrap(),
+            spec(
+                surviving_child_script(),
+                &args,
+                events.as_path(),
+                stderr.as_path(),
+            ),
+            tx,
+        )
+        .expect("spawn the leader")
+        .execution_ref;
+    let pgid = pgid_of(&execution_ref);
+
+    let ended = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+        .await
+        .expect("end of handling is reported after forced orphan cleanup")
+        .expect("end-of-handling channel stays open");
+    assert_eq!(ended.reason, protocol::RoundEndReason::Terminated);
+    assert_eq!(
+        ended.exit_success,
+        Some(false),
+        "forced cleanup overrides a successful leader exit status"
+    );
+    assert!(
+        !execution::group_alive(Some(pgid as u32)),
+        "the remaining process group is gone"
+    );
+}
+
+/// A same-group descendant that exits on its own inside the grace is a natural group end:
+/// the unreaped leader is reaped and its real successful status is preserved.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_descendant_exiting_naturally_within_grace_preserves_the_leader_status() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let events = directory.path().join("events.jsonl");
+    let stderr = directory.path().join("stderr.log");
+    let args = vec!["-c".to_owned(), "(sleep 0.2; exit 0) & exit 0".to_owned()];
+
+    let (tx, mut rx) = mpsc::channel::<HandlingEnded>(4);
+    let runner = ProcessRunner::new();
+    let execution_ref = runner
+        .spawn(
+            "process",
+            &TaskId::new("7Z5K4J3H2G1F0D9S").unwrap(),
+            spec(
+                surviving_child_script(),
+                &args,
+                events.as_path(),
+                stderr.as_path(),
+            ),
+            tx,
+        )
+        .expect("spawn the leader")
+        .execution_ref;
+
+    let ended = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .expect("natural descendant exit is observed within grace")
+        .expect("end-of-handling channel stays open");
+    assert_eq!(ended.reason, protocol::RoundEndReason::Terminated);
+    assert_eq!(
+        ended.exit_success,
+        Some(true),
+        "no forced cleanup occurred, so the leader's exit status is preserved"
+    );
+    assert!(!execution::group_alive(
+        Some(pgid_of(&execution_ref) as u32)
+    ));
+}
+
+/// Cancelling during the orphan grace terminates the pinned group immediately, confirms the
+/// cancel when the group is gone, and reports the forced abnormal end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_during_orphan_grace_terminates_the_pinned_group_and_confirms() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let events = directory.path().join("events.jsonl");
+    let stderr = directory.path().join("stderr.log");
+    let args = vec!["-c".to_owned(), "sleep 30 & exit 0".to_owned()];
+
+    let (tx, mut rx) = mpsc::channel::<HandlingEnded>(4);
+    let runner = ProcessRunner::new();
+    let execution_ref = runner
+        .spawn(
+            "process",
+            &TaskId::new("3E4F5G6H7J8K9M0N").unwrap(),
+            spec(
+                surviving_child_script(),
+                &args,
+                events.as_path(),
+                stderr.as_path(),
+            ),
+            tx,
+        )
+        .expect("spawn the leader")
+        .execution_ref;
+
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert_eq!(
+        runner.cancel(&execution_ref).await,
+        protocol::CancelState::Confirmed,
+        "cancel during orphan grace terminates the pinned group"
+    );
+    let ended = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .expect("end of handling follows confirmed cleanup")
+        .expect("end-of-handling channel stays open");
+    assert_eq!(ended.reason, protocol::RoundEndReason::Terminated);
+    assert_eq!(ended.exit_success, Some(false));
+}
+
+/// A TERM-immune same-group descendant forces the KILL escalation while the zombie leader
+/// still pins the PGID.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_term_immune_descendant_is_killed_while_the_leader_is_pinned() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let events = directory.path().join("events.jsonl");
+    let stderr = directory.path().join("stderr.log");
+    let args = vec![
+        "-c".to_owned(),
+        "(trap '' TERM; while :; do sleep 0.1; done) & exit 0".to_owned(),
+    ];
+
+    let (tx, mut rx) = mpsc::channel::<HandlingEnded>(4);
+    let runner = ProcessRunner::new();
+    let execution_ref = runner
+        .spawn(
+            "process",
+            &TaskId::new("P9Q8R7S6T5V4W3X2").unwrap(),
+            spec(
+                surviving_child_script(),
+                &args,
+                events.as_path(),
+                stderr.as_path(),
+            ),
+            tx,
+        )
+        .expect("spawn the leader")
+        .execution_ref;
+    let pgid = pgid_of(&execution_ref);
+
+    let ended = tokio::time::timeout(Duration::from_secs(15), rx.recv())
+        .await
+        .expect("KILL escalation releases the Slot")
+        .expect("end-of-handling channel stays open");
+    assert_eq!(ended.reason, protocol::RoundEndReason::Terminated);
+    assert_eq!(ended.exit_success, Some(false));
+    assert!(
+        !execution::group_alive(Some(pgid as u32)),
+        "the TERM-immune descendant is gone after KILL"
+    );
 }

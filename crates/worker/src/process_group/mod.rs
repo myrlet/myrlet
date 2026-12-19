@@ -122,9 +122,10 @@ async fn wait_confirmed(
     matches!(tokio::time::timeout(budget, wait).await, Ok(Ok(_)))
 }
 
-/// Whether the direct child `pid` has exited, without reaping it.
+/// Whether the direct child `pid` has exited, without reaping it. Keeping the exited child
+/// unreaped pins its PID and therefore its process-group ID for safe group signals.
 #[cfg(unix)]
-fn leader_exited(pid: i32) -> bool {
+pub fn leader_exited(pid: i32) -> bool {
     // SAFETY: `waitid` only writes into the provided `siginfo_t`, which is zero-initialized
     // for this call and lives for its duration.
     unsafe {
@@ -141,25 +142,138 @@ fn leader_exited(pid: i32) -> bool {
     }
 }
 
-/// Terminate a still-existing group whose leader was already reaped: `SIGTERM`, a bounded
-/// wait, then `SIGKILL`, reporting whether the group disappeared.
+/// Terminate an orphaned group while its exited leader is still unreaped, then reap the
+/// leader and report whether the whole original group is gone.
 ///
-/// The caller must have observed the group alive first. While any member remains the PGID
-/// cannot be reused, but the group could disappear between that observation and the signal;
-/// this has the same narrow best-effort PID-reuse window as [`terminate_foreign_group`].
-pub async fn terminate_orphaned_group(pgid: Option<u32>) -> bool {
+/// Every real signal is sent before the leader is reaped, so its PID (and therefore the
+/// process-group ID) stays allocated and cannot be reused by an unrelated group. The
+/// caller must have observed the leader exit without reaping it.
+pub async fn terminate_pinned_group(
+    child: &mut Child,
+    pgid: Option<u32>,
+    grace: Duration,
+) -> Termination {
     let Some(pid) = pgid
         .and_then(|id| i32::try_from(id).ok())
         .filter(|id| *id > 0)
     else {
-        return false;
+        let leader_exited = reap_leader(child, grace).await;
+        return Termination {
+            leader_exited,
+            group_clear: false,
+        };
     };
     signal_group(pid, libc::SIGTERM);
-    if await_group_gone(pid, CANCEL_GRACE).await {
-        return true;
+    let cleared = wait_other_members_gone(pid, grace).await;
+    if !cleared {
+        // The unreaped zombie leader still pins the PGID here, so escalation cannot reach
+        // a recycled group.
+        signal_group(pid, libc::SIGKILL);
+        let _ = wait_other_members_gone(pid, KILL_GRACE.saturating_add(GROUP_SETTLE)).await;
     }
-    signal_group(pid, libc::SIGKILL);
-    await_group_gone(pid, KILL_GRACE.saturating_add(GROUP_SETTLE)).await
+    let leader_exited = reap_leader(child, REAP_GRACE).await;
+    let group_clear = leader_exited && !group_exists(pid);
+    Termination {
+        leader_exited,
+        group_clear,
+    }
+}
+
+/// Whether any process other than the unreaped zombie leader still belongs to `pgid`.
+///
+/// `kill(-pgid, 0)` cannot answer this because the zombie leader itself keeps the group
+/// alive. Returns `None` when group membership cannot be inspected reliably; callers then
+/// fall back to probe-only observation instead of signalling after reaping.
+pub fn group_has_other_members(pgid: Option<u32>) -> Option<bool> {
+    let pid = pgid
+        .and_then(|id| i32::try_from(id).ok())
+        .filter(|id| *id > 0)?;
+    other_members(pid)
+}
+
+#[cfg(target_os = "linux")]
+fn other_members(pgid: i32) -> Option<bool> {
+    let entries = std::fs::read_dir("/proc").ok()?;
+    let mut found = false;
+    for entry in entries {
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<i32>().ok())
+        else {
+            continue;
+        };
+        if pid == pgid {
+            continue;
+        }
+        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        let Some((_, rest)) = stat.rsplit_once(')') else {
+            continue;
+        };
+        let mut fields = rest.split_whitespace();
+        let state = fields.next().unwrap_or_default();
+        let _ppid = fields.next();
+        let Some(process_group) = fields.next().and_then(|value| value.parse::<i32>().ok()) else {
+            continue;
+        };
+        // A zombie member is already dead and cannot keep handling alive.
+        if process_group == pgid && !matches!(state, "Z" | "X") {
+            found = true;
+            break;
+        }
+    }
+    Some(found)
+}
+
+#[cfg(target_os = "macos")]
+fn other_members(pgid: i32) -> Option<bool> {
+    let query = |buffer: Option<&mut [libc::c_int]>| -> i32 {
+        let (pointer, size): (*mut libc::c_void, libc::c_int) = match buffer {
+            Some(buffer) => (
+                buffer.as_mut_ptr().cast(),
+                (buffer.len() * std::mem::size_of::<libc::c_int>()) as libc::c_int,
+            ),
+            None => (std::ptr::null_mut(), 0),
+        };
+        // SAFETY: `proc_listpgrppids` writes at most `size` bytes into `pointer` and reads
+        // none; a null pointer with zero size only queries the required buffer size.
+        unsafe { libc::proc_listpgrppids(pgid, pointer, size) }
+    };
+    let needed = query(None);
+    if needed <= 0 {
+        return None;
+    }
+    let mut pids =
+        vec![0 as libc::c_int; (needed as usize / std::mem::size_of::<libc::c_int>()) + 16];
+    let written = query(Some(&mut pids));
+    if written <= 0 {
+        return None;
+    }
+    let count = (written as usize / std::mem::size_of::<libc::c_int>()).min(pids.len());
+    Some(pids[..count].iter().any(|pid| *pid > 0 && *pid != pgid))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn other_members(_pgid: i32) -> Option<bool> {
+    None
+}
+
+async fn wait_other_members_gone(pgid: i32, budget: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + budget;
+    loop {
+        if matches!(other_members(pgid), Some(false)) {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(QUIESCE_POLL).await;
+    }
 }
 
 /// Terminate a process group this process did not spawn: `SIGTERM`, a bounded wait, then

@@ -42,7 +42,9 @@ Each non-ACP kind appears at most once; `acp` may appear multiple times with uni
 
 The Myrlet ACP client never drives an interactive approval prompt: by design it cancels every agent-initiated `session/request_permission` (and declines filesystem and terminal requests) because there is no interactive user. Configure each harness for unattended, non-interactive execution before using it with Myrlet.
 
-`worker.yaml` has no environment map and rejects unknown keys. The Worker inherits its own environment into launched Harnesses, so set variables such as `DSH_PERMISSION_MODE` or `GOOSE_MODE` in the Worker service environment, or point `path` at a small executable wrapper that exports the variable and `exec`s the real binary. The examples below show minimal Executor configurations; adjust installed paths to your environment and keep your own `hub` and other Worker settings.
+**Security warning:** the non-interactive settings below deliberately remove or weaken the Harness's own approval prompts: `DSH_PERMISSION_MODE=danger-full-access`, `GOOSE_MODE=auto`, Kimi `yolo`, and Claude's permission bypass all allow unattended tool execution. `IS_SANDBOX=1` only lets the Claude CLI use its non-interactive bypass when running as root; it does **not** create a sandbox. This does not relax Myrlet's unrestricted launch model: run the Worker under a dedicated non-root OS account inside an isolated container or VM, and keep credentials out of the Task environment.
+
+`worker.yaml` has no environment map and rejects unknown keys. The Worker inherits its own environment into launched Harnesses. Prefer a small executable wrapper as `path` that exports the required bypass variable for only that Harness and `exec`s the real binary, rather than setting it globally in the Worker service environment. The examples below show minimal Executor configurations; adjust installed paths to your environment and keep your own `hub` and other Worker settings.
 
 Mount DeepSeek Harness (`dsh --profile acp`) and OpenCode (`opencode acp`) on one Worker:
 

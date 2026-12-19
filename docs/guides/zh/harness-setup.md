@@ -42,7 +42,9 @@ executors:
 
 Myrlet 的 ACP 客户端不会进行交互式审批：按设计，它会取消所有 Agent 发起的 `session/request_permission`（并拒绝文件系统与终端请求），因为没有交互用户。在 Myrlet 中使用每个 Harness 前，必须将其配置为非交互、无人值守执行。
 
-`worker.yaml` 没有环境变量映射，且拒绝未知键。Worker 会把自身环境继承给启动的 Harness，因此请把 `DSH_PERMISSION_MODE`、`GOOSE_MODE` 等变量设置到 Worker 服务环境中，或把 `path` 指向一个设置变量后 `exec` 真实程序的小包装脚本。以下示例只展示最小 Executor 配置；请按实际安装位置调整路径，并保留你自己的 `hub` 等 Worker 设置。
+**安全警告：** 下面的非交互设置会主动移除或弱化 Harness 自身的审批提示：`DSH_PERMISSION_MODE=danger-full-access`、`GOOSE_MODE=auto`、Kimi 的 `yolo` 以及 Claude 的权限绕过都允许无人值守的工具执行。`IS_SANDBOX=1` 只是让 Claude CLI 在以 root 运行时可以使用非交互绕过，它**不会**创建沙箱。这也不会放宽 Myrlet 的不受限启动模型：请在隔离的容器或 VM 中以专用非 root 操作系统账户运行 Worker，并让凭据远离 Task 环境。
+
+`worker.yaml` 没有环境变量映射，且拒绝未知键。Worker 会把自身环境继承给启动的 Harness。优先把 `path` 指向一个小包装脚本，只为该 Harness 导出所需的绕过变量后 `exec` 真实程序，而不是在 Worker 服务环境中全局设置这些变量。以下示例只展示最小 Executor 配置；请按实际安装位置调整路径，并保留你自己的 `hub` 等 Worker 设置。
 
 在同一 Worker 上挂载 DeepSeek Harness（`dsh --profile acp`）与 OpenCode（`opencode acp`）：
 
