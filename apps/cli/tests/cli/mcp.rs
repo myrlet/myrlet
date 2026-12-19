@@ -683,3 +683,128 @@ async fn mcp_keeps_requests_responsive_during_long_watch_and_cancels_it() {
     let (status, stderr) = mcp.finish().await;
     assert!(status.success(), "{stderr}");
 }
+
+#[tokio::test]
+async fn mcp_batch_cancellation_prevents_a_queued_write_from_reaching_the_hub() {
+    let hub = Hub::default();
+    *hub.chat_messages.lock().unwrap() = Some(Vec::new());
+    let url = start(hub.clone()).await;
+    let mut mcp = McpSession::start(&url).await;
+    let _ = mcp.initialize().await;
+
+    mcp.send(&json!([
+        {
+            "jsonrpc": "2.0",
+            "id": 30,
+            "method": "tools/call",
+            "params": {
+                "name": "myrlet_watch_attention",
+                "arguments": { "timeout_seconds": 1 }
+            }
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 31,
+            "method": "tools/call",
+            "params": {
+                "name": "myrlet_cancel_task",
+                "arguments": {
+                    "task_id": TASK_ID,
+                    "reason": "must not write",
+                    "idempotency_key": "withdrawn-31"
+                }
+            }
+        }
+    ]))
+    .await;
+    mcp.notify_with_params(
+        "notifications/cancelled",
+        json!({ "requestId": 31, "reason": "withdraw queued call" }),
+    )
+    .await;
+
+    let response = mcp.recv().await;
+    let batch = response
+        .as_array()
+        .expect("cancelled batch call must keep one aggregate array response");
+    assert_eq!(batch.len(), 2, "{batch:?}");
+    let watcher = batch
+        .iter()
+        .find(|entry| entry["id"] == 30)
+        .expect("id 30 response");
+    assert!(
+        watcher["result"]["content"][0]["text"].is_string(),
+        "{watcher}"
+    );
+    let cancelled = batch
+        .iter()
+        .find(|entry| entry["id"] == 31)
+        .expect("id 31 response");
+    assert_eq!(cancelled["error"]["code"], -32800, "{cancelled}");
+    assert!(
+        hub.all()
+            .iter()
+            .all(|request| !request.path.ends_with("/cancel")),
+        "the withdrawn cancel_task must perform zero Hub writes: {:?}",
+        hub.all()
+    );
+
+    let (status, stderr) = mcp.finish().await;
+    assert!(status.success(), "{stderr}");
+}
+
+#[tokio::test]
+async fn mcp_batch_cancellation_cancels_an_active_standalone_watch() {
+    let hub = Hub::default();
+    *hub.chat_messages.lock().unwrap() = Some(Vec::new());
+    let url = start(hub.clone()).await;
+    let mut mcp = McpSession::start(&url).await;
+    let _ = mcp.initialize().await;
+
+    mcp.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 40,
+        "method": "tools/call",
+        "params": {
+            "name": "myrlet_watch_attention",
+            "arguments": { "timeout_seconds": 5 }
+        }
+    }))
+    .await;
+    // The response to ping guarantees the watch request was admitted before the batch.
+    let pong = mcp.request(json!(42), "ping", None).await;
+    assert_eq!(pong["id"], 42);
+
+    mcp.send(&json!([
+        {
+            "jsonrpc": "2.0",
+            "method": "notifications/cancelled",
+            "params": { "requestId": 40, "reason": "batch cancel" }
+        },
+        { "jsonrpc": "2.0", "id": 41, "method": "ping" }
+    ]))
+    .await;
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut saw_cancel = false;
+    let mut saw_batch = false;
+    while !(saw_cancel && saw_batch) {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let frame = tokio::time::timeout(remaining, mcp.recv())
+            .await
+            .expect("batch cancellation must not wait for the watch timeout");
+        if let Some(batch) = frame.as_array() {
+            assert_eq!(batch.len(), 1, "{batch:?}");
+            assert_eq!(batch[0]["id"], 41, "{batch:?}");
+            assert_eq!(batch[0]["result"], json!({}), "{batch:?}");
+            saw_batch = true;
+        } else {
+            assert_eq!(frame["id"], 40, "{frame}");
+            assert_eq!(frame["error"]["code"], -32800, "{frame}");
+            saw_cancel = true;
+        }
+    }
+
+    let (status, stderr) = mcp.finish().await;
+    assert!(status.success(), "{stderr}");
+}

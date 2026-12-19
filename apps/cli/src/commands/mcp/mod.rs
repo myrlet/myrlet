@@ -33,7 +33,7 @@ enum LineRead {
     TooLarge,
 }
 
-type PendingFuture<'a> = Pin<Box<dyn Future<Output = (Option<String>, Option<Value>)> + 'a>>;
+type PendingFuture<'a> = Pin<Box<dyn Future<Output = (Vec<String>, Option<Value>)> + 'a>>;
 
 enum Action {
     None,
@@ -43,6 +43,16 @@ enum Action {
         id: Value,
         name: String,
         arguments: Option<Value>,
+    },
+}
+
+enum BatchStep {
+    Response(Value),
+    ToolCall {
+        id: Value,
+        name: String,
+        arguments: Option<Value>,
+        cancel: Option<oneshot::Receiver<()>>,
     },
 }
 
@@ -117,8 +127,8 @@ pub(super) async fn serve<R: AsyncBufRead + Unpin, W: Write, E: Write>(
         }
         tokio::select! {
             biased;
-            Some((key, response)) = pending.next(), if !pending.is_empty() => {
-                if let Some(key) = key {
+            Some((keys, response)) = pending.next(), if !pending.is_empty() => {
+                for key in keys {
                     cancellations.remove(&key);
                 }
                 if let Some(response) = response {
@@ -167,56 +177,67 @@ pub(super) async fn serve<R: AsyncBufRead + Unpin, W: Write, E: Write>(
                             .into_iter()
                             .map(|entry| action_for_message(entry, stderr))
                             .collect::<Vec<_>>();
-                        let future: PendingFuture<'_> = Box::pin(async move {
-                            let mut responses = Vec::new();
-                            for action in actions {
-                                if let Action::ToolCall { id, name, arguments } = action {
-                                    let reply = execute_tool(env, &name, arguments).await;
-                                    responses.push(tool_response(id, reply));
-                                } else if let Action::Response(response) = action {
-                                    responses.push(response);
+                        let mut keys = Vec::new();
+                        let mut steps = Vec::new();
+                        let mut cancels = Vec::new();
+                        for action in actions {
+                            match action {
+                                Action::None => {}
+                                Action::Response(response) => {
+                                    steps.push(BatchStep::Response(response));
+                                }
+                                Action::Cancel(key) => cancels.push(key),
+                                Action::ToolCall { id, name, arguments } => {
+                                    let (key, cancel) = register_call(&mut cancellations, &id);
+                                    if let Some(key) = key {
+                                        keys.push(key);
+                                    }
+                                    steps.push(BatchStep::ToolCall {
+                                        id,
+                                        name,
+                                        arguments,
+                                        cancel,
+                                    });
                                 }
                             }
-                            (
-                                None,
-                                (!responses.is_empty()).then_some(Value::Array(responses)),
-                            )
+                        }
+                        // Admission registers every batched tool ID first, then dispatches all
+                        // cancellation notifications in either frame shape immediately.
+                        for key in cancels {
+                            dispatch_cancel(&mut cancellations, key);
+                        }
+                        let future: PendingFuture<'_> = Box::pin(async move {
+                            let mut responses = Vec::new();
+                            for step in steps {
+                                match step {
+                                    BatchStep::Response(response) => responses.push(response),
+                                    BatchStep::ToolCall {
+                                        id,
+                                        name,
+                                        arguments,
+                                        cancel,
+                                    } => {
+                                        let reply =
+                                            cancelable_tool(env, &name, arguments, cancel).await;
+                                        responses.push(tool_response(id, reply));
+                                    }
+                                }
+                            }
+                            (keys, (!responses.is_empty()).then_some(Value::Array(responses)))
                         });
                         pending.push(future);
                     }
                     message => match action_for_message(message, stderr) {
                         Action::None => {}
                         Action::Response(response) => emit(stdout, &response)?,
-                        Action::Cancel(key) => {
-                            if let Some(key) = key {
-                                if let Some(sender) = cancellations.remove(&key) {
-                                    let _ = sender.send(());
-                                }
-                            }
-                        }
+                        Action::Cancel(key) => dispatch_cancel(&mut cancellations, key),
                         Action::ToolCall { id, name, arguments } => {
-                            let (key, cancel) = match request_key(&id) {
-                                Some(key) => {
-                                    let (sender, receiver) = oneshot::channel();
-                                    cancellations.insert(key.clone(), sender);
-                                    (Some(key), Some(receiver))
-                                }
-                                None => (None, None),
-                            };
-                            let future_key = key;
+                            let (key, cancel) = register_call(&mut cancellations, &id);
+                            let future_keys = key.into_iter().collect();
                             let future: PendingFuture<'_> = Box::pin(async move {
-                                let reply = match cancel {
-                                    Some(mut cancel) => tokio::select! {
-                                        biased;
-                                        _ = &mut cancel => Err((
-                                            REQUEST_CANCELLED_CODE,
-                                            "Request cancelled".to_owned(),
-                                        )),
-                                        reply = execute_tool(env, &name, arguments) => reply,
-                                    },
-                                    None => execute_tool(env, &name, arguments).await,
-                                };
-                                (future_key, Some(tool_response(id, reply)))
+                                let reply =
+                                    cancelable_tool(env, &name, arguments, cancel).await;
+                                (future_keys, Some(tool_response(id, reply)))
                             });
                             pending.push(future);
                         }
@@ -224,6 +245,45 @@ pub(super) async fn serve<R: AsyncBufRead + Unpin, W: Write, E: Write>(
                 }
             }
         }
+    }
+}
+
+fn register_call(
+    cancellations: &mut HashMap<String, oneshot::Sender<()>>,
+    id: &Value,
+) -> (Option<String>, Option<oneshot::Receiver<()>>) {
+    let Some(key) = request_key(id) else {
+        return (None, None);
+    };
+    let (sender, receiver) = oneshot::channel();
+    cancellations.insert(key.clone(), sender);
+    (Some(key), Some(receiver))
+}
+
+fn dispatch_cancel(cancellations: &mut HashMap<String, oneshot::Sender<()>>, key: Option<String>) {
+    if let Some(key) = key {
+        if let Some(sender) = cancellations.remove(&key) {
+            let _ = sender.send(());
+        }
+    }
+}
+
+async fn cancelable_tool(
+    env: &Env<'_>,
+    name: &str,
+    arguments: Option<Value>,
+    cancel: Option<oneshot::Receiver<()>>,
+) -> Result<Value, (i64, String)> {
+    match cancel {
+        Some(mut cancel) => tokio::select! {
+            biased;
+            _ = &mut cancel => Err((
+                REQUEST_CANCELLED_CODE,
+                "Request cancelled".to_owned(),
+            )),
+            reply = execute_tool(env, name, arguments) => reply,
+        },
+        None => execute_tool(env, name, arguments).await,
     }
 }
 
