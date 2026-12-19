@@ -1,13 +1,20 @@
 //! Built-in stdio MCP server (`myrlet mcp`): newline-delimited JSON-RPC 2.0.
 //!
-//! `stdout` carries only MCP protocol frames; diagnostics go to `stderr`. Tool calls reuse
-//! the shared `client` crate and the CLI's existing credential selection and Hub
-//! authorization, so this server adds no route, principal, or permission of its own.
+//! `stdout` carries only MCP protocol frames; diagnostics go to `stderr`. Tool calls run
+//! concurrently with stdin processing, so `ping`, other requests, and `notifications/cancelled`
+//! stay responsive while a long wait such as `myrlet_watch_attention` is active. Tool calls
+//! reuse the shared `client` crate and the CLI's credential selection and Hub authorization,
+//! so this server adds no route, principal, or permission of its own.
 
+use std::collections::HashMap;
+use std::future::Future;
 use std::io::Write;
+use std::pin::Pin;
 
+use futures::stream::{FuturesUnordered, StreamExt};
 use serde_json::{json, Map, Value};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
+use tokio::sync::oneshot;
 
 use super::Env;
 use crate::CliError;
@@ -18,6 +25,7 @@ mod tools;
 const MAX_MESSAGE_BYTES: usize = protocol::MAX_REQUEST_BODY_BYTES;
 const LATEST_PROTOCOL_VERSION: &str = "2025-06-18";
 const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2024-11-05", "2025-03-26", "2025-06-18"];
+const REQUEST_CANCELLED_CODE: i64 = -32800;
 
 enum LineRead {
     Eof,
@@ -25,68 +33,216 @@ enum LineRead {
     TooLarge,
 }
 
-/// Serve the MCP JSON-RPC loop until standard input closes.
+type PendingFuture<'a> = Pin<Box<dyn Future<Output = (Option<String>, Option<Value>)> + 'a>>;
+
+enum Action {
+    None,
+    Response(Value),
+    Cancel(Option<String>),
+    ToolCall {
+        id: Value,
+        name: String,
+        arguments: Option<Value>,
+    },
+}
+
+struct LineReader<R> {
+    reader: R,
+    line: Vec<u8>,
+    too_large: bool,
+}
+
+impl<R: AsyncBufRead + Unpin> LineReader<R> {
+    fn new(reader: R) -> Self {
+        Self {
+            reader,
+            line: Vec::new(),
+            too_large: false,
+        }
+    }
+
+    /// Cancel-safe bounded line read: only `fill_buf` awaits, and partial bytes stay in `self`.
+    async fn next_line(&mut self) -> std::io::Result<LineRead> {
+        loop {
+            let available = self.reader.fill_buf().await?;
+            if available.is_empty() {
+                if self.too_large {
+                    self.too_large = false;
+                    self.line.clear();
+                    return Ok(LineRead::TooLarge);
+                }
+                if self.line.is_empty() {
+                    return Ok(LineRead::Eof);
+                }
+                return Ok(LineRead::Line(std::mem::take(&mut self.line)));
+            }
+            let newline = available.iter().position(|&byte| byte == b'\n');
+            let take = newline.unwrap_or(available.len());
+            if !self.too_large {
+                if self.line.len() + take > MAX_MESSAGE_BYTES {
+                    self.too_large = true;
+                    self.line.clear();
+                } else {
+                    self.line.extend_from_slice(&available[..take]);
+                }
+            }
+            let consumed = take + usize::from(newline.is_some());
+            self.reader.consume(consumed);
+            if newline.is_some() {
+                if self.too_large {
+                    self.too_large = false;
+                    self.line.clear();
+                    return Ok(LineRead::TooLarge);
+                }
+                return Ok(LineRead::Line(std::mem::take(&mut self.line)));
+            }
+        }
+    }
+}
+
+/// Serve the MCP JSON-RPC loop until standard input closes and pending requests settle.
 pub(super) async fn serve<R: AsyncBufRead + Unpin, W: Write, E: Write>(
-    mut reader: R,
+    reader: R,
     env: &Env<'_>,
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<(), CliError> {
+    let mut reader = LineReader::new(reader);
+    let mut pending: FuturesUnordered<PendingFuture<'_>> = FuturesUnordered::new();
+    let mut cancellations: HashMap<String, oneshot::Sender<()>> = HashMap::new();
+    let mut eof = false;
     loop {
-        let line = match read_line_bounded(&mut reader).await {
-            Ok(LineRead::Eof) => return Ok(()),
-            Ok(LineRead::TooLarge) => {
-                diagnostic(stderr, "request exceeds the 2 MiB line bound");
-                emit(
-                    stdout,
-                    &error_response(Value::Null, -32600, "Request exceeds the 2 MiB line bound"),
-                )?;
-                continue;
-            }
-            Ok(LineRead::Line(line)) => line,
-            Err(error) => {
-                return Err(CliError::Runtime(format!(
-                    "could not read standard input: {error}"
-                )))
-            }
-        };
-        if line.iter().all(u8::is_ascii_whitespace) {
-            continue;
+        if eof && pending.is_empty() {
+            return Ok(());
         }
-        let Some(response) = handle_line(&line, env, stderr).await else {
-            continue;
-        };
-        emit(stdout, &response)?;
+        tokio::select! {
+            biased;
+            Some((key, response)) = pending.next(), if !pending.is_empty() => {
+                if let Some(key) = key {
+                    cancellations.remove(&key);
+                }
+                if let Some(response) = response {
+                    emit(stdout, &response)?;
+                }
+            }
+            line = reader.next_line(), if !eof => {
+                let line = match line {
+                    Ok(LineRead::Eof) => {
+                        eof = true;
+                        continue;
+                    }
+                    Ok(LineRead::TooLarge) => {
+                        diagnostic(stderr, "request exceeds the 2 MiB line bound");
+                        emit(
+                            stdout,
+                            &error_response(Value::Null, -32600, "Request exceeds the 2 MiB line bound"),
+                        )?;
+                        continue;
+                    }
+                    Ok(LineRead::Line(line)) => line,
+                    Err(error) => {
+                        return Err(CliError::Runtime(format!(
+                            "could not read standard input: {error}"
+                        )));
+                    }
+                };
+                if line.iter().all(u8::is_ascii_whitespace) {
+                    continue;
+                }
+                let message: Value = match serde_json::from_slice(&line) {
+                    Ok(message) => message,
+                    Err(error) => {
+                        diagnostic(stderr, &format!("invalid JSON: {error}"));
+                        emit(stdout, &error_response(Value::Null, -32700, "Parse error"))?;
+                        continue;
+                    }
+                };
+                match message {
+                    Value::Array(entries) if entries.is_empty() => {
+                        diagnostic(stderr, "empty batch");
+                        emit(stdout, &error_response(Value::Null, -32600, "Invalid Request"))?;
+                    }
+                    Value::Array(entries) => {
+                        let actions = entries
+                            .into_iter()
+                            .map(|entry| action_for_message(entry, stderr))
+                            .collect::<Vec<_>>();
+                        let future: PendingFuture<'_> = Box::pin(async move {
+                            let mut responses = Vec::new();
+                            for action in actions {
+                                if let Action::ToolCall { id, name, arguments } = action {
+                                    let reply = execute_tool(env, &name, arguments).await;
+                                    responses.push(tool_response(id, reply));
+                                } else if let Action::Response(response) = action {
+                                    responses.push(response);
+                                }
+                            }
+                            (
+                                None,
+                                (!responses.is_empty()).then_some(Value::Array(responses)),
+                            )
+                        });
+                        pending.push(future);
+                    }
+                    message => match action_for_message(message, stderr) {
+                        Action::None => {}
+                        Action::Response(response) => emit(stdout, &response)?,
+                        Action::Cancel(key) => {
+                            if let Some(key) = key {
+                                if let Some(sender) = cancellations.remove(&key) {
+                                    let _ = sender.send(());
+                                }
+                            }
+                        }
+                        Action::ToolCall { id, name, arguments } => {
+                            let (key, cancel) = match request_key(&id) {
+                                Some(key) => {
+                                    let (sender, receiver) = oneshot::channel();
+                                    cancellations.insert(key.clone(), sender);
+                                    (Some(key), Some(receiver))
+                                }
+                                None => (None, None),
+                            };
+                            let future_key = key;
+                            let future: PendingFuture<'_> = Box::pin(async move {
+                                let reply = match cancel {
+                                    Some(mut cancel) => tokio::select! {
+                                        biased;
+                                        _ = &mut cancel => Err((
+                                            REQUEST_CANCELLED_CODE,
+                                            "Request cancelled".to_owned(),
+                                        )),
+                                        reply = execute_tool(env, &name, arguments) => reply,
+                                    },
+                                    None => execute_tool(env, &name, arguments).await,
+                                };
+                                (future_key, Some(tool_response(id, reply)))
+                            });
+                            pending.push(future);
+                        }
+                    },
+                }
+            }
+        }
     }
 }
 
-async fn handle_line<E: Write>(line: &[u8], env: &Env<'_>, stderr: &mut E) -> Option<Value> {
-    let message: Value = match serde_json::from_slice(line) {
-        Ok(message) => message,
-        Err(error) => {
-            diagnostic(stderr, &format!("invalid JSON: {error}"));
-            return Some(error_response(Value::Null, -32700, "Parse error"));
-        }
-    };
-    handle_message(message, env, stderr).await
-}
-
-async fn handle_message<E: Write>(message: Value, env: &Env<'_>, stderr: &mut E) -> Option<Value> {
+fn action_for_message<E: Write>(message: Value, stderr: &mut E) -> Action {
     let Some(object) = message.as_object() else {
         diagnostic(stderr, "request is not a JSON object");
-        return Some(error_response(Value::Null, -32600, "Invalid Request"));
+        return Action::Response(error_response(Value::Null, -32600, "Invalid Request"));
     };
     let id = match message_id(object) {
         Ok(id) => id,
         Err(()) => {
-            diagnostic(stderr, "request id is not a string, number, or null");
-            return Some(error_response(Value::Null, -32600, "Invalid Request"));
+            diagnostic(stderr, "request id is not a string or integer");
+            return Action::Response(error_response(Value::Null, -32600, "Invalid Request"));
         }
     };
     let jsonrpc_ok = object.get("jsonrpc").and_then(Value::as_str) == Some("2.0");
     let Some(method) = object.get("method").and_then(Value::as_str) else {
         diagnostic(stderr, "request has no method");
-        return Some(error_response(
+        return Action::Response(error_response(
             id.unwrap_or(Value::Null),
             -32600,
             "Invalid Request",
@@ -94,39 +250,65 @@ async fn handle_message<E: Write>(message: Value, env: &Env<'_>, stderr: &mut E)
     };
     if !jsonrpc_ok {
         diagnostic(stderr, "request jsonrpc is not 2.0");
-        return Some(error_response(
+        return Action::Response(error_response(
             id.unwrap_or(Value::Null),
             -32600,
             "Invalid Request",
         ));
     }
-    // Notifications (no id) never receive a response, including unknown notifications.
-    let id = id?;
     let params = object.get("params");
-    let reply = match method {
-        "initialize" => initialize(params),
-        "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": schema::tools() })),
-        "tools/call" => tools_call(params, env).await,
+    // Notifications (no id) never receive a response. Cancellation is the one notification
+    // with an observable side effect.
+    let Some(id) = id else {
+        if method == "notifications/cancelled" {
+            return Action::Cancel(cancelled_request_key(params));
+        }
+        return Action::None;
+    };
+    match method {
+        "initialize" => match initialize(params) {
+            Ok(result) => Action::Response(success_response(id, result)),
+            Err((code, message)) => Action::Response(error_response(id, code, message)),
+        },
+        "ping" => Action::Response(success_response(id, json!({}))),
+        "tools/list" => Action::Response(success_response(id, json!({ "tools": schema::tools() }))),
+        "tools/call" => match tool_call(params) {
+            Ok((name, arguments)) => Action::ToolCall {
+                id,
+                name,
+                arguments,
+            },
+            Err((code, message)) => Action::Response(error_response(id, code, message)),
+        },
         other => {
             diagnostic(stderr, &format!("unknown method {other:?}"));
-            Err((-32601, "Method not found".to_owned()))
+            Action::Response(error_response(id, -32601, "Method not found"))
         }
-    };
-    Some(match reply {
-        Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
-        Err((code, message)) => error_response(id, code, message),
-    })
+    }
 }
 
 fn message_id(object: &Map<String, Value>) -> Result<Option<Value>, ()> {
     match object.get("id") {
         None => Ok(None),
-        Some(Value::String(_)) | Some(Value::Number(_)) | Some(Value::Null) => {
+        Some(Value::String(_)) => Ok(object.get("id").cloned()),
+        Some(Value::Number(number)) if number.is_i64() || number.is_u64() => {
             Ok(object.get("id").cloned())
         }
         Some(_) => Err(()),
     }
+}
+
+fn request_key(id: &Value) -> Option<String> {
+    match id {
+        Value::String(value) => Some(format!("s:{value}")),
+        Value::Number(number) if number.is_i64() || number.is_u64() => Some(format!("n:{number}")),
+        _ => None,
+    }
+}
+
+fn cancelled_request_key(params: Option<&Value>) -> Option<String> {
+    let request_id = params?.as_object()?.get("requestId")?;
+    request_key(request_id)
 }
 
 fn initialize(params: Option<&Value>) -> Result<Value, (i64, String)> {
@@ -147,7 +329,7 @@ fn initialize(params: Option<&Value>) -> Result<Value, (i64, String)> {
     }))
 }
 
-async fn tools_call(params: Option<&Value>, env: &Env<'_>) -> Result<Value, (i64, String)> {
+fn tool_call(params: Option<&Value>) -> Result<(String, Option<Value>), (i64, String)> {
     let Some(Value::Object(params)) = params else {
         return Err((-32602, "tools/call params must be an object".to_owned()));
     };
@@ -164,11 +346,33 @@ async fn tools_call(params: Option<&Value>, env: &Env<'_>) -> Result<Value, (i64
             ))
         }
     };
+    if !schema::contains(name) {
+        return Err((-32602, format!("Unknown tool: {name}")));
+    }
+    Ok((name.to_owned(), arguments))
+}
+
+async fn execute_tool(
+    env: &Env<'_>,
+    name: &str,
+    arguments: Option<Value>,
+) -> Result<Value, (i64, String)> {
     match tools::call(env, name, arguments).await {
         Ok(text) => Ok(tool_result(text, false)),
         Err(tools::CallError::UnknownTool(name)) => Err((-32602, format!("Unknown tool: {name}"))),
         Err(tools::CallError::Failed(message)) => Ok(tool_result(message, true)),
     }
+}
+
+fn tool_response(id: Value, reply: Result<Value, (i64, String)>) -> Value {
+    match reply {
+        Ok(result) => success_response(id, result),
+        Err((code, message)) => error_response(id, code, message),
+    }
+}
+
+fn success_response(id: Value, result: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": result })
 }
 
 fn tool_result(text: String, is_error: bool) -> Value {
@@ -206,41 +410,4 @@ fn diagnostic<E: Write>(stderr: &mut E, message: &str) {
     );
     let _ = stderr.write_all(line.as_bytes());
     let _ = stderr.flush();
-}
-
-/// Read one newline-delimited frame without allowing an unbounded line to accumulate.
-async fn read_line_bounded<R: AsyncBufRead + Unpin>(reader: &mut R) -> std::io::Result<LineRead> {
-    let mut line = Vec::new();
-    let mut too_large = false;
-    loop {
-        let available = reader.fill_buf().await?;
-        if available.is_empty() {
-            return Ok(if too_large {
-                LineRead::TooLarge
-            } else if line.is_empty() {
-                LineRead::Eof
-            } else {
-                LineRead::Line(line)
-            });
-        }
-        let newline = available.iter().position(|&byte| byte == b'\n');
-        let take = newline.unwrap_or(available.len());
-        if !too_large {
-            if line.len() + take > MAX_MESSAGE_BYTES {
-                too_large = true;
-                line.clear();
-            } else {
-                line.extend_from_slice(&available[..take]);
-            }
-        }
-        let consumed = take + usize::from(newline.is_some());
-        reader.consume(consumed);
-        if newline.is_some() {
-            return Ok(if too_large {
-                LineRead::TooLarge
-            } else {
-                LineRead::Line(line)
-            });
-        }
-    }
 }

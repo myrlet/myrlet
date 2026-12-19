@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::process::{ExitStatus, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
@@ -88,6 +88,11 @@ impl McpSession {
 
     async fn notify(&mut self, method: &str) {
         self.send(&json!({ "jsonrpc": "2.0", "method": method }))
+            .await;
+    }
+
+    async fn notify_with_params(&mut self, method: &str, params: Value) {
+        self.send(&json!({ "jsonrpc": "2.0", "method": method, "params": params }))
             .await;
     }
 
@@ -181,6 +186,23 @@ async fn mcp_initialize_lists_tools_and_reports_protocol_and_hub_errors() {
     let pong = mcp.request(json!("ping-2"), "ping", None).await;
     assert_eq!(pong["id"], "ping-2");
     assert_eq!(pong["result"], json!({}));
+
+    // The negotiated 2025-03-26 protocol requires receiving JSON-RPC batches.
+    mcp.send(&json!([
+        { "jsonrpc": "2.0", "id": "batch-ping", "method": "ping" },
+        { "jsonrpc": "2.0", "method": "notifications/initialized" },
+        { "jsonrpc": "2.0", "id": "batch-tools", "method": "tools/list" }
+    ]))
+    .await;
+    let batch = mcp.recv().await;
+    let batch = batch
+        .as_array()
+        .expect("batch must answer with a JSON array");
+    assert_eq!(batch.len(), 2, "{batch:?}");
+    assert_eq!(batch[0]["id"], "batch-ping");
+    assert_eq!(batch[0]["result"], json!({}));
+    assert_eq!(batch[1]["id"], "batch-tools");
+    assert!(batch[1]["result"]["tools"].is_array());
 
     let list = mcp.request(json!(3), "tools/list", None).await;
     let tools = list["result"]["tools"].as_array().unwrap();
@@ -584,6 +606,80 @@ async fn mcp_tools_call_the_hub_client_with_existing_auth_and_core_surfaces() {
         "{error}"
     );
 
+    mcp.send(&json!([
+        {
+            "jsonrpc": "2.0",
+            "id": 40,
+            "method": "tools/call",
+            "params": { "name": "myrlet_stats", "arguments": {} }
+        },
+        { "jsonrpc": "2.0", "id": 41, "method": "ping" }
+    ]))
+    .await;
+    let batch = mcp.recv().await;
+    let batch = batch.as_array().expect("batch response");
+    assert_eq!(batch.len(), 2, "{batch:?}");
+    let stats_result =
+        serde_json::from_str::<Value>(batch[0]["result"]["content"][0]["text"].as_str().unwrap())
+            .unwrap();
+    assert_eq!(stats_result["generatedAtMs"], 100);
+    assert_eq!(batch[1]["id"], 41);
+
+    let (status, stderr) = mcp.finish().await;
+    assert!(status.success(), "{stderr}");
+}
+
+#[tokio::test]
+async fn mcp_keeps_requests_responsive_during_long_watch_and_cancels_it() {
+    let hub = Hub::default();
+    *hub.chat_messages.lock().unwrap() = Some(Vec::new());
+    let url = start(hub.clone()).await;
+    let mut mcp = McpSession::start(&url).await;
+    let _ = mcp.initialize().await;
+
+    let started = Instant::now();
+    mcp.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 30,
+        "method": "tools/call",
+        "params": {
+            "name": "myrlet_watch_attention",
+            "arguments": { "timeout_seconds": 5 }
+        }
+    }))
+    .await;
+
+    let pong = tokio::time::timeout(Duration::from_secs(2), mcp.request(json!(31), "ping", None))
+        .await
+        .expect("ping must not wait for a long watch");
+    assert_eq!(pong["id"], 31);
+
+    let stats = tokio::time::timeout(
+        Duration::from_secs(2),
+        mcp.call(json!(32), "myrlet_stats", json!({})),
+    )
+    .await
+    .expect("other tool calls must not wait for a long watch");
+    let stats = assert_tool_ok(&stats);
+    assert_eq!(stats["generatedAtMs"], 100);
+
+    mcp.notify_with_params(
+        "notifications/cancelled",
+        json!({ "requestId": 30, "reason": "test cancellation" }),
+    )
+    .await;
+    let cancelled = tokio::time::timeout(Duration::from_secs(2), mcp.recv())
+        .await
+        .expect("cancelled watch must return promptly");
+    assert_eq!(cancelled["id"], 30, "{cancelled}");
+    assert_eq!(cancelled["error"]["code"], -32800, "{cancelled}");
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "the 5s watch must have been cancelled"
+    );
+
+    let pong = mcp.request(json!(33), "ping", None).await;
+    assert_eq!(pong["id"], 33);
     let (status, stderr) = mcp.finish().await;
     assert!(status.success(), "{stderr}");
 }
