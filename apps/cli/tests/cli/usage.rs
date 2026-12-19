@@ -14,6 +14,7 @@ const COMMANDS: &[&str] = &[
     "show",
     "download",
     "backup",
+    "restore",
     "export",
     "create",
     "update",
@@ -52,6 +53,7 @@ const COMMANDS: &[&str] = &[
     "approve",
     "rotate",
     "revoke",
+    "webhook",
 ];
 
 #[tokio::test]
@@ -486,7 +488,14 @@ fn documented_flags(reference: &str) -> BTreeMap<Vec<String>, BTreeSet<String>> 
         };
         let path: Vec<String> = rest
             .split_whitespace()
-            .take_while(|word| word.bytes().all(|byte| byte.is_ascii_lowercase()))
+            .take_while(|word| {
+                word.bytes()
+                    .next()
+                    .is_some_and(|byte| byte.is_ascii_lowercase())
+                    && word
+                        .bytes()
+                        .all(|byte| byte.is_ascii_lowercase() || byte == b'-')
+            })
             .map(str::to_string)
             .collect();
         if path.is_empty() {

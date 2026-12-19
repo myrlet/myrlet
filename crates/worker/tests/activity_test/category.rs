@@ -136,6 +136,18 @@ fn codex_item_types_map_to_categories() {
                 "status":"completed","arguments":{},"result":{"content":[]},"error":null}}}),
         json!({"method":"item/completed","params":{"threadId":"th","turnId":"tu",
             "item":{"id":"web","type":"webSearch","query":"rust","status":"completed"}}}),
+        json!({"method":"item/completed","params":{"threadId":"th","turnId":"tu",
+            "item":{"id":"collab","type":"collabAgentToolCall","tool":"spawnAgent",
+                "status":"completed","senderThreadId":"th","receiverThreadIds":["child"],
+                "agentsStates":{}}}}),
+        json!({"method":"item/completed","params":{"threadId":"th","turnId":"tu",
+            "item":{"id":"dynamic","type":"dynamicToolCall","namespace":"ns","tool":"lookup",
+                "status":"completed","success":true,"arguments":{}}}}),
+        json!({"method":"item/completed","params":{"threadId":"th","turnId":"tu",
+            "item":{"id":"fn","type":"functionCallOutput","name":"my_fn",
+                "output":[{"type":"input_text","text":"result"}]}}}),
+        json!({"method":"item/completed","params":{"threadId":"th","turnId":"tu",
+            "item":{"id":"image","type":"imageGeneration","status":"completed"}}}),
     ];
     let (events, _) = parse(execution::HarnessKind::Codex, &stream(&records));
     let calls: std::collections::HashMap<_, _> = tool_calls(&events)
@@ -161,6 +173,25 @@ fn codex_item_types_map_to_categories() {
         calls["web"],
         (
             "web_search: rust".to_owned(),
+            Some(p::ToolCallCategory::Other)
+        )
+    );
+    assert_eq!(
+        calls["collab"],
+        ("spawnAgent".to_owned(), Some(p::ToolCallCategory::Other))
+    );
+    assert_eq!(
+        calls["dynamic"],
+        ("ns/lookup".to_owned(), Some(p::ToolCallCategory::Other))
+    );
+    assert_eq!(
+        calls["fn"],
+        ("my_fn".to_owned(), Some(p::ToolCallCategory::Other))
+    );
+    assert_eq!(
+        calls["image"],
+        (
+            "imageGeneration".to_owned(),
             Some(p::ToolCallCategory::Other)
         )
     );

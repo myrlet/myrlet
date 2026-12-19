@@ -244,3 +244,21 @@ test('all pages ship the adaptive mark and matching fallback icons', async () =>
     assert.deepEqual(await read(`../assets/favicon-${theme}.svg`), await read(`../../assets/brand/myrlet-mark${suffix}.svg`));
   }
 });
+
+test('site publishes canonical SEO metadata, JSON-LD, sitemap.xml, and robots.txt', async () => {
+  const home = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const guideIndex = await readFile(new URL('../docs/index.html', import.meta.url), 'utf8');
+  const sitemap = await readFile(new URL('../sitemap.xml', import.meta.url), 'utf8');
+  const robots = await readFile(new URL('../robots.txt', import.meta.url), 'utf8');
+
+  assert.match(home, /<link rel="canonical" href="https:\/\/myrlet\.fabian4\.site\/">/);
+  assert.match(home, /<script type="application\/ld\+json">/);
+  assert.match(home, /"SoftwareApplication"/);
+  assert.match(guideIndex, /<link rel="canonical" href="https:\/\/myrlet\.fabian4\.site\/docs\//);
+  assert.match(guideIndex, /<link rel="alternate" hreflang="zh-CN"/);
+  assert.match(guideIndex, /<link rel="alternate" hreflang="x-default"/);
+  assert.match(sitemap, /<loc>https:\/\/myrlet\.fabian4\.site\/<\/loc>/);
+  assert.match(sitemap, /<loc>https:\/\/myrlet\.fabian4\.site\/docs\/<\/loc>/);
+  assert.match(sitemap, /<loc>https:\/\/myrlet\.fabian4\.site\/docs\/zh\/<\/loc>/);
+  assert.match(robots, /Sitemap: https:\/\/myrlet\.fabian4\.site\/sitemap\.xml/);
+});

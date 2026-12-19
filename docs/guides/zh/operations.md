@@ -70,6 +70,15 @@ printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | cut -d' ' -f1
 
 接收端在 10 秒内返回 2xx 即完成；否则 Hub 会分别在 1 秒、5 秒、15 秒后重试，之后丢弃该事件并在 Hub 日志中写入警告。投递会校验 TLS、忽略代理环境变量且绝不跟随重定向：3xx 响应会在同一配置 URL 上按失败重试，而不会请求其 `Location` 目标。投递是异步、尽力而为且无序的：响应慢或失败的接收端不会阻塞 Hub 请求，Hub 重启也不会保留待投递事件。请以 Hub API（`show`、`list` 或 `watch`）作为状态的权威来源。
 
+需要按需检查单个端点并查看最近投递（Admin 凭据）：
+
+```bash
+myrlet webhook test ops-alerts
+myrlet --json list webhook-deliveries
+```
+
+`webhook test <id>` 会携带已配置的签名同步发送一条 `webhook.test` 事件，只尝试一次且不重试，并返回目标 HTTP 状态码、耗时及简要错误信息；对已禁用的条目同样可用。`list webhook-deliveries` 返回 Hub 内存中最近的已完成投递记录，最新在前且最多 50 条；每条记录包含 `eventId`、`webhookId`、`eventType`、`statusCode`、`attempts`、`latencyMs`、`timestampMs` 与 `error`，绝不包含密钥或事件正文，并在 Hub 重启后清空。完整规则由[Hub 出站 Webhook](../../architecture/webhooks.md#connectivity-test) 定义。
+
 ## 恢复 Admin 访问
 
 Admin 凭据是每设备且可吊销的。如果最后一个 Admin CLI 凭据丢失，或共享 Web 登录凭据丢失或泄露，请在 Hub 主机上通过 `$MYRLET_HOME/hub/admin.sock` 使用 Hub Local Root 恢复（只接受操作系统管理员；受支持主机上的 UID 0）：

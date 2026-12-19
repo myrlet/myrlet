@@ -28,12 +28,14 @@ mod local;
 mod mcp;
 mod password;
 mod prompts;
+mod restore;
 mod roles;
 mod schedules;
 mod setup;
 mod spaces;
 mod tasks;
 mod watch;
+mod webhooks;
 mod worker_setup;
 mod workers;
 
@@ -114,6 +116,11 @@ pub async fn execute_with_stdin<W: Write, E: Write>(
             worker_setup::import(env, file, stdin, json, stdout)
         }
         Command::Local(command) => local::execute(env, command, json, stdout),
+        Command::Restore {
+            input,
+            target,
+            force,
+        } => restore::execute(input, target, force, json, stdout).await,
         Command::Auth(command) => match command {
             AuthCommand::Login { .. } | AuthCommand::Logout | AuthCommand::Whoami => {
                 auth::execute(env, command, json, stdin_line, stdout, stderr).await
@@ -182,6 +189,7 @@ async fn run_hub<W: Write>(
             }
         }
         Command::Chat(command) => chat::execute(client, command, json, stdout).await,
+        Command::WebhookTest { id } => webhooks::test(client, id, json, stdout).await,
         Command::Answer(AnswerCommand {
             id,
             request,
@@ -229,6 +237,9 @@ async fn run_hub<W: Write>(
             setup::capabilities_list(client, json, stdout).await
         }
         Command::List(ListCommand::Schedules) => schedules::list(client, json, stdout).await,
+        Command::List(ListCommand::WebhookDeliveries) => {
+            webhooks::list_deliveries(client, json, stdout).await
+        }
         Command::Show(ShowCommand::Schedule { id }) => {
             schedules::show(client, id, json, stdout).await
         }

@@ -18,6 +18,7 @@ mod spaces;
 mod sse;
 mod stream;
 mod transport;
+mod webhooks;
 mod wire;
 mod workers;
 

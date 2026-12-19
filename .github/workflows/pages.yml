@@ -44,9 +44,12 @@ jobs:
       - name: Verify publication boundary
         run: |
           test -f site/index.html
+          test -f site/404.html
           test -f site/docs/index.html
           test -f site/docs/search-index.json
           test -f site/llms.txt
+          test -f site/robots.txt
+          test -f site/sitemap.xml
           # Exactly one generated page per Guide; no internal document is published.
           guide_count="$(find docs/guides -name '*.md' | wc -l | tr -d ' ')"
           page_count="$(find site/docs -name '*.html' | wc -l | tr -d ' ')"
@@ -61,7 +64,7 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: |
           mkdir -p "$RUNNER_TEMP/pages"
-          cp -R site/assets site/docs site/index.html site/main.js site/search.js site/*.css site/llms.txt "$RUNNER_TEMP/pages/"
+          cp -R site/assets site/docs site/index.html site/404.html site/main.js site/search.js site/*.css site/llms.txt site/robots.txt site/sitemap.xml "$RUNNER_TEMP/pages/"
 
       - name: Upload Pages artifact
         if: github.ref == 'refs/heads/main'

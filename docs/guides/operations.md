@@ -70,6 +70,15 @@ printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | cut -d' ' -f1
 
 A receiver that answers 2xx within 10 s is done; otherwise the Hub retries after 1 s, 5 s, and 15 s and then drops the event with a warning in the Hub log. Delivery verifies TLS, ignores proxy environment variables, and never follows redirects: a 3xx answer is retried on the same configured URL, never on its `Location` target. Delivery is asynchronous, best-effort, and unordered: a slow or failing receiver never blocks a Hub request, and nothing is queued across a Hub restart. Use the Hub API (`show`, `list`, or `watch`) as the authoritative source for state.
 
+To check one endpoint on demand and inspect recent deliveries (Admin credential):
+
+```bash
+myrlet webhook test ops-alerts
+myrlet --json list webhook-deliveries
+```
+
+`webhook test <id>` synchronously sends one `webhook.test` event with the configured signature, makes a single attempt with no retries, and reports the target HTTP status code, latency, and coarse error; it also works for a disabled entry. `list webhook-deliveries` returns the Hub's in-memory recent completed deliveries, newest first and at most 50. Each receipt carries `eventId`, `webhookId`, `eventType`, `statusCode`, `attempts`, `latencyMs`, `timestampMs`, and `error`, never the secret or event body, and clears when the Hub restarts. The full rules are owned by [Hub outbound webhooks](../architecture/webhooks.md#connectivity-test).
+
 ## Recover Admin access
 
 Admin credentials are per-device and revocable. If the last Admin CLI credential is lost, or the shared Web login credential is lost or compromised, recover on the Hub host with Hub Local Root over `$MYRLET_HOME/hub/admin.sock` (accepted only from the OS administrator; UID 0 on supported hosts):

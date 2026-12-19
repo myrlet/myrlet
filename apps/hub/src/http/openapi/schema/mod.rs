@@ -4,6 +4,7 @@ pub mod collab;
 pub mod common;
 pub mod reports;
 pub mod tasks;
+pub mod webhooks;
 pub mod workers;
 
 use super::yaml::{int, map, map_owned, seq, string, Node};
@@ -22,6 +23,7 @@ pub fn schemas() -> Vec<Schema> {
     all.extend(reports::schemas());
     all.extend(workers::schemas());
     all.extend(collab::schemas());
+    all.extend(webhooks::schemas());
     all.sort_by(|left, right| left.0.cmp(&right.0));
     all
 }

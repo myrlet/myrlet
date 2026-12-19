@@ -120,6 +120,16 @@ fn space_id(raw: &str) -> Result<String, String> {
     Ok(raw.to_string())
 }
 
+/// A `hub.yaml` webhook identifier (`[a-z0-9][a-z0-9._-]*`, at most 64 chars).
+pub(super) fn webhook_id(raw: &str) -> Result<String, String> {
+    if protocol::is_webhook_id(raw) {
+        return Ok(raw.to_string());
+    }
+    Err(format!(
+        "a webhook id must match [a-z0-9][a-z0-9._-]* and be at most 64 characters, got {raw:?}"
+    ))
+}
+
 /// A canonical Schedule ID (16 Crockford Base32 characters).
 fn schedule_id(raw: &str) -> Result<String, String> {
     protocol::ScheduleId::new(raw)

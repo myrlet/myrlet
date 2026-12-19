@@ -4,7 +4,7 @@ use super::Target;
 use super::{
     resource, task, usage, AnswerCommand, AuthCommand, ChatCommand, ChatListCommand,
     ChatPostCommand, ChatVerb, CheckTarget, CliError, Command, DownloadCommand, ExportCommand,
-    ExportFormat, ImportWorker, ListCommand, LocalTarget, TaskKey, TasksCommand, Verb,
+    ExportFormat, ImportWorker, ListCommand, LocalTarget, TaskKey, TasksCommand, Verb, WebhookVerb,
 };
 use protocol::{LocalCommand, TaskId};
 
@@ -52,6 +52,21 @@ impl Verb {
                     return Err(resource::require_local("backup"));
                 }
                 Ok(Command::Backup { output })
+            }
+            Self::Restore {
+                input,
+                target,
+                force,
+                local,
+            } => {
+                if !local {
+                    return Err(resource::require_local("restore"));
+                }
+                Ok(Command::Restore {
+                    input,
+                    target,
+                    force,
+                })
             }
             Self::Export {
                 space,
@@ -181,6 +196,9 @@ impl Verb {
                         before,
                     })))
                 }
+            },
+            Self::Webhook { command } => match command {
+                WebhookVerb::Test { id } => Ok(Command::WebhookTest { id }),
             },
             Self::Delete {
                 target,

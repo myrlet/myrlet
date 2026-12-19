@@ -73,6 +73,7 @@ pub mod progress;
 mod query_plan;
 pub mod reads;
 pub mod reports;
+pub mod restore;
 pub mod result;
 pub mod role_api;
 pub mod roles;

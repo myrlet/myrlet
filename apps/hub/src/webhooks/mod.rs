@@ -5,14 +5,18 @@
 //! appear in logs, and are never exposed on any route.
 
 pub mod config;
+mod receipts;
 
 #[cfg(test)]
 mod tests;
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hmac::{Hmac, Mac};
+use protocol::{
+    WebhookDeliveryListResponse, WebhookDeliveryReceipt, WebhookTestResponse, WEBHOOK_TEST_EVENT,
+};
 use serde::Serialize;
 use serde_json::Value;
 use sha2::Sha256;
@@ -20,6 +24,8 @@ use tokio::sync::{mpsc, watch, Mutex, Semaphore};
 use uuid::Uuid;
 
 pub use config::{RawWebhook, Webhook, WebhookEvent};
+use receipts::ReceiptLog;
+pub use receipts::RECENT_DELIVERIES_LIMIT;
 
 /// Per-attempt delivery timeout. A slow receiver never blocks the Hub or the event loop.
 pub const DELIVERY_TIMEOUT_MS: u64 = 10_000;
@@ -74,6 +80,7 @@ pub struct Webhooks {
     in_flight: Arc<Semaphore>,
     client: reqwest::Client,
     timing: Timing,
+    receipts: ReceiptLog,
 }
 
 impl Webhooks {
@@ -95,7 +102,67 @@ impl Webhooks {
             in_flight: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
             client,
             timing,
+            receipts: ReceiptLog::new(),
         }
+    }
+
+    /// A newest-first snapshot of the bounded recent delivery receipts.
+    pub(crate) fn recent_deliveries(&self) -> WebhookDeliveryListResponse {
+        self.receipts.list()
+    }
+
+    /// Synchronously send one `webhook.test` event to the named configured webhook, with
+    /// no queue and no retries. Returns `None` when the id is not configured.
+    ///
+    /// The configured secret signs the exact body when present; a webhook without a secret
+    /// receives no signature header. A disabled entry is still explicitly testable.
+    pub(crate) async fn test(&self, webhook_id: &str) -> Option<WebhookTestResponse> {
+        let webhook = self
+            .webhooks
+            .iter()
+            .find(|webhook| webhook.id == webhook_id)?
+            .clone();
+        let event_id = format!("evt_{}", Uuid::new_v4().simple());
+        let body = encode_body(
+            &event_id,
+            WEBHOOK_TEST_EVENT,
+            protocol::now_ms(),
+            &serde_json::json!({}),
+        )
+        .expect("webhook test body serializes");
+        let signature = webhook
+            .secret
+            .as_ref()
+            .map(|secret| signature_header(secret.expose(), &body));
+        let started = Instant::now();
+        let outcome = self
+            .attempt(
+                &webhook,
+                &event_id,
+                WEBHOOK_TEST_EVENT,
+                &body,
+                signature.as_deref(),
+            )
+            .await;
+        let latency_ms = elapsed_ms(started);
+        let response = WebhookTestResponse {
+            webhook_id: webhook.id.clone(),
+            event_id: event_id.clone(),
+            status_code: outcome.status_code,
+            latency_ms,
+            error: outcome.error.map(str::to_owned),
+        };
+        self.receipts.record(WebhookDeliveryReceipt {
+            event_id,
+            webhook_id: webhook.id,
+            event_type: WEBHOOK_TEST_EVENT.to_owned(),
+            status_code: outcome.status_code,
+            attempts: 1,
+            latency_ms,
+            timestamp_ms: protocol::now_ms(),
+            error: response.error.clone(),
+        });
+        Some(response)
     }
 
     /// Enqueue one event occurrence. Non-blocking: when nothing subscribes it is a cheap
@@ -140,12 +207,12 @@ impl Webhooks {
     }
 
     fn fan_out(self: &Arc<Self>, occurrence: Arc<Occurrence>) {
-        let Ok(body) = serde_json::to_vec(&Body {
-            event_id: &occurrence.id,
-            event: occurrence.event.as_str(),
-            created_at_ms: occurrence.created_at_ms,
-            data: &occurrence.data,
-        }) else {
+        let Some(body) = encode_body(
+            &occurrence.id,
+            occurrence.event.as_str(),
+            occurrence.created_at_ms,
+            &occurrence.data,
+        ) else {
             return;
         };
         let body = Arc::new(body);
@@ -178,55 +245,114 @@ impl Webhooks {
             .as_ref()
             .map(|secret| signature_header(secret.expose(), body));
         let attempts = self.timing.retry_delays_ms.len() + 1;
+        let started = Instant::now();
+        let mut made = 0u32;
+        let mut outcome = AttemptOutcome {
+            status_code: None,
+            error: Some("request failed"),
+        };
         for attempt in 0..attempts {
-            match self
-                .attempt(webhook, occurrence, body, signature.as_deref())
-                .await
-            {
-                Ok(()) => return,
-                Err(reason) => match self.timing.retry_delays_ms.get(attempt) {
-                    Some(delay) => tokio::time::sleep(Duration::from_millis(*delay)).await,
-                    None => tracing::warn!(
-                        webhook = %webhook.id,
-                        event = occurrence.event.as_str(),
-                        event_id = %occurrence.id,
-                        attempts,
-                        reason,
-                        "outbound webhook delivery failed"
-                    ),
-                },
+            made += 1;
+            outcome = self
+                .attempt(
+                    webhook,
+                    &occurrence.id,
+                    occurrence.event.as_str(),
+                    body,
+                    signature.as_deref(),
+                )
+                .await;
+            if outcome.error.is_none() {
+                break;
+            }
+            match self.timing.retry_delays_ms.get(attempt) {
+                Some(delay) => tokio::time::sleep(Duration::from_millis(*delay)).await,
+                None => tracing::warn!(
+                    webhook = %webhook.id,
+                    event = occurrence.event.as_str(),
+                    event_id = %occurrence.id,
+                    attempts,
+                    reason = outcome.error.unwrap_or("request failed"),
+                    "outbound webhook delivery failed"
+                ),
             }
         }
+        self.receipts.record(WebhookDeliveryReceipt {
+            event_id: occurrence.id.clone(),
+            webhook_id: webhook.id.clone(),
+            event_type: occurrence.event.as_str().to_owned(),
+            status_code: outcome.status_code,
+            attempts: made,
+            latency_ms: elapsed_ms(started),
+            timestamp_ms: protocol::now_ms(),
+            error: outcome.error.map(str::to_owned),
+        });
     }
 
     async fn attempt(
         &self,
         webhook: &Webhook,
-        occurrence: &Occurrence,
+        event_id: &str,
+        event_name: &str,
         body: &[u8],
         signature: Option<&str>,
-    ) -> Result<(), &'static str> {
+    ) -> AttemptOutcome {
         let mut request = self
             .client
             .post(&webhook.url)
             .timeout(Duration::from_millis(self.timing.timeout_ms))
             .header("Content-Type", "application/json")
-            .header("X-Myrlet-Event", occurrence.event.as_str())
-            .header("X-Myrlet-Event-Id", &occurrence.id)
+            .header("X-Myrlet-Event", event_name)
+            .header("X-Myrlet-Event-Id", event_id)
             .body(body.to_vec());
         if let Some(signature) = signature {
             request = request.header("X-Myrlet-Signature-256", signature);
         }
         match request.send().await {
-            Ok(response) if response.status().is_success() => Ok(()),
+            Ok(response) if response.status().is_success() => AttemptOutcome {
+                status_code: Some(response.status().as_u16()),
+                error: None,
+            },
             // Redirects are never followed; a 3xx answer fails the attempt and is retried
             // against the same configured URL, never against the `Location` target.
-            Ok(response) if response.status().is_redirection() => Err("redirect refused"),
-            Ok(_) => Err("non-2xx response"),
-            Err(error) if error.is_timeout() => Err("timed out"),
-            Err(_) => Err("request failed"),
+            Ok(response) if response.status().is_redirection() => AttemptOutcome {
+                status_code: Some(response.status().as_u16()),
+                error: Some("redirect refused"),
+            },
+            Ok(response) => AttemptOutcome {
+                status_code: Some(response.status().as_u16()),
+                error: Some("non-2xx response"),
+            },
+            Err(error) if error.is_timeout() => AttemptOutcome {
+                status_code: None,
+                error: Some("timed out"),
+            },
+            Err(_) => AttemptOutcome {
+                status_code: None,
+                error: Some("request failed"),
+            },
         }
     }
+}
+
+/// One delivery attempt's coarse outcome. Never carries response body, URL, or secret.
+struct AttemptOutcome {
+    status_code: Option<u16>,
+    error: Option<&'static str>,
+}
+
+fn encode_body(event_id: &str, event: &str, created_at_ms: i64, data: &Value) -> Option<Vec<u8>> {
+    serde_json::to_vec(&Body {
+        event_id,
+        event,
+        created_at_ms,
+        data,
+    })
+    .ok()
+}
+
+fn elapsed_ms(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 /// `X-Myrlet-Signature-256` value: `sha256=<lowercase hex>` over the exact request body.

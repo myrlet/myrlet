@@ -31,12 +31,22 @@ pub enum Command {
     Backup {
         output: String,
     },
+    /// Restore one Hub backup archive into a stopped Hub directory.
+    Restore {
+        input: String,
+        target: String,
+        force: bool,
+    },
     /// Read-only export of one Space as JSONL or Markdown.
     Export(ExportCommand),
     Create(CreateCommand),
     Update(UpdateCommand),
     Answer(AnswerCommand),
     Chat(ChatCommand),
+    /// Send one explicit `webhook.test` event to a configured outbound webhook.
+    WebhookTest {
+        id: String,
+    },
     Delete(DeleteCommand),
     Tasks(TasksCommand),
     Stats {
@@ -78,7 +88,9 @@ impl Command {
     /// Whether this command needs an Admin credential (never a Worker fallback).
     pub(crate) fn requires_admin(&self) -> bool {
         match self {
-            Self::List(ListCommand::Credentials { local: false }) => true,
+            Self::List(ListCommand::Credentials { local: false })
+            | Self::List(ListCommand::WebhookDeliveries)
+            | Self::WebhookTest { .. } => true,
             Self::Mcp
             | Self::List(_)
             | Self::Show(_)
@@ -86,6 +98,7 @@ impl Command {
             | Self::Stats { .. }
             | Self::Watch { .. }
             | Self::Backup { .. }
+            | Self::Restore { .. }
             | Self::Export(_) => false,
             Self::Create(
                 CreateCommand::Task { .. }
@@ -218,6 +231,10 @@ pub enum ListCommand {
     ///
     /// Credential: Owner or Admin.
     Schedules,
+    /// Recent outbound webhook delivery receipts, newest first (at most 50)
+    ///
+    /// Credential: Admin.
+    WebhookDeliveries,
 }
 
 /// `show <target>`.
