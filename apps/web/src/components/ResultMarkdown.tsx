@@ -1,3 +1,4 @@
+import { githubLabel } from "../model/triage";
 /**
  * Read-only rendering of the latest Harness-written Markdown result.
  *
@@ -8,13 +9,15 @@
  * Hub, never a verdict.
  */
 
-import { useEffect, useRef } from "react";
+import { Children, createContext, useContext, useEffect, useRef, type ReactNode } from "react";
 import { Copy, ExternalLink } from "lucide-react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 export interface ResultMarkdownProps {
   readonly markdown: string;
+  readonly compactGitHubLinks?: boolean;
+  readonly renderText?: (text: string) => ReactNode;
   readonly onCopyText?: (label: string, text: string) => void;
   readonly onSections?: (sections: HTMLElement[]) => void;
 }
@@ -32,8 +35,27 @@ function labelWideTable(table: HTMLTableElement | null) {
   }
 }
 
-export default function ResultMarkdown({ markdown, onSections, onCopyText }: ResultMarkdownProps) {
+// Stable element types keep focus on interactive mentions through live updates.
+const TextRenderer = createContext<ResultMarkdownProps["renderText"]>(undefined);
+function inlineElement(Tag: "p" | "li" | "strong" | "em" | "h1" | "h2" | "h3") {
+  return function Inline({ children }: { children?: ReactNode }) {
+    const render = useContext(TextRenderer);
+    return <Tag>{Children.map(children, child => typeof child === "string" && render ? render(child) : child)}</Tag>;
+  };
+}
+const inlineComponents = {
+  p: inlineElement("p"), li: inlineElement("li"), strong: inlineElement("strong"), em: inlineElement("em"),
+  h1: inlineElement("h1"), h2: inlineElement("h2"), h3: inlineElement("h3"),
+};
+
+export default function ResultMarkdown({ markdown, onSections, onCopyText, renderText, compactGitHubLinks }: ResultMarkdownProps) {
   const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const tables = root.current?.querySelectorAll<HTMLElement>(".result-table-scroll");
+    const update = (node: HTMLElement) => node.dataset.scrollEnd = node.scrollLeft + node.clientWidth >= node.scrollWidth - 2 ? "true" : "false";
+    const cleanups = Array.from(tables ?? [], node => { update(node); const fn = () => update(node); node.addEventListener("scroll", fn, { passive: true }); return () => node.removeEventListener("scroll", fn); });
+    return () => cleanups.forEach(cleanup => cleanup());
+  }, [markdown]);
   useEffect(() => {
     if (onSections && root.current) {
       const headings = Array.from(root.current.querySelectorAll<HTMLElement>(":scope > :is(h1,h2,h3)"));
@@ -49,10 +71,12 @@ export default function ResultMarkdown({ markdown, onSections, onCopyText }: Res
   }, [markdown, onSections]);
   return (
     <div className="result-markdown" ref={root}>
+      <TextRenderer.Provider value={renderText}>
       <Markdown
         skipHtml
         remarkPlugins={[remarkGfm]}
         components={{
+          ...(renderText && inlineComponents),
           pre({ children }) {
             if (!onCopyText) return <pre>{children}</pre>;
             return (
@@ -81,7 +105,7 @@ export default function ResultMarkdown({ markdown, onSections, onCopyText }: Res
             return <th {...props} scope="col">{children}</th>;
           },
           td({ children, node: _node, ...props }) {
-            return <td {...props}><span>{children}</span></td>;
+            return <td {...props} data-short={typeof children === "string" && children.length <= 24 || undefined}><span>{children}</span></td>;
           },
           // Keep wide tables inside the reading pane.
           table({ children }) {
@@ -96,9 +120,11 @@ export default function ResultMarkdown({ markdown, onSections, onCopyText }: Res
             if (target === undefined || !isSafeHref(target)) {
               return <span>{children}</span>;
             }
+            const label = compactGitHubLinks && typeof children === "string" && children === target ? githubLabel(target) : undefined;
             return (
-              <a href={target} target="_blank" rel="noreferrer noopener">
-                {children}
+              <a href={target} target="_blank" rel="noreferrer noopener" className={label ? "github-ref" : undefined}
+                title={label ? target : undefined}>
+                {label ?? children}
                 <ExternalLink size={11} aria-hidden="true" />
               </a>
             );
@@ -110,6 +136,7 @@ export default function ResultMarkdown({ markdown, onSections, onCopyText }: Res
       >
         {markdown}
       </Markdown>
+      </TextRenderer.Provider>
     </div>
   );
 }

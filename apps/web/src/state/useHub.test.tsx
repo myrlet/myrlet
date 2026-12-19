@@ -22,6 +22,7 @@ import type {
 } from "../api/types";
 import { makeTaskRecord } from "../test/fixtures";
 import { useHub } from "./useHub";
+import { useWorkspaceStore } from "./useWorkspaceStore";
 
 const control = vi.hoisted(() => ({
   snapshot: vi.fn(),
@@ -232,6 +233,22 @@ describe("useHub Snapshot refresh recovery", () => {
 
     expect(control.spaces).toHaveBeenCalledTimes(2);
     expect(result.current.spaces?.map((entry) => entry.id)).toContain("ops");
+  });
+
+  it("keeps a single authenticated stream during projection and drawer changes", async () => {
+    const hook = renderHook(() => ({ hub: useHub(), view: useWorkspaceStore() }));
+    control.snapshot.mockResolvedValue(snapshot(1));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    const stream = control.openEvents.mock.calls[0][1];
+    for (const layout of ["workers", "topology", "workers"] as const) {
+      act(() => hook.result.current.view.setLayoutMode(layout));
+      for (const kind of ["chat", "documents", "inbox"] as const) act(() => hook.result.current.view.openOverlay(kind));
+    }
+    act(() => hook.result.current.view.resetWorkspaceUi());
+    expect(control.openEvents).toHaveBeenCalledTimes(1);
+    expect(stream.aborted).toBe(false);
+    hook.unmount();
+    expect(stream.aborted).toBe(true);
   });
 
   it("reports reconnecting and retries a transient refresh failure", async () => {

@@ -14,7 +14,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "rea
 
 import { slotLabel } from "../../format";
 import type { SnapshotTaskSummary } from "../../api/types";
-import { CardRuntime, CardPlan, taskCardAriaParts } from "../TaskCard";
+import { ActivityPulse, RoundNumber, CardRuntime, CardPlan, PriorityMark, taskCardAriaParts } from "../TaskCard";
 import {
   buildTaskRelationIndex,
   relatedTaskIds,
@@ -22,6 +22,9 @@ import {
 import { selectTaskPresentation } from "../../model/taskPresentation";
 import { CardUsage } from "../taskDetail/TokenUsage";
 import { CardPullRequests } from "../CardOutputs";
+import { useDispatchFacts } from "../../state/DispatchContext";
+import { minutes, silence } from "../../model/dispatch";
+import { dependencyPeersOf } from "../../model/taskDependencyHighlight";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { TaskCardStatus } from "../StatusBadge";
 
@@ -55,8 +58,15 @@ function CompactRow({
   readonly onToggleRelations: (taskId: string, trigger: HTMLButtonElement) => void;
 }) {
   const context = useTaskCardFacts();
+  const { estimates, observations, inspect, pulses } = useDispatchFacts();
+  const forecast = estimates.get(task.id);
+  const activity = task.workerOnline && task.status === "running"
+    ? silence(observations.get(task.id), context.nowMs ?? Date.now()) : undefined;
   const presentation = selectTaskPresentation(task, context);
   const { title, worker, relativeTime, routingPending, stateFacts } = presentation;
+  const finished = task.kind === "execution" && task.status === "finished";
+  const facts = context.factsById.get(task.id);
+  const failed = facts?.failed && facts.updatedAtMs >= task.updatedAtMs;
   const slot = stateFacts ? slotLabel(worker.slotId) : null;
 
   return (
@@ -67,6 +77,8 @@ function CompactRow({
       data-status={task.status}
       data-kind={task.kind}
       data-selected={selected}
+      data-failed={failed || undefined}
+      data-arrival={pulses.has(task.id) || undefined}
       data-relation-focus={relationFocus}
       data-related={related && !selected ? "true" : undefined}
       data-filtered={filteredOut ? "out" : undefined}
@@ -76,28 +88,33 @@ function CompactRow({
         className="atlas-compact-select"
         disabled={filteredOut}
         aria-pressed={selected}
-        aria-label={taskCardAriaParts(presentation, { slotLabel: slot }).join(" — ")}
+        aria-label={[...taskCardAriaParts(presentation, { slotLabel: slot }), failed && "Failed run"].filter(Boolean).join(" — ")}
         onClick={() => onSelectTask(task.id)}
       >
-        <TaskCardStatus state={task} stale={presentation.signal.tone === "stale"} />
+        <RoundNumber model={presentation} />
+        {failed ? <strong className="task-card-status">Failed</strong>
+          : <TaskCardStatus state={task} stale={presentation.signal.tone === "stale"} />}
         <span className="atlas-compact-title" title={title}>
-          {title}
+          <PriorityMark priority={presentation.priority} />{title}
         </span>
-        {stateFacts ? <CardPlan model={presentation} slotShown={!!slot} /> : (
-          <span className="atlas-compact-signal" title={presentation.signal.ariaText}>
-            {presentation.signal.text}
+        {!finished && <>
+          {stateFacts ? <CardPlan model={presentation} slotShown={!!slot} /> : (
+            <span className="atlas-compact-signal" title={presentation.signal.ariaText}>
+              {forecast?.unlock ? `${forecast.hops > 1 ? `${forecast.hops} hops · ` : "Unlocks "}~${minutes(forecast.unlock)}` : presentation.signal.text}
+            </span>
+          )}
+          <span className="atlas-compact-meta tabular">
+            <CardRuntime model={presentation} />
+            {worker.kind === "assigned" && worker.workerId && <WorkerMark id={worker.workerId} label={worker.label} osFamily={worker.osFamily} />}
+            {!routingPending && <span className="truncate">
+              {worker.kind === "preferred" && !presentation.executorPreferred ? `Pref ${worker.label}` : worker.label}
+            </span>}
+            {slot && <span className="atlas-compact-slot">{slot}</span>}
+            <ActivityPulse model={presentation} />
+            <CardUsage usage={presentation.usage} activeMs={task.rounds.activeMs} compact />
+            {!activity && <span className="atlas-compact-updated">{relativeTime}</span>}
           </span>
-        )}
-        <span className="atlas-compact-meta tabular">
-          <CardRuntime model={presentation} />
-          {worker.kind === "assigned" && worker.workerId && <WorkerMark id={worker.workerId} label={worker.label} osFamily={worker.osFamily} />}
-          {!routingPending && <span className="truncate">
-            {worker.kind === "preferred" && !presentation.executorPreferred ? `Pref ${worker.label}` : worker.label}
-          </span>}
-          {slot && <span className="atlas-compact-slot">{slot}</span>}
-          <CardUsage usage={presentation.usage} compact />
-          <span className="atlas-compact-updated">{relativeTime}</span>
-        </span>
+        </>}
       </button>
       {relatedCount > 0 && <button
         type="button"
@@ -112,7 +129,14 @@ function CompactRow({
         <GitFork size={13} strokeWidth={1.75} aria-hidden="true" />
         {relatedCount > 1 && <span className="tabular">{relatedCount}</span>}
       </button>}
-      {!filteredOut && task.kind === "execution" && <CardPullRequests links={presentation.links} limit={4} />}
+      {task.kind === "execution" && <div className="compact-references">
+        <span className={presentation.handle ? "triage-handle" : "text-muted"}>{presentation.handle ? `@${presentation.handle}` : `#${task.id.slice(-6)}`}</span>
+        {!filteredOut && task.sourceTaskId && inspect && <button type="button" className="retry-link" onClick={() => inspect(task.sourceTaskId!)}>Retry of #{task.sourceTaskId.slice(-6)}</button>}
+        {!filteredOut && <CardPullRequests links={presentation.links} limit={2} />}
+        {!!forecast?.impact && <span className="unlock-weight">Unlocks {forecast.impact}</span>}
+        {finished && <span className="atlas-compact-updated tabular">{relativeTime}</span>}
+        {activity && <span className="activity-age" data-tone={activity.tone} title={activity.text}>{activity.tone} {activity.elapsed}</span>}
+      </div>}
     </li>
   );
 }
@@ -129,13 +153,17 @@ export const AtlasCompactList = memo(function AtlasCompactList({
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const source = useRef<{ trigger: HTMLButtonElement; top: number } | null>(null);
   const index = useMemo(() => buildTaskRelationIndex(tasks), [tasks]);
-  const focusedRelations = useMemo(
-    () => relatedTaskIds(index, relationsFor),
-    [index, relationsFor],
-  );
+  const { prs } = useDispatchFacts();
+  const focusedRelations = useMemo(() => {
+    const ids = new Set(relatedTaskIds(index, relationsFor));
+    if (!relationsFor) return ids;
+    const peers = dependencyPeersOf(relationsFor, tasks);
+    for (const peer of [...peers.upstream, ...peers.downstream]) ids.add(peer);
+    const keys = prs.get(relationsFor);
+    if (keys?.length) for (const [id, links] of prs) if (links.some(link => keys.includes(link))) ids.add(id);
+    return ids;
+  }, [index, relationsFor, tasks, prs]);
 
-  /* Selecting a Task moves the emphasis to its own one-hop relations, so the
-     compact list keeps the canvas's selection semantics. */
   useEffect(() => {
     if (!selectedTaskId) return;
     // The newly opened card now owns the return focus, even when the

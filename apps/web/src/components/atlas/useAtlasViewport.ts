@@ -275,6 +275,8 @@ export function useAtlasViewport({
     if (!element) return;
     const onWheel = (event: WheelEvent): void => {
       if (element.classList.contains("atlas-stage-compact")) return;
+      const list = event.target instanceof Element && event.target.closest(".card-step-list");
+      if (!event.ctrlKey && !event.metaKey && list && list.scrollHeight > list.clientHeight) return;
       event.preventDefault();
       if (event.ctrlKey || event.metaKey) {
         const rect = element.getBoundingClientRect();

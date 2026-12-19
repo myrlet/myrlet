@@ -1,15 +1,16 @@
 import { useWorkspaceStore } from "../../state/useWorkspaceStore";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, ChevronDown, ChevronRight, Layers } from "lucide-react";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { compareSlotOrder } from "../../model/taskRouting";
-import { holdsClaim, isLiveState } from "../../model/taskState";
+import { cardRelationState, dependencyPeersOf } from "../../model/taskDependencyHighlight";
+import { holdsClaim, isLiveState, isTaskTerminal } from "../../model/taskState";
 import { workerLabel } from "../../model/workerPresence";
 import { useTaskCardFacts, useTaskPresentation } from "../../state/TaskCardFacts";
-import { nodeHeightFor } from "../workAtlasLayout";
+import { NODE_HEIGHT, NODE_HEIGHT_COMPACT } from "../workAtlasLayout";
 import { slotLabel } from "../../format";
 import { TaskCard, taskCardAriaParts } from "../TaskCard";
-import { ClusterSlotSummary } from "./WorkerClusterSlots";
+import { SlotTimeline } from "./SlotTimeline";
 import { LaneNavigation } from "./LaneNavigation";
 import { WorkerLaneHeader } from "./WorkerLaneHeader";
 import { sortWorkers, workerState } from "./workerFilters";
@@ -22,17 +23,32 @@ interface Props {
   onSelectTask: (taskId: string, order: string[]) => void;
 }
 
-function LaneTask({ task, selected, onOpen }: { task: SnapshotTaskSummary; selected: boolean; onOpen: () => void }) {
+function LaneTask({
+  task,
+  selected,
+  relation,
+  onHover,
+  onOpen,
+}: {
+  task: SnapshotTaskSummary;
+  selected: boolean;
+  relation: "self" | "upstream" | "downstream" | "dimmed" | undefined;
+  onHover: (id: string | null) => void;
+  onOpen: () => void;
+}) {
   const presentation = useTaskPresentation(task);
   const { observeCard } = useTaskCardFacts();
   const slot = slotLabel(task.slotId);
   return (
     <div
       ref={observeCard}
-      className="slot-task-card relative flex cursor-pointer overflow-hidden rounded-card bg-card"
-      style={{ minHeight: nodeHeightFor(task) }}
+      className="slot-task-card worker-card relative flex cursor-pointer overflow-hidden rounded-card"
+      style={{ minHeight: isTaskTerminal(task) ? NODE_HEIGHT_COMPACT : NODE_HEIGHT }}
       data-task-id={task.id}
       data-status={task.status}
+      data-relation={relation}
+      onMouseEnter={() => onHover(task.id)}
+      onMouseLeave={() => onHover(null)}
       onClick={(event) => {
         // Text and metrics share the card hit area. Always restore focus to
         // this card after closing a workbench opened from any of them.
@@ -45,8 +61,10 @@ function LaneTask({ task, selected, onOpen }: { task: SnapshotTaskSummary; selec
         type="button"
         aria-pressed={selected}
         aria-label={taskCardAriaParts(presentation, { slotLabel: slot }).join(" — ")}
+        onFocus={() => onHover(task.id)}
+        onBlur={() => onHover(null)}
       />
-      <TaskCard presentation={presentation} slot={slot} density={isLiveState(task) ? "detail" : "regular"} />
+      <TaskCard presentation={presentation} slot={slot} density={isLiveState(task) ? "detail" : "regular"} suppressResult />
     </div>
   );
 }
@@ -54,7 +72,9 @@ function LaneTask({ task, selected, onOpen }: { task: SnapshotTaskSummary; selec
 export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, onSelectTask }: Props) {
   const sections = useRef<HTMLDivElement>(null);
   const [stagingOpen, setStagingOpen] = useState(false);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
   const onSelectWorker = useWorkspaceStore((s) => s.openWorkersWorkbench);
+  const peers = useMemo(() => dependencyPeersOf(hoveredId ?? selectedTaskId, relationTasks ?? tasks), [hoveredId, selectedTaskId, relationTasks, tasks]);
   const { staging, lanes, order } = useMemo(() => {
     const staging = ["held", "queued", "draft"].flatMap((status) => tasks.filter((task) => task.status === status));
     const active = new Map<string, SnapshotTaskSummary[]>();
@@ -73,11 +93,20 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
     return { staging, lanes, order };
   }, [tasks, workers]);
 
+  useEffect(() => {
+    if (!selectedTaskId) return;
+    if (staging.some(t => t.id === selectedTaskId) && !stagingOpen) return setStagingOpen(true);
+    const card = sections.current?.querySelector<HTMLElement>('.triage-open[aria-pressed="true"]');
+    card?.scrollIntoView?.({ inline: "nearest", block: "center" });
+  }, [selectedTaskId, stagingOpen]);
+
   const card = (task: SnapshotTaskSummary) => (
     <LaneTask
       key={task.id}
       task={task}
       selected={task.id === selectedTaskId}
+      relation={cardRelationState(task.id, hoveredId ?? selectedTaskId, peers)}
+      onHover={setHoveredId}
       onOpen={() => onSelectTask(task.id, order)}
     />
   );
@@ -96,7 +125,7 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
       aria-label="By Worker"
       data-staging-empty={!staging.length || undefined}
     >
-      <ClusterSlotSummary workers={workers} tasks={relationTasks ?? tasks} />
+      <SlotTimeline tasks={tasks} />
       <LaneNavigation sections={sections} lanes={lanes} waiting={staging.length} />
       <div ref={sections} className="worker-sections">
         <div className="worker-sections-inner">

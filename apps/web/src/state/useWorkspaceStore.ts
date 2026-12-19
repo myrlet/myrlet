@@ -8,9 +8,12 @@ export interface ReadingSession {
   readonly stack: readonly string[];
 }
 
-type Overlay = "inbox" | "list" | "prompts" | "capabilities" | "spaces" | "adminAccess" | "shortcuts";
+type Overlay = "inbox" | "chat" | "documents" | "roles" | "schedules" | "list" | "prompts" | "capabilities" | "spaces" | "adminAccess" | "shortcuts";
 type Surface =
-  { kind: Overlay } | { kind: "task"; reading: ReadingSession } | { kind: "workers"; workerId: string | null; spaceId?: string };
+  | { kind: "inbox"; taskId?: string; messageId?: string }
+  | { kind: Exclude<Overlay, "inbox"> }
+  | { kind: "task"; reading: ReadingSession }
+  | { kind: "workers"; workerId: string | null; spaceId?: string };
 
 interface WorkspaceState {
   layoutMode: WorkspaceProjection;
@@ -24,6 +27,7 @@ interface WorkspaceState {
   clearSelection: () => void;
   locateTask: (id: string) => void;
   openWorkersWorkbench: (workerId?: string, spaceId?: string) => void;
+  openInbox: (taskId?: string, messageId?: string) => void;
   openOverlay: (kind: Overlay) => void;
   closeSurface: () => void;
   resetWorkspaceUi: () => void;
@@ -44,12 +48,14 @@ export const useWorkspaceStore = create<WorkspaceState>()((set) => ({
       isolated: false,
       surface: state.surface?.kind === "list" ? null : state.surface,
     })),
-  locateTask: (locatedTaskId) => set({ ...initial, locatedTaskId }),
+  locateTask: (locatedTaskId) => set(state => state.surface?.kind === "chat"
+    ? { locatedTaskId, isolated: false } : { ...initial, locatedTaskId }),
   openTaskWorkbench: (reading) => set({ surface: { kind: "task", reading }, locatedTaskId: null }),
   clearSelection: () => set({ surface: null, locatedTaskId: null, isolated: false }),
   openWorkersWorkbench: (workerId, spaceId) =>
     set({ surface: { kind: "workers", workerId: workerId ?? null, spaceId }, locatedTaskId: null, isolated: false }),
-  openOverlay: (kind) => set({ surface: { kind } }),
+  openInbox: (taskId, messageId) => set({ surface: { kind: "inbox", taskId, messageId } }),
+  openOverlay: (kind) => set({ surface: kind === "inbox" ? { kind: "inbox" } : { kind } }),
   closeSurface: () => set({ surface: null }),
   resetWorkspaceUi: () => set(initial),
 }));

@@ -34,7 +34,10 @@ export function markdownParagraphs(markdown: string) {
     .trim()
     .slice(0, 1024)
     .replace(/!?(?:\[([^\]]*)\])\([^)]*\)/g, "$1")
-    .replace(/^\s*#{1,6}\s*|[*`~]/gm, "")
+    .replace(/^ {0,3}#{1,6}[ \t]+|[*`~]/gm, "")
+    .replace(/^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?[ \t]*$/gm, "")
+    .replace(/^[ \t]*\||\|[ \t]*$/gm, "")
+    .replace(/[ \t]*\|[ \t]*/g, " · ")
     .trim().split(/\n\s*\n/);
 }
 
@@ -87,6 +90,10 @@ export function cardFacts(record: TaskRecord) {
   const { links, resultExcerpt, resultPreview, imageCount, totalArtifacts } = outputsOf(record.deliverable);
   return {
     updatedAtMs: record.updatedAtMs,
+    failed: record.run?.endOutcome === "failed",
+    tags: record.task.tags,
+    handle: record.task.handle ?? null,
+    priority: record.task.priority,
     routing: record.task.routing,
     completionPolicy: record.task.execution?.completionPolicy,
     rounds: record.rounds,
@@ -109,6 +116,17 @@ export function cardRoundNumber(task: SnapshotTaskSummary | TaskRecord, expanded
 }
 
 /** Bounded text for zoomed cards. The full plan and Result stay in the reader. */
+export function weightedPlan(steps: readonly ProgressStep[], known: number) {
+  if (!known || steps.length !== known || steps.some(s => !Number.isSafeInteger(s.estimateMin) || s.estimateMin < 1)) return;
+  let total = 0, complete = 0;
+  const segments = steps.map(({ status, estimateMin, startedAtMs, endedAtMs }) => {
+    total += estimateMin;
+    if (status === "done" || status === "skipped") complete += estimateMin;
+    return { status, estimateMin, startedAtMs, endedAtMs };
+  });
+  return { segments, ratio: complete / total };
+}
+
 export function cardRound(round: RoundDetail, updatedAtMs: number) {
   const steps = [...(round.progress ?? [])].sort((a, b) => a.index - b.index);
   const active = round.endedAtMs === null ? steps.filter(step => step.status === "running" || step.status === "blocked") : [];
@@ -119,6 +137,9 @@ export function cardRound(round: RoundDetail, updatedAtMs: number) {
   const result = round.endedAtMs != null && round.result
     ? markdownParagraphs(round.result).join(" · ").replace(/\s+/g, " ").trim().slice(0, 320) : null;
   return {
+    steps: steps.map(({ index, title, status, startedAtMs, endedAtMs, estimateMin }) =>
+      ({ index, title: title.trim().slice(0, 160), status, startedAtMs, endedAtMs, estimateMin })),
+    weighted: weightedPlan(steps, round.knownSteps),
     updatedAtMs,
     number: round.number,
     startedAtMs: round.startedAtMs,
@@ -140,3 +161,29 @@ export function cardRound(round: RoundDetail, updatedAtMs: number) {
 }
 
 export type CardRound = ReturnType<typeof cardRound>;
+
+/** Compact only bare GitHub URLs. Preserve authored link text and the exact destination. */
+export function githubLabel(href: string) {
+  const match = /^https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)(?=[/?#]|$)/i.exec(href);
+  if (!match) return;
+  if (match[1].toLowerCase() === "issues") return `Issue #${match[2]}`;
+  const review = /#(?:pullrequestreview-|discussion_r)|\/reviews\//i.test(href);
+  return `PR #${match[2]}${review ? " · review" : ""}`;
+}
+
+export function compactInboxPreview(markdown: string) {
+  const clean = inboxSemantic(markdown).markdown;
+  const [heading, body] = markdownParagraphs(clean);
+  return [heading, body].filter(Boolean).join(" · ")
+    .replace(/\b([a-f0-9]{7})[a-f0-9]{33}\b/gi, "$1")
+    .replace(/https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|issues)\/\d+\b(?:[/?#][\w./?=#&%-]*)?/gi,
+      url => githubLabel(url) ?? url).replace(/\bPR\s+PR\s+#/gi, "PR #").slice(0, 240);
+}
+
+export type InboxSemantic = "merged" | "blocked" | "decision" | "failed" | null;
+export function inboxSemantic(markdown: string) {
+  const match = /^\s*\[([a-z-]+)\]\s*/i.exec(markdown);
+  const raw = match?.[1].toLowerCase();
+  const semantic: InboxSemantic = raw === "merged" || raw === "blocked" || raw === "decision" || raw === "failed" ? raw : null;
+  return { semantic, markdown: semantic ? markdown.slice(match![0].length) : markdown };
+}

@@ -40,10 +40,17 @@
   cursor: pointer;
   white-space: nowrap;
 }
+.log-controls :is(.log-filters, .activity-toolbar-utilities) button {
+  height: var(--control-compact);
+  min-height: var(--control-compact);
+  padding-block: 0;
+  font-variant-numeric: tabular-nums;
+}
+.log-controls .activity-toolbar-utilities button { min-width: var(--control-compact); justify-content: center; }
 .log-filters .tabular { font-size: var(--type-meta); }
 .log-filters .activity-search-total { display: none; }
 .log-filters [data-filter="errors"] .tabular:not([data-zero]) { color: var(--status-cancelled-fg); }
-.log-filters [data-filter="messages"] .tabular:not([data-zero]) { color: var(--status-dispatched-fg); }
+.log-filters [data-filter="edits"] .tabular:not([data-zero]) { color: var(--status-dispatched-fg); }
 .log-stream .activity-empty:has(.search-trail) { min-height: 72px; }
 .log-filters button:is(:hover, [aria-pressed="true"]) {
   color: var(--text-primary);
@@ -392,6 +399,9 @@
   font-size: 11px;
   cursor: pointer;
 }
+.tool-batch { font-variant-numeric: tabular-nums; }
+.tool-batch-end { flex: none; color: var(--text-muted); font-size: var(--type-meta); white-space: nowrap; }
+@container reader (max-width: 360px) { .tool-batch-end { display: none; } }
 .activity-disclosure summary {
   list-style: none;
 }
@@ -462,6 +472,7 @@
   .activity-controls-unified:has(.activity-search-full) .activity-toolbar-utilities { grid-area: 2 / 2; }
   .activity-controls-unified .activity-search-full { grid-area: 2 / 1; margin: 0; }
   .activity-controls-unified .activity-spark { grid-column: 1 / -1; }
+  .activity-controls-unified:has(.activity-search-full) .inspector-timing { display: none; }
   .bench .activity-controls-unified:has(.activity-search-full) .activity-count { display: none; }
   .log-filters .activity-search-total { display: inline; color: var(--text-muted); }
 }
@@ -505,4 +516,44 @@
   overflow: hidden;
   overflow-wrap: anywhere;
   line-height: 1.6;
+}
+
+/* Activity rows share one baseline and reveal evidence inline. */
+.log-line { border-radius: 0; margin-block: 0; min-height: 36px; padding-inline: 0; border-bottom: 1px solid var(--border-subtle); background: transparent; }
+.log-stream .activity-row > button.log-line:is(:hover, [aria-expanded="true"]) { background: var(--bg-hover); }
+.log-stream [data-error] > .log-line { background: transparent; box-shadow: inset 2px 0 var(--status-cancelled-fg); }
+.activity-duration-badge { border-radius: 0; }
+
+.inspector-timing {
+  grid-column: 1 / -1; min-width: 0; padding-block: 6px 10px; border-bottom: 1px solid var(--border-subtle);
+  font-size: var(--type-fact); font-variant-numeric: tabular-nums; color: var(--text-secondary);
+}
+.inspector-time, .operator-caption { display: flex; align-items: baseline; gap: 4px 16px; }
+.inspector-time { flex-wrap: wrap; }
+.inspector-time span, .operator-caption > :first-child { white-space: nowrap; }
+.inspector-time strong { color: var(--text-primary); font-weight: 550; }
+.inspector-time small, .operator-caption > :last-child { margin-left: auto; font-size: var(--type-meta); }
+.inspector-time span::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; background: var(--span-color); }
+.inspector-timing [data-span="queue"] { --span-color: var(--text-muted); }
+.inspector-timing [data-span="llm"] { --span-color: var(--accent); }
+.inspector-timing [data-span="tools"] { --span-color: var(--usage-output); }
+.inspector-timing [data-span="wait"] { --span-color: var(--atlas-queued-amber); }
+.time-track { display: flex; height: 8px; margin-top: 6px; overflow: hidden; border-radius: 2px; }
+.time-track:empty { display: none; }
+.time-track i { flex-basis: 0; background: var(--span-color); }
+.operator-caption { margin-block: 9px 4px; }
+.operator-bars { display: flex; align-items: end; height: 32px; overflow-x: auto; scrollbar-width: none; }
+.operator-bars button { display: flex; align-items: end; justify-content: center; height: 100%; flex: 1 1 0; min-width: 0; border: 0; padding: 0; background: transparent; cursor: pointer; }
+.operator-bars i { width: min(78%, 12px); min-height: 1px; border-radius: 1px; background: var(--text-muted); opacity: .65; }
+.operator-bars button[data-error] i { min-height: 4px; background: var(--status-cancelled-fg); opacity: 1; }
+.operator-bars button:is(:hover,:focus-visible,[data-selected]) { background: var(--bg-selected); outline-offset: -1px; }
+.operator-bars button:is(:hover,:focus-visible,[data-selected]) i { opacity: 1; }
+.log-stream .activity-row[aria-current="true"] > .log-line { background: var(--accent-soft); box-shadow: inset 2px 0 var(--accent); }
+@container (max-width: 620px) {
+  .inspector-time { gap: 3px 10px; }
+  .inspector-time small { flex-basis: 100%; }
+}
+@media (pointer: coarse) {
+  .operator-bars { overscroll-behavior-inline: contain; }
+  .operator-bars button { flex-basis: 9px; flex-shrink: 0; }
 }

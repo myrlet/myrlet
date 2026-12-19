@@ -716,3 +716,48 @@ it("returns from worker inspection to the same queued task, tab and keyboard tar
   expect(await screen.findByRole("button", { name: "Inspect workers" })).toBeTruthy();
   expect(calls).toEqual([OTHER.id, TARGET.id, null, OTHER.id]);
 });
+
+it("keeps Topology interactive across drawer switches and locates an active handle without opening its reader", async () => {
+  const calls: (string | null)[] = [];
+  const client = new HubClient({baseUrl: ""});
+  const target = { ...TARGET, handle: "review-a", spaceId: "busy" };
+  vi.spyOn(client, "listInbox").mockResolvedValue({ messages: [], nextCursor: null });
+  vi.spyOn(client, "getInboxSummary").mockResolvedValue({ tasks: [], nextCursor: null });
+  vi.spyOn(client, "listSpaceMessages").mockResolvedValue({ nextCursor: null, messages: [{
+    id: "msg_a", senderKind: "admin", spaceId: "busy", createdAtMs: 100, visibility: "space", inInbox: false,
+    markdown: "Check @review-a", mentions: ["review-a"], deliveries: [{target: "review-a", outcome: "appended", requestId: `chat_msg_a_${target.id}`}],
+  }] });
+  vi.spyOn(client, "getDocument").mockResolvedValue({ id: "space:busy:board", spaceId: "busy", revision: 0, updatedAtMs: null, updatedBy: null, markdown: "" });
+  render(<Harness calls={calls} client={client} tasks={[OTHER, target]} adminAuthorization="confirmed" />);
+  fireEvent.click(screen.getByRole("button", { name: "Space Chat" }));
+  const log = await screen.findByRole("log", {name: "Messages in busy"});
+  fireEvent.click(await within(log).findByRole("button", { name: "@review-a" }));
+  expect(screen.getByRole("button", { name: /Filtered target — Running/ }).getAttribute("aria-pressed")).toBe("true");
+  expect(calls).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Board and Memory" }));
+  expect(client.getDocument).toHaveBeenCalledWith("space:busy:board", expect.any(AbortSignal));
+  expect(screen.queryByRole("dialog", { name: "Space Chat" })).toBeNull();
+  await screen.findByText("No content yet.");
+  fireEvent.click(screen.getByRole("button", { name: "Inbox" }));
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("shows a dismissible digest after 30 minutes and keeps only the visit timestamp", () => {
+  const time = Date.now();
+  const key = "myrlet.lastVisitedAt";
+  localStorage.setItem(key, String(time - 3600000));
+  try {
+    const completed = { ...ENDED, finishedAtMs: time - 2000, createdAtMs: time - 3000 };
+    render(<Harness calls={[]} tasks={[completed]} adminAuthorization="denied" />);
+    expect(screen.queryByRole("navigation", { name: "Needs attention" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /While you were away.*1 finished/ }));
+    expect(screen.getByText(/Finished · Ended visible/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss digest" }));
+    expect(screen.queryByText(/While you were away/)).toBeNull();
+    expect(Number(localStorage.getItem(key))).toBeGreaterThanOrEqual(time);
+  } finally {
+    localStorage.removeItem(key);
+  }
+});

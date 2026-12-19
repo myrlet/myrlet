@@ -76,7 +76,7 @@ describe("buildClusterSlots", () => {
     expect(summary.totalSlots).toBe(800);
     expect(summary.activeSlots).toBe(40);
     const { container } = render(<ClusterSlotSummary workers={workers} tasks={[]} />);
-    const bands = container.querySelectorAll<HTMLElement>(".worker-slot-segment");
+    const bands = container.querySelectorAll<HTMLElement>("[data-slot]");
     expect(Array.from(bands, band => band.style.flexGrow)).toEqual(["40", "760"]);
   });
 
@@ -91,7 +91,7 @@ describe("buildClusterSlots", () => {
 });
 
 describe("ClusterSlotSummary", () => {
-  it("renders an even segment strip, the active/free read, and non-zero kind counts", () => {
+  it("renders a proportional state strip, the active/free read, and non-zero kind counts", () => {
     const workers = [
       makeWorker("w_a", { online: true, activeTasks: 2, inventory: { slots: 4, capabilities: [], executors: [] } }),
     ];
@@ -102,17 +102,10 @@ describe("ClusterSlotSummary", () => {
 
     const { container } = render(<ClusterSlotSummary workers={workers} tasks={tasks} />);
 
-    const segments = container.querySelectorAll<HTMLElement>(".worker-cluster .worker-slot-segment");
-    expect(segments.length).toBe(4);
-    expect(Array.from(segments).map((segment) => segment.dataset.kind)).toEqual([
-      "claude",
-      "codex",
-      "free",
-      "free",
-    ]);
-
+    const segments = container.querySelectorAll<HTMLElement>(".worker-cluster [data-slot]");
+    expect(Array.from(segments, s => [s.dataset.slot, s.style.flexGrow])).toEqual([["running", "2"], ["free", "2"]]);
     expect(screen.getByText("2/4 slots occupied")).toBeTruthy();
-    expect(screen.getByText("2 free")).toBeTruthy();
+    expect(screen.getByText("2 Running · 0 Idle · 2 Free")).toBeTruthy();
     expect(screen.getByText("Claude")).toBeTruthy();
     expect(screen.getByText("Codex")).toBeTruthy();
     expect(screen.getByTitle("Claude · 1 occupied").querySelector("img")).toBeTruthy();
@@ -127,12 +120,13 @@ describe("ClusterSlotSummary", () => {
     const summary = (count: number) => <ClusterSlotSummary tasks={tasks.slice(0, count)}
       workers={[makeWorker("w", { activeTasks: count, inventory: { slots: 4, capabilities: [], executors: [] } })]} />;
     const view = render(summary(2));
-    const pi = () => view.container.querySelector('.worker-slot-segment[data-kind="pi"] .trail-ant');
+    const pi = () => view.container.querySelector('.worker-cluster-legend-item[data-kind="pi"] .worker-brand-mark');
     const original = pi();
     expect(original).toBeTruthy();
     view.rerender(summary(3));
     expect(pi()).toBe(original);
-    expect(view.container.querySelectorAll('.worker-slot-segment[data-kind="claude"] .trail-ant')).toHaveLength(2);
+    expect(view.getByTitle("Claude · 2 occupied")).toBeTruthy();
+    expect(view.getByText("0 Running · 3 Idle · 1 Free")).toBeTruthy();
   });
 
   it("states missing cluster capacity instead of fabricating a bar", () => {
@@ -140,6 +134,6 @@ describe("ClusterSlotSummary", () => {
       <ClusterSlotSummary workers={[makeWorker("w_none", { inventory: null })]} tasks={[]} />,
     );
     expect(screen.getByText("Cluster capacity not reported by online Workers.")).toBeTruthy();
-    expect(container.querySelectorAll(".worker-cluster .worker-slot-segment").length).toBe(0);
+    expect(container.querySelectorAll(".worker-cluster [data-slot]").length).toBe(0);
   });
 });

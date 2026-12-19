@@ -227,9 +227,3 @@
   background: var(--bg-hover);
   color: var(--text-primary);
 }
-
-/* Dark theme: cards read as machined panels, not glowing ones. Scoped to the
-   resting state so hover, selection, and drag shadows still read. */
-:root[data-theme="dark"] .atlas-node:not([data-selected="true"]):not([data-dragging="true"]):not([data-dimmed="true"]):not(:hover):not([data-hovered="true"]) {
-  box-shadow: var(--shadow-card);
-}

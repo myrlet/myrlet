@@ -20,7 +20,7 @@ import {
 import { taskStateMeta } from "../../format";
 import { NODE_WIDTH, nodeHeightFor } from "../workAtlasLayout";
 import type { AtlasFramingBounds, AtlasLayout, AtlasPosition } from "../workAtlasLayout";
-import { cardWidthFor, type AtlasCardMetrics } from "./atlasProjection";
+import { cardWidthFor, projectedCardHeight, type AtlasCardMetrics } from "./atlasProjection";
 
 interface AtlasMinimapProps {
   readonly tiles?: AtlasCardMetrics;
@@ -68,7 +68,7 @@ export function AtlasMinimap({
       const position = positions.get(node.task.id);
       if (!position) continue;
       const width = widthFor(node.task.id);
-      const height = tiles?.standardHeight ?? nodeHeightFor(node.task);
+      const height = tiles ? projectedCardHeight(node.task, tiles) : nodeHeightFor(node.task);
       const x = point.x - position.x;
       const y = point.y - position.y;
       if (x >= 0 && x <= width && y >= 0 && y <= height) {
@@ -152,7 +152,7 @@ export function AtlasMinimap({
                 left: point.x,
                 top: point.y,
                 width: Math.max(2, widthFor(node.task.id) * minimapScale),
-                height: Math.max(2, (tiles?.standardHeight ?? nodeHeightFor(node.task)) * minimapScale),
+                height: Math.max(2, (tiles ? projectedCardHeight(node.task, tiles) : nodeHeightFor(node.task)) * minimapScale),
               }}
             />
           );

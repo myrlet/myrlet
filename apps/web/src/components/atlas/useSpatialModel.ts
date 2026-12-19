@@ -13,7 +13,7 @@ import type { SpatialLayout } from "../spatialLayout";
 import type { AtlasEdge, AtlasPosition } from "../workAtlasLayout";
 import { computeAtlasEdges } from "../workAtlasLayout";
 import { tileTasks } from "./tiledLayout";
-import type { AtlasCardMetrics } from "./atlasProjection";
+import { projectedCardHeight, type AtlasCardMetrics } from "./atlasProjection";
 import { fitWholeAtlas, standaloneColumnsFor } from "./atlasViewport";
 import type { AtlasOffsets } from "./atlasOffsets";
 
@@ -73,7 +73,7 @@ export function useSpatialModel(
   const edges = useMemo(() => {
     const { nodes, metrics } = spatial;
     return computeAtlasEdges(nodes.map(node => node.task), positions, metrics && {
-      cardWidth: metrics.width, heightFor: () => metrics.standardHeight,
+      cardWidth: metrics.width, heightFor: state => projectedCardHeight(state, metrics),
     });
   }, [positions, spatial]);
 

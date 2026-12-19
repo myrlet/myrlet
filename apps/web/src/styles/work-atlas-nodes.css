@@ -12,9 +12,9 @@
 .atlas-node,
 .worker-slots-view .slot-task-card {
   padding: var(--space-3);
-  border: 1px solid var(--card-line);
+  border: 1px solid var(--workspace-card-line);
   background: var(--task-surface);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--workspace-elevation);
   border-radius: var(--radius-xl);
   color: var(--text-primary);
   text-align: left;
@@ -40,6 +40,7 @@
   border-color: var(--selection-ring);
   transition-duration: var(--duration-base);
 }
+.triage-open:focus-visible { outline-offset: -3px; }
 .triage-open {
   position: absolute;
   inset: 0;
@@ -49,7 +50,7 @@
   border-radius: inherit;
 }
 .atlas-node[data-selected="true"],
-:is(.atlas-node, .slot-task-card):focus-within {
+:is(.atlas-node, .slot-task-card):has(:focus-visible) {
   border-color: var(--accent);
 }
 .triage {
@@ -225,9 +226,10 @@
 [data-status="idle"] .task-card-step > span {
   background: var(--status-idle-fg);
 }
-[data-status="running"] .task-card-step > span {
-  background: var(--status-running-fg);
-}
+[data-status="running"] .task-card-step > span { background: var(--text-muted); }
+.task-card-step:is([data-phase="running"], [data-phase="overrun"]) { background: var(--accent); }
+.task-card-step[data-phase="blocked"] { background: var(--status-cancelled-fg); }
+.task-card-step[data-phase="overrun"] { box-shadow: inset -5px 0 var(--atlas-queued-amber); }
 .triage-chip[data-missing] {
   color: var(--status-queued-fg);
   background: var(--status-queued-bg);
@@ -287,6 +289,13 @@
   white-space: nowrap;
   font-size: 11px;
 }
+.triage[data-status="finished"] .triage-footer-facts { margin-inline-start: auto; }
+.triage[data-status="finished"] .triage-footer-facts + .triage-swap {
+  margin-inline-start: 0;
+  min-width: max-content;
+}
+.triage[data-status="finished"] .triage-footer-facts + .triage-swap > :first-child::before { content: "· "; }
+.atlas-stage[data-low-zoom] .triage-footer:has(.review-label) .triage-footer-facts + .triage-swap > :first-child::before { content: none; }
 .triage-swap > * {
   transition:
     opacity var(--duration-fast) var(--ease-out),
@@ -336,16 +345,6 @@
     pointer-events: auto;
   }
 }
-@media (hover: none) {
-  .triage-footer .triage-swap:first-child > :first-child {
-    opacity: 0;
-  }
-  .triage-footer .triage-swap:first-child > button {
-    opacity: 1;
-    transform: translate(0, -50%);
-    pointer-events: auto;
-  }
-}
 /* Fit prioritizes execution facts at the smaller rendered card size. */
 /* Counter the canvas transform within the fixed two-line title budget. */
 .atlas-node .triage {
@@ -372,10 +371,7 @@
 .atlas-node .triage-swap {
   font-size: clamp(var(--type-meta), calc(10px / var(--atlas-zoom, 1)), 15px);
 }
-.atlas-stage[data-low-zoom] .triage-agent {
-  max-width: 55%;
-}
-.atlas-stage[data-low-zoom] :is(.triage-footer .triage-swap:first-child, .triage-excerpt, .triage-downstream),
+.atlas-stage[data-low-zoom] :is(.triage-excerpt, .triage-downstream),
 .atlas-stage[data-low-zoom] .triage[data-kind="execution"][data-status="finished"] .triage-body:not(:has(.triage-plan)),
 .atlas-stage[data-low-zoom] .triage[data-status="held"] .triage-line:nth-child(n+3) {
   display: none;
@@ -391,14 +387,18 @@
 }
 .atlas-stage[data-low-zoom] .task-card-status .status-icon { width: 1em; height: 1em; }
 .atlas-stage[data-low-zoom] .triage-agent { --runtime-size: 19px; }
+
 .atlas-stage[data-low-zoom] .triage-progress {
   gap: 4px;
 }
 .atlas-stage[data-low-zoom] .task-card-steps {
-  height: 8px;
+  height: 10px;
 }
 
-.triage-swap button.open-label {
+.triage .triage-swap button.open-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   padding: 0;
   background: transparent;
 }
@@ -425,15 +425,6 @@
 }
 .triage-swap:has(button:hover) > :first-child {
   opacity: 0;
-}
-.triage-footer .triage-swap:first-child {
-  min-width: 56px;
-  margin-left: 0;
-  text-align: left;
-}
-.triage-footer .triage-swap:first-child button {
-  left: 0;
-  right: auto;
 }
 .triage-footer button {
   transition:
@@ -732,13 +723,15 @@
 .card-outputs .card-files[data-compact] { flex: none; }
 .card-outputs .output-link { min-width: 4.5em; }
 .card-outputs .triage-chip { gap: .3em; padding-inline: .42em; }
-.atlas-compact-row:has(.card-prs) {
+.atlas-compact-row:has(.compact-references) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
 }
-.atlas-compact-row > .card-prs {
+.atlas-compact-row > .compact-references {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0;
+  color: var(--text-secondary);
   grid-column: 1 / -1;
-  padding: 0 10px 6px 30px;
+  padding: 0 var(--row-inset) 6px;
   font-size: var(--text-sm);
 }
 .atlas-compact-row .card-prs :is(a, button) { min-height: 26px; }
@@ -750,15 +743,12 @@
     --tap-size: min(60px, calc(24px / var(--atlas-zoom)));
   }
   .atlas-node .triage-actions .open-label { display: none; }
-  .atlas-node .triage-footer .triage-swap:first-child { min-width: max(36px, var(--tap-size)); }
-  .atlas-node .triage-footer .triage-swap:first-child > .mono { display: none; }
-  .atlas-node .triage-footer .triage-swap:first-child > button { min-width: var(--tap-size); }
   .atlas-node .triage-zoom { position: relative; }
   .atlas-node :is(.card-prs a, .card-more-links, .triage-actions .triage-zoom) {
     min-width: var(--tap-size);
     justify-content: center;
   }
-  .atlas-node :is(.card-prs a, .card-more-links, .triage-zoom, .triage-swap:first-child button)::after {
+  .atlas-node :is(.card-prs a, .card-more-links, .triage-zoom, .card-reference)::after {
     content: "";
     position: absolute;
     top: 50%;
@@ -788,15 +778,10 @@
   .atlas-stage[data-low-zoom] .atlas-node .triage-footer { padding-top: 2px; }
   .atlas-stage[data-low-zoom] .atlas-node .triage-head { height: 20px; }
   .atlas-stage[data-low-zoom] .atlas-node .triage-progress { gap: 2px; }
-  .atlas-stage[data-low-zoom] .triage-footer .triage-swap:first-child {
-    display: inline-flex;
-    min-width: var(--action-size);
-  }
   .atlas-stage[data-low-zoom] .triage-swap > :last-child {
     top: min(50%, calc(100% + var(--space-2) - var(--action-height) / 2));
     transform: translateY(-50%);
   }
-  .atlas-stage[data-low-zoom] .triage-swap:first-child .mono,
   .atlas-stage[data-low-zoom] .triage-actions .open-label { display: none; }
   .atlas-stage[data-low-zoom] .triage-swap button {
     padding: 0;
@@ -820,34 +805,62 @@
     inset-inline: 0;
     top: 50%;
     transform: translateY(-50%);
-    height: var(--action-height);
+    height: min(100% + 16px, var(--action-height));
   }
 }
 
 .card-runtime {
+  --mark: var(--runtime-size, 16px);
+  --dock: var(--text-muted);
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 0;
   flex: none;
-  position: relative;
   font-size: var(--type-fact);
 }
 .card-runtime > * { pointer-events: none; }
-.card-runtime::before {
-  content: "";
-  position: absolute;
-  inset-inline-start: calc(50% - 1px);
-  width: 2px;
-  height: 2px;
-  border-radius: 50%;
-  background: var(--text-muted);
+.card-runtime :is(.worker-brand-mark, .worker-harness-mark, .model-glyph) {
+  width: var(--runtime-size, 16px);
+  height: var(--runtime-size, 16px);
 }
-
-/* Equal boxes keep the dot centered. Match the visual weight of the artwork
-   inside them without stretching wide marks or moving the Worker label. */
-.card-runtime .worker-brand-mark[data-kind="pi"] { scale: .9; }
-.card-runtime .worker-brand-mark[data-kind="codex"] { scale: 1.22; }
-.card-runtime .worker-brand-mark[data-kind="claude"] { scale: 1.06; }
+/* Reserve the reveal's footprint so neither the model nor the Worker moves. */
+.card-runtime[data-harness="pi"] { --dock: light-dark(#64748b, #94a3b8); }
+.card-runtime[data-harness="claude"] { --dock: #d97757; }
+.card-runtime[data-harness="codex"] { --dock: var(--accent); }
+.card-runtime-reveal {
+  display: grid;
+  place-items: center;
+  width: calc(1.2 * var(--mark));
+  height: calc(1.2 * var(--mark));
+  margin-inline-end: calc(.3 * var(--mark));
+  color: var(--dock);
+}
+.card-runtime-reveal .triage-executor { --runtime-size: calc(.94 * var(--mark)); }
+.card-runtime-dock {
+  position: absolute;
+  inset-inline-end: calc(.125 * var(--mark));
+  top: calc(50% + .55 * var(--mark));
+  width: calc(.75 * var(--mark));
+  height: max(2px, calc(.14 * var(--mark)));
+  border-radius: var(--radius-pill);
+  background: var(--dock);
+  opacity: 0;
+  transform: scaleX(0);
+}
+/* Touch has no hover, so leave both marks visible. */
+@media (hover: hover) and (pointer: fine) {
+  :is(.atlas-node, .slot-task-card, .atlas-compact-row):not(:hover, :has(:focus-visible)) .card-runtime {
+    & .card-runtime-reveal { opacity: 0; transform: translateX(65%) scale(.7); }
+    & .card-runtime-dock { opacity: 1; transform: scaleX(1); }
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .card-runtime-reveal { transition: transform 220ms var(--ease-drawer), opacity 150ms var(--ease-out); }
+  .card-runtime-dock { transition: transform 180ms var(--ease-out), opacity 140ms var(--ease-out); }
+}
+.card-runtime .worker-brand-mark[data-kind="pi"] { scale: .92; }
+.card-runtime .worker-brand-mark[data-kind="codex"] { scale: 1.14; }
+.card-runtime .worker-brand-mark[data-kind="claude"] { scale: 1.05; }
 .card-runtime .model-glyph[data-family="deepseek"] { scale: 1.06; }
 .card-runtime .model-glyph[data-family="openai"] { scale: .94; }
 .card-runtime .model-glyph[data-family="claude"] { scale: .9; }
@@ -867,3 +880,52 @@
   height: clamp(14px, calc(18px / var(--atlas-zoom)), 22px);
 }
 .atlas-node .worker-mark::before { font-size: clamp(7px, calc(9px / var(--atlas-zoom)), 12px); }
+
+.atlas-node[data-status="held"], .atlas-node[data-status="queued"] { background: transparent; border-style: dashed; box-shadow: none; }
+.atlas-node[data-status="finished"], .atlas-node[data-status="cancelled"] { opacity: .65; background: transparent; box-shadow: none; }
+.atlas-node[data-status="finished"]:hover, .atlas-node[data-status="cancelled"]:hover { opacity: 1; }
+
+.card-round-number { font-weight: 600; color: var(--text-secondary); }
+.triage-head .task-card-status .status-icon { display: none; }
+.triage-head .task-card-status::before { content: ""; width: 6px; height: 6px; background: currentColor; border-radius: 50%; }
+.atlas-compact-select > .card-round-number { grid-area: 1 / 1; align-self: start; }
+.atlas-compact-select:has(.card-round-number) .atlas-compact-title { margin-inline-start: 30px; }
+.triage-metrics > .activity-pulse, .activity-pulse {
+  display: inline-flex; flex: none; align-items: end; gap: 2px; height: 16px; margin-inline-start: auto;
+  color: color-mix(in srgb, var(--accent) 58%, var(--border-default));
+}
+.activity-pulse i { width: 3px; background: currentColor; border-radius: 1px; }
+.activity-pulse[data-quiet], .activity-age[data-tone="quiet"] { color: var(--status-queued-fg); }
+.activity-pulse[data-quiet] { border-bottom: 1px solid currentColor; }
+.activity-pulse i[data-error] { background: var(--status-cancelled-fg); }
+.triage-metrics > .card-usage, .card-usage { display: inline-grid; gap: 2px; font-variant-numeric: tabular-nums; }
+.token-track { display: flex; height: 3px; overflow: hidden; border-radius: 1px; }
+.token-track i { flex-basis: 0; background: var(--usage-cache-read); }
+.token-track i:nth-child(2) { background: var(--usage-input); }
+.token-track i:last-child { background: var(--usage-output); }
+
+/* Keep the canvas geometry stable across the overview and reading thresholds. */
+.atlas-stage[data-low-zoom] .triage :is(.triage-focus,.triage-agent,.triage-metrics,.triage-note,.triage-rounds,.triage-blockers,.triage-excerpt,.card-eta,.card-round-number,.triage-footer-facts,.unlock-weight,.review-label,.triage-downstream) { display: none; }
+.atlas-stage[data-low-zoom] .triage .triage-line > :not(.task-card-steps),
+.atlas-stage[data-low-zoom] .triage .triage-footer .triage-swap:last-child > :first-child { display: none; }
+.atlas-stage[data-low-zoom] .atlas-node .triage .triage-footer .triage-swap:last-child { width: var(--action-size, 40px); height: 22px; }
+.atlas-stage[data-low-zoom] .triage .triage-progress { gap: 0; }
+.atlas-stage[data-low-zoom] .atlas-node .triage .triage-title { margin-top: 12px; font-size: 22px; line-height: 1.2; -webkit-line-clamp: 3; }
+.atlas-stage[data-low-zoom] .atlas-node .triage .triage-body { margin-top: auto; }
+.atlas-stage[data-low-zoom] .atlas-node .triage .triage-footer { margin-top: 12px; font-size: 18px; }
+.atlas-stage[data-low-zoom] .triage .task-card-status::before { width: 10px; height: 10px; }
+.atlas-stage .atlas-node .triage[data-reading] { min-height: 0; gap: calc(3px / var(--atlas-zoom)); }
+.atlas-stage .atlas-node .triage[data-reading] > * { margin-block: 0; padding-block: 0; flex-shrink: 0; }
+.atlas-stage .atlas-node .triage[data-reading] .triage-title { -webkit-line-clamp: 1; }
+.atlas-stage .atlas-node .triage[data-reading] .triage-body { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+.card-readout { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0,1fr) auto; min-height: 0; width: 100%; gap: 3px; font-size: calc(12px / var(--atlas-zoom)); }
+.atlas-node[data-density="expanded"]:has(.card-readout) { padding-block: calc(10px / var(--atlas-zoom)); }
+.card-step-list { height: round(down, 100%, calc(16px / var(--atlas-zoom))); scroll-snap-type: y mandatory; overflow: auto; scrollbar-width: thin; overscroll-behavior: contain; pointer-events: auto; position: relative; }
+.card-tools { min-width: 0; pointer-events: auto; position: relative; border-top: 1px solid var(--border-subtle); padding-top: 3px; }
+.card-readout :is(.card-step-list,.card-tools) > div { display: flex; align-items: center; gap: 6px; line-height: calc(16px / var(--atlas-zoom)); scroll-snap-align: start; }
+.card-readout [data-phase]::before { content: ""; width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--border-default); }
+.card-readout [data-phase="running"] { color: var(--accent); font-weight: 550; }
+.card-readout [data-phase="running"]::before, .card-readout [data-phase="done"]::before { background: currentColor; }
+.card-readout [data-late] > :last-child { color: var(--status-queued-fg); }
+.card-readout :is([data-error], [data-phase="blocked"]) { color: var(--status-cancelled-fg); }
+.card-readout > div > div > :last-child { margin-left: auto; flex: none; font-variant-numeric: tabular-nums; }

@@ -1,3 +1,4 @@
+import { InspectorTiming } from "./InspectorTiming";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownToLine, ArrowUpToLine, Activity, ChevronsDownUp, ChevronsUpDown, ChevronRight, Search, X } from "lucide-react";
 
@@ -11,11 +12,12 @@ import { useActivityUiCache } from "../../state/ActivityUiCacheContext";
 import type { TaskActivityState } from "../../state/useTaskActivity";
 import { useActivityScroll } from "./useActivityScroll";
 import { ActivityRounds, type TimelineEntry } from "./activity/ActivityRounds";
-import { ActivityIcon, ActivityStamp } from "./activity/rowParts";
+import { ActivityIcon, ActivityStamp, ActivityTime } from "./activity/rowParts";
 import { ActivityRow, isExpandable } from "./ActivityRow";
 import { ActivitySpark } from "./ActivitySpark";
 import {
   ACTIVITY_FILTERS,
+  activityDisplayTime,
   isMessagePlaceholder,
   isMetadataOnlyReasoning,
   matchesFilter,
@@ -23,6 +25,19 @@ import {
   reasoningGroupMeta,
   reportedError,
 } from "./activityFacts";
+
+function ToolGroupSummary({ items, name }: { items: ActivityItem[]; name: "read" | "bash" }) {
+  const first = items[0], last = items[items.length - 1];
+  const start = activityDisplayTime(first), end = activityDisplayTime(last);
+  const showEnd = start && end && end.ms - start.ms >= 1000;
+  return <summary className="log-line tool-batch">
+    <ActivityStamp timestampMs={first.timestampMs} receivedAtMs={first.receivedAtMs} seq={first.seq} round={first.roundNumber} />
+    <ActivityIcon kind="toolCall" label={name === "read" ? "Read" : "Bash"} />
+    <span className="log-summary">{name === "read" ? `Read ${items.length} files` : `Ran ${items.length} commands`}</span>
+    {showEnd && <span className="tool-batch-end">to <ActivityTime ms={end.ms} timeSource={end.source} /></span>}
+    <ChevronRight size={13} className="log-chevron" aria-hidden />
+  </summary>;
+}
 
 function reasoningGroupSummary(items: readonly ActivityItem[]): string {
   const meta = reasoningGroupMeta(items);
@@ -57,7 +72,7 @@ export interface ActivityTabViewProps {
 }
 
 export function ActivityTabView(props: ActivityTabViewProps) {
-  return <ActivityTimeline key={props.task.id} {...props} />;
+  return <ActivityTimeline key={`${props.task.id}/${props.round ?? "task"}`} {...props} />;
 }
 
 function ActivityTimeline({
@@ -88,10 +103,12 @@ function ActivityTimeline({
     [activity, visibleItems],
   );
   const uiCache = useActivityUiCache();
-  const cachedUi = uiCache.read(task.id);
+  // A Round's log is embedded below its report. Never restore the live Task tail into that reader.
+  const viewKey = roundScoped ? `${task.id}/round/${round}` : task.id;
+  const cachedUi = uiCache.read(viewKey);
   const openBySeq = useRef(cachedUi?.openBySeq ?? new Map<number, boolean>());
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => cachedUi?.expanded ?? new Set());
-  const [filter, setFilter] = useState<ActivityFilter>(initialErrors ? "errors" : (cachedUi?.filter ?? "all"));
+  const [filter, setFilter] = useState<ActivityFilter>(initialErrors ? "errors" : focusSeq != null ? "all" : (cachedUi?.filter ?? (roundScoped ? "all" : "key")));
   const [query, setQuery] = useState(initialErrors ? "" : (cachedUi?.query ?? ""));
   // The compact toolbar shows a search icon; the full-width field opens on demand.
   const [searchOpen, setSearchOpen] = useState(() => (initialErrors ? "" : (cachedUi?.query ?? "")).trim() !== "");
@@ -107,13 +124,14 @@ function ActivityTimeline({
     beforeBulkToggle,
     beforeRowToggle,
     revealEvent,
+    locateEvent,
     pauseFollow,
     toggleSection,
     beforeFilter,
     offscreenNewCount,
     goToBottom,
     goToTop,
-  } = useActivityScroll(task.id, displayActivity, focusSeq, uiCache, filter, query);
+  } = useActivityScroll(viewKey, displayActivity, focusSeq, uiCache, filter, query, roundScoped);
   const [located, setLocated] = useState<number | null>(null);
   function jumpToLatest() {
     setLocated(null);
@@ -145,8 +163,8 @@ function ActivityTimeline({
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   useEffect(() => {
-    uiCache.write(task.id, { ...uiCache.read(task.id), filter, query, expanded, openBySeq: openBySeq.current });
-  }, [expanded, filter, query, task.id, uiCache]);
+    uiCache.write(viewKey, { ...uiCache.read(viewKey), filter, query, expanded, openBySeq: openBySeq.current });
+  }, [expanded, filter, query, viewKey, uiCache]);
 
   const toggle = useCallback(
     (seq: number) => {
@@ -161,7 +179,12 @@ function ActivityTimeline({
   // matches, even if the selected category contains none of them.
   const matches = useMemo(() => {
     const all = trimmedQuery ? visibleItems.filter(item => matchesSearch(item, trimmedQuery)) : visibleItems;
-    return { all, errors: all.filter(reportedError), messages: all.filter(item => matchesFilter(item, "messages")) };
+    return {
+      all,
+      key: all.filter(item => matchesFilter(item, "key")),
+      edits: all.filter(item => matchesFilter(item, "edits")),
+      errors: all.filter(reportedError),
+    };
   }, [visibleItems, trimmedQuery]);
   const shownItems = matches[filter];
   function selectFilter(next: ActivityFilter) {
@@ -205,17 +228,23 @@ function ActivityTimeline({
     return row;
   }, [listRef]);
 
+  const [toolTarget, setToolTarget] = useState<{ seq: number } | null>(null);
   const showContext = useCallback((seq: number): void => {
     pauseFollow();
+    setContinueSearch(false);
+    setSearchOpen(false);
     setLocated(seq);
     setFilter("all");
     setQuery("");
-    window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => {
-        revealRow(seq)?.scrollIntoView({ block: "center" });
-      });
-    });
-  }, [pauseFollow, revealRow]);
+    setToolTarget({ seq });
+  }, [pauseFollow]);
+
+  useLayoutEffect(() => {
+    if (!toolTarget) return;
+    const row = revealRow(toolTarget.seq);
+    if (row) locateEvent(row, prefersReducedMotion());
+    setToolTarget(null);
+  }, [toolTarget, revealRow, locateEvent]);
 
   useEffect(() => {
     if (
@@ -281,7 +310,7 @@ function ActivityTimeline({
     };
   }, [activity.items, focusSeq, revealRow]);
 
-  /* Collapse only consecutive metadata-only reasoning rows and routine turn boundaries.
+  /* Collapse repeated successful reads and shell calls, metadata-only reasoning and routine turn boundaries.
      Nonempty reasoning keeps its own row, and an intervening action, message, or
      nonempty block ends the group. */
   const timelineEntries = useMemo(() => {
@@ -294,6 +323,20 @@ function ActivityTimeline({
           focusSeq !== previous.seq && focusSeq !== item.seq) {
         out[out.length - 1] = { kind: "turnBoundary", items: [previous, item] };
         continue;
+      }
+      if (!trimmedQuery && !sourceChanged && previous && previous.kind === "toolCall" && item.kind === "toolCall" &&
+          previous.data.name.toLowerCase() === item.data.name.toLowerCase() && previous.parentSeq === item.parentSeq &&
+          !reportedError(previous) && !reportedError(item) && previous.data.status === "completed" && item.data.status === "completed") {
+        const name = item.data.name.toLowerCase();
+        const last = out.at(-1);
+        if ((name === "read" || name === "bash") && last) {
+          // Keep an extended exploration legible without expanding hundreds of tool rows.
+          if (filter === "key" && last.kind === name && last.items.length >= 20) {
+            out.push({ kind: "single", item });
+          } else if (last.kind === name) last.items.push(item);
+          else out[out.length - 1] = { kind: name, items: [previous, item] };
+          continue;
+        }
       }
       if (!sourceChanged && isMetadataOnlyReasoning(item)) {
         const last = out[out.length - 1];
@@ -309,7 +352,7 @@ function ActivityTimeline({
       out.push({ kind: "single", item });
     }
     return out;
-  }, [shownItems, trimmedQuery, groupNative, focusSeq]);
+  }, [shownItems, trimmedQuery, groupNative, focusSeq, filter]);
 
   const expandable = useMemo(() => shownItems.filter(isExpandable), [shownItems]);
   const [groupOpen, setGroupOpen] = useState(false);
@@ -354,6 +397,7 @@ function ActivityTimeline({
     <section className="detail-section detail-section-inline log-stream" data-pinned={following || undefined}>
       <div ref={controlsRef} className="activity-controls activity-controls-unified"
         hidden={(!hasTimeline || onlyPlaceholdersLoaded) && !searchOpen && !activity.hasMore}>
+        {!roundScoped && <InspectorTiming task={task} rounds={rounds} items={visibleItems} located={located} onLocate={showContext} />}
         <div className="log-controls">
           <div className="log-filters" role="group" aria-label="Filter Activity">
             <SelectionLine value={filter} />
@@ -366,10 +410,10 @@ function ActivityTimeline({
                 onClick={() => selectFilter(entry.id)}
               >
                 {entry.label}
-                {(entry.id !== "all" || trimmedQuery !== "") && (
+                {entry.id !== "key" && (
                   <span className="tabular" data-zero={!matches[entry.id].length || undefined}> {matches[entry.id].length}</span>
                 )}
-                {entry.id === "all" && searchOpen && !roundScoped && (
+                {entry.id === "all" && trimmedQuery && searchOpen && !roundScoped && (
                   <span className="tabular activity-search-total">{trimmedQuery ? "/" : " "}{displayTotal}</span>
                 )}
               </button>
@@ -392,6 +436,14 @@ function ActivityTimeline({
                 : `${shownItems.length}/${displayTotal}`}
           </span>
           <div className="activity-toolbar-utilities">
+            {!!matches.errors.length && <button type="button" className="jump-errors" title={`Jump to ${matches.errors.length} ${matches.errors.length === 1 ? "error" : "errors"}`}
+              aria-label={`Jump to ${matches.errors.length} ${matches.errors.length === 1 ? "error" : "errors"}`} onClick={() => {
+                selectFilter("errors");
+                const seq = matches.errors[0].seq;
+                setLocated(seq);
+                pauseFollow();
+                requestAnimationFrame(() => revealRow(seq)?.scrollIntoView?.({ block: "center" }));
+              }}>● {matches.errors.length}</button>}
             {!searchOpen && (
               <button
                 ref={searchTriggerRef}
@@ -466,7 +518,7 @@ function ActivityTimeline({
             </button>
           </label>
         ) : null}
-        <ActivitySpark items={shownItems} listRef={listRef} onJump={jump} />
+        {shownItems.length > 1 && <ActivitySpark items={shownItems} listRef={listRef} onJump={jump} />}
       </div>
       {activity.error ? (
         <div className="alert alert-error" role="alert">
@@ -501,7 +553,7 @@ function ActivityTimeline({
       ) : (
         <>
           {shownItems.length === 0 ? (
-            onlyPlaceholdersLoaded && !trimmedQuery && filter === "all" ? (
+            onlyPlaceholdersLoaded && !trimmedQuery ? (
               <div className="activity-empty" role="status">
                 <Activity size={20} aria-hidden="true" />
                 <p>
@@ -527,7 +579,7 @@ function ActivityTimeline({
                   <p>
                     {trimmedQuery
                       ? `No match in ${visibleItems.length} ${complete ? "" : "loaded "}${visibleItems.length === 1 ? "entry" : "entries"}.`
-                      : `No ${filter === "errors" ? "reported errors" : "messages"}${complete ? "" : " in loaded events"}.`}
+                      : `No ${filter === "errors" ? "reported errors" : filter === "edits" ? "edits" : "key milestones"}${complete ? "" : " in loaded events"}.`}
                   </p>
                 )}
               </div>
@@ -563,6 +615,8 @@ function ActivityTimeline({
                           aria-label={`Round ${entry.items[0].roundNumber} · Turn end and start · #${entry.items[0].seq}–${entry.items[1].seq}`}>
                           <ChevronRight size={12} className="log-chevron" aria-hidden />
                         </summary>
+                      ) : entry.kind === "read" || entry.kind === "bash" ? (
+                        <ToolGroupSummary items={entry.items} name={entry.kind} />
                       ) : <summary className="log-line">
                         <ActivityStamp
                           timestampMs={entry.items[0].timestampMs}

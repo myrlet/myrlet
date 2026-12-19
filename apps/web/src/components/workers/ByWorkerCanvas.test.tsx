@@ -27,7 +27,7 @@ const sampled = {
 };
 
 describe("ByWorkerCanvas", () => {
-  it("renders collapsible Staging bar, horizontal Worker section header, cluster Slots, and non-draggable cards", () => {
+  it("renders collapsible Staging bar, horizontal Worker section header, and non-draggable cards", () => {
     const onSelectTask = vi.fn();
     const worker = makeWorker("w_mac", {
       name: "mac-studio",
@@ -93,19 +93,13 @@ describe("ByWorkerCanvas", () => {
     expect(lane.getByText("w_mac".slice(-5))).toBeTruthy();
     expect(lane.getByText("Inspect")).toBeTruthy();
 
-    // Cluster summary sits at the top of the view.
-    const cluster = container.querySelector<HTMLElement>(".worker-cluster");
-    expect(cluster).not.toBeNull();
-    expect(within(cluster as HTMLElement).getByText("1/2 slots occupied")).toBeTruthy();
+    expect(container.querySelector(".worker-cluster")).toBeNull();
 
     // Only claimed (running) Tasks become section cards; held/queued stay in Staging.
     const laneCards = container.querySelectorAll<HTMLElement>(".worker-section .slot-task-card[data-status=running]");
     expect(laneCards.length).toBe(1);
     expect(laneCards[0]?.dataset.taskId).toBe("t_disp");
     expect(screen.queryByText("Slot 2 · Idle")).toBeNull();
-
-    const clusterSegments = container.querySelectorAll<HTMLElement>(".worker-cluster .worker-slot-segment");
-    expect(Array.from(clusterSegments).map((segment) => segment.dataset.kind)).toEqual(["claude", "free"]);
 
     // Strictly non-draggable invariant.
     const cards = container.querySelectorAll<HTMLElement>("[data-task-id]");
@@ -183,11 +177,7 @@ describe("ByWorkerCanvas", () => {
     expect(header.getByRole("img", { name: "Pi ready" })).toBeTruthy();
     expect(container.querySelectorAll(".slot-task-card[data-status=running]").length).toBe(0);
 
-    const segments = container.querySelectorAll<HTMLElement>(".worker-cluster .worker-slot-segment");
-    expect(segments.length).toBe(3);
-    for (const segment of segments) {
-      expect(segment.dataset.state).toBe("free");
-    }
+    expect(container.querySelector(".worker-cluster")).toBeNull();
   });
 
   it("keeps occupied Slots authoritative from activeTasks and surfaces outside-view slots cleanly", () => {
@@ -203,11 +193,10 @@ describe("ByWorkerCanvas", () => {
     );
 
     const laneHeader = within(container.querySelector<HTMLElement>(".worker-lane-header") as HTMLElement);
-    const cluster = within(container.querySelector<HTMLElement>(".worker-cluster") as HTMLElement);
     expect(laneHeader.getByText("5/2 occupied")).toBeTruthy();
     const notice = container.querySelector<HTMLElement>(".worker-outside-notice");
     expect(notice?.textContent).toContain("5 other occupied slots outside this view");
-    expect(cluster.getByText("2/2 slots occupied")).toBeTruthy();
+    expect(container.querySelector(".worker-cluster")).toBeNull();
 
     fireEvent.click(within(notice as HTMLElement).getByRole("button", { name: /Inspect worker/i }));
     expect(useWorkspaceStore.getState().surface).toEqual({ kind: "workers", workerId: "w_busy" });
@@ -283,7 +272,7 @@ describe("ByWorkerCanvas", () => {
     expect(laneCards[0].dataset.taskId).toBe("t_idle");
     expect(container.querySelector(".lane-claims")?.textContent).toBe("1 idle");
     expect(container.querySelector(".worker-lane-header .lane-count")?.textContent).toMatch(/1\/\d+ slots/);
-    expect(container.querySelector(".worker-cluster")).not.toBeNull();
+    expect(container.querySelector(".worker-cluster")).toBeNull();
   });
 
   it("keeps a cancelled Task's protected claim in its Worker lane until release", () => {

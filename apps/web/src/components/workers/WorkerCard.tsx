@@ -1,3 +1,5 @@
+import { diskWarning, formatBytes, formatCores } from "../../model/workerMetrics";
+import { resourceLevels } from "../../model/dispatch";
 import { WorkerMark } from "./WorkerMark";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { workerLabel, isWorkerOnline } from "../../model/workerPresence";
@@ -22,6 +24,9 @@ export function WorkerRow({
   onSelect: (id: string) => void;
 }) {
   const name = workerLabel(worker);
+  const levels = resourceLevels(worker);
+  const latest = worker.metrics?.latest;
+  const measured = latest && { CPU: formatCores(latest.cpu.usageCores), RAM: formatBytes(latest.memory.usedBytes), disk: formatBytes(latest.disk.availableBytes) };
   return (
     <button
       type="button"
@@ -43,6 +48,16 @@ export function WorkerRow({
         {worker.activeTasks}/{worker.inventory?.slots ?? "—"} slots{!isWorkerOnline(worker) && " · last reported"}
         <SlotBar worker={worker} assignments={assignments} />
       </span>
+      {latest && <span className="fleet-water" title={`Worker metrics · ${worker.metrics.freshness}`}>
+        {(["CPU", "RAM", "disk"] as const).map(k => {
+          const n = levels[k];
+          return <span key={k} data-level={k === "disk" ? diskWarning(latest.disk) : undefined}>
+            {k === "disk" ? "Disk free" : k} {n == null ? measured?.[k] : `${Math.round(n)}%`}
+            {n != null && <i><b style={{ width: `${n}%` }} /></i>}
+          </span>;
+        })}
+        {worker.metrics.freshness !== "fresh" && <small>Stale</small>}
+      </span>}
       <span className="fleet-backends">
         {worker.inventory?.executors.length ? worker.inventory.executors.map(({ kind }) => (
           <span key={kind} className="worker-harness-pill-icon" title={harnessName(kind)}>

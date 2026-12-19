@@ -89,3 +89,10 @@ export function metricScopeLabel(scope: MetricScope): string {
       return "Host";
   }
 }
+
+export function diskWarning(disk: DiskMetrics) {
+  const used = diskUsedBytes(disk);
+  if (used == null || !disk.totalBytes || disk.totalBytes < 0) return;
+  const ratio = used / disk.totalBytes;
+  return ratio > .8 ? "critical" : ratio > .65 ? "warning" : undefined;
+}

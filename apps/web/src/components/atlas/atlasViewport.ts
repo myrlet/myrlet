@@ -22,7 +22,7 @@ export const WHEEL_ZOOM_FACTOR = 1.12;
 export const DRAG_THRESHOLD = 5;
 const SNAP_STEP = 12;
 
-const COMPACT_SCALE = 0.52;
+const COMPACT_SCALE = 0.55;
 export const MINIMAP_WIDTH = 176;
 export const MINIMAP_HEIGHT = 112;
 /** Inset that keeps minimap cards and the viewport rectangle off the frame. */
@@ -308,7 +308,7 @@ export function clampViewToBounds(
 }
 
 export const densityFor = (scale: number): AtlasDensity =>
-  scale < COMPACT_SCALE ? "compact" : scale < 1.08 ? "regular" : scale < 1.32 ? "detail" : "expanded";
+  scale < COMPACT_SCALE ? "compact" : scale < 1.08 ? "regular" : scale <= 1.15 ? "detail" : "expanded";
 
 /** Drags settle on the shared grid, measured from the card's base position. */
 export function settleOffset(base: AtlasPosition, offset: AtlasPosition): AtlasPosition {

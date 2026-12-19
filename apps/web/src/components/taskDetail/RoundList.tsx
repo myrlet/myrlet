@@ -10,7 +10,7 @@ import { StepMeter } from "./ExecutionPlan";
 import { stepReport } from "./planSegments";
 
 function RoundRow({
-  round,
+  round, maxDuration, maxTokens,
   selected,
   report,
   showSeconds,
@@ -22,6 +22,8 @@ function RoundRow({
   onSelect,
 }: {
   readonly round: RoundSummary;
+  readonly maxDuration: number;
+  readonly maxTokens: number;
   readonly selected: boolean;
   readonly report: ReturnType<typeof stepReport> | null;
   readonly showSeconds: boolean;
@@ -57,6 +59,10 @@ function RoundRow({
         aria-description={[formatTimestamp(round.startedAtMs), duration, steps, usage].filter(Boolean).join(" · ")}
         onClick={onSelect}
       >
+        <span className="round-comparison" aria-hidden="true">
+          {round.endedAtMs != null && <i style={{width: `${100 * (round.endedAtMs - round.startedAtMs) / maxDuration}%`}} />}
+          {tokens != null && <b style={{width: `${100 * tokens / maxTokens}%`}} />}
+        </span>
         <span className="round-row-time tabular" title={formatTimestamp(round.startedAtMs)}>
           {date && <span className="round-row-date" data-repeat={repeatDate || undefined}>{date}</span>}
           <span>{time}</span>
@@ -107,6 +113,8 @@ export function RoundList({ task, history, active, selectedNumber, selectedDetai
   const report = detail && stepReport(detail.progress, task.kind === "execution" ? task.status : "finished", detail.endedAtMs === null);
   const rounds = detail ? summaries.map(round => round.number === selectedNumber ? detail : round) : summaries;
   // A live tail must never inherit the settled rows' shared outcome.
+  const maxDuration = Math.max(1, ...rounds.map(r => (r.endedAtMs ?? r.startedAtMs) - r.startedAtMs));
+  const maxTokens = Math.max(1, ...rounds.map(r => tokenCount(r.usage) ?? 0));
   const settled = rounds.filter(round => round.endedAtMs !== null);
   const complete = !hasMore && rounds.length === stats.observed && settled.length === stats.settled &&
     rounds.every(round => (round.endedAtMs === null) === (round.number === stats.current));
@@ -277,7 +285,7 @@ export function RoundList({ task, history, active, selectedNumber, selectedDetai
           {rounds.map((round, index) => (
             <RoundRow
               key={round.number}
-              round={round}
+              round={round} maxDuration={maxDuration} maxTokens={maxTokens}
               inlineOutcome={singleOutcome}
               highlighted={canHighlight && highlighted === round.number}
               repeatDate={index > 0 && formatTimestamp(rounds[index - 1].startedAtMs).slice(0, 10) ===
@@ -305,7 +313,7 @@ export function RoundList({ task, history, active, selectedNumber, selectedDetai
             </li>
           )}
           {outside && (
-            <RoundRow key={outside.number} round={outside} selected report={report}
+            <RoundRow key={outside.number} round={outside} maxDuration={maxDuration} maxTokens={maxTokens} selected report={report}
               commonOutcome={false} allResults={false} showSeconds={false}
               onSelect={() => select(outside.number)} />
           )}

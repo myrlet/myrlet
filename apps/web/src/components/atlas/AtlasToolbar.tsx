@@ -38,9 +38,10 @@ function Tool({ label, hint = label, glyph: Glyph, pressed, unavailable, onClick
   shortcut?: string;
   ref?: Ref<HTMLButtonElement>;
 }) {
+  const title = shortcut ? `${hint} (${shortcut})` : hint;
   return (
-    <Tooltip label={hint}>
-      <button ref={ref} type="button" className="atlas-pill-btn" aria-label={label} aria-keyshortcuts={shortcut}
+    <Tooltip label={title}>
+      <button ref={ref} type="button" title={title} className="atlas-pill-btn" aria-label={label} aria-keyshortcuts={shortcut}
         aria-pressed={pressed} aria-disabled={unavailable || undefined} onClick={unavailable ? undefined : onClick}>
         <Glyph size={16} strokeWidth={1.75} aria-hidden />
       </button>
@@ -111,25 +112,25 @@ export function AtlasToolbar({
           event.preventDefault();
           buttons[(next + buttons.length) % buttons.length].focus({ preventScroll: true });
         }}>
-        <Tool label="Zoom out" glyph={Minus} onClick={zoomOut} unavailable={zoomPercent <= minimum * 100} />
+        <Tool label="Zoom out" glyph={Minus} hint="Zoom out (-)" shortcut="-" onClick={zoomOut} unavailable={zoomPercent <= minimum * 100} />
         <Tooltip label="Reset to 100% (0)">
-          <button type="button" className="atlas-pill-btn atlas-scale tabular" aria-keyshortcuts="0"
+          <button type="button" title="Reset zoom to 100% (0)" className="atlas-pill-btn atlas-scale tabular" aria-keyshortcuts="0"
             aria-label={`Zoom ${zoomPercent}%, reset to 100%`} onClick={resetZoom}>{zoomPercent}%</button>
         </Tooltip>
-        <Tool label="Zoom in" glyph={Plus} onClick={zoomIn} unavailable={zoomPercent >= MAX_SCALE * 100} />
+        <Tool label="Zoom in" glyph={Plus} hint="Zoom in (+)" shortcut="+" onClick={zoomIn} unavailable={zoomPercent >= MAX_SCALE * 100} />
         <span className="atlas-floating-divider" aria-hidden />
         <Tool label="Fit view" glyph={Scan} hint="Fit view (F)" shortcut="f" onClick={onFit} />
         <Tool label="Tile tasks" glyph={Grid2X2} pressed={!!tiles}
-          hint={tiles ? "Return to dependency graph" : "Tile tasks to fit"} onClick={onToggleTiles} />
+          hint={tiles ? "Return to dependency graph" : "Tile tasks"} onClick={onToggleTiles} />
         <Tool ref={mapTrigger} label="Minimap" glyph={MapIcon} pressed={mapOpen} unavailable={!bounds}
-          hint={mapOpen ? "Hide minimap" : "Show minimap"} onClick={() => setMapOpen(open => !open)} />
+          hint={mapOpen ? "Toggle minimap (M) · Hide minimap" : "Toggle minimap (M) · Show minimap"} shortcut="m" onClick={() => setMapOpen(open => !open)} />
         <Tool label="Related nodes" glyph={GitFork} pressed={isolated} unavailable={!selectedTaskId}
-          hint={!selectedTaskId ? "Locate a task in List first (Shift+Enter)" : isolated ? "Show all tasks" : "Focus related tasks"}
+          hint={!selectedTaskId ? "Toggle related nodes · Locate a task in List first (Shift+Enter)" : isolated ? "Toggle related nodes · Show all tasks" : "Toggle related nodes · Focus related tasks"}
           onClick={onIsolateSelected} />
         <Tool label="Arrange tasks" glyph={ListRestart}
           hint={hasManualPositions ? "Arrange tasks and reset manual positions" : "Arrange tasks"} onClick={onArrange} />
         <span className="atlas-floating-divider" aria-hidden />
-        <Tool label={fullscreenLabel} glyph={fullscreen ? Minimize2 : Maximize2} onClick={toggleFullscreen}
+        <Tool label={fullscreenLabel} hint={`${fullscreenLabel} (⌘⇧F)`} glyph={fullscreen ? Minimize2 : Maximize2} shortcut="ControlOrMeta+Shift+f" onClick={toggleFullscreen}
           unavailable={!document.fullscreenEnabled} />
       </div>
       {mapOpen && bounds !== null && (

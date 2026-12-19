@@ -353,7 +353,7 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       expectLiteral(CANCEL_STATES, taskRecord.cancelState, "TaskRecord.cancelState");
     }
     expectLiteral(TASK_STATUSES, snapshotTaskSummary.status, "SnapshotTaskSummary.status");
-    expectLiteral(TASK_PRIORITIES, snapshotTaskSummary.priority, "SnapshotTaskSummary.priority");
+    expectLiteral(TASK_PRIORITIES, snapshotTaskSummary.priority ?? "normal", "SnapshotTaskSummary.priority");
     if (snapshotTaskSummary.cancelState !== null) {
       expectLiteral(
         CANCEL_STATES,

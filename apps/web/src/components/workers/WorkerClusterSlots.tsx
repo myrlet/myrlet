@@ -11,7 +11,8 @@
 import { useMemo } from "react";
 
 import type { ExecutorKind, SnapshotTaskSummary, WorkerRecord } from "../../api/types";
-import { TrailAnt } from "../TrailAnt";
+import { slotMix } from "../../model/dispatch";
+import { CapacityBar } from "./SlotBar";
 import { HarnessGlyph } from "./WorkerInventory";
 import { EXECUTOR_KIND_LABELS } from "../../format";
 import { holdsClaim } from "../../model/taskState";
@@ -166,17 +167,7 @@ export function ClusterSlotSummary({ workers, tasks }: ClusterSlotSummaryProps) 
       ? `${summary.unreportedWorkers} online ${summary.unreportedWorkers === 1 ? "Worker has" : "Workers have"} not reported inventory.`
       : undefined;
 
-  const showAnts = summary.segments.length > 0 && summary.totalSlots <= 12;
-  // Slots are grouped by Harness. Keep the ordinal within each group stable
-  // so inserting a Claude slot doesn't replay the last Pi ant instead.
-  const segmentKey = (kind: ClusterSlotKind, index: number) =>
-    showAnts ? `${kind}-${index - summary.segments.indexOf(kind)}` : index;
-  const bands = summary.segments.length ? summary.segments.map(kind => ({ kind, count: 1 })) : [
-    ...summary.kindCounts,
-    { kind: "other" as const, count: summary.otherActive },
-    { kind: "free" as const, count: summary.freeSlots },
-  ].filter(item => item.count);
-
+  const mix = slotMix(workers, tasks);
   return (
     <div
       className="worker-cluster"
@@ -184,27 +175,14 @@ export function ClusterSlotSummary({ workers, tasks }: ClusterSlotSummaryProps) 
       aria-label={`Cluster Slot capacity: ${segmentsLabel}`}
       title={coverageNote}
     >
-      <span className="worker-cluster-bar" data-trail={showAnts || undefined}
-        data-proportional={!summary.segments.length || undefined} aria-hidden="true">
-        {bands.map(({ kind, count }, index) => (
-          <span
-            key={segmentKey(kind, index)}
-            className="worker-slot-segment"
-            data-kind={kind}
-            style={{ flexGrow: count, color: `var(--slot-kind-${kind})` }}
-            data-state={kind === "free" ? "free" : "busy"}
-          >
-            {showAnts && kind !== "free" && <TrailAnt />}
-          </span>
-        ))}
-      </span>
+      <span className="worker-cluster-bar"><CapacityBar slots={mix.slots} occupied={mix.occupied} mix={mix} /></span>
 
       <span className="worker-cluster-label tabular">
         <span className="worker-cluster-active">
           {summary.activeSlots}/{summary.totalSlots} {summary.totalSlots === 1 ? "slot" : "slots"} occupied
         </span>
         <span aria-hidden="true">·</span>
-        <span>{summary.freeSlots} free</span>
+        <span>{mix.label}</span>
       </span>
 
       <span className="worker-cluster-legend">

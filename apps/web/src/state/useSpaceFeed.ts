@@ -1,0 +1,78 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { HubClient } from "../api/client";
+import type { SpaceMessage } from "../api/types";
+import { describeHubError } from "../api/errors";
+import { HubApiError } from "../api/http";
+
+const empty = { messages: [] as SpaceMessage[], cursor: null as string | null, error: "", unavailable: false, ready: false };
+
+/** #404 publishes inbox.changed only for Inbox projections. Read one bounded Space head on a visible tab. */
+export function useSpaceFeed(client: HubClient | null, space: string | undefined, connected: boolean, revision: number, open: boolean) {
+  const [page, setPage] = useState({ ...empty, client, space });
+  const [busy, setBusy] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  const current = page.client === client && page.space === space ? page : empty;
+  const [arrivals, setArrivals] = useState<SpaceMessage[]>([]);
+  const seen = useRef<Set<string> | null>(null);
+  // A late POST from the previous Space must never replace the next Space's page.
+  const active = useRef({ client, space });
+  active.current = { client, space };
+  const merge = useCallback((rows: SpaceMessage[], cursor?: string | null, older = false) => {
+    if (active.current.client !== client || active.current.space !== space) return;
+    const messages = rows.filter(m => m.spaceId === space && m.visibility === "space");
+    if (!older && seen.current) {
+      const fresh = messages.filter(m => !seen.current!.has(m.id));
+      if (fresh.length) setArrivals(fresh);
+    }
+    if (!older) seen.current = new Set([...messages.map(m => m.id), ...Array.from(seen.current ?? []).slice(0, 50)]);
+    setPage(prev => {
+      const prior = prev.space === space && prev.client === client ? prev : empty;
+      // If the head advanced more than a page, restart at the new cursor rather than silently skipping a gap.
+      const gap = !older && cursor !== undefined && !messages.some(m => prior.messages.some(p => p.id === m.id));
+      const byId = new Map((gap ? [] : prior.messages).map(m => [m.id, m]));
+      for (const m of messages) byId.set(m.id, m);
+      const list = [...byId.values()].sort((a,b) => a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id));
+      return { ...empty, client, space, ready: true, messages: list,
+        cursor: older || gap || !prior.ready ? cursor ?? null : prior.cursor };
+    });
+  }, [client, space]);
+  const load = useCallback(async (before: string | null = null) => {
+    if (!client?.listSpaceMessages || !space || request.current || !connected) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(true);
+    try {
+      const result = await client.listSpaceMessages(space, before, controller.signal, 30);
+      if (!controller.signal.aborted) merge(result.messages, result.nextCursor, !!before);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      const unavailable = err instanceof HubApiError && [403, 404].includes(err.status);
+      setPage(prev => ({ ...(unavailable || prev.space !== space || prev.client !== client ? empty : prev), client, space, unavailable,
+        error: unavailable ? "Space Chat is unavailable for this Space or account." : describeHubError(err, "Could not load Space Chat.") }));
+    } finally {
+      if (request.current === controller) { request.current = null; setBusy(false); }
+    }
+  }, [client, space, connected, merge]);
+  useEffect(() => {
+    seen.current = null;
+    setBusy(false);
+    setArrivals([]);
+    setPage({ ...empty, client, space });
+  }, [client, space]);
+  useEffect(() => {
+    if (!connected || !space) return;
+    const poll = () => { if (!document.hidden && !current.unavailable) void load(); };
+    poll();
+    const timer = window.setInterval(poll, open ? 5000 : 30000);
+    document.addEventListener("visibilitychange", poll);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", poll);
+    };
+  }, [connected, space, revision, open, current.unavailable, load]);
+  useEffect(() => {
+    if (!connected) setBusy(false);
+    return () => { request.current?.abort(); request.current = null; };
+  }, [load, connected]);
+  return { ...current, load, busy, merge, arrivals };
+}

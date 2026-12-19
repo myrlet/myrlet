@@ -1,18 +1,9 @@
-/**
- * Group frames: the soft translucent frame a Task tree sits inside.
- *
- * The frame states the group's title, an aggregate progress bar with one
- * segment per observed state, and a collapse control. Its numbers are plain
- * counts of the Hub's states — `finished` is "Ended", never success.
- *
- * Active groups retain their upstream card when closed. An ended group only
- * needs one disclosure row. Neither action changes the Tasks.
- */
-
+/** Lightweight chain headers. A terminal status describes an endpoint, not a verdict. */
 import { ChevronRight, Layers } from "lucide-react";
 
-import { taskDisplayTitle } from "../../model/taskDisplay";
-import { TaskStatusIcon } from "../StatusBadge";
+import { useDispatchFacts } from "../../state/DispatchContext";
+import { useTaskCardFacts } from "../../state/TaskCardFacts";
+import { age, liveActiveMs } from "../../model/dispatch";
 import type { TaskStatus } from "../../api/types";
 import type { SpatialGroup, StandaloneZone } from "../spatialLayout";
 
@@ -51,15 +42,24 @@ export function AtlasGroupFrames({
   filteredOutIds,
   onToggleCollapse,
 }: AtlasGroupFramesProps) {
+  const { prs, observations } = useDispatchFacts();
+  const now = useTaskCardFacts().nowMs ?? Date.now();
   return (
     <>
       {groups.map((group) => {
-        const { segments, summary } = statusDistribution(group);
-        const total = group.tasks.length;
+        const { summary } = statusDistribution(group);
+        const jobs = group.tasks.filter(t => t.kind === "execution");
+        const duration = jobs.reduce((sum,t) => sum + liveActiveMs(t, observations.get(t.id), now), 0);
+        const links = new Set(jobs.flatMap(t => prs.get(t.id) ?? [])).size;
         const compact = group.ended && group.collapsed;
-        const chain = !group.collapsed && total > 2 && group.tasks.every((task, i) =>
-          i === 0 || task.dependencies.some(d => d.taskId === group.tasks[i - 1].id));
-        const title = chain ? `${group.title} → ${taskDisplayTitle(group.tasks[total - 1])}` : group.title;
+        const title = group.title;
+        const rollup = <span className="atlas-rollup" title={`${summary} · Distinct linked PRs / executions · Loaded reports only`}>
+          <span className="chain-dots" role="img" aria-label={summary}>
+            {group.tasks.map(task => <i key={task.id} data-status={task.status} />)}
+          </span>
+          {jobs.length > 0 && <span>{links}/{jobs.length} PRs</span>}
+          {!!duration && <span>{age(duration)} active</span>}
+        </span>;
         const muted = compact && filteredOutIds && group.tasks.every(task => filteredOutIds.has(task.id));
         return (
           <div
@@ -86,44 +86,11 @@ export function AtlasGroupFrames({
                 onClick={() => onToggleCollapse(group)}
               >
                 <ChevronRight size={13} strokeWidth={1.75} aria-hidden="true" />
-                {compact && <>
-                  <span className="atlas-group-title truncate">{group.title}</span>
-                  <span className="atlas-group-count tabular">{segments.length ? summary : `${total} ended`}</span>
-                </>}
+                {compact && <><span className="atlas-group-title" title={title}>{title}</span>{rollup}</>}
               </button>
               {!compact && <>
-                {!group.collapsed && <span className="atlas-group-title truncate" title={title}>
-                  {title}
-                </span>}
-                <span className="atlas-group-count tabular">
-                  {total} {total === 1 ? "task" : "tasks"}
-                </span>
-                <span className="header-spacer" />
-                {group.collapsed ? (
-                  <span className="atlas-group-totals tabular" role="img" aria-label={summary} title={summary}>
-                    {segments.map(({ status, count }) => (
-                      <span key={status} title={`${count} ${status}`} data-status={status}>
-                        <TaskStatusIcon status={status} size={14} />{count}
-                      </span>
-                    ))}
-                  </span>
-                ) : <span className="atlas-group-summary tabular" title={summary}>{summary}</span>}
-                <div
-                  className="atlas-group-bar"
-                  role="img"
-                  aria-label={`Task status distribution · ${summary}`}
-                >
-                  {segments.map((segment) => (
-                    <span
-                      key={segment.status}
-                      className="atlas-group-segment"
-                      data-tone={segment.status}
-                      data-status={segment.status}
-                      style={{ flexGrow: segment.count }}
-                      title={`${segment.count} ${segment.status}`}
-                    />
-                  ))}
-                </div>
+                {!group.collapsed && <span className="atlas-group-title" title={title}>{title}</span>}
+                {rollup}
               </>}
             </div>
           </div>

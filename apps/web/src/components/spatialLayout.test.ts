@@ -14,7 +14,7 @@ import {
 import {
   computeAtlasEdges,
   NODE_HEIGHT,
-  NODE_HEIGHT_COMPACT,
+  FINISHED_HEIGHT,
   NODE_WIDTH,
 } from "./workAtlasLayout";
 import {
@@ -264,7 +264,7 @@ describe("wide workflow layout", () => {
     const above = positions.get(branches[5].id)!;
     const below = positions.get(branches[6].id)!;
     for (const edge of crossing) {
-      expect(edge.labelY).toBeGreaterThan(above.y + NODE_HEIGHT_COMPACT);
+      expect(edge.labelY).toBeGreaterThan(above.y + FINISHED_HEIGHT);
       expect(edge.labelY).toBeLessThan(below.y);
     }
   });

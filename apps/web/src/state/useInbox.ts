@@ -30,7 +30,7 @@ function randomIdempotencyKey(): string {
 
 /** The list already contains the full Markdown. Keep a single copy in memory
  * and refresh only the loaded range when the Hub invalidates it. */
-export function useInbox(client: HubClient | null, revision: number, open: boolean, failSession: (client: HubClient) => void) {
+export function useInbox(client: HubClient | null, revision: number, open: boolean, failSession: (client: HubClient) => void, focusMessageId?: string) {
   const [page, setPage] = useState<LoadedInbox | null>(null);
   const expanded = useRef(open);
   expanded.current = open;
@@ -249,6 +249,20 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
   }
 
   const visible = page?.client === client ? page : null;
+  // A Chat decision may precede the loaded Inbox page. Read that exact id without walking the archive.
+  const [pinned, pin] = useState<InboxMessage>();
+  const missing = focusMessageId && !visible?.messages.some(m => m.id === focusMessageId) ? focusMessageId : null;
+  useEffect(() => {
+    pin(undefined);
+    if (!client || !missing || !visible) return;
+    const controller = new AbortController();
+    client.getInboxMessage(missing, controller.signal).then(message => {
+      if (!controller.signal.aborted && message.id === missing) pin(message);
+    }).catch(err => {
+      if (!controller.signal.aborted && !rejected(err)) setError("refresh");
+    });
+    return () => controller.abort();
+  }, [client, missing, visible, rejected]);
   const unreadHere = visible?.messages.some(message => message.readAtMs === null) ?? false;
   const [olderUnread, setOlderUnread] = useState<{ client: HubClient; version?: symbol } | null>(null);
   const [summaryAvailable, setSummaryAvailable] = useState(false);
@@ -340,7 +354,7 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
     hasPendingDecisions,
     summaryByTask,
     olderMatch,
-    messages: visible?.messages ?? [],
+    messages: visible && missing && pinned?.id === missing ? [pinned, ...visible.messages] : visible?.messages ?? [],
     hasMore: visible?.nextCursor != null,
     loading,
     error,

@@ -1,3 +1,5 @@
+import { useDispatchFacts } from "../state/DispatchContext";
+import { prKey } from "../model/dispatch";
 import { GitPullRequest, Paperclip } from "lucide-react";
 import type { TaskPresentation } from "../model/taskPresentation";
 import { linkSource, type ClassifiedLink } from "../model/triage";
@@ -7,11 +9,14 @@ import { OutputLink } from "./taskDetail/OutputLink";
 const numberLabel = (link: ClassifiedLink) => link.shortLabel.replace(/^PR /, "");
 
 /** Multiple registrations can reference the same PR. */
-export function CardPullRequests({ links, limit }: { links: readonly ClassifiedLink[]; limit: number }) {
+export function CardPullRequests({ links, limit, compactReview }: {
+  links: readonly ClassifiedLink[]; limit: number; compactReview?: boolean;
+}) {
+  const { reviews } = useDispatchFacts();
   const seen = new Set<string>();
   const prs = links.filter(link => {
     if (link.kind !== "github_pr") return false;
-    const key = link.fullLabel.toLowerCase();
+    const key = prKey(link);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -29,14 +34,20 @@ export function CardPullRequests({ links, limit }: { links: readonly ClassifiedL
   return (
     <span className="card-prs tabular" role="group" aria-label="Pull requests"
       onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
-      {prs.slice(0, visible).map((link, i) => (
+      {prs.slice(0, visible).map((link, i) => {
+        const review = reviews.get(prKey(link));
+        const reviewLabel = compactReview ? review?.label.replace(/ (reviewing|rework)$/, "") : review?.label;
+        const detail = [linkSource(link), review?.label, review?.sourceRound && `Reported in Round ${review.sourceRound}`].filter(Boolean).join(" · ");
+        return (
         <a key={link.id} href={link.url} target="_blank" rel="noopener noreferrer"
-          aria-label={`Open PR ${link.fullLabel}`} aria-description={linkSource(link)}
-          title={[link.fullLabel, linkSource(link), link.url].filter(Boolean).join(" · ")}>
+          aria-label={`Open PR ${link.fullLabel}`} aria-description={detail || undefined}
+          title={[link.fullLabel, detail, link.url].filter(Boolean).join(" · ")}>
           {i === 0 && <GitPullRequest size={13} aria-hidden />}
           {numberLabel(link)}
+          {review && <span className="review-label" data-cap={review.label === "R3 cap" || undefined}> · {reviewLabel}</span>}
         </a>
-      ))}
+        );
+      })}
       <RemainingLinks links={prs} visible={visible} label="Pull requests" />
     </span>
   );
