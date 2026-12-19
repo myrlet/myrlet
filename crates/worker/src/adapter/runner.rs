@@ -18,14 +18,19 @@ use tokio::sync::{oneshot, watch};
 
 use super::{AdapterError, HandlingEnded, SpawnSpec, StdinMode};
 use crate::process_group::{
-    configure_process_group, group_alive, terminate_process_group, ProcessIdentity,
-    CANCEL_ACK_BOUND, CANCEL_GRACE,
+    configure_process_group, group_alive, group_has_other_members, leader_exited,
+    terminate_pinned_group, terminate_process_group, ProcessIdentity, CANCEL_ACK_BOUND,
+    CANCEL_GRACE,
 };
 #[cfg(unix)]
 use crate::process_group::{probe_identity, terminate_foreign_group, Probe};
 
 /// How often a leader-exited group is re-checked for surviving descendants.
 const GROUP_POLL: Duration = Duration::from_millis(25);
+/// Bounded grace for an orphaned process group to exit on its own after its leader exited.
+/// Expiry terminates the remaining group so a surviving descendant cannot retain the Slot
+/// indefinitely.
+const ORPHAN_GRACE: Duration = Duration::from_secs(2);
 
 /// Cancellation rendezvous for one running execution. The exiting task owns the child
 /// process; this handle only asks it to stop and reports what it observed.
@@ -37,7 +42,10 @@ struct CancelHandle {
 
 /// Which event ended one watched execution.
 enum End {
-    /// The worker's own `wait` resolved; the result may still be an error.
+    /// The leader exited but remains unreaped, pinning its process-group ID for safe
+    /// descendant cleanup.
+    LeaderExited,
+    /// No leader PID could be pinned; the fallback wait resolved and may still be an error.
     Exited(std::io::Result<std::process::ExitStatus>),
     /// A cancel request arrived.
     CancelRequested,
@@ -169,69 +177,77 @@ impl ProcessRunner {
         let watched_task = task_id.clone();
         let timeout = spec.timeout;
         tokio::spawn(async move {
-            // Scoping the pinned wait future releases its borrow of `child` before the
-            // outcome is acted on, so the same child can be signalled right after.
-            let end = {
-                let wait = child.wait();
-                tokio::pin!(wait);
-                tokio::select! {
-                    status = &mut wait => End::Exited(status),
-                    _ = &mut cancel_rx => End::CancelRequested,
-                    _ = sleep_for(timeout) => End::TimedOut,
+            let deadline = timeout.map(|duration| tokio::time::Instant::now() + duration);
+            // Wait for the leader without reaping it: the unreaped zombie pins the
+            // process-group ID so any descendant cleanup is signalled safely.
+            let end = match pgid
+                .and_then(|id| i32::try_from(id).ok())
+                .filter(|id| *id > 0)
+            {
+                Some(pid) => {
+                    let wait = await_unreaped_leader_exit(pid);
+                    tokio::pin!(wait);
+                    tokio::select! {
+                        () = &mut wait => End::LeaderExited,
+                        _ = &mut cancel_rx => End::CancelRequested,
+                        _ = sleep_until(deadline) => End::TimedOut,
+                    }
+                }
+                None => {
+                    let wait = child.wait();
+                    tokio::pin!(wait);
+                    tokio::select! {
+                        status = &mut wait => End::Exited(status),
+                        _ = &mut cancel_rx => End::CancelRequested,
+                        _ = sleep_until(deadline) => End::TimedOut,
+                    }
                 }
             };
             phase_tx.send_replace(ExecutionPhase::Stopping);
             // End of handling is only reported when the Worker actually observed the
             // execution end. A failed wait or a process group that resisted termination
             // stays honestly unresolved instead of fabricating a Finish.
-            let reason = match &end {
+            let mut reason = match &end {
                 End::TimedOut => protocol::RoundEndReason::Timeout,
                 End::CancelRequested => protocol::RoundEndReason::Cancelled,
-                End::Exited(_) => protocol::RoundEndReason::Terminated,
+                End::LeaderExited | End::Exited(_) => protocol::RoundEndReason::Terminated,
             };
-            let exit_success = match &end {
+            let mut exit_success = match &end {
                 End::Exited(Ok(status)) => Some(status.success()),
                 _ => None,
             };
+            let mut confirmed_tx = Some(confirmed_tx);
             let ended = match end {
-                // The leader exiting does **not** prove handling ended: descendants that
-                // inherited the original process group may still be running. Keep watching
-                // that group and report end only once it is observed gone. The group is
-                // only ever probed (`kill(.., 0)`), never signalled after the leader was
-                // reaped, so a recycled PGID can at worst retain the Slot longer, never
-                // free a still-running original group.
+                End::LeaderExited => {
+                    LeaderExit {
+                        child: &mut child,
+                        task_id: &watched_task,
+                        pgid,
+                        cancel_rx: &mut cancel_rx,
+                        cancel_open: true,
+                        confirmed_tx: &mut confirmed_tx,
+                        deadline,
+                        reason: &mut reason,
+                        exit_success: &mut exit_success,
+                    }
+                    .conclude()
+                    .await
+                }
                 End::Exited(Ok(_)) => {
-                    if !group_alive(pgid) {
-                        true
-                    } else {
+                    // No pinnable leader id was available; probe only, never signal after
+                    // reaping.
+                    if group_alive(pgid) {
                         tracing::warn!(
                             task = %watched_task,
                             ?pgid,
                             "leader exited while its process group is still alive; \
-                             retaining the Slot until the group disappears"
+                             observing probe-only"
                         );
-                        // A cancellation that arrives here cannot be signalled safely (the
-                        // leader is already reaped), so it is answered honestly as
-                        // unconfirmed while the group is retained. The request channel is
-                        // consumed once; later requests find no live handle.
-                        let mut confirmed_tx = Some(confirmed_tx);
-                        let mut cancel_open = true;
-                        loop {
-                            tokio::select! {
-                                _ = &mut cancel_rx, if cancel_open => {
-                                    cancel_open = false;
-                                    if let Some(sender) = confirmed_tx.take() {
-                                        let _ = sender.send(false);
-                                    }
-                                }
-                                () = tokio::time::sleep(GROUP_POLL) => {
-                                    if !group_alive(pgid) {
-                                        break true;
-                                    }
-                                }
-                            }
+                        while group_alive(pgid) {
+                            tokio::time::sleep(GROUP_POLL).await;
                         }
                     }
+                    true
                 }
                 End::Exited(Err(error)) => {
                     tracing::warn!(
@@ -243,7 +259,9 @@ impl ProcessRunner {
                 }
                 End::CancelRequested => {
                     let termination = terminate_process_group(&mut child, pgid, CANCEL_GRACE).await;
-                    let _ = confirmed_tx.send(termination.confirmed());
+                    if let Some(sender) = confirmed_tx.take() {
+                        let _ = sender.send(termination.confirmed());
+                    }
                     termination.confirmed()
                 }
                 End::TimedOut => {
@@ -319,6 +337,219 @@ impl ProcessRunner {
     }
 }
 
+/// Poll the unreaped leader until it exits, keeping its PID and process group pinned.
+async fn await_unreaped_leader_exit(pid: i32) {
+    while !leader_exited(pid) {
+        tokio::time::sleep(GROUP_POLL).await;
+    }
+}
+
+/// Execution state for a leader that exited but remains unreaped. Every real signal stays
+/// pin-safe while the zombie leader is held; after reaping, observation is probe-only.
+struct LeaderExit<'a> {
+    child: &'a mut tokio::process::Child,
+    task_id: &'a TaskId,
+    pgid: Option<u32>,
+    cancel_rx: &'a mut oneshot::Receiver<()>,
+    cancel_open: bool,
+    confirmed_tx: &'a mut Option<oneshot::Sender<bool>>,
+    deadline: Option<tokio::time::Instant>,
+    reason: &'a mut protocol::RoundEndReason,
+    exit_success: &'a mut Option<bool>,
+}
+
+impl LeaderExit<'_> {
+    fn deadline_passed(&self) -> bool {
+        self.deadline
+            .is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
+    }
+
+    fn resolve_cancel(&mut self, confirmed: bool) {
+        if let Some(sender) = self.confirmed_tx.take() {
+            let _ = sender.send(confirmed);
+        }
+        self.cancel_open = false;
+    }
+
+    fn timeout_outcome(&mut self) {
+        *self.reason = protocol::RoundEndReason::Timeout;
+        *self.exit_success = None;
+    }
+
+    /// Observe a group probe-only until it disappears, the deadline expires, or a cancel
+    /// request arrives. No real signal is ever sent here because the leader was reaped.
+    async fn observe_group_gone(&mut self) -> bool {
+        loop {
+            if !group_alive(self.pgid) {
+                return true;
+            }
+            if self.deadline_passed() {
+                return false;
+            }
+            let now = tokio::time::Instant::now();
+            let mut wake = now + GROUP_POLL;
+            if let Some(deadline) = self.deadline {
+                wake = wake.min(deadline);
+            }
+            let sleep = tokio::time::sleep_until(wake);
+            tokio::pin!(sleep);
+            if self.cancel_open {
+                tokio::select! {
+                    () = &mut sleep => {}
+                    _ = &mut *self.cancel_rx => {
+                        // The leader is already reaped; no post-reap signal is safe.
+                        self.resolve_cancel(false);
+                    }
+                }
+            } else {
+                sleep.await;
+            }
+        }
+    }
+
+    /// Reap the already-exited leader and, if a racing descendant remains, keep observing the
+    /// group probe-only instead of signalling after the PGID stops being pinned.
+    async fn finish_reaped_leader(&mut self) -> bool {
+        match self.child.wait().await {
+            Ok(status) => {
+                *self.exit_success = Some(status.success());
+                if group_alive(self.pgid) {
+                    tracing::warn!(
+                        task = %self.task_id,
+                        pgid = ?self.pgid,
+                        "leader exited while its process group is still alive; \
+                         observing probe-only"
+                    );
+                    if !self.observe_group_gone().await {
+                        self.timeout_outcome();
+                        return false;
+                    }
+                }
+                if self.deadline_passed() {
+                    self.timeout_outcome();
+                } else if self.cancel_open && self.cancel_rx.try_recv().is_ok() {
+                    self.resolve_cancel(true);
+                }
+                true
+            }
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    task = %self.task_id,
+                    "execution wait failed; handling stays unresolved"
+                );
+                false
+            }
+        }
+    }
+
+    async fn terminate_on_timeout(&mut self) -> bool {
+        self.timeout_outcome();
+        tracing::warn!(
+            task = %self.task_id,
+            pgid = ?self.pgid,
+            "execution timeout elapsed during orphan cleanup; terminating the pinned group"
+        );
+        let termination =
+            terminate_pinned_group(self.child, self.pgid, CANCEL_GRACE, self.deadline).await;
+        self.resolve_cancel(termination.confirmed());
+        termination.confirmed()
+    }
+
+    async fn terminate_forced(&mut self) -> bool {
+        tracing::warn!(
+            task = %self.task_id,
+            pgid = ?self.pgid,
+            "orphaned process group survived its grace; terminating the pinned group"
+        );
+        let termination =
+            terminate_pinned_group(self.child, self.pgid, CANCEL_GRACE, self.deadline).await;
+        self.resolve_cancel(termination.confirmed());
+        if self.deadline_passed() {
+            self.timeout_outcome();
+            return termination.confirmed();
+        }
+        // Forced cleanup of surviving descendants is abnormal even when the leader exited 0.
+        *self.exit_success = Some(false);
+        if termination.group_clear {
+            true
+        } else if termination.leader_exited {
+            tracing::warn!(
+                task = %self.task_id,
+                pgid = ?self.pgid,
+                "forced orphan cleanup could not confirm the group gone; observing probe-only"
+            );
+            if self.observe_group_gone().await {
+                true
+            } else {
+                self.timeout_outcome();
+                false
+            }
+        } else {
+            false
+        }
+    }
+
+    async fn conclude(mut self) -> bool {
+        if self.deadline_passed() {
+            return self.terminate_on_timeout().await;
+        }
+        if group_has_other_members(self.pgid) != Some(true) {
+            // No observable descendant, or membership cannot be inspected reliably: reap
+            // and probe only, never signal after the PGID stops being pinned.
+            return self.finish_reaped_leader().await;
+        }
+        tracing::warn!(
+            task = %self.task_id,
+            pgid = ?self.pgid,
+            "leader exited while its process group is still alive; \
+             waiting a bounded grace before terminating the remaining group"
+        );
+        let grace_deadline = tokio::time::Instant::now() + ORPHAN_GRACE;
+        let mut terminate_now = false;
+        let mut timeout_now = false;
+        loop {
+            if group_has_other_members(self.pgid) == Some(false) {
+                break;
+            }
+            if self.deadline_passed() {
+                timeout_now = true;
+                break;
+            }
+            let now = tokio::time::Instant::now();
+            if now >= grace_deadline {
+                terminate_now = true;
+                break;
+            }
+            let mut wake = (now + GROUP_POLL).min(grace_deadline);
+            if let Some(deadline) = self.deadline {
+                wake = wake.min(deadline);
+            }
+            let sleep = tokio::time::sleep_until(wake);
+            tokio::pin!(sleep);
+            if self.cancel_open {
+                tokio::select! {
+                    () = &mut sleep => {}
+                    _ = &mut *self.cancel_rx => {
+                        self.cancel_open = false;
+                        terminate_now = true;
+                        break;
+                    }
+                }
+            } else {
+                sleep.await;
+            }
+        }
+        if timeout_now {
+            return self.terminate_on_timeout().await;
+        }
+        if !terminate_now {
+            return self.finish_reaped_leader().await;
+        }
+        self.terminate_forced().await
+    }
+}
+
 /// Hand the startup prompt to the child's stdin and close it.
 ///
 /// Delivery stays off the submission path because the prompt fits the pipe buffer and a
@@ -382,10 +613,10 @@ fn open_append(path: &std::path::Path) -> std::io::Result<File> {
     Ok(file)
 }
 
-/// Sleep for `timeout`, or never when the Task set no execution timeout.
-async fn sleep_for(timeout: Option<Duration>) {
-    match timeout {
-        Some(duration) => tokio::time::sleep(duration).await,
+/// Sleep until `deadline`, or never when the Task set no execution timeout.
+async fn sleep_until(deadline: Option<tokio::time::Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
         None => std::future::pending().await,
     }
 }
@@ -394,10 +625,11 @@ async fn sleep_for(timeout: Option<Duration>) {
 mod tests {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
 
     use protocol::TaskId;
 
-    use super::{deliver_startup_prompt, open_append};
+    use super::{deliver_startup_prompt, open_append, LeaderExit};
 
     #[test]
     fn capture_files_are_private_and_append() {
@@ -509,5 +741,71 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
 
         assert!(open_append(&path).is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_cancel_during_probe_only_observation_is_answered_promptly_unconfirmed() {
+        use tokio::sync::oneshot;
+
+        let mut command = tokio::process::Command::new("/bin/sh");
+        command
+            .args(["-c", "sleep 30 & exit 0"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        command.process_group(0);
+        let mut child = command.spawn().expect("spawn group leader");
+        let pgid = child.id().expect("leader pid");
+        assert!(child.wait().await.expect("reap leader").success());
+        assert!(
+            crate::process_group::group_alive(Some(pgid)),
+            "the descendant keeps the group alive after the leader is reaped"
+        );
+
+        let task_id = TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
+        let (request_tx, cancel_rx) = oneshot::channel();
+        let (confirmed_tx, confirmed_rx) = oneshot::channel();
+        let observer = tokio::spawn(async move {
+            let mut cancel_rx = cancel_rx;
+            let mut confirmed_tx = Some(confirmed_tx);
+            let mut reason = protocol::RoundEndReason::Terminated;
+            let mut exit_success = None;
+            let mut leader = LeaderExit {
+                child: &mut child,
+                task_id: &task_id,
+                pgid: Some(pgid),
+                cancel_rx: &mut cancel_rx,
+                cancel_open: true,
+                confirmed_tx: &mut confirmed_tx,
+                deadline: None,
+                reason: &mut reason,
+                exit_success: &mut exit_success,
+            };
+            leader.observe_group_gone().await
+        });
+
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let _ = request_tx.send(());
+        let confirmed = tokio::time::timeout(Duration::from_secs(1), confirmed_rx)
+            .await
+            .expect("probe-only observation services cancel promptly")
+            .expect("cancel confirmation is sent");
+        assert!(
+            !confirmed,
+            "a reaped leader cannot enable a signal, so cancel is unconfirmed"
+        );
+
+        // SAFETY: negative pid targets only the isolated process group this test spawned.
+        unsafe {
+            libc::kill(-(pgid as i32), libc::SIGKILL);
+        }
+        let ended = tokio::time::timeout(Duration::from_secs(2), observer)
+            .await
+            .expect("observer finishes once the group disappears")
+            .expect("observer task joins");
+        assert!(
+            ended,
+            "group disappearance completes probe-only observation"
+        );
     }
 }

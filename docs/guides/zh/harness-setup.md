@@ -40,6 +40,12 @@ executors:
 
 `kind: acp` 通过 stdio JSON-RPC 2.0 运行任意 Agent Client Protocol Agent。用 `path` 给出可执行文件，用 `args` 给出调用参数；省略 `path` 时会从 `PATH` 解析 `acp`。一个 Worker 可以在同一份 `worker.yaml` 中配置多个具名 `kind: acp` 实例：为每个实例给出唯一的小写 `name`（`[a-z0-9][a-z0-9-]*`，最多 32 字符）。单个无名条目仍然有效并保持向后兼容。
 
+Myrlet 的 ACP 客户端不会进行交互式审批：按设计，它会取消所有 Agent 发起的 `session/request_permission`（并拒绝文件系统与终端请求），因为没有交互用户。在 Myrlet 中使用每个 Harness 前，必须将其配置为非交互、无人值守执行。
+
+**安全警告：** 下面的非交互设置会主动移除或弱化 Harness 自身的审批提示：`DSH_PERMISSION_MODE=danger-full-access`、`GOOSE_MODE=auto`、Kimi 的 `yolo` 以及 Claude 的权限绕过都允许无人值守的工具执行。`IS_SANDBOX=1` 只是让 Claude CLI 在以 root 运行时可以使用非交互绕过，它**不会**创建沙箱。这也不会放宽 Myrlet 的不受限启动模型：请在隔离的容器或 VM 中以专用非 root 操作系统账户运行 Worker，并让凭据远离 Task 环境。
+
+`worker.yaml` 没有环境变量映射，且拒绝未知键。Worker 会把自身环境继承给启动的 Harness。优先把 `path` 指向一个小包装脚本，只为该 Harness 导出所需的绕过变量后 `exec` 真实程序，而不是在 Worker 服务环境中全局设置这些变量。以下示例只展示最小 Executor 配置；请按实际安装位置调整路径，并保留你自己的 `hub` 等 Worker 设置。
+
 在同一 Worker 上挂载 DeepSeek Harness（`dsh --profile acp`）与 OpenCode（`opencode acp`）：
 
 ```yaml
@@ -59,6 +65,84 @@ executors:
 ```
 
 Task 通过软偏好 `preferredExecutorName`（精确匹配 `name`）或在实例的参考性 `models` 列表中精确匹配 `preferredModel` 来选择同类 ACP 实例；否则按声明顺序选择。Task 的 `preferredModel` 始终通过 `session/set_model` 原样传给选中的 Agent；省略则使用 Agent 默认模型。
+
+以下每个条目都是最小单 ACP 配置；要在同一 Worker 上挂载多个 ACP Agent，请为每个条目添加唯一 `name`。
+
+#### OpenCode（`opencode acp`）
+
+```yaml
+hub: https://hub.example.invalid
+slots: 2
+executors:
+  - kind: acp
+    path: /usr/local/bin/opencode
+    args: ["acp"]
+```
+
+验证过的 OpenCode 配置不需要 Myrlet 额外提供权限环境变量；如果你的 OpenCode 安装会请求审批，请配置 OpenCode 自身的权限策略。
+
+#### DeepSeek 官方 dsh（`dsh --profile acp`）
+
+```yaml
+hub: https://hub.example.invalid
+slots: 2
+executors:
+  - kind: acp
+    path: /usr/local/bin/dsh
+    args: ["--profile", "acp"]
+```
+
+在 Worker 服务环境中设置 `DSH_PERMISSION_MODE=danger-full-access`。
+
+#### Goose（`goose acp`）
+
+```yaml
+hub: https://hub.example.invalid
+slots: 2
+executors:
+  - kind: acp
+    path: /usr/local/bin/goose
+    args: ["acp"]
+```
+
+在 Worker 服务环境中设置 `GOOSE_MODE=auto`。
+
+#### Kimi Code CLI（`kimi acp`）
+
+```yaml
+hub: https://hub.example.invalid
+slots: 2
+executors:
+  - kind: acp
+    path: /usr/local/bin/kimi
+    args: ["acp"]
+```
+
+在 Kimi Code CLI 自身配置（不是 `worker.yaml`）中设置 `default_permission_mode = "yolo"`。
+
+#### Codex ACP（`@agentclientprotocol/codex-acp`）
+
+```yaml
+hub: https://hub.example.invalid
+slots: 2
+executors:
+  - kind: acp
+    path: /usr/local/bin/codex-acp
+```
+
+安装并使用 `@agentclientprotocol/codex-acp`；`@zed-industries/codex-acp` 已弃用。验证过的配置不需要 Myrlet 额外提供权限环境变量；如果 Codex 自身配置会请求审批，请将其配置为非交互执行。
+
+#### Claude Agent ACP（`@agentclientprotocol/claude-agent-acp`）
+
+```yaml
+hub: https://hub.example.invalid
+slots: 2
+executors:
+  - kind: acp
+    path: /usr/local/bin/claude-agent-acp
+```
+
+安装并使用 `@agentclientprotocol/claude-agent-acp`；`@zed-industries/claude-code-acp` 已弃用。以 root 运行时，还需在 Worker 服务环境中设置 `IS_SANDBOX=1`，以允许 Claude CLI 非交互执行。
 
 ACP 支持空闲时的 `append`、通过 `session/cancel` 实现的 `pause` 以及 `manual` 结束策略。运行中的 `append` 返回 `unsupported`，因为 ACP 没有 Steer 操作。完整生命周期参见 [Harness 集成](../../architecture/harness-integration.md#interactive-execution)。
 

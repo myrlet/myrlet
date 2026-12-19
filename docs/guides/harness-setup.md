@@ -40,6 +40,12 @@ Each non-ACP kind appears at most once; `acp` may appear multiple times with uni
 
 `kind: acp` runs any Agent Client Protocol agent over stdio JSON-RPC 2.0. Give its executable as `path` and its invocation arguments as `args`; an omitted `path` resolves `acp` from `PATH`. A Worker may configure several named `kind: acp` instances in one `worker.yaml`: give each a unique lowercase `name` (`[a-z0-9][a-z0-9-]*`, at most 32 chars). A single unnamed entry remains valid and keeps the legacy behavior.
 
+The Myrlet ACP client never drives an interactive approval prompt: by design it cancels every agent-initiated `session/request_permission` (and declines filesystem and terminal requests) because there is no interactive user. Configure each harness for unattended, non-interactive execution before using it with Myrlet.
+
+**Security warning:** the non-interactive settings below deliberately remove or weaken the Harness's own approval prompts: `DSH_PERMISSION_MODE=danger-full-access`, `GOOSE_MODE=auto`, Kimi `yolo`, and Claude's permission bypass all allow unattended tool execution. `IS_SANDBOX=1` only lets the Claude CLI use its non-interactive bypass when running as root; it does **not** create a sandbox. This does not relax Myrlet's unrestricted launch model: run the Worker under a dedicated non-root OS account inside an isolated container or VM, and keep credentials out of the Task environment.
+
+`worker.yaml` has no environment map and rejects unknown keys. The Worker inherits its own environment into launched Harnesses. Prefer a small executable wrapper as `path` that exports the required bypass variable for only that Harness and `exec`s the real binary, rather than setting it globally in the Worker service environment. The examples below show minimal Executor configurations; adjust installed paths to your environment and keep your own `hub` and other Worker settings.
+
 Mount DeepSeek Harness (`dsh --profile acp`) and OpenCode (`opencode acp`) on one Worker:
 
 ```yaml
@@ -59,6 +65,84 @@ executors:
 ```
 
 A Task selects among same-kind ACP instances with the soft `preferredExecutorName` (exact `name`) or an exact `preferredModel` match against an instance's advisory `models` list; otherwise declaration order applies. A Task's `preferredModel` is always passed unchanged to the selected agent through `session/set_model`; omit it to use the agent default.
+
+Each entry below is a minimal single-ACP configuration; add a unique `name` to mount several ACP agents on one Worker.
+
+#### OpenCode (`opencode acp`)
+
+```yaml
+hub: https://hub.example.invalid
+slots: 2
+executors:
+  - kind: acp
+    path: /usr/local/bin/opencode
+    args: ["acp"]
+```
+
+The verified OpenCode setup needs no extra permission environment variable from Myrlet; configure OpenCode's own permissions if your installation asks for approval.
+
+#### DeepSeek official dsh (`dsh --profile acp`)
+
+```yaml
+hub: https://hub.example.invalid
+slots: 2
+executors:
+  - kind: acp
+    path: /usr/local/bin/dsh
+    args: ["--profile", "acp"]
+```
+
+Set `DSH_PERMISSION_MODE=danger-full-access` in the Worker service environment.
+
+#### Goose (`goose acp`)
+
+```yaml
+hub: https://hub.example.invalid
+slots: 2
+executors:
+  - kind: acp
+    path: /usr/local/bin/goose
+    args: ["acp"]
+```
+
+Set `GOOSE_MODE=auto` in the Worker service environment.
+
+#### Kimi Code CLI (`kimi acp`)
+
+```yaml
+hub: https://hub.example.invalid
+slots: 2
+executors:
+  - kind: acp
+    path: /usr/local/bin/kimi
+    args: ["acp"]
+```
+
+Set `default_permission_mode = "yolo"` in Kimi Code CLI's own configuration, not in `worker.yaml`.
+
+#### Codex ACP (`@agentclientprotocol/codex-acp`)
+
+```yaml
+hub: https://hub.example.invalid
+slots: 2
+executors:
+  - kind: acp
+    path: /usr/local/bin/codex-acp
+```
+
+Install and use `@agentclientprotocol/codex-acp`; `@zed-industries/codex-acp` is deprecated. The verified setup needs no extra permission environment variable from Myrlet; configure Codex's own non-interactive permissions if its configuration prompts.
+
+#### Claude Agent ACP (`@agentclientprotocol/claude-agent-acp`)
+
+```yaml
+hub: https://hub.example.invalid
+slots: 2
+executors:
+  - kind: acp
+    path: /usr/local/bin/claude-agent-acp
+```
+
+Install and use `@agentclientprotocol/claude-agent-acp`; `@zed-industries/claude-code-acp` is deprecated. When running as root, also set `IS_SANDBOX=1` in the Worker service environment so the Claude CLI permits non-interactive execution.
 
 ACP supports idle `append`, `pause` through `session/cancel`, and `manual` completion. A running `append` returns `unsupported` because ACP has no Steer operation. See [Harness integration](../architecture/harness-integration.md#interactive-execution) for the full lifecycle.
 

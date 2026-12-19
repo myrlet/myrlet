@@ -22,6 +22,11 @@ use super::recent::{Fingerprint, Recent, Registered};
 
 /// Bound for one native command response.
 pub const RESPONSE_BOUND: Duration = Duration::from_secs(5);
+/// Dedicated bound for a staged ACP `session/load` response before the actual prompt is
+/// written. Loading a saved session can replay history and regularly takes longer than an
+/// ordinary prompt ACK, so it gets its own bound while staying below the native control
+/// bound so the idle Append answer still reaches the caller in time.
+pub const STAGED_LOAD_BOUND: Duration = Duration::from_secs(8);
 /// Reconciliation bound for a prompt whose native state was never established: no ACK, no
 /// turn-start record and no settlement. Once it elapses the execution is ended through the
 /// ordinary close path instead of being held as Running/Closing forever when the Task has no
@@ -31,6 +36,7 @@ pub const RECONCILE_BOUND: Duration = Duration::from_secs(60);
 /// Grace for the group to exit after stdin closes on settlement.
 pub const CLOSE_GRACE: Duration = Duration::from_secs(10);
 const _: () = assert!(RESPONSE_BOUND.as_millis() < NATIVE_CONTROL_BOUND_MS as u128);
+const _: () = assert!(STAGED_LOAD_BOUND.as_millis() < NATIVE_CONTROL_BOUND_MS as u128);
 
 mod control;
 mod handlers;
