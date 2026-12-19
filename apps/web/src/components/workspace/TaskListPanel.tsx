@@ -404,7 +404,10 @@ export function TaskListPanel({
                           <span className="truncate">{workerName || "—"}</span>
                         </span>
                         <span className="list-panel-slot-steps" title={model.progress.ariaText}>
-                          {progress ?? "—"}
+                          {model.progress.knownSteps > 0 ? <>
+                            <i className="list-step-bar" aria-hidden><b style={{ width: `${Math.min(100, model.progress.completedSteps / model.progress.knownSteps * 100)}%` }} /></i>
+                            <span>{progress}</span>
+                          </> : "—"}
                           {progress && <span className="visually-hidden"> steps</span>}
                         </span>
                         <span className="list-panel-slot-duration">{activeTime}</span>

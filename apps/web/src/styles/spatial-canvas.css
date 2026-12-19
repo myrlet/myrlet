@@ -949,3 +949,7 @@
 }
 
 .atlas-compact-meta .truncate { max-width: 100%; }
+
+/* Group frames are layout guides, not containers. */
+.atlas-group-frame { border: 0; border-radius: 0; background: transparent; border-top: 1px solid var(--border-subtle); }
+.atlas-group-frame[data-collapsed="true"] { background: transparent; }

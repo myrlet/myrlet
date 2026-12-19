@@ -842,3 +842,7 @@
   height: clamp(14px, calc(18px / var(--atlas-zoom)), 22px);
 }
 .atlas-node .worker-mark::before { font-size: clamp(7px, calc(9px / var(--atlas-zoom)), 12px); }
+
+.atlas-node[data-status="held"], .atlas-node[data-status="queued"] { background: transparent; border-style: dashed; box-shadow: none; }
+.atlas-node[data-status="finished"], .atlas-node[data-status="cancelled"] { opacity: .65; background: transparent; box-shadow: none; }
+.atlas-node[data-status="finished"]:hover, .atlas-node[data-status="cancelled"]:hover { opacity: 1; }

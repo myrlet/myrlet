@@ -248,3 +248,9 @@
 .task-card-status[data-status="closing"] { color: var(--status-closing-fg); background: var(--status-closing-bg); }
 .task-card-status[data-status="finished"] { color: var(--status-finished-fg); padding-inline: 0; }
 .task-card-status[data-status="cancelled"] { color: var(--status-cancelled-fg); background: var(--status-cancelled-bg); }
+
+/* Quiet editorial status marks. Meaning stays in the dot, icon and text. */
+.task-card-status { background: transparent !important; border: 0; padding-inline: 0; height: auto; font-weight: 600; }
+.task-card-status[data-status="running"] { color: var(--status-running-fg); }
+.task-card-status[data-status="held"], .task-card-status[data-status="queued"] { color: var(--status-queued-fg); }
+.task-card-status[data-status="finished"] { opacity: .72; }

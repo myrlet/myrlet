@@ -43,7 +43,7 @@ function LaneTask({
   return (
     <div
       ref={observeCard}
-      className="slot-task-card relative flex cursor-pointer overflow-hidden rounded-card bg-card"
+      className="slot-task-card worker-card relative flex cursor-pointer overflow-hidden rounded-card bg-card"
       style={{ minHeight: isTaskTerminal(task) ? NODE_HEIGHT_COMPACT : NODE_HEIGHT }}
       data-task-id={task.id}
       data-status={task.status}
@@ -65,7 +65,7 @@ function LaneTask({
         onFocus={() => onHover(task.id)}
         onBlur={() => onHover(null)}
       />
-      <TaskCard presentation={presentation} slot={slot} density={isLiveState(task) ? "detail" : "regular"} />
+      <TaskCard presentation={presentation} slot={slot} density={isLiveState(task) ? "detail" : "regular"} suppressResult />
     </div>
   );
 }

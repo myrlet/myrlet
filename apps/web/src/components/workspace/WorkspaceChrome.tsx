@@ -18,6 +18,7 @@ import { useDispatchFacts } from "../../state/DispatchContext";
 import { slotMix } from "../../model/dispatch";
 import { CapacityBar } from "../workers/SlotBar";
 import { SpacePicker } from "../SpacePicker";
+import { TelemetryRibbon } from "./TelemetryRibbon";
 
 const CONNECTION_LABELS: Readonly<Record<ConnectionStatus, string>> = {
   connected: "Hub live",
@@ -332,6 +333,7 @@ export function WorkspaceChrome({
           />
         </div>
       </div>
+      <TelemetryRibbon workers={workers} tasks={tasks} />
       {(nonHealthy || spacesError) && (
         <div className="workspace-notices" role="status">
           {nonHealthy && (

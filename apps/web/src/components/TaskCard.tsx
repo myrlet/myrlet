@@ -30,6 +30,7 @@ export interface TaskCardProps {
   readonly slot?: string | null;
   /** Presentational distribution; the surface owns fonts and card height. */
   readonly density?: AtlasDensity;
+  readonly suppressResult?: boolean;
 }
 
 /** Facts for the interactive wrapper's accessible name, in reading order. */
@@ -256,7 +257,7 @@ export function CardCopy({ id, handle }: { id: string; handle?: string | null })
   );
 }
 
-function TriageBody({ model: m, density }: { model: TaskPresentation; density?: AtlasDensity }) {
+function TriageBody({ model: m, density, suppressResult }: { model: TaskPresentation; density?: AtlasDensity; suppressResult?: boolean }) {
   const expanded = density === "expanded";
   const forecast = useDispatchFacts().estimates.get(m.id);
   const result = expanded || density === "detail" ? m.resultPreview : m.resultExcerpt;
@@ -301,7 +302,7 @@ function TriageBody({ model: m, density }: { model: TaskPresentation; density?: 
   }
   return (
     <>
-      <div className="triage-excerpt">{status === "finished" ? result : excerpt}</div>
+      {!suppressResult && <div className="triage-excerpt">{status === "finished" ? result : excerpt}</div>}
       {status === "finished" ? (
         <CardOutputs model={m} expanded={expanded} />
       ) : status === "queued" && !m.routingPending && m.missingCapabilities.length ? (
@@ -348,6 +349,7 @@ export const TaskCard = memo(function TaskCard({
   tileSize,
   onZoom,
   zoomed,
+  suppressResult,
 }: TaskCardProps) {
   const { worker, downstreamTasks } = m;
   const ZoomIcon = zoomed ? ZoomOut : ZoomIn;
@@ -459,7 +461,7 @@ export const TaskCard = memo(function TaskCard({
         )}
         {planShown
           ? <CardPlan model={m} slotShown={!!slot} expanded={expanded} roomy={roomy} />
-          : <TriageBody model={m} density={density} />}
+          : <TriageBody model={m} density={density} suppressResult={suppressResult} />}
         {expanded && m.stateFacts && !!downstreamTasks.length && (
           <span className="triage-downstream-title truncate" title={downstreamTasks[0].title}>
             <CornerDownRight size={13} aria-hidden /> Blocks {downstreamTasks[0].title}
@@ -467,7 +469,7 @@ export const TaskCard = memo(function TaskCard({
           </span>
         )}
         {showRound && <LastRound model={m} roomy={roomy} />}
-        {showResult && m.resultPreview && (
+        {showResult && !suppressResult && m.resultPreview && (
           <span className="triage-note"><FileText aria-label="Task Result" />{m.resultPreview}</span>
         )}
         {showOutputs && <CardOutputs model={m} expanded />}
