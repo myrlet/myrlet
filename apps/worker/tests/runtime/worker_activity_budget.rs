@@ -228,6 +228,9 @@ async fn a_restored_unresolved_tool_finalizes_incomplete_with_its_prior_payload(
         facts: execution::RunFacts::default(),
         parser_state: None,
         rounds: Vec::new(),
+        tool_metrics: Vec::new(),
+        incomplete_tool_rounds: Vec::new(),
+        tool_metrics_tracked: true,
     };
     execution::save_activity_checkpoint(
         &home.worker_tasks_dir().join(id).join("activity.json"),

@@ -113,14 +113,17 @@ Rounds are durable Task-local children read only through bounded routes; there i
       "completedSteps": 3,
       "knownSteps": 3,
       "hasResult": true,
-      "usage": { "inputTokens": 1200, "outputTokens": 340, "cacheReadTokens": 0, "cacheWriteTokens": 0, "reasoningTokens": null }
+      "usage": { "inputTokens": 1200, "outputTokens": 340, "cacheReadTokens": 0, "cacheWriteTokens": 0, "reasoningTokens": null },
+      "toolDurationMs": 42000,
+      "toolCallCount": 8,
+      "toolErrorCount": 1
     }
   ],
   "nextAfter": null
 }
 ```
 
-- `RoundSummary` carries `taskId`, `number`, `startedAtMs`, nullable `endedAtMs`, optional `settledReceivedAtMs`, nullable `reason`, nullable `requestId`, `completedSteps`, `knownSteps`, `hasResult`, and nullable `usage`. `endedAtMs` is the Worker-clock execution boundary; `settledReceivedAtMs` is present once the Hub accepts the settlement and is the Hub-clock receipt time, never a replacement for `endedAtMs`. `reason` is one of `idle`, `interrupted`, `closed`, `terminated`, `cancelled`, `timeout`; `requestId` is the correlated append that opened the Round when one was recorded.
+- `RoundSummary` carries `taskId`, `number`, `startedAtMs`, nullable `endedAtMs`, optional `settledReceivedAtMs`, nullable `reason`, nullable `requestId`, `completedSteps`, `knownSteps`, `hasResult`, nullable `usage`, and optional `toolDurationMs`/`toolCallCount`/`toolErrorCount`. The three tool metrics are absent when tool telemetry was not observed; when present, `toolDurationMs` is the summed duration of completed tool calls clamped to the Round duration, `toolCallCount` is the completed tool-call count, and `toolErrorCount` is the completed error count (never greater than the call count). `endedAtMs` is the Worker-clock execution boundary; `settledReceivedAtMs` is present once the Hub accepts the settlement and is the Hub-clock receipt time, never a replacement for `endedAtMs`. `reason` is one of `idle`, `interrupted`, `closed`, `terminated`, `cancelled`, `timeout`; `requestId` is the correlated append that opened the Round when one was recorded.
 - `RoundDetail` flattens the same summary and adds `progress` (the ordered Round-local step array, `null` when unreported) and `result` (the Round Result text, `null` when no complete output exists). `RoundDetail` never carries the Task-wide Result.
 - `RoundPage` returns `rounds` ascending and `nextAfter` (the last returned number, `null` on the last page). The page stops at the fixed [rounds page bound](storage.md#fixed-constants).
 - A request for `rounds/{number}` for a Task outside the caller's visibility follows the Task read rule; a valid Task with a number that never existed is `404 NotFound`. The claiming Worker and any Worker with `read` on the Task's Space may read Rounds; related-Task edges never grant Round access.
@@ -374,12 +377,15 @@ Lifecycle, Progress, Result, Activity, Deliverable writes, and the raw archive a
 {
   "observedAtMs": 1764070042000,
   "text": "# Round output\n\n- one",
-  "usage": { "inputTokens": 1200, "outputTokens": 340, "cacheReadTokens": 0, "cacheWriteTokens": 0, "reasoningTokens": null }
+  "usage": { "inputTokens": 1200, "outputTokens": 340, "cacheReadTokens": 0, "cacheWriteTokens": 0, "reasoningTokens": null },
+  "toolDurationMs": 42000,
+  "toolCallCount": 8,
+  "toolErrorCount": 1
 }
 ```
 
-- `number` is the positive Task-local Round number; the Round must already exist for this Task (`404 NotFound` otherwise). `observedAtMs` is the Worker-clock observation stamp shared by both optional fields.
-- `text` is the Round Result, bounded to 64 KiB UTF-8 ([fixed constants](storage.md#fixed-constants)); it is not an Activity reference. `usage` is the normalized per-Round Usage. Either field may be absent, an absent field leaves the stored value unchanged, and an unknown Usage stays `null`, never zero.
+- `number` is the positive Task-local Round number; the Round must already exist for this Task (`404 NotFound` otherwise). `observedAtMs` is the Worker-clock observation stamp shared by all optional fields.
+- `text` is the Round Result, bounded to 64 KiB UTF-8 ([fixed constants](storage.md#fixed-constants)); it is not an Activity reference. `usage` is the normalized per-Round Usage. `toolDurationMs`, `toolCallCount`, and `toolErrorCount` are the observed per-Round tool metrics. Each group may be absent, an absent field leaves the stored value unchanged, and an unknown Usage or tool metric stays absent, never zero. The three tool fields are present together or all absent; `toolErrorCount <= toolCallCount`, tool metrics are accepted only for a settled Round (`409 InvalidTransition` while open), and a settled Round rejects `toolDurationMs` greater than its own observed duration.
 - A newer `observedAtMs` replaces the stored value for each present field. An older stamp that would change a field returns `409 StaleObservation`; an identical observation at an equal or older stamp is a duplicate no-op. Claim ownership and current-connection fencing follow the Worker write rules above.
 - Returns `RoundResultReceipt { taskId, roundNumber, duplicate }`; a changed report emits `task.lifecycle` with `{ taskId, roundNumber }`. This is not a lifecycle report and not an Activity upload: it never changes Task status, and a missing or failed report never blocks settlement or `finish`.
 
@@ -563,7 +569,12 @@ The route accepts two optional query parameters, each at most once; an unknown o
   "tasks": { "total": 51, "finished": 40, "failed": 1, "cancelled": 4 },
   "rounds": {
     "total": 88,
-    "durationMs": { "median": 120000, "p90": 300000, "max": 900000 }
+    "durationMs": { "median": 120000, "p90": 300000, "max": 900000 },
+    "toolDurationMs": 4200000,
+    "toolCallCount": 512,
+    "toolErrorCount": 17,
+    "toolLatencyShare": 0.31,
+    "toolErrorRate": 0.033203125
   },
   "tokens": {
     "inputTokens": 1000,
@@ -592,9 +603,10 @@ The route accepts two optional query parameters, each at most once; an unknown o
 
 - `tasks.total` counts every execution Task in the cohort regardless of status; `finished`, `failed`, and `cancelled` are its terminal-state distribution. The counts need not sum to `total` because non-terminal Tasks remain in `total`.
 - `rounds.total` counts every Round belonging to cohort Tasks, open or settled. `rounds.durationMs` is computed only from settled Rounds, using the observed Worker-clock duration `endedAtMs - startedAtMs` (negative skew treated as zero) and the nearest-rank method: `median` is p50, `p90` is p90, and `max` is the largest. Each is `null` when no cohort Round is settled.
+- `rounds.toolDurationMs`, `rounds.toolCallCount`, and `rounds.toolErrorCount` sum reported tool metrics over settled Rounds in the cohort; each stays `null` when no such Round reported it, while an observed zero stays zero. `rounds.toolLatencyShare` is summed `toolDurationMs` divided by the summed duration of those reporting settled Rounds, clamped to `0..=1` and `null` when unknown or the denominator is zero. `rounds.toolErrorRate` is `toolErrorCount / toolCallCount` and `null` when unknown or the call count is zero.
 - `tokens` sums each normalized usage counter across the cohort's Rounds. Unknown is not zero: a counter stays `null` when no Round reported it, while an observed zero stays zero. `cacheHitRate` is `cacheReadTokens / (inputTokens + cacheReadTokens)`, a ratio in `0..=1`; it is `null` when either counter is unknown or the denominator is zero.
 - `workers` is ordered by `workerId` and contains only Workers with at least one claimed Task in the cohort. `tasks` counts the cohort Tasks whose committed claim belongs to that Worker (unclaimed Tasks are not attributed, so per-Worker task counts can sum to less than `tasks.total`); `tokens` uses the same token aggregation over Rounds belonging to those claimed Tasks, reusing the same unknown/zero and cache-hit-rate rules.
-- An empty store or empty cohort returns zero counts, `null` unknown token/percentile fields, and an empty `workers` array without dividing by zero.
+- An empty store or empty cohort returns zero counts, `null` unknown token/percentile/tool fields, and an empty `workers` array without dividing by zero.
 
 ## Prometheus metrics
 

@@ -460,3 +460,50 @@ fn unknown_session_updates_are_counted_without_crashing() {
         .expect("unknown update");
     assert_eq!(unknown, 2);
 }
+
+#[test]
+fn acp_completion_only_tool_does_not_fabricate_zero_duration() {
+    let records = [
+        init(false),
+        session_result(),
+        json!({"jsonrpc":"2.0","timestampMs":1250,"method":"session/update","params":{"sessionId":"s1",
+            "update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed",
+                "rawOutput":"done"}}}),
+    ];
+    let (events, _) = parse(HarnessKind::Acp, &stream(&records));
+    let completed = events
+        .iter()
+        .find_map(|event| match &event.data {
+            p::ActivityData::ToolCall(data) if data.status == p::ActivityStatus::Completed => {
+                Some(data)
+            }
+            _ => None,
+        })
+        .expect("completion-only tool");
+    assert_eq!(completed.duration_ms, None);
+}
+
+#[test]
+fn acp_tool_duration_uses_start_and_completion_timestamps() {
+    let records = [
+        init(false),
+        session_result(),
+        json!({"jsonrpc":"2.0","timestampMs":1000,"method":"session/update","params":{"sessionId":"s1",
+            "update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Edit","kind":"edit",
+                "status":"in_progress"}}}),
+        json!({"jsonrpc":"2.0","timestampMs":1250,"method":"session/update","params":{"sessionId":"s1",
+            "update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed",
+                "rawOutput":"done"}}}),
+    ];
+    let (events, _) = parse(HarnessKind::Acp, &stream(&records));
+    let completed = events
+        .iter()
+        .find_map(|event| match &event.data {
+            p::ActivityData::ToolCall(data) if data.status == p::ActivityStatus::Completed => {
+                Some(data)
+            }
+            _ => None,
+        })
+        .expect("completed tool");
+    assert_eq!(completed.duration_ms, Some(250));
+}

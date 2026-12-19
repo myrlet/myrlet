@@ -6342,6 +6342,18 @@ components:
           description: "Round final output text."
         usage:
           "$ref": "#/components/schemas/Usage"
+        toolDurationMs:
+          type: "integer"
+          format: "int64"
+          minimum: 0
+        toolCallCount:
+          type: "integer"
+          format: "int64"
+          minimum: 0
+        toolErrorCount:
+          type: "integer"
+          format: "int64"
+          minimum: 0
     RoundStats:
       type: "object"
       required:
@@ -6435,6 +6447,18 @@ components:
               "$ref": "#/components/schemas/Usage"
             -
               type: "null"
+        toolDurationMs:
+          type: "integer"
+          format: "int64"
+          minimum: 0
+        toolCallCount:
+          type: "integer"
+          format: "int64"
+          minimum: 0
+        toolErrorCount:
+          type: "integer"
+          format: "int64"
+          minimum: 0
         completedSteps:
           type: "integer"
           format: "int64"
@@ -7850,6 +7874,11 @@ components:
       required:
         - "total"
         - "durationMs"
+        - "toolDurationMs"
+        - "toolCallCount"
+        - "toolErrorCount"
+        - "toolLatencyShare"
+        - "toolErrorRate"
       properties:
         total:
           type: "integer"
@@ -7857,6 +7886,32 @@ components:
           minimum: 0
         durationMs:
           "$ref": "#/components/schemas/RoundDurationPercentiles"
+        toolDurationMs:
+          type:
+            - "integer"
+            - "null"
+          format: "int64"
+          minimum: 0
+        toolCallCount:
+          type:
+            - "integer"
+            - "null"
+          format: "int64"
+          minimum: 0
+        toolErrorCount:
+          type:
+            - "integer"
+            - "null"
+          format: "int64"
+          minimum: 0
+        toolLatencyShare:
+          type:
+            - "number"
+            - "null"
+        toolErrorRate:
+          type:
+            - "number"
+            - "null"
     UsageStatsResponse:
       type: "object"
       required:

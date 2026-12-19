@@ -317,8 +317,13 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
         request_id: None,
         result_text: None,
         usage: None,
+        tool_duration_ms: None,
+        tool_call_count: None,
+        tool_error_count: None,
+        tool_observed_at_ms: None,
         result_pending: false,
         usage_pending: false,
+        tool_pending: false,
     });
     record.rounds.push(execution::LocalRound {
         number: 2,
@@ -329,8 +334,13 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
         request_id: None,
         result_text: None,
         usage: None,
+        tool_duration_ms: None,
+        tool_call_count: None,
+        tool_error_count: None,
+        tool_observed_at_ms: None,
         result_pending: false,
         usage_pending: false,
+        tool_pending: false,
     });
     // The last Activity checkpoint happened before Round 1 settled and Round 2 began, so its
     // collector snapshot still has Round 1 open (no end offset) and no Round 2 collector.
@@ -376,6 +386,9 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
             start_offset: 0,
             end_offset: None,
         }],
+        tool_metrics: Vec::new(),
+        incomplete_tool_rounds: Vec::new(),
+        tool_metrics_tracked: true,
     };
     execution::save_activity_checkpoint(&events_dir.join("activity.json"), &checkpoint)
         .expect("activity checkpoint");

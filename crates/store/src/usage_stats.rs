@@ -25,7 +25,7 @@ pub fn usage_stats(
 ) -> Result<UsageStatsResponse, StoreError> {
     let filter = filter(query);
     let tasks = task_counts(conn, &filter)?;
-    let (rounds, durations, usage) = round_aggregates(conn, &filter)?;
+    let (rounds, durations, usage, tool) = round_aggregates(conn, &filter)?;
     Ok(UsageStatsResponse {
         generated_at_ms: now_ms,
         since_ms: query.since_ms,
@@ -34,10 +34,41 @@ pub fn usage_stats(
         rounds: UsageRoundAggregate {
             total: rounds,
             duration_ms: round_duration_percentiles(durations),
+            tool_duration_ms: tool.duration_ms,
+            tool_call_count: tool.call_count,
+            tool_error_count: tool.error_count,
+            tool_latency_share: tool.latency_share(),
+            tool_error_rate: tool.error_rate(),
         },
         tokens: TokenTotals::from_usage(usage),
         workers: worker_breakdown(conn, &filter)?,
     })
+}
+
+#[derive(Default)]
+struct RoundToolAggregate {
+    duration_ms: Option<u64>,
+    call_count: Option<u64>,
+    error_count: Option<u64>,
+    reported_round_duration_ms: u64,
+}
+
+impl RoundToolAggregate {
+    fn latency_share(&self) -> Option<f64> {
+        let duration = self.duration_ms?;
+        (self.reported_round_duration_ms > 0)
+            .then(|| (duration as f64 / self.reported_round_duration_ms as f64).clamp(0.0, 1.0))
+    }
+
+    fn error_rate(&self) -> Option<f64> {
+        let errors = self.error_count?;
+        let calls = self.call_count?;
+        (calls > 0).then(|| errors as f64 / calls as f64)
+    }
+}
+
+fn accumulate_counter(target: &mut Option<u64>, value: u64) {
+    *target = Some(target.unwrap_or(0).saturating_add(value));
 }
 
 /// One mutable SQL filter over the aliased `tasks t` relation.
@@ -96,11 +127,11 @@ fn task_counts(conn: &Connection, filter: &Filter) -> Result<UsageTaskCounts, St
 fn round_aggregates(
     conn: &Connection,
     filter: &Filter,
-) -> Result<(u64, Vec<u64>, Usage), StoreError> {
+) -> Result<(u64, Vec<u64>, Usage, RoundToolAggregate), StoreError> {
     let sql = format!(
         "SELECT r.started_at_ms, r.ended_at_ms, r.usage_input_tokens, \
          r.usage_output_tokens, r.usage_cache_read_tokens, r.usage_cache_write_tokens, \
-         r.usage_reasoning_tokens \
+         r.usage_reasoning_tokens, r.tool_duration_ms, r.tool_call_count, r.tool_error_count \
          FROM task_rounds r JOIN tasks t ON t.id = r.task_id WHERE {}",
         filter.clause
     );
@@ -116,20 +147,34 @@ fn round_aggregates(
                 row.get::<_, Option<i64>>(5)?,
                 row.get::<_, Option<i64>>(6)?,
             ],
+            [
+                row.get::<_, Option<i64>>(7)?,
+                row.get::<_, Option<i64>>(8)?,
+                row.get::<_, Option<i64>>(9)?,
+            ],
         ))
     })?;
     let mut total = 0_u64;
     let mut durations = Vec::new();
     let mut usage = Usage::default();
+    let mut tools = RoundToolAggregate::default();
     for row in rows {
-        let (started_at_ms, ended_at_ms, columns) = row?;
+        let (started_at_ms, ended_at_ms, columns, tool_columns) = row?;
         total = total.saturating_add(1);
         if let Some(ended_at_ms) = ended_at_ms {
-            durations.push(u64::try_from(ended_at_ms.saturating_sub(started_at_ms)).unwrap_or(0));
+            let duration = u64::try_from(ended_at_ms.saturating_sub(started_at_ms)).unwrap_or(0);
+            durations.push(duration);
+            if let [Some(tool_duration), Some(tool_calls), Some(tool_errors)] = tool_columns {
+                accumulate_counter(&mut tools.duration_ms, tool_duration as u64);
+                accumulate_counter(&mut tools.call_count, tool_calls as u64);
+                accumulate_counter(&mut tools.error_count, tool_errors as u64);
+                tools.reported_round_duration_ms =
+                    tools.reported_round_duration_ms.saturating_add(duration);
+            }
         }
         accumulate_usage(&mut usage, columns);
     }
-    Ok((total, durations, usage))
+    Ok((total, durations, usage, tools))
 }
 
 /// Add one stored five-counter row to a running [`Usage`] total.

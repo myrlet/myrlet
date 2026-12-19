@@ -353,6 +353,9 @@ async fn round_result_is_independent_of_activity() {
         observed_at_ms: T0,
         text: Some("final answer".into()),
         usage: None,
+        tool_duration_ms: None,
+        tool_call_count: None,
+        tool_error_count: None,
     };
     store
         .record_round_result(worker(), id.clone(), 1, report, T0)
@@ -1569,6 +1572,9 @@ async fn terminated_second_manual_round_marks_failed_and_preserves_round_one_res
                 observed_at_ms: T0 + 1,
                 text: Some("round one output".into()),
                 usage: None,
+                tool_duration_ms: None,
+                tool_call_count: None,
+                tool_error_count: None,
             },
             T0 + 1,
         )

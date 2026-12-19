@@ -17,13 +17,13 @@
 //! soon as complete lines are seen; that offset is only a candidate checkpoint. Persist it only
 //! after all read entries have been accepted, so a failed upload is retried from the same place.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
 use protocol::{ActivityItem, ActivityStatus, TaskId};
 
-use super::{ActivityEvent, ActivityParser, RunFacts};
+use super::{ActivityEvent, ActivityParser, RoundToolMetrics, RunFacts};
 use crate::HarnessKind;
 
 mod boundaries;
@@ -34,7 +34,7 @@ mod reader;
 pub use boundaries::RoundBoundaryStore;
 pub use checkpoint::{
     load_activity_checkpoint, save_activity_checkpoint, ActivityCheckpoint, ActivityRoundCollector,
-    PendingCorrelation, TerminalCorrelation,
+    PendingCorrelation, RoundToolMetricEntry, TerminalCorrelation,
 };
 pub use reader::process_output;
 
@@ -87,6 +87,12 @@ pub struct ActivityTailer {
     terminal: HashSet<String>,
     /// Immutable Round collectors from the execution boundary, persisted in the checkpoint.
     round_collectors: Vec<ActivityRoundCollector>,
+    /// Completed tool-call counters per Round, from `toolCall` status transitions.
+    tool_metrics: BTreeMap<u32, RoundToolMetrics>,
+    /// Rounds whose observed byte range was not completely available for tool metrics.
+    incomplete_tool_rounds: HashSet<u32>,
+    /// Bytes before this offset predate tool-metric tracking and cannot be reconstructed.
+    untracked_tool_before: Option<u64>,
     /// The Task this tailer belongs to, when bound; collectors for another Task are ignored.
     task_id: Option<TaskId>,
     /// Optional live boundary store published by the serialized driver.
@@ -98,6 +104,30 @@ pub struct ActivityTailer {
     finalized: bool,
 }
 
+/// A completion arriving after a checkpoint restore can lack the parser's in-memory start
+/// time. The open item kept its first-observation start timestamp; use it only when the
+/// completion carries a strictly later native timestamp, so no false zero-duration is made.
+fn fill_restored_tool_duration(previous_item: &ActivityItem, event: &mut ActivityEvent) {
+    let (protocol::ActivityData::ToolCall(previous), protocol::ActivityData::ToolCall(current)) =
+        (&previous_item.data, &mut event.data)
+    else {
+        return;
+    };
+    let _ = previous;
+    if current.status != ActivityStatus::Completed || current.duration_ms.is_some() {
+        return;
+    }
+    let Some(started_ms) = previous_item.timestamp_ms else {
+        return;
+    };
+    let Some(completed_ms) = event.timestamp_ms else {
+        return;
+    };
+    if completed_ms > started_ms {
+        current.duration_ms = Some((completed_ms - started_ms) as u64);
+    }
+}
+
 impl ActivityTailer {
     pub fn new(kind: HarnessKind, checkpoint: ActivityCheckpoint) -> Self {
         let mut tailer = Self {
@@ -107,6 +137,9 @@ impl ActivityTailer {
             open: HashMap::new(),
             terminal: HashSet::new(),
             round_collectors: Vec::new(),
+            tool_metrics: BTreeMap::new(),
+            incomplete_tool_rounds: HashSet::new(),
+            untracked_tool_before: None,
             task_id: None,
             shared_boundaries: None,
             offset: 0,
@@ -129,6 +162,9 @@ impl ActivityTailer {
             facts,
             parser_state,
             rounds,
+            tool_metrics,
+            incomplete_tool_rounds,
+            tool_metrics_tracked,
         } = checkpoint;
         let restored = offset > 0
             || next_seq > 0
@@ -168,6 +204,29 @@ impl ActivityTailer {
         self.open = open;
         self.terminal = terminal;
         self.round_collectors = rounds;
+        self.tool_metrics = tool_metrics
+            .into_iter()
+            .map(|entry| {
+                (
+                    entry.round_number,
+                    RoundToolMetrics {
+                        duration_ms: entry.duration_ms,
+                        call_count: entry.call_count,
+                        error_count: entry.error_count,
+                    },
+                )
+            })
+            .collect();
+        self.incomplete_tool_rounds = incomplete_tool_rounds.into_iter().collect();
+        // A checkpoint written before tool tracking cannot reconstruct earlier bytes.
+        self.untracked_tool_before = (!tool_metrics_tracked && offset > 0).then_some(offset);
+        if let Some(before) = self.untracked_tool_before {
+            for collector in &self.round_collectors {
+                if collector.start_offset < before {
+                    self.incomplete_tool_rounds.insert(collector.round_number);
+                }
+            }
+        }
         self.offset = offset;
         self.oversized_scan = None;
         self.next_seq = next_seq;
@@ -205,6 +264,13 @@ impl ActivityTailer {
                 existing.end_offset = collector.end_offset;
             }
         } else {
+            if self
+                .untracked_tool_before
+                .is_some_and(|before| collector.start_offset < before)
+                || collector.start_offset < self.offset
+            {
+                self.incomplete_tool_rounds.insert(collector.round_number);
+            }
             self.round_collectors.push(collector);
         }
     }
@@ -226,7 +292,11 @@ impl ActivityTailer {
             collector.task_id == *task_id && collector.round_number == round_number
         }) {
             if collector.end_offset.is_none() {
-                collector.end_offset = Some(end_offset.max(collector.start_offset));
+                let closed_end = end_offset.max(collector.start_offset);
+                collector.end_offset = Some(closed_end);
+                if self.offset > closed_end {
+                    self.incomplete_tool_rounds.insert(round_number);
+                }
             }
         }
     }
@@ -298,6 +368,86 @@ impl ActivityTailer {
             facts: self.parser.facts().clone(),
             parser_state: self.parser.state(),
             rounds: self.round_collectors.clone(),
+            tool_metrics: self
+                .tool_metrics
+                .iter()
+                .map(|(round_number, metrics)| RoundToolMetricEntry {
+                    round_number: *round_number,
+                    duration_ms: metrics.duration_ms,
+                    call_count: metrics.call_count,
+                    error_count: metrics.error_count,
+                })
+                .collect(),
+            incomplete_tool_rounds: {
+                let mut rounds: Vec<u32> = self.incomplete_tool_rounds.iter().copied().collect();
+                rounds.sort_unstable();
+                rounds
+            },
+            tool_metrics_tracked: true,
+        }
+    }
+
+    /// Tool-call metrics for every closed Round whose observed byte range has been fully
+    /// parsed. A closed Round with no completed tool call reports an observed zero.
+    pub fn settled_tool_metrics(&mut self) -> Vec<(u32, RoundToolMetrics)> {
+        self.sync_boundaries();
+        let mut out = Vec::new();
+        for collector in &self.round_collectors {
+            if self
+                .task_id
+                .as_ref()
+                .is_some_and(|task_id| *task_id != collector.task_id)
+            {
+                continue;
+            }
+            let Some(end_offset) = collector.end_offset else {
+                continue;
+            };
+            if self.offset < end_offset
+                || self
+                    .incomplete_tool_rounds
+                    .contains(&collector.round_number)
+            {
+                continue;
+            }
+            out.push((
+                collector.round_number,
+                self.tool_metrics
+                    .get(&collector.round_number)
+                    .copied()
+                    .unwrap_or_default(),
+            ));
+        }
+        out.sort_by_key(|(round_number, _)| *round_number);
+        out
+    }
+
+    /// Record a completed tool-call item against the immutable Round provenance assigned
+    /// when its logical item was first observed. Unknown native duration contributes zero
+    /// duration but still counts; provenance is never re-derived at completion time.
+    /// Mark every Round whose observed byte range overlaps `[start, end)` as having
+    /// incomplete tool observation (for example a record omitted for size).
+    fn mark_incomplete_span(&mut self, start: u64, end: u64) {
+        let rounds: Vec<u32> = self
+            .round_collectors
+            .iter()
+            .filter(|collector| {
+                end > collector.start_offset
+                    && collector.end_offset.is_none_or(|closed| start < closed)
+            })
+            .map(|collector| collector.round_number)
+            .collect();
+        self.incomplete_tool_rounds.extend(rounds);
+    }
+
+    fn record_completed_tool(&mut self, round_number: u32, data: &protocol::ToolCallData) {
+        let entry = self.tool_metrics.entry(round_number).or_default();
+        entry.call_count = entry.call_count.saturating_add(1);
+        if data.is_error == Some(true) {
+            entry.error_count = entry.error_count.saturating_add(1);
+        }
+        if let Some(duration_ms) = data.duration_ms {
+            entry.duration_ms = entry.duration_ms.saturating_add(duration_ms);
         }
     }
 
@@ -341,9 +491,11 @@ impl ActivityTailer {
     }
 
     fn poll_chunk(&mut self, events_path: &Path, end: u64) -> (ActivityBatch, bool) {
+        let record_start = self.oversized_scan.unwrap_or(self.offset);
         match reader::read_new_lines(events_path, &mut self.offset, &mut self.oversized_scan, end) {
             Ok(chunk) => {
-                if chunk.oversized_end.is_some() {
+                if let Some(oversized_end) = chunk.oversized_end {
+                    self.mark_incomplete_span(record_start, oversized_end);
                     tracing::warn!(path = %events_path.display(), offset = self.offset, "oversized events.jsonl record omitted");
                 }
                 let more = chunk.more;
@@ -420,6 +572,7 @@ impl ActivityTailer {
                     continue;
                 }
                 if let Some(open) = self.open.get(key) {
+                    fill_restored_tool_duration(&open.item, &mut event);
                     merge_missing_payload(&open.item.data, &mut event.data);
                 }
             }
@@ -446,6 +599,13 @@ impl ActivityTailer {
             let status = event.status;
             let item = self.to_item(event, seq, round_number);
             self.track_open(key, status, &item);
+            if let protocol::ActivityData::ToolCall(data) = &item.data {
+                if data.status == ActivityStatus::Completed {
+                    if let Some(round_number) = item.round_number {
+                        self.record_completed_tool(round_number, data);
+                    }
+                }
+            }
             match positions.get(&seq) {
                 Some(index) => batch.items[*index] = item,
                 None => {

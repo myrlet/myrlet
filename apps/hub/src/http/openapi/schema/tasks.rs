@@ -770,10 +770,23 @@ fn usage_task_counts() -> Node {
 
 fn usage_round_aggregate() -> Node {
     object(
-        &["total", "durationMs"],
+        &[
+            "total",
+            "durationMs",
+            "toolDurationMs",
+            "toolCallCount",
+            "toolErrorCount",
+            "toolLatencyShare",
+            "toolErrorRate",
+        ],
         &[
             ("total", uint64()),
             ("durationMs", ref_("RoundDurationPercentiles")),
+            ("toolDurationMs", nullable_uint64()),
+            ("toolCallCount", nullable_uint64()),
+            ("toolErrorCount", nullable_uint64()),
+            ("toolLatencyShare", nullable_number()),
+            ("toolErrorRate", nullable_number()),
         ],
     )
 }
@@ -907,6 +920,9 @@ fn round_summary() -> Node {
             ("reason", nullable_ref("RoundEndReason")),
             ("requestId", nullable_string()),
             ("usage", nullable_ref("Usage")),
+            ("toolDurationMs", uint64()),
+            ("toolCallCount", uint64()),
+            ("toolErrorCount", uint64()),
             ("completedSteps", uint64()),
             ("knownSteps", uint64()),
             ("hasResult", boolean_schema()),
@@ -950,6 +966,9 @@ fn round_result_report() -> Node {
                 describe(string_schema(), "Round final output text."),
             ),
             ("usage", ref_("Usage")),
+            ("toolDurationMs", uint64()),
+            ("toolCallCount", uint64()),
+            ("toolErrorCount", uint64()),
         ],
     )
 }

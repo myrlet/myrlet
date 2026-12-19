@@ -46,12 +46,27 @@ pub struct UsageTaskCounts {
 }
 
 /// Round count and settled-Round duration percentiles.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageRoundAggregate {
     /// All Rounds belonging to the filtered Tasks, open or settled.
     pub total: u64,
     pub duration_ms: RoundDurationPercentiles,
+    /// Summed observed completed tool-call duration across settled Rounds that reported
+    /// tool metrics; `null` when none did.
+    pub tool_duration_ms: Option<u64>,
+    /// Summed completed tool-call count across Rounds that reported tool metrics; `null`
+    /// when none did.
+    pub tool_call_count: Option<u64>,
+    /// Summed completed tool-call error count across Rounds that reported tool metrics;
+    /// `null` when none did.
+    pub tool_error_count: Option<u64>,
+    /// `toolDurationMs / summed duration of settled Rounds that reported tool metrics`,
+    /// in `0..=1`; `null` when unknown or the denominator is zero.
+    pub tool_latency_share: Option<f64>,
+    /// `toolErrorCount / toolCallCount`, in `0..=1`; `null` when unknown or the call
+    /// count is zero.
+    pub tool_error_rate: Option<f64>,
 }
 
 /// Nearest-rank percentiles of settled Round durations (`endedAtMs - startedAtMs`),
@@ -373,6 +388,9 @@ mod tests {
             value["rounds"]["durationMs"]["median"],
             serde_json::Value::Null
         );
+        assert_eq!(value["rounds"]["toolDurationMs"], serde_json::Value::Null);
+        assert_eq!(value["rounds"]["toolLatencyShare"], serde_json::Value::Null);
+        assert_eq!(value["rounds"]["toolErrorRate"], serde_json::Value::Null);
         assert_eq!(value["tokens"]["cacheHitRate"], serde_json::Value::Null);
         assert!(value["tokens"].get("inputTokens").is_some());
         assert_eq!(value["workers"], serde_json::json!([]));

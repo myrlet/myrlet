@@ -42,6 +42,7 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
     if !empty {
         migrate_worker_draining_column(conn)?;
         migrate_round_summary_columns(conn)?;
+        migrate_round_tool_columns(conn)?;
         migrate_task_definition_payload(conn)?;
         migrate_task_failure_diagnostic_column(conn)?;
         migrate_failed_handle_index(conn)?;
@@ -298,6 +299,47 @@ const OLD_TASK_ROUND_COLUMNS: &[&str] = &[
     "usage_observed_at_ms",
 ];
 
+/// The immediately preceding `task_rounds` shape before per-Round tool metrics.
+const PRECEDING_TASK_ROUND_COLUMNS: &[&str] = &[
+    "task_id",
+    "number",
+    "started_at_ms",
+    "ended_at_ms",
+    "settled_received_at_ms",
+    "reason",
+    "request_id",
+    "progress_json",
+    "progress_known_steps",
+    "progress_completed_steps",
+    "progress_observed_at_ms",
+    "progress_first_accepted_at_ms",
+    "progress_received_at_ms",
+    "result_text",
+    "has_result",
+    "result_observed_at_ms",
+    "has_usage",
+    "usage_input_tokens",
+    "usage_output_tokens",
+    "usage_cache_read_tokens",
+    "usage_cache_write_tokens",
+    "usage_reasoning_tokens",
+    "usage_observed_at_ms",
+];
+
+const ROUND_TOOL_METRIC_COLUMNS: &[&str] = &[
+    "tool_duration_ms",
+    "tool_call_count",
+    "tool_error_count",
+    "tool_observed_at_ms",
+];
+
+const ROUND_TOOL_METRIC_DDL: &str = r#"
+ALTER TABLE task_rounds ADD COLUMN tool_duration_ms INTEGER CHECK (tool_duration_ms >= 0);
+ALTER TABLE task_rounds ADD COLUMN tool_call_count INTEGER CHECK (tool_call_count >= 0);
+ALTER TABLE task_rounds ADD COLUMN tool_error_count INTEGER CHECK (tool_error_count >= 0);
+ALTER TABLE task_rounds ADD COLUMN tool_observed_at_ms INTEGER;
+"#;
+
 const DERIVED_TASK_ROUND_COLUMNS: &[&str] = &[
     "progress_known_steps",
     "progress_completed_steps",
@@ -464,6 +506,30 @@ fn migrate_round_summary_columns(conn: &Connection) -> Result<(), rusqlite::Erro
         )?;
     }
     tx.execute_batch("ALTER TABLE task_rounds DROP COLUMN usage_json")?;
+    tx.commit()
+}
+
+/// Add the nullable per-Round tool-metric columns to the immediately preceding
+/// `task_rounds` shape. Existing rows keep unknown (`NULL`) metrics; any other database
+/// shape is left untouched.
+fn migrate_round_tool_columns(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let columns = task_round_columns(conn)?;
+    if columns.is_empty()
+        || columns
+            .iter()
+            .any(|column| ROUND_TOOL_METRIC_COLUMNS.contains(&column.as_str()))
+    {
+        return Ok(());
+    }
+    let is_preceding_shape = columns.len() == PRECEDING_TASK_ROUND_COLUMNS.len()
+        && PRECEDING_TASK_ROUND_COLUMNS
+            .iter()
+            .all(|column| columns.iter().any(|present| present == column));
+    if !is_preceding_shape {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(ROUND_TOOL_METRIC_DDL)?;
     tx.commit()
 }
 
@@ -811,6 +877,11 @@ CREATE TABLE IF NOT EXISTS task_rounds (
     usage_cache_write_tokens INTEGER,
     usage_reasoning_tokens   INTEGER,
     usage_observed_at_ms     INTEGER,
+    -- Optional tool-call telemetry; NULL on rows from before it was observed.
+    tool_duration_ms         INTEGER CHECK (tool_duration_ms >= 0),
+    tool_call_count          INTEGER CHECK (tool_call_count >= 0),
+    tool_error_count         INTEGER CHECK (tool_error_count >= 0),
+    tool_observed_at_ms      INTEGER,
     PRIMARY KEY (task_id, number),
     CHECK (number > 0)
 );
@@ -1217,6 +1288,65 @@ CREATE TABLE task_rounds (
         assert!(!second.summary.has_result);
         assert!(second.summary.usage.is_none());
         assert!(second.result.is_none());
+    }
+
+    const PRECEDING_TASK_ROUNDS_DDL: &str = r#"
+CREATE TABLE task_rounds (
+    task_id                  TEXT NOT NULL,
+    number                   INTEGER NOT NULL,
+    started_at_ms            INTEGER NOT NULL,
+    ended_at_ms              INTEGER,
+    settled_received_at_ms   INTEGER,
+    reason                   TEXT,
+    request_id               TEXT,
+    progress_json            TEXT,
+    progress_known_steps     INTEGER NOT NULL DEFAULT 0 CHECK (progress_known_steps >= 0),
+    progress_completed_steps INTEGER NOT NULL DEFAULT 0 CHECK (progress_completed_steps >= 0),
+    progress_observed_at_ms  INTEGER,
+    progress_first_accepted_at_ms INTEGER,
+    progress_received_at_ms  INTEGER,
+    result_text              TEXT,
+    has_result               INTEGER NOT NULL DEFAULT 0 CHECK (has_result IN (0, 1)),
+    result_observed_at_ms    INTEGER,
+    has_usage                INTEGER NOT NULL DEFAULT 0 CHECK (has_usage IN (0, 1)),
+    usage_input_tokens       INTEGER,
+    usage_output_tokens      INTEGER,
+    usage_cache_read_tokens  INTEGER,
+    usage_cache_write_tokens INTEGER,
+    usage_reasoning_tokens   INTEGER,
+    usage_observed_at_ms     INTEGER,
+    PRIMARY KEY (task_id, number),
+    CHECK (number > 0)
+);
+"#;
+
+    #[test]
+    fn the_preceding_round_schema_gains_nullable_tool_metric_columns() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(PRECEDING_TASK_ROUNDS_DDL).unwrap();
+        let id = protocol::TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
+        conn.execute(
+            "INSERT INTO task_rounds (task_id, number, started_at_ms, ended_at_ms, reason, \
+             has_result, result_text) VALUES (?1, 1, 100, 300, 'idle', 1, 'done')",
+            params![id.as_str()],
+        )
+        .unwrap();
+
+        initialize(&conn, false).unwrap();
+        let columns = task_round_columns(&conn).unwrap();
+        for expected in ROUND_TOOL_METRIC_COLUMNS {
+            assert!(
+                columns.iter().any(|column| column == expected),
+                "missing migrated column {expected}: {columns:?}"
+            );
+        }
+        let row = crate::rounds::load_round(&conn, &id, 1).unwrap();
+        assert_eq!(row.tool_duration_ms, None);
+        assert_eq!(row.tool_call_count, None);
+        assert_eq!(row.tool_error_count, None);
+        assert_eq!(row.result_text.as_deref(), Some("done"));
+        // Reopening a migrated database is idempotent.
+        initialize(&conn, false).unwrap();
     }
 
     const TASKS_DDL: &str = r#"

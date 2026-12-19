@@ -132,6 +132,8 @@ struct ToolState {
     progress: Option<String>,
     /// Native start time retained across tool execution updates and completion.
     timestamp_ms: Option<i64>,
+    /// Native start-event time used only for a missing-duration fallback.
+    started_ms: Option<i64>,
 }
 
 impl PiParser {

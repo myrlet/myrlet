@@ -1,5 +1,6 @@
 //! Codex tool result, failure visibility, progress, completion-only and late-event coverage.
 
+use execution::HarnessKind;
 use protocol as p;
 use serde_json::json;
 
@@ -359,4 +360,28 @@ fn codex_completion_only_progress_and_foreign_thread_events_are_isolated() {
             .all(|event| event.source_id.as_deref() != Some("foreign")),
         "foreign thread item leaked into Activity"
     );
+}
+
+#[test]
+fn codex_tool_duration_falls_back_to_start_and_completion_timestamps() {
+    let records = [
+        json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}),
+        json!({"method":"item/started","params":{"threadId":"th","turnId":"tu",
+            "item":{"id":"cmd_t","type":"commandExecution","command":"sleep",
+                "status":"inProgress","startedAtMs":1000}}}),
+        json!({"method":"item/completed","params":{"threadId":"th","turnId":"tu",
+            "item":{"id":"cmd_t","type":"commandExecution","command":"sleep",
+                "status":"completed","exitCode":0,"completedAtMs":1250}}}),
+    ];
+    let (events, _) = parse(HarnessKind::Codex, &stream(&records));
+    let completed = events
+        .iter()
+        .find_map(|event| match &event.data {
+            p::ActivityData::ToolCall(data) if data.status == p::ActivityStatus::Completed => {
+                Some(data)
+            }
+            _ => None,
+        })
+        .expect("completed command");
+    assert_eq!(completed.duration_ms, Some(250));
 }

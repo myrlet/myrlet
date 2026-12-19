@@ -67,6 +67,15 @@ pub fn usage_stats<W: Write>(out: &mut W, stats: &UsageStatsResponse) -> io::Res
         format_duration(duration.p90),
         format_duration(duration.max)
     )?;
+    writeln!(
+        out,
+        "Tools: duration={} latencyShare={} calls={} errors={} errorRate={}",
+        format_duration(stats.rounds.tool_duration_ms),
+        format_ratio(stats.rounds.tool_latency_share),
+        format_counter(stats.rounds.tool_call_count),
+        format_counter(stats.rounds.tool_error_count),
+        format_ratio(stats.rounds.tool_error_rate)
+    )?;
     writeln!(out, "Tokens: {}", format_tokens(&stats.tokens))?;
     if stats.workers.is_empty() {
         writeln!(out, "Workers: none")?;
@@ -91,6 +100,13 @@ fn format_duration(value: Option<u64>) -> String {
 
 fn format_counter(value: Option<u64>) -> String {
     value.map_or_else(|| "unknown".to_string(), |count| count.to_string())
+}
+
+fn format_ratio(value: Option<f64>) -> String {
+    value.map_or_else(
+        || "unknown".to_string(),
+        |ratio| format!("{:.1}%", ratio * 100.0),
+    )
 }
 
 fn format_tokens(tokens: &TokenTotals) -> String {

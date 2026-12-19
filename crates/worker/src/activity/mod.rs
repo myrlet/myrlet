@@ -18,6 +18,35 @@ pub(crate) mod category;
 pub(crate) mod tail;
 pub(crate) mod time;
 
+/// One Round's accumulated completed tool-call observations: observed duration sum,
+/// completed call count, and completed error count. Unknown durations contribute nothing;
+/// the caller clamps the duration to the Round's observed duration.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RoundToolMetrics {
+    pub duration_ms: u64,
+    pub call_count: u64,
+    pub error_count: u64,
+}
+
+impl RoundToolMetrics {
+    /// Clamp the observed duration sum to the settled Round's duration, so concurrent or
+    /// overlapping tool calls never attribute more than the Round itself.
+    pub fn clamp_duration_to(self, round_duration_ms: u64) -> Self {
+        Self {
+            duration_ms: self.duration_ms.min(round_duration_ms),
+            ..self
+        }
+    }
+}
+
+/// Nonnegative source-time difference in milliseconds, when both endpoints are known.
+pub(crate) fn elapsed_ms(start: Option<i64>, end: Option<i64>) -> Option<u64> {
+    let (Some(start), Some(end)) = (start, end) else {
+        return None;
+    };
+    (end >= start).then(|| u64::try_from(end - start).unwrap_or(u64::MAX))
+}
+
 /// One normalized observation from a Harness stream, before `seq` assignment.
 ///
 /// `key` scopes a logical item within the run and its parent context; observations with the

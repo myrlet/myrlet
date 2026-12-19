@@ -92,6 +92,7 @@ pub(super) async fn lifecycle(
         task_id: task_id.clone(),
         connection_id: connection_of(&headers),
         seq: body.seq,
+        observed_at_ms: body.observed_at_ms,
         event: body.event.clone(),
     });
     if state.lifecycle_fails || (state.finish_fails && finish) {
@@ -336,6 +337,15 @@ pub(super) async fn round_result(
             .and_then(|value| value.as_str())
             .map(str::to_owned),
         usage: body.get("usage").is_some(),
+        tool_duration_ms: body
+            .get("toolDurationMs")
+            .and_then(serde_json::Value::as_u64),
+        tool_call_count: body
+            .get("toolCallCount")
+            .and_then(serde_json::Value::as_u64),
+        tool_error_count: body
+            .get("toolErrorCount")
+            .and_then(serde_json::Value::as_u64),
     });
     (
         StatusCode::OK,
