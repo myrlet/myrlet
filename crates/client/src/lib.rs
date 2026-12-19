@@ -14,6 +14,7 @@ mod error;
 mod inbox;
 mod ops;
 mod roles;
+mod search;
 mod spaces;
 mod sse;
 mod stream;

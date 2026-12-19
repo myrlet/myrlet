@@ -566,6 +566,30 @@ enum Verb {
         #[arg(long, value_name = "WHEN", requires = "usage")]
         since: Option<String>,
     },
+    /// Search Tasks, Space Chat messages, and Coordinator Documents
+    ///
+    /// Full-text search over Task titles and Results, Space Chat messages, and Coordinator
+    /// Documents, returning highlighted snippets. Results follow existing Space read
+    /// permissions; Document results require the Owner or Admin tier.
+    ///
+    /// Credential: Worker, Owner, or Admin.
+    Search {
+        /// Search query terms
+        #[arg(value_name = "QUERY")]
+        query: String,
+        /// Restrict results to one Space
+        #[arg(long, value_name = "ID", value_parser = canonical_space)]
+        space: Option<protocol::SpaceId>,
+        /// Restrict results to one kind: task, message, or doc
+        #[arg(long, value_parser = tokens(
+            &["task", "message", "doc"],
+            protocol::SearchKind::parse,
+        ))]
+        kind: Option<protocol::SearchKind>,
+        /// Maximum number of results (default 20, maximum 100)
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(1..=100))]
+        limit: Option<u8>,
+    },
     /// Print the complete claim-captured Context as Markdown
     ///
     /// --json prints the structured context object.

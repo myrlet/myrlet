@@ -405,6 +405,29 @@ pub(crate) fn router(hub: Hub) -> Router {
             get(|| async { Json(usage_stats_value()).into_response() }),
         )
         .route(
+            "/v1/search",
+            get(|| async {
+                Json(json!({
+                    "results": [
+                        {
+                            "kind": "task",
+                            "id": "R1DX502S605EFK24",
+                            "spaceId": "general",
+                            "snippet": "<mark>nebula</mark> task title",
+                            "timestampMs": 100
+                        },
+                        {
+                            "kind": "doc",
+                            "id": "hub:memory",
+                            "spaceId": null,
+                            "snippet": "hub <mark>nebula</mark> memory",
+                            "timestampMs": 200
+                        }
+                    ]
+                }))
+            }),
+        )
+        .route(
             "/v1/prompts",
             get(|| async {
                 Json(json!({ "prompts": [{
