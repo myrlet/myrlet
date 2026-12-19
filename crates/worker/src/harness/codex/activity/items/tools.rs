@@ -149,6 +149,7 @@ pub(super) fn collab_agent_tool_data(
     item: &Map<String, Value>,
     status: ActivityStatus,
     previous: Option<&p::ToolCallData>,
+    category: p::ToolCallCategory,
 ) -> p::ToolCallData {
     let name = first_string(item, &["tool"]).unwrap_or_else(|| "collabAgentToolCall".to_owned());
     let input = item
@@ -165,6 +166,7 @@ pub(super) fn collab_agent_tool_data(
         is_error,
         progress: previous.and_then(|data| data.progress.clone()),
         name,
+        category: Some(category),
         input,
         output: None,
         truncated: None,
@@ -177,6 +179,7 @@ pub(super) fn dynamic_tool_data(
     status: ActivityStatus,
     terminal: bool,
     previous: Option<&p::ToolCallData>,
+    category: p::ToolCallCategory,
 ) -> p::ToolCallData {
     let tool = first_string(item, &["tool"]).unwrap_or_else(|| "dynamicToolCall".to_owned());
     let name = first_string(item, &["namespace"])
@@ -203,6 +206,7 @@ pub(super) fn dynamic_tool_data(
         is_error,
         progress: previous.and_then(|data| data.progress.clone()),
         name,
+        category: Some(category),
         input,
         output,
         truncated: None,
@@ -214,6 +218,7 @@ pub(super) fn function_call_output_data(
     item: &Map<String, Value>,
     status: ActivityStatus,
     previous: Option<&p::ToolCallData>,
+    category: p::ToolCallCategory,
 ) -> p::ToolCallData {
     let name = first_string(item, &["name"]).unwrap_or_else(|| "function_call_output".to_owned());
     p::ToolCallData {
@@ -222,6 +227,7 @@ pub(super) fn function_call_output_data(
         is_error: None,
         progress: previous.and_then(|data| data.progress.clone()),
         name,
+        category: Some(category),
         input: None,
         output: item.get("output").and_then(text_content),
         truncated: None,
