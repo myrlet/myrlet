@@ -139,7 +139,7 @@ impl RuntimeCore {
             // The group is proven gone and the end of handling is durable: converge through
             // the same finalization path the exit handler uses. There is no runner event to
             // wait for, so no separate wake is needed.
-            self.conclude_handling(&record.task_id, protocol::RoundEndReason::Terminated)
+            self.conclude_handling(&record.task_id, protocol::RoundEndReason::Terminated, None)
                 .await;
         }
     }

@@ -530,6 +530,7 @@ fn task_record() -> Node {
                     ("terminalAtMs", nullable_int64()),
                     ("archivedAtMs", nullable_int64()),
                     ("finishedAtMs", nullable_int64()),
+                    ("failureDiagnostic", nullable_string()),
                     ("task", ref_("TaskDefinition")),
                     ("blockedBy", array_of(ref_("BlockingDependency"))),
                     ("claimedWorkerId", nullable_ref("WorkerId")),
