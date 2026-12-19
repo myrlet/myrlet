@@ -1,7 +1,7 @@
 //! Hub configuration: `MYRLET_HOME` and the optional `hub/hub.yaml`.
 //!
-//! Only `bindAddr`, `uiEnabled`, `shutdownTimeoutMs`, optional `archiveRetentionDays`, and
-//! the static `webhooks` list are configurable, and they come from `hub/hub.yaml` alone;
+//! Only `bindAddr`, `uiEnabled`, `shutdownTimeoutMs`, optional `archiveRetentionDays`,
+//! the static `webhooks` list, and the opt-in `mcp` block are configurable, and they come from `hub/hub.yaml` alone;
 //! every other bound is a fixed constant from `storage.md#fixed-constants`. Environment
 //! variables never override the file.
 
@@ -12,6 +12,7 @@ use protocol::{verify_private_file, MyrletHome};
 use serde::Deserialize;
 
 use crate::error::ConfigError;
+use crate::mcp::config::{self as mcp_config, McpConfig};
 use crate::webhooks::{self, RawWebhook, Webhook};
 
 const BIND_ADDR: &str = "127.0.0.1:4140";
@@ -45,6 +46,8 @@ pub struct HubConfig {
     pub archive_retention_days: Option<u64>,
     /// Validated static outbound webhooks; empty disables all webhook delivery.
     pub webhooks: Vec<Webhook>,
+    /// Opt-in Hub-native Remote MCP and its safety/OAuth settings.
+    pub mcp: McpConfig,
 }
 
 /// The keys `hub/hub.yaml` accepts; any other key is rejected.
@@ -57,6 +60,7 @@ struct FileConfig {
     archive_retention_days: Option<u64>,
     #[serde(default)]
     webhooks: Vec<RawWebhook>,
+    mcp: Option<mcp_config::RawMcpConfig>,
 }
 
 impl HubConfig {
@@ -79,6 +83,7 @@ impl HubConfig {
         }
         let webhooks =
             webhooks::config::validate(file.webhooks).map_err(ConfigError::InvalidWebhook)?;
+        let mcp = mcp_config::parse(file.mcp)?;
         Ok(Self {
             bind_addr,
             home,
@@ -86,6 +91,7 @@ impl HubConfig {
             ui_enabled: file.ui_enabled.unwrap_or(true),
             archive_retention_days: file.archive_retention_days,
             webhooks,
+            mcp,
         })
     }
 }
@@ -193,5 +199,46 @@ mod tests {
         assert_eq!(config.bind_addr, BIND_ADDR.parse().unwrap());
         assert!(config.ui_enabled);
         assert_eq!(config.shutdown_timeout_ms, SHUTDOWN_TIMEOUT_MS);
+        assert!(!config.mcp.enabled);
+        assert_eq!(config.mcp.mode, protocol::McpMode::ReadOnly);
+        assert!(!config.mcp.allow_admin_token);
+        assert!(config.mcp.oauth.is_none());
+    }
+
+    #[test]
+    fn accepts_the_mcp_block_and_oauth_settings() {
+        let home = write_home(
+            "mcp:\n  enabled: true\n  mode: light_actions\n  allowAdminToken: true\n  oauth:\n    issuer: https://id.example.test\n    publicResourceUrl: https://hub.example.test\n    audience: myrlet-mcp\n    jwksUrl: https://id.example.test/jwks.json\n    allowedSubjects: [alice]\n    allowedEmails: [bob@example.test]\n",
+        );
+        let config = load(home.path()).unwrap();
+        assert!(config.mcp.enabled);
+        assert_eq!(config.mcp.mode, protocol::McpMode::LightActions);
+        assert!(config.mcp.allow_admin_token);
+        let oauth = config.mcp.oauth.unwrap();
+        assert_eq!(oauth.issuer, "https://id.example.test");
+        assert_eq!(
+            oauth.metadata_url(),
+            "https://hub.example.test/.well-known/oauth-protected-resource"
+        );
+        assert_eq!(oauth.audience.as_deref(), Some("myrlet-mcp"));
+        assert_eq!(oauth.allowed_subjects, vec!["alice".to_owned()]);
+        assert_eq!(oauth.allowed_emails, vec!["bob@example.test".to_owned()]);
+    }
+
+    #[test]
+    fn rejects_invalid_mcp_mode_keys_and_urls() {
+        for contents in [
+            "mcp:\n  mode: admin\n",
+            "mcp:\n  unknownKey: true\n",
+            "mcp:\n  oauth:\n    issuer: not-a-url\n    publicResourceUrl: https://hub.example.test\n",
+            "mcp:\n  oauth:\n    issuer: https://id.example.test\n    publicResourceUrl: ftp://hub.example.test\n",
+            "mcp:\n  oauth:\n    issuer: https://id.example.test\n    publicResourceUrl: https://hub.example.test\n    allowedSubjects: ['']\n",
+        ] {
+            let home = write_home(contents);
+            assert!(
+                matches!(load(home.path()), Err(ConfigError::InvalidMcp(_) | ConfigError::Yaml { .. })),
+                "expected rejection for {contents:?}"
+            );
+        }
     }
 }

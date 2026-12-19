@@ -100,6 +100,8 @@ pub struct HubState {
     /// `false` while serving, `true` once a shutdown drain has begun.
     shutdown: watch::Sender<bool>,
     pub config: HubConfig,
+    /// Cached OIDC discovery/JWKS verifier when Remote MCP OAuth is configured.
+    pub(crate) mcp_oauth: Option<Arc<crate::mcp::oauth::OAuthVerifier>>,
     /// Signals for the wakeup loop, which owns all scheduling state; never persisted.
     pub(crate) wakeup_signals: Arc<Mutex<WakeupSignals>>,
     /// Coalesced wakeup signal; a burst of commands leaves at most one pending scan.
@@ -130,6 +132,11 @@ impl HubState {
     /// Build the shared state. Admin credentials live in the store, never in this struct.
     pub fn new(config: HubConfig, store: Arc<HubStore>) -> Self {
         let webhooks = Arc::new(Webhooks::new(config.webhooks.clone()));
+        let mcp_oauth = config
+            .mcp
+            .oauth
+            .clone()
+            .map(|oauth| Arc::new(crate::mcp::oauth::OAuthVerifier::new(oauth)));
         Self {
             store,
             public_origin: format!("http://{}", config.bind_addr),
@@ -144,6 +151,7 @@ impl HubState {
             web_login_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_WEB_LOGINS)),
             shutdown: watch::Sender::new(false),
             config,
+            mcp_oauth,
             wakeup_signals: Arc::default(),
             wakeup_notify: Arc::new(Notify::new()),
             control: Arc::new(ControlRelay::new(std::time::Duration::from_millis(
@@ -668,6 +676,7 @@ mod tests {
             ui_enabled: false,
             archive_retention_days: None,
             webhooks: Vec::new(),
+            mcp: Default::default(),
         };
         let state = HubState::new(config, Arc::new(HubStore::open_in_memory().unwrap()));
         (home, state)

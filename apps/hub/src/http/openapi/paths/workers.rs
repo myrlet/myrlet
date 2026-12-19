@@ -58,9 +58,9 @@ pub(super) fn operations() -> Vec<(&'static str, &'static str, Node)> {
         route(
             "/v1/worker/claim",
             "POST",
-            op("claimTask", "Worker", "Claim one queued Task")
+            op("claimTask", "Worker", "Claim one queued Task or the next eligible Task")
                 .description(
-                    "Authenticated Worker credential plus `Myrlet-Connection-Id`. Explicitly claim one `queued` Task for a local Slot. The Hub rechecks eligibility and claim uniqueness atomically; a missing `collaborate` Space grant returns `403`, and a Context snapshot over budget returns `409 ContextSnapshotTooLarge` without claiming.",
+                    "Authenticated Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. With `taskId` explicitly claims one `queued` Task for a local Slot (`ClaimTaskRequest`); omitting `taskId` claims the highest-priority eligible queued Task (`ClaimNextRequest`, same as `POST /v1/worker/claim-next`). A pull Worker with no reported inventory may supply claim-time `capabilities`, which also applies to explicit claims. The Hub rechecks eligibility and claim uniqueness atomically; a missing `collaborate` Space grant returns `403`, and a Context snapshot over budget returns `409 ContextSnapshotTooLarge` without claiming. When no Task is eligible the response is `200` with `{ \"claimed\": null }`.",
                 )
                 .bearer()
                 .connection_id()
@@ -69,11 +69,27 @@ pub(super) fn operations() -> Vec<(&'static str, &'static str, Node)> {
                 .errors(&[400, 401, 403, 404, 408, 409, 413, 500, 503]),
         ),
         route(
+            "/v1/worker/claim-next",
+            "POST",
+            op("claimNextTask", "Worker", "Claim the next eligible queued Task")
+                .description(
+                    "Authenticated Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Atomically claims the highest-priority eligible `queued` Task matching the Worker's capabilities and Space `collaborate` grants, returning the same `ClaimTaskResponse` (Task + claim-captured Context) as `POST /v1/worker/claim`; `{ \"claimed\": null }` is returned when no Task is eligible. A pull Worker with no reported inventory supplies optional `slotId` (default `slot-1`), `capabilities`, and `executorKind` (default `claude`). If this Worker's Slot already holds an active claimed Task (a lost-ack replay), that claim is returned instead of claiming another.",
+                )
+                .bearer()
+                .connection_id()
+                .json_body("ClaimNextRequest")
+                .ok_json_node(
+                    "The claimed Task and Context, or `{ \"claimed\": null }` when no eligible Task is available.",
+                    super::super::schema::json_value(),
+                )
+                .errors(&[400, 401, 403, 404, 408, 409, 413, 500, 503]),
+        ),
+        route(
             "/v1/worker/tasks/:task_id/progress",
             "POST",
             op("reportProgress", "Worker", "Report latest Round Progress")
                 .description(
-                    "Authenticated claiming Worker credential plus `Myrlet-Connection-Id`. Record the latest-value Progress snapshot for one Round claimed by this Worker; stale `observedAtMs` stamps return `409 StaleObservation`.",
+                    "Authenticated claiming Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Record the latest-value Progress snapshot for one Round claimed by this Worker; stale `observedAtMs` stamps return `409 StaleObservation`.",
                 )
                 .bearer()
                 .connection_id()
@@ -87,7 +103,7 @@ pub(super) fn operations() -> Vec<(&'static str, &'static str, Node)> {
             "POST",
             op("reportLifecycle", "Worker", "Report one ordered lifecycle event")
                 .description(
-                    "Authenticated claiming Worker credential plus `Myrlet-Connection-Id`. Submit one ordered `LifecycleReport` (`seq` starts at 1) for a Task claimed by this Worker; a stale, gapped, or conflicting sequence returns `409 InvalidTransition`, and a duplicate returns a receipt with `duplicate: true`.",
+                    "Authenticated claiming Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Submit one ordered `LifecycleReport` (`seq` starts at 1) for a Task claimed by this Worker; a stale, gapped, or conflicting sequence returns `409 InvalidTransition`, and a duplicate returns a receipt with `duplicate: true`.",
                 )
                 .bearer()
                 .connection_id()
@@ -101,7 +117,7 @@ pub(super) fn operations() -> Vec<(&'static str, &'static str, Node)> {
             "POST",
             op("reportRoundResult", "Worker", "Report a Round Result and Usage")
                 .description(
-                    "Authenticated claiming Worker credential plus `Myrlet-Connection-Id`. Record the Round-owned final output text and/or normalized Usage for one positive Round number. This does not change Task status or lifecycle.",
+                    "Authenticated claiming Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Record the Round-owned final output text and/or normalized Usage for one positive Round number. This does not change Task status or lifecycle.",
                 )
                 .bearer()
                 .connection_id()
@@ -136,7 +152,7 @@ pub(super) fn operations() -> Vec<(&'static str, &'static str, Node)> {
             "POST",
             op("reportResult", "Worker", "Reconcile the Task-wide Result")
                 .description(
-                    "Authenticated claiming Worker credential plus `Myrlet-Connection-Id`. Reconcile the Task-wide Markdown Result, or send `text: null` to clear it. An omitted `text` is rejected as a malformed report.",
+                    "Authenticated claiming Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Reconcile the Task-wide Markdown Result, or send `text: null` to clear it. An omitted `text` is rejected as a malformed report.",
                 )
                 .bearer()
                 .connection_id()
@@ -150,7 +166,7 @@ pub(super) fn operations() -> Vec<(&'static str, &'static str, Node)> {
             "POST",
             op("reportActivity", "Worker", "Upload Task Activity")
                 .description(
-                    "Authenticated claiming Worker credential plus `Myrlet-Connection-Id`. Upload Harness Activity items and the optional run record for a Task claimed by this Worker.",
+                    "Authenticated claiming Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Upload Harness Activity items and the optional run record for a Task claimed by this Worker.",
                 )
                 .bearer()
                 .connection_id()
@@ -164,7 +180,7 @@ pub(super) fn operations() -> Vec<(&'static str, &'static str, Node)> {
             "PUT",
             op("uploadArchive", "Worker", "Publish the raw Task archive")
                 .description(
-                    "Authenticated claiming Worker credential plus `Myrlet-Connection-Id`. Publish a whole gzip stdout archive described by the required query metadata. The body must use `Content-Type: application/octet-stream`; the compressed and uncompressed sizes are bounded, and declared checksum/length mismatches return `409 ArchiveVerificationFailed`.",
+                    "Authenticated claiming Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Publish a whole gzip stdout archive described by the required query metadata. The body must use `Content-Type: application/octet-stream`; the compressed and uncompressed sizes are bounded, and declared checksum/length mismatches return `409 ArchiveVerificationFailed`.",
                 )
                 .bearer()
                 .connection_id()
@@ -188,7 +204,7 @@ pub(super) fn operations() -> Vec<(&'static str, &'static str, Node)> {
             "PUT",
             op("uploadArtifact", "Worker", "Publish a Deliverable Artifact")
                 .description(
-                    "Authenticated claiming Worker credential plus `Myrlet-Connection-Id`. Publish one whole Artifact described by the required query metadata. The body must use `Content-Type: application/octet-stream`; validation or size failures reject the upload and declared length/checksum mismatches return `409 ArtifactVerificationFailed`.",
+                    "Authenticated claiming Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Publish one whole Artifact described by the required query metadata. The body must use `Content-Type: application/octet-stream`; validation or size failures reject the upload and declared length/checksum mismatches return `409 ArtifactVerificationFailed`.",
                 )
                 .bearer()
                 .connection_id()
@@ -228,7 +244,7 @@ pub(super) fn operations() -> Vec<(&'static str, &'static str, Node)> {
             "DELETE",
             op("deleteArtifact", "Worker", "Remove a Deliverable Artifact")
                 .description(
-                    "Authenticated claiming Worker credential plus `Myrlet-Connection-Id`. Remove a pending or confirmed Artifact; a foreign Task or absent Artifact is concealed as `404`.",
+                    "Authenticated claiming Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Remove a pending or confirmed Artifact; a foreign Task or absent Artifact is concealed as `404`.",
                 )
                 .bearer()
                 .connection_id()
@@ -242,7 +258,7 @@ pub(super) fn operations() -> Vec<(&'static str, &'static str, Node)> {
             "PUT",
             op("registerLink", "Worker", "Register a Deliverable Link")
                 .description(
-                    "Authenticated claiming Worker credential plus `Myrlet-Connection-Id`. Register the identified Link metadata; reusing a Link ID with different metadata returns `409 LinkConflict`.",
+                    "Authenticated claiming Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Register the identified Link metadata; reusing a Link ID with different metadata returns `409 LinkConflict`.",
                 )
                 .bearer()
                 .connection_id()
@@ -257,7 +273,7 @@ pub(super) fn operations() -> Vec<(&'static str, &'static str, Node)> {
             "DELETE",
             op("deleteLink", "Worker", "Remove a Deliverable Link")
                 .description(
-                    "Authenticated claiming Worker credential plus `Myrlet-Connection-Id`. Remove one Link; a foreign Task or absent Link is concealed as `404`.",
+                    "Authenticated claiming Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Remove one Link; a foreign Task or absent Link is concealed as `404`.",
                 )
                 .bearer()
                 .connection_id()

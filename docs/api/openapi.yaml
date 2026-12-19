@@ -55,7 +55,129 @@ tags:
   -
     name: "Webhooks"
     description: "Outbound webhook connectivity tests and in-memory recent delivery receipts."
+  -
+    name: "MCP"
+    description: "Opt-in Remote MCP Streamable HTTP and OAuth protected-resource metadata."
 paths:
+  "/.well-known/oauth-protected-resource":
+    get:
+      tags:
+        - "MCP"
+      summary: "Read Remote MCP OAuth protected-resource metadata"
+      description: "Unauthenticated RFC 9728 protected-resource metadata, served only when Remote MCP is enabled with `mcp.oauth` configured. Returns `resource` (`mcp.oauth.publicResourceUrl`), `authorization_servers` (`[mcp.oauth.issuer]`), and `bearer_methods_supported: [\"header\"]`. Returns `404 NotFound` when Remote MCP is disabled or OAuth is not configured."
+      operationId: "getOAuthProtectedResourceMetadata"
+      security: []
+      responses:
+        "200":
+          description: "RFC 9728 protected-resource metadata."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "resource"
+                  - "authorization_servers"
+                  - "bearer_methods_supported"
+                properties:
+                  resource:
+                    type: "string"
+                    description: "Protected resource identifier configured as `mcp.oauth.publicResourceUrl`."
+                  authorization_servers:
+                    type: "array"
+                    items:
+                      type: "string"
+                      description: "Configured OAuth issuer (`mcp.oauth.issuer`)."
+                  bearer_methods_supported:
+                    type: "array"
+                    items:
+                      type: "string"
+                      description: "Supported bearer presentation method; always `header`."
+                description: "RFC 9728 protected-resource metadata for the Hub Remote MCP endpoint."
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/InternalServerError"
+        "503":
+          "$ref": "#/components/responses/ServiceUnavailable"
+  "/mcp":
+    get:
+      tags:
+        - "MCP"
+      summary: "Reject server-initiated Remote MCP SSE streams"
+      description: "Stateless Remote MCP exposes no server-initiated SSE stream; when Remote MCP is enabled this method returns `405 MethodNotAllowed` with `Allow: POST`. Returns `404 NotFound` when Remote MCP is disabled."
+      operationId: "getMcp"
+      security: []
+      responses:
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "405":
+          description: "Method not allowed; stateless Remote MCP uses POST only (`Allow: POST`)."
+        "500":
+          "$ref": "#/components/responses/InternalServerError"
+        "503":
+          "$ref": "#/components/responses/ServiceUnavailable"
+    post:
+      tags:
+        - "MCP"
+      summary: "Send one Remote MCP JSON-RPC message"
+      description: "Opt-in Remote MCP Streamable HTTP endpoint (stateless, JSON responses). Accepts a JSON-RPC 2.0 request, notification, or batch: `initialize`, `notifications/initialized`, `ping`, `tools/list`, and `tools/call`. Notifications return `202 Accepted` with no body; requests return `application/json`. The optional `MCP-Protocol-Version` header must name a supported revision (`2024-11-05`, `2025-03-26`, `2025-06-18`) or the request is `400 BadRequest`. Authentication is an OAuth 2.1 Bearer JWT verified against the configured issuer/JWKS and strict subject/email allowlist, an Admin CLI bearer when `mcp.allowAdminToken` is true, or a Worker credential when that Worker has no live WSS connection (a live WSS connection rejects Worker-tool requests with `409 StaleWrite`); missing or invalid tokens return `401 Unauthorized` with `WWW-Authenticate: Bearer resource_metadata=\"<publicResourceUrl>/.well-known/oauth-protected-resource\"`. `mcp.mode` (`read_only`, `light_actions`, `full`) hides disallowed tools from `tools/list` and rejects disallowed `tools/call` with a JSON-RPC error. Worker credentials see only Worker-execution tools; Admin/OAuth callers never see them. Returns `404 NotFound` when `mcp.enabled` is false."
+      operationId: "postMcp"
+      security:
+        -
+          bearerAuth: []
+      parameters:
+        -
+          name: "MCP-Protocol-Version"
+          in: "header"
+          description: "Negotiated MCP protocol revision; an unsupported value is `400 BadRequest`."
+          schema:
+            type: "string"
+      requestBody:
+        description: "JSON-RPC 2.0 request, notification, or batch object."
+        required: true
+        content:
+          "application/json":
+            schema:
+              description: "Any JSON value."
+      responses:
+        "200":
+          description: "JSON-RPC 2.0 response object or batch array."
+          content:
+            "application/json":
+              schema:
+                description: "Any JSON value."
+        "202":
+          description: "The input contained only notifications or responses; no response body is returned."
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "408":
+          "$ref": "#/components/responses/RequestTimeout"
+        "413":
+          "$ref": "#/components/responses/PayloadTooLarge"
+        "500":
+          "$ref": "#/components/responses/InternalServerError"
+        "503":
+          "$ref": "#/components/responses/ServiceUnavailable"
+    delete:
+      tags:
+        - "MCP"
+      summary: "Reject Remote MCP session termination"
+      description: "Stateless Remote MCP has no server-side session to terminate; when Remote MCP is enabled this method returns `405 MethodNotAllowed` with `Allow: POST`. Returns `404 NotFound` when Remote MCP is disabled."
+      operationId: "deleteMcp"
+      security: []
+      responses:
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "405":
+          description: "Method not allowed; stateless Remote MCP uses POST only (`Allow: POST`)."
+        "500":
+          "$ref": "#/components/responses/InternalServerError"
+        "503":
+          "$ref": "#/components/responses/ServiceUnavailable"
   "/metrics":
     get:
       tags:
@@ -3224,8 +3346,8 @@ paths:
     post:
       tags:
         - "Worker"
-      summary: "Claim one queued Task"
-      description: "Authenticated Worker credential plus `Myrlet-Connection-Id`. Explicitly claim one `queued` Task for a local Slot. The Hub rechecks eligibility and claim uniqueness atomically; a missing `collaborate` Space grant returns `403`, and a Context snapshot over budget returns `409 ContextSnapshotTooLarge` without claiming."
+      summary: "Claim one queued Task or the next eligible Task"
+      description: "Authenticated Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. With `taskId` explicitly claims one `queued` Task for a local Slot (`ClaimTaskRequest`); omitting `taskId` claims the highest-priority eligible queued Task (`ClaimNextRequest`, same as `POST /v1/worker/claim-next`). A pull Worker with no reported inventory may supply claim-time `capabilities`, which also applies to explicit claims. The Hub rechecks eligibility and claim uniqueness atomically; a missing `collaborate` Space grant returns `403`, and a Context snapshot over budget returns `409 ContextSnapshotTooLarge` without claiming. When no Task is eligible the response is `200` with `{ \"claimed\": null }`."
       operationId: "claimTask"
       security:
         -
@@ -3234,8 +3356,7 @@ paths:
         -
           name: "Myrlet-Connection-Id"
           in: "header"
-          description: "Connection token from the current `worker.hello` exchange, 1-200 bytes. Fences a superseded Worker process out of the write."
-          required: true
+          description: "Connection token from the current `worker.hello` exchange, 1-200 bytes. Required when the Worker has a live WSS connection; omitted only by a direct pull Worker with no live connection."
           schema:
             type: "string"
             minLength: 1
@@ -3253,6 +3374,56 @@ paths:
             "application/json":
               schema:
                 "$ref": "#/components/schemas/ClaimTaskResponse"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "408":
+          "$ref": "#/components/responses/RequestTimeout"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+        "413":
+          "$ref": "#/components/responses/PayloadTooLarge"
+        "500":
+          "$ref": "#/components/responses/InternalServerError"
+        "503":
+          "$ref": "#/components/responses/ServiceUnavailable"
+  "/v1/worker/claim-next":
+    post:
+      tags:
+        - "Worker"
+      summary: "Claim the next eligible queued Task"
+      description: "Authenticated Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Atomically claims the highest-priority eligible `queued` Task matching the Worker's capabilities and Space `collaborate` grants, returning the same `ClaimTaskResponse` (Task + claim-captured Context) as `POST /v1/worker/claim`; `{ \"claimed\": null }` is returned when no Task is eligible. A pull Worker with no reported inventory supplies optional `slotId` (default `slot-1`), `capabilities`, and `executorKind` (default `claude`). If this Worker's Slot already holds an active claimed Task (a lost-ack replay), that claim is returned instead of claiming another."
+      operationId: "claimNextTask"
+      security:
+        -
+          bearerAuth: []
+      parameters:
+        -
+          name: "Myrlet-Connection-Id"
+          in: "header"
+          description: "Connection token from the current `worker.hello` exchange, 1-200 bytes. Required when the Worker has a live WSS connection; omitted only by a direct pull Worker with no live connection."
+          schema:
+            type: "string"
+            minLength: 1
+            maxLength: 200
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/ClaimNextRequest"
+      responses:
+        "200":
+          description: "The claimed Task and Context, or `{ \"claimed\": null }` when no eligible Task is available."
+          content:
+            "application/json":
+              schema:
+                description: "Any JSON value."
         "400":
           "$ref": "#/components/responses/BadRequest"
         "401":
@@ -3330,7 +3501,7 @@ paths:
       tags:
         - "Worker"
       summary: "Upload Task Activity"
-      description: "Authenticated claiming Worker credential plus `Myrlet-Connection-Id`. Upload Harness Activity items and the optional run record for a Task claimed by this Worker."
+      description: "Authenticated claiming Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Upload Harness Activity items and the optional run record for a Task claimed by this Worker."
       operationId: "reportActivity"
       security:
         -
@@ -3346,8 +3517,7 @@ paths:
         -
           name: "Myrlet-Connection-Id"
           in: "header"
-          description: "Connection token from the current `worker.hello` exchange, 1-200 bytes. Fences a superseded Worker process out of the write."
-          required: true
+          description: "Connection token from the current `worker.hello` exchange, 1-200 bytes. Required when the Worker has a live WSS connection; omitted only by a direct pull Worker with no live connection."
           schema:
             type: "string"
             minLength: 1
@@ -3388,7 +3558,7 @@ paths:
       tags:
         - "Worker"
       summary: "Publish the raw Task archive"
-      description: "Authenticated claiming Worker credential plus `Myrlet-Connection-Id`. Publish a whole gzip stdout archive described by the required query metadata. The body must use `Content-Type: application/octet-stream`; the compressed and uncompressed sizes are bounded, and declared checksum/length mismatches return `409 ArchiveVerificationFailed`."
+      description: "Authenticated claiming Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Publish a whole gzip stdout archive described by the required query metadata. The body must use `Content-Type: application/octet-stream`; the compressed and uncompressed sizes are bounded, and declared checksum/length mismatches return `409 ArchiveVerificationFailed`."
       operationId: "uploadArchive"
       security:
         -
@@ -3420,8 +3590,7 @@ paths:
         -
           name: "Myrlet-Connection-Id"
           in: "header"
-          description: "Connection token from the current `worker.hello` exchange, 1-200 bytes. Fences a superseded Worker process out of the write."
-          required: true
+          description: "Connection token from the current `worker.hello` exchange, 1-200 bytes. Required when the Worker has a live WSS connection; omitted only by a direct pull Worker with no live connection."
           schema:
             type: "string"
             minLength: 1
@@ -3464,7 +3633,7 @@ paths:
       tags:
         - "Worker"
       summary: "Publish a Deliverable Artifact"
-      description: "Authenticated claiming Worker credential plus `Myrlet-Connection-Id`. Publish one whole Artifact described by the required query metadata. The body must use `Content-Type: application/octet-stream`; validation or size failures reject the upload and declared length/checksum mismatches return `409 ArtifactVerificationFailed`."
+      description: "Authenticated claiming Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Publish one whole Artifact described by the required query metadata. The body must use `Content-Type: application/octet-stream`; validation or size failures reject the upload and declared length/checksum mismatches return `409 ArtifactVerificationFailed`."
       operationId: "uploadArtifact"
       security:
         -
@@ -3524,8 +3693,7 @@ paths:
         -
           name: "Myrlet-Connection-Id"
           in: "header"
-          description: "Connection token from the current `worker.hello` exchange, 1-200 bytes. Fences a superseded Worker process out of the write."
-          required: true
+          description: "Connection token from the current `worker.hello` exchange, 1-200 bytes. Required when the Worker has a live WSS connection; omitted only by a direct pull Worker with no live connection."
           schema:
             type: "string"
             minLength: 1
@@ -3567,7 +3735,7 @@ paths:
       tags:
         - "Worker"
       summary: "Remove a Deliverable Artifact"
-      description: "Authenticated claiming Worker credential plus `Myrlet-Connection-Id`. Remove a pending or confirmed Artifact; a foreign Task or absent Artifact is concealed as `404`."
+      description: "Authenticated claiming Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Remove a pending or confirmed Artifact; a foreign Task or absent Artifact is concealed as `404`."
       operationId: "deleteArtifact"
       security:
         -
@@ -3590,8 +3758,7 @@ paths:
         -
           name: "Myrlet-Connection-Id"
           in: "header"
-          description: "Connection token from the current `worker.hello` exchange, 1-200 bytes. Fences a superseded Worker process out of the write."
-          required: true
+          description: "Connection token from the current `worker.hello` exchange, 1-200 bytes. Required when the Worker has a live WSS connection; omitted only by a direct pull Worker with no live connection."
           schema:
             type: "string"
             minLength: 1
@@ -3620,7 +3787,7 @@ paths:
       tags:
         - "Worker"
       summary: "Register a Deliverable Link"
-      description: "Authenticated claiming Worker credential plus `Myrlet-Connection-Id`. Register the identified Link metadata; reusing a Link ID with different metadata returns `409 LinkConflict`."
+      description: "Authenticated claiming Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Register the identified Link metadata; reusing a Link ID with different metadata returns `409 LinkConflict`."
       operationId: "registerLink"
       security:
         -
@@ -3643,8 +3810,7 @@ paths:
         -
           name: "Myrlet-Connection-Id"
           in: "header"
-          description: "Connection token from the current `worker.hello` exchange, 1-200 bytes. Fences a superseded Worker process out of the write."
-          required: true
+          description: "Connection token from the current `worker.hello` exchange, 1-200 bytes. Required when the Worker has a live WSS connection; omitted only by a direct pull Worker with no live connection."
           schema:
             type: "string"
             minLength: 1
@@ -3684,7 +3850,7 @@ paths:
       tags:
         - "Worker"
       summary: "Remove a Deliverable Link"
-      description: "Authenticated claiming Worker credential plus `Myrlet-Connection-Id`. Remove one Link; a foreign Task or absent Link is concealed as `404`."
+      description: "Authenticated claiming Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Remove one Link; a foreign Task or absent Link is concealed as `404`."
       operationId: "deleteLink"
       security:
         -
@@ -3707,8 +3873,7 @@ paths:
         -
           name: "Myrlet-Connection-Id"
           in: "header"
-          description: "Connection token from the current `worker.hello` exchange, 1-200 bytes. Fences a superseded Worker process out of the write."
-          required: true
+          description: "Connection token from the current `worker.hello` exchange, 1-200 bytes. Required when the Worker has a live WSS connection; omitted only by a direct pull Worker with no live connection."
           schema:
             type: "string"
             minLength: 1
@@ -3737,7 +3902,7 @@ paths:
       tags:
         - "Worker"
       summary: "Report one ordered lifecycle event"
-      description: "Authenticated claiming Worker credential plus `Myrlet-Connection-Id`. Submit one ordered `LifecycleReport` (`seq` starts at 1) for a Task claimed by this Worker; a stale, gapped, or conflicting sequence returns `409 InvalidTransition`, and a duplicate returns a receipt with `duplicate: true`."
+      description: "Authenticated claiming Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Submit one ordered `LifecycleReport` (`seq` starts at 1) for a Task claimed by this Worker; a stale, gapped, or conflicting sequence returns `409 InvalidTransition`, and a duplicate returns a receipt with `duplicate: true`."
       operationId: "reportLifecycle"
       security:
         -
@@ -3753,8 +3918,7 @@ paths:
         -
           name: "Myrlet-Connection-Id"
           in: "header"
-          description: "Connection token from the current `worker.hello` exchange, 1-200 bytes. Fences a superseded Worker process out of the write."
-          required: true
+          description: "Connection token from the current `worker.hello` exchange, 1-200 bytes. Required when the Worker has a live WSS connection; omitted only by a direct pull Worker with no live connection."
           schema:
             type: "string"
             minLength: 1
@@ -3795,7 +3959,7 @@ paths:
       tags:
         - "Worker"
       summary: "Report latest Round Progress"
-      description: "Authenticated claiming Worker credential plus `Myrlet-Connection-Id`. Record the latest-value Progress snapshot for one Round claimed by this Worker; stale `observedAtMs` stamps return `409 StaleObservation`."
+      description: "Authenticated claiming Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Record the latest-value Progress snapshot for one Round claimed by this Worker; stale `observedAtMs` stamps return `409 StaleObservation`."
       operationId: "reportProgress"
       security:
         -
@@ -3811,8 +3975,7 @@ paths:
         -
           name: "Myrlet-Connection-Id"
           in: "header"
-          description: "Connection token from the current `worker.hello` exchange, 1-200 bytes. Fences a superseded Worker process out of the write."
-          required: true
+          description: "Connection token from the current `worker.hello` exchange, 1-200 bytes. Required when the Worker has a live WSS connection; omitted only by a direct pull Worker with no live connection."
           schema:
             type: "string"
             minLength: 1
@@ -3891,7 +4054,7 @@ paths:
       tags:
         - "Worker"
       summary: "Reconcile the Task-wide Result"
-      description: "Authenticated claiming Worker credential plus `Myrlet-Connection-Id`. Reconcile the Task-wide Markdown Result, or send `text: null` to clear it. An omitted `text` is rejected as a malformed report."
+      description: "Authenticated claiming Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Reconcile the Task-wide Markdown Result, or send `text: null` to clear it. An omitted `text` is rejected as a malformed report."
       operationId: "reportResult"
       security:
         -
@@ -3907,8 +4070,7 @@ paths:
         -
           name: "Myrlet-Connection-Id"
           in: "header"
-          description: "Connection token from the current `worker.hello` exchange, 1-200 bytes. Fences a superseded Worker process out of the write."
-          required: true
+          description: "Connection token from the current `worker.hello` exchange, 1-200 bytes. Required when the Worker has a live WSS connection; omitted only by a direct pull Worker with no live connection."
           schema:
             type: "string"
             minLength: 1
@@ -3949,7 +4111,7 @@ paths:
       tags:
         - "Worker"
       summary: "Report a Round Result and Usage"
-      description: "Authenticated claiming Worker credential plus `Myrlet-Connection-Id`. Record the Round-owned final output text and/or normalized Usage for one positive Round number. This does not change Task status or lifecycle."
+      description: "Authenticated claiming Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Record the Round-owned final output text and/or normalized Usage for one positive Round number. This does not change Task status or lifecycle."
       operationId: "reportRoundResult"
       security:
         -
@@ -3974,8 +4136,7 @@ paths:
         -
           name: "Myrlet-Connection-Id"
           in: "header"
-          description: "Connection token from the current `worker.hello` exchange, 1-200 bytes. Fences a superseded Worker process out of the write."
-          required: true
+          description: "Connection token from the current `worker.hello` exchange, 1-200 bytes. Required when the Worker has a live WSS connection; omitted only by a direct pull Worker with no live connection."
           schema:
             type: "string"
             minLength: 1
@@ -4753,6 +4914,25 @@ components:
           type:
             - "string"
             - "null"
+    ClaimNextRequest:
+      type: "object"
+      properties:
+        slotId:
+          oneOf:
+            -
+              "$ref": "#/components/schemas/SlotId"
+            -
+              type: "null"
+        executorKind:
+          oneOf:
+            -
+              "$ref": "#/components/schemas/ExecutorKind"
+            -
+              type: "null"
+        capabilities:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/CapabilityName"
     ClaimTaskRequest:
       type: "object"
       required:

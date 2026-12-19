@@ -125,6 +125,10 @@ fn label(command: &Command) -> &'static str {
         Command::Local(LocalCommand::Link { .. }) => "link",
         Command::Local(LocalCommand::Unlink { .. }) => "unlink",
         Command::Local(LocalCommand::Done { .. }) => "done",
+        Command::Claim { .. } => "claim",
+        Command::Finish { .. } => "finish",
+        Command::Fail { .. } => "fail",
+        Command::Settle { .. } => "settle",
     }
 }
 
@@ -132,6 +136,11 @@ fn label(command: &Command) -> &'static str {
 fn every_command_parses_to_its_operation() {
     let cases: &[(&[&str], &str)] = &[
         (&["mcp"], "mcp"),
+        (&["claim"], "claim"),
+        (&["claim", "R1DX502S605EFK24"], "claim"),
+        (&["finish", "R1DX502S605EFK24"], "finish"),
+        (&["fail", "R1DX502S605EFK24"], "fail"),
+        (&["settle", "R1DX502S605EFK24", "--idle"], "settle"),
         (&["version"], "version"),
         (&["doctor"], "doctor"),
         (&["completions", "bash"], "completions"),

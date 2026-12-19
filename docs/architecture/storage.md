@@ -146,7 +146,14 @@ Cleanup removes only that per-Task runtime directory. Confirmed Deliverables / A
 
 ## `hub.yaml`
 
-Accepts `bindAddr`, `uiEnabled`, `shutdownTimeoutMs`, optional `archiveRetentionDays`, and the optional static `webhooks` list owned by [Hub Outbound Webhooks](webhooks.md). The keys and defaults are listed under [Overridable defaults](#overridable-defaults).
+Accepts `bindAddr`, `uiEnabled`, `shutdownTimeoutMs`, optional `archiveRetentionDays`, the optional static `webhooks` list owned by [Hub Outbound Webhooks](webhooks.md), and the optional `mcp` block owned by [Hub API — Remote MCP](hub-api.md#remote-mcp). The keys and defaults are listed under [Overridable defaults](#overridable-defaults).
+
+The optional `mcp` block adds no HTTP surface while `enabled` is absent or `false`:
+
+- `enabled` — boolean, default `false`. When false, `POST /mcp`, `GET /mcp`, `DELETE /mcp`, and `GET /.well-known/oauth-protected-resource` return `404 NotFound`.
+- `mode` — `read_only` (default), `light_actions`, or `full`; controls which shared tools `tools/list` exposes and `tools/call` accepts.
+- `allowAdminToken` — boolean, default `false`. When true, an existing per-device Admin CLI bearer is accepted on `POST /mcp`; it defaults to false when OAuth is configured.
+- `oauth` — optional OAuth 2.1 Resource Server settings: required `issuer` and `publicResourceUrl`, optional `audience` and `jwksUrl`, and optional `allowedSubjects` / `allowedEmails` string lists. URLs are absolute `http(s)` URLs. When `jwksUrl` is absent, the Hub discovers `jwks_uri` from `<issuer>/.well-known/openid-configuration`. Empty allowlists are accepted at startup but fail closed (every token is rejected). Nothing in this block is persisted in SQLite; discovered JWKS keys are cached only in process memory.
 
 ## `worker.yaml`
 

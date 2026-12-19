@@ -108,6 +108,7 @@ impl Cli<'_> {
             .env("MYRLET_HOME", self.home)
             .env("MYRLET_HUB_URL", self.hub_url)
             .env("MYRLET_ADMIN_TOKEN", ADMIN_TOKEN)
+            .env_remove("MYRLET_CREDENTIAL_MODE")
             .stdin(Stdio::null())
             .output()
             .expect("run myrlet cli");

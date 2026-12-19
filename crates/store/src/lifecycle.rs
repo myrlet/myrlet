@@ -18,6 +18,31 @@ use crate::events::invalidation;
 use crate::task_row::{load_task, TaskRow};
 use crate::tasks::{release_claim, transition_task, EVENT_TASK_FINISHED, EVENT_TASK_LIFECYCLE};
 
+/// Current claim lifecycle position for one Worker's claimed Task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClaimLifecycleState {
+    pub seq: u64,
+    pub active: bool,
+    pub open_round: Option<u32>,
+}
+
+/// Read the claim's next lifecycle sequence and open Round for a pull Worker tool.
+pub fn claim_lifecycle_state(
+    conn: &Connection,
+    worker_id: &WorkerId,
+    task_id: &TaskId,
+) -> Result<ClaimLifecycleState, StoreError> {
+    crate::access::require_claimant(conn, worker_id, task_id)?;
+    let task = load_task(conn, task_id)?;
+    let claim = task.claim.as_ref().ok_or(StoreError::InvalidTransition)?;
+    let open_round = crate::rounds::open_round(conn, task_id)?.map(|round| round.number);
+    Ok(ClaimLifecycleState {
+        seq: claim.lifecycle_seq,
+        active: claim.is_active(),
+        open_round,
+    })
+}
+
 /// Record one ordered lifecycle report for a Task this Worker claimed.
 ///
 /// An exact retry of the last accepted report — including a `Finish` whose ACK was lost — is

@@ -8,8 +8,9 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
 use protocol::{
-    ClaimTaskRequest, ClaimTaskResponse, ExecutorKind, HubEventEnvelope, SlotId, TaskDefinition,
-    TaskStatus, WorkerId, WorkerInventory,
+    is_capability_name, ClaimNextRequest, ClaimTaskRequest, ClaimTaskResponse, ExecutorInventory,
+    ExecutorKind, HubEventEnvelope, SlotId, TaskDefinition, TaskStatus, WorkerId, WorkerInventory,
+    MAX_WORKER_CAPABILITIES,
 };
 
 use crate::context::{load_claimed_context, resolve_context_snapshot};
@@ -87,6 +88,18 @@ pub fn claim_task(
     request: &ClaimTaskRequest,
     now_ms: i64,
 ) -> Result<(ClaimTaskResponse, Option<HubEventEnvelope>), StoreError> {
+    claim_with_inventory(conn, worker_id, request, None, now_ms)
+}
+
+/// Claim one Task with an optional claim-time inventory override (used by pull Workers that
+/// have not reported a `worker.hello` inventory).
+fn claim_with_inventory(
+    conn: &mut Connection,
+    worker_id: &WorkerId,
+    request: &ClaimTaskRequest,
+    inventory_override: Option<&WorkerInventory>,
+    now_ms: i64,
+) -> Result<(ClaimTaskResponse, Option<HubEventEnvelope>), StoreError> {
     let tx = conn.transaction()?;
     let worker = crate::access::require_active_worker(&tx, worker_id)?;
     // Refuse an unapproved Worker before loading the Task so a pending Worker cannot probe
@@ -141,14 +154,21 @@ pub fn claim_task(
     {
         return Err(StoreError::InvalidTransition);
     }
-    let inventory = worker.inventory()?.ok_or(StoreError::InvalidTransition)?;
+    let stored_inventory;
+    let inventory = match inventory_override {
+        Some(inventory) => inventory,
+        None => {
+            stored_inventory = worker.inventory()?.ok_or(StoreError::InvalidTransition)?;
+            &stored_inventory
+        }
+    };
     let definition = row.claim_definition(&tx)?;
-    let executor_kind = resolve_executor_kind(request, &definition, &inventory)
+    let executor_kind = resolve_executor_kind(request, &definition, inventory)
         .ok_or(StoreError::InvalidTransition)?;
     // Slot range, capability fit, Executor kind, and Slot exclusivity are conflicts with the
     // Task's current eligibility, not malformed input, so the Hub reports `409`.
-    if !slot_in_range(&request.slot_id, &inventory)
-        || !definition.is_supported_by(&inventory)
+    if !slot_in_range(&request.slot_id, inventory)
+        || !definition.is_supported_by(inventory)
         || !inventory.has_executor(executor_kind)
         || slot_busy(&tx, worker_id, &request.slot_id, &request.task_id)?
     {
@@ -193,4 +213,149 @@ pub fn claim_task(
         },
         Some(event),
     ))
+}
+
+fn validate_claim_capabilities(capabilities: &[String]) -> Result<(), StoreError> {
+    if capabilities.len() > MAX_WORKER_CAPABILITIES {
+        return Err(StoreError::invalid(format!(
+            "capabilities may list at most {MAX_WORKER_CAPABILITIES} names"
+        )));
+    }
+    if let Some(invalid) = capabilities.iter().find(|name| !is_capability_name(name)) {
+        return Err(StoreError::invalid(format!(
+            "capability name {invalid:?} is not a valid capability name"
+        )));
+    }
+    Ok(())
+}
+
+fn default_pull_slot() -> SlotId {
+    SlotId::new("slot-1")
+}
+
+/// Effective inventory for a pull Worker claim. A Worker with no reported inventory gets a
+/// claim-time inventory bounded by the requested Slot; a stored inventory may have its
+/// capabilities narrowed or replaced by explicit claim-time capabilities.
+fn effective_inventory(
+    stored: Option<WorkerInventory>,
+    slot_id: &SlotId,
+    capabilities: &[String],
+    executor_kind: Option<ExecutorKind>,
+    synthesize: bool,
+) -> Result<WorkerInventory, StoreError> {
+    validate_claim_capabilities(capabilities)?;
+    let slot_index = slot_id
+        .index()
+        .ok_or_else(|| StoreError::invalid("slotId must be slot-1 through slot-256"))?;
+    match stored {
+        Some(mut inventory) => {
+            if !capabilities.is_empty() {
+                inventory.capabilities = capabilities.to_vec();
+            }
+            Ok(inventory)
+        }
+        None if synthesize => Ok(WorkerInventory {
+            slots: slot_index,
+            capabilities: capabilities.to_vec(),
+            executors: vec![ExecutorInventory::from(
+                executor_kind.unwrap_or(ExecutorKind::Claude),
+            )],
+            os_family: None,
+        }),
+        None => Err(StoreError::InvalidTransition),
+    }
+}
+
+/// Claim one explicit Task for a pull Worker, synthesizing an inventory when none was
+/// reported and applying explicit claim-time capabilities.
+pub fn claim_task_with_capabilities(
+    conn: &mut Connection,
+    worker_id: &WorkerId,
+    request: &ClaimTaskRequest,
+    capabilities: &[String],
+    now_ms: i64,
+) -> Result<(ClaimTaskResponse, Option<HubEventEnvelope>), StoreError> {
+    let worker = crate::access::require_active_worker(conn, worker_id)?;
+    let inventory = effective_inventory(
+        worker.inventory()?,
+        &request.slot_id,
+        capabilities,
+        request.executor_kind,
+        true,
+    )?;
+    claim_with_inventory(conn, worker_id, request, Some(&inventory), now_ms)
+}
+
+fn active_claim_task_id(
+    conn: &Connection,
+    worker_id: &WorkerId,
+    slot_id: &SlotId,
+) -> Result<Option<protocol::TaskId>, StoreError> {
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT c.task_id FROM task_claims c JOIN tasks t ON t.id = c.task_id \
+             WHERE c.worker_id = ?1 AND c.slot_id = ?2 AND c.released_at_ms IS NULL \
+             AND t.status IN ('starting', 'running', 'idle', 'closing') \
+             ORDER BY c.claimed_at_ms ASC LIMIT 1",
+            params![worker_id.as_str(), slot_id.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    raw.map(|raw| crate::error::stored_id("tasks.id", raw).map_err(StoreError::from))
+        .transpose()
+}
+
+/// Atomically claim the highest-priority eligible queued Task for this Worker.
+///
+/// Returns `Ok(None)` when no eligible Task is available. If this Worker's Slot already
+/// holds an active claimed Task (for example after a lost claim-next acknowledgement), that
+/// claim is returned unchanged instead of claiming a second Task.
+pub fn claim_next(
+    conn: &mut Connection,
+    worker_id: &WorkerId,
+    request: &ClaimNextRequest,
+    now_ms: i64,
+) -> Result<Option<(ClaimTaskResponse, Option<HubEventEnvelope>)>, StoreError> {
+    let worker = crate::access::require_active_worker(conn, worker_id)?;
+    if !worker.may_claim() {
+        return Err(StoreError::InvalidTransition);
+    }
+    let slot_id = request.slot_id.clone().unwrap_or_else(default_pull_slot);
+    let inventory = effective_inventory(
+        worker.inventory()?,
+        &slot_id,
+        &request.capabilities,
+        request.executor_kind,
+        true,
+    )?;
+    if !slot_in_range(&slot_id, &inventory) {
+        return Err(StoreError::InvalidTransition);
+    }
+    if let Some(task_id) = active_claim_task_id(conn, worker_id, &slot_id)? {
+        let replay = ClaimTaskRequest {
+            task_id,
+            slot_id,
+            executor_kind: request.executor_kind,
+        };
+        return claim_with_inventory(conn, worker_id, &replay, Some(&inventory), now_ms).map(Some);
+    }
+    let candidates = crate::reads::claimable_for_worker(conn, worker_id, Some(&inventory), 256)?;
+    for task_id in candidates {
+        let candidate = ClaimTaskRequest {
+            task_id,
+            slot_id: slot_id.clone(),
+            executor_kind: request.executor_kind,
+        };
+        match claim_with_inventory(conn, worker_id, &candidate, Some(&inventory), now_ms) {
+            Ok(result) => return Ok(Some(result)),
+            Err(
+                StoreError::InvalidTransition
+                | StoreError::AlreadyClaimed
+                | StoreError::NotFound
+                | StoreError::SpaceAccessDenied,
+            ) => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(None)
 }

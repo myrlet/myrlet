@@ -16,6 +16,7 @@ use crate::CliError;
 mod collab;
 mod observe;
 mod tasks;
+mod worker;
 
 /// A tool call failure: either an unknown name or a reported execution failure.
 pub(super) enum CallError {
@@ -56,6 +57,12 @@ pub(super) async fn call(
         "myrlet_stats" => observe::stats(env, parse(arguments)).await,
         "myrlet_list_workers" => observe::list_workers(env, parse(arguments)).await,
         "myrlet_list_roles" => observe::list_roles(env, parse(arguments)).await,
+        "myrlet_search" => search_tool(env, parse(arguments)).await,
+        "myrlet_claim_task" => worker::claim_task(env, arguments).await,
+        "myrlet_report_progress" => worker::report_progress(env, arguments).await,
+        "myrlet_report_result" => worker::report_result(env, arguments).await,
+        "myrlet_register_link" => worker::register_link(env, arguments).await,
+        "myrlet_settle_task" => worker::settle_task(env, arguments).await,
         _ => unreachable!("schema and dispatch name lists must stay in sync"),
     };
     result.map_err(CallError::Failed)
@@ -63,6 +70,25 @@ pub(super) async fn call(
 
 fn parse<T: for<'de> Deserialize<'de>>(arguments: Value) -> Result<T, String> {
     serde_json::from_value(arguments).map_err(|error| format!("invalid arguments: {error}"))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
+struct SearchArgs {
+    query: String,
+    space_id: Option<String>,
+    kind: Option<protocol::SearchKind>,
+    limit: Option<u8>,
+}
+
+async fn search_tool(env: &Env<'_>, args: Result<SearchArgs, String>) -> Result<String, String> {
+    let args = args?;
+    let space = args.space_id.as_deref().map(parse_space).transpose()?;
+    bounded_limit(args.limit.map(usize::from), 1, 100, "limit")?;
+    let client = connect(env).await?;
+    text(&hub(client
+        .search(&args.query, space.as_ref(), args.kind, args.limit)
+        .await)?)
 }
 
 fn cli_message(error: CliError) -> String {

@@ -127,7 +127,7 @@ Reserved or malformed IDs such as `prompt:space` or `prompt:space:` are usage er
 
 | Command | Credential | Purpose |
 | --- | --- | --- |
-| `myrlet mcp` | The same Worker, Owner, or Admin credential selection as other Hub commands | Run a built-in stdio MCP JSON-RPC 2.0 server for MCP clients. It reuses the shared `client` crate and existing Hub authorization to expose `myrlet_list_tasks`, `myrlet_show_task`, `myrlet_submit_task`, `myrlet_append_task`, `myrlet_close_task`, `myrlet_cancel_task`, `myrlet_retry_task`, `myrlet_chat_post`, `myrlet_chat_list`, `myrlet_list_messages`, `myrlet_answer_message`, `myrlet_show_doc`, `myrlet_update_doc`, `myrlet_watch_attention`, `myrlet_stats`, `myrlet_list_workers`, and `myrlet_list_roles`. Standard input carries newline-delimited JSON-RPC requests; standard output carries only protocol frames and diagnostics go to standard error. Tool failures return MCP `isError: true` results; unknown tools are JSON-RPC Invalid Params errors. No new Hub route, permission, or credential type is added |
+| `myrlet mcp` | Worker, Owner, or Admin (per tool) | Run a built-in stdio MCP JSON-RPC 2.0 server for MCP clients. It reuses the shared `client` crate and existing Hub authorization to expose `myrlet_list_tasks`, `myrlet_show_task`, `myrlet_submit_task`, `myrlet_append_task`, `myrlet_close_task`, `myrlet_cancel_task`, `myrlet_retry_task`, `myrlet_chat_post`, `myrlet_chat_list`, `myrlet_list_messages`, `myrlet_answer_message`, `myrlet_show_doc`, `myrlet_update_doc`, `myrlet_watch_attention`, `myrlet_stats`, `myrlet_list_workers`, `myrlet_list_roles`, `myrlet_search`, plus the Worker-execution tools `myrlet_claim_task`, `myrlet_report_progress`, `myrlet_report_result`, `myrlet_register_link`, and `myrlet_settle_task` (which require `worker/credentials.json` and direct Hub HTTP). Standard input carries newline-delimited JSON-RPC requests; standard output carries only protocol frames and diagnostics go to standard error. Tool failures return MCP `isError: true` results; unknown tools are JSON-RPC Invalid Params errors. Tool schemas and annotations are shared with the opt-in Hub Remote MCP endpoint (`POST /mcp`), where Worker-execution tools are visible only to Worker credentials and the Admin/OAuth catalog only to Admin/OAuth callers. No new permission tier or credential type is added |
 
 ## Task coordination
 
@@ -177,13 +177,13 @@ These commands run inside a Harness started by a Worker. They take **no Hub cred
 | Command | Purpose |
 | --- | --- |
 | `myrlet context <task-id>` | The complete claim-captured Context: `# Hub`, `# Space`, `# Worker`, and `# Task` sections as Markdown, or the structured `context` object with `--json`. Works while the Hub is unreachable and after a Worker restart |
-| `myrlet progress <task-id>` | Ask the Worker to reconcile the current open Round's `rounds/<number>/progress.json`; the Worker resolves the Round and the CLI supplies no path or body |
-| `myrlet result <task-id>` | Reconcile the Task-wide `result.md` copy with the Hub now |
+| `myrlet progress <task-id>` | Ask the Worker to reconcile the current open Round's `rounds/<number>/progress.json`; in direct pull-Worker mode (when no `worker/control.sock` exists) read that file and POST it directly to Hub HTTP with `worker/credentials.json` |
+| `myrlet result <task-id>` | Reconcile the Task-wide `result.md` copy with the Hub now (direct pull-Worker HTTP fallback when no control socket exists) |
 | `myrlet result <task-id> --check` | Advisory Markdown feedback on `result.md`; never blocks |
 | `myrlet result <task-id> --status` | Compare local and Hub copies without writing |
-| `myrlet attach <task-id> <path>` | Stage one local file and register it as an Artifact; a relative path is resolved against the Harness working directory |
+| `myrlet attach <task-id> <path>` | Stage one local file and register it as an Artifact; a relative path is resolved against the Harness working directory; falls back to direct pull-Worker HTTP when no control socket exists |
 | `myrlet detach <task-id> <artifact-id>` | Remove one pending or confirmed Artifact; affects only that Artifact |
-| `myrlet link <task-id> <url> [--title <title>]` | Register one external HTTP(S) Link |
+| `myrlet link <task-id> <url> [--title <title>]` | Register one external HTTP(S) Link (direct pull-Worker HTTP fallback when no control socket exists) |
 | `myrlet unlink <task-id> <link-id>` | Remove one Link |
 | `myrlet done <task-id>` | Reports that the Harness finished its current work and requests Task Result reconciliation; it is not a Close command. The Worker settles the open Round and reports Finish only when it observes execution end |
 
@@ -192,6 +192,17 @@ These commands run inside a Harness started by a Worker. They take **no Hub cred
 `result <task-id>` reconciles the one Task-wide `result.md`, not a per-Round Result: append to or replace that file across Rounds and reconcile it with `myrlet result`. Each Round's Result is derived from its own final output and is read with `show <task-id> --round <n>`; it is never carried over from a previous Round. `attach` copies the file into the Worker's private Task staging directory, persists the pending intent, and returns `artifactId`. It rejects a missing path, a symlink, a non-regular file, an invalid display filename, or a file over the fixed Artifact bound. `deliverableOutcome` states the Hub result: `confirmed` (the Hub acknowledged the operation), `pending` (not yet acknowledged but still retryable, including while disconnected), or `rejected` (the Hub permanently refused it and the Worker discarded the local intent). `hubConfirmed` is true only for `confirmed`. `link` stores only the URL and optional title; Myrlet never fetches the resource. `detach` and `unlink` remove exactly one entry and leave the other Deliverable parts untouched. The complete operation, retention, and authorization rules are owned by [Deliverables](https://github.com/myrlet/myrlet/blob/main/docs/architecture/deliverables.md).
 
 `progress <task-id>` asks the Worker to resolve the current open Round and reread `$MYRLET_HOME/worker/tasks/<task-id>/rounds/<number>/progress.json`, validate and normalize the whole report, and send it only if it changed. Progress is Round-local: a delayed write to an old Round's file can never be attributed to a later Round, so the Harness writes into the current Round's directory only. It never requests Finish. Keep one Progress snapshot per Round; append steps for additional work in that Round and retain completed steps and actual timestamps. No per-message segmentation or Progress-driven lifecycle, and no Task-level Progress aggregate. A local receipt alone does not confirm Hub storage: `hubConfirmed` is true only for the current normalized value with a known Hub acknowledgement, and a valid report awaiting delivery is pending and unconfirmed. On invalid input the `outcome` names the validation failure and the Worker makes no Hub write; if the socket is unavailable there is no local receipt at all. See [Worker protocol — Progress sync](https://github.com/myrlet/myrlet/blob/main/docs/architecture/worker-protocol.md#progress-sync).
+
+## Pull-Worker execution (direct Hub HTTP)
+
+A pull Worker can execute Tasks without a resident `myrlet-worker` daemon or local control socket. These commands use `$MYRLET_HOME/worker/credentials.json` bound to `MYRLET_HUB_URL`, write the canonical `worker/tasks/<taskId>/task.json`, `rounds/<n>/progress.json`, and `result.md`, and call the existing Worker HTTP routes directly. `progress`, `result`, `attach`, `link`, `detach`, and `unlink` use the local control socket when it exists and fall back to direct HTTP when it does not.
+
+| Command | Credential | Purpose |
+| --- | --- | --- |
+| `myrlet claim [<task-id>] [--slot <slot>] [--capability <name>]... [--executor claude\|codex\|pi\|acp\|process]` | Worker | Claim one explicit Task or, when `<task-id>` is omitted, the highest-priority eligible queued Task (`POST /v1/worker/claim-next`). A Worker with no reported inventory supplies `--capability` names and optional `--slot` (default `slot-1`) / `--executor` (default `claude`). Prints the Task and claim-captured Context (or `null` when no Task is eligible). Automatically reports lifecycle `begin` for Round 1 so `progress` and `result` work immediately |
+| `myrlet settle <task-id> --idle` | Worker | Report lifecycle `settle { reason: idle }` for the open Round; keeps the claim attached |
+| `myrlet finish <task-id>` | Worker | Settle the open Round `idle` when one is open, then report lifecycle `finish`; releases the claim |
+| `myrlet fail <task-id> [--diagnostic <text>]` | Worker | Settle the open Round `terminated` (or report a zero-round `terminated` with the diagnostic), then report `finish`; moves the Task to `failed` |
 
 ## Administration
 

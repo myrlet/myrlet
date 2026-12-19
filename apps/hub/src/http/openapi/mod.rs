@@ -108,6 +108,10 @@ fn tags() -> Node {
             "Webhooks",
             "Outbound webhook connectivity tests and in-memory recent delivery receipts.",
         ),
+        (
+            "MCP",
+            "Opt-in Remote MCP Streamable HTTP and OAuth protected-resource metadata.",
+        ),
     ];
     seq(entries
         .into_iter()

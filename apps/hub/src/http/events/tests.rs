@@ -16,6 +16,7 @@ fn test_state() -> (HubState, WorkerId) {
         ui_enabled: false,
         archive_retention_days: None,
         webhooks: Vec::new(),
+        mcp: Default::default(),
     };
     let store = Arc::new(store::HubStore::open_in_memory().unwrap());
     let state = HubState::new(config, store);

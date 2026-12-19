@@ -6,9 +6,10 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use protocol::{
-    ClaimTaskRequest, CreateEnrollmentCodeRequest, HealthResponse, PairWorkerRequest,
-    WorkerDetailView, WorkerListResponse, WorkerUpdateRequest,
+    ClaimNextRequest, ClaimTaskRequest, CreateEnrollmentCodeRequest, ExecutorKind, HealthResponse,
+    PairWorkerRequest, SlotId, WorkerDetailView, WorkerListResponse, WorkerUpdateRequest,
 };
+use serde::Deserialize;
 
 use crate::auth::{self, require_global_reader};
 use crate::config::MAX_BODY_BYTES;
@@ -156,19 +157,93 @@ pub async fn claim_task(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response, ApiError> {
+    claim_handler(state, headers, body, false).await
+}
+
+/// `POST /v1/worker/claim-next`: claim the highest-priority eligible queued Task.
+pub async fn claim_next_task(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, ApiError> {
+    claim_handler(state, headers, body, true).await
+}
+
+/// The claim body accepts the legacy explicit `taskId` request and the optional-taskId
+/// claim-next form with optional claim-time pull-Worker capabilities.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ClaimBody {
+    #[serde(default)]
+    task_id: Option<protocol::TaskId>,
+    #[serde(default)]
+    slot_id: Option<SlotId>,
+    #[serde(default)]
+    executor_kind: Option<ExecutorKind>,
+    #[serde(default)]
+    capabilities: Vec<String>,
+}
+
+async fn claim_handler(
+    state: HubState,
+    headers: HeaderMap,
+    body: Body,
+    next_only: bool,
+) -> Result<Response, ApiError> {
     let wakeup = state.clone();
     worker_write(
         state,
         headers,
         body,
-        move |store, worker_id, request: ClaimTaskRequest, now_ms| async move {
-            let task_id = request.task_id.clone();
-            match store.claim_task(worker_id.clone(), request, now_ms).await {
+        move |store, worker_id, request: ClaimBody, now_ms| async move {
+            if next_only && request.task_id.is_some() {
+                return Err(ApiError::invalid_field(
+                    "taskId",
+                    "claim-next does not accept taskId",
+                    "omit taskId or POST /v1/worker/claim for an explicit Task",
+                ));
+            }
+            let Some(task_id) = request.task_id else {
+                let next = ClaimNextRequest {
+                    slot_id: request.slot_id,
+                    executor_kind: request.executor_kind,
+                    capabilities: request.capabilities,
+                };
+                return match store.claim_next(worker_id.clone(), next, now_ms).await {
+                    Ok(Some((response, event))) => {
+                        request_wakeup(&wakeup);
+                        Ok((
+                            serde_json::to_value(response).map_err(|_| ApiError::internal())?,
+                            event.into_iter().collect(),
+                        ))
+                    }
+                    Ok(None) => Ok((serde_json::json!({ "claimed": null }), Vec::new())),
+                    Err(error) => Err(error.into()),
+                };
+            };
+            let slot_id = request.slot_id.unwrap_or_else(|| SlotId::new("slot-1"));
+            let claim = ClaimTaskRequest {
+                task_id: task_id.clone(),
+                slot_id,
+                executor_kind: request.executor_kind,
+            };
+            match store
+                .claim_task_with_capabilities(
+                    worker_id.clone(),
+                    claim,
+                    request.capabilities,
+                    now_ms,
+                )
+                .await
+            {
                 Ok((response, event)) => {
                     // The claimed Task left the queue: offer the Worker its next head so
                     // remaining free Slots fill without waiting for the periodic pass.
                     request_wakeup(&wakeup);
-                    Ok((response, event.into_iter().collect()))
+                    Ok((
+                        serde_json::to_value(response).map_err(|_| ApiError::internal())?,
+                        event.into_iter().collect(),
+                    ))
                 }
                 Err(error @ StoreError::ContextSnapshotTooLarge { size, limit }) => {
                     crate::wakeup::context_refused(&wakeup, &task_id, &worker_id);

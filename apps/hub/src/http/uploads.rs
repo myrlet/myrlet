@@ -212,7 +212,7 @@ async fn receive(
                     })
                     .await
                     .map_err(|_| ApiError::internal())??;
-                    fenced_write(&state, &worker, &auth.presented, || async move {
+                    fenced_write(&state, &worker, auth.presented.as_deref(), || async move {
                         let (receipt, event) = store
                             .publish_archive(claimant, task, verified, now_ms())
                             .await?;
@@ -225,7 +225,7 @@ async fn receive(
                         tokio::task::spawn_blocking(move || VerifiedArtifact::verify(path, meta))
                             .await
                             .map_err(|_| ApiError::internal())??;
-                    fenced_write(&state, &worker, &auth.presented, || async move {
+                    fenced_write(&state, &worker, auth.presented.as_deref(), || async move {
                         let (receipt, event) = store
                             .publish_artifact(artifact_root, claimant, task, id, verified, now_ms())
                             .await?;

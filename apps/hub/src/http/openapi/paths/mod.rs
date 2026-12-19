@@ -7,6 +7,7 @@ use super::yaml::{boolean, int, map, map_owned, seq, string, Node};
 
 mod collab;
 mod core;
+mod mcp;
 mod tasks;
 mod webhooks;
 mod workers;
@@ -70,6 +71,7 @@ fn all_operations() -> Vec<(&'static str, &'static str, Node)> {
     all.extend(core::operations());
     all.extend(tasks::operations());
     all.extend(collab::operations());
+    all.extend(mcp::operations());
     all.extend(webhooks::operations());
     all.extend(workers::operations());
     all
@@ -276,6 +278,20 @@ impl Op {
         self
     }
 
+    pub(super) fn optional_header(
+        mut self,
+        name: &'static str,
+        description: &'static str,
+        schema: Node,
+    ) -> Self {
+        self.parameters.push((
+            2,
+            name.to_owned(),
+            parameter("header", name, description, false, schema),
+        ));
+        self
+    }
+
     pub(super) fn idempotency(self) -> Self {
         self.header(
             "Idempotency-Key",
@@ -285,9 +301,9 @@ impl Op {
     }
 
     pub(super) fn connection_id(self) -> Self {
-        self.header(
+        self.optional_header(
             "Myrlet-Connection-Id",
-            "Connection token from the current `worker.hello` exchange, 1-200 bytes. Fences a superseded Worker process out of the write.",
+            "Connection token from the current `worker.hello` exchange, 1-200 bytes. Required when the Worker has a live WSS connection; omitted only by a direct pull Worker with no live connection.",
             string_bounds(1, 200),
         )
     }
@@ -311,6 +327,36 @@ impl Op {
                 )]),
             ),
         ]));
+        self
+    }
+
+    pub(super) fn json_body_node(mut self, description: &'static str, schema: Node) -> Self {
+        self.request_body = Some(map(vec![
+            ("description", string(description)),
+            ("required", boolean(true)),
+            (
+                "content",
+                map(vec![("application/json", map(vec![("schema", schema)]))]),
+            ),
+        ]));
+        self
+    }
+
+    pub(super) fn ok_json_node(mut self, description: &'static str, schema: Node) -> Self {
+        self.responses
+            .insert(200, json_response(description, schema));
+        self
+    }
+
+    pub(super) fn accepted(mut self, description: &'static str) -> Self {
+        self.responses
+            .insert(202, map(vec![("description", string(description))]));
+        self
+    }
+
+    pub(super) fn response_node(mut self, status: u16, description: &'static str) -> Self {
+        self.responses
+            .insert(status, map(vec![("description", string(description))]));
         self
     }
 

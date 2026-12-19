@@ -10,7 +10,7 @@ use crate::output;
 use crate::CliError;
 
 /// Execute one execution-local command through the Worker's private control socket.
-pub(super) fn execute<W: Write>(
+pub(super) async fn execute<W: Write>(
     env: &Env<'_>,
     command: LocalCommand,
     json: bool,
@@ -26,8 +26,27 @@ pub(super) fn execute<W: Write>(
         )
     })?;
     let socket = super::credential::resolve_home(home)?.worker_control_socket();
-    let reply =
-        protocol::send(&socket, &command).map_err(|error| CliError::Runtime(error.to_string()))?;
+    let can_direct = matches!(
+        command,
+        LocalCommand::Progress { .. }
+            | LocalCommand::ResultCheck { .. }
+            | LocalCommand::ResultSync { .. }
+            | LocalCommand::ResultStatus { .. }
+            | LocalCommand::Attach { .. }
+            | LocalCommand::Detach { .. }
+            | LocalCommand::Link { .. }
+            | LocalCommand::Unlink { .. }
+    );
+    if can_direct && !socket.exists() {
+        return super::pull::execute_local_direct(env, command, json, stdout).await;
+    }
+    let reply = match protocol::send(&socket, &command) {
+        Ok(reply) => reply,
+        Err(protocol::LocalChannelError::Connect { .. }) if can_direct => {
+            return super::pull::execute_local_direct(env, command, json, stdout).await;
+        }
+        Err(error) => return Err(CliError::Runtime(error.to_string())),
+    };
     if is_context {
         return render_context(reply, json, stdout);
     }

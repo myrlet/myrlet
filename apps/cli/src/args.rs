@@ -681,6 +681,56 @@ enum Verb {
     ///
     /// Credential: none; uses the Worker control socket.
     Done(LocalTask),
+    /// Claim the next eligible queued Task or one explicit Task as a pull Worker
+    ///
+    /// Works directly over Hub HTTP with worker/credentials.json and no local Worker daemon.
+    /// Opens Round 1 immediately so progress, result, attach, link, settle, finish, and fail
+    /// operate on the claimed Task. With no Task ID, claims the highest-priority eligible
+    /// queued Task; prints no Task when none is eligible.
+    ///
+    /// Credential: Worker (worker/credentials.json bound to MYRLET_HUB_URL).
+    Claim {
+        /// Explicit Task ID; omitted claims the next eligible queued Task
+        #[arg(value_parser = task_target)]
+        task_id: Option<String>,
+        /// Local Slot ID (`slot-1` … `slot-256`, default `slot-1`)
+        #[arg(long, value_name = "SLOT")]
+        slot: Option<String>,
+        /// Capability provided by this pull Worker (repeatable)
+        #[arg(long = "capability", value_name = "NAME")]
+        capability: Vec<String>,
+        /// Executor kind for the claim (claude, codex, pi, acp, process)
+        #[arg(long, value_name = "KIND",
+              value_parser = tokens(&["claude", "codex", "pi", "acp", "process"], protocol::ExecutorKind::parse))]
+        executor: Option<protocol::ExecutorKind>,
+    },
+    /// Finish a pulled Task: settle the open Round idle and report Finish
+    ///
+    /// Credential: Worker (worker/credentials.json bound to MYRLET_HUB_URL).
+    Finish {
+        #[arg(value_parser = task_target)]
+        task_id: String,
+    },
+    /// Fail a pulled Task: terminate the open Round or Task abnormally and report Finish
+    ///
+    /// Credential: Worker (worker/credentials.json bound to MYRLET_HUB_URL).
+    Fail {
+        #[arg(value_parser = task_target)]
+        task_id: String,
+        /// Bounded failure diagnostic recorded on a zero-Round termination
+        #[arg(long, value_name = "TEXT")]
+        diagnostic: Option<String>,
+    },
+    /// Settle the open Round of a pulled Task as idle (keeps the claim attached)
+    ///
+    /// Credential: Worker (worker/credentials.json bound to MYRLET_HUB_URL).
+    Settle {
+        #[arg(value_parser = task_target)]
+        task_id: String,
+        /// Settle the open Round with reason idle
+        #[arg(long)]
+        idle: bool,
+    },
     /// Store an Admin CLI credential issued by an authenticated Admin
     ///
     /// The secret is read from standard input (one line; no echo on a TTY), validated

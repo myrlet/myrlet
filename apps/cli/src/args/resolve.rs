@@ -501,6 +501,57 @@ impl Verb {
                 task_id: TaskId::new(task.task_id)
                     .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
             }),
+            Self::Claim {
+                task_id,
+                slot,
+                capability,
+                executor,
+            } => {
+                let task_id = task_id
+                    .map(|raw| {
+                        TaskId::new(raw)
+                            .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))
+                    })
+                    .transpose()?;
+                let slot_id = slot
+                    .map(|raw| {
+                        let id = protocol::SlotId::new(raw);
+                        if id.index().is_some() {
+                            Ok(id)
+                        } else {
+                            Err(usage("--slot must be slot-1 through slot-256"))
+                        }
+                    })
+                    .transpose()?;
+                Ok(Command::Claim {
+                    task_id,
+                    slot_id,
+                    capabilities: capability,
+                    executor_kind: executor,
+                })
+            }
+            Self::Finish { task_id } => Ok(Command::Finish {
+                task_id: TaskId::new(task_id)
+                    .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
+            }),
+            Self::Fail {
+                task_id,
+                diagnostic,
+            } => Ok(Command::Fail {
+                task_id: TaskId::new(task_id)
+                    .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
+                diagnostic,
+            }),
+            Self::Settle { task_id, idle } => {
+                if !idle {
+                    return Err(usage("settle requires --idle"));
+                }
+                Ok(Command::Settle {
+                    task_id: TaskId::new(task_id)
+                        .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
+                    idle,
+                })
+            }
             Self::Login { credential_id } => auth(AuthCommand::Login { credential_id }),
             Self::Logout => auth(AuthCommand::Logout),
             Self::Whoami => auth(AuthCommand::Whoami),

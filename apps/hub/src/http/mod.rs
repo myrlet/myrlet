@@ -22,9 +22,10 @@ pub mod control;
 pub mod documents;
 pub mod downloads;
 pub mod events;
-mod freshness;
+pub(crate) mod freshness;
 pub mod ids;
 pub mod inbox;
+pub mod mcp;
 #[cfg(test)]
 mod openapi;
 pub mod prometheus;
@@ -149,17 +150,31 @@ fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
 pub(crate) async fn fenced_write<T, F, Fut>(
     state: &HubState,
     worker_id: &WorkerId,
-    presented_connection_id: &str,
+    presented_connection_id: Option<&str>,
     mutate: F,
 ) -> Result<T, ApiError>
 where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = Result<T, ApiError>>,
 {
-    state
-        .fenced(worker_id, presented_connection_id, mutate)
-        .await
-        .unwrap_or_else(|| Err(ApiError::superseded_connection()))
+    match presented_connection_id {
+        Some(presented) => state
+            .fenced(worker_id, presented, mutate)
+            .await
+            .unwrap_or_else(|| Err(ApiError::superseded_connection())),
+        None => {
+            // Direct pull-Worker HTTP mode: no live WSS session is installed, so there is
+            // no superseded connection to fence. Hold the per-Worker fence across the
+            // mutation and re-check that no connection appeared after the early check.
+            let fence = state.fence(worker_id).await;
+            if state.current_connection(worker_id).is_some() {
+                return Err(ApiError::superseded_connection());
+            }
+            let result = mutate().await;
+            drop(fence);
+            result
+        }
+    }
 }
 
 /// Buffer and decode one bounded JSON body. Callers authenticate **before** calling this.

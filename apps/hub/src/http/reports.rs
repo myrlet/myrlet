@@ -31,7 +31,9 @@ use crate::wakeup::request_wakeup;
 /// The authenticated Worker and the connection token it presented for a write.
 pub(super) struct Authorized {
     pub(super) worker_id: WorkerId,
-    pub(super) presented: String,
+    /// The presented current-connection token, or `None` in direct pull-Worker HTTP mode
+    /// when the Worker has no live WSS connection.
+    pub(super) presented: Option<String>,
 }
 
 /// Verify the Worker credential and reject a token that is already superseded. The request
@@ -42,14 +44,30 @@ pub(super) async fn authorized_write(
     headers: &HeaderMap,
 ) -> Result<Authorized, ApiError> {
     let worker = auth::require_worker(state, headers).await?;
-    let presented = connection_id(headers)?;
-    if !state.is_current_connection(&worker.worker_id, &presented) {
-        return Err(ApiError::superseded_connection());
+    match state.current_connection(&worker.worker_id) {
+        Some(current) => {
+            let presented = connection_id(headers)?;
+            if presented != current {
+                return Err(ApiError::superseded_connection());
+            }
+            Ok(Authorized {
+                worker_id: worker.worker_id,
+                presented: Some(presented),
+            })
+        }
+        None => {
+            // Direct pull-Worker HTTP mode: an approved Worker with no live WSS session
+            // authenticates with its Worker credential alone. If a connection token is
+            // presented while no session exists, keep the existing superseded rejection.
+            if headers.contains_key(protocol::CONNECTION_ID_HEADER) {
+                return Err(ApiError::superseded_connection());
+            }
+            Ok(Authorized {
+                worker_id: worker.worker_id,
+                presented: None,
+            })
+        }
     }
-    Ok(Authorized {
-        worker_id: worker.worker_id,
-        presented,
-    })
 }
 
 /// Read, authorize, fence, and commit one Worker HTTP write.
@@ -74,7 +92,7 @@ where
         let request: Req = read_bounded_json(body, MAX_BODY_BYTES).await?;
         let worker_id = authorized.worker_id;
         let presented = authorized.presented;
-        let (output, events) = fenced_write(&state, &worker_id, &presented, || {
+        let (output, events) = fenced_write(&state, &worker_id, presented.as_deref(), || {
             let store = state.store.clone();
             let worker_id = worker_id.clone();
             async move { op(store, worker_id, request, now_ms()).await }
@@ -302,14 +320,18 @@ where
     F: FnOnce(Arc<HubStore>, WorkerId, i64) -> Fut,
     Fut: Future<Output = Result<Vec<HubEventEnvelope>, ApiError>>,
 {
-    let worker = auth::require_worker(&state, &headers).await?;
-    let presented = connection_id(&headers)?;
+    let authorized = authorized_write(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        let events = fenced_write(&state, &worker.worker_id, &presented, || {
-            let store = state.store.clone();
-            let worker_id = worker.worker_id.clone();
-            async move { op(store, worker_id, now_ms()).await }
-        })
+        let events = fenced_write(
+            &state,
+            &authorized.worker_id,
+            authorized.presented.as_deref(),
+            || {
+                let store = state.store.clone();
+                let worker_id = authorized.worker_id.clone();
+                async move { op(store, worker_id, now_ms()).await }
+            },
+        )
         .await?;
         state.publish_events(events);
         Ok(StatusCode::NO_CONTENT.into_response())

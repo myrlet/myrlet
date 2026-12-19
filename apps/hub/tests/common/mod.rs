@@ -50,6 +50,7 @@ fn config(ui_enabled: bool, home: &tempfile::TempDir) -> HubConfig {
         ui_enabled,
         archive_retention_days: None,
         webhooks: Vec::new(),
+        mcp: Default::default(),
     }
 }
 

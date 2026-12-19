@@ -1,0 +1,788 @@
+#![allow(unused_imports)]
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use axum::extract::State;
+use axum::response::IntoResponse;
+use axum::routing::get;
+use axum::{Json, Router};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use hub::{McpConfig, McpOAuthConfig};
+use protocol::McpMode;
+use ring::rand::SystemRandom;
+use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+use serde_json::{json, Value};
+
+use crate::common::{self, *};
+
+struct MockIdp {
+    base: String,
+    key: EcdsaKeyPair,
+}
+
+#[derive(Clone)]
+struct IdpState {
+    issuer: String,
+    jwks: Value,
+}
+
+async fn discovery(State(state): State<IdpState>) -> Json<Value> {
+    Json(json!({
+        "issuer": state.issuer,
+        "jwks_uri": format!("{}/jwks.json", state.issuer),
+    }))
+}
+
+async fn serve_jwks(State(state): State<IdpState>) -> Json<Value> {
+    Json(state.jwks)
+}
+
+fn b64(bytes: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+async fn mock_idp() -> MockIdp {
+    let rng = SystemRandom::new();
+    let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+    let key =
+        EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng).unwrap();
+    let public = key.public_key().as_ref();
+    assert_eq!(public.len(), 65);
+    assert_eq!(public[0], 0x04);
+    let jwks_document = json!({"keys": [{
+        "kty": "EC",
+        "crv": "P-256",
+        "kid": "test-key",
+        "alg": "ES256",
+        "use": "sig",
+        "x": b64(&public[1..33]),
+        "y": b64(&public[33..65]),
+    }]});
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let base = format!("http://{address}");
+    let state = IdpState {
+        issuer: base.clone(),
+        jwks: jwks_document,
+    };
+    let app = Router::new()
+        .route("/.well-known/openid-configuration", get(discovery))
+        .route("/jwks.json", get(serve_jwks))
+        .with_state(state);
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    MockIdp { base, key }
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+fn sign(idp: &MockIdp, header: Value, claims: Value) -> String {
+    let header = b64(&serde_json::to_vec(&header).unwrap());
+    let claims = b64(&serde_json::to_vec(&claims).unwrap());
+    let input = format!("{header}.{claims}");
+    let signature = idp
+        .key
+        .sign(&SystemRandom::new(), input.as_bytes())
+        .unwrap();
+    format!("{input}.{}", b64(signature.as_ref()))
+}
+
+fn token(idp: &MockIdp, subject: &str, email: Option<&str>) -> String {
+    let mut claims = json!({
+        "iss": idp.base,
+        "exp": now_secs() + 300,
+        "aud": "myrlet-mcp",
+        "sub": subject,
+    });
+    if let Some(email) = email {
+        claims["email"] = json!(email);
+    }
+    sign(
+        idp,
+        json!({"alg": "ES256", "kid": "test-key", "typ": "JWT"}),
+        claims,
+    )
+}
+
+fn oauth_config(
+    issuer: &str,
+    jwks_url: Option<String>,
+    allowed_subjects: Vec<&str>,
+    allowed_emails: Vec<&str>,
+) -> McpConfig {
+    McpConfig {
+        enabled: true,
+        mode: McpMode::ReadOnly,
+        allow_admin_token: false,
+        oauth: Some(McpOAuthConfig {
+            issuer: issuer.to_owned(),
+            public_resource_url: "https://hub.example.test".to_owned(),
+            audience: Some("myrlet-mcp".to_owned()),
+            jwks_url,
+            allowed_subjects: allowed_subjects.into_iter().map(str::to_owned).collect(),
+            allowed_emails: allowed_emails.into_iter().map(str::to_owned).collect(),
+        }),
+    }
+}
+
+async fn start_mcp(config: McpConfig) -> Hub {
+    start_with_config(move |config_ref| config_ref.mcp = config).await
+}
+
+struct Reply {
+    status: u16,
+    headers: reqwest::header::HeaderMap,
+    body: Value,
+}
+
+async fn send(
+    hub: &Hub,
+    method: &str,
+    path: &str,
+    bearer: Option<&str>,
+    body: Option<Value>,
+) -> Reply {
+    let method = reqwest::Method::from_bytes(method.as_bytes()).unwrap();
+    let mut request = reqwest::Client::new().request(method, format!("{}{path}", hub.base));
+    if let Some(bearer) = bearer {
+        request = request.bearer_auth(bearer);
+    }
+    if let Some(body) = body {
+        request = request
+            .header("Content-Type", "application/json")
+            .body(serde_json::to_vec(&body).unwrap());
+    }
+    let response = request.send().await.unwrap();
+    let status = response.status().as_u16();
+    let headers = response.headers().clone();
+    let body = response.json().await.unwrap_or(Value::Null);
+    Reply {
+        status,
+        headers,
+        body,
+    }
+}
+
+fn rpc(id: u64, method: &str, params: Option<Value>) -> Value {
+    let mut value = json!({"jsonrpc": "2.0", "id": id, "method": method});
+    if let Some(params) = params {
+        value["params"] = params;
+    }
+    value
+}
+
+async fn start_mcp_with_idp(idp: &MockIdp, mode: McpMode) -> Hub {
+    let mut config = oauth_config(&idp.base, None, vec!["alice"], vec![]);
+    config.mode = mode;
+    start_mcp(config).await
+}
+
+#[tokio::test]
+async fn disabled_mcp_has_no_http_surface() {
+    let hub = start().await;
+    assert_eq!(
+        send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(ADMIN),
+            Some(rpc(1, "ping", None))
+        )
+        .await
+        .status,
+        404
+    );
+    assert_eq!(send(&hub, "GET", "/mcp", None, None).await.status, 404);
+    assert_eq!(send(&hub, "DELETE", "/mcp", None, None).await.status, 404);
+    assert_eq!(
+        send(
+            &hub,
+            "GET",
+            "/.well-known/oauth-protected-resource",
+            None,
+            None
+        )
+        .await
+        .status,
+        404
+    );
+}
+
+#[tokio::test]
+async fn protected_resource_metadata_and_401_challenge() {
+    let idp = mock_idp().await;
+    let hub = start_mcp(oauth_config(&idp.base, None, vec!["alice"], vec![])).await;
+    let metadata = send(
+        &hub,
+        "GET",
+        "/.well-known/oauth-protected-resource",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(metadata.status, 200, "{}", metadata.body);
+    assert_eq!(
+        metadata.body,
+        json!({
+            "resource": "https://hub.example.test",
+            "authorization_servers": [idp.base],
+            "bearer_methods_supported": ["header"],
+        })
+    );
+
+    let missing = send(&hub, "POST", "/mcp", None, Some(rpc(1, "ping", None))).await;
+    assert_eq!(missing.status, 401);
+    let challenge = missing
+        .headers
+        .get("www-authenticate")
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert_eq!(
+        challenge,
+        "Bearer resource_metadata=\"https://hub.example.test/.well-known/oauth-protected-resource\""
+    );
+
+    let invalid = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some("not-a-jwt"),
+        Some(rpc(1, "ping", None)),
+    )
+    .await;
+    assert_eq!(invalid.status, 401);
+    assert!(invalid.headers.contains_key("www-authenticate"));
+
+    let get = send(&hub, "GET", "/mcp", None, None).await;
+    assert_eq!(get.status, 405);
+    assert_eq!(get.headers.get("allow").unwrap(), "POST");
+    let delete = send(&hub, "DELETE", "/mcp", None, None).await;
+    assert_eq!(delete.status, 405);
+    assert_eq!(delete.headers.get("allow").unwrap(), "POST");
+}
+
+#[tokio::test]
+async fn oauth_jwt_validation_against_mock_jwks() {
+    let idp = mock_idp().await;
+    let hub = start_mcp(oauth_config(
+        &idp.base,
+        None,
+        vec!["alice"],
+        vec!["bob@example.test"],
+    ))
+    .await;
+    let good = token(&idp, "alice", None);
+
+    let initialize = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&good),
+        Some(rpc(
+            1,
+            "initialize",
+            Some(json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}})),
+        )),
+    )
+    .await;
+    assert_eq!(initialize.status, 200, "{}", initialize.body);
+    assert_eq!(initialize.body["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(
+        initialize.body["result"]["serverInfo"]["name"],
+        "myrlet-hub"
+    );
+
+    let notification = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&good),
+        Some(json!({"jsonrpc": "2.0", "method": "notifications/initialized"})),
+    )
+    .await;
+    assert_eq!(notification.status, 202);
+    assert_eq!(notification.body, Value::Null);
+
+    let ping = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&good),
+        Some(rpc(2, "ping", None)),
+    )
+    .await;
+    assert_eq!(ping.status, 200);
+    assert_eq!(ping.body["result"], json!({}));
+
+    // Allowlisted by email (case-insensitive).
+    let by_email = token(&idp, "someone", Some("BOB@example.test"));
+    assert_eq!(
+        send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(&by_email),
+            Some(rpc(3, "ping", None))
+        )
+        .await
+        .status,
+        200
+    );
+
+    // Expired token.
+    let expired = sign(
+        &idp,
+        json!({"alg": "ES256", "kid": "test-key"}),
+        json!({"iss": idp.base, "exp": now_secs() - 10, "aud": "myrlet-mcp", "sub": "alice"}),
+    );
+    assert_eq!(
+        send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(&expired),
+            Some(rpc(4, "ping", None))
+        )
+        .await
+        .status,
+        401
+    );
+
+    // Wrong issuer.
+    let wrong_issuer = sign(
+        &idp,
+        json!({"alg": "ES256", "kid": "test-key"}),
+        json!({"iss": "https://wrong.example.test", "exp": now_secs() + 300, "aud": "myrlet-mcp", "sub": "alice"}),
+    );
+    assert_eq!(
+        send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(&wrong_issuer),
+            Some(rpc(5, "ping", None))
+        )
+        .await
+        .status,
+        401
+    );
+
+    // Non-allowlisted subject.
+    let unlisted = token(&idp, "mallory", None);
+    assert_eq!(
+        send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(&unlisted),
+            Some(rpc(6, "ping", None))
+        )
+        .await
+        .status,
+        401
+    );
+
+    // Wrong audience and bad signature.
+    let wrong_aud = sign(
+        &idp,
+        json!({"alg": "ES256", "kid": "test-key"}),
+        json!({"iss": idp.base, "exp": now_secs() + 300, "aud": "other", "sub": "alice"}),
+    );
+    assert_eq!(
+        send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(&wrong_aud),
+            Some(rpc(7, "ping", None))
+        )
+        .await
+        .status,
+        401
+    );
+    let mut bad_sig = good.clone();
+    let last = bad_sig.pop().unwrap();
+    bad_sig.push(if last == 'A' { 'B' } else { 'A' });
+    assert_eq!(
+        send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(&bad_sig),
+            Some(rpc(8, "ping", None))
+        )
+        .await
+        .status,
+        401
+    );
+
+    // Protocol version header negotiation.
+    let unsupported = reqwest::Client::new()
+        .post(format!("{}/mcp", hub.base))
+        .bearer_auth(&good)
+        .header("MCP-Protocol-Version", "1999-01-01")
+        .json(&rpc(9, "ping", None))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unsupported.status().as_u16(), 400);
+    let supported = reqwest::Client::new()
+        .post(format!("{}/mcp", hub.base))
+        .bearer_auth(&good)
+        .header("MCP-Protocol-Version", "2025-06-18")
+        .json(&rpc(10, "ping", None))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(supported.status().as_u16(), 200);
+}
+
+#[tokio::test]
+async fn direct_jwks_url_and_empty_allowlist_fail_closed() {
+    let idp = mock_idp().await;
+    let hub = start_mcp(oauth_config(
+        &idp.base,
+        Some(format!("{}/jwks.json", idp.base)),
+        vec!["alice"],
+        vec![],
+    ))
+    .await;
+    let good = token(&idp, "alice", None);
+    assert_eq!(
+        send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(&good),
+            Some(rpc(1, "ping", None))
+        )
+        .await
+        .status,
+        200
+    );
+
+    let empty = start_mcp(oauth_config(
+        &idp.base,
+        Some(format!("{}/jwks.json", idp.base)),
+        vec![],
+        vec![],
+    ))
+    .await;
+    assert_eq!(
+        send(
+            &empty,
+            "POST",
+            "/mcp",
+            Some(&good),
+            Some(rpc(1, "ping", None))
+        )
+        .await
+        .status,
+        401,
+        "an empty allowlist must fail closed"
+    );
+}
+
+#[tokio::test]
+async fn admin_bearer_is_opt_in_only() {
+    let idp = mock_idp().await;
+    let mut denied = oauth_config(&idp.base, None, vec!["alice"], vec![]);
+    denied.allow_admin_token = false;
+    let hub = start_mcp(denied).await;
+    assert_eq!(
+        send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(ADMIN),
+            Some(rpc(1, "ping", None))
+        )
+        .await
+        .status,
+        401
+    );
+
+    let allowed = McpConfig {
+        enabled: true,
+        mode: McpMode::ReadOnly,
+        allow_admin_token: true,
+        oauth: None,
+    };
+    let hub = start_mcp(allowed).await;
+    let reply = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(ADMIN),
+        Some(rpc(1, "ping", None)),
+    )
+    .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(reply.body["result"], json!({}));
+}
+
+fn tool_names(body: &Value) -> Vec<String> {
+    body["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn mode_enforcement_on_tools_list_and_call() {
+    let admin_only = |mode| McpConfig {
+        enabled: true,
+        mode,
+        allow_admin_token: true,
+        oauth: None,
+    };
+
+    let read_only = start_mcp(admin_only(McpMode::ReadOnly)).await;
+    let listed = send(
+        &read_only,
+        "POST",
+        "/mcp",
+        Some(ADMIN),
+        Some(rpc(1, "tools/list", None)),
+    )
+    .await;
+    assert_eq!(listed.status, 200);
+    let names = tool_names(&listed.body);
+    assert!(names.contains(&"myrlet_list_tasks".to_owned()));
+    assert!(names.contains(&"myrlet_stats".to_owned()));
+    assert!(!names.contains(&"myrlet_append_task".to_owned()));
+    assert!(!names.contains(&"myrlet_submit_task".to_owned()));
+    for tool in listed.body["result"]["tools"].as_array().unwrap() {
+        let annotations = tool["annotations"].as_object().unwrap();
+        assert_eq!(annotations["readOnlyHint"], true);
+        assert!(annotations.contains_key("destructiveHint"));
+        assert!(annotations.contains_key("idempotentHint"));
+        assert!(annotations.contains_key("openWorldHint"));
+    }
+    let disallowed = send(
+        &read_only,
+        "POST",
+        "/mcp",
+        Some(ADMIN),
+        Some(rpc(
+            2,
+            "tools/call",
+            Some(json!({"name": "myrlet_append_task", "arguments": {"task_id": "T", "message": "x"}})),
+        )),
+    )
+    .await;
+    assert_eq!(disallowed.status, 200);
+    assert!(
+        disallowed.body.get("error").is_some(),
+        "{}",
+        disallowed.body
+    );
+    assert_eq!(disallowed.body["error"]["code"], -32602);
+    let stats = send(
+        &read_only,
+        "POST",
+        "/mcp",
+        Some(ADMIN),
+        Some(rpc(
+            3,
+            "tools/call",
+            Some(json!({"name": "myrlet_stats", "arguments": {}})),
+        )),
+    )
+    .await;
+    assert_eq!(stats.status, 200, "{}", stats.body);
+    assert!(stats.body["result"]["content"][0]["text"].is_string());
+    assert!(stats.body["result"].get("isError").is_none());
+
+    let light = start_mcp(admin_only(McpMode::LightActions)).await;
+    let names = tool_names(
+        &send(
+            &light,
+            "POST",
+            "/mcp",
+            Some(ADMIN),
+            Some(rpc(1, "tools/list", None)),
+        )
+        .await
+        .body,
+    );
+    for name in [
+        "myrlet_answer_message",
+        "myrlet_append_task",
+        "myrlet_chat_post",
+        "myrlet_update_doc",
+    ] {
+        assert!(names.contains(&name.to_owned()), "missing {name}");
+    }
+    assert!(!names.contains(&"myrlet_submit_task".to_owned()));
+    assert!(!names.contains(&"myrlet_cancel_task".to_owned()));
+    let submit_denied = send(
+        &light,
+        "POST",
+        "/mcp",
+        Some(ADMIN),
+        Some(rpc(
+            2,
+            "tools/call",
+            Some(json!({"name": "myrlet_submit_task", "arguments": {"title": "Nope"}})),
+        )),
+    )
+    .await;
+    assert_eq!(submit_denied.body["error"]["code"], -32602);
+
+    let full = start_mcp(admin_only(McpMode::Full)).await;
+    let names = tool_names(
+        &send(
+            &full,
+            "POST",
+            "/mcp",
+            Some(ADMIN),
+            Some(rpc(1, "tools/list", None)),
+        )
+        .await
+        .body,
+    );
+    for name in [
+        "myrlet_submit_task",
+        "myrlet_cancel_task",
+        "myrlet_close_task",
+        "myrlet_retry_task",
+    ] {
+        assert!(names.contains(&name.to_owned()), "missing {name}");
+    }
+    let submitted = send(
+        &full,
+        "POST",
+        "/mcp",
+        Some(ADMIN),
+        Some(rpc(
+            2,
+            "tools/call",
+            Some(json!({"name": "myrlet_submit_task", "arguments": {"title": "Remote MCP task", "prompt": "hello"}})),
+        )),
+    )
+    .await;
+    assert_eq!(submitted.status, 200, "{}", submitted.body);
+    assert!(
+        submitted.body["result"].get("isError").is_none(),
+        "{}",
+        submitted.body
+    );
+    let text = submitted.body["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    let receipt: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(receipt["status"], "queued");
+    let tasks = send(
+        &full,
+        "POST",
+        "/mcp",
+        Some(ADMIN),
+        Some(rpc(
+            3,
+            "tools/call",
+            Some(json!({"name": "myrlet_list_tasks", "arguments": {"limit": 10}})),
+        )),
+    )
+    .await;
+    let text = tasks.body["result"]["content"][0]["text"].as_str().unwrap();
+    let page: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(page["totalTasks"], 1);
+    assert_eq!(page["tasks"][0]["title"], "Remote MCP task");
+}
+
+#[tokio::test]
+async fn full_mode_end_to_end_with_oauth_and_docs_and_chat() {
+    let idp = mock_idp().await;
+    let hub = start_mcp_with_idp(&idp, McpMode::Full).await;
+    let bearer = token(&idp, "alice", None);
+
+    let doc = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&bearer),
+        Some(rpc(
+            1,
+            "tools/call",
+            Some(json!({"name": "myrlet_update_doc", "arguments": {"doc_id": "hub:memory", "markdown": "hello", "expected_revision": 0}})),
+        )),
+    )
+    .await;
+    assert_eq!(doc.status, 200, "{}", doc.body);
+    assert!(doc.body["result"].get("isError").is_none(), "{}", doc.body);
+    let shown = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&bearer),
+        Some(rpc(
+            2,
+            "tools/call",
+            Some(json!({"name": "myrlet_show_doc", "arguments": {"doc_id": "hub:memory"}})),
+        )),
+    )
+    .await;
+    let document: Value =
+        serde_json::from_str(shown.body["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(document["markdown"], "hello");
+
+    let searched = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&bearer),
+        Some(rpc(
+            9,
+            "tools/call",
+            Some(json!({"name": "myrlet_search", "arguments": {"query": "hello"}})),
+        )),
+    )
+    .await;
+    assert_eq!(searched.status, 200, "{}", searched.body);
+    assert!(
+        searched.body["result"].get("isError").is_none(),
+        "{}",
+        searched.body
+    );
+    let hits: Value = serde_json::from_str(
+        searched.body["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(hits["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|hit| hit["kind"] == "doc" && hit["id"] == "hub:memory"));
+
+    let chat = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&bearer),
+        Some(rpc(
+            3,
+            "tools/call",
+            Some(json!({"name": "myrlet_chat_post", "arguments": {"space_id": "general", "message": "remote mcp hello"}})),
+        )),
+    )
+    .await;
+    assert_eq!(chat.status, 200, "{}", chat.body);
+    assert!(
+        chat.body["result"].get("isError").is_none(),
+        "{}",
+        chat.body
+    );
+}

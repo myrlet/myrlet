@@ -6,13 +6,13 @@ use std::collections::{HashMap, HashSet};
 use protocol::EligibilityDiagnostics;
 use protocol::{
     ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, ArchiveReceipt,
-    ArtifactUploadReceipt, CancelTaskRequest, CapabilityListResponse, ClaimTaskRequest,
-    ClaimTaskResponse, GlobalSnapshot, HubEventEnvelope, LifecycleReceipt, LifecycleReport,
-    LinkRegistrationReceipt, LinkRegistrationRequest, PendingTaskUpdate, RoundDetail, RoundPage,
-    RoundResultReceipt, RoundResultReport, StatsResponse, TaskBundleImportRequest, TaskDefinition,
-    TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskReadResponse, TaskRecord,
-    TaskTreeDirection, TaskTreeResponse, TriggerTaskRequest, UsageStatsQuery, UsageStatsResponse,
-    WorkerId, WorkerMetricSampleRecord,
+    ArtifactUploadReceipt, CancelTaskRequest, CapabilityListResponse, ClaimNextRequest,
+    ClaimTaskRequest, ClaimTaskResponse, GlobalSnapshot, HubEventEnvelope, LifecycleReceipt,
+    LifecycleReport, LinkRegistrationReceipt, LinkRegistrationRequest, PendingTaskUpdate,
+    RoundDetail, RoundPage, RoundResultReceipt, RoundResultReport, StatsResponse,
+    TaskBundleImportRequest, TaskDefinition, TaskEligibility, TaskId, TaskListQuery,
+    TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection, TaskTreeResponse,
+    TriggerTaskRequest, UsageStatsQuery, UsageStatsResponse, WorkerId, WorkerMetricSampleRecord,
 };
 
 use crate::access::Coordinator;
@@ -166,6 +166,20 @@ store_facade! {
         -> (ClaimTaskResponse, Option<HubEventEnvelope>)
     {
         claim::claim_task(conn, &worker_id, &request, now_ms)
+    }
+    claim_task_with_capabilities(
+        worker_id: WorkerId,
+        request: ClaimTaskRequest,
+        capabilities: Vec<String>,
+        now_ms: i64,
+    ) -> (ClaimTaskResponse, Option<HubEventEnvelope>)
+    {
+        claim::claim_task_with_capabilities(conn, &worker_id, &request, &capabilities, now_ms)
+    }
+    claim_next(worker_id: WorkerId, request: ClaimNextRequest, now_ms: i64)
+        -> Option<(ClaimTaskResponse, Option<HubEventEnvelope>)>
+    {
+        claim::claim_next(conn, &worker_id, &request, now_ms)
     }
     record_activity(worker_id: WorkerId, task_id: TaskId, request: ActivityUploadRequest, now_ms: i64)
         -> (ActivityUploadReceipt, Vec<HubEventEnvelope>)
@@ -486,6 +500,17 @@ impl HubStore {
                 }
                 reads::claimable_for_worker(conn, &worker_id, worker.inventory.as_ref(), limit)
             })
+            .await
+    }
+
+    /// Current claim lifecycle position and open Round for one Worker's claimed Task.
+    pub async fn claim_lifecycle_state(
+        &self,
+        worker_id: WorkerId,
+        task_id: TaskId,
+    ) -> Result<crate::lifecycle::ClaimLifecycleState, StoreError> {
+        self.db
+            .call(move |conn| crate::lifecycle::claim_lifecycle_state(conn, &worker_id, &task_id))
             .await
     }
 
