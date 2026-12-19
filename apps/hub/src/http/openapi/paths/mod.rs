@@ -431,7 +431,7 @@ impl Op {
                     "content",
                     map(vec![(
                         media_type,
-                        map(vec![("schema", ref_("HubEventEnvelope"))]),
+                        map(vec![("schema", ref_("HubStreamEvent"))]),
                     )]),
                 ),
             ]),

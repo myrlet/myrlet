@@ -375,3 +375,172 @@ async fn an_unaffected_stream_keeps_receiving_while_another_is_revoked() {
         "a revoked stream must not receive a later frame"
     );
 }
+
+/// Open `/v1/events` with an explicit query string and assert authorization succeeded.
+async fn open_events_query(hub: &Hub, token: &str, query: &str) -> SseStream {
+    let response = reqwest::Client::new()
+        .get(format!("{}/v1/events?{query}", hub.base))
+        .bearer_auth(token)
+        .header("Accept", "text/event-stream")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        response.status().as_u16(),
+        200,
+        "SSE open rejected: {:?}",
+        response.text().await
+    );
+    SseStream::from_response(response)
+}
+
+#[tokio::test]
+async fn stream_events_carry_monotonic_event_seq_and_one_epoch() {
+    let hub = start().await;
+    let mut stream = open_events(&hub, ADMIN).await;
+
+    let first_task = publish_task(&hub, "positioned-a").await;
+    let first = wait_for_task(&mut stream, &first_task, DELIVERY_BOUND).await;
+    let first_queued = wait_for_task(&mut stream, &first_task, DELIVERY_BOUND).await;
+    let second_task = publish_task(&hub, "positioned-b").await;
+    let second = wait_for_task(&mut stream, &second_task, DELIVERY_BOUND).await;
+
+    let first_seq = first["eventSeq"].as_u64().expect("eventSeq is a number");
+    let created_queued_seq = first_queued["eventSeq"]
+        .as_u64()
+        .expect("eventSeq is a number");
+    let second_seq = second["eventSeq"].as_u64().expect("eventSeq is a number");
+    assert!(first_seq >= 1, "eventSeq starts at one: {first_seq}");
+    assert_eq!(created_queued_seq, first_seq + 1);
+    assert_eq!(second_seq, created_queued_seq + 1);
+    let epoch = first["epochId"].as_str().expect("epochId is a string");
+    assert!(!epoch.is_empty());
+    assert_eq!(first_queued["epochId"], epoch);
+    assert_eq!(second["epochId"], epoch);
+}
+
+#[tokio::test]
+async fn after_event_replays_missed_events_in_order_without_duplicates() {
+    let hub = start().await;
+    let mut live = open_events(&hub, ADMIN).await;
+    let before = publish_task(&hub, "before-gap").await;
+    let _created = wait_for_task(&mut live, &before, DELIVERY_BOUND).await;
+    let observed = wait_for_task(&mut live, &before, DELIVERY_BOUND).await;
+    let cursor = observed["eventSeq"].as_u64().expect("eventSeq");
+    let epoch = observed["epochId"].as_str().expect("epochId").to_owned();
+    drop(live);
+
+    let missed = publish_task(&hub, "during-gap").await;
+    let query = format!("after_event={cursor}&epoch={epoch}");
+    let mut resumed = open_events_query(&hub, ADMIN, &query).await;
+    let first = resumed
+        .next(DELIVERY_BOUND)
+        .await
+        .expect("replayed event")
+        .expect("stream stays open");
+    let second = resumed
+        .next(DELIVERY_BOUND)
+        .await
+        .expect("second replayed event")
+        .expect("stream stays open");
+    assert_eq!(first["eventSeq"], cursor + 1);
+    assert_eq!(second["eventSeq"], cursor + 2);
+    assert_eq!(first["payload"]["taskId"], missed.as_str());
+    assert_eq!(second["payload"]["taskId"], missed.as_str());
+    assert_eq!(first["epochId"], epoch.as_str());
+
+    let after = publish_task(&hub, "after-resume").await;
+    let live_event = resumed
+        .next(DELIVERY_BOUND)
+        .await
+        .expect("live event")
+        .expect("stream stays open");
+    assert_eq!(live_event["eventSeq"], cursor + 3);
+    assert_eq!(live_event["payload"]["taskId"], after.as_str());
+}
+
+#[tokio::test]
+async fn after_event_outside_the_replay_ring_emits_resync_required() {
+    let hub = start().await;
+    for index in 0..hub::REPLAY_CAPACITY + 5 {
+        hub.state().publish_event(Some(json_event(index)));
+    }
+    let mut stream = open_events_query(&hub, ADMIN, "after_event=0").await;
+    let resync = stream
+        .next(DELIVERY_BOUND)
+        .await
+        .expect("resync hint")
+        .expect("stream stays open");
+    assert_eq!(resync["kind"], "resyncRequired");
+    assert_eq!(resync["payload"]["reason"], "evicted");
+    assert_eq!(resync["payload"]["resyncRequired"], true);
+    assert_eq!(
+        resync["eventSeq"],
+        u64::try_from(hub::REPLAY_CAPACITY + 5).unwrap()
+    );
+    assert_eq!(resync["payload"]["earliestRetainedEventSeq"], 6);
+}
+
+fn json_event(index: usize) -> protocol::HubEventEnvelope {
+    protocol::HubEventEnvelope {
+        kind: "task.updated".into(),
+        created_at_ms: i64::try_from(index).unwrap(),
+        payload: serde_json::json!({}),
+    }
+}
+
+#[tokio::test]
+async fn a_new_hub_epoch_emits_resync_required_for_an_old_cursor() {
+    let first_hub = start().await;
+    let mut stream = open_events(&first_hub, ADMIN).await;
+    let task = publish_task(&first_hub, "epoch-one").await;
+    let observed = wait_for_task(&mut stream, &task, DELIVERY_BOUND).await;
+    let cursor = observed["eventSeq"].as_u64().expect("eventSeq");
+    let old_epoch = observed["epochId"].as_str().expect("epochId").to_owned();
+    drop(stream);
+
+    let second_hub = start().await;
+    let mut resumed = open_events_query(
+        &second_hub,
+        ADMIN,
+        &format!("after_event={cursor}&epoch={old_epoch}"),
+    )
+    .await;
+    let resync = resumed
+        .next(DELIVERY_BOUND)
+        .await
+        .expect("resync hint")
+        .expect("stream stays open");
+    assert_eq!(resync["kind"], "resyncRequired");
+    assert_eq!(resync["payload"]["reason"], "epochMismatch");
+    assert_eq!(resync["payload"]["requestedEpoch"], old_epoch.as_str());
+    assert_eq!(resync["payload"]["requestedAfterEvent"], cursor);
+    let new_epoch = resync["epochId"].as_str().expect("new epochId");
+    assert_ne!(new_epoch, old_epoch);
+}
+
+#[tokio::test]
+async fn event_resume_query_is_validated() {
+    let hub = start().await;
+    for (query, param) in [
+        ("after_event=abc", "after_event"),
+        ("after_event=1&after_event=2", "after_event"),
+        ("epoch=only-an-epoch", "epoch"),
+        ("after_event=1&epoch=", "epoch"),
+    ] {
+        let (status, body) = hub.get_admin(&format!("/v1/events?{query}")).await;
+        assert_eq!(status, 400, "{query}: {body}");
+        assert_eq!(body["error"], "InvalidInput", "{query}: {body}");
+        assert_eq!(body["param"], param, "{query}: {body}");
+    }
+    let response = reqwest::Client::new()
+        .get(format!("{}/v1/events?after_event=1", hub.base))
+        .bearer_auth(ADMIN)
+        .header("last-event-id", "1")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 400);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["param"], "Last-Event-ID");
+}

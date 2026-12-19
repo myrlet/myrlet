@@ -1,22 +1,22 @@
 //! Native SSE stream: a bounded channel of decoded Hub events fed by `reqwest` chunks.
 
-use protocol::HubEventEnvelope;
+use protocol::HubStreamEvent;
 use tokio::sync::mpsc;
 
 use crate::error::ClientError;
-use crate::sse::{decode_hub_event, SseParser};
+use crate::sse::{decode_hub_stream_event, SseParser};
 
 /// Bounded capacity of the decode-to-consumer SSE channel.
 const EVENT_CHANNEL_CAPACITY: usize = 256;
 
 /// Bounded receiver of decoded Hub events from one open SSE stream.
 pub struct EventStream {
-    rx: mpsc::Receiver<Result<HubEventEnvelope, ClientError>>,
+    rx: mpsc::Receiver<Result<HubStreamEvent, ClientError>>,
 }
 
 impl EventStream {
     /// Await the next event; `None` once the Hub closes the stream.
-    pub async fn next(&mut self) -> Option<Result<HubEventEnvelope, ClientError>> {
+    pub async fn next(&mut self) -> Option<Result<HubStreamEvent, ClientError>> {
         self.rx.recv().await
     }
 }
@@ -49,7 +49,7 @@ pub fn connect(mut response: reqwest::Response) -> EventStream {
                         return;
                     }
                 };
-                match decode_hub_event(&frame) {
+                match decode_hub_stream_event(&frame) {
                     Ok(Some(event)) => {
                         if tx.send(Ok(event)).await.is_err() {
                             return;

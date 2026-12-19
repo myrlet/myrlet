@@ -310,6 +310,7 @@ impl Verb {
                 space,
                 round,
                 after,
+                after_event,
                 timeout,
             } => {
                 task::distinct(&task_ids)?;
@@ -330,6 +331,16 @@ impl Verb {
                     return Err(usage(
                         "--after applies only to --until inbox or --until any",
                     ));
+                }
+                if after_event.is_some() {
+                    let resume_wait =
+                        matches!(until.as_deref(), Some("attention" | "settled" | "any"));
+                    if !task_ids.is_empty() || round.is_some() || (!resume_wait && until.is_some())
+                    {
+                        return Err(usage(
+                            "--after-event applies only to the global stream or --until attention, --until settled, or --until any",
+                        ));
+                    }
                 }
                 if task_ids.is_empty() && timeout.is_some() && until.is_none() && round.is_none() {
                     return Err(usage(
@@ -353,6 +364,7 @@ impl Verb {
                     until_attention: attention_wait,
                     space,
                     inbox_after,
+                    after_event,
                     round,
                     timeout_seconds: timeout,
                 })

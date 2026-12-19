@@ -4,8 +4,8 @@
     "status": 400,
     "body": {
       "error": "InvalidInput",
-      "message": "replay is unsupported",
-      "hint": "refresh the snapshot on connect",
+      "message": "Last-Event-ID is unsupported",
+      "hint": "pass after_event to replay, or refresh the snapshot on connect",
       "param": "Last-Event-ID"
     }
   },
@@ -14,8 +14,8 @@
     "status": 400,
     "body": {
       "error": "InvalidInput",
-      "message": "events take no query parameters",
-      "hint": "refresh the snapshot on connect",
+      "message": "unknown query parameter: cursor",
+      "hint": "check the route documentation for accepted query parameters",
       "param": "cursor"
     }
   },

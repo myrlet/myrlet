@@ -1,6 +1,6 @@
 //! Health, authentication, Admin credentials, and operations/observability operations.
 
-use super::super::schema::{describe, object, ref_, string_schema};
+use super::super::schema::{describe, object, ref_, string_schema, uint64};
 use super::{op, route};
 use crate::http::openapi::yaml::Node;
 
@@ -188,11 +188,21 @@ pub(super) fn operations() -> Vec<(&'static str, &'static str, Node)> {
                 "Subscribe to live invalidations",
             )
             .description(
-                "Owner/Admin live invalidation stream as Server-Sent Events. Each event names its `kind` and carries a JSON `HubEventEnvelope` as its data payload. Query parameters and `Last-Event-ID` are rejected with `400 InvalidInput`; reconnect always starts from a fresh snapshot.",
+                "Owner/Admin live invalidation stream as Server-Sent Events. Each event names its `kind` and carries a JSON `HubStreamEvent` (the envelope plus monotonic `eventSeq` and `epochId`) as its data payload. Optional `after_event` replays `(after_event, latest]` in order from a bounded 2,000-event ring before continuing live; optional `epoch` requires that replay cursor to belong to the same Hub process epoch. An evicted cursor, future cursor, or epoch mismatch emits one `resyncRequired` event instead of replay. Without `after_event`, only live events are delivered. Unknown or duplicate query parameters and `Last-Event-ID` are rejected with `400 InvalidInput`; reconnect should refresh the snapshot or resume with `after_event` and `epoch`.",
+            )
+            .query(
+                "after_event",
+                "Last eventSeq already observed; replays newer retained events before the live stream.",
+                uint64(),
+            )
+            .query(
+                "epoch",
+                "EpochId the `after_event` cursor belongs to; requires `after_event` and mismatches emit `resyncRequired`.",
+                string_schema(),
             )
             .ok_event_stream(
                 "text/event-stream",
-                "Server-Sent Events stream of Hub invalidations; each `data:` payload is a `HubEventEnvelope` JSON object.",
+                "Server-Sent Events stream of positioned Hub events; each `data:` payload is a `HubStreamEvent` JSON object.",
             )
             .errors(&[400, 401, 403, 408, 500, 503]),
         ),

@@ -36,6 +36,50 @@ pub(crate) struct ActivityQuery {
     pub limit: usize,
 }
 
+/// Optional resume position for `GET /v1/events`.
+pub(crate) struct EventsQuery {
+    pub after_event: Option<u64>,
+    pub epoch: Option<String>,
+}
+
+/// Parse `after_event` and optional `epoch` for the global event stream.
+pub(crate) fn events(query: Vec<(String, String)>) -> Result<EventsQuery, ApiError> {
+    let mut after_event = None;
+    let mut epoch = None;
+    for (name, value) in unique_pairs(query)? {
+        match name.as_str() {
+            "after_event" => {
+                after_event = Some(value.parse::<u64>().map_err(|_| {
+                    ApiError::invalid_param(
+                        "after_event",
+                        "after_event must be a nonnegative event sequence",
+                        "pass after_event as a nonnegative integer",
+                    )
+                })?)
+            }
+            "epoch" => {
+                if value.is_empty() || value.len() > 128 {
+                    return Err(ApiError::invalid_param(
+                        "epoch",
+                        "epoch must be the 1-128 character identifier from a previous stream event",
+                        "pass the epochId carried by a previous stream event",
+                    ));
+                }
+                epoch = Some(value);
+            }
+            _ => return Err(unknown_query_parameter(&name)),
+        }
+    }
+    if epoch.is_some() && after_event.is_none() {
+        return Err(ApiError::invalid_param(
+            "epoch",
+            "epoch requires after_event",
+            "omit epoch unless resuming from an event sequence",
+        ));
+    }
+    Ok(EventsQuery { after_event, epoch })
+}
+
 /// Parse `spaceId` and `since` for `GET /v1/stats/usage`.
 ///
 /// `since` accepts a positive duration (`24h`) or an RFC3339 timestamp and is resolved

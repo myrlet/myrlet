@@ -43,7 +43,12 @@ async fn shutdown_ends_a_stream_created_after_drain_began() {
     let (state, _worker_id) = test_state();
     state.begin_shutdown();
     let auth = owner(&state, &_worker_id).await;
-    let stream = event_stream(state.clone(), auth, Duration::from_secs(300));
+    let stream = event_stream(
+        state.clone(),
+        auth,
+        Duration::from_secs(300),
+        StreamStart::Live(state.events.subscribe()),
+    );
     tokio::pin!(stream);
     let ended = tokio::time::timeout(Duration::from_secs(5), stream.next())
         .await
@@ -115,7 +120,12 @@ async fn the_safety_tick_ends_a_stream_that_lost_authority_silently() {
     let (state, worker_id) = test_state();
     let auth = owner(&state, &worker_id).await;
 
-    let stream = event_stream(state.clone(), auth, Duration::from_millis(50));
+    let stream = event_stream(
+        state.clone(),
+        auth,
+        Duration::from_millis(50),
+        StreamStart::Live(state.events.subscribe()),
+    );
     tokio::pin!(stream);
 
     // Prove the stream is live before demoting its credential.
@@ -169,7 +179,12 @@ async fn the_safety_tick_ends_a_stream_that_lost_authority_silently() {
 async fn lagged_readers_disconnect_instead_of_accumulating_history() {
     let (state, id) = test_state();
     let auth = owner(&state, &id).await;
-    let stream = event_stream(state.clone(), auth, Duration::from_secs(60));
+    let stream = event_stream(
+        state.clone(),
+        auth,
+        Duration::from_secs(60),
+        StreamStart::Live(state.events.subscribe()),
+    );
     tokio::pin!(stream);
     for n in 0..200 {
         state.publish_event(Some(protocol::HubEventEnvelope {
@@ -191,17 +206,13 @@ fn task_and_telemetry_hints_do_not_trigger_a_credential_read() {
     let web = StreamAuth::Admin(auth::AdminCredential::Web {
         session: String::new(),
     });
-    let event = |kind: &str| protocol::HubEventEnvelope {
-        created_at_ms: 0,
-        kind: kind.into(),
-        payload: serde_json::json!({"workerId":worker_id}),
-    };
+    let payload = serde_json::json!({"workerId":worker_id});
     for kind in ["task.activity", "task.progress", "worker.metrics_reported"] {
-        assert!(!affects_authority(&owner, &event(kind)));
-        assert!(!affects_authority(&web, &event(kind)));
+        assert!(!affects_authority(&owner, kind, &payload));
+        assert!(!affects_authority(&web, kind, &payload));
     }
-    assert!(affects_authority(&owner, &event("worker.updated")));
-    assert!(affects_authority(&web, &event("admin.web_token_changed")));
+    assert!(affects_authority(&owner, "worker.updated", &payload));
+    assert!(affects_authority(&web, "admin.web_token_changed", &payload));
 }
 
 #[tokio::test]
@@ -220,7 +231,12 @@ async fn a_demotion_between_admission_and_subscription_fences_the_first_hint() {
         )
         .await
         .unwrap();
-    let stream = event_stream(state.clone(), credential, Duration::from_secs(60));
+    let stream = event_stream(
+        state.clone(),
+        credential,
+        Duration::from_secs(60),
+        StreamStart::Live(state.events.subscribe()),
+    );
     tokio::pin!(stream);
     state.publish_event(Some(protocol::HubEventEnvelope {
         kind: "task.updated".into(),

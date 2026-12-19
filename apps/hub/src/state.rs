@@ -13,6 +13,8 @@ use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, Notify, Semaphore};
 
 use protocol::HubEventEnvelope;
 
+use crate::event_stream::EventBroadcaster;
+
 use crate::chat_rate::ChatRateLimiter;
 use crate::config::{HubConfig, MAX_CONCURRENT_REQUESTS, MAX_CONCURRENT_WEB_LOGINS};
 use crate::control_relay::{ControlGuard, ControlRelay, ControlWaiter};
@@ -77,8 +79,8 @@ pub struct HubState {
     pub store: Arc<HubStore>,
     /// The concrete origin this Hub is reached at. Never secret.
     pub public_origin: String,
-    /// Slow subscribers reconnect and refresh after overflowing this bounded ring.
-    pub events_tx: tokio::sync::broadcast::Sender<HubEventEnvelope>,
+    /// Monotonic positioned events with the bounded replay ring and live fan-out.
+    pub events: Arc<EventBroadcaster>,
     connections: Arc<RwLock<HashMap<WorkerId, LiveWorker>>>,
     /// One fence per Worker, created on first use and retained for the process lifetime so
     /// a frame and a concurrent `register_connection` always contend on the same lock.
@@ -127,12 +129,11 @@ pub struct ConnectionPresence {
 impl HubState {
     /// Build the shared state. Admin credentials live in the store, never in this struct.
     pub fn new(config: HubConfig, store: Arc<HubStore>) -> Self {
-        let (events_tx, _) = tokio::sync::broadcast::channel(128);
         let webhooks = Arc::new(Webhooks::new(config.webhooks.clone()));
         Self {
             store,
             public_origin: format!("http://{}", config.bind_addr),
-            events_tx,
+            events: Arc::new(EventBroadcaster::new()),
             connections: Arc::default(),
             fences: Arc::default(),
             inbox_gates: Arc::default(),
@@ -162,7 +163,7 @@ impl HubState {
         for event in events {
             self.note_queue_order_change(&event);
             self.notify_webhook_from_envelope(&event);
-            let _ = self.events_tx.send(event);
+            self.events.publish(event);
         }
     }
 
@@ -463,7 +464,7 @@ impl HubState {
     /// Publish one presence invalidation. It is a hint to refresh fleet and Task detail; the
     /// payload carries only connectivity and proves nothing about execution.
     fn publish_presence(&self, worker_id: &WorkerId, online: bool) {
-        let _ = self.events_tx.send(protocol::HubEventEnvelope {
+        self.events.publish(HubEventEnvelope {
             kind: EVENT_WORKER_PRESENCE.to_owned(),
             created_at_ms: now_ms(),
             payload: serde_json::json!({

@@ -324,7 +324,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_timed_out_logout_still_publishes_the_invalidation_after_commit() {
         let state = state();
-        let mut events = state.events_tx.subscribe();
+        let mut events = state.events.subscribe();
         let (release, wait) = oneshot::channel();
         let request = tokio::spawn({
             let state = state.clone();

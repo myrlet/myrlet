@@ -18,6 +18,7 @@ use crate::transport;
 use crate::wire::encode_json;
 
 /// Authenticated Hub client. `Debug` never reveals the bearer credential.
+#[derive(Clone)]
 pub struct Client {
     pub(crate) base_url: String,
     pub(crate) bearer: String,
@@ -421,9 +422,20 @@ impl Client {
         .await
     }
 
-    /// Open a live subscription before refreshing the snapshot.
-    pub async fn open_events(&self) -> Result<EventStream, ClientError> {
-        let url = format!("{}/v1/events", self.base_url);
+    /// Open a live subscription, optionally resuming after a previously observed
+    /// `event_seq` within the same `epoch`.
+    pub async fn open_events(
+        &self,
+        after_event: Option<u64>,
+        epoch: Option<&str>,
+    ) -> Result<EventStream, ClientError> {
+        let mut url = format!("{}/v1/events", self.base_url);
+        if let Some(after_event) = after_event {
+            url.push_str(&format!("?after_event={after_event}"));
+            if let Some(epoch) = epoch {
+                url.push_str(&format!("&epoch={}", encode_query_value(epoch)));
+            }
+        }
         transport::open_sse(&self.http, &url, &self.bearer).await
     }
 
@@ -454,6 +466,11 @@ pub(crate) fn decode_direct<R: DeserializeOwned>(body: &[u8]) -> Result<R, Clien
 /// A rejected value is never echoed back.
 pub(crate) fn invalid_id() -> ClientError {
     ClientError::InvalidArgument("the value is not a canonical identifier for its kind".to_string())
+}
+
+/// Percent-encode one query value for interpolation into a Hub URL.
+fn encode_query_value(value: &str) -> String {
+    url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
 }
 
 /// Require an absolute `http(s)` Hub URL with no query or fragment; trailing `/` is trimmed.

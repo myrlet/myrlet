@@ -4,7 +4,7 @@
 
 use std::io::{self, Write};
 
-use protocol::{GlobalSnapshot, HubEventEnvelope, LocalReply};
+use protocol::{GlobalSnapshot, HubStreamEvent, LocalReply};
 use serde::Serialize;
 
 pub(crate) mod auth;
@@ -158,14 +158,14 @@ pub fn snapshot_line<W: Write>(
 }
 
 /// Print one NDJSON event line for `watch`.
-pub fn event_line<W: Write>(
-    out: &mut W,
-    event: &HubEventEnvelope,
-    as_json: bool,
-) -> io::Result<()> {
+pub fn event_line<W: Write>(out: &mut W, event: &HubStreamEvent, as_json: bool) -> io::Result<()> {
     if as_json {
         let payload = serde_json::json!({ "type": "event", "event": event });
         return to_json(out, &payload);
     }
-    writeln!(out, "event {} at {}", event.kind, event.created_at_ms)
+    writeln!(
+        out,
+        "event {} #{} at {}",
+        event.kind, event.event_seq, event.created_at_ms
+    )
 }

@@ -43,7 +43,7 @@ myrlet --json watch
 
 使用 Prometheus 抓取时，`GET /metrics` 返回只读文本格式的指标，包括在线 Worker 数、按状态的任务 Gauge、累计完成/失败任务数、累计 Round 数和 Token 计数。它与 `myrlet stats` 使用相同的 Owner/Admin 凭据（例如通过 `Authorization: Bearer` 或 Prometheus 的 `bearer_token_file` 提供 Admin CLI bearer token），且不包含任务或 Worker 标识、按实体维度的高基数标签、标题、Prompt、路径或密钥；唯一的标签是 `myrlet_tasks` 上固定的 `status` 取值。
 
-用 `myrlet --json watch` 订阅更新。首次连接和重连后都要刷新 Snapshot 和正在查看的任务。SSE 通知可能丢失，请通过 HTTP 查询确认最新状态。
+用 `myrlet --json watch` 订阅更新。首次连接和重连后都要刷新 Snapshot 和正在查看的任务。事件带有 `eventSeq` 与 `epochId`；CLI 重连会从最后序列续传，`--after-event <seq>` 可重放仍保留的遗漏事件，而 `resyncRequired` 表示缺口超出内存环形缓冲或 Hub 已重启。行动前仍应通过 HTTP 重新读取当前状态。
 
 Task 与 Round 的变化会发布 `task.lifecycle` 失效提示。把它当作重读任务和 `rounds` 的信号；它不是持久事件日志，不携带可重放的负载，漏掉一次提示也不会改变已存储的事实。
 

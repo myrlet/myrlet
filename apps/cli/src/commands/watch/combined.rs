@@ -7,16 +7,86 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use client::Client;
-use protocol::InboxCursor;
+use protocol::{InboxCursor, TaskId};
 
 use super::fleet::{
     arm_settled_baseline, observe_fleet_settled, settled_candidates, verify_pending_baseline,
 };
 use super::fleet_scan::{next_watermark_step, TaskScan, TaskStep, WatermarkStep};
 use super::inbox_wait::{InboxStep, InboxWatch};
-use super::{finish_wait, pause, Backoff, TARGET_POLL_INTERVAL};
+use super::resume::{self, EventResume, ResumeMessage};
+use super::{finish_wait, Backoff, TARGET_POLL_INTERVAL};
 use crate::output::{WatchDecision, WatchInboxMessage};
 use crate::CliError;
+
+/// Confirm replayed or live settlement and Inbox hints for the combined wait.
+async fn resume_any_step(
+    client: &Client,
+    resume: &mut Option<EventResume>,
+    inbox: &InboxWatch,
+    deadline: Option<Instant>,
+) -> Result<Option<WatchDecision>, CliError> {
+    let Some(resume) = resume.as_mut() else {
+        return Ok(None);
+    };
+    let mut candidates: Vec<(TaskId, i64)> = Vec::new();
+    let mut inbox_since: Option<i64> = None;
+    while let Some(message) = resume.try_recv() {
+        let event = match message {
+            ResumeMessage::Resync => continue,
+            ResumeMessage::Event(event) => event,
+        };
+        match event.kind.as_str() {
+            "task.lifecycle"
+                if event
+                    .payload
+                    .get("kind")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("settle") =>
+            {
+                if let Some(raw) = event
+                    .payload
+                    .get("taskId")
+                    .and_then(serde_json::Value::as_str)
+                {
+                    if let Ok(id) = TaskId::new(raw) {
+                        resume::push_unique(&mut candidates, (id, event.created_at_ms));
+                    }
+                }
+            }
+            "inbox.changed" => {
+                inbox_since = Some(inbox_since.map_or(event.created_at_ms, |previous: i64| {
+                    previous.min(event.created_at_ms)
+                }));
+            }
+            _ => {}
+        }
+    }
+    if candidates.is_empty() && inbox_since.is_none() {
+        return Ok(None);
+    }
+    let end = resume::check_end(deadline);
+    let mut matched_rounds = Vec::new();
+    for (id, observed_at_ms) in candidates {
+        if let Some(terminal) = resume::settled_task(client, &id, observed_at_ms, end).await? {
+            matched_rounds.push(terminal);
+        }
+    }
+    let messages = match inbox_since {
+        Some(since) => resume::inbox_since(client, since, end).await?,
+        None => Vec::new(),
+    };
+    if matched_rounds.is_empty() && messages.is_empty() {
+        return Ok(None);
+    }
+    let cursor = resume::newest_inbox_cursor(&messages).or_else(|| inbox.cursor_string());
+    let messages = resume::watch_inbox_messages(messages);
+    Ok(Some(WatchDecision::matched_any(
+        matched_rounds,
+        messages,
+        cursor,
+    )))
+}
 
 fn deadline_any_decision(inbox: &mut InboxWatch) -> WatchDecision {
     let poll = inbox.take_deadline_poll();
@@ -36,12 +106,17 @@ fn deadline_any_decision(inbox: &mut InboxWatch) -> WatchDecision {
 pub(super) async fn watch_any<W: Write>(
     client: &Client,
     after: Option<InboxCursor>,
+    after_event: Option<u64>,
     timeout_seconds: Option<u64>,
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
     let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
-    let result = wait_any(client, after, deadline).await;
+    let mut resume = after_event.map(|seq| EventResume::spawn(client.clone(), seq));
+    let result = wait_any(client, after, deadline, &mut resume)
+        .await
+        .map(|decision| resume::decorate(decision, &resume));
+    drop(resume);
     finish_wait(result, Vec::new(), json, stdout).await
 }
 
@@ -49,6 +124,7 @@ async fn wait_any(
     client: &Client,
     after: Option<InboxCursor>,
     deadline: Option<Instant>,
+    resume: &mut Option<EventResume>,
 ) -> Result<WatchDecision, CliError> {
     let mut backoff = Backoff::new();
     let mut watermark_backoff = Backoff::new();
@@ -62,6 +138,9 @@ async fn wait_any(
     let mut next_task_poll = Instant::now();
     loop {
         let poll_started = Instant::now();
+        if let Some(decision) = resume_any_step(client, resume, &inbox, deadline).await? {
+            return Ok(decision);
+        }
         let poll_tasks = watermark.is_some() && Instant::now() >= next_task_poll;
         let poll_watermark = watermark.is_none() && Instant::now() >= next_watermark_at;
         // While the fleet watermark is still being acquired, poll the Inbox concurrently so
@@ -230,12 +309,18 @@ async fn wait_any(
         if any_ready {
             backoff.reset();
             let delay = TARGET_POLL_INTERVAL.saturating_sub(poll_started.elapsed());
-            if pause(deadline, delay).await.is_err() {
+            if resume::pause_or_event(resume, deadline, delay)
+                .await
+                .is_err()
+            {
                 return Ok(deadline_any_decision(&mut inbox));
             }
             continue;
         }
-        if pause(deadline, backoff.take()).await.is_err() {
+        if resume::pause_or_event(resume, deadline, backoff.take())
+            .await
+            .is_err()
+        {
             return Ok(deadline_any_decision(&mut inbox));
         }
     }

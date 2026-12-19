@@ -1,12 +1,15 @@
-//! Authoritative snapshot and live invalidations. Reconnect always starts a new view.
+//! Authoritative snapshot and live invalidations. Reconnect starts a new view or resumes
+//! from a bounded replay position.
 use crate::{
     auth,
     config::SNAPSHOT_MAX_TASKS,
     error::ApiError,
+    event_stream::{CatchUp, EventSubscription},
+    http::query,
     state::{now_ms, HubState},
 };
 use axum::{
-    extract::{RawQuery, State},
+    extract::{Query, State},
     http::HeaderMap,
     response::{
         sse::{Event, KeepAlive, Sse},
@@ -15,8 +18,9 @@ use axum::{
     Json,
 };
 use futures::Stream;
-use protocol::WorkerId;
+use protocol::{HubStreamEvent, WorkerId};
 use std::{convert::Infallible, time::Duration};
+use tokio::sync::broadcast;
 
 /// `GET /v1/snapshot`: consistent bounded read model of the whole Hub.
 pub async fn snapshot(
@@ -43,28 +47,22 @@ pub async fn snapshot(
     .await
 }
 
-/// No replay or cursor. Subscribe before the client fetches its fresh snapshot.
+/// Optionally replay from `after_event` before continuing live. Without it, subscribe to
+/// live invalidations only; every connection always starts with a fresh snapshot read.
 pub async fn events(
     State(state): State<HubState>,
     headers: HeaderMap,
-    RawQuery(query): RawQuery,
+    Query(query): Query<Vec<(String, String)>>,
 ) -> Result<Response, ApiError> {
     let caller = auth::require_global_reader(&state, &headers).await?;
     if headers.contains_key("last-event-id") {
         return Err(ApiError::invalid_param(
             "Last-Event-ID",
-            "replay is unsupported",
-            "refresh the snapshot on connect",
+            "Last-Event-ID is unsupported",
+            "pass after_event to replay, or refresh the snapshot on connect",
         ));
     }
-    if let Some(raw) = query.filter(|q| !q.is_empty()) {
-        let name = raw.split(['=', '&']).next().unwrap_or("query");
-        return Err(ApiError::invalid_param(
-            name,
-            "events take no query parameters",
-            "refresh the snapshot on connect",
-        ));
-    }
+    let query = query::events(query)?;
     let credential = match caller {
         auth::Caller::Admin(credential) => StreamAuth::Admin(credential),
         auth::Caller::Worker { worker_id, .. } => StreamAuth::Worker {
@@ -74,19 +72,33 @@ pub async fn events(
                 .to_owned(),
         },
     };
-    Ok(
-        Sse::new(event_stream(state, credential, Duration::from_secs(60)))
-            .keep_alive(KeepAlive::default())
-            .into_response(),
-    )
+    let start = match query.after_event {
+        Some(after_event) => {
+            StreamStart::Resume(state.events.resume(after_event, query.epoch.as_deref()))
+        }
+        None => StreamStart::Live(state.events.subscribe()),
+    };
+    Ok(Sse::new(event_stream(
+        state,
+        credential,
+        Duration::from_secs(60),
+        start,
+    ))
+    .keep_alive(KeepAlive::default())
+    .into_response())
+}
+
+enum StreamStart {
+    Live(broadcast::Receiver<HubStreamEvent>),
+    Resume(EventSubscription),
 }
 
 fn event_stream(
     state: HubState,
     auth: StreamAuth,
     interval: Duration,
+    start: StreamStart,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
-    let mut rx = state.events_tx.subscribe();
     let mut shutdown = state.shutdown_signal();
     async_stream::stream! {
         let mut tick = tokio::time::interval(interval);
@@ -96,26 +108,110 @@ fn event_stream(
         if !reauthorize(&state, &auth).await {
             return;
         }
+        let (mut rx, initial, mut cursor) = match start {
+            StreamStart::Live(rx) => (rx, Vec::new(), None),
+            StreamStart::Resume(subscription) => (
+                subscription.receiver,
+                subscription.initial,
+                Some(subscription.cursor),
+            ),
+        };
+        for event in initial {
+            match frame_for(&state, &auth, &event).await {
+                Some(frame) => yield Ok(frame),
+                None => return,
+            }
+        }
         while !*shutdown.borrow() {
-            let next = tokio::select! {
+            let message = tokio::select! {
                 biased;
                 _ = shutdown.changed() => break,
-                _ = tick.tick() => None,
-                message = rx.recv() => match message {
-                    Ok(event) => Some(event),
-                    Err(_) => break,
-                },
+                _ = tick.tick() => {
+                    if !reauthorize(&state, &auth).await || *shutdown.borrow() {
+                        break;
+                    }
+                    None
+                }
+                message = rx.recv() => Some(message),
             };
-            let check = next.as_ref().is_none_or(|event| affects_authority(&auth, event));
-            if (check && !reauthorize(&state, &auth).await) || *shutdown.borrow() {
-                break;
-            }
-            if let Some(event) = next {
-                let Ok(frame) = Event::default().event(&event.kind).json_data(&event) else { break };
-                yield Ok(frame);
+            let Some(message) = message else { continue };
+            match message {
+                Ok(event) => {
+                    if let Some(current) = cursor {
+                        if event.event_seq <= current {
+                            continue;
+                        }
+                        if event.event_seq != current + 1 {
+                            match state.events.catch_up(current) {
+                                CatchUp::Events(events) => {
+                                    for event in events {
+                                        match frame_for(&state, &auth, &event).await {
+                                            Some(frame) => yield Ok(frame),
+                                            None => return,
+                                        }
+                                        cursor = Some(event.event_seq);
+                                    }
+                                }
+                                CatchUp::Resync(event) => {
+                                    match frame_for(&state, &auth, &event).await {
+                                        Some(frame) => yield Ok(frame),
+                                        None => return,
+                                    }
+                                    cursor = Some(event.event_seq);
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                    match frame_for(&state, &auth, &event).await {
+                        Some(frame) => {
+                            yield Ok(frame);
+                            if cursor.is_some() {
+                                cursor = Some(event.event_seq);
+                            }
+                        }
+                        None => return,
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    let Some(current) = cursor else { break };
+                    match state.events.catch_up(current) {
+                        CatchUp::Events(events) => {
+                            for event in events {
+                                match frame_for(&state, &auth, &event).await {
+                                    Some(frame) => yield Ok(frame),
+                                    None => return,
+                                }
+                                cursor = Some(event.event_seq);
+                            }
+                        }
+                        CatchUp::Resync(event) => {
+                            match frame_for(&state, &auth, &event).await {
+                                Some(frame) => yield Ok(frame),
+                                None => return,
+                            }
+                            cursor = Some(event.event_seq);
+                        }
+                    }
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
             }
         }
     }
+}
+
+/// Revalidate before emitting one frame; `None` ends the stream on lost authority or drain.
+async fn frame_for(state: &HubState, auth: &StreamAuth, event: &HubStreamEvent) -> Option<Event> {
+    if *state.shutdown_signal().borrow() {
+        return None;
+    }
+    if affects_authority(auth, &event.kind, &event.payload) && !reauthorize(state, auth).await {
+        return None;
+    }
+    if *state.shutdown_signal().borrow() {
+        return None;
+    }
+    Event::default().event(&event.kind).json_data(event).ok()
 }
 
 /// One stream's original credential, retained only for revalidation.
@@ -127,9 +223,8 @@ enum StreamAuth {
 
 /// Check changes to the subscriber's authority before emitting the corresponding
 /// invalidation. Ordinary Task and telemetry updates require no Store work per reader.
-fn affects_authority(auth: &StreamAuth, event: &protocol::HubEventEnvelope) -> bool {
+fn affects_authority(auth: &StreamAuth, kind: &str, payload: &serde_json::Value) -> bool {
     use store::{admin, workers};
-    let kind = event.kind.as_str();
     match auth {
         StreamAuth::Admin(auth::AdminCredential::Cli { .. }) => {
             kind == admin::EVENT_ADMIN_CREDENTIAL_REVOKED
@@ -145,7 +240,7 @@ fn affects_authority(auth: &StreamAuth, event: &protocol::HubEventEnvelope) -> b
                     | workers::EVENT_WORKER_UPDATED
                     | workers::EVENT_WORKER_PAIRED
                     | workers::EVENT_WORKER_APPROVED
-            ) && event.payload["workerId"] == worker_id.as_str()
+            ) && payload["workerId"] == worker_id.as_str()
         }
     }
 }

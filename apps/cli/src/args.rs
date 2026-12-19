@@ -437,7 +437,9 @@ enum Verb {
     /// or --round <n> waits on the visible fleet, Inbox, or high-signal attention signals;
     /// --space scopes --until attention Space Chat mention polling; --after supplies the Inbox
     /// cursor for inbox/any (Admin and Owner-tier Worker credentials share Inbox visibility).
-    /// --timeout bounds the whole wait and reaching it exits 8.
+    /// --after-event resumes the Hub event stream from a previously observed eventSeq for the
+    /// global stream and --until attention, settled, or any; --json events include eventSeq and
+    /// epochId. --timeout bounds the whole wait and reaching it exits 8.
     ///
     /// Credential: Owner or Admin.
     Watch {
@@ -462,6 +464,10 @@ enum Verb {
         /// Inbox cursor to wait after (opaque createdAtMs:messageId cursor)
         #[arg(long, value_name = "CURSOR")]
         after: Option<String>,
+        /// Resume the Hub event stream after this eventSeq (global stream and
+        /// --until attention, settled, or any)
+        #[arg(long, value_name = "SEQ", value_parser = clap::value_parser!(u64))]
+        after_event: Option<u64>,
         /// Whole-wait bound in seconds (targeted, fleet, or Inbox wait only)
         #[arg(long, value_name = "SECONDS",
               value_parser = clap::value_parser!(u64).range(1..=86_400))]

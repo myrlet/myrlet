@@ -316,6 +316,7 @@ async fn run_hub<W: Write>(
             until_attention,
             space,
             inbox_after,
+            after_event,
             round,
             timeout_seconds,
         } => {
@@ -331,6 +332,7 @@ async fn run_hub<W: Write>(
                     until_attention,
                     space,
                     inbox_after,
+                    after_event,
                     round,
                     timeout_seconds,
                 },

@@ -61,6 +61,8 @@ pub enum Command {
         space: Option<protocol::SpaceId>,
         /// Inbox cursor to wait after; absent establishes the wait's own baseline.
         inbox_after: Option<protocol::InboxCursor>,
+        /// Resume the event stream after this previously observed eventSeq.
+        after_event: Option<u64>,
         /// A Round number that must be durably settled for the observed Task(s).
         round: Option<u32>,
         /// Whole-command bound in seconds for a targeted or fleet wait.

@@ -283,7 +283,7 @@ async fn an_offline_claiming_worker_is_unavailable() {
 async fn a_correlated_reply_round_trips_and_nothing_is_persisted() {
     let hub = start().await;
     let (worker_id, _credential, mut socket, task_id) = claimed(&hub).await;
-    let mut changes = hub.state().events_tx.subscribe();
+    let mut changes = hub.state().events.subscribe();
 
     let request = spawn_request(&hub, "POST", &task_id, ADMIN, Some(APPEND));
     let frame = next_control(&mut socket).await;
@@ -509,7 +509,7 @@ async fn close_relays_one_correlated_request_with_write_authority() {
         .await;
     assert_eq!(status, 404);
 
-    let mut changes = hub.state().events_tx.subscribe();
+    let mut changes = hub.state().events.subscribe();
     let request = spawn_request(&hub, "POST", &task_id, ADMIN, Some(CLOSE));
     let frame = next_control(&mut socket).await;
     assert_eq!(frame["payload"]["operation"], "close");

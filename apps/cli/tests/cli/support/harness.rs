@@ -14,7 +14,7 @@ use axum::{Json, Router};
 use futures::StreamExt;
 use serde_json::{json, Value};
 
-use crate::support::events::events_route;
+use crate::support::events::events_response;
 use crate::support::fixtures::*;
 
 /// How the stub answers `POST /v1/tasks`.
@@ -91,6 +91,8 @@ pub(crate) struct Hub {
     pub(crate) fleet_page_delay: Arc<Mutex<Option<std::time::Duration>>>,
     /// Upcoming retryable `503` replies for `GET /v1/tasks` cursor (later-page) reads.
     pub(crate) fleet_page_failures: Arc<Mutex<usize>>,
+    /// Scripted SSE frames returned by `GET /v1/events`; absent serves the default pair.
+    pub(crate) event_frames: Arc<Mutex<Option<Vec<Value>>>>,
     /// Override `generatedAtMs` on `GET /v1/stats` for watermark tests.
     pub(crate) stats_generated_at_ms: Arc<Mutex<Option<i64>>>,
     /// Delay `GET /v1/stats` responses to exercise independent Inbox polling.
@@ -1518,7 +1520,18 @@ pub(crate) fn router(hub: Hub) -> Router {
             ),
         )
         .route(
-            "/v1/events",get(events_route))
+            "/v1/events",
+            get({
+                let event_frames = Arc::clone(&hub.event_frames);
+                move |axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>| {
+                    let event_frames = Arc::clone(&event_frames);
+                    async move {
+                        let frames = event_frames.lock().unwrap().clone();
+                        events_response(frames, &query)
+                    }
+                }
+            }),
+        )
         .layer(axum::middleware::from_fn_with_state(hub, capture))
 }
 

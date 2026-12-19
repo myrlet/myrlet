@@ -11,8 +11,9 @@ use client::Client;
 use protocol::{SnapshotTaskSummary, TaskId, TaskReadResponse, TaskState};
 
 use super::fleet_scan::{hub_watermark, TaskScan, TaskStep};
+use super::resume::{self, EventResume, ResumeMessage};
 use super::{
-    finish_wait, is_not_found, pause, runtime, Backoff, Target, TARGET_POLL_INTERVAL,
+    finish_wait, is_not_found, runtime, Backoff, Target, TARGET_POLL_INTERVAL,
     TARGET_READ_CONCURRENCY,
 };
 use crate::output::{WatchDecision, WatchTerminal};
@@ -145,12 +146,17 @@ pub(super) async fn verify_pending_baseline(
 pub(super) async fn watch_fleet<W: Write>(
     client: &Client,
     target: Target,
+    after_event: Option<u64>,
     timeout_seconds: Option<u64>,
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
     let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
-    let result = wait_fleet(client, target, deadline).await;
+    let mut resume = after_event.map(|seq| EventResume::spawn(client.clone(), seq));
+    let result = wait_fleet(client, target, deadline, &mut resume)
+        .await
+        .map(|decision| resume::decorate(decision, &resume));
+    drop(resume);
     finish_wait(result, Vec::new(), json, stdout).await
 }
 
@@ -158,6 +164,7 @@ async fn wait_fleet(
     client: &Client,
     target: Target,
     deadline: Option<Instant>,
+    resume: &mut Option<EventResume>,
 ) -> Result<WatchDecision, CliError> {
     let watermark = if matches!(target, Target::Settled) {
         Some(hub_watermark(client, deadline).await?)
@@ -171,10 +178,16 @@ async fn wait_fleet(
     let mut settled_armed = false;
     loop {
         let poll_started = Instant::now();
+        if let Some(decision) = resume_settled_step(client, resume, deadline).await? {
+            return Ok(decision);
+        }
         let matched = loop {
             match scan.next_step(client, deadline).await? {
                 TaskStep::Retry => {
-                    if pause(deadline, backoff.take()).await.is_err() {
+                    if resume::pause_or_event(resume, deadline, backoff.take())
+                        .await
+                        .is_err()
+                    {
                         return Err(CliError::Timeout);
                     }
                 }
@@ -238,8 +251,58 @@ async fn wait_fleet(
             return Ok(WatchDecision::matched(matched, Vec::new()));
         }
         let delay = TARGET_POLL_INTERVAL.saturating_sub(poll_started.elapsed());
-        pause(deadline, delay).await?;
+        resume::pause_or_event(resume, deadline, delay).await?;
     }
+}
+
+/// Confirm replayed or live settlement hints through the authoritative Task read.
+async fn resume_settled_step(
+    client: &Client,
+    resume: &mut Option<EventResume>,
+    deadline: Option<Instant>,
+) -> Result<Option<WatchDecision>, CliError> {
+    let Some(resume) = resume.as_mut() else {
+        return Ok(None);
+    };
+    let mut candidates: Vec<(TaskId, i64)> = Vec::new();
+    while let Some(message) = resume.try_recv() {
+        let event = match message {
+            ResumeMessage::Resync => continue,
+            ResumeMessage::Event(event) => event,
+        };
+        if event.kind != "task.lifecycle"
+            || event
+                .payload
+                .get("kind")
+                .and_then(serde_json::Value::as_str)
+                != Some("settle")
+        {
+            continue;
+        }
+        if let Some(raw) = event
+            .payload
+            .get("taskId")
+            .and_then(serde_json::Value::as_str)
+        {
+            if let Ok(id) = TaskId::new(raw) {
+                resume::push_unique(&mut candidates, (id, event.created_at_ms));
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+    let end = resume::check_end(deadline);
+    let mut matched = Vec::new();
+    for (id, observed_at_ms) in candidates {
+        if let Some(terminal) = resume::settled_task(client, &id, observed_at_ms, end).await? {
+            matched.push(terminal);
+        }
+    }
+    if matched.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(WatchDecision::matched(matched, Vec::new())))
 }
 
 pub(super) fn settled_candidates(

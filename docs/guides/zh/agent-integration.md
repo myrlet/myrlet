@@ -89,7 +89,7 @@ myrlet --json show '<task-id>'
 
 只要还有可协调的工作且用户没有要求停止，Owner 就保持自己的当前回合打开。用中间消息报告进展；不要把 watch 丢到后台就发送最终回复，因为后台命令的输出或退出不能保证已结束的 Agent 回合会自动恢复。先处理已就绪的工作，再在当前回合用下面的有界定向等待阻塞等待。每次等待返回后读取权威状态、处理已就绪事项，然后继续等待；Owner 自己的回合与 Worker Task 的 Round 相互独立。
 
-用 `myrlet --json watch` 订阅更新。它在每次连接建立时打印一份新的 Snapshot，然后输出变更提示。每次连接后都要重新读取关注的任务。SSE 通知可能丢失，请通过 HTTP 查询确认最新状态。
+用 `myrlet --json watch` 订阅更新。它在每次连接建立时打印一份新的 Snapshot，然后输出携带 `eventSeq` 与 `epochId` 的变更提示。每次连接后都要重新读取关注的任务。连接中断后，CLI 会从最后观察到的事件位置续传，不会重复投递；若游标已超出环形缓冲或 Hub 重启，会收到明确的 `resyncRequired` 事件并打印新的 Snapshot 供全量对账。无人值守 Owner 可能重启时，把自己记录中的最后 `eventSeq`/`epochId` 保存下来，并用 `--after-event <seq>` 重放仍在窗口内的遗漏提示。
 
 对已知的一批任务，用 `myrlet --json watch '<task-a>' '<task-b>' --timeout 600` 等待。任一命名任务进入终态 `finished`、`failed` 或 `cancelled`（协调任务为派生的 `finished`）时，它打印一个决策对象并以 `0` 退出，未确认的 ID 留在 `remaining`。到达截止时间则以 `8` 退出并输出 `outcome: "timeout"`。具体模式见 [CLI 参考 — Watch](../../../skills/myrlet/references/cli.md#watch)。
 
@@ -120,9 +120,13 @@ myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
 # 高信噪比 Owner 等待：只在 @owner/@admin Space Chat 提及、Inbox 关注信号、
 # 新进入 failed 的任务，或 Worker 掉线/待审批时唤醒。
 myrlet --json watch --until attention --space '<space-id>' --timeout 600
+
+# 从之前观察到的 eventSeq 续传（适用于全局流以及
+# --until attention、--until settled、--until any）。
+myrlet --json watch --after-event '<eventSeq>' --until attention --space '<space-id>' --timeout 600
 ```
 
-`--until idle` 只使用当前连接的新鲜度数据（`liveTaskIds`），绝不使用存储的执行状态或之前的 idle 采样。`--round <n>` 只在该精确 Round 结算后唤醒；`--until settled` 在第一次成功读取时建立可见任务集合已结算 Round 的基线，只在更新的 Round 结算后唤醒。`--until inbox` 建立或从可见收件箱 cursor 继续，返回 `outcome: "inbox"`，带有 `messages` 元数据和最新 `inboxCursor`；`--until any` 组合任务集合结算基线与收件箱 cursor，返回 `outcome: "any"`，带有 `terminal` Round 条目、`messages` 或两者。省略 `--after` 时，从第一次成功读取时的最新可见消息开始等待。`--until attention` 返回 outcome `attention`，只在以下信号唤醒：显式 `@owner` 或 `@admin` 的新 Space Chat 消息（`--space <id>` 把 Space Chat 轮询限定到一个 Space；省略则轮询所有可见 Space）、新的未读 Inbox 消息或待回答 decision 请求、新进入 `failed` 的任务、已批准 Worker 掉线，或新的 pending Worker 等待审批。它忽略常规 `running`/`idle`/`finished` 流转和同行 Space Chat 闲聊，不接受任务 ID 或 `--after`，并把匹配信号放在 `terminal`（`failed` 任务条目）、`messages` 与 `inboxCursor`、`chatMentions` 和 `workers` 中。每次等待都会打印一个决策对象后退出，在返回前重新权威读取候选任务，并且不依赖 SSE 送达。集合、收件箱或关注等待没有固定目标列表，因此其 `remaining` 为 `[]`；查看 `terminal`、`messages`、`chatMentions` 和 `workers`，再按 ID 读取完整任务状态、Round 输出或消息。Admin 与 Owner 层级 Worker 凭据共享收件箱可见性并接收 `inbox.changed`；普通 Worker 层级凭据不能读取收件箱。
+`--until idle` 只使用当前连接的新鲜度数据（`liveTaskIds`），绝不使用存储的执行状态或之前的 idle 采样。`--round <n>` 只在该精确 Round 结算后唤醒；`--until settled` 在第一次成功读取时建立可见任务集合已结算 Round 的基线，只在更新的 Round 结算后唤醒。`--until inbox` 建立或从可见收件箱 cursor 继续，返回 `outcome: "inbox"`，带有 `messages` 元数据和最新 `inboxCursor`；`--until any` 组合任务集合结算基线与收件箱 cursor，返回 `outcome: "any"`，带有 `terminal` Round 条目、`messages` 或两者。省略 `--after` 时，从第一次成功读取时的最新可见消息开始等待。`--until attention` 返回 outcome `attention`，只在以下信号唤醒：显式 `@owner` 或 `@admin` 的新 Space Chat 消息（`--space <id>` 把 Space Chat 轮询限定到一个 Space；省略则轮询所有可见 Space）、新的未读 Inbox 消息或待回答 decision 请求、新进入 `failed` 的任务、已批准 Worker 掉线，或新的 pending Worker 等待审批。它忽略常规 `running`/`idle`/`finished` 流转和同行 Space Chat 闲聊，不接受任务 ID 或 `--after`，并把匹配信号放在 `terminal`（`failed` 任务条目）、`messages` 与 `inboxCursor`、`chatMentions` 和 `workers` 中。每次等待都会打印一个决策对象后退出，在返回前重新权威读取候选任务，并且不依赖 SSE 送达。配合 `--after-event <seq>` 时，等待还会从该序列打开可续传的 Hub 事件流；重放或实时的任务失败、Round 结算、Inbox 变化、Worker 掉线或待审批提示会作为额外唤醒触发，并同样经过权威读取确认。此时决策还会包含 `eventSeq` 与 `epochId`，可保存游标供下次调用使用；若 Hub 因游标被淘汰或重启返回 `resyncRequired`，决策会标记 `resyncRequired: true`，此时必须用完整 `list`/`show` 读取进行对账，不能假设重放覆盖了全部遗漏事件。集合、收件箱或关注等待没有固定目标列表，因此其 `remaining` 为 `[]`；查看 `terminal`、`messages`、`chatMentions` 和 `workers`，再按 ID 读取完整任务状态、Round 输出或消息。Admin 与 Owner 层级 Worker 凭据共享收件箱可见性并接收 `inbox.changed`；普通 Worker 层级凭据不能读取收件箱。
 
 退出码 `8` 表示超时，不是完成。超时或任何唤醒后，都要重新核对权威状态、其他关注的任务，以及你有权读取的 Inbox 中在处理期间发生的事项，处理已就绪工作后继续等待。重连或恢复后先重读关注的任务，并处理所有未处理的 Round 再等待。只有工作已完成、用户叫停，或剩余事项确实都在等待外部决定时，才结束当前回合并交代待办；如果只剩空闲的常驻审查任务，就无需继续等待。
 

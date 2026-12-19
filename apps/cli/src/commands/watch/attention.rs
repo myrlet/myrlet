@@ -16,15 +16,16 @@ use tokio::time::Instant;
 use client::Client;
 use protocol::{
     InboxMessage, SnapshotTaskSummary, SpaceId, TaskId, TaskReadResponse, TaskState, TaskStatus,
+    WorkerId,
 };
 
 use super::attention_chat::{ChatPoll, ChatWatch};
 use super::attention_workers::{WorkerStep, WorkerWatch};
 use super::fleet_scan::{next_watermark_step, TaskScan, TaskStep, WatermarkStep};
 use super::inbox_wait::{InboxStep, InboxWatch};
+use super::resume::{self, EventResume, ResumeMessage};
 use super::{
-    finish_wait, is_not_found, pause, runtime, Backoff, TARGET_POLL_INTERVAL,
-    TARGET_READ_CONCURRENCY,
+    finish_wait, is_not_found, runtime, Backoff, TARGET_POLL_INTERVAL, TARGET_READ_CONCURRENCY,
 };
 use crate::output::{
     WatchChatMention, WatchDecision, WatchInboxMessage, WatchTerminal, WatchWorkerEvent,
@@ -65,12 +66,17 @@ fn deadline_attention_decision(inbox: &mut InboxWatch, chats: &mut ChatWatch) ->
 pub(super) async fn watch_attention<W: Write>(
     client: &Client,
     space: Option<SpaceId>,
+    after_event: Option<u64>,
     timeout_seconds: Option<u64>,
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
     let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
-    let result = wait_attention(client, space, deadline).await;
+    let mut resume = after_event.map(|seq| EventResume::spawn(client.clone(), seq));
+    let result = wait_attention(client, space, deadline, &mut resume)
+        .await
+        .map(|decision| resume::decorate(decision, &resume));
+    drop(resume);
     finish_wait(result, Vec::new(), json, stdout).await
 }
 
@@ -78,6 +84,7 @@ async fn wait_attention(
     client: &Client,
     space: Option<SpaceId>,
     deadline: Option<Instant>,
+    resume: &mut Option<EventResume>,
 ) -> Result<WatchDecision, CliError> {
     let mut inbox = InboxWatch::new(None);
     let mut chats = ChatWatch::new(space);
@@ -90,6 +97,11 @@ async fn wait_attention(
     let mut backoff = Backoff::new();
     loop {
         let poll_started = Instant::now();
+        if let Some(decision) =
+            resume_attention_step(client, resume, &inbox, &mut chats, deadline).await?
+        {
+            return Ok(decision);
+        }
         let poll_watermark = watermark.is_none() && Instant::now() >= next_watermark_at;
         let poll_tasks = watermark.is_some();
         let (inbox_step, chat_step, worker_step, task_step, watermark_step) = tokio::join!(
@@ -241,15 +253,136 @@ async fn wait_attention(
         if any_ready {
             backoff.reset();
             let delay = TARGET_POLL_INTERVAL.saturating_sub(poll_started.elapsed());
-            if pause(deadline, delay).await.is_err() {
+            if resume::pause_or_event(resume, deadline, delay)
+                .await
+                .is_err()
+            {
                 return Ok(deadline_attention_decision(&mut inbox, &mut chats));
             }
             continue;
         }
-        if pause(deadline, backoff.take()).await.is_err() {
+        if resume::pause_or_event(resume, deadline, backoff.take())
+            .await
+            .is_err()
+        {
             return Ok(deadline_attention_decision(&mut inbox, &mut chats));
         }
     }
+}
+
+/// Apply replayed or live resumed-stream signals as attention candidates, then confirm them
+/// through authoritative reads before returning a decision.
+async fn resume_attention_step(
+    client: &Client,
+    resume: &mut Option<EventResume>,
+    inbox: &InboxWatch,
+    chats: &mut ChatWatch,
+    deadline: Option<Instant>,
+) -> Result<Option<WatchDecision>, CliError> {
+    let Some(resume) = resume.as_mut() else {
+        return Ok(None);
+    };
+    let mut failed_ids = Vec::new();
+    let mut inbox_since = None;
+    let mut offline = Vec::new();
+    let mut pending = Vec::new();
+    while let Some(message) = resume.try_recv() {
+        let event = match message {
+            ResumeMessage::Resync => continue,
+            ResumeMessage::Event(event) => event,
+        };
+        match event.kind.as_str() {
+            "task.lifecycle" | "task.finished"
+                if event
+                    .payload
+                    .get("status")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("failed") =>
+            {
+                if let Some(raw) = event
+                    .payload
+                    .get("taskId")
+                    .and_then(serde_json::Value::as_str)
+                {
+                    if let Ok(id) = TaskId::new(raw) {
+                        resume::push_unique(&mut failed_ids, id);
+                    }
+                }
+            }
+            "inbox.changed" => {
+                chats.resume_from_ms(event.created_at_ms);
+                inbox_since = Some(inbox_since.map_or(event.created_at_ms, |previous: i64| {
+                    previous.min(event.created_at_ms)
+                }));
+            }
+            "worker.presence"
+                if event
+                    .payload
+                    .get("online")
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(false) =>
+            {
+                if let Some(raw) = event
+                    .payload
+                    .get("workerId")
+                    .and_then(serde_json::Value::as_str)
+                {
+                    if let Ok(id) = WorkerId::new(raw) {
+                        resume::push_unique(&mut offline, id);
+                    }
+                }
+            }
+            "worker.paired"
+                if event
+                    .payload
+                    .get("approval")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("pending") =>
+            {
+                if let Some(raw) = event
+                    .payload
+                    .get("workerId")
+                    .and_then(serde_json::Value::as_str)
+                {
+                    if let Ok(id) = WorkerId::new(raw) {
+                        resume::push_unique(&mut pending, id);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if failed_ids.is_empty() && inbox_since.is_none() && offline.is_empty() && pending.is_empty() {
+        return Ok(None);
+    }
+    let end = resume::check_end(deadline);
+    let mut terminals = Vec::new();
+    for id in failed_ids {
+        if let Some(terminal) = resume::failed_task(client, &id, end).await? {
+            terminals.push(terminal);
+        }
+    }
+    let mut messages = Vec::new();
+    if let Some(since) = inbox_since {
+        messages = resume::inbox_since(client, since, end)
+            .await?
+            .into_iter()
+            .filter(is_inbox_attention)
+            .collect();
+    }
+    let workers = resume::worker_events(client, &offline, &pending, end).await?;
+    if terminals.is_empty() && messages.is_empty() && workers.is_empty() {
+        return Ok(None);
+    }
+    let cursor = resume::newest_inbox_cursor(&messages).or_else(|| inbox.cursor_string());
+    let messages = resume::watch_inbox_messages(messages);
+    Ok(Some(WatchDecision::matched_attention(
+        terminals,
+        messages,
+        cursor,
+        Vec::new(),
+        workers,
+    )))
 }
 
 /// Re-reads `failed` fleet candidates and matches only an authoritative terminal stamp
