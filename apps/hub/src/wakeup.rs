@@ -161,24 +161,37 @@ impl Scheduler {
         // passes, and one Worker's backlog never hides another Worker's head.
         let mut worker_heads: HashMap<WorkerId, TaskId> = HashMap::new();
         for worker in &workers {
-            let ids = match state
-                .store
-                .claimable_for_worker(worker.worker_id.clone(), WAKEUP_SCAN_LIMIT, online.clone())
-                .await
-            {
-                Ok(ids) => ids,
-                Err(error) => {
-                    tracing::warn!(%error, "could not read Worker's claimable head");
-                    continue;
+            let mut after: Option<QueuedCursor> = None;
+            loop {
+                let page = match state
+                    .store
+                    .claimable_for_worker_page(
+                        worker.worker_id.clone(),
+                        after.clone(),
+                        WAKEUP_SCAN_LIMIT,
+                        online.clone(),
+                    )
+                    .await
+                {
+                    Ok(page) => page,
+                    Err(error) => {
+                        tracing::warn!(%error, "could not read Worker's claimable head");
+                        break;
+                    }
+                };
+                if let Some(head) = page.tasks.into_iter().find(|task_id| {
+                    !self
+                        .tasks
+                        .get(task_id)
+                        .is_some_and(|hints| hints.refused.contains(&worker.worker_id))
+                }) {
+                    worker_heads.insert(worker.worker_id.clone(), head);
+                    break;
                 }
-            };
-            if let Some(head) = ids.into_iter().find(|task_id| {
-                !self
-                    .tasks
-                    .get(task_id)
-                    .is_some_and(|hints| hints.refused.contains(&worker.worker_id))
-            }) {
-                worker_heads.insert(worker.worker_id.clone(), head);
+                match page.next {
+                    Some(next) => after = Some(next),
+                    None => break,
+                }
             }
         }
         let page = match state

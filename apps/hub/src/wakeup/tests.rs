@@ -846,3 +846,36 @@ async fn partially_busy_worker_hint_budget_preserves_priority_across_claim_and_r
         "after the release the remaining Task is hinted"
     );
 }
+
+/// Refused pairs are filtered while paging the claimable head: 100 refused claimable Tasks
+/// must not hide the non-refused Task 101 from the Worker's authoritative head.
+#[tokio::test]
+async fn paging_claimable_heads_skips_100_refused_pairs_to_find_the_next_head() {
+    let (_home, state) = test_state();
+    let (worker_id, mut rx) =
+        connect_test_worker(&state, "00000000000A0000", test_inventory(1, &[])).await;
+
+    let mut tasks = Vec::new();
+    for index in 0..101 {
+        tasks.push(
+            submit_queued(
+                &state,
+                &format!("refused-head-{index}"),
+                TaskPriority::Normal,
+                10 + index as i64,
+            )
+            .await,
+        );
+    }
+    for task_id in &tasks[..100] {
+        context_refused(&state, task_id, &worker_id);
+    }
+
+    let mut scheduler = Scheduler::default();
+    scheduler.pass(&state).await;
+    assert_eq!(
+        wakeup_ids(&mut rx),
+        vec![tasks[100].clone()],
+        "paging past 100 refused pairs must find and hint the first non-refused Task"
+    );
+}

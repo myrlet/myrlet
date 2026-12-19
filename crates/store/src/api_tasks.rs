@@ -488,4 +488,35 @@ impl HubStore {
             })
             .await
     }
+
+    /// One page of claimable Task IDs for one Worker's latest inventory, strictly after
+    /// `after`, with the cursor to continue from.
+    pub async fn claimable_for_worker_page(
+        &self,
+        worker_id: WorkerId,
+        after: Option<reads::QueuedCursor>,
+        limit: usize,
+        online_map: HashSet<WorkerId>,
+    ) -> Result<reads::ClaimablePage, StoreError> {
+        self.db
+            .call(move |conn| {
+                let worker = crate::inventory::get_worker(
+                    conn,
+                    &worker_id,
+                    &online_map,
+                    &Default::default(),
+                )?;
+                if !worker.is_schedulable() {
+                    return Ok(reads::ClaimablePage::default());
+                }
+                reads::claimable_for_worker_page(
+                    conn,
+                    &worker_id,
+                    worker.inventory.as_ref(),
+                    after.as_ref(),
+                    limit,
+                )
+            })
+            .await
+    }
 }
