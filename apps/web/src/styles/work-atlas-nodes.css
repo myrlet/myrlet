@@ -287,6 +287,13 @@
   white-space: nowrap;
   font-size: 11px;
 }
+.triage[data-status="finished"] .triage-footer-facts { margin-inline-start: auto; }
+.triage[data-status="finished"] .triage-footer-facts + .triage-swap {
+  margin-inline-start: 0;
+  min-width: max-content;
+}
+.triage[data-status="finished"] .triage-footer-facts + .triage-swap > :first-child::before { content: "· "; }
+.atlas-stage[data-low-zoom] .triage-footer:has(.review-label) .triage-footer-facts + .triage-swap > :first-child::before { content: none; }
 .triage-swap > * {
   transition:
     opacity var(--duration-fast) var(--ease-out),

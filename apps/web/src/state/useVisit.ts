@@ -38,17 +38,20 @@ export function useVisit() {
   return visit;
 }
 
-/** Page back to the visit boundary without appending history to the live Chat reader. */
-export function useReviewHistory(client: HubClient | null, feed: ReturnType<typeof useSpaceFeed>, since?: number) {
+/** Keep recent PR state consistent across refreshes. Only the digest needs older coverage.
+ * The live Chat reader retains its own cursor and scroll position. */
+export function useReviewHistory(client: HubClient | null, feed: ReturnType<typeof useSpaceFeed>, visitStart?: number) {
+  const [dayStart] = useState(() => Date.now() - 24 * 60 * 60 * 1000);
+  const since = Math.min(visitStart ?? dayStart, dayStart);
   const { cursor, messages } = feed;
   const oldest = messages[0];
   const space = oldest?.spaceId;
-  const needed = !!(since && oldest && oldest.createdAtMs > since && cursor);
+  const needed = !!(oldest && oldest.createdAtMs > since && cursor);
   const [history, setHistory] = useState<{
     client: HubClient; space: string; since: number; cursor: string; rows: SpaceMessage[]; partial: boolean;
   }>();
   useEffect(() => {
-    if (!client || !space || !since || !cursor || !needed) {
+    if (!client || !space || !cursor || !needed) {
       setHistory(undefined);
       return;
     }

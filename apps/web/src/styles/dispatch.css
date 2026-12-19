@@ -111,12 +111,15 @@
 .atlas-group-head .atlas-rollup { font-size: clamp(var(--type-fact), calc(10px / var(--atlas-zoom, 1)), 17px); flex: 0 0 auto; max-width: 52%; }
 .atlas-group-head:has(.atlas-rollup) .atlas-group-title { max-width: 34%; }
 .atlas-stage[data-low-zoom] .atlas-group-head:has(.atlas-rollup) .atlas-group-summary { display: none; }
-.atlas-stage[data-low-zoom] .triage-footer:has(.review-label) .card-prs { flex: none; max-width: 61%; }
+.age-short { display: none; }
+.atlas-stage[data-low-zoom] .triage-footer:has(.review-label) .age-long { display: none; }
+.atlas-stage[data-low-zoom] .triage-footer:has(.review-label) .age-short { display: inline; }
+.atlas-stage[data-low-zoom] .triage-footer:has(.review-label) .card-prs { flex: 0 1 auto; max-width: 61%; font-size: 14px; gap: 2px; }
+.atlas-stage[data-low-zoom] .triage-footer:has(.review-label) .card-prs a { padding-inline: 0; gap: 2px; }
 .atlas-stage[data-low-zoom] .triage-footer:has(.review-label) > .truncate { display: none; }
-.atlas-stage[data-low-zoom] .triage-footer:has(.review-label) .card-reference { min-width: 68px; }
-.atlas-stage[data-low-zoom] .triage-footer:has(.review-label) .triage-swap:last-child { min-width: 34px; }
+.atlas-stage[data-low-zoom] .triage-footer:has(.review-label) .card-reference { flex: none; max-width: 34%; }
+.atlas-stage[data-low-zoom] .triage-footer:has(.review-label) .triage-swap:last-child { min-width: max(40px, var(--action-size, 0px)); flex: none; }
 
 .triage-head .unlock-weight { font-size: var(--card-meta); font-weight: 500; white-space: nowrap; }
 .triage-head:has(.unlock-weight) .triage-agent { flex-shrink: 1; }
 .triage-head:has(.unlock-weight):has(.inbox-card-action) .triage-owner { display: none; }
-.atlas-stage[data-low-zoom] .triage-footer:has(.review-label) .card-prs { font-size: 14px; }

@@ -1444,3 +1444,14 @@ it("keeps a Round's embedded log independent of the live reader's filter and fol
   view.rerender(show());
   expect(view.getByRole("button", { name: "Errors 1" }).getAttribute("aria-pressed")).toBe("true");
 });
+
+it("splits long exploration into bounded milestones while keeping every event expandable", () => {
+  const items: ActivityItem[] = Array.from({ length: 43 }, (_, i) => ({ seq: i + 1, timestampMs: 1000 * i,
+    kind: "toolCall", data: { name: "Bash", status: "completed" } }));
+  const view = render(<Timeline task={makeTaskRecord("long", { activityCount: items.length })}
+    activity={makeActivityState(items)} onCopyText={vi.fn()} />);
+  expect(view.getAllByText("Ran 20 commands")).toHaveLength(2);
+  expect(view.getByText("Ran 3 commands")).toBeTruthy();
+  expect(view.container.querySelectorAll(".tool-batch-end")).toHaveLength(3);
+  expect(view.container.querySelectorAll("li[data-seq]")).toHaveLength(43);
+});

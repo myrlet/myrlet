@@ -399,6 +399,9 @@
   font-size: 11px;
   cursor: pointer;
 }
+.tool-batch { font-variant-numeric: tabular-nums; }
+.tool-batch-end { flex: none; color: var(--text-muted); font-size: var(--type-meta); white-space: nowrap; }
+@container reader (max-width: 360px) { .tool-batch-end { display: none; } }
 .activity-disclosure summary {
   list-style: none;
 }

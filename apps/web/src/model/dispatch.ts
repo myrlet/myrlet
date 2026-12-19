@@ -50,7 +50,8 @@ export function silence(sample: Sample | undefined, now: number) {
   if (!sample?.last || sample.last.time > now) return;
   const ms = now - sample.last.time;
   const tone = ms > 600000 ? "stalled?" : ms > 180000 ? "quiet" : "active";
-  return { tone, text: `${tone} ${age(ms)}${tone === "active" ? " ago" : ` · last: ${sample.last.label}`}` };
+  const elapsed = age(ms);
+  return { tone, elapsed, text: `${tone} ${elapsed}${tone === "active" ? " ago" : ` · last: ${sample.last.label}`}` };
 }
 export function pressure(rounds: readonly RoundSummary[] = []) {
   const read = rounds.at(-1)?.usage?.cacheReadTokens, prior = rounds.at(-2)?.usage?.cacheReadTokens;

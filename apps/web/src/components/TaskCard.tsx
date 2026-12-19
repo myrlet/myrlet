@@ -224,7 +224,7 @@ function CardCopy({ id, handle }: { id: string; handle?: string | null }) {
   const timer = useRef<number>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   return (
-    <Tooltip label={`Copy Task ID · ${id}`}>
+    <Tooltip label={handle ? `@${handle} · Copy Task ID · ${id}` : `Copy Task ID · ${id}`}>
         <button
           type="button"
           className="card-reference mono"
@@ -483,12 +483,19 @@ export const TaskCard = memo(function TaskCard({
             <CornerDownRight size={12} aria-hidden /> {downstreamTasks.length}
           </span>
         )}
-        {facts && <span className="truncate" title={status === "finished" && m.duration ? `Recorded duration · ${m.duration}` : facts}>
+        {facts && <span className="truncate triage-footer-facts" title={status === "finished" && m.duration ? `Recorded duration · ${m.duration}` : facts}>
           {facts}
         </span>}
         <span className="triage-swap">
-          {activity ? <span className="activity-age truncate" data-tone={activity.tone} title={activity.text}>{activity.text}</span> :
-            <span title={formatTimestamp(m.updatedAtMs)}>{status === "finished" && facts && "· "}{m.relativeTime}</span>}
+          {activity ? (
+            <span className="activity-age truncate" data-tone={activity.tone} title={activity.text}>
+              <span className="age-long">{activity.text}</span>
+              <span className="age-short">{activity.tone === "active" ? activity.elapsed : activity.tone}</span>
+            </span>
+          ) : <span title={formatTimestamp(m.updatedAtMs)}>
+            <span className="age-long">{m.relativeTime}</span>
+            <span className="age-short">{m.relativeTime.replace(/ ago$/, "").replace("just now", "now")}</span>
+          </span>}
           <span className="triage-actions">
             {onZoom && <Tooltip label={zoomed ? "Fit overview" : "Zoom to task"}>
               <button type="button" className="triage-zoom" aria-label={zoomed ? "Fit overview" : `Zoom to ${m.title}`}

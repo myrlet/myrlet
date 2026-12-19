@@ -59,3 +59,15 @@ it("reads earlier PR reports through the visit boundary without changing the vis
   expect(hook.result.current.feed.messages.map(m => m.createdAtMs)).toEqual([20]);
   expect(listSpaceMessages).toHaveBeenCalledTimes(3);
 });
+
+it("keeps recent PR reports available on an ordinary reload without opening a digest", async () => {
+  const row: SpaceMessage = { id: "latest", spaceId: "a", senderKind: "admin", createdAtMs: Date.now(),
+    markdown: "New handoff", inInbox: false, visibility: "space", mentions: [], deliveries: [] };
+  const earlier = { ...row, id: "earlier", markdown: "[merged] https://github.com/org/a/pull/1", createdAtMs: Date.now() - 3600000 };
+  const listSpaceMessages = vi.fn().mockResolvedValueOnce({ messages: [row], nextCursor: "before" })
+    .mockResolvedValueOnce({ messages: [earlier], nextCursor: null });
+  const client = { listSpaceMessages } as unknown as HubClient;
+  const hook = renderHook(() => useReviewHistory(client, useSpaceFeed(client, "a", true, 0, false)));
+  await waitFor(() => expect(hook.result.current.rows).toEqual([earlier]));
+  expect(listSpaceMessages).toHaveBeenCalledTimes(2);
+});
