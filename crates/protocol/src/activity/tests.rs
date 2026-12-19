@@ -219,6 +219,7 @@ fn every_payload_serializes_under_only_the_documented_data_key() {
                 is_error: None,
                 progress: None,
                 name: "WebFetch".into(),
+                category: None,
                 input: Some(serde_json::json!({"url":"https://example.com"})),
                 output: Some("ok".into()),
                 truncated: None,
@@ -271,6 +272,56 @@ fn every_payload_serializes_under_only_the_documented_data_key() {
     let value = serde_json::to_value(call).unwrap();
     assert_eq!(value["data"]["status"], "completed");
     assert!(value["data"].get("tool").is_none());
+}
+
+#[test]
+fn tool_call_category_is_optional_and_preserves_native_name() {
+    let legacy: ActivityItem = serde_json::from_value(serde_json::json!({
+        "seq": 0,
+        "kind": "toolCall",
+        "data": { "status": "completed", "name": "Bash" },
+    }))
+    .unwrap();
+    let ActivityData::ToolCall(legacy_data) = &legacy.data else {
+        panic!("toolCall payload");
+    };
+    assert_eq!(legacy_data.name, "Bash");
+    assert_eq!(legacy_data.category, None);
+    assert!(
+        serde_json::to_value(&legacy).unwrap()["data"]
+            .get("category")
+            .is_none(),
+        "an unknown category stays omitted rather than serializing as null"
+    );
+
+    for (category, token) in [
+        (ToolCallCategory::Shell, "shell"),
+        (ToolCallCategory::Read, "read"),
+        (ToolCallCategory::Edit, "edit"),
+        (ToolCallCategory::Write, "write"),
+        (ToolCallCategory::Mcp, "mcp"),
+        (ToolCallCategory::Other, "other"),
+    ] {
+        let item = ActivityItem::new(
+            1,
+            ActivityData::ToolCall(ToolCallData {
+                status: ActivityStatus::Completed,
+                duration_ms: None,
+                is_error: None,
+                progress: None,
+                name: "native-tool-name".into(),
+                category: Some(category),
+                input: None,
+                output: None,
+                truncated: None,
+                original_bytes: None,
+            }),
+        );
+        let value = serde_json::to_value(&item).unwrap();
+        assert_eq!(value["data"]["category"], token);
+        assert_eq!(value["data"]["name"], "native-tool-name");
+        assert_eq!(serde_json::from_value::<ActivityItem>(value).unwrap(), item);
+    }
 }
 
 #[test]
@@ -418,6 +469,7 @@ fn tool_output_preview_is_utf8_safe_head_and_tail_bounded_with_metadata() {
         is_error: None,
         progress: None,
         name: "Bash".into(),
+        category: None,
         input: None,
         output: Some("short output".into()),
         truncated: None,
@@ -439,6 +491,7 @@ fn tool_output_preview_is_utf8_safe_head_and_tail_bounded_with_metadata() {
         is_error: None,
         progress: None,
         name: "Bash".into(),
+        category: None,
         input: None,
         output: Some(original.clone()),
         truncated: None,
@@ -495,6 +548,7 @@ fn tool_output_preview_bounds_a_100kb_output() {
         is_error: Some(false),
         progress: Some("done".into()),
         name: "commandExecution".into(),
+        category: None,
         input: Some(serde_json::json!({"command":"big"})),
         output: Some(original.clone()),
         truncated: None,
@@ -609,6 +663,7 @@ fn fit_output_preview_reshrinks_an_existing_preview_without_double_marking() {
         is_error: None,
         progress: None,
         name: "Bash".into(),
+        category: None,
         input: None,
         output: Some(original),
         truncated: None,

@@ -20,6 +20,8 @@ mod pi;
 
 #[path = "activity_test/acp.rs"]
 mod acp;
+#[path = "activity_test/category.rs"]
+mod category;
 #[path = "activity_test/pi_outcome.rs"]
 mod pi_outcome;
 #[path = "activity_test/shared.rs"]

@@ -209,6 +209,7 @@ async fn a_restored_unresolved_tool_finalizes_incomplete_with_its_prior_payload(
                     is_error: None,
                     progress: Some("elapsed 3s".to_owned()),
                     name: "Bash".to_owned(),
+                    category: None,
                     input: Some(json!({"command": "sleep 5"})),
                     output: None,
                     truncated: None,

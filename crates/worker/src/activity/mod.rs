@@ -14,6 +14,7 @@ pub use protocol::{ActivityStatus, RunEndOutcome};
 
 use crate::HarnessKind;
 
+pub(crate) mod category;
 pub(crate) mod tail;
 pub(crate) mod time;
 

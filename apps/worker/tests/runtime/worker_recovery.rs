@@ -347,6 +347,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
                     is_error: None,
                     progress: None,
                     name: "Read".to_owned(),
+                    category: None,
                     input: Some(serde_json::json!({"file_path": "a"})),
                     output: None,
                     truncated: None,

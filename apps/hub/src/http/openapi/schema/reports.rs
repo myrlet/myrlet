@@ -338,6 +338,13 @@ fn tool_call_data() -> Node {
             ("isError", boolean_schema()),
             ("progress", string_schema()),
             ("name", string_schema()),
+            (
+                "category",
+                describe(
+                    ref_("ToolCallCategory"),
+                    "Optional normalized category derived from the native tool kind or name.",
+                ),
+            ),
             ("input", json_value()),
             ("output", string_schema()),
             (
