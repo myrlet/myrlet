@@ -359,3 +359,54 @@ async fn a_term_immune_descendant_is_killed_while_the_leader_is_pinned() {
         "the TERM-immune descendant is gone after KILL"
     );
 }
+
+/// The Task's whole-execution timeout still bounds orphan cleanup: once the deadline
+/// expires during the grace, the runner terminates the pinned group promptly and reports
+/// Timeout (never preserving a successful/terminated classification).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_execution_timeout_during_orphan_grace_terminates_the_pinned_group() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let events = directory.path().join("events.jsonl");
+    let stderr = directory.path().join("stderr.log");
+    let args = vec![
+        "-c".to_owned(),
+        "(trap '' TERM; while :; do sleep 0.1; done) & exit 0".to_owned(),
+    ];
+    let mut spawn_spec = spec(
+        surviving_child_script(),
+        &args,
+        events.as_path(),
+        stderr.as_path(),
+    );
+    spawn_spec.timeout = Some(Duration::from_millis(500));
+
+    let (tx, mut rx) = mpsc::channel::<HandlingEnded>(4);
+    let runner = ProcessRunner::new();
+    let execution_ref = runner
+        .spawn(
+            "process",
+            &TaskId::new("Q1W2E3R4T5Y6X7Z8").unwrap(),
+            spawn_spec,
+            tx,
+        )
+        .expect("spawn the leader")
+        .execution_ref;
+    let pgid = pgid_of(&execution_ref);
+    let started = std::time::Instant::now();
+
+    let ended = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .expect("timeout deadline bounds orphan cleanup")
+        .expect("end-of-handling channel stays open");
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "orphan cleanup must not wait out the normal grace after the execution timeout"
+    );
+    assert_eq!(
+        ended.reason,
+        protocol::RoundEndReason::Timeout,
+        "the execution deadline wins over the orphan termination"
+    );
+    assert_eq!(ended.exit_success, None);
+    assert!(!execution::group_alive(Some(pgid as u32)));
+}

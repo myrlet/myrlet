@@ -152,6 +152,7 @@ pub async fn terminate_pinned_group(
     child: &mut Child,
     pgid: Option<u32>,
     grace: Duration,
+    deadline: Option<tokio::time::Instant>,
 ) -> Termination {
     let Some(pid) = pgid
         .and_then(|id| i32::try_from(id).ok())
@@ -164,6 +165,15 @@ pub async fn terminate_pinned_group(
         };
     };
     signal_group(pid, libc::SIGTERM);
+    let grace = deadline.map_or(grace, |deadline| {
+        let now = tokio::time::Instant::now();
+        let remaining = if deadline > now {
+            deadline - now
+        } else {
+            Duration::ZERO
+        };
+        grace.min(remaining)
+    });
     let cleared = wait_other_members_gone(pid, grace).await;
     if !cleared {
         // The unreaped zombie leader still pins the PGID here, so escalation cannot reach
@@ -196,9 +206,8 @@ fn other_members(pgid: i32) -> Option<bool> {
     let entries = std::fs::read_dir("/proc").ok()?;
     let mut found = false;
     for entry in entries {
-        let Ok(entry) = entry else {
-            continue;
-        };
+        // An iteration error makes the scan unreliable, not empty.
+        let entry = entry.ok()?;
         let Some(pid) = entry
             .file_name()
             .to_str()
@@ -209,18 +218,18 @@ fn other_members(pgid: i32) -> Option<bool> {
         if pid == pgid {
             continue;
         }
-        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
-            continue;
+        let stat = match std::fs::read_to_string(entry.path().join("stat")) {
+            Ok(stat) => stat,
+            // A process that vanished between listing and reading is not a member.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            // Any other read failure leaves group membership unproven.
+            Err(_) => return None,
         };
-        let Some((_, rest)) = stat.rsplit_once(')') else {
-            continue;
-        };
+        let (_, rest) = stat.rsplit_once(')')?;
         let mut fields = rest.split_whitespace();
-        let state = fields.next().unwrap_or_default();
-        let _ppid = fields.next();
-        let Some(process_group) = fields.next().and_then(|value| value.parse::<i32>().ok()) else {
-            continue;
-        };
+        let state = fields.next()?;
+        let _ppid = fields.next()?;
+        let process_group = fields.next()?.parse::<i32>().ok()?;
         // A zombie member is already dead and cannot keep handling alive.
         if process_group == pgid && !matches!(state, "Z" | "X") {
             found = true;
@@ -244,17 +253,22 @@ fn other_members(pgid: i32) -> Option<bool> {
         // none; a null pointer with zero size only queries the required buffer size.
         unsafe { libc::proc_listpgrppids(pgid, pointer, size) }
     };
+    let element = std::mem::size_of::<libc::c_int>();
     let needed = query(None);
-    if needed <= 0 {
+    if needed <= 0 || needed as usize % element != 0 {
         return None;
     }
-    let mut pids =
-        vec![0 as libc::c_int; (needed as usize / std::mem::size_of::<libc::c_int>()) + 16];
+    let capacity = needed as usize / element + 16;
+    let mut pids = vec![0 as libc::c_int; capacity];
     let written = query(Some(&mut pids));
-    if written <= 0 {
+    if written <= 0 || written as usize % element != 0 {
         return None;
     }
-    let count = (written as usize / std::mem::size_of::<libc::c_int>()).min(pids.len());
+    let count = written as usize / element;
+    // A full buffer means membership may have been truncated; report it as unproven.
+    if count >= capacity || written as usize >= capacity * element {
+        return None;
+    }
     Some(pids[..count].iter().any(|pid| *pid > 0 && *pid != pgid))
 }
 
