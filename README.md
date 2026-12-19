@@ -72,7 +72,15 @@ Walk me through approval. Ask before granting external access.
 Submit a sample task and show me the result in the CLI and Web UI.
 ```
 
-For **manual setup**, [build from source](docs/guides/getting-started.md) or [run with Docker](docs/guides/deployment.md#containers), then [configure your Workers](docs/guides/hub-worker-management.md).
+For **manual setup**, try the all-in-one local container (`127.0.0.1:4140`, trusted local/demo use only):
+
+```bash
+sudo install -d -m 0700 -o 10001 -g 10001 /var/lib/myrlet
+docker run --rm -e MYRLET_WORKER_EXECUTION_BOUNDARY=shared \
+  -v /var/lib/myrlet:/var/lib/myrlet -p 127.0.0.1:4140:4140 ghcr.io/myrlet/myrlet:edge
+```
+
+Or [build from source](docs/guides/getting-started.md), review [container deployment](docs/guides/deployment.md#containers), and [configure your Workers](docs/guides/hub-worker-management.md).
 
 ## Supported harnesses
 
