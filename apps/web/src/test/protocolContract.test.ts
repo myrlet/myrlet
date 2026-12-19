@@ -44,6 +44,7 @@ import type {
   TaskActivityResponse,
   TaskEligibility,
   TaskListResponse,
+  TaskPriority,
   TaskReadResponse,
   TaskRecord,
   TaskStatus,
@@ -164,6 +165,7 @@ const TASK_STATUSES: Record<TaskStatus, true> = {
   idle: true,
   closing: true,
   finished: true,
+  failed: true,
   cancelled: true,
 };
 
@@ -176,10 +178,17 @@ const CANCEL_STATES: Record<CancelState, true> = {
   unsupported: true,
 };
 
+const TASK_PRIORITIES: Record<TaskPriority, true> = {
+  high: true,
+  normal: true,
+  low: true,
+};
+
 const EXECUTOR_KINDS: Record<ExecutorKind, true> = {
   claude: true,
   codex: true,
   pi: true,
+  acp: true,
   process: true,
 };
 
@@ -344,6 +353,7 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       expectLiteral(CANCEL_STATES, taskRecord.cancelState, "TaskRecord.cancelState");
     }
     expectLiteral(TASK_STATUSES, snapshotTaskSummary.status, "SnapshotTaskSummary.status");
+    expectLiteral(TASK_PRIORITIES, snapshotTaskSummary.priority ?? "normal", "SnapshotTaskSummary.priority");
     if (snapshotTaskSummary.cancelState !== null) {
       expectLiteral(
         CANCEL_STATES,
@@ -387,6 +397,7 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "id",
       "kind",
       "parentTaskId",
+      "priority",
       "rootTaskId",
       "rounds",
       "slotId",
@@ -417,6 +428,7 @@ describe("protocol fixtures match the Web wire interfaces", () => {
     expect(keysOf(snapshot.workers[0])).toEqual([
       "activeTasks",
       "approval",
+      "draining",
       "inventory",
       "lastSeenAtMs",
       "metrics",

@@ -14,6 +14,8 @@ fn test_state() -> (HubState, WorkerId) {
         home: MyrletHome::resolve(Some(home.path())).unwrap(),
         shutdown_timeout_ms: 1_000,
         ui_enabled: false,
+        archive_retention_days: None,
+        webhooks: Vec::new(),
     };
     let store = Arc::new(store::HubStore::open_in_memory().unwrap());
     let state = HubState::new(config, store);
@@ -41,7 +43,12 @@ async fn shutdown_ends_a_stream_created_after_drain_began() {
     let (state, _worker_id) = test_state();
     state.begin_shutdown();
     let auth = owner(&state, &_worker_id).await;
-    let stream = event_stream(state.clone(), auth, Duration::from_secs(300));
+    let stream = event_stream(
+        state.clone(),
+        auth,
+        Duration::from_secs(300),
+        StreamStart::Live(state.events.subscribe()),
+    );
     tokio::pin!(stream);
     let ended = tokio::time::timeout(Duration::from_secs(5), stream.next())
         .await
@@ -87,6 +94,7 @@ fn task_definition(title: &str) -> protocol::TaskDefinition {
         source_task_id: None,
         dependencies: Vec::new(),
         space_id: protocol::SpaceId::new("general"),
+        priority: protocol::TaskPriority::Normal,
         tags: Vec::new(),
         title: title.into(),
         prompt: "p".into(),
@@ -112,7 +120,12 @@ async fn the_safety_tick_ends_a_stream_that_lost_authority_silently() {
     let (state, worker_id) = test_state();
     let auth = owner(&state, &worker_id).await;
 
-    let stream = event_stream(state.clone(), auth, Duration::from_millis(50));
+    let stream = event_stream(
+        state.clone(),
+        auth,
+        Duration::from_millis(50),
+        StreamStart::Live(state.events.subscribe()),
+    );
     tokio::pin!(stream);
 
     // Prove the stream is live before demoting its credential.
@@ -166,7 +179,12 @@ async fn the_safety_tick_ends_a_stream_that_lost_authority_silently() {
 async fn lagged_readers_disconnect_instead_of_accumulating_history() {
     let (state, id) = test_state();
     let auth = owner(&state, &id).await;
-    let stream = event_stream(state.clone(), auth, Duration::from_secs(60));
+    let stream = event_stream(
+        state.clone(),
+        auth,
+        Duration::from_secs(60),
+        StreamStart::Live(state.events.subscribe()),
+    );
     tokio::pin!(stream);
     for n in 0..200 {
         state.publish_event(Some(protocol::HubEventEnvelope {
@@ -188,17 +206,13 @@ fn task_and_telemetry_hints_do_not_trigger_a_credential_read() {
     let web = StreamAuth::Admin(auth::AdminCredential::Web {
         session: String::new(),
     });
-    let event = |kind: &str| protocol::HubEventEnvelope {
-        created_at_ms: 0,
-        kind: kind.into(),
-        payload: serde_json::json!({"workerId":worker_id}),
-    };
+    let payload = serde_json::json!({"workerId":worker_id});
     for kind in ["task.activity", "task.progress", "worker.metrics_reported"] {
-        assert!(!affects_authority(&owner, &event(kind)));
-        assert!(!affects_authority(&web, &event(kind)));
+        assert!(!affects_authority(&owner, kind, &payload));
+        assert!(!affects_authority(&web, kind, &payload));
     }
-    assert!(affects_authority(&owner, &event("worker.updated")));
-    assert!(affects_authority(&web, &event("admin.web_token_changed")));
+    assert!(affects_authority(&owner, "worker.updated", &payload));
+    assert!(affects_authority(&web, "admin.web_token_changed", &payload));
 }
 
 #[tokio::test]
@@ -217,7 +231,12 @@ async fn a_demotion_between_admission_and_subscription_fences_the_first_hint() {
         )
         .await
         .unwrap();
-    let stream = event_stream(state.clone(), credential, Duration::from_secs(60));
+    let stream = event_stream(
+        state.clone(),
+        credential,
+        Duration::from_secs(60),
+        StreamStart::Live(state.events.subscribe()),
+    );
     tokio::pin!(stream);
     state.publish_event(Some(protocol::HubEventEnvelope {
         kind: "task.updated".into(),
@@ -228,4 +247,86 @@ async fn a_demotion_between_admission_and_subscription_fences_the_first_hint() {
         .await
         .unwrap()
         .is_none());
+}
+
+fn positioned_events(state: &HubState, start: i64, count: i64) {
+    for offset in 0..count {
+        state.publish_event(Some(protocol::HubEventEnvelope {
+            kind: "task.updated".into(),
+            created_at_ms: start + offset,
+            payload: serde_json::json!({}),
+        }));
+    }
+}
+
+/// A resumed reader that lags past the live backlog must revalidate its credential before
+/// skipping missed events, because the skipped interval could contain a revocation/demotion.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lagging_resumed_stream_revalidates_before_skipping_missed_events() {
+    let (state, worker_id) = test_state();
+    let auth = owner(&state, &worker_id).await;
+    positioned_events(&state, 1, 1);
+    let stream = event_stream(
+        state.clone(),
+        auth,
+        Duration::from_secs(60),
+        StreamStart::Resume(state.events.resume(0, None)),
+    );
+    tokio::pin!(stream);
+    let first = tokio::time::timeout(Duration::from_secs(2), stream.next())
+        .await
+        .expect("the initial replay yields promptly");
+    assert!(
+        first.is_some(),
+        "the authorized stream yields its first frame"
+    );
+
+    positioned_events(&state, 2, 200);
+    let revoke = state
+        .store
+        .revoke_worker(worker_id, 1_000)
+        .await
+        .expect("revoke worker");
+    state.publish_event(Some(revoke));
+
+    let ended = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .expect("the lagged stream must settle instead of hanging");
+    assert!(
+        ended.is_none(),
+        "a revoked reader must not receive catch-up frames after lag"
+    );
+}
+
+/// A long initial replay batch must still run the periodic authority revalidation check.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_long_replay_revalidates_authority_between_frames() {
+    let (state, worker_id) = test_state();
+    let auth = owner(&state, &worker_id).await;
+    positioned_events(&state, 1, 10);
+    let stream = event_stream(
+        state.clone(),
+        auth,
+        Duration::from_millis(50),
+        StreamStart::Resume(state.events.resume(0, None)),
+    );
+    tokio::pin!(stream);
+    let first = tokio::time::timeout(Duration::from_secs(2), stream.next())
+        .await
+        .expect("the initial replay yields promptly");
+    assert!(first.is_some());
+
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    state
+        .store
+        .revoke_worker(worker_id, 1_000)
+        .await
+        .expect("revoke worker");
+    let ended = tokio::time::timeout(Duration::from_secs(2), stream.next())
+        .await
+        .expect("replay ends when authority is lost");
+    assert!(
+        ended.is_none(),
+        "the replay safety tick must stop a revoked reader between frames"
+    );
 }

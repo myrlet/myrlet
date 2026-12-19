@@ -9,6 +9,7 @@
       "revoked": false,
       "approval": "approved",
       "permissionTier": "owner",
+      "draining": false,
       "lastSeenAtMs": 1797120590000,
       "activeTasks": 1,
       "inventory": {
@@ -52,6 +53,7 @@
       "dependencies": [{"taskId": "ABCDEFGHJKMNPQ02", "condition": "finished"}],
       "blockedBy": [{ "taskId": "ABCDEFGHJKMNPQ02", "status": "running", "condition": "finished" }],
       "spaceId": "general",
+      "priority": "normal",
       "title": "Publish release notes",
       "kind": "execution",
       "status": "held",
@@ -86,6 +88,7 @@
         "idle": 0,
         "closing": 0,
         "finished": 0,
+        "failed": 0,
         "cancelled": 0
       }
     },
@@ -98,6 +101,7 @@
       "dependencies": [{"taskId": "ABCDEFGHJKMNPQ01", "condition": "finished"}],
       "blockedBy": [],
       "spaceId": "general",
+      "priority": "normal",
       "title": "Verify release artifacts",
       "kind": "execution",
       "status": "running",
@@ -132,6 +136,7 @@
         "idle": 0,
         "closing": 0,
         "finished": 0,
+        "failed": 0,
         "cancelled": 0
       }
     },
@@ -144,6 +149,7 @@
       "dependencies": [],
       "blockedBy": [],
       "spaceId": "general",
+      "priority": "normal",
       "title": "Build release artifacts",
       "kind": "execution",
       "status": "finished",
@@ -184,6 +190,7 @@
         "idle": 0,
         "closing": 0,
         "finished": 1,
+        "failed": 0,
         "cancelled": 0
       }
     },
@@ -196,6 +203,7 @@
       "dependencies": [],
       "blockedBy": [],
       "spaceId": "general",
+      "priority": "normal",
       "title": "Release 0.1.0",
       "kind": "coordination",
       "status": "active",
@@ -230,6 +238,7 @@
         "idle": 0,
         "closing": 0,
         "finished": 1,
+        "failed": 0,
         "cancelled": 0
       }
     }

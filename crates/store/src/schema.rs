@@ -3,7 +3,7 @@
 //! `storage.md#tables` is the contract: there is no Delivery table, the claim, Result,
 //! owner, activity summary, and run record live on the Task row itself.
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use protocol::DEFAULT_HUB_PROMPT;
 
@@ -17,13 +17,14 @@ use protocol::DEFAULT_HUB_PROMPT;
 ///
 /// An existing database with the preceding `task_rounds` shape is migrated in one transaction
 /// to the typed derived Round Summary columns, backfilling from the stored JSON before
-/// dropping `usage_json`. An existing database with the preceding Tasks `definition_json`
-/// shape gains the `handle` column, the `roles` table and partial handle index, and has the
-/// duplicated definition fields removed in one transaction so the dedicated columns are the
-/// single authoritative source. A failed migration rolls back and leaves the
-/// old database untouched. Any other non-empty database is opened as-is: no schema is
-/// created, migrated, or validated, so an incompatible pre-release or foreign database fails
-/// at first use and must be exported and recreated by the operator. Persistent journal mode
+/// dropping `usage_json`. An existing database with a preceding Tasks shape gains the missing
+/// dedicated `handle` and `priority` columns (and the `roles` table and partial handle index
+/// when `handle` was absent), and has the duplicated definition fields removed in one
+/// transaction so the dedicated columns are the single authoritative source. A failed
+/// migration rolls back and leaves the old database untouched. Any other non-empty database
+/// is opened as-is: no schema is created, migrated, or validated, so an incompatible
+/// pre-release or foreign database fails at first use and must be exported and recreated by
+/// the operator. Persistent journal mode
 /// is not changed on such a database, so a foreign file is not rewritten.
 pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqlite::Error> {
     let empty: bool = conn.query_row(
@@ -39,15 +40,29 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
         apply(conn, pragma)?;
     }
     if !empty {
+        migrate_worker_draining_column(conn)?;
         migrate_round_summary_columns(conn)?;
+        migrate_round_tool_columns(conn)?;
         migrate_task_definition_payload(conn)?;
+        migrate_task_failure_diagnostic_column(conn)?;
+        migrate_failed_handle_index(conn)?;
         migrate_messages_table(conn)?;
+        migrate_search_index(conn)?;
+        if table_exists(conn, "search_state")?
+            && table_exists(conn, "task_search")?
+            && table_exists(conn, "message_search")?
+            && table_exists(conn, "document_search")?
+        {
+            recover_pending_search_rebuild(conn)?;
+        }
         return Ok(());
     }
     apply(conn, "PRAGMA journal_mode = WAL")?;
     let tx = conn.unchecked_transaction()?;
     tx.execute_batch(SCHEMA)?;
+    tx.execute_batch(&task_archives_ddl("task_archives"))?;
     tx.execute_batch(&messages_schema_sql())?;
+    tx.execute_batch(SEARCH_SCHEMA)?;
     if seed_hub_prompt {
         // A real initialization stamp: the UI renders `updatedAtMs` relative to now, and a
         // zero would present the freshly seeded default as thousands of days old.
@@ -61,6 +76,43 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
     tx.commit()
 }
 
+/// Columns of the immediately preceding `workers` shape before the Hub-side `draining`
+/// operational switch was added.
+const PRECEDING_WORKERS_COLUMNS: &[&str] = &[
+    "worker_id",
+    "token_sha256",
+    "revoked",
+    "approval",
+    "permission_tier",
+    "name",
+    "inventory_json",
+    "last_seen_at_ms",
+    "created_at_ms",
+    "rotated_at_ms",
+];
+
+/// Add the Hub-side `draining` switch to a database carrying the immediately preceding
+/// `workers` shape. Every existing Worker starts non-draining.
+fn migrate_worker_draining_column(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let columns = table_columns(conn, "workers")?;
+    if columns.is_empty() || columns.iter().any(|present| present == "draining") {
+        return Ok(());
+    }
+    let is_preceding_shape = columns.len() == PRECEDING_WORKERS_COLUMNS.len()
+        && PRECEDING_WORKERS_COLUMNS
+            .iter()
+            .all(|column| columns.iter().any(|present| present == column));
+    if !is_preceding_shape {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(
+        "ALTER TABLE workers ADD COLUMN draining INTEGER NOT NULL DEFAULT 0 \
+         CHECK (draining IN (0, 1));",
+    )?;
+    tx.commit()
+}
+
 const TASKS_TABLE_COLUMNS: &[&str] = &[
     "id",
     "parent_task_id",
@@ -69,6 +121,7 @@ const TASKS_TABLE_COLUMNS: &[&str] = &[
     "source_task_id",
     "space_id",
     "handle",
+    "priority",
     "title",
     "definition_json",
     "status",
@@ -87,29 +140,34 @@ const TASKS_TABLE_COLUMNS: &[&str] = &[
     "archived_at_ms",
 ];
 
-/// Remove Task-definition fields that are also written to dedicated Task columns from older
-/// stored JSON payloads. The update is idempotent and runs only for the exact Tasks table
-/// shape so foreign databases are left untouched; malformed JSON errors and rolls back.
+/// Read every column name of one table in physical order; empty when the table is absent.
+fn table_columns(conn: &Connection, table: &str) -> Result<Vec<String>, rusqlite::Error> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+    rows.collect()
+}
+
+/// Dedicated Task columns added after the original definition-only shape. A preceding Tasks
+/// table differs from the current one only by the ones it lacks.
+const ADDED_TASK_COLUMNS: &[&str] = &["handle", "priority"];
+
+/// Complete the dedicated Task/`roles` columns, ensure the claim-order index exists, and
+/// remove Task-definition fields that are also written to dedicated Task columns from older
+/// stored JSON payloads. The update is idempotent and runs only for a Tasks table shape this
+/// cutover completes, so foreign databases are left untouched; malformed JSON errors and
+/// rolls back. A migrated database does not run the fresh-install schema batch, so the
+/// `idx_tasks_queued_order` index is created here as well.
 fn migrate_task_definition_payload(conn: &Connection) -> Result<(), rusqlite::Error> {
-    let mut stmt = conn.prepare("PRAGMA table_info(tasks)")?;
-    let columns: Vec<String> = stmt
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<Result<Vec<_>, _>>()?;
-    drop(stmt);
-    let current_shape = columns.len() == TASKS_TABLE_COLUMNS.len()
-        && TASKS_TABLE_COLUMNS
-            .iter()
-            .all(|column| columns.iter().any(|present| present == column));
-    let preceding_columns: Vec<&str> = TASKS_TABLE_COLUMNS
+    let columns = table_columns(conn, "tasks")?;
+    let missing: Vec<&str> = ADDED_TASK_COLUMNS
         .iter()
         .copied()
-        .filter(|column| *column != "handle")
+        .filter(|column| !columns.iter().any(|present| present == column))
         .collect();
-    let preceding_shape = columns.len() == preceding_columns.len()
-        && preceding_columns
-            .iter()
-            .all(|column| columns.iter().any(|present| present == column));
-    let matches_shape = current_shape || preceding_shape;
+    let matches_shape = columns.len() == TASKS_TABLE_COLUMNS.len() - missing.len()
+        && TASKS_TABLE_COLUMNS.iter().all(|column| {
+            missing.contains(column) || columns.iter().any(|present| present == column)
+        });
     if !matches_shape {
         return Ok(());
     }
@@ -118,19 +176,21 @@ fn migrate_task_definition_payload(conn: &Connection) -> Result<(), rusqlite::Er
          OR json_type(definition_json, '$.parentTaskId') IS NOT NULL \
          OR json_type(definition_json, '$.sourceTaskId') IS NOT NULL \
          OR json_type(definition_json, '$.dependencies') IS NOT NULL \
-         OR json_type(definition_json, '$.handle') IS NOT NULL";
+         OR json_type(definition_json, '$.handle') IS NOT NULL \
+         OR json_type(definition_json, '$.priority') IS NOT NULL";
     let tx = conn.unchecked_transaction()?;
-    if preceding_shape {
+    if missing.contains(&"handle") {
         tx.execute_batch(
             "ALTER TABLE tasks ADD COLUMN handle TEXT; \
              CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_space_active_handle \
                  ON tasks(space_id, handle) \
-                 WHERE handle IS NOT NULL AND status NOT IN ('finished', 'cancelled'); \
+                 WHERE handle IS NOT NULL AND status NOT IN ('finished', 'failed', 'cancelled'); \
              CREATE TABLE IF NOT EXISTS roles ( \
                  name TEXT PRIMARY KEY NOT NULL, \
                  description TEXT NOT NULL DEFAULT '', \
                  prompt_key TEXT, \
                  space_id TEXT REFERENCES spaces(id), \
+                 priority INTEGER NOT NULL DEFAULT 1, \
                  tags_json TEXT NOT NULL DEFAULT '[]', \
                  routing_json TEXT NOT NULL DEFAULT '{}', \
                  execution_json TEXT NOT NULL DEFAULT '{}', \
@@ -139,15 +199,76 @@ fn migrate_task_definition_payload(conn: &Connection) -> Result<(), rusqlite::Er
              );",
         )?;
     }
+    if missing.contains(&"priority") {
+        tx.execute_batch(
+            "ALTER TABLE tasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 1 \
+             CHECK (priority IN (0, 1, 2));",
+        )?;
+    }
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_tasks_queued_order \
+         ON tasks(status, priority DESC, created_at_ms, id);",
+    )?;
+    let roles_columns = table_columns(&tx, "roles")?;
+    if !roles_columns.is_empty() && !roles_columns.iter().any(|column| column == "priority") {
+        tx.execute_batch("ALTER TABLE roles ADD COLUMN priority INTEGER NOT NULL DEFAULT 1;")?;
+    }
     tx.execute(
         &format!(
             "UPDATE tasks SET definition_json = json_remove(definition_json, \
-             '$.dependencies', '$.title', '$.spaceId', '$.parentTaskId', '$.sourceTaskId', '$.handle') \
+             '$.dependencies', '$.title', '$.spaceId', '$.parentTaskId', '$.sourceTaskId', \
+             '$.handle', '$.priority') \
              WHERE {legacy_keys}"
         ),
         [],
     )
     .map_err(|error| migration_error(format!("stored Task definition is unreadable: {error}")))?;
+    tx.commit()
+}
+
+/// Add the nullable Task failure diagnostic column to a database carrying the immediately
+/// preceding complete Tasks shape. The fresh schema already includes it.
+fn migrate_task_failure_diagnostic_column(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let columns = table_columns(conn, "tasks")?;
+    if columns.is_empty() || columns.iter().any(|column| column == "failure_diagnostic") {
+        return Ok(());
+    }
+    let is_preceding_shape = columns.len() == TASKS_TABLE_COLUMNS.len()
+        && TASKS_TABLE_COLUMNS
+            .iter()
+            .all(|column| columns.iter().any(|present| present == column));
+    if !is_preceding_shape {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch("ALTER TABLE tasks ADD COLUMN failure_diagnostic TEXT;")?;
+    tx.commit()
+}
+
+/// Rebuild the active-handle partial index on a database created before `failed` was a
+/// terminal status. The old predicate still treated a failed Task's handle as active, so the
+/// index must be replaced in place; a fresh database already has the current predicate.
+fn migrate_failed_handle_index(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let sql: Option<String> = conn
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE type = 'index' AND name = 'idx_tasks_space_active_handle'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(sql) = sql else {
+        return Ok(());
+    };
+    if sql.contains("failed") {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(
+        "DROP INDEX IF EXISTS idx_tasks_space_active_handle; \
+         CREATE UNIQUE INDEX idx_tasks_space_active_handle \
+             ON tasks(space_id, handle) \
+             WHERE handle IS NOT NULL AND status NOT IN ('finished', 'failed', 'cancelled');",
+    )?;
     tx.commit()
 }
 
@@ -186,6 +307,47 @@ const OLD_TASK_ROUND_COLUMNS: &[&str] = &[
     "result_observed_at_ms",
     "usage_observed_at_ms",
 ];
+
+/// The immediately preceding `task_rounds` shape before per-Round tool metrics.
+const PRECEDING_TASK_ROUND_COLUMNS: &[&str] = &[
+    "task_id",
+    "number",
+    "started_at_ms",
+    "ended_at_ms",
+    "settled_received_at_ms",
+    "reason",
+    "request_id",
+    "progress_json",
+    "progress_known_steps",
+    "progress_completed_steps",
+    "progress_observed_at_ms",
+    "progress_first_accepted_at_ms",
+    "progress_received_at_ms",
+    "result_text",
+    "has_result",
+    "result_observed_at_ms",
+    "has_usage",
+    "usage_input_tokens",
+    "usage_output_tokens",
+    "usage_cache_read_tokens",
+    "usage_cache_write_tokens",
+    "usage_reasoning_tokens",
+    "usage_observed_at_ms",
+];
+
+const ROUND_TOOL_METRIC_COLUMNS: &[&str] = &[
+    "tool_duration_ms",
+    "tool_call_count",
+    "tool_error_count",
+    "tool_observed_at_ms",
+];
+
+const ROUND_TOOL_METRIC_DDL: &str = r#"
+ALTER TABLE task_rounds ADD COLUMN tool_duration_ms INTEGER CHECK (tool_duration_ms >= 0);
+ALTER TABLE task_rounds ADD COLUMN tool_call_count INTEGER CHECK (tool_call_count >= 0);
+ALTER TABLE task_rounds ADD COLUMN tool_error_count INTEGER CHECK (tool_error_count >= 0);
+ALTER TABLE task_rounds ADD COLUMN tool_observed_at_ms INTEGER;
+"#;
 
 const DERIVED_TASK_ROUND_COLUMNS: &[&str] = &[
     "progress_known_steps",
@@ -356,6 +518,30 @@ fn migrate_round_summary_columns(conn: &Connection) -> Result<(), rusqlite::Erro
     tx.commit()
 }
 
+/// Add the nullable per-Round tool-metric columns to the immediately preceding
+/// `task_rounds` shape. Existing rows keep unknown (`NULL`) metrics; any other database
+/// shape is left untouched.
+fn migrate_round_tool_columns(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let columns = task_round_columns(conn)?;
+    if columns.is_empty()
+        || columns
+            .iter()
+            .any(|column| ROUND_TOOL_METRIC_COLUMNS.contains(&column.as_str()))
+    {
+        return Ok(());
+    }
+    let is_preceding_shape = columns.len() == PRECEDING_TASK_ROUND_COLUMNS.len()
+        && PRECEDING_TASK_ROUND_COLUMNS
+            .iter()
+            .all(|column| columns.iter().any(|present| present == column));
+    if !is_preceding_shape {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(ROUND_TOOL_METRIC_DDL)?;
+    tx.commit()
+}
+
 const LEGACY_INBOX_COLUMNS: &[&str] = &[
     "id",
     "sender_worker_id",
@@ -428,6 +614,200 @@ fn messages_schema_sql() -> String {
         "{MESSAGES_TABLE_DDL}{MESSAGES_INDEXES_DDL}{}",
         inbox_answers_ddl("inbox_answers")
     )
+}
+
+/// External-content FTS5 tables and their synchronization triggers for full-text search.
+///
+/// `task_search` indexes Task titles and Task Result Markdown, `message_search` indexes
+/// Space Chat message Markdown (`visibility = 'space'` only), and `document_search` indexes
+/// Coordinator Document Markdown. Credential and token tables are never indexed.
+const SEARCH_SCHEMA: &str = r#"
+CREATE VIRTUAL TABLE IF NOT EXISTS task_search USING fts5(
+    title,
+    deliverable_result_markdown,
+    content='tasks',
+    content_rowid='rowid',
+    tokenize='unicode61'
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS message_search USING fts5(
+    markdown,
+    content='messages',
+    content_rowid='rowid',
+    tokenize='unicode61'
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS document_search USING fts5(
+    markdown,
+    content='documents',
+    content_rowid='rowid',
+    tokenize='unicode61'
+);
+
+CREATE TABLE IF NOT EXISTS search_state (
+    singleton       INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
+    rebuild_pending INTEGER NOT NULL DEFAULT 0 CHECK (rebuild_pending IN (0, 1))
+);
+INSERT OR IGNORE INTO search_state (singleton, rebuild_pending) VALUES (1, 0);
+
+CREATE TRIGGER IF NOT EXISTS task_search_ai AFTER INSERT ON tasks BEGIN
+    INSERT INTO task_search(rowid, title, deliverable_result_markdown)
+    VALUES (new.rowid, new.title, new.deliverable_result_markdown);
+END;
+CREATE TRIGGER IF NOT EXISTS task_search_ad AFTER DELETE ON tasks BEGIN
+    INSERT INTO task_search(task_search, rowid, title, deliverable_result_markdown)
+    VALUES ('delete', old.rowid, old.title, old.deliverable_result_markdown);
+END;
+CREATE TRIGGER IF NOT EXISTS task_search_au AFTER UPDATE OF title, deliverable_result_markdown ON tasks BEGIN
+    INSERT INTO task_search(task_search, rowid, title, deliverable_result_markdown)
+    VALUES ('delete', old.rowid, old.title, old.deliverable_result_markdown);
+    INSERT INTO task_search(rowid, title, deliverable_result_markdown)
+    VALUES (new.rowid, new.title, new.deliverable_result_markdown);
+END;
+
+CREATE TRIGGER IF NOT EXISTS message_search_ai AFTER INSERT ON messages
+WHEN new.visibility = 'space' BEGIN
+    INSERT INTO message_search(rowid, markdown) VALUES (new.rowid, new.markdown);
+END;
+CREATE TRIGGER IF NOT EXISTS message_search_ad AFTER DELETE ON messages
+WHEN old.visibility = 'space' BEGIN
+    INSERT INTO message_search(message_search, rowid, markdown)
+    VALUES ('delete', old.rowid, old.markdown);
+END;
+CREATE TRIGGER IF NOT EXISTS message_search_au AFTER UPDATE OF markdown, visibility ON messages BEGIN
+    INSERT INTO message_search(message_search, rowid, markdown)
+    SELECT 'delete', old.rowid, old.markdown WHERE old.visibility = 'space';
+    INSERT INTO message_search(rowid, markdown)
+    SELECT new.rowid, new.markdown WHERE new.visibility = 'space';
+END;
+
+CREATE TRIGGER IF NOT EXISTS document_search_ai AFTER INSERT ON documents BEGIN
+    INSERT INTO document_search(rowid, markdown) VALUES (new.rowid, new.markdown);
+END;
+CREATE TRIGGER IF NOT EXISTS document_search_ad AFTER DELETE ON documents BEGIN
+    INSERT INTO document_search(document_search, rowid, markdown)
+    VALUES ('delete', old.rowid, old.markdown);
+END;
+CREATE TRIGGER IF NOT EXISTS document_search_au AFTER UPDATE OF markdown ON documents BEGIN
+    INSERT INTO document_search(document_search, rowid, markdown)
+    VALUES ('delete', old.rowid, old.markdown);
+    INSERT INTO document_search(rowid, markdown) VALUES (new.rowid, new.markdown);
+END;
+"#;
+
+/// Persist the pending-rebuild marker before a maintenance `VACUUM` can renumber implicit
+/// rowids. The marker is cleared only by the transactional rebuild that follows.
+pub(crate) fn mark_search_rebuild_pending(conn: &Connection) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "INSERT INTO search_state (singleton, rebuild_pending) VALUES (1, 1) \
+         ON CONFLICT(singleton) DO UPDATE SET rebuild_pending = 1",
+        [],
+    )?;
+    Ok(())
+}
+
+/// Rebuild all three FTS5 indexes inside the caller's transaction. `message_search` is
+/// cleared and repopulated only from `visibility = 'space'` rows so an Inbox-only message
+/// can never enter the index through a rebuild.
+fn rebuild_search_index(conn: &Connection) -> Result<(), rusqlite::Error> {
+    conn.execute_batch(
+        "INSERT INTO task_search(task_search) VALUES('rebuild'); \
+         INSERT INTO document_search(document_search) VALUES('rebuild'); \
+         INSERT INTO message_search(message_search) VALUES('delete-all'); \
+         INSERT INTO message_search(rowid, markdown) \
+         SELECT rowid, markdown FROM messages WHERE visibility = 'space';",
+    )
+}
+
+/// Rebuild the indexes and clear the pending marker in one transaction. Used after a
+/// maintenance `VACUUM` and when startup recovers an interrupted rebuild.
+pub(crate) fn finish_search_rebuild(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let tx = conn.unchecked_transaction()?;
+    rebuild_search_index(&tx)?;
+    tx.execute(
+        "INSERT INTO search_state (singleton, rebuild_pending) VALUES (1, 0) \
+         ON CONFLICT(singleton) DO UPDATE SET rebuild_pending = 0",
+        [],
+    )?;
+    tx.commit()
+}
+
+/// Complete an interrupted maintenance rebuild recorded by the pending marker before the
+/// Hub serves requests.
+fn recover_pending_search_rebuild(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let pending: i64 = conn.query_row(
+        "SELECT COALESCE((SELECT rebuild_pending FROM search_state WHERE singleton = 1), 0)",
+        [],
+        |row| row.get(0),
+    )?;
+    if pending != 0 {
+        finish_search_rebuild(conn)?;
+    }
+    Ok(())
+}
+
+/// Create and backfill the full-text search index for a database carrying the preceding
+/// schema shape (Tasks, unified `messages`, and `documents` present, FTS tables absent).
+///
+/// Existing Space Chat rows are indexed only when `visibility = 'space'`; `inbox_only`
+/// rows remain outside the index. Reopening an already migrated database is idempotent.
+fn migrate_search_index(conn: &Connection) -> Result<(), rusqlite::Error> {
+    if !table_exists(conn, "tasks")?
+        || !table_exists(conn, "messages")?
+        || !table_exists(conn, "documents")?
+    {
+        return Ok(());
+    }
+    let has_columns = |table: &str, expected: &[&str]| -> Result<bool, rusqlite::Error> {
+        let columns = table_columns(conn, table)?;
+        Ok(expected
+            .iter()
+            .all(|column| columns.iter().any(|present| present == column)))
+    };
+    if !has_columns(
+        "tasks",
+        &[
+            "id",
+            "space_id",
+            "title",
+            "deliverable_result_markdown",
+            "updated_at_ms",
+        ],
+    )? || !has_columns(
+        "messages",
+        &["id", "space_id", "markdown", "visibility", "created_at_ms"],
+    )? || !has_columns(
+        "documents",
+        &["id", "space_id", "markdown", "updated_at_ms"],
+    )? {
+        return Ok(());
+    }
+    let task_missing = !table_exists(conn, "task_search")?;
+    let message_missing = !table_exists(conn, "message_search")?;
+    let document_missing = !table_exists(conn, "document_search")?;
+    let state_missing = !table_exists(conn, "search_state")?;
+    if !task_missing && !message_missing && !document_missing && !state_missing {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(SEARCH_SCHEMA)?;
+    if task_missing {
+        tx.execute_batch(
+            "INSERT INTO task_search(rowid, title, deliverable_result_markdown) \
+             SELECT rowid, title, deliverable_result_markdown FROM tasks;",
+        )?;
+    }
+    if message_missing {
+        tx.execute_batch(
+            "INSERT INTO message_search(rowid, markdown) \
+             SELECT rowid, markdown FROM messages WHERE visibility = 'space';",
+        )?;
+    }
+    if document_missing {
+        tx.execute_batch(
+            "INSERT INTO document_search(rowid, markdown) \
+             SELECT rowid, markdown FROM documents;",
+        )?;
+    }
+    tx.commit()
 }
 
 fn table_exists(conn: &Connection, name: &str) -> Result<bool, rusqlite::Error> {
@@ -507,6 +887,24 @@ fn migration_error(message: String) -> rusqlite::Error {
     )
 }
 
+/// Current metadata-only `task_archives` DDL, also used by the legacy BLOB cutover.
+pub(crate) fn task_archives_ddl(table: &str) -> String {
+    format!(
+        r#"
+CREATE TABLE {table} (
+    task_id           TEXT PRIMARY KEY NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    storage_path      TEXT NOT NULL,
+    compressed_length INTEGER NOT NULL,
+    raw_length        INTEGER NOT NULL,
+    raw_sha256        TEXT NOT NULL,
+    confirmed_at_ms   INTEGER NOT NULL,
+    updated_at_ms     INTEGER NOT NULL,
+    pruned_at_ms      INTEGER
+);
+"#
+    )
+}
+
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS spaces (
     id            TEXT PRIMARY KEY NOT NULL,
@@ -566,6 +964,7 @@ CREATE TABLE IF NOT EXISTS roles (
     description   TEXT NOT NULL DEFAULT '',
     prompt_key    TEXT,
     space_id      TEXT REFERENCES spaces(id),
+    priority      INTEGER NOT NULL DEFAULT 1,
     tags_json     TEXT NOT NULL DEFAULT '[]',
     routing_json  TEXT NOT NULL DEFAULT '{}',
     execution_json TEXT NOT NULL DEFAULT '{}',
@@ -581,6 +980,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     source_task_id         TEXT REFERENCES tasks(id),
     space_id               TEXT NOT NULL REFERENCES spaces(id),
     handle                 TEXT,
+    priority               INTEGER NOT NULL DEFAULT 1 CHECK (priority IN (0, 1, 2)),
     title                  TEXT NOT NULL,
     definition_json        TEXT NOT NULL,
     status                 TEXT,
@@ -596,7 +996,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     updated_at_ms          INTEGER NOT NULL,
     finished_at_ms         INTEGER,
     terminal_at_ms         INTEGER,
-    archived_at_ms         INTEGER
+    archived_at_ms         INTEGER,
+    failure_diagnostic     TEXT
 );
 
 -- One claim per Task, retained until the Worker proves execution is gone (Finish) or
@@ -679,6 +1080,11 @@ CREATE TABLE IF NOT EXISTS task_rounds (
     usage_cache_write_tokens INTEGER,
     usage_reasoning_tokens   INTEGER,
     usage_observed_at_ms     INTEGER,
+    -- Optional tool-call telemetry; NULL on rows from before it was observed.
+    tool_duration_ms         INTEGER CHECK (tool_duration_ms >= 0),
+    tool_call_count          INTEGER CHECK (tool_call_count >= 0),
+    tool_error_count         INTEGER CHECK (tool_error_count >= 0),
+    tool_observed_at_ms      INTEGER,
     PRIMARY KEY (task_id, number),
     CHECK (number > 0)
 );
@@ -700,14 +1106,6 @@ CREATE TABLE IF NOT EXISTS task_activity (
     PRIMARY KEY (task_id, seq)
 );
 
--- Only verified whole archives enter SQLite.
-CREATE TABLE task_archives (
-    task_id TEXT PRIMARY KEY NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-    data BLOB NOT NULL,
-    raw_length INTEGER NOT NULL,
-    raw_sha256 TEXT NOT NULL,
-    confirmed_at_ms INTEGER NOT NULL
-);
 
 -- One row per Artifact of a Task's one Deliverable. Bytes live under
 -- hub/artifacts/{taskId}/{artifactId}; unconfirmed rows are not exposed in Task detail.
@@ -740,6 +1138,7 @@ CREATE TABLE IF NOT EXISTS workers (
     revoked          INTEGER NOT NULL DEFAULT 0,
     approval         TEXT NOT NULL DEFAULT 'pending',
     permission_tier  TEXT NOT NULL DEFAULT 'worker',
+    draining         INTEGER NOT NULL DEFAULT 0 CHECK (draining IN (0, 1)),
     name             TEXT,
     inventory_json   TEXT,
     last_seen_at_ms  INTEGER,
@@ -802,11 +1201,15 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
 CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_task_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_root ON tasks(root_task_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_status_created ON tasks(status, created_at_ms);
+-- The claim and wakeup scans order queued Tasks by priority then FIFO arrival; this index
+-- supplies `(priority DESC, created_at_ms ASC, id ASC)` for one status without sorting.
+CREATE INDEX IF NOT EXISTS idx_tasks_queued_order
+    ON tasks(status, priority DESC, created_at_ms, id);
 CREATE INDEX IF NOT EXISTS idx_tasks_space ON tasks(space_id);
 -- Readable handles are unique per Space only while the Task is non-terminal.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_space_active_handle
     ON tasks(space_id, handle)
-    WHERE handle IS NOT NULL AND status NOT IN ('finished', 'cancelled');
+    WHERE handle IS NOT NULL AND status NOT IN ('finished', 'failed', 'cancelled');
 -- The global Task List and Snapshot page read newest first with no filter; this index
 -- supplies their exact `(created_at_ms DESC, id DESC)` order without a temporary B-tree.
 CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at_ms, id);
@@ -1088,6 +1491,65 @@ CREATE TABLE task_rounds (
         assert!(!second.summary.has_result);
         assert!(second.summary.usage.is_none());
         assert!(second.result.is_none());
+    }
+
+    const PRECEDING_TASK_ROUNDS_DDL: &str = r#"
+CREATE TABLE task_rounds (
+    task_id                  TEXT NOT NULL,
+    number                   INTEGER NOT NULL,
+    started_at_ms            INTEGER NOT NULL,
+    ended_at_ms              INTEGER,
+    settled_received_at_ms   INTEGER,
+    reason                   TEXT,
+    request_id               TEXT,
+    progress_json            TEXT,
+    progress_known_steps     INTEGER NOT NULL DEFAULT 0 CHECK (progress_known_steps >= 0),
+    progress_completed_steps INTEGER NOT NULL DEFAULT 0 CHECK (progress_completed_steps >= 0),
+    progress_observed_at_ms  INTEGER,
+    progress_first_accepted_at_ms INTEGER,
+    progress_received_at_ms  INTEGER,
+    result_text              TEXT,
+    has_result               INTEGER NOT NULL DEFAULT 0 CHECK (has_result IN (0, 1)),
+    result_observed_at_ms    INTEGER,
+    has_usage                INTEGER NOT NULL DEFAULT 0 CHECK (has_usage IN (0, 1)),
+    usage_input_tokens       INTEGER,
+    usage_output_tokens      INTEGER,
+    usage_cache_read_tokens  INTEGER,
+    usage_cache_write_tokens INTEGER,
+    usage_reasoning_tokens   INTEGER,
+    usage_observed_at_ms     INTEGER,
+    PRIMARY KEY (task_id, number),
+    CHECK (number > 0)
+);
+"#;
+
+    #[test]
+    fn the_preceding_round_schema_gains_nullable_tool_metric_columns() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(PRECEDING_TASK_ROUNDS_DDL).unwrap();
+        let id = protocol::TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
+        conn.execute(
+            "INSERT INTO task_rounds (task_id, number, started_at_ms, ended_at_ms, reason, \
+             has_result, result_text) VALUES (?1, 1, 100, 300, 'idle', 1, 'done')",
+            params![id.as_str()],
+        )
+        .unwrap();
+
+        initialize(&conn, false).unwrap();
+        let columns = task_round_columns(&conn).unwrap();
+        for expected in ROUND_TOOL_METRIC_COLUMNS {
+            assert!(
+                columns.iter().any(|column| column == expected),
+                "missing migrated column {expected}: {columns:?}"
+            );
+        }
+        let row = crate::rounds::load_round(&conn, &id, 1).unwrap();
+        assert_eq!(row.tool_duration_ms, None);
+        assert_eq!(row.tool_call_count, None);
+        assert_eq!(row.tool_error_count, None);
+        assert_eq!(row.result_text.as_deref(), Some("done"));
+        // Reopening a migrated database is idempotent.
+        initialize(&conn, false).unwrap();
     }
 
     const TASKS_DDL: &str = r#"
@@ -1373,5 +1835,322 @@ CREATE TABLE inbox_answers (
                 .unwrap();
             assert_eq!(kept.as_deref(), usage);
         }
+    }
+
+    const PRECEDING_PRIORITY_DDL: &str = r#"
+CREATE TABLE spaces (
+    id            TEXT PRIMARY KEY NOT NULL,
+    name          TEXT NOT NULL,
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+INSERT INTO spaces (id, name, created_at_ms, updated_at_ms)
+VALUES ('general', 'General', 1, 1);
+CREATE TABLE tasks (
+    id                     TEXT PRIMARY KEY NOT NULL,
+    parent_task_id         TEXT,
+    root_task_id           TEXT NOT NULL,
+    depth                  INTEGER NOT NULL,
+    source_task_id         TEXT REFERENCES tasks(id),
+    space_id               TEXT NOT NULL REFERENCES spaces(id),
+    handle                 TEXT,
+    title                  TEXT NOT NULL,
+    definition_json        TEXT NOT NULL,
+    status                 TEXT,
+    owner_worker_id        TEXT,
+    created_by_worker_id   TEXT,
+    cancel_state           TEXT,
+    cancel_reason          TEXT,
+    deliverable_result_markdown TEXT,
+    deliverable_result_sha256 TEXT,
+    deliverable_result_observed_at_ms INTEGER,
+    deliverable_result_recorded_at_ms INTEGER,
+    created_at_ms          INTEGER NOT NULL,
+    updated_at_ms          INTEGER NOT NULL,
+    finished_at_ms         INTEGER,
+    terminal_at_ms         INTEGER,
+    archived_at_ms         INTEGER
+);
+CREATE TABLE roles (
+    name          TEXT PRIMARY KEY NOT NULL,
+    description   TEXT NOT NULL DEFAULT '',
+    prompt_key    TEXT,
+    space_id      TEXT REFERENCES spaces(id),
+    tags_json     TEXT NOT NULL DEFAULT '[]',
+    routing_json  TEXT NOT NULL DEFAULT '{}',
+    execution_json TEXT NOT NULL DEFAULT '{}',
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+"#;
+
+    /// A database at the immediately preceding Tasks/`roles` shape (with `handle`, without
+    /// `priority`) gains both `priority` columns in one transaction, defaulting existing
+    /// rows to `normal` (rank 1), and reopens idempotently.
+    #[test]
+    fn the_preceding_tasks_and_roles_gain_priority_columns_with_normal_default() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(PRECEDING_PRIORITY_DDL).unwrap();
+        conn.execute(
+            "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
+             status, created_at_ms, updated_at_ms) \
+             VALUES ('ABCDEFGHJKMNPQRS', 'ABCDEFGHJKMNPQRS', 1, 'general', 'old', \
+             '{\"prompt\":\"p\"}', 'queued', 1, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO roles (name, description, created_at_ms, updated_at_ms) \
+             VALUES ('reviewer', '', 1, 1)",
+            [],
+        )
+        .unwrap();
+
+        initialize(&conn, false).unwrap();
+        let columns = table_columns(&conn, "tasks").unwrap();
+        assert!(
+            columns.iter().any(|column| column == "priority"),
+            "{columns:?}"
+        );
+        let roles_columns = table_columns(&conn, "roles").unwrap();
+        assert!(
+            roles_columns.iter().any(|column| column == "priority"),
+            "{roles_columns:?}"
+        );
+        let task_rank: i64 = conn
+            .query_row(
+                "SELECT priority FROM tasks WHERE id = 'ABCDEFGHJKMNPQRS'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(task_rank, 1, "existing Tasks default to normal");
+        let role_rank: i64 = conn
+            .query_row(
+                "SELECT priority FROM roles WHERE name = 'reviewer'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(role_rank, 1, "existing Roles default to normal");
+        let queued_index: Option<String> = conn
+            .query_row(
+                "SELECT sql FROM sqlite_schema WHERE type = 'index' \
+                 AND name = 'idx_tasks_queued_order'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert!(
+            queued_index
+                .as_deref()
+                .is_some_and(|sql| sql.contains("priority DESC")),
+            "the migrated database gains the claim-order index: {queued_index:?}"
+        );
+
+        // Reopening an already migrated database is idempotent.
+        initialize(&conn, false).unwrap();
+    }
+
+    #[test]
+    fn the_preceding_schema_backfills_the_search_index_and_reopens_idempotently() {
+        let conn = Connection::open_in_memory().unwrap();
+        initialize(&conn, false).unwrap();
+        conn.execute(
+            "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
+             status, created_at_ms, updated_at_ms) \
+             VALUES ('ABCDEFGHJKMNPQRS', 'ABCDEFGHJKMNPQRS', 1, 'general', 'Legacy task title', \
+             '{}', 'queued', 1, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (id, space_id, sender_kind, markdown, in_inbox, visibility, \
+             created_at_ms) VALUES ('msg_00000000000000000000000000000001', 'general', 'admin', \
+             'Legacy space message', 0, 'space', 2)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (id, space_id, sender_kind, markdown, in_inbox, visibility, \
+             created_at_ms) VALUES ('msg_00000000000000000000000000000002', 'general', 'admin', \
+             'Hidden inbox term', 1, 'inbox_only', 3)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO documents (id, space_id, markdown, revision, updated_by_kind, \
+             updated_at_ms) VALUES ('hub:memory', NULL, 'Legacy hub document', 1, 'admin', 4)",
+            [],
+        )
+        .unwrap();
+
+        // Remove the search index to model the immediately preceding database shape.
+        conn.execute_batch(
+            "DROP TRIGGER task_search_ai; DROP TRIGGER task_search_ad; DROP TRIGGER task_search_au; \
+             DROP TRIGGER message_search_ai; DROP TRIGGER message_search_ad; \
+             DROP TRIGGER message_search_au; DROP TRIGGER document_search_ai; \
+             DROP TRIGGER document_search_ad; DROP TRIGGER document_search_au; \
+             DROP TABLE task_search; DROP TABLE message_search; DROP TABLE document_search;",
+        )
+        .unwrap();
+
+        initialize(&conn, false).unwrap();
+        let count = |table: &str, term: &str| -> i64 {
+            conn.query_row(
+                &format!("SELECT COUNT(*) FROM {table} WHERE {table} MATCH '{term}'"),
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(count("task_search", "legacy"), 1);
+        assert_eq!(count("message_search", "legacy"), 1);
+        assert_eq!(count("message_search", "hidden"), 0);
+        assert_eq!(count("document_search", "legacy"), 1);
+
+        // The recreated triggers keep indexing subsequent writes, and reopening is idempotent.
+        conn.execute(
+            "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
+             status, created_at_ms, updated_at_ms) \
+             VALUES ('ABCDEFGHJKMNPQRT', 'ABCDEFGHJKMNPQRT', 1, 'general', 'Fresh trigger title', \
+             '{}', 'queued', 5, 5)",
+            [],
+        )
+        .unwrap();
+        assert_eq!(count("task_search", "trigger"), 1);
+        initialize(&conn, false).unwrap();
+        assert_eq!(count("task_search", "legacy"), 1);
+        assert_eq!(count("task_search", "trigger"), 1);
+    }
+
+    #[test]
+    fn a_pending_search_rebuild_recovers_rowids_and_filters_inbox_only_on_initialize() {
+        let conn = Connection::open_in_memory().unwrap();
+        initialize(&conn, false).unwrap();
+        conn.execute(
+            "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
+             status, created_at_ms, updated_at_ms) \
+             VALUES ('ABCDEFGHJKMNPQRS', 'ABCDEFGHJKMNPQRS', 1, 'general', 'Recovery task', \
+             '{}', 'queued', 1, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (id, space_id, sender_kind, markdown, in_inbox, visibility, \
+             created_at_ms) VALUES ('msg_00000000000000000000000000000001', 'general', 'admin', \
+             'Recovery visible message', 0, 'space', 2)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (id, space_id, sender_kind, markdown, in_inbox, visibility, \
+             created_at_ms) VALUES ('msg_00000000000000000000000000000002', 'general', 'admin', \
+             'Recovery inboxonly message', 1, 'inbox_only', 3)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO documents (id, space_id, markdown, revision, updated_by_kind, \
+             updated_at_ms) VALUES ('hub:memory', NULL, 'Recovery document', 1, 'admin', 4)",
+            [],
+        )
+        .unwrap();
+
+        // Simulate a crash after VACUUM renumbered implicit rowids: move content rowids
+        // without firing the search triggers, leak inbox_only tokens into message_search,
+        // and persist the pending-rebuild marker.
+        conn.execute_batch(
+            "UPDATE tasks SET rowid = rowid + 10; \
+             UPDATE messages SET rowid = rowid + 10; \
+             UPDATE documents SET rowid = rowid + 10; \
+             INSERT INTO message_search(rowid, markdown) \
+                 SELECT rowid, markdown FROM messages WHERE visibility = 'inbox_only'; \
+             UPDATE search_state SET rebuild_pending = 1;",
+        )
+        .unwrap();
+        let leaked: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM message_search WHERE message_search MATCH 'inboxonly'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(leaked, 1, "fixture must leak inbox_only into the FTS index");
+        let misaligned: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM task_search JOIN tasks t ON t.rowid = task_search.rowid \
+                 WHERE task_search MATCH 'Recovery'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(misaligned, 0, "fixture must start with rowid misalignment");
+
+        // Hub initialization completes the pending rebuild before serving requests.
+        initialize(&conn, false).unwrap();
+        let pending: i64 = conn
+            .query_row(
+                "SELECT rebuild_pending FROM search_state WHERE singleton = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(pending, 0);
+        let leaked_after: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM message_search WHERE message_search MATCH 'inboxonly'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            leaked_after, 0,
+            "recovery must remove inbox_only tokens from the underlying FTS index"
+        );
+        for (table, content_table, id) in [
+            ("task_search", "tasks", "ABCDEFGHJKMNPQRS"),
+            (
+                "message_search",
+                "messages",
+                "msg_00000000000000000000000000000001",
+            ),
+            ("document_search", "documents", "hub:memory"),
+        ] {
+            let matched: i64 = conn
+                .query_row(
+                    &format!(
+                        "SELECT COUNT(*) FROM {table} JOIN {content_table} c \
+                         ON c.rowid = {table}.rowid \
+                         WHERE {table} MATCH 'Recovery' AND c.id = ?1"
+                    ),
+                    params![id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(matched, 1, "{table} must be aligned after recovery");
+        }
+    }
+
+    #[test]
+    fn the_active_handle_index_is_rebuilt_for_failed_terminals() {
+        let conn = Connection::open_in_memory().unwrap();
+        initialize(&conn, false).unwrap();
+        conn.execute_batch(
+            "DROP INDEX idx_tasks_space_active_handle; \
+             CREATE UNIQUE INDEX idx_tasks_space_active_handle ON tasks(space_id, handle) \
+             WHERE handle IS NOT NULL AND status NOT IN ('finished', 'cancelled');",
+        )
+        .unwrap();
+        initialize(&conn, false).unwrap();
+        let sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_schema WHERE type = 'index' AND name = 'idx_tasks_space_active_handle'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(sql.contains("failed"), "{sql}");
     }
 }

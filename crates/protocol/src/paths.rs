@@ -68,6 +68,11 @@ pub struct MyrletHome {
 }
 
 impl MyrletHome {
+    /// The resolved `MYRLET_HOME` root directory.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// Resolve from an explicit override, else `MYRLET_HOME`. The root must be
     /// absolute, free of `..`, outside a Git checkout, unsymlinked, and a directory.
     pub fn resolve(override_root: Option<&Path>) -> Result<Self, PathError> {
@@ -122,6 +127,8 @@ impl MyrletHome {
         hub_admin_socket => "hub"."admin.sock";
         /// `hub/artifacts/` (mode `0700`): one directory per Task holding confirmed Artifacts.
         hub_artifacts_dir => "hub"."artifacts";
+        /// `hub/archives/` (mode `0700`): one verified compressed archive file per Task.
+        hub_archives_dir => "hub"."archives";
         /// `worker/`.
         worker_dir => "worker";
         /// `worker/worker.yaml`.

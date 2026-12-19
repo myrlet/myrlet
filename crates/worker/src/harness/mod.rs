@@ -21,6 +21,7 @@
 
 use protocol::ExecutorKind;
 
+pub(crate) mod acp;
 pub(crate) mod claude;
 pub(crate) mod codec;
 pub(crate) mod codex;
@@ -67,6 +68,7 @@ pub enum HarnessKind {
     Claude,
     Codex,
     Pi,
+    Acp,
 }
 
 impl HarnessKind {
@@ -77,6 +79,7 @@ impl HarnessKind {
             ExecutorKind::Claude => Some(Self::Claude),
             ExecutorKind::Codex => Some(Self::Codex),
             ExecutorKind::Pi => Some(Self::Pi),
+            ExecutorKind::Acp => Some(Self::Acp),
             ExecutorKind::Process => None,
         }
     }
@@ -87,6 +90,7 @@ impl HarnessKind {
             Self::Claude => ExecutorKind::Claude,
             Self::Codex => ExecutorKind::Codex,
             Self::Pi => ExecutorKind::Pi,
+            Self::Acp => ExecutorKind::Acp,
         }
     }
 
@@ -101,6 +105,7 @@ impl HarnessKind {
             Self::Claude => claude::harness(),
             Self::Codex => codex::harness(),
             Self::Pi => pi::harness(),
+            Self::Acp => acp::harness(),
         }
     }
 }
@@ -145,10 +150,25 @@ pub enum Handshake {
     AppServer,
     /// One `get_state` query whose reply names the native Session and model (Pi).
     QueryState,
+    /// ACP `initialize` → `session/new` (and `session/set_model` when a model is requested).
+    Acp,
 }
 
-/// Resolve `kind`'s launch arguments, with the requested model where it takes one.
+/// Resolve `kind`'s fixed launch arguments, with the requested model where it takes one.
 pub fn launch_args(kind: HarnessKind, model: Option<&str>) -> Vec<String> {
+    launch_args_with(kind, &[], model)
+}
+
+/// Resolve `kind`'s launch arguments. ACP takes the operator-configured `args` from
+/// `worker.yaml`; every other Harness keeps its fixed documented invocation.
+pub fn launch_args_with(
+    kind: HarnessKind,
+    configured: &[String],
+    model: Option<&str>,
+) -> Vec<String> {
+    if kind == HarnessKind::Acp {
+        return configured.to_vec();
+    }
     let harness = kind.harness();
     let mut args: Vec<String> = harness
         .launch
@@ -169,7 +189,12 @@ mod tests {
 
     #[test]
     fn executor_and_harness_kinds_map_both_ways() {
-        for kind in [HarnessKind::Claude, HarnessKind::Codex, HarnessKind::Pi] {
+        for kind in [
+            HarnessKind::Claude,
+            HarnessKind::Codex,
+            HarnessKind::Pi,
+            HarnessKind::Acp,
+        ] {
             assert_eq!(HarnessKind::for_kind(kind.executor_kind()), Some(kind));
         }
         assert_eq!(HarnessKind::for_kind(ExecutorKind::Process), None);

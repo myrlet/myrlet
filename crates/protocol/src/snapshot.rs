@@ -8,7 +8,7 @@ use crate::inventory::ExecutorKind;
 use crate::inventory::WorkerInventory;
 use crate::metrics::WorkerMetricsSummary;
 use crate::round::RoundStats;
-use crate::task::{BlockingDependency, CancelState, SubtreeCounts};
+use crate::task::{BlockingDependency, CancelState, SubtreeCounts, TaskPriority};
 use crate::trust::{PermissionTier, WorkerApprovalStatus};
 
 /// One Worker as it appears in the Global Snapshot and the Worker list.
@@ -26,6 +26,8 @@ pub struct SnapshotWorker {
     pub approval: WorkerApprovalStatus,
     /// Server-controlled tier of this Worker principal; never supplied by the client.
     pub permission_tier: PermissionTier,
+    /// Hub-stored operational switch: while `true` this Worker claims no new Tasks.
+    pub draining: bool,
     pub last_seen_at_ms: Option<i64>,
     /// Tasks this Worker currently claims and that are not yet terminal.
     pub active_tasks: u64,
@@ -42,9 +44,9 @@ pub struct SnapshotWorker {
 }
 
 impl SnapshotWorker {
-    /// Approved and unrevoked, regardless of connectivity.
+    /// Approved, unrevoked, and not draining, regardless of connectivity.
     pub fn is_schedulable(&self) -> bool {
-        !self.revoked && self.approval == WorkerApprovalStatus::Approved
+        !self.revoked && self.approval == WorkerApprovalStatus::Approved && !self.draining
     }
 
     /// Whether this Worker may receive new work right now: schedulable and online.
@@ -68,6 +70,9 @@ pub struct SnapshotTaskSummary {
     #[serde(default)]
     pub blocked_by: Vec<BlockingDependency>,
     pub space_id: SpaceId,
+    /// Claim ordering priority, always present on a summary.
+    #[serde(default)]
+    pub priority: TaskPriority,
     pub title: String,
     #[serde(flatten)]
     pub state: crate::TaskState,
@@ -113,13 +118,43 @@ pub struct GlobalSnapshot {
     pub tasks: Vec<SnapshotTaskSummary>,
 }
 
-/// One invalidation hint on the Hub SSE event stream.
+/// One invalidation hint produced by the store or Hub.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HubEventEnvelope {
     pub kind: String,
     pub created_at_ms: i64,
     pub payload: Value,
+}
+
+/// Wire kind of the explicit resynchronization hint on the Hub event stream.
+pub const EVENT_RESYNC_REQUIRED: &str = "resyncRequired";
+
+/// One positioned event delivered on the Hub SSE event stream.
+///
+/// `event_seq` increases monotonically within one Hub process; `epoch_id` changes whenever
+/// the Hub restarts, so a client can tell a replay cursor apart from a new stream epoch.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubStreamEvent {
+    pub kind: String,
+    pub created_at_ms: i64,
+    pub payload: Value,
+    pub event_seq: u64,
+    pub epoch_id: String,
+}
+
+impl HubStreamEvent {
+    /// Wrap one event with its stream position.
+    pub fn new(envelope: HubEventEnvelope, event_seq: u64, epoch_id: String) -> Self {
+        Self {
+            kind: envelope.kind,
+            created_at_ms: envelope.created_at_ms,
+            payload: envelope.payload,
+            event_seq,
+            epoch_id,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -133,6 +168,7 @@ mod tests {
             revoked: false,
             approval: WorkerApprovalStatus::Approved,
             permission_tier: PermissionTier::Worker,
+            draining: false,
             last_seen_at_ms: None,
             active_tasks: 1,
             inventory: Some(WorkerInventory {
@@ -163,6 +199,7 @@ mod tests {
         );
         assert_eq!(value["workers"][0]["approval"], "approved");
         assert_eq!(value["workers"][0]["permissionTier"], "worker");
+        assert_eq!(value["workers"][0]["draining"], false);
         assert_eq!(value["workers"][0]["activeTasks"], 1);
         assert_eq!(value["workers"][0]["inventory"]["slots"], 4);
         assert_eq!(value["workers"][0]["unknownCapabilities"][0], "gone");
@@ -183,6 +220,7 @@ mod tests {
             dependencies: Vec::new(),
             blocked_by: Vec::new(),
             space_id: SpaceId::new("general"),
+            priority: crate::TaskPriority::Normal,
             title: "t".into(),
             state: crate::TaskState::Execution(crate::TaskStatus::Running),
             created_at_ms: 1,
@@ -235,6 +273,28 @@ mod tests {
         assert_eq!(value["payload"]["taskId"], "ABCDEFGHJKMNPQRS");
         assert_eq!(
             serde_json::from_value::<HubEventEnvelope>(value).unwrap(),
+            event
+        );
+    }
+
+    #[test]
+    fn stream_event_adds_event_seq_and_epoch_id_to_the_wire_shape() {
+        let event = HubStreamEvent::new(
+            HubEventEnvelope {
+                kind: "task.updated".into(),
+                created_at_ms: 1_764_070_000_900,
+                payload: serde_json::json!({ "taskId": "ABCDEFGHJKMNPQRS" }),
+            },
+            7,
+            "epoch-1".into(),
+        );
+        let value = serde_json::to_value(&event).unwrap();
+        assert_eq!(value["kind"], "task.updated");
+        assert_eq!(value["createdAtMs"], 1_764_070_000_900_i64);
+        assert_eq!(value["eventSeq"], 7);
+        assert_eq!(value["epochId"], "epoch-1");
+        assert_eq!(
+            serde_json::from_value::<HubStreamEvent>(value).unwrap(),
             event
         );
     }

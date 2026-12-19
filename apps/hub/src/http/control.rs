@@ -67,7 +67,7 @@ fn invalid_request(error: ControlRequestError) -> ApiError {
 }
 
 /// Interrupt is accepted only for `running` (relayed) or `idle` (idempotent no-op);
-/// `starting`, `draft`, `queued`, `held`, `closing`, `finished`, and `cancelled` reject with
+/// `starting`, `draft`, `queued`, `held`, `closing`, `finished`, `failed`, and `cancelled` reject with
 /// `409 InvalidTransition`.
 fn interrupt_state(target: &ControlTarget) -> Result<(), ApiError> {
     match target.status {
@@ -261,6 +261,7 @@ mod tests {
             TaskStatus::Draft,
             TaskStatus::Held,
             TaskStatus::Finished,
+            TaskStatus::Failed,
             TaskStatus::Cancelled,
         ] {
             assert_eq!(
@@ -303,6 +304,7 @@ mod tests {
             TaskStatus::Queued,
             TaskStatus::Closing,
             TaskStatus::Finished,
+            TaskStatus::Failed,
             TaskStatus::Cancelled,
         ] {
             assert!(interrupt_state(&target(status, Some(ExecutorKind::Codex))).is_err());

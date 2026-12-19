@@ -251,6 +251,8 @@ fn layout_and_task_directory_paths_match_contract() {
         (home.hub_config(), "hub/hub.yaml"),
         (home.hub_database(), "hub/hub.sqlite"),
         (home.hub_lock(), "hub/hub.lock"),
+        (home.hub_artifacts_dir(), "hub/artifacts"),
+        (home.hub_archives_dir(), "hub/archives"),
         (home.worker_dir(), "worker"),
         (home.worker_config(), "worker/worker.yaml"),
         (home.worker_credentials(), "worker/credentials.json"),

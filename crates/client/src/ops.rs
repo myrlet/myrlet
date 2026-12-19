@@ -4,10 +4,10 @@ use std::fmt;
 
 use protocol::{
     ActivityPage, CancelTaskRequest, GlobalSnapshot, HealthResponse, PendingTaskUpdate,
-    RoundDetail, RoundPage, StatsResponse, TakeOwnershipRequest, TaskArchiveFilter,
+    RoundDetail, RoundPage, SpaceId, StatsResponse, TakeOwnershipRequest, TaskArchiveFilter,
     TaskBundleImportRequest, TaskBundleImportResponse, TaskDefinition, TaskEligibility, TaskId,
     TaskListQuery, TaskListResponse, TaskReadResponse, TaskReceipt, TaskTreeDirection,
-    TaskTreeResponse, TriggerTaskRequest, TriggerTaskResponse,
+    TaskTreeResponse, TriggerTaskRequest, TriggerTaskResponse, UsageStatsResponse,
 };
 use serde::de::DeserializeOwned;
 use tokio::io::AsyncWriteExt;
@@ -18,6 +18,7 @@ use crate::transport;
 use crate::wire::encode_json;
 
 /// Authenticated Hub client. `Debug` never reveals the bearer credential.
+#[derive(Clone)]
 pub struct Client {
     pub(crate) base_url: String,
     pub(crate) bearer: String,
@@ -62,6 +63,20 @@ impl Client {
                 .exchange(reqwest::Method::GET, "/v1/health", false, None, None)
                 .await?,
         )
+    }
+
+    /// Unauthenticated liveness probe with round-trip latency and the Hub's `Date`
+    /// header (`GET /v1/health`).
+    pub async fn health_probe(&self) -> Result<HealthProbe, ClientError> {
+        let url = format!("{}/v1/health", self.base_url);
+        let probe =
+            transport::probe(&self.http, &url, |status| (200..300).contains(&status)).await?;
+        let health: HealthResponse = decode_direct(&probe.body)?;
+        Ok(HealthProbe {
+            status: health.status,
+            latency_ms: probe.latency_ms,
+            server_time_ms: probe.server_time_ms,
+        })
     }
 
     /// Consistent cluster read (`GET /v1/snapshot`).
@@ -111,6 +126,31 @@ impl Client {
     /// Read the Hub operations overview (`GET /v1/stats`).
     pub async fn stats(&self) -> Result<StatsResponse, ClientError> {
         decode_direct(&self.get("/v1/stats").await?)
+    }
+
+    /// Read usage and latency analytics (`GET /v1/stats/usage`).
+    ///
+    /// `space_id` restricts the Task cohort to one Space; `since` is the raw duration
+    /// (for example `24h`) or RFC3339 timestamp the Hub resolves against its own clock.
+    pub async fn stats_usage(
+        &self,
+        space_id: Option<&SpaceId>,
+        since: Option<&str>,
+    ) -> Result<UsageStatsResponse, ClientError> {
+        let mut pairs = url::form_urlencoded::Serializer::new(String::new());
+        if let Some(space_id) = space_id {
+            pairs.append_pair("spaceId", space_id.as_str());
+        }
+        if let Some(since) = since {
+            pairs.append_pair("since", since);
+        }
+        let query = pairs.finish();
+        let path = if query.is_empty() {
+            "/v1/stats/usage".to_owned()
+        } else {
+            format!("/v1/stats/usage?{query}")
+        };
+        decode_direct(&self.get(&path).await?)
     }
 
     /// Submit one Task, authorizing it for execution (`POST /v1/tasks`).
@@ -396,9 +436,20 @@ impl Client {
         .await
     }
 
-    /// Open a live subscription before refreshing the snapshot.
-    pub async fn open_events(&self) -> Result<EventStream, ClientError> {
-        let url = format!("{}/v1/events", self.base_url);
+    /// Open a live subscription, optionally resuming after a previously observed
+    /// `event_seq` within the same `epoch`.
+    pub async fn open_events(
+        &self,
+        after_event: Option<u64>,
+        epoch: Option<&str>,
+    ) -> Result<EventStream, ClientError> {
+        let mut url = format!("{}/v1/events", self.base_url);
+        if let Some(after_event) = after_event {
+            url.push_str(&format!("?after_event={after_event}"));
+            if let Some(epoch) = epoch {
+                url.push_str(&format!("&epoch={}", encode_query_value(epoch)));
+            }
+        }
         transport::open_sse(&self.http, &url, &self.bearer).await
     }
 
@@ -417,6 +468,17 @@ impl Client {
     }
 }
 
+/// One unauthenticated Hub liveness observation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HealthProbe {
+    /// Hub-reported liveness status (`"ok"`).
+    pub status: String,
+    /// End-to-end round-trip time for the probe, in milliseconds.
+    pub latency_ms: u64,
+    /// The Hub response `Date` header parsed to Unix milliseconds, when present.
+    pub server_time_ms: Option<i64>,
+}
+
 /// Single-pass JSON decode into a canonical DTO (never routes through `serde_json::Value`).
 pub(crate) fn decode_direct<R: DeserializeOwned>(body: &[u8]) -> Result<R, ClientError> {
     serde_json::from_slice(body).map_err(|error| ClientError::Decode(error.to_string()))
@@ -429,6 +491,11 @@ pub(crate) fn decode_direct<R: DeserializeOwned>(body: &[u8]) -> Result<R, Clien
 /// A rejected value is never echoed back.
 pub(crate) fn invalid_id() -> ClientError {
     ClientError::InvalidArgument("the value is not a canonical identifier for its kind".to_string())
+}
+
+/// Percent-encode one query value for interpolation into a Hub URL.
+fn encode_query_value(value: &str) -> String {
+    url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
 }
 
 /// Require an absolute `http(s)` Hub URL with no query or fragment; trailing `/` is trimmed.

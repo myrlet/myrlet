@@ -79,14 +79,17 @@ myrlet --json show '<task-id>'
 | 逻辑分组 | `--space <id>`（默认 `general`） |
 | 必需环境 | `--capability <name>`（来自 Hub capability 列表） |
 | 结构化上下文 | `--input <json>`、`--expected-output <json>`、`--ref <text>` |
-| 软路由 | `--preferred-executor-kind claude\|codex\|pi\|process` |
+| 软路由 | `--preferred-executor-kind claude\|codex\|pi\|acp\|process`、`--preferred-executor-name <name>` |
 | Harness 模型 | `--preferred-model <model>`（省略则使用 Harness 默认值） |
 | 结束策略 | `--completion-policy auto\|manual` |
+| 领取优先级 | `--priority high\|normal\|low`（默认 `normal`） |
 | 完整定义文件 | `--file task.json` |
 
-`--preferred-model` 会原样传给运行该任务的 Harness。Worker 清单会公布每个 Executor 由操作者维护的模型列表，但该列表仅供参考：未公布的显式值仍会被接受，也不会针对已公布列表进行回退或验证。用 `myrlet show worker:<worker-id>` 检查 Worker（添加 `--json` 可获得相同清单的结构化数据）。
+`--preferred-model` 会原样传给运行该任务的 Harness。Worker 清单会公布每个 Executor 由操作者维护的模型列表，但该列表仅供参考：未公布的显式值仍会被接受，也不会针对已公布列表进行验证。当 Worker 配置多个具名 `acp` 实例时，`--preferred-executor-name` 可按精确别名选择实例，或按已公布模型的精确匹配优先选择该实例；否则按声明顺序选择。用 `myrlet show worker:<worker-id>` 检查 Worker（添加 `--json` 可获得相同清单的结构化数据）。
 
 为新请求使用新的幂等键。用相同键重复完全相同的请求会返回原始回执；不同调用者复用该键会执行自己的操作。任务写操作打印回执（`id`、`status`、`ownerWorkerId`），而不是任务本身；用 `show` 读取当前状态。
+
+就绪任务中，优先级更高的会先被唤醒和领取；同一优先级保持先进先出的到达顺序。优先级绝不凌驾于依赖就绪之上：`held` 任务无论优先级如何都不可领取，已领取的任务也不会被抢占。没有优先级老化或防饿死保证。`list tasks` 与 `show` 会展示优先级；参见[任务优先级](../../architecture/task-model.md#task-priority)。
 
 ## 跨 Round 继续同一份工作
 
@@ -125,13 +128,65 @@ myrlet --json submit \
 
 **目标：** 把最多 100 个相关任务作为一个原子事务提交。
 
-Bundle 原子地提交最多 100 个任务，并解析 bundle 内的 `clientRef` 父级和同级引用：
+`myrlet import --file <bundle>` 接受 JSON Task Bundle 或 YAML 模板（`.yaml`/`.yml`）。每个
+条目可以使用 Hub 上已存储的
+[Role](../../architecture/collaboration.md#roles-and-readable-handles) 提供默认值、设置可读
+`handle`，并用 `dependsOn`（`finished`）或 `dependsOnIdle`（`idle`）声明 bundle 内依赖。
+依赖值可以是同一文件内的 `clientRef` 或 `@handle`：
 
-```bash
-myrlet --json import --file bundle.json --idempotency-key release-42-bundle-1
+```yaml
+tasks:
+  - clientRef: build
+    handle: build
+    title: Build {version}
+    prompt: Build and test release {version}.
+
+  - clientRef: verify
+    handle: verify
+    title: Verify {version}
+    prompt: Verify release {{version}}.
+    dependsOn: '@build'
+
+  - clientRef: gate
+    handle: gate
+    title: Release gate
+    prompt: Approve release {version}.
+
+  - clientRef: publish
+    handle: publish
+    role: release
+    spaceId: general
+    title: Publish {version}
+    prompt: Publish the verified build.
+    dependsOn: verify
+    dependsOnIdle: '@gate'
 ```
 
-该事务应用相同的就绪规则。事务后所有依赖条件均已满足的任务变为 `queued`；其余保持 `held`。依赖使用结构化的 `{ taskId, condition }` 形式，并保持在同一 Space 内。它绝不选择 Worker 或领取任务。Bundle 细节由 [任务 Bundle 导入](../../architecture/task-model.md#task-bundle-import)定义。
+请把 `release` 替换为 Hub 上已存在的 Role；如果不使用 Role，请删除 `role` 行。`clientRef`
+用于标识模板文件内的条目，`handle` 则是创建在 Hub 上的可读 Task handle。条目字段会覆盖
+Role 默认值，因此这里的显式 `spaceId` 即使在该 Role 默认属于其他 Space 时也会让示例保持在
+同一个 Space 内。
+
+展开变量并检查排序后的计划，不联系 Hub：
+
+```bash
+myrlet import --file release.yaml --var version=1.4.0 --dry-run
+```
+
+`--var` 可重复使用，并替换字符串值中的 `{key}` 和 `{{key}}`。缺少变量时，命令会在提交前
+停止。实际导入时，CLI 会把前置任务排在依赖任务之前，拒绝未解析的本地引用和环，并原子地
+发送 Bundle：
+
+```bash
+myrlet --json import --file release.yaml \
+  --var version=1.4.0 --idempotency-key release-1.4.0-1
+```
+
+该事务应用相同的就绪规则。事务后所有依赖条件均已满足的任务变为 `queued`；其余保持
+`held`。它绝不选择 Worker 或领取任务。`--dry-run` 只检查本地可用信息；它不会解析 Role
+默认值，也不会校验 Hub 上的 Role、Space 或外部 Task ID。完整参数见
+[CLI 参考](../../../skills/myrlet/references/cli.md#task-coordination)，Bundle 行为由
+[任务 Bundle 导入](../../architecture/task-model.md#task-bundle-import)定义。
 
 ## 检查 Task、Round 与阻塞项
 
@@ -150,7 +205,7 @@ myrlet --json activity '<task-id>'  # Task 全局流；按 roundNumber 客户端
 ```
 
 - 当你拥有完整读取权限时，`show` 返回完整任务：定义、`status`、claim、`blockedBy`、`rounds` 统计对象、连接与控制事实（`workerOnline`、`controlAvailable`）、`claimReleasedAtMs`、Task Result、Artifact 元数据、Link、运行记录以及 `activityCount`。Hub 不再存储 Task 级 Progress 或 Usage；两者都从 Round 派生。
-- `rounds` 按 Round 编号升序列出摘要。每个摘要携带 `taskId`、`number`、`startedAtMs`、`endedAtMs`、结算后的 `settledReceivedAtMs`、结算 `reason`、由实时输入开启时的关联 `requestId`、`usage`、`completedSteps`、`knownSteps` 和 `hasResult`。分页有界（默认 20，最大 100），存在更多 Round 时返回 `nextAfter`，用 `--after <number>` 继续。对应 API 路由为 `GET /v1/tasks/{id}/rounds?after=&limit=` 和 `GET /v1/tasks/{id}/rounds/{number}`，由 [Hub API](../../architecture/hub-api.md)定义。
+- `rounds` 按 Round 编号升序列出摘要。每个摘要携带 `taskId`、`number`、`startedAtMs`、`endedAtMs`、结算后的 `settledReceivedAtMs`、结算 `reason`、由实时输入开启时的关联 `requestId`、`usage`、可选的 `toolDurationMs`/`toolCallCount`/`toolErrorCount`、`completedSteps`、`knownSteps` 和 `hasResult`。`rounds` 的人类可读输出还会在已观测时显示工具耗时占比和错误率。分页有界（默认 20，最大 100），存在更多 Round 时返回 `nextAfter`，用 `--after <number>` 继续。对应 API 路由为 `GET /v1/tasks/{id}/rounds?after=&limit=` 和 `GET /v1/tasks/{id}/rounds/{number}`，由 [Hub API](../../architecture/hub-api.md)定义。
 - `show ... --round <number>` 返回单个 Round 详情：其摘要（`hasResult` 表示是否存在 Round Result）以及该 Round 的 Progress 步骤和 Round Result 文本。Round 以 `idle`、`interrupted`、`closed`、`terminated`、`cancelled` 或 `timeout` 原因结束；没有完整输出时 Round Result 可能缺失，且它与 Task Result 相互独立。
 - `tree` 返回有界层级；`eligibility` 解释任务现在是否可领取以及缺少什么。
 - `activity` 读取从 Harness 自身 stdout 投影出的 Task 级 Activity 时间线，从 `seq 0` 开始。条目可能带有 Round 关联（`roundNumber`）和 `parentSeq` 分组。Activity 是单一的 Task 全局有序流，不按 Round 过滤：CLI 的 `activity` 不接受 `--round`，`GET /v1/tasks/{id}/activity?round=<number>` 会以 `400 InvalidInput` 拒绝，调用方按每个条目的 `roundNumber` 客户端过滤。它是尽力而为的：条目可能缺失或迟到，`seq` 可能有空缺，因此绝不是完成的证据。空 stdout 不产生任何条目；任务 Prompt 不是 Activity 条目。完整输出见下文的原始归档。
@@ -181,6 +236,7 @@ myrlet --json activity '<task-id>'  # Task 全局流；按 roundNumber 客户端
 ```bash
 myrlet --json update '<task-id>' --depends-on '<other-id>'
 myrlet --json update '<task-id>' --title 'New title'
+myrlet --json update '<task-id>' --priority high
 myrlet --json update '<task-id>' --capability gpu --capability docker
 myrlet --json update '<task-id>' --clear-capabilities
 myrlet --json update '<task-id>' --clear-preferred-worker
@@ -212,7 +268,7 @@ myrlet --json retry '<task-id>'
 
 **目标：** 引导正在执行的工作，或在 Idle 边界之后开启下一个 Round。
 
-处于 `running` 或 `idle` 的 `claude`、`codex` 或 `pi` 执行会通过其领取 Worker 接受来自 CLI 的实时控制。`process` Executor 没有交互式控制。Web UI 不提供任何实时控制界面；追加的消息会被动出现在 Activity 时间线中。
+处于 `running` 或 `idle` 的 `claude`、`codex`、`pi` 或 `acp` 执行会通过其领取 Worker 接受来自 CLI 的实时控制。`acp` 没有 Steer，因此运行中的 `append` 返回 `unsupported`；`pause`（`session/cancel`）和空闲 `append` 可用。`process` Executor 没有交互式控制。Web UI 不提供任何实时控制界面；追加的消息会被动出现在 Activity 时间线中。
 
 ```bash
 # 引导活动轮次（或在 idle 时开启下一个 Round）
@@ -227,7 +283,7 @@ myrlet --json append '<task-id>' --message 'Address the review findings.' --afte
 
 `append` 打印 `outcome`，以及可选的 `roundNumber`、`startsRound` 和 `reason`，除非 outcome 为 `accepted`，否则以 `1` 退出：
 
-- Round 打开期间，Append 在 Pi、Claude Code 和 Codex 上使用 Harness 原生 Steer，并留在同一个 Round。Round 是交付检查点：只有 Harness 原生前台 turn 完成且没有显式跟踪的活动子 Agent（例如 Claude Code Agent/Subagent 或 Codex 受管子线程）时才结算。普通后台 shell 命令、服务器、测试、tail/watch 监控与通用通知不会让同一个 Round 保持打开；已结算的 Round 与其 Result 不可变，之后真实前台 turn 属于新 Round。受理表示 Harness 已接受 Steer（受理），不表示活动轮次已经消费；必须区分受理与消费，不能把已结束的轮次当成成功注入。没有模式选择，Worker 和 Hub 都不会缓存、重放或主动把运行中的 Steer 降级到之后的轮次；Claude Code 原生的 `priority: "next"` 队列是明确例外：如果活动轮次先结束，它会在同一 Session 和同一 Round 中启动下一个原生轮次。`accepted` 只保证原生受理，不保证消费或开启新 Round；不支持的 Harness 版本会明确返回 unsupported。真正从 Idle 开启新 Round 的消息报告 `startsRound: true` 和预期的 `roundNumber`；已打开 Round 报告 `startsRound: false`。只在请求与 Round 精确匹配时等待，绝不从之前的 idle 推断。
+- Round 打开期间，Append 在 Pi、Claude Code 和 Codex 上使用 Harness 原生 Steer，并留在同一个 Round；ACP Executor 在 turn 活动时返回 `unsupported`。Round 是交付检查点：只有 Harness 原生前台 turn 完成且没有显式跟踪的活动子 Agent（例如 Claude Code Agent/Subagent 或 Codex 受管子线程）时才结算。普通后台 shell 命令、服务器、测试、tail/watch 监控与通用通知不会让同一个 Round 保持打开；已结算的 Round 与其 Result 不可变，之后真实前台 turn 属于新 Round。受理表示 Harness 已接受 Steer（受理），不表示活动轮次已经消费；必须区分受理与消费，不能把已结束的轮次当成成功注入。没有模式选择，Worker 和 Hub 都不会缓存、重放或主动把运行中的 Steer 降级到之后的轮次；Claude Code 原生的 `priority: "next"` 队列是明确例外：如果活动轮次先结束，它会在同一 Session 和同一 Round 中启动下一个原生轮次。`accepted` 只保证原生受理，不保证消费或开启新 Round；不支持的 Harness 版本会明确返回 unsupported。真正从 Idle 开启新 Round 的消息报告 `startsRound: true` 和预期的 `roundNumber`；已打开 Round 报告 `startsRound: false`。只在请求与 Round 精确匹配时等待，绝不从之前的 idle 推断。
 - 已接受的 idle 输入会让任务保持 `idle`，直到实际执行开始；打开下一个 Round 时才直接进入 `running`。被明确拒绝的 idle 输入会让任务保持 `idle` 且不创建 Round，并记录为 claim 的最后被拒请求 ID。
 - `--after-round <n>` 是在串行化的 Worker 驱动内部执行的 compare-and-act 保护，而不仅是 CLI 检查。若运行中的当前 Round 或空闲时最后结算的 Round 不匹配，答复携带原因 `roundMismatch`，不会应用任何内容。
 - `--wait` 等待回执指定的 Round 结算。新 Round 还须匹配本次 `requestId`。执行中追加消息时，当前 Round 保留原来的启动请求。旧的空闲状态不能满足这两种等待。
@@ -246,7 +302,7 @@ myrlet --json append '<task-id>' --message '处理 review 意见。'
 myrlet --json close '<task-id>'
 ```
 
-创建时设置 `execution.completionPolicy: "manual"` 的任务（支持 `claude`、`codex` 和 `pi`；省略时为 `auto`）在每个 Round 结算后保留原 Harness 和 Slot。再次 `append` 会在同一个原生 Session 中作为下一个 Round 运行，之后又回到 `idle`。有权限的 `myrlet close '<task-id>'` 会把任务移到 `closing`：当前 Round 与已接受的后续消息执行完毕，新的 append 被拒绝，打开的 Round 以 `closed` 原因结算，Worker 走正常的清理和 Finish 流程。关闭锁定时已接受但尚未开始的提示仍会在 `closing` 中运行并随后结算，而不会被丢弃。auto 结束策略则直接结算并关闭，不暴露 `idle`。Cancel 仍然立即生效；整个执行的 Timeout 包含 idle 和关闭等待时间，不因 Append 重置。不提供 Task 创建 UI。参见[结束策略契约](../../architecture/task-model.md#execution-completion-policy)。
+创建时设置 `execution.completionPolicy: "manual"` 的任务（支持 `claude`、`codex`、`pi` 和 `acp`；省略时为 `auto`）在每个 Round 结算后保留原 Harness 和 Slot。再次 `append` 会在同一个原生 Session 中作为下一个 Round 运行，之后又回到 `idle`。有权限的 `myrlet close '<task-id>'` 会把任务移到 `closing`：当前 Round 与已接受的后续消息执行完毕，新的 append 被拒绝，打开的 Round 以 `closed` 原因结算，Worker 走正常的清理和 Finish 流程。关闭锁定时已接受但尚未开始的提示仍会在 `closing` 中运行并随后结算，而不会被丢弃。auto 结束策略则直接结算并关闭，不暴露 `idle`。Cancel 仍然立即生效；整个执行的 Timeout 包含 idle 和关闭等待时间，不因 Append 重置。不提供 Task 创建 UI。参见[结束策略契约](../../architecture/task-model.md#execution-completion-policy)。
 
 ## 读取 Round Progress、Round Result 与 Task Result
 
@@ -277,7 +333,7 @@ Worker 会验证并同步两者。Hub 为每个 Round 保留最新 Progress，�
 
 **目标：** 取得确切的 Harness stdout，用于审计或调试。
 
-Worker 把确切的未压缩 Harness stdout 保存为独立的每任务归档，与解析后的 Activity 和本地日志无关。具有完整任务可见性的客户端（Owner、Admin、领取的 Worker 或对任务所在 Space 具有 `read` 的 Worker）可从 `GET /v1/tasks/{id}/archive` 下载它；缺失或未确认的归档为 `404`。Hub 绝不让已确认的归档过期；当 Harness 发出未知或格式错误的记录时，解析结果可能与原始字节不同。原始输出可能包含机密，因此它遵循任务的读取范围，绝不出现于摘要、Snapshot 或相关任务读取中。边界和上传机制由 [Harness 集成 — 原始任务归档](../../architecture/harness-integration.md#raw-task-archive)定义。
+Worker 把确切的未压缩 Harness stdout 保存为独立的每任务归档，与解析后的 Activity 和本地日志无关。具有完整任务可见性的客户端（Owner、Admin、领取的 Worker 或对任务所在 Space 具有 `read` 的 Worker）可从 `GET /v1/tasks/{id}/archive` 下载它；缺失或未确认的归档为 `404`。Hub 默认保留已确认的归档；如果操作者配置了 `archiveRetentionDays`，存储的归档文件字节会在该期限后被清理，元数据仍保留以供审计，下载返回 `404`。当 Harness 发出未知或格式错误的记录时，解析结果可能与原始字节不同。原始输出可能包含机密，因此它遵循任务的读取范围，绝不出现于摘要、Snapshot 或相关任务读取中。边界和上传机制由 [Harness 集成 — 原始任务归档](../../architecture/harness-integration.md#raw-task-archive)定义。
 
 ## 等待某个 Round 或可操作的 Idle
 
@@ -307,14 +363,22 @@ myrlet --json watch --until inbox --after '<inboxCursor>' --timeout 600
 
 # 组合等待：新的任务集合 Round 结算或新的 Inbox 消息
 myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
+
+# 关注等待：只关心高信噪比 Owner 信号（Space Chat @owner/@admin、
+# Inbox 关注消息、新进入 failed 的任务、Worker 掉线/待审批）
+myrlet --json watch --until attention --space '<space-id>' --timeout 600
+
+# 从之前观察到的 eventSeq 续传全局流或等待
+myrlet --json watch --after-event '<eventSeq>' --until attention --space '<space-id>' --timeout 600
 ```
 
-- 默认定向等待只关心终态：`finished` 或 `cancelled`（协调任务为派生的 `finished`）。它不会因 Progress、Activity 或终态以外的状态变化而唤醒。
+- 默认定向等待只关心终态：`finished`、`failed` 或 `cancelled`（协调任务为派生的 `finished`）。它不会因 Progress、Activity 或终态以外的状态变化而唤醒。
 - `--until idle` 等待当前连接证明存在可用的实时控制通道，并把该任务列入其交互式执行。它只使用 `liveTaskIds` 新鲜度数据，绝不使用存储或由心跳推断的执行状态。旧的 idle 采样或陈旧连接绝不满足它。该规则由 [Worker 协议](../../architecture/worker-protocol.md)定义。
 - `--round <n>` 只在该 Round 持久结算后唤醒。它是在读取 Round Result 并决定 Review/Fix 输入之前正确的边界。
 - 省略任务 ID 并结合 `--until idle`、`--until settled` 或 `--round <n>` 时，每轮都会重新读取可见的非归档任务集合，因此等待开始后创建或变化的任务也会纳入。`--until settled` 以第一次成功读取的集合结算基线为准，只在更新的 Round 结算后唤醒；`--round <n>` 在任一可见任务的 Round `n` 持久结算后唤醒。打印决策前会重新权威读取候选任务，SSE 丢失不会隐藏唤醒。集合等待的决策带有 `remaining: []`。
 - `--until inbox` 轮询最新可见 Inbox 页，当存在比 `--after <cursor>`（或第一次成功读取建立的基线）更新的消息时唤醒。其决策带有 `messages` 元数据和 `inboxCursor`；把该 cursor 传给下一次 `--after`。`--until any` 组合任务集合结算基线与收件箱 cursor，在任一新的 Round 结算或新的 Inbox 消息时唤醒，返回 `outcome: "any"`，带有 `terminal` 和/或 `messages`。消息创建、回答和撤回会在 Admin 与 Owner 层级流上发布现有的 `inbox.changed` 失效提示；等待使用权威读取，不依赖 SSE 送达。Admin 与 Owner 层级 Worker 共享收件箱可见性；普通 Worker 层级凭据返回 `403`。这些等待是显式轮询，不会自动唤醒 Agent。
-- 每次等待在重连后都会重读权威状态；SSE 事件只是失效提示。命名目标缺失或无权读取会直接失败。`--timeout` 统一限制定向、集合或 Inbox 等待；超时以 `8` 退出并输出决策对象，不是错误。确切输出与退出规则见 [CLI 参考 — Watch](../../../skills/myrlet/references/cli.md#watch)。
+- `--until attention` 是高信噪比 Owner 等待：显式 `@owner`/`@admin` Space Chat 提及（`--space <id>` 将 Space Chat 限定到一个 Space；省略则轮询所有可见 Space）、新的未读或待回答 decision Inbox 消息、新进入 `failed` 的任务、已批准 Worker 掉线以及新的 pending Worker。常规任务流转和同行闲聊不会唤醒它。返回 outcome `attention`，带有 `terminal`（`failed` 条目）、`messages` 与 `inboxCursor`、`chatMentions` 和 `workers`；第一次成功读取时已存在的 `failed` 任务与 pending Worker 作为基线，不触发唤醒。
+- 每次等待在重连后都会重读权威状态；SSE 事件只是失效提示。每条事件带有单调递增的 `eventSeq` 与 Hub 进程级 `epochId`。全局流以及 `--until attention`、`--until settled`、`--until any` 接受 `--after-event <seq>`，用于重放该游标之后的保留事件（`--json` 输出包含 `eventSeq` 与 `epochId`，续传等待的决策也包含它们）。若游标已被淘汰或 Hub 重启，Hub 返回 `resyncRequired`；全局流会打印新的 Snapshot，等待决策会设置 `resyncRequired: true`，此时必须通过完整读取进行对账。命名目标缺失或无权读取会直接失败。`--timeout` 统一限制定向、集合或 Inbox 等待；超时以 `8` 退出并输出决策对象，不是错误。确切输出与退出规则见 [CLI 参考 — Watch](../../../skills/myrlet/references/cli.md#watch)。
 
 ## Owner 驱动的 Review/Fix 示例
 

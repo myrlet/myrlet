@@ -3,8 +3,10 @@
 use std::{io::Write, process::ExitCode};
 
 pub mod args;
+mod bundle;
 pub mod commands;
 pub mod output;
+mod template;
 
 /// A CLI failure, mapped to a stable process exit code.
 #[derive(Debug)]

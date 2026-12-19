@@ -359,8 +359,13 @@ fn pending_round_facts_keep_the_task_in_the_work_set_after_finish() {
                 request_id: None,
                 result_text: Some("final answer".to_owned()),
                 usage: None,
+                tool_duration_ms: None,
+                tool_call_count: None,
+                tool_error_count: None,
+                tool_observed_at_ms: None,
                 result_pending: true,
                 usage_pending: false,
+                tool_pending: false,
             });
         })
         .unwrap();
@@ -446,4 +451,28 @@ fn restart_replays_the_exact_unacknowledged_settlement_in_order() {
             );
         })
         .unwrap();
+}
+
+#[test]
+fn record_layout_stays_version_three_with_optional_executor_name() {
+    let record = record("TEMN0K82QFM8W604");
+    let value = serde_json::to_value(&record).expect("serialize record");
+    assert_eq!(value["version"], 3);
+    assert!(
+        value.get("executorName").is_none(),
+        "an unnamed Executor keeps the existing optional field absent"
+    );
+
+    // A version-3 record written before named ACP instances still loads unchanged.
+    let decoded: LocalTaskRecord = serde_json::from_value(value.clone()).expect("version 3 record");
+    assert_eq!(decoded.version, 3);
+    assert_eq!(decoded.executor_name, None);
+
+    let mut named = record;
+    named.executor_name = Some("dsh".into());
+    let value = serde_json::to_value(&named).expect("serialize named record");
+    assert_eq!(value["version"], 3);
+    assert_eq!(value["executorName"], "dsh");
+    let decoded: LocalTaskRecord = serde_json::from_value(value).expect("named record");
+    assert_eq!(decoded.executor_name.as_deref(), Some("dsh"));
 }

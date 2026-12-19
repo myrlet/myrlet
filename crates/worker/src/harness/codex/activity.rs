@@ -26,6 +26,7 @@ use crate::activity::{
 };
 
 mod items;
+mod notifications;
 
 pub struct CodexParser {
     /// This execution's thread, pinned at its first observation.
@@ -307,7 +308,7 @@ impl CodexParser {
             // Protocol and environment notices with no Activity kind: the connection status,
             // MCP startup, rate limits, warnings and item-level deltas for tools whose final
             // item already carries the result.
-            other if is_ignored_notification(other) => {}
+            other if notifications::is_ignored(other) => {}
             "item/reasoning/summaryTextDelta"
             | "item/reasoning/summaryPartAdded"
             | "item/reasoning/textDelta" => {}
@@ -460,28 +461,6 @@ fn is_turn_scoped(method: &str) -> bool {
             | "item/agentMessage/delta"
             | "turn/completed"
             | "error"
-    )
-}
-
-/// Connection, environment and protocol notices that carry no Activity kind.
-fn is_ignored_notification(method: &str) -> bool {
-    matches!(
-        method,
-        "thread/status/changed"
-            | "thread/started"
-            | "account/rateLimits/updated"
-            | "warning"
-            | "configWarning"
-            | "deprecationNotice"
-            | "mcpServer/startupStatus/updated"
-            | "remoteControl/status/changed"
-            | "item/commandExecution/outputDelta"
-            | "item/fileChange/outputDelta"
-            | "item/fileChange/patchUpdated"
-            | "item/plan/delta"
-            | "turn/diff/updated"
-            | "turn/plan/updated"
-            | "serverRequest/resolved"
     )
 }
 

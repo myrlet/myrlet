@@ -255,6 +255,32 @@ fn a_completion_without_a_start_stays_visible() {
 }
 
 #[test]
+fn claude_known_environment_and_retry_notices_do_not_become_unknown() {
+    let stream = [
+        json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+        json!({"type":"system","subtype":"api_retry","attempt":1,"max_retries":9,"error_status":429,"error":"rate_limit"}),
+        json!({"type":"system","subtype":"compact_boundary"}),
+        json!({"type":"system","subtype":"permission_denied"}),
+        json!({"type":"system","subtype":"local_command"}),
+        json!({"type":"system","subtype":"informational"}),
+        json!({"type":"system","subtype":"turn_duration","duration_ms":12}),
+        json!({"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}),
+        json!({"type":"auth_status","isAuthenticating":false}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Claude, &stream);
+    assert!(
+        events
+            .iter()
+            .all(|event| !matches!(event.data, p::ActivityData::Unknown(_))),
+        "known notices must not become Unknown Activity: {events:?}"
+    );
+}
+
+#[test]
 fn repeated_unknown_native_types_share_one_item_and_grow_their_count() {
     let stream = [
         json!({"type":"mystery","subtype":"a","payload":1}),
@@ -628,8 +654,15 @@ fn empty_task_notification_results_do_not_close_the_active_turn() {
             )
         })
         .count();
-    assert_eq!(turn_ends, 1, "only the foreground result closes the turn");
-    assert_eq!(facts.end_outcome, Some(p::RunEndOutcome::Completed));
+    assert_eq!(
+        turn_ends, 0,
+        "the plain successful Turn End is filtered from Activity"
+    );
+    assert_eq!(
+        facts.end_outcome,
+        Some(p::RunEndOutcome::Completed),
+        "only the foreground result closes the turn"
+    );
 
     let only_notification = [
         json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),

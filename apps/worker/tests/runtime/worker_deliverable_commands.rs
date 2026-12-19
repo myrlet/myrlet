@@ -601,8 +601,13 @@ async fn commands_capture_the_open_round_and_keep_it_across_retry_and_restart() 
         request_id: None,
         result_text: None,
         usage: None,
+        tool_duration_ms: None,
+        tool_call_count: None,
+        tool_error_count: None,
+        tool_observed_at_ms: None,
         result_pending: false,
         usage_pending: false,
+        tool_pending: false,
     });
     TaskStore::open(home.worker_tasks_dir())
         .expect("store")

@@ -359,6 +359,9 @@ async fn missing_tasks_and_foreign_claims_are_indistinguishable_for_reports() {
                     observed_at_ms: T0,
                     text: Some("x".into()),
                     usage: None,
+                    tool_duration_ms: None,
+                    tool_call_count: None,
+                    tool_error_count: None,
                 },
                 T0,
             )

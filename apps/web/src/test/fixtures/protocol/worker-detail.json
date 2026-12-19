@@ -5,6 +5,7 @@
     "revoked": false,
     "approval": "approved",
     "permissionTier": "owner",
+    "draining": false,
     "lastSeenAtMs": 1797120590000,
     "activeTasks": 1,
     "inventory": {

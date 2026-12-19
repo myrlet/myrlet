@@ -317,8 +317,13 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
         request_id: None,
         result_text: None,
         usage: None,
+        tool_duration_ms: None,
+        tool_call_count: None,
+        tool_error_count: None,
+        tool_observed_at_ms: None,
         result_pending: false,
         usage_pending: false,
+        tool_pending: false,
     });
     record.rounds.push(execution::LocalRound {
         number: 2,
@@ -329,8 +334,13 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
         request_id: None,
         result_text: None,
         usage: None,
+        tool_duration_ms: None,
+        tool_call_count: None,
+        tool_error_count: None,
+        tool_observed_at_ms: None,
         result_pending: false,
         usage_pending: false,
+        tool_pending: false,
     });
     // The last Activity checkpoint happened before Round 1 settled and Round 2 began, so its
     // collector snapshot still has Round 1 open (no end offset) and no Round 2 collector.
@@ -347,8 +357,11 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
                     is_error: None,
                     progress: None,
                     name: "Read".to_owned(),
+                    category: None,
                     input: Some(serde_json::json!({"file_path": "a"})),
                     output: None,
+                    truncated: None,
+                    original_bytes: None,
                 }),
                 round_number: Some(1),
                 source_type: Some("tool_use".to_owned()),
@@ -366,12 +379,16 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
             session_id: Some("session-a".to_owned()),
             end_outcome: None,
         },
+        parser_state: None,
         rounds: vec![execution::ActivityRoundCollector {
             task_id: TaskId::new("EBG07C41Z7BN7X9J").unwrap(),
             round_number: 1,
             start_offset: 0,
             end_offset: None,
         }],
+        tool_metrics: Vec::new(),
+        incomplete_tool_rounds: Vec::new(),
+        tool_metrics_tracked: true,
     };
     execution::save_activity_checkpoint(&events_dir.join("activity.json"), &checkpoint)
         .expect("activity checkpoint");

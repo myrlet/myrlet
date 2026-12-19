@@ -40,17 +40,44 @@ const IGNORED_TYPES: &[&str] = &[
     "stream_event",
     "status",
     "hook_started",
+    "hook_progress",
     "hook_response",
     "control_request",
     "control_response",
     "command_lifecycle",
+    "rate_limit_event",
+    "auth_status",
+    "tool_use_summary",
 ];
 /// System subtypes that are known but never produce an Activity item.
 const IGNORED_SYSTEM: &[&str] = &[
     "hook_started",
+    "hook_progress",
     "hook_response",
     "status",
     "session_state_changed",
+    "api_retry",
+    "compact_boundary",
+    "commands_changed",
+    "informational",
+    "instruction_size_warning",
+    "local_command",
+    "memory_recall",
+    "microcompact_boundary",
+    "model_consent_fallback",
+    "model_fallback",
+    "model_refusal_fallback",
+    "model_refusal_no_fallback",
+    "permission_check_status",
+    "permission_denied",
+    "permission_retry",
+    "per_turn_effort_changed",
+    "post_turn_summary",
+    "scheduled_task_fire",
+    "stop_hook_summary",
+    "task_list_status",
+    "task_summary",
+    "turn_duration",
 ];
 
 /// Claude sometimes emits very large thinking blocks. Keep the live Activity projection
@@ -357,7 +384,25 @@ impl ClaudeParser {
         let text = string_field(obj, "result").map(str::to_owned);
         let is_error = bool_field(obj, "is_error") == Some(true);
         let terminal_reason = string_field(obj, "terminal_reason").map(str::to_owned);
-        let stop_reason = first_string(obj, &["stop_reason", "terminal_reason", "subtype"]);
+        let raw_stop_reason = first_string(obj, &["stop_reason", "terminal_reason", "subtype"]);
+        // This turn is now the last one that ran, so its terminal state is the run outcome.
+        // `terminal_reason` is authoritative; `subtype` is not (a provider failure still
+        // reports `subtype: "success"` on 2.1.3xx). An unrecognized reason is logged: an
+        // error flag still makes it a conclusive failure, otherwise it stays unknown.
+        let outcome = classify_result(is_error, terminal_reason.as_deref());
+        // The Turn End uses the same authoritative classification, so an explicitly failed
+        // turn cannot look like a plain successful step even when `subtype`/`stop_reason`
+        // says success. A completed turn still preserves a native non-success stop reason
+        // (for example `max_tokens`), and an unknown outcome stays visible as `unknown`.
+        let stop_reason = Some(match outcome {
+            Some(RunEndOutcome::Completed) => raw_stop_reason
+                .clone()
+                .filter(|reason| !p::is_plain_step_stop_reason(reason))
+                .unwrap_or_else(|| "completed".to_owned()),
+            Some(RunEndOutcome::Failed) => "failed".to_owned(),
+            Some(RunEndOutcome::Interrupted) => "interrupted".to_owned(),
+            None => "unknown".to_owned(),
+        });
         // A `result` closes one native turn; the Session stays open for later follow-ups and
         // Resume, and its boundary is not reported per turn.
         if self.turn_open {
@@ -377,15 +422,11 @@ impl ClaudeParser {
             }
             out.push(boundary);
         }
-        // This turn is now the last one that ran, so its terminal state is the run outcome.
-        // `terminal_reason` is authoritative; `subtype` is not (a provider failure still
-        // reports `subtype: "success"` on 2.1.3xx). An unrecognized reason is logged: an
-        // error flag still makes it a conclusive failure, otherwise it stays unknown.
-        facts.end_outcome = classify_result(is_error, terminal_reason.as_deref());
+        facts.end_outcome = outcome;
         if is_error {
             let detail = text
                 .filter(|text| !text.is_empty())
-                .or_else(|| stop_reason.clone())
+                .or_else(|| raw_stop_reason.clone())
                 .unwrap_or_else(|| "the Harness reported an error".to_owned());
             let mut event = error_event(detail);
             event.timestamp_ms = timestamp;

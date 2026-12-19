@@ -315,6 +315,8 @@ mod tests {
             home: MyrletHome::resolve(Some(home.path())).unwrap(),
             shutdown_timeout_ms: 1_000,
             ui_enabled: false,
+            archive_retention_days: None,
+            webhooks: Vec::new(),
         };
         HubState::new(config, Arc::new(store::HubStore::open_in_memory().unwrap()))
     }
@@ -322,7 +324,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_timed_out_logout_still_publishes_the_invalidation_after_commit() {
         let state = state();
-        let mut events = state.events_tx.subscribe();
+        let mut events = state.events.subscribe();
         let (release, wait) = oneshot::channel();
         let request = tokio::spawn({
             let state = state.clone();

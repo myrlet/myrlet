@@ -17,6 +17,8 @@ fn state() -> HubState {
         home: MyrletHome::resolve(Some(home.path())).unwrap(),
         shutdown_timeout_ms: 1_000,
         ui_enabled: false,
+        archive_retention_days: None,
+        webhooks: Vec::new(),
     };
     HubState::new(config, Arc::new(store::HubStore::open_in_memory().unwrap()))
 }
@@ -170,7 +172,7 @@ async fn a_download_permit_is_held_until_its_body_is_dropped() {
     let permit = state.download_permits.clone().try_acquire_owned().unwrap();
     let response = download_response(
         Download {
-            bytes: vec![7u8; 200 * 1024],
+            body: DownloadBody::Bytes(vec![7u8; 200 * 1024]),
             headers: HeaderMap::new(),
         },
         permit,

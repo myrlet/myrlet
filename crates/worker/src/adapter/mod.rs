@@ -10,9 +10,9 @@
 //! has conclusively ended.
 
 use async_trait::async_trait;
-use protocol::ExecutorKind;
 use protocol::{
-    CancelState, ControlAnswer, ControlOutcome, ControlReason, TaskControlPayload, TaskDefinition,
+    CancelState, ControlAnswer, ControlOutcome, ControlReason, RoundEndReason, TaskControlPayload,
+    TaskDefinition,
 };
 use protocol::{ExecutionRef, TaskId};
 use std::collections::HashMap;
@@ -23,7 +23,7 @@ use thiserror::Error;
 use tokio::sync::mpsc::Sender;
 
 use crate::activity::tail::RoundBoundaryStore;
-use crate::config::ExecutorConfig;
+use crate::config::{ExecutorConfig, ExecutorKey};
 use crate::harness::HarnessKind;
 use crate::harness::RoundSignal;
 use harness::HarnessCliAdapter;
@@ -116,6 +116,9 @@ pub trait ExecutorAdapter: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandlingEnded {
     pub reason: protocol::RoundEndReason,
+    /// Whether the observed natural process exit was successful; `None` when the
+    /// execution ended by cancellation, timeout, or an unobservable wait.
+    pub exit_success: Option<bool>,
     pub task_id: TaskId,
     pub execution_ref: ExecutionRef,
 }
@@ -160,12 +163,15 @@ pub enum AdapterError {
         #[source]
         source: std::io::Error,
     },
-    /// The Harness started but natively refused to open its Session, and the execution was
-    /// observed terminated; no startup prompt was delivered.
+    /// The Harness process started but did not open its Session, and the Runner observed the
+    /// execution end. The authoritative end reason and natural-exit classification travel
+    /// with the failure so finalization never hardcodes an abnormal termination.
     #[error("executor {executor} did not start: {diagnostic}")]
     Start {
         executor: String,
         diagnostic: String,
+        reason: RoundEndReason,
+        exit_success: Option<bool>,
     },
 }
 
@@ -176,23 +182,22 @@ pub fn build_startup_prompt(task_id: &TaskId) -> String {
     format!("Run myrlet context {task_id}.\n")
 }
 
-/// One adapter per configured Executor kind: the native Harness Adapter for a kind with a
-/// native interactive interface, the plain Process Adapter otherwise.
+/// One adapter per configured Executor instance: the native Harness Adapter for a kind
+/// with a native interactive interface, the plain Process Adapter otherwise. The key
+/// includes the optional ACP alias so named ACP instances launch independently.
 pub fn build_adapters(
     executors: &[ExecutorConfig],
-) -> HashMap<ExecutorKind, Arc<dyn ExecutorAdapter>> {
+) -> HashMap<ExecutorKey, Arc<dyn ExecutorAdapter>> {
     executors
         .iter()
         .map(|executor| {
             let path = executor.path.clone();
+            let args = executor.args.clone().unwrap_or_default();
             let adapter: Arc<dyn ExecutorAdapter> = match HarnessKind::for_kind(executor.kind) {
-                Some(kind) => Arc::new(HarnessCliAdapter::new(kind, path)),
-                None => Arc::new(ProcessAdapter::new(
-                    path,
-                    executor.args.clone().unwrap_or_default(),
-                )),
+                Some(kind) => Arc::new(HarnessCliAdapter::with_args(kind, path, args)),
+                None => Arc::new(ProcessAdapter::new(path, args)),
             };
-            (executor.kind, adapter)
+            (executor.key(), adapter)
         })
         .collect()
 }

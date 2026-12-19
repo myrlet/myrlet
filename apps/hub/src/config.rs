@@ -1,8 +1,9 @@
 //! Hub configuration: `MYRLET_HOME` and the optional `hub/hub.yaml`.
 //!
-//! Only `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs` are configurable, and they come
-//! from `hub/hub.yaml` alone; every other bound is a fixed constant from
-//! `storage.md#fixed-constants`. Environment variables never override the file.
+//! Only `bindAddr`, `uiEnabled`, `shutdownTimeoutMs`, optional `archiveRetentionDays`, and
+//! the static `webhooks` list are configurable, and they come from `hub/hub.yaml` alone;
+//! every other bound is a fixed constant from `storage.md#fixed-constants`. Environment
+//! variables never override the file.
 
 use std::net::SocketAddr;
 use std::path::Path;
@@ -11,6 +12,7 @@ use protocol::{verify_private_file, MyrletHome};
 use serde::Deserialize;
 
 use crate::error::ConfigError;
+use crate::webhooks::{self, RawWebhook, Webhook};
 
 const BIND_ADDR: &str = "127.0.0.1:4140";
 pub(crate) const MAX_BODY_BYTES: usize = protocol::MAX_REQUEST_BODY_BYTES;
@@ -24,7 +26,7 @@ const SHUTDOWN_TIMEOUT_MS: u64 = 30_000;
 /// Redeemed or expired pairing codes are kept this long for debugging, then pruned.
 pub(crate) const PAIRING_CODE_RETENTION_MS: i64 = 24 * 60 * 60 * 1_000;
 /// `Idempotency-Key` rows are kept this long; no caller replays one this old.
-pub(crate) const IDEMPOTENCY_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
+pub(crate) const IDEMPOTENCY_RETENTION_MS: i64 = store::idempotency::RETENTION_MS;
 /// Abandoned, unconfirmed Artifact uploads are swept after this age; confirmed Artifacts
 /// never expire.
 pub(crate) const ARTIFACT_UPLOAD_RETENTION_MS: i64 = protocol::ARTIFACT_UPLOAD_RETENTION_MS;
@@ -39,15 +41,22 @@ pub struct HubConfig {
     pub home: MyrletHome,
     pub shutdown_timeout_ms: u64,
     pub ui_enabled: bool,
+    /// Optional archive file retention in days; `None` keeps confirmed archives forever.
+    pub archive_retention_days: Option<u64>,
+    /// Validated static outbound webhooks; empty disables all webhook delivery.
+    pub webhooks: Vec<Webhook>,
 }
 
-/// The three keys `hub/hub.yaml` accepts; any other key is rejected.
+/// The keys `hub/hub.yaml` accepts; any other key is rejected.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct FileConfig {
     bind_addr: Option<String>,
     shutdown_timeout_ms: Option<u64>,
     ui_enabled: Option<bool>,
+    archive_retention_days: Option<u64>,
+    #[serde(default)]
+    webhooks: Vec<RawWebhook>,
 }
 
 impl HubConfig {
@@ -65,11 +74,18 @@ impl HubConfig {
             Some(raw) => parse_addr(&raw)?,
             None => parse_addr(BIND_ADDR)?,
         };
+        if file.archive_retention_days == Some(0) {
+            return Err(ConfigError::InvalidArchiveRetentionDays);
+        }
+        let webhooks =
+            webhooks::config::validate(file.webhooks).map_err(ConfigError::InvalidWebhook)?;
         Ok(Self {
             bind_addr,
             home,
             shutdown_timeout_ms: file.shutdown_timeout_ms.unwrap_or(SHUTDOWN_TIMEOUT_MS),
             ui_enabled: file.ui_enabled.unwrap_or(true),
+            archive_retention_days: file.archive_retention_days,
+            webhooks,
         })
     }
 }
@@ -121,18 +137,29 @@ mod tests {
         HubConfig::load(Some(root))
     }
 
-    /// A file that carries exactly the three accepted keys resolves every override.
+    /// A file that carries the accepted keys resolves every override.
     #[test]
-    fn accepts_the_three_keys() {
-        let home =
-            write_home("bindAddr: 127.0.0.1:5150\nuiEnabled: false\nshutdownTimeoutMs: 4500\n");
+    fn accepts_the_accepted_keys() {
+        let home = write_home(
+            "bindAddr: 127.0.0.1:5150\nuiEnabled: false\nshutdownTimeoutMs: 4500\narchiveRetentionDays: 30\n",
+        );
         let config = load(home.path()).unwrap();
         assert_eq!(config.bind_addr, "127.0.0.1:5150".parse().unwrap());
         assert!(!config.ui_enabled);
         assert_eq!(config.shutdown_timeout_ms, 4_500);
+        assert_eq!(config.archive_retention_days, Some(30));
     }
 
-    /// Any key outside the three is a startup error, not silently ignored.
+    #[test]
+    fn rejects_zero_archive_retention_days() {
+        let home = write_home("archiveRetentionDays: 0\n");
+        assert!(matches!(
+            load(home.path()),
+            Err(ConfigError::InvalidArchiveRetentionDays)
+        ));
+    }
+
+    /// Any key outside the accepted set is a startup error, not silently ignored.
     #[test]
     fn rejects_unknown_keys() {
         let home = write_home("bindAddr: 127.0.0.1:5150\nmaxBodyBytes: 1024\n");

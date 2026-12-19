@@ -12,8 +12,8 @@ use protocol::{
 
 use crate::error::StoreError;
 
-const COLUMNS: &str = "name, description, prompt_key, space_id, tags_json, routing_json, \
-                       execution_json, created_at_ms, updated_at_ms";
+const COLUMNS: &str = "name, description, prompt_key, space_id, priority, tags_json, \
+                       routing_json, execution_json, created_at_ms, updated_at_ms";
 
 fn decode_json<T: serde::de::DeserializeOwned>(
     column: usize,
@@ -44,22 +44,34 @@ fn parse_role_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RoleRecord> {
             )),
         )
     })?;
-    let tags_json: String = row.get(4)?;
-    let routing_json: String = row.get(5)?;
-    let execution_json: String = row.get(6)?;
-    let tags = decode_json(4, &tags_json, "stored role tags are unreadable")?;
-    let routing = decode_json(5, &routing_json, "stored role routing are unreadable")?;
-    let execution = decode_json(6, &execution_json, "stored role execution is unreadable")?;
+    let tags_json: String = row.get(5)?;
+    let routing_json: String = row.get(6)?;
+    let execution_json: String = row.get(7)?;
+    let tags = decode_json(5, &tags_json, "stored role tags are unreadable")?;
+    let routing = decode_json(6, &routing_json, "stored role routing are unreadable")?;
+    let execution = decode_json(7, &execution_json, "stored role execution is unreadable")?;
+    let priority_rank: i64 = row.get(4)?;
+    let priority = protocol::TaskPriority::from_rank(priority_rank).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            4,
+            rusqlite::types::Type::Integer,
+            Box::new(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("stored role priority rank {priority_rank} is out of range"),
+            )),
+        )
+    })?;
     Ok(RoleRecord {
         name,
         description: row.get(1)?,
         prompt_key: row.get(2)?,
         space_id: row.get::<_, Option<String>>(3)?.map(protocol::SpaceId::new),
+        priority,
         tags,
         routing,
         execution,
-        created_at_ms: row.get(7)?,
-        updated_at_ms: row.get(8)?,
+        created_at_ms: row.get(8)?,
+        updated_at_ms: row.get(9)?,
     })
 }
 
@@ -110,10 +122,12 @@ pub fn put_role(
         .optional()?
         .unwrap_or(now_ms);
     tx.execute(
-        "INSERT INTO roles (name, description, prompt_key, space_id, tags_json, routing_json, \
-         execution_json, created_at_ms, updated_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+        "INSERT INTO roles (name, description, prompt_key, space_id, priority, tags_json, \
+         routing_json, execution_json, created_at_ms, updated_at_ms) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
          ON CONFLICT(name) DO UPDATE SET description = excluded.description, \
          prompt_key = excluded.prompt_key, space_id = excluded.space_id, \
+         priority = excluded.priority, \
          tags_json = excluded.tags_json, routing_json = excluded.routing_json, \
          execution_json = excluded.execution_json, updated_at_ms = excluded.updated_at_ms",
         params![
@@ -121,6 +135,7 @@ pub fn put_role(
             definition.description,
             definition.prompt_key,
             definition.space_id.as_ref().map(protocol::SpaceId::as_str),
+            definition.priority.rank(),
             serde_json::to_string(&definition.tags)?,
             serde_json::to_string(&definition.routing)?,
             serde_json::to_string(&definition.execution)?,
@@ -190,10 +205,10 @@ fn validate_role_targets(conn: &Connection, definition: &RoleDefinition) -> Resu
 /// Omitted fields inherit Role defaults, default tags merge with `role:<name>`, and a
 /// referenced Named Prompt composes with the Task's own prompt. The result is an ordinary
 /// immutable Task snapshot; no background reconciler exists.
-pub fn resolve_submit_definition(
+pub fn resolve_submit_definition<R: Clone>(
     conn: &Connection,
-    def: &TaskDefinition,
-) -> Result<TaskDefinition, StoreError> {
+    def: &TaskDefinition<R>,
+) -> Result<TaskDefinition<R>, StoreError> {
     let Some(role_name) = &def.role else {
         return Ok(def.clone());
     };
@@ -231,6 +246,9 @@ pub fn resolve_submit_definition(
             out.space_id = space_id.clone();
         }
     }
+    if !def.presence.priority {
+        out.priority = role.priority;
+    }
     if !def.presence.routing_required_capabilities {
         out.routing.required_capabilities = role.routing.required_capabilities.clone();
     }
@@ -239,6 +257,9 @@ pub fn resolve_submit_definition(
     }
     if !def.presence.routing_preferred_executor_kind {
         out.routing.preferred_executor_kind = role.routing.preferred_executor_kind;
+    }
+    if !def.presence.routing_preferred_executor_name {
+        out.routing.preferred_executor_name = role.routing.preferred_executor_name.clone();
     }
     if !def.presence.execution_preferred_model {
         out.execution.preferred_model = role.execution.preferred_model.clone();

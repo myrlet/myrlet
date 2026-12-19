@@ -96,18 +96,14 @@ fn restored_codex_rejects_stale_turn_starts_and_accepts_the_next_turn() {
     }
     assert_eq!(parser.facts().turn_id.as_deref(), Some("C"));
     assert_eq!(parser.facts().end_outcome, None);
-    assert_eq!(
-        events
-            .iter()
-            .filter(|event| matches!(
-                &event.data,
-                p::ActivityData::Lifecycle(data)
-                    if data.scope == p::LifecycleScope::Turn
-                        && data.phase == p::LifecyclePhase::Start
-            ))
-            .count(),
-        1,
-        "only C opens a turn lifecycle boundary"
+    assert!(
+        events.iter().all(|event| !matches!(
+            &event.data,
+            p::ActivityData::Lifecycle(data)
+                if data.scope == p::LifecycleScope::Turn
+                    && data.phase == p::LifecyclePhase::Start
+        )),
+        "plain Turn Start is filtered from Activity"
     );
     assert!(events.iter().any(|event| matches!(
         &event.data,
@@ -128,11 +124,11 @@ fn restored_codex_ignores_a_duplicate_completion_of_a_finished_turn() {
     );
     let lines = [
         json!({"method":"turn/completed","params":{"threadId":"th",
-            "turn":{"id":"B","status":"completed","items":[]}}}),
+            "turn":{"id":"B","status":"failed","items":[]}}}),
         json!({"method":"turn/started","params":{"threadId":"th",
             "turn":{"id":"C","status":"inProgress","items":[]}}}),
         json!({"method":"turn/completed","params":{"threadId":"th",
-            "turn":{"id":"B","status":"completed","items":[]}}}),
+            "turn":{"id":"B","status":"failed","items":[]}}}),
     ];
     let mut events = Vec::new();
     for line in lines {
@@ -160,7 +156,7 @@ fn restored_codex_ignores_a_duplicate_completion_of_a_finished_turn() {
     assert_eq!(
         turn_ends.len(),
         1,
-        "the duplicate completion emits no second turn end"
+        "only B's substantive failed end is retained, and the duplicate emits no second"
     );
     assert_eq!(turn_ends[0].source_id.as_deref(), Some("B"));
 }
@@ -169,32 +165,34 @@ fn restored_codex_ignores_a_duplicate_completion_of_a_finished_turn() {
 fn codex_stream_projects_turns_items_and_command_exit() {
     let (events, facts) = parse(execution::HarnessKind::Codex, CODEX);
 
-    // Two turns: started and completed each.
+    // Two successful turns: their plain per-step Turn start/end markers are filtered while
+    // the Session boundary remains.
     assert_eq!(
         events
             .iter()
             .filter(|event| matches!(
                 event.data,
                 p::ActivityData::Lifecycle(ref data)
-                    if data.scope == p::LifecycleScope::Turn && data.phase == p::LifecyclePhase::End
+                    if data.scope == p::LifecycleScope::Turn
+                        && data.phase == p::LifecyclePhase::End
             ))
             .count(),
-        2
+        0,
+        "plain successful Turn Ends are filtered"
     );
-
-    let ends: Vec<_> = events
-        .iter()
-        .filter_map(|event| match &event.data {
-            p::ActivityData::Lifecycle(data)
-                if data.scope == p::LifecycleScope::Turn
-                    && data.phase == p::LifecyclePhase::End =>
-            {
-                Some(data.stop_reason.as_deref())
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(ends, vec![Some("completed"), Some("completed")]);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                event.data,
+                p::ActivityData::Lifecycle(ref data)
+                    if data.scope == p::LifecycleScope::Session
+                        && data.phase == p::LifecyclePhase::Start
+            ))
+            .count(),
+        1,
+        "the Session boundary is retained"
+    );
 
     let ls = events
         .iter()
@@ -351,6 +349,75 @@ fn codex_reasoning_projects_the_app_server_string_summary_and_never_raw_content(
 }
 
 #[test]
+fn codex_empty_reasoning_is_not_emitted_as_activity() {
+    let stream = [
+        json!({"method":"item/started","params":{"item":{"id":"r1","type":"reasoning","summary":[],"content":[]},"threadId":"th","turnId":"tu"}}),
+        json!({"method":"item/completed","params":{"item":{"id":"r1","type":"reasoning","summary":[],"content":["secret raw reasoning"]},"threadId":"th","turnId":"tu"}}),
+        json!({"method":"item/completed","params":{"item":{"id":"r2","type":"reasoning","summary":[" \n\t "],"content":[]},"threadId":"th","turnId":"tu"}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Codex, &stream);
+    assert!(
+        events
+            .iter()
+            .all(|event| !matches!(event.data, p::ActivityData::Reasoning(_))),
+        "empty reasoning items must not create reasoning Activity rows"
+    );
+}
+
+#[test]
+fn codex_known_new_item_kinds_and_notices_do_not_become_unknown() {
+    let stream = [
+        json!({"method":"thread/started","params":{"thread":{"id":"th","model":"gpt-1"}}}),
+        json!({"method":"item/started","params":{"item":{"id":"c1","type":"collabAgentToolCall","tool":"spawnAgent","status":"inProgress","senderThreadId":"th","receiverThreadIds":["child"],"agentsStates":{}},"threadId":"th","turnId":"tu"}}),
+        json!({"method":"item/completed","params":{"item":{"id":"c1","type":"collabAgentToolCall","tool":"spawnAgent","status":"completed","senderThreadId":"th","receiverThreadIds":["child"],"agentsStates":{}},"threadId":"th","turnId":"tu"}}),
+        json!({"method":"item/completed","params":{"item":{"id":"d1","type":"dynamicToolCall","namespace":"ns","tool":"lookup","arguments":{"q":"x"},"status":"completed","success":true,"durationMs":5,"contentItems":[{"type":"inputText","text":"found"}]},"threadId":"th","turnId":"tu"}}),
+        json!({"method":"item/completed","params":{"item":{"id":"f1","type":"functionCallOutput","name":"my_fn","output":[{"type":"input_text","text":"result text"}]},"threadId":"th","turnId":"tu"}}),
+        json!({"method":"item/completed","params":{"item":{"id":"p1","type":"plan","text":"internal plan"},"threadId":"th","turnId":"tu"}}),
+        json!({"method":"item/completed","params":{"item":{"id":"cc1","type":"contextCompaction"},"threadId":"th","turnId":"tu"}}),
+        json!({"method":"thread/compacted","params":{"threadId":"th"}}),
+        json!({"method":"hook/started","params":{"threadId":"th"}}),
+        json!({"method":"account/updated","params":{}}),
+        json!({"method":"mystery/event","params":{}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Codex, &stream);
+    let unknown: Vec<_> = events
+        .iter()
+        .filter(|event| matches!(event.data, p::ActivityData::Unknown(_)))
+        .collect();
+    assert_eq!(
+        unknown.len(),
+        1,
+        "only the truly unknown method remains Unknown: {unknown:?}"
+    );
+    assert_eq!(unknown[0].source_type.as_deref(), Some("mystery/event"));
+    assert!(events.iter().any(|event| matches!(
+        &event.data,
+        p::ActivityData::ToolCall(data)
+            if data.name == "spawnAgent"
+                && data.status == p::ActivityStatus::Completed
+                && data.is_error == Some(false)
+    )));
+    assert!(events.iter().any(|event| matches!(
+        &event.data,
+        p::ActivityData::ToolCall(data)
+            if data.name == "ns/lookup" && data.output.as_deref() == Some("found")
+    )));
+    assert!(events.iter().any(|event| matches!(
+        &event.data,
+        p::ActivityData::ToolCall(data)
+            if data.name == "my_fn" && data.output.as_deref() == Some("result text")
+    )));
+}
+
+#[test]
 fn codex_responses_and_server_requests_never_become_activity() {
     let stream = [
         json!({"id": 1, "result": {"userAgent": "codex-cli/0.172.0"}}),
@@ -394,14 +461,14 @@ fn codex_run_facts_follow_only_the_opened_thread() {
     let (events, facts) = parse(execution::HarnessKind::Codex, &lines);
     assert_eq!(facts.session_id.as_deref(), Some("th_main"));
     assert_eq!(facts.model.as_deref(), Some("m-main"));
-    let turn_starts = events
-        .iter()
-        .filter(|event| {
-            matches!(&event.data, p::ActivityData::Lifecycle(data)
-                if data.scope == p::LifecycleScope::Turn && data.phase == p::LifecyclePhase::Start)
-        })
-        .count();
-    assert_eq!(turn_starts, 1, "the nested turn is not this run's");
+    assert!(
+        events.iter().all(|event| !matches!(
+            &event.data,
+            p::ActivityData::Lifecycle(data)
+                if data.scope == p::LifecycleScope::Turn
+        )),
+        "plain turn boundaries are filtered and the nested turn is not this run's"
+    );
     let texts: Vec<_> = events
         .iter()
         .filter_map(|event| match &event.data {
@@ -560,15 +627,14 @@ fn codex_agent_delta_bounds_the_snapshot_but_keeps_the_complete_message() {
 fn codex_native_item_and_notification_timing_map_to_activity() {
     let (events, _) = parse(execution::HarnessKind::Codex, CODEX);
 
-    let turn_start = events
-        .iter()
-        .find(|event| matches!(
+    assert!(
+        events.iter().all(|event| !matches!(
             &event.data,
             p::ActivityData::Lifecycle(data)
-                if data.scope == p::LifecycleScope::Turn && data.phase == p::LifecyclePhase::Start
-        ))
-        .expect("turn start");
-    assert_eq!(turn_start.timestamp_ms, Some(1_796_635_024_657));
+                if data.scope == p::LifecycleScope::Turn
+        )),
+        "plain per-step Turn boundaries are filtered from Activity"
+    );
 
     let command_events: Vec<_> = events
         .iter()

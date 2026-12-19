@@ -132,6 +132,8 @@ struct ToolState {
     progress: Option<String>,
     /// Native start time retained across tool execution updates and completion.
     timestamp_ms: Option<i64>,
+    /// Native start-event time used only for a missing-duration fallback.
+    started_ms: Option<i64>,
 }
 
 impl PiParser {
@@ -208,10 +210,27 @@ impl PiParser {
             }
             Some("turn_end") => {
                 self.reconcile_snapshot(obj, out);
-                out.push(lifecycle_event(
-                    p::LifecycleScope::Turn,
-                    p::LifecyclePhase::End,
-                ));
+                let mut event = lifecycle_event(p::LifecycleScope::Turn, p::LifecyclePhase::End);
+                // Pi's terminal evidence for the turn lives on its final assistant message,
+                // not on `turn_end`. Project that canonical outcome onto the boundary so
+                // failed and interrupted Turn Ends survive the plain-step filter while
+                // normal/tool-use intermediate steps remain filtered.
+                if let p::ActivityData::Lifecycle(data) = &mut event.data {
+                    match self.final_stop {
+                        Some(FinalStop::Completed) => {
+                            data.stop_reason = Some("completed".to_owned());
+                        }
+                        Some(FinalStop::Failed) => {
+                            data.stop_reason = Some("failed".to_owned());
+                        }
+                        Some(FinalStop::Interrupted) => {
+                            data.stop_reason = Some("interrupted".to_owned());
+                            data.aborted = Some(true);
+                        }
+                        None => {}
+                    }
+                }
+                out.push(event);
             }
             Some("message_start") => self.start_message(obj),
             Some("message_update") => self.update_message(obj, out),

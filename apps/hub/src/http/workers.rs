@@ -105,7 +105,7 @@ pub async fn get_worker(
     .await
 }
 
-/// `PATCH /v1/workers/{id}`: update the present `permissionTier` or `name`.
+/// `PATCH /v1/workers/{id}`: update the present `permissionTier`, `name`, or `draining`.
 pub async fn update_worker(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -120,7 +120,20 @@ pub async fn update_worker(
             .store
             .update_worker_attributes(worker_id, request, now_ms())
             .await?;
+        let draining_changed = event.as_ref().is_some_and(|event| {
+            event.payload["changedFields"]
+                .as_array()
+                .is_some_and(|fields| {
+                    fields
+                        .iter()
+                        .any(|field| field.as_str() == Some("draining"))
+                })
+        });
         state.publish_event(event);
+        if draining_changed {
+            // Clearing draining makes queued Tasks wakeable for this Worker again at once.
+            request_wakeup(&state);
+        }
         Ok(Json(response).into_response())
     })
     .await
@@ -151,7 +164,12 @@ pub async fn claim_task(
         move |store, worker_id, request: ClaimTaskRequest, now_ms| async move {
             let task_id = request.task_id.clone();
             match store.claim_task(worker_id.clone(), request, now_ms).await {
-                Ok((response, event)) => Ok((response, event.into_iter().collect())),
+                Ok((response, event)) => {
+                    // The claimed Task left the queue: offer the Worker its next head so
+                    // remaining free Slots fill without waiting for the periodic pass.
+                    request_wakeup(&wakeup);
+                    Ok((response, event.into_iter().collect()))
+                }
                 Err(error @ StoreError::ContextSnapshotTooLarge { size, limit }) => {
                     crate::wakeup::context_refused(&wakeup, &task_id, &worker_id);
                     tracing::warn!(

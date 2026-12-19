@@ -403,6 +403,7 @@ async fn worker_list_and_detail_shapes_follow_the_documented_tier_split() {
         assert_eq!(status, 200, "{tier}: {body}");
         let entry = &body["workers"][0];
         assert!(entry["workerId"].is_string(), "{tier}: {entry}");
+        assert_eq!(entry["draining"], false, "{tier}: {entry}");
         for field in ["createdAtMs", "rotatedAtMs", "claimableTaskIds"] {
             assert!(
                 entry.get(field).is_none(),
@@ -433,4 +434,92 @@ async fn worker_list_and_detail_shapes_follow_the_documented_tier_split() {
     assert!(owner_detail.1.get("createdAtMs").is_none());
     assert!(owner_detail.1.get("rotatedAtMs").is_none());
     assert_eq!(owner_detail.1["claimableTaskIds"], json!([]));
+}
+
+#[tokio::test]
+async fn draining_stops_new_claims_until_admin_clears_it() {
+    let hub = start().await;
+    let (drained_id, drained_credential) = hub.pair().await;
+    let (other_id, other_credential) = hub.pair().await;
+    hub.approve(&drained_id).await;
+    hub.approve(&other_id).await;
+    let two_slots = json!({
+        "slots": 2,
+        "capabilities": ["shell"],
+        "executors": [{"kind": "claude", "models": []}],
+    });
+    let (drained_socket, drained_connection) = hub
+        .connect_with_inventory(&drained_id, &drained_credential, two_slots)
+        .await;
+    let (_other_socket, other_connection) = hub.connect(&other_id, &other_credential).await;
+    let claimed_before = queued_task(&hub, "drain-active", "Active").await;
+    let claimed = hub
+        .post_worker(
+            "/v1/worker/claim",
+            &drained_credential,
+            &drained_connection,
+            &claim_body(&claimed_before),
+        )
+        .await;
+    assert_eq!(claimed.0, 200, "{}", claimed.1);
+
+    let path = format!("/v1/workers/{drained_id}");
+    let (status, body) = hub.patch_admin(&path, Some(r#"{"draining":true}"#)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["draining"], true);
+
+    // The shared list and both detail views carry the switch.
+    let list = hub.get_admin("/v1/workers").await;
+    assert_eq!(list.0, 200, "{}", list.1);
+    let entry = list.1["workers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["workerId"] == drained_id)
+        .expect("drained Worker in list");
+    assert_eq!(entry["draining"], true);
+    let detail = hub.get_admin(&path).await;
+    assert_eq!(detail.1["worker"]["draining"], true);
+    assert!(detail.1["claimableTaskIds"].as_array().unwrap().is_empty());
+
+    // A queued Task cannot be claimed by the draining Worker, but the other eligible
+    // Worker claims it.
+    let queued = queued_task(&hub, "drain-queued", "Queued").await;
+    let refused = hub
+        .post_worker(
+            "/v1/worker/claim",
+            &drained_credential,
+            &drained_connection,
+            &claim_body(&queued),
+        )
+        .await;
+    assert_eq!(refused.0, 409, "{}", refused.1);
+    assert_eq!(refused.1["error"], "InvalidTransition");
+    let taken = hub
+        .post_worker(
+            "/v1/worker/claim",
+            &other_credential,
+            &other_connection,
+            &claim_body(&queued),
+        )
+        .await;
+    assert_eq!(taken.0, 200, "{}", taken.1);
+
+    // Clearing draining restores claims immediately on the Worker's free Slot.
+    let (status, body) = hub.patch_admin(&path, Some(r#"{"draining":false}"#)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["draining"], false);
+    let resumed = queued_task(&hub, "drain-resumed", "Resumed").await;
+    let claim = json!({ "taskId": resumed, "slotId": "slot-2" }).to_string();
+    let resumed_claim = hub
+        .post_worker(
+            "/v1/worker/claim",
+            &drained_credential,
+            &drained_connection,
+            &claim,
+        )
+        .await;
+    assert_eq!(resumed_claim.0, 200, "{}", resumed_claim.1);
+    let _ = drained_socket;
+    let _ = other_id;
 }

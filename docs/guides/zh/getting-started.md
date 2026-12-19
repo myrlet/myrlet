@@ -2,7 +2,7 @@
 
 本指南带你从源码检出走到第一个在自有 Worker 上运行的任务。你会构建二进制与 Web UI、启动 Hub、创建第一个 Admin、配对并批准一个 Worker，然后提交一个任务。完成后，你可以在 CLI 和 Web UI 中看到该任务，Worker 也已准备好承接更多工作。
 
-下面会用到这些概念：**Hub** 保存任务并协调 Worker；**Worker** 是一台已登记的机器，每个 Slot 同时运行一个任务；**Harness** 是 Worker 为任务启动的编码智能体（Claude Code、Codex 或 Pi）；**Owner Agent** 是你平时使用的编码智能体，通过 `myrlet` CLI 驱动 Myrlet。Hub 只记录发生的事实，不判断工作是否成功；成功与否由你或你的 Owner Agent 判断。
+下面会用到这些概念：**Hub** 保存任务并协调 Worker；**Worker** 是一台已登记的机器，每个 Slot 同时运行一个任务；**Harness** 是 Worker 为任务启动的编码智能体（Claude Code、Codex、Pi 或 ACP 兼容 Agent）；**Owner Agent** 是你平时使用的编码智能体，通过 `myrlet` CLI 驱动 Myrlet。Hub 只记录发生的事实，不判断工作是否成功；成功与否由你或你的 Owner Agent 判断。
 
 容器、TLS 和多主机部署请继续阅读[部署](deployment.md)。完整的命令语法见 [CLI 参考](../../../skills/myrlet/references/cli.md)。
 

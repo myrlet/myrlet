@@ -25,17 +25,23 @@ pub mod events;
 mod freshness;
 pub mod ids;
 pub mod inbox;
+#[cfg(test)]
+mod openapi;
+pub mod prometheus;
 pub mod query;
 pub mod reports;
 pub mod roles;
 mod routes;
 pub mod schedules;
+pub mod search;
 pub mod settings;
 pub mod spaces;
 pub mod stats;
 pub mod tasks;
 pub mod ui;
 mod uploads;
+pub mod usage_stats;
+pub mod webhooks;
 pub mod workers;
 
 /// Upper bound of an accepted `Idempotency-Key` or `Myrlet-Connection-Id` value.
@@ -267,9 +273,17 @@ pub(crate) async fn run_bounded<T>(
     outcome.map_err(|_| ApiError::request_timeout())?
 }
 
-/// One prepared large download: the verified bytes and their response headers.
+/// One prepared large download's response body.
+pub(crate) enum DownloadBody {
+    /// Verified in-memory bytes (Artifact downloads and small focused tests).
+    Bytes(Vec<u8>),
+    /// One verified compressed archive file, decompressed while streaming to the client.
+    Archive(store::ArchiveFile),
+}
+
+/// One prepared large download: the body and its response headers.
 pub(crate) struct Download {
-    pub(crate) bytes: Vec<u8>,
+    pub(crate) body: DownloadBody,
     pub(crate) headers: HeaderMap,
 }
 
@@ -339,23 +353,78 @@ pub(crate) fn download_response(
     permit: tokio::sync::OwnedSemaphorePermit,
 ) -> Response {
     const CHUNK: usize = 64 * 1024;
-    let bytes = download.bytes;
-    let stream = futures::stream::unfold(
-        (bytes, 0usize, permit),
-        |(bytes, offset, permit)| async move {
-            if offset >= bytes.len() {
-                return None;
-            }
-            let end = (offset + CHUNK).min(bytes.len());
-            let chunk = bytes[offset..end].to_vec();
-            Some((
-                Ok::<_, std::convert::Infallible>(chunk),
-                (bytes, end, permit),
-            ))
-        },
-    );
-    let mut response = Response::new(Body::from_stream(stream));
-    *response.headers_mut() = download.headers;
+    let Download { body, headers } = download;
+    let mut response = match body {
+        DownloadBody::Bytes(bytes) => {
+            let stream = futures::stream::unfold(
+                (bytes, 0usize, permit),
+                |(bytes, offset, permit)| async move {
+                    if offset >= bytes.len() {
+                        return None;
+                    }
+                    let end = (offset + CHUNK).min(bytes.len());
+                    let chunk = bytes[offset..end].to_vec();
+                    Some((
+                        Ok::<_, std::convert::Infallible>(chunk),
+                        (bytes, end, permit),
+                    ))
+                },
+            );
+            Response::new(Body::from_stream(stream))
+        }
+        DownloadBody::Archive(archive) => {
+            let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(4);
+            let raw_length = archive.raw_length;
+            let file = archive.file;
+            tokio::task::spawn_blocking(move || {
+                use flate2::read::GzDecoder;
+                use std::io::{BufReader, Read};
+                let mut decoder = GzDecoder::new(BufReader::new(file));
+                let mut buffer = [0u8; CHUNK];
+                let mut total = 0u64;
+                loop {
+                    match decoder.read(&mut buffer) {
+                        Ok(0) => break,
+                        Ok(read) => {
+                            total = total.saturating_add(read as u64);
+                            if total > raw_length {
+                                let _ = tx.blocking_send(Err(std::io::Error::other(
+                                    "stored archive expanded beyond its declared length",
+                                )));
+                                return;
+                            }
+                            if tx.blocking_send(Ok(buffer[..read].to_vec())).is_err() {
+                                return;
+                            }
+                        }
+                        Err(error) => {
+                            let _ = tx.blocking_send(Err(error));
+                            return;
+                        }
+                    }
+                }
+                if total != raw_length {
+                    let _ = tx.blocking_send(Err(std::io::Error::other(
+                        "stored archive length changed while streaming",
+                    )));
+                }
+            });
+            let stream = async_stream::stream! {
+                let _permit = permit;
+                while let Some(item) = rx.recv().await {
+                    match item {
+                        Ok(chunk) => yield Ok::<Vec<u8>, std::io::Error>(chunk),
+                        Err(error) => {
+                            yield Err(error);
+                            break;
+                        }
+                    }
+                }
+            };
+            Response::new(Body::from_stream(stream))
+        }
+    };
+    *response.headers_mut() = headers;
     response
 }
 

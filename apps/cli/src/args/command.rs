@@ -1,13 +1,31 @@
 //! The validated command model: one variant per operation the executor runs.
 
+use std::collections::BTreeMap;
+
 use protocol::{LocalAdminCommand, LocalCommand, PermissionTier, TaskRoutingUpdate};
 
 use super::locator::{canonical_space, canonical_task, canonical_worker, tokens};
+
+/// Shells supported by `myrlet completions`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompletionShell {
+    Bash,
+    Zsh,
+    Fish,
+}
 
 /// One validated CLI operation.
 pub enum Command {
     /// Help was requested; the payload is clap's rendered help text.
     Help(String),
+    /// Report the package version and embedded Git revision.
+    Version,
+    /// Run read-only local and Hub diagnostics.
+    Doctor,
+    /// Write one shell completion script to stdout.
+    Completions(CompletionShell),
+    /// Serve the built-in stdio MCP JSON-RPC 2.0 server.
+    Mcp,
     /// Validate `$MYRLET_HOME/worker/worker.yaml` without credentials or network access.
     CheckConfig,
     /// Redeem an enrollment code from standard input and persist the Worker credential.
@@ -23,13 +41,45 @@ pub enum Command {
     List(ListCommand),
     Show(ShowCommand),
     Download(DownloadCommand),
+    /// Write one Hub-local Root backup archive of the Hub data root.
+    Backup {
+        output: String,
+    },
+    /// Prune old terminal Task archives and expired idempotency keys, then reclaim SQLite space.
+    Prune {
+        older_than_ms: i64,
+        dry_run: bool,
+    },
+    /// Restore one Hub backup archive into a stopped Hub directory.
+    Restore {
+        input: String,
+        target: String,
+        force: bool,
+    },
+    /// Read-only export of one Space as JSONL or Markdown.
+    Export(ExportCommand),
     Create(CreateCommand),
     Update(UpdateCommand),
     Answer(AnswerCommand),
     Chat(ChatCommand),
+    /// Send one explicit `webhook.test` event to a configured outbound webhook.
+    WebhookTest {
+        id: String,
+    },
     Delete(DeleteCommand),
     Tasks(TasksCommand),
-    Stats,
+    Stats {
+        usage: bool,
+        space_id: Option<protocol::SpaceId>,
+        since: Option<String>,
+    },
+    /// Search Tasks, Space Chat messages, and Coordinator Documents.
+    Search {
+        query: String,
+        space_id: Option<protocol::SpaceId>,
+        kind: Option<protocol::SearchKind>,
+        limit: Option<u8>,
+    },
     Watch {
         limit: Option<usize>,
         /// Bare Task IDs to wait for; empty follows the global event stream unless a wait
@@ -43,8 +93,14 @@ pub enum Command {
         until_inbox: bool,
         /// Wait for a fleet Round settlement or a new Inbox message.
         until_any: bool,
+        /// Wait for high-signal Owner attention signals only.
+        until_attention: bool,
+        /// Space whose Space Chat mentions attention polling tracks; absent polls all Spaces.
+        space: Option<protocol::SpaceId>,
         /// Inbox cursor to wait after; absent establishes the wait's own baseline.
         inbox_after: Option<protocol::InboxCursor>,
+        /// Resume the event stream after this previously observed eventSeq.
+        after_event: Option<u64>,
         /// A Round number that must be durably settled for the observed Task(s).
         round: Option<u32>,
         /// Whole-command bound in seconds for a targeted or fleet wait.
@@ -58,12 +114,22 @@ impl Command {
     /// Whether this command needs an Admin credential (never a Worker fallback).
     pub(crate) fn requires_admin(&self) -> bool {
         match self {
-            Self::List(ListCommand::Credentials { local: false }) => true,
-            Self::List(_)
+            Self::List(ListCommand::Credentials { local: false })
+            | Self::List(ListCommand::WebhookDeliveries)
+            | Self::WebhookTest { .. } => true,
+            Self::Mcp
+            | Self::List(_)
             | Self::Show(_)
             | Self::Download(_)
-            | Self::Stats
-            | Self::Watch { .. } => false,
+            | Self::Stats { .. }
+            | Self::Search { .. }
+            | Self::Watch { .. }
+            | Self::Doctor
+            | Self::Completions(_)
+            | Self::Backup { .. }
+            | Self::Prune { .. }
+            | Self::Restore { .. }
+            | Self::Export(_) => false,
             Self::Create(
                 CreateCommand::Task { .. }
                 | CreateCommand::Message { .. }
@@ -86,7 +152,7 @@ impl Command {
             Self::Tasks(_) => false,
             Self::Auth(command) => command.requires_admin(),
             Self::CheckConfig | Self::Pair { .. } | Self::ImportWorker { .. } => false,
-            Self::Local(_) | Self::Help(_) => false,
+            Self::Local(_) | Self::Help(_) | Self::Version => false,
         }
     }
 
@@ -102,6 +168,16 @@ impl Command {
             }
             Self::Create(CreateCommand::WebToken) => Some(LocalAdminCommand::WebTokenCreate),
             Self::Create(CreateCommand::Credential) => Some(LocalAdminCommand::CredentialIssue),
+            Self::Backup { output } => Some(LocalAdminCommand::Backup {
+                output: output.clone(),
+            }),
+            Self::Prune {
+                older_than_ms,
+                dry_run,
+            } => Some(LocalAdminCommand::Prune {
+                older_than_ms: *older_than_ms,
+                dry_run: *dry_run,
+            }),
             Self::Auth(command) => command.local_admin(),
             _ => None,
         }
@@ -130,7 +206,7 @@ pub enum ListCommand {
         #[arg(long, value_name = "N")]
         limit: Option<usize>,
         #[arg(long, value_parser = tokens(
-            &["draft", "held", "queued", "starting", "running", "idle", "closing", "finished", "cancelled"],
+            &["draft", "held", "queued", "starting", "running", "idle", "closing", "finished", "failed", "cancelled"],
             protocol::TaskStatus::parse,
         ))]
         status: Option<protocol::TaskStatus>,
@@ -192,6 +268,10 @@ pub enum ListCommand {
     ///
     /// Credential: Owner or Admin.
     Schedules,
+    /// Recent outbound webhook delivery receipts, newest first (at most 50)
+    ///
+    /// Credential: Admin.
+    WebhookDeliveries,
 }
 
 /// `show <target>`.
@@ -241,6 +321,30 @@ pub struct DownloadCommand {
     pub output: String,
 }
 
+/// The output format of `myrlet export`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportFormat {
+    Jsonl,
+    Markdown,
+}
+
+impl ExportFormat {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Jsonl => "jsonl",
+            Self::Markdown => "markdown",
+        }
+    }
+}
+
+/// `export --space <id> [--since <ms>] --output <path>`.
+pub struct ExportCommand {
+    pub space_id: protocol::SpaceId,
+    pub since_ms: Option<i64>,
+    pub output: String,
+    pub format: ExportFormat,
+}
+
 /// `answer message:<id> --choice-id <id> | --text <text>`.
 pub struct AnswerCommand {
     pub id: String,
@@ -278,6 +382,7 @@ pub enum CreateCommand {
         title: String,
         prompt: Option<String>,
         space_id: Option<protocol::SpaceId>,
+        priority: protocol::TaskPriority,
     },
     /// One Role blueprint read from --file or built from role flags.
     Role {
@@ -318,6 +423,7 @@ pub enum UpdateCommand {
         idempotency_key: Option<String>,
         dependencies: Option<Vec<protocol::Dependency>>,
         space_id: Option<protocol::SpaceId>,
+        priority: Option<protocol::TaskPriority>,
         title: Option<String>,
         prompt: Option<String>,
         routing: Box<TaskRoutingUpdate>,
@@ -337,6 +443,7 @@ pub enum UpdateCommand {
         id: String,
         permission_tier: Option<PermissionTier>,
         name: Option<String>,
+        draining: Option<bool>,
     },
     Space {
         id: String,
@@ -415,6 +522,7 @@ pub enum TasksCommand {
         definition: Option<Box<protocol::TaskDefinition>>,
         role: Option<protocol::RoleName>,
         handle: Option<protocol::TaskHandle>,
+        priority: Option<protocol::TaskPriority>,
     },
     /// Manually release an existing draft Task.
     Trigger {
@@ -427,6 +535,8 @@ pub enum TasksCommand {
     },
     Import {
         file: String,
+        variables: BTreeMap<String, String>,
+        dry_run: bool,
         idempotency_key: Option<String>,
     },
     Cancel {

@@ -35,6 +35,9 @@ pub enum Command {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Timer {
     Response(Op),
+    /// A staged native write (ACP `session/load`) was accepted but the actual prompt has
+    /// not been written yet; waiting for its response exhausted the bound.
+    Staged(Op),
     /// A prompt response timed out with no native evidence; see `RECONCILE_BOUND`.
     Reconcile(Op),
     CloseGrace,
@@ -119,13 +122,19 @@ pub enum Written {
     Failed,
     /// The codec has no active native turn to address (Codex turn id unknown).
     NoActiveTurn,
+    /// The codec staged one preparatory frame (ACP `session/load`); the actual prompt is
+    /// written later and only that write may acknowledge an idle Append.
+    Staged,
 }
 
 /// The per-Harness behavior the machine needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Profile {
-    /// Prompts receive a native response (Pi, Codex); Claude user messages do not.
+    /// Prompts receive a native response (Pi, Codex, ACP); Claude user messages do not.
     pub acks_prompt: bool,
+    /// An idle Append is acknowledged when the prompt is written, while its eventual
+    /// response still reconciles the turn (ACP `session/prompt` answers at turn end).
+    pub prompt_ack_on_write: bool,
     /// The Harness has a native active-turn steer operation once capabilities are known.
     pub native_steer: bool,
     /// Steer and interrupt support depend on capabilities advertised in `system/init`

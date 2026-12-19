@@ -38,7 +38,7 @@ export interface TaskStatusMeta {
   readonly tone: TaskStatus;
   /** Honest one-line meaning of the state. */
   readonly description: string;
-  /** `finished` and `cancelled` never change again. */
+  /** `finished`, `failed`, and `cancelled` never change again. */
   readonly terminal: boolean;
 }
 
@@ -89,6 +89,12 @@ export const TASK_STATUS_META: Readonly<Record<TaskStatus, TaskStatusMeta>> = {
     label: "Finished",
     tone: "finished",
     description: "The Worker reported that processing ended; this does not mean success or failure.",
+    terminal: true,
+  },
+  failed: {
+    label: "Failed",
+    tone: "failed",
+    description: "Execution terminated abnormally; the deliverable is not trusted.",
     terminal: true,
   },
   cancelled: {
@@ -166,6 +172,7 @@ export const EXECUTOR_KIND_LABELS: Readonly<Record<ExecutorKind, string>> = {
   claude: "Claude",
   codex: "Codex",
   pi: "Pi",
+  acp: "ACP",
   process: "Process",
 };
 

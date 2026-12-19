@@ -23,9 +23,9 @@ pub mod config;
 pub use activity::tail::{
     load_activity_checkpoint, process_output, save_activity_checkpoint, ActivityCheckpoint,
     ActivityRoundCollector, ActivityTailer, PendingCorrelation, RoundBoundaryStore,
-    TerminalCorrelation,
+    RoundToolMetricEntry, TerminalCorrelation,
 };
-pub use activity::{ActivityEvent, ActivityParser, RunFacts};
+pub use activity::{ActivityEvent, ActivityParser, RoundToolMetrics, RunFacts};
 pub use adapter::harness::HarnessCliAdapter;
 pub use adapter::process::ProcessAdapter;
 pub use adapter::runner::ProcessRunner;
@@ -34,9 +34,9 @@ pub use adapter::{
     LifecycleSender, SpawnSpec, StdinMode, SubmitRequest, EXIT_CHANNEL_CAPACITY,
 };
 pub use archive::{compress_events, CompressedArchive};
-pub use config::WorkerConfig;
+pub use config::{ExecutorKey, WorkerConfig};
 pub use deliverable::stage_artifact;
-pub use harness::{launch_args, HarnessKind, RoundFacts, RoundSignal};
+pub use harness::{launch_args, launch_args_with, HarnessKind, RoundFacts, RoundSignal};
 pub use process_group::{group_alive, probe_identity, Probe, ProcessIdentity, CANCEL_ACK_BOUND};
 pub use progress_watch::{read_local_progress, LocalProgress, ProgressSnapshot};
 pub use result_watch::{read_result, LocalResult, LocalResultError};

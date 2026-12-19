@@ -5,11 +5,13 @@ mod chat_rate;
 mod config;
 mod control_relay;
 mod error;
+mod event_stream;
 mod http;
 mod local_admin;
 mod maintenance;
 mod state;
 mod wakeup;
+pub mod webhooks;
 mod ws;
 
 use std::sync::Arc;
@@ -20,9 +22,15 @@ use tokio::net::TcpListener;
 
 pub use config::HubConfig;
 pub use error::ConfigError;
+pub use event_stream::{EventBroadcaster, LIVE_CAPACITY, REPLAY_CAPACITY};
 pub use http::build_router;
 pub use state::HubState;
 pub use wakeup::spawn_wakeup_loop;
+
+/// Spawn the single outbound webhook dispatcher over the Hub state's bounded queue.
+pub fn spawn_webhook_loop(state: &HubState) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(state.webhooks.clone().run(state.shutdown_signal()))
+}
 
 /// Hub startup or serving failure.
 #[derive(Debug, thiserror::Error)]
@@ -59,6 +67,7 @@ pub async fn serve(config: HubConfig) -> Result<(), HubError> {
     tracing::info!(bind = %bound, "myrlet hub listening");
     let mut wakeup = wakeup::spawn_wakeup_loop(&state);
     let mut maintenance = maintenance::spawn_maintenance(&state);
+    let mut webhooks = spawn_webhook_loop(&state);
     let mut shutdown = state.shutdown_signal();
     let server = std::future::IntoFuture::into_future(
         axum::serve(listener, build_router(state.clone())).with_graceful_shutdown(async move {
@@ -70,6 +79,7 @@ pub async fn serve(config: HubConfig) -> Result<(), HubError> {
         result = &mut server => result.map_err(HubError::from),
         result = &mut wakeup => Err(background_failure("wakeup", result)),
         result = &mut maintenance => Err(background_failure("maintenance", result)),
+        result = &mut webhooks => Err(background_failure("webhooks", result)),
         () = wait_for_signal() => {
             let timeout = Duration::from_millis(state.config.shutdown_timeout_ms);
             state.begin_shutdown();
@@ -89,6 +99,7 @@ pub async fn serve(config: HubConfig) -> Result<(), HubError> {
     state.begin_shutdown();
     maintenance.abort();
     wakeup.abort();
+    webhooks.abort();
     local_admin::remove_socket(&state.config.home);
     result
 }

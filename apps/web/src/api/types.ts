@@ -24,13 +24,14 @@ export type SpaceId = string;
 export type TaskKind = "execution" | "coordination";
 
 /**
- * The nine Hub-owned execution states; no success/failure verdict.
+ * The ten Hub-owned execution states. `finished` is ordinary completion,
+ * `failed` is abnormal termination, and `cancelled` is explicit cancellation.
  *
  * A `draft` captures work without authorizing execution. Only an explicit
  * manual trigger releases it. `starting`, `running`, `idle`, and `closing` are
  * the claimed states: they hold the Task's claim and Slot, and `idle` is
  * availability between Rounds rather than evidence of completed work. `closing`
- * drains accepted work before Finish. `finished` and `cancelled` are terminal.
+ * drains accepted work before Finish. `finished`, `failed`, and `cancelled` are terminal.
  */
 export type TaskStatus =
   | "draft"
@@ -41,6 +42,7 @@ export type TaskStatus =
   | "idle"
   | "closing"
   | "finished"
+  | "failed"
   | "cancelled";
 
 /**
@@ -72,11 +74,12 @@ export interface SubtreeCounts {
   idle: number;
   closing: number;
   finished: number;
+  failed: number;
   cancelled: number;
 }
 
 /** Harness adapter kinds shipped in V1; the first configured kind is the default. */
-export type ExecutorKind = "claude" | "codex" | "pi" | "process";
+export type ExecutorKind = "claude" | "codex" | "pi" | "acp" | "process";
 
 /**
  * Routing constraints (`TaskRouting` on the wire): required capabilities are a
@@ -180,6 +183,9 @@ export interface InboxSummaryPage {
 /** Condition that satisfies one declared sibling dependency. */
 export type DependencyCondition = "finished" | "idle";
 
+/** Claim ordering priority; an omitted `TaskDefinition.priority` means `normal`. */
+export type TaskPriority = "high" | "normal" | "low";
+
 /** One declared sibling dependency and the durable condition that satisfies it. */
 export interface Dependency {
   taskId: TaskId;
@@ -187,7 +193,6 @@ export interface Dependency {
 }
 
 /** Older Hubs omit priority. Only the Hub decides claim order. */
-export type TaskPriority = "high" | "normal" | "low";
 
 export interface TaskDefinition {
   /** The submitted kind, repeated from the record's `kind`. */
@@ -199,6 +204,7 @@ export interface TaskDefinition {
   spaceId: SpaceId;
   /** Optional readable per-Space handle (unique across non-terminal Tasks). */
   handle?: string | null;
+  /** Claim ordering priority; omitted on the wire means `normal`. */
   priority?: TaskPriority;
   tags: string[];
   title: string;
@@ -518,7 +524,7 @@ export interface TaskRecordFields {
   createdAtMs: number;
   updatedAtMs: number;
   /**
-   * When the Hub first observed this execution terminal (`finished` or `cancelled`);
+   * When the Hub first observed this execution terminal (`finished`, `failed`, or `cancelled`);
    * `null` for a coordination Task, even while it displays `finished`, and for
    * executions that have not reached a terminal state.
    */
@@ -574,6 +580,7 @@ export interface SnapshotTaskSummaryFields {
   spaceId: SpaceId;
   /** Optional readable per-Space handle, unique across non-terminal Tasks. */
   handle?: string | null;
+  /** Claim ordering priority; older Hubs may omit it. */
   priority?: TaskPriority;
   title: string;
   createdAtMs: number;
@@ -755,6 +762,8 @@ export interface WorkerRecord {
   revoked: boolean;
   approval: WorkerApprovalStatus;
   permissionTier: PermissionTier;
+  /** Hub-stored operational switch: while `true` this Worker claims no new Tasks. */
+  draining: boolean;
   /** Active claims reported by the Hub; authoritative even when Snapshot tasks are truncated. */
   activeTasks: number;
   /** Admin-set display name; readers show a short `workerId` when it is absent. */
@@ -782,6 +791,7 @@ export interface WorkerDetail {
 export interface WorkerUpdateRequest {
   permissionTier?: PermissionTier;
   name?: string;
+  draining?: boolean;
 }
 
 /** `PATCH /v1/workers/{id}` response: the stored values, not a full Worker record. */
@@ -789,6 +799,7 @@ export interface WorkerUpdateResponse {
   workerId: WorkerId;
   permissionTier: PermissionTier;
   name: string | null;
+  draining: boolean;
 }
 
 export interface TaskEligibility {

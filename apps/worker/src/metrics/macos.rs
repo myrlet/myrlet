@@ -198,6 +198,12 @@ mod tests {
         assert!(page_size > 0 && page_size.is_power_of_two(), "{page_size}");
         let (used, total) = memory().expect("host memory");
         assert!(used > 0 && used <= total, "used {used} of {total}");
+        let vm_flag = sysctl_i32(c"kern.hv_vmm_present");
+        assert!(
+            matches!(vm_flag, None | Some(0) | Some(1)),
+            "unexpected kern.hv_vmm_present value: {vm_flag:?}"
+        );
+        let _ = is_virtual_machine();
         let directory = tempfile::tempdir().unwrap();
         let (total, available) = disk_capacity(directory.path());
         let total = total.expect("disk total");

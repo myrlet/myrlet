@@ -1,0 +1,265 @@
+//! Monotonic Hub event stream with a bounded in-memory replay ring.
+//!
+//! Every published invalidation receives a process-monotonic `eventSeq` and the Hub's
+//! opaque `epochId`, is retained in the bounded replay ring, and is forwarded to live
+//! subscribers through the bounded broadcast channel. A client that knows the last sequence
+//! it observed can resume `(eventSeq, latest]` from the ring and then continue live without
+//! duplicates; a cursor outside the retained window or an old epoch receives one explicit
+//! `resyncRequired` hint instead.
+
+use std::collections::VecDeque;
+use std::sync::{Mutex, PoisonError};
+
+use protocol::{HubEventEnvelope, HubStreamEvent, EVENT_RESYNC_REQUIRED};
+use tokio::sync::broadcast;
+
+/// Bound on the live broadcast backlog per subscriber before it must reconnect.
+///
+/// A lagging live subscriber disconnects as before; resuming with `after_event` can recover
+/// from the larger replay ring instead.
+pub const LIVE_CAPACITY: usize = 128;
+
+/// Number of recent positioned events retained for `after_event` replay.
+pub const REPLAY_CAPACITY: usize = 2_000;
+
+/// The replay frames and live receiver resolved for one resumable subscription.
+pub struct EventSubscription {
+    pub receiver: broadcast::Receiver<HubStreamEvent>,
+    pub initial: Vec<HubStreamEvent>,
+    /// Latest sequence reflected by `initial`; live frames at or below it are duplicates.
+    pub cursor: u64,
+}
+
+/// Events recovered from the ring after a live subscription fell behind.
+pub enum CatchUp {
+    Events(Vec<HubStreamEvent>),
+    Resync(HubStreamEvent),
+}
+
+/// Hub-wide event fan-out with a bounded replay ring.
+pub struct EventBroadcaster {
+    epoch_id: String,
+    ring: Mutex<Ring>,
+    live: broadcast::Sender<HubStreamEvent>,
+}
+
+struct Ring {
+    next_seq: u64,
+    events: VecDeque<HubStreamEvent>,
+}
+
+impl EventBroadcaster {
+    /// Create one broadcaster with a fresh process epoch.
+    pub fn new() -> Self {
+        let (live, _) = broadcast::channel(LIVE_CAPACITY);
+        Self {
+            epoch_id: uuid::Uuid::new_v4().simple().to_string(),
+            ring: Mutex::new(Ring {
+                next_seq: 1,
+                events: VecDeque::with_capacity(REPLAY_CAPACITY),
+            }),
+            live,
+        }
+    }
+
+    /// Opaque identifier for this Hub process epoch.
+    pub fn epoch_id(&self) -> &str {
+        &self.epoch_id
+    }
+
+    /// Subscribe to live events from the current point, with no replay.
+    pub fn subscribe(&self) -> broadcast::Receiver<HubStreamEvent> {
+        self.live.subscribe()
+    }
+
+    /// Position and broadcast one committed invalidation.
+    pub fn publish(&self, event: HubEventEnvelope) {
+        let mut ring = self.ring.lock().unwrap_or_else(PoisonError::into_inner);
+        let event_seq = ring.next_seq;
+        ring.next_seq = ring
+            .next_seq
+            .checked_add(1)
+            .expect("Hub event sequence exhausted");
+        let stream_event = HubStreamEvent::new(event, event_seq, self.epoch_id.clone());
+        ring.events.push_back(stream_event.clone());
+        while ring.events.len() > REPLAY_CAPACITY {
+            ring.events.pop_front();
+        }
+        // Send under the ring lock so every subscriber observes broadcast order equal to seq order.
+        let _ = self.live.send(stream_event);
+    }
+
+    /// Subscribe and resolve replay for `after_event` (optionally within `epoch`).
+    pub fn resume(&self, after_event: u64, epoch: Option<&str>) -> EventSubscription {
+        let receiver = self.live.subscribe();
+        let ring = self.ring.lock().unwrap_or_else(PoisonError::into_inner);
+        let latest = ring.latest();
+        let oldest = ring.events.front().map(|event| event.event_seq);
+        let reason = if epoch.is_some_and(|epoch| epoch != self.epoch_id) {
+            Some("epochMismatch")
+        } else if after_event > latest {
+            Some("afterEventAhead")
+        } else if after_event < latest {
+            let first_needed = after_event + 1;
+            match oldest {
+                Some(oldest) if first_needed >= oldest => None,
+                _ => Some("evicted"),
+            }
+        } else {
+            None
+        };
+        let initial = match reason {
+            Some(reason) => vec![self.resync_event(reason, after_event, epoch, latest, oldest)],
+            None => ring
+                .events
+                .iter()
+                .filter(|event| event.event_seq > after_event)
+                .cloned()
+                .collect(),
+        };
+        EventSubscription {
+            receiver,
+            initial,
+            cursor: latest,
+        }
+    }
+
+    /// Recover events after `cursor` from the ring, or produce a resync hint when evicted.
+    pub fn catch_up(&self, cursor: u64) -> CatchUp {
+        let ring = self.ring.lock().unwrap_or_else(PoisonError::into_inner);
+        let latest = ring.latest();
+        if cursor == latest {
+            return CatchUp::Events(Vec::new());
+        }
+        let oldest = ring.events.front().map(|event| event.event_seq);
+        let unavailable = if cursor > latest {
+            true
+        } else {
+            let first_needed = cursor + 1;
+            oldest.is_none_or(|oldest| first_needed < oldest)
+        };
+        if unavailable {
+            let reason = if cursor > latest {
+                "afterEventAhead"
+            } else {
+                "evicted"
+            };
+            return CatchUp::Resync(self.resync_event(reason, cursor, None, latest, oldest));
+        }
+        CatchUp::Events(
+            ring.events
+                .iter()
+                .filter(|event| event.event_seq > cursor)
+                .cloned()
+                .collect(),
+        )
+    }
+
+    fn resync_event(
+        &self,
+        reason: &str,
+        requested_after_event: u64,
+        requested_epoch: Option<&str>,
+        latest: u64,
+        oldest: Option<u64>,
+    ) -> HubStreamEvent {
+        let mut payload = serde_json::json!({
+            "resyncRequired": true,
+            "reason": reason,
+            "requestedAfterEvent": requested_after_event,
+            "currentEventSeq": latest,
+        });
+        if let Some(oldest) = oldest {
+            payload["earliestRetainedEventSeq"] = serde_json::json!(oldest);
+        }
+        if let Some(epoch) = requested_epoch {
+            payload["requestedEpoch"] = serde_json::json!(epoch);
+        }
+        HubStreamEvent::new(
+            HubEventEnvelope {
+                kind: EVENT_RESYNC_REQUIRED.to_owned(),
+                created_at_ms: protocol::now_ms(),
+                payload,
+            },
+            latest,
+            self.epoch_id.clone(),
+        )
+    }
+}
+
+impl Default for EventBroadcaster {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Ring {
+    fn latest(&self) -> u64 {
+        self.next_seq.saturating_sub(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(kind: &str) -> HubEventEnvelope {
+        HubEventEnvelope {
+            kind: kind.to_owned(),
+            created_at_ms: 1,
+            payload: serde_json::json!({}),
+        }
+    }
+
+    #[test]
+    fn replay_is_ordered_and_excludes_the_cursor_event() {
+        let broadcaster = EventBroadcaster::new();
+        for seq in 1..=5 {
+            broadcaster.publish(event(&format!("event.{seq}")));
+        }
+        let subscription = broadcaster.resume(2, Some(broadcaster.epoch_id()));
+        let seqs: Vec<u64> = subscription
+            .initial
+            .iter()
+            .map(|event| event.event_seq)
+            .collect();
+        assert_eq!(seqs, vec![3, 4, 5]);
+        assert_eq!(subscription.cursor, 5);
+        assert!(subscription
+            .initial
+            .iter()
+            .all(|event| event.epoch_id == broadcaster.epoch_id()));
+    }
+
+    #[test]
+    fn evicted_cursor_and_mismatched_epoch_require_resync() {
+        let broadcaster = EventBroadcaster::new();
+        for _ in 0..REPLAY_CAPACITY + 1 {
+            broadcaster.publish(event("task.updated"));
+        }
+        let evicted = broadcaster.resume(0, None);
+        assert_eq!(evicted.initial.len(), 1);
+        assert_eq!(evicted.initial[0].kind, EVENT_RESYNC_REQUIRED);
+        assert_eq!(evicted.initial[0].payload["reason"], "evicted");
+        assert_eq!(evicted.initial[0].event_seq, REPLAY_CAPACITY as u64 + 1);
+
+        let epoch = broadcaster.resume(0, Some("some-other-epoch"));
+        assert_eq!(epoch.initial.len(), 1);
+        assert_eq!(epoch.initial[0].kind, EVENT_RESYNC_REQUIRED);
+        assert_eq!(epoch.initial[0].payload["reason"], "epochMismatch");
+
+        let retained = broadcaster.resume(1, None);
+        assert!(!retained.initial.is_empty());
+        assert_eq!(retained.initial.first().unwrap().event_seq, 2);
+        assert_eq!(retained.initial.len(), REPLAY_CAPACITY);
+        assert_eq!(retained.cursor, REPLAY_CAPACITY as u64 + 1);
+
+        match broadcaster.catch_up(0) {
+            CatchUp::Resync(event) => {
+                assert_eq!(event.kind, EVENT_RESYNC_REQUIRED);
+                assert_eq!(event.payload["reason"], "evicted");
+            }
+            CatchUp::Events(_) => panic!("an evicted cursor must require resync"),
+        }
+    }
+}

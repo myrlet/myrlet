@@ -14,7 +14,7 @@ use axum::{Json, Router};
 use futures::StreamExt;
 use serde_json::{json, Value};
 
-use crate::support::events::events_route;
+use crate::support::events::events_response;
 use crate::support::fixtures::*;
 
 /// How the stub answers `POST /v1/tasks`.
@@ -54,14 +54,34 @@ pub(crate) struct Hub {
     pub(crate) fleet_tasks: Arc<Mutex<Option<Vec<Value>>>>,
     /// Per-Task `rounds.settled` override reported by full Task reads.
     pub(crate) task_settled: Arc<Mutex<HashMap<String, u32>>>,
+    /// Per-Task `terminalAtMs` reported by full Task reads.
+    pub(crate) task_terminal_at_ms: Arc<Mutex<HashMap<String, i64>>>,
     /// Inbox messages returned by `GET /v1/inbox`, newest first.
     pub(crate) inbox_messages: Arc<Mutex<Vec<Value>>>,
+    /// Space Chat messages returned by `GET /v1/spaces/:id/messages` when set.
+    pub(crate) chat_messages: Arc<Mutex<Option<Vec<Value>>>>,
+    /// Space catalog returned by `GET /v1/spaces` when set.
+    pub(crate) spaces: Arc<Mutex<Option<Vec<Value>>>>,
+    /// Override page size for `GET /v1/spaces/:id/messages`.
+    pub(crate) chat_page_size: Arc<Mutex<Option<usize>>>,
+    /// Upcoming retryable `503` replies for Space Chat cursor (later-page) reads.
+    pub(crate) chat_page_failures: Arc<Mutex<usize>>,
+    /// Delay Space Chat cursor (later-page) reads to exercise deadlines.
+    pub(crate) chat_page_delay: Arc<Mutex<Option<std::time::Duration>>>,
+    /// Delay every Space Chat read to exercise slow multi-Space polling.
+    pub(crate) chat_delay: Arc<Mutex<Option<std::time::Duration>>>,
+    /// Workers returned by `GET /v1/workers` when set.
+    pub(crate) workers: Arc<Mutex<Option<Vec<Value>>>>,
     /// Override page size for `GET /v1/inbox` to simulate byte-shortened pages.
     pub(crate) inbox_page_size: Arc<Mutex<Option<usize>>>,
     /// Delay `GET /v1/inbox` cursor (later-page) responses to exercise deadlines.
     pub(crate) inbox_page_delay: Arc<Mutex<Option<std::time::Duration>>>,
     /// Per-Task rows returned by `GET /v1/inbox/summary`.
     pub(crate) inbox_summary: Arc<Mutex<Vec<Value>>>,
+    /// Deliverable links returned by a full Task read when set.
+    pub(crate) task_links: Arc<Mutex<Option<Vec<Value>>>>,
+    /// Usage injected into each Round returned by `GET /v1/tasks/:id/rounds` when set.
+    pub(crate) round_usage: Arc<Mutex<Option<Value>>>,
     /// Upcoming retryable `503` replies for `GET /v1/inbox` cursor (later-page) reads.
     pub(crate) inbox_page_failures: Arc<Mutex<usize>>,
 
@@ -71,6 +91,10 @@ pub(crate) struct Hub {
     pub(crate) fleet_page_delay: Arc<Mutex<Option<std::time::Duration>>>,
     /// Upcoming retryable `503` replies for `GET /v1/tasks` cursor (later-page) reads.
     pub(crate) fleet_page_failures: Arc<Mutex<usize>>,
+    /// Scripted SSE frames returned by `GET /v1/events`; absent serves the default pair.
+    pub(crate) event_frames: Arc<Mutex<Option<Vec<Value>>>>,
+    /// Optional delay before the stub answers `GET /v1/events`.
+    pub(crate) event_delay_ms: Arc<Mutex<Option<u64>>>,
     /// Override `generatedAtMs` on `GET /v1/stats` for watermark tests.
     pub(crate) stats_generated_at_ms: Arc<Mutex<Option<i64>>>,
     /// Delay `GET /v1/stats` responses to exercise independent Inbox polling.
@@ -112,6 +136,8 @@ pub(crate) struct Hub {
     pub(crate) control_failures: Arc<Mutex<HashMap<String, usize>>>,
     /// Remaining scripted server failures keyed by `METHOD /path`.
     pub(crate) scripted_server_errors: Arc<Mutex<HashMap<String, usize>>>,
+    /// Remaining scripted retryable `503` replies keyed by `METHOD /path`.
+    pub(crate) scripted_retryable_errors: Arc<Mutex<HashMap<String, usize>>>,
 }
 
 /// Tracks concurrent full Task reads in the stub and the peak observed.
@@ -241,6 +267,17 @@ pub(crate) async fn capture(
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     }
+    if let Some(remaining) = hub
+        .scripted_retryable_errors
+        .lock()
+        .unwrap()
+        .get_mut(&failure_key)
+    {
+        if *remaining > 0 {
+            *remaining -= 1;
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+    }
     next.run(axum::extract::Request::from_parts(parts, Body::from(bytes)))
         .await
 }
@@ -252,11 +289,21 @@ pub(crate) fn router(hub: Hub) -> Router {
     let task_statuses = Arc::clone(&hub.task_statuses);
     let fleet_tasks = Arc::clone(&hub.fleet_tasks);
     let task_settled = Arc::clone(&hub.task_settled);
+    let task_terminal_at_ms = Arc::clone(&hub.task_terminal_at_ms);
     let inbox_messages = Arc::clone(&hub.inbox_messages);
     let inbox_messages_by_id = Arc::clone(&hub.inbox_messages);
+    let chat_messages = Arc::clone(&hub.chat_messages);
+    let spaces = Arc::clone(&hub.spaces);
+    let chat_page_size = Arc::clone(&hub.chat_page_size);
+    let chat_page_failures = Arc::clone(&hub.chat_page_failures);
+    let chat_page_delay = Arc::clone(&hub.chat_page_delay);
+    let chat_delay = Arc::clone(&hub.chat_delay);
+    let workers = Arc::clone(&hub.workers);
     let inbox_page_size = Arc::clone(&hub.inbox_page_size);
     let inbox_page_delay = Arc::clone(&hub.inbox_page_delay);
     let inbox_summary = Arc::clone(&hub.inbox_summary);
+    let task_links = Arc::clone(&hub.task_links);
+    let round_usage = Arc::clone(&hub.round_usage);
     let inbox_page_failures = Arc::clone(&hub.inbox_page_failures);
     let fleet_page_size = Arc::clone(&hub.fleet_page_size);
     let fleet_page_delay = Arc::clone(&hub.fleet_page_delay);
@@ -351,6 +398,33 @@ pub(crate) fn router(hub: Hub) -> Router {
                     }
                     Json(value).into_response()
                 }
+            }),
+        )
+        .route(
+            "/v1/stats/usage",
+            get(|| async { Json(usage_stats_value()).into_response() }),
+        )
+        .route(
+            "/v1/search",
+            get(|| async {
+                Json(json!({
+                    "results": [
+                        {
+                            "kind": "task",
+                            "id": "R1DX502S605EFK24",
+                            "spaceId": "general",
+                            "snippet": "<mark>nebula</mark> task title",
+                            "timestampMs": 100
+                        },
+                        {
+                            "kind": "doc",
+                            "id": "hub:memory",
+                            "spaceId": null,
+                            "snippet": "hub <mark>nebula</mark> memory",
+                            "timestampMs": 200
+                        }
+                    ]
+                }))
             }),
         )
         .route(
@@ -494,8 +568,14 @@ pub(crate) fn router(hub: Hub) -> Router {
         )
         .route(
             "/v1/spaces",
-            get(|| async {
-                Json(json!({ "spaces": [space_value("general", "General")] }))
+            get(move || {
+                let spaces = Arc::clone(&spaces);
+                async move {
+                    match spaces.lock().unwrap().clone() {
+                        Some(spaces) => Json(json!({ "spaces": spaces })),
+                        None => Json(json!({ "spaces": [space_value("general", "General")] })),
+                    }
+                }
             })
             .post(|| async { Json(space_value("ops", "Operations")) }),
         )
@@ -514,25 +594,101 @@ pub(crate) fn router(hub: Hub) -> Router {
         .route(
             "/v1/spaces/:id/messages",
             get(
-                |axum::extract::Path(id): axum::extract::Path<String>,
-                 axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>| async move {
-                    let _ = query;
-                    Json(json!({
-                        "messages": [{
-                            "id": "msg_0123456789abcdef0123456789abcdef",
-                            "spaceId": id,
-                            "senderKind": "task",
-                            "senderWorkerId": "0000000000000000",
-                            "taskId": "VDEF9MW1430B91M0",
-                            "markdown": "hello @owner",
-                            "createdAtMs": 100,
-                            "mentions": ["owner"],
-                            "deliveries": [{"target": "owner", "outcome": "inbox"}],
-                            "inInbox": true,
-                            "visibility": "space"
-                        }],
-                        "nextCursor": null
-                    }))
+                move |axum::extract::Path(id): axum::extract::Path<String>,
+                      axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>| {
+                    let chat_messages = Arc::clone(&chat_messages);
+                    let chat_page_size = Arc::clone(&chat_page_size);
+                    let chat_page_failures = Arc::clone(&chat_page_failures);
+                    let chat_page_delay = Arc::clone(&chat_page_delay);
+                    let chat_delay = Arc::clone(&chat_delay);
+                    async move {
+                        let delay = *chat_delay.lock().unwrap();
+                        if let Some(delay) = delay {
+                            tokio::time::sleep(delay).await;
+                        }
+                        if query.contains_key("before") {
+                            let failed = {
+                                let mut failures = chat_page_failures.lock().unwrap();
+                                if *failures > 0 {
+                                    *failures -= 1;
+                                    true
+                                } else {
+                                    false
+                                }
+                            };
+                            if failed {
+                                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                            }
+                            let delay = *chat_page_delay.lock().unwrap();
+                            if let Some(delay) = delay {
+                                tokio::time::sleep(delay).await;
+                            }
+                        }
+                        if let Some(messages) = chat_messages.lock().unwrap().clone() {
+                            let filtered: Vec<Value> = messages
+                                .into_iter()
+                                .filter(|message| message["spaceId"].as_str() == Some(id.as_str()))
+                                .collect();
+                            let start = query
+                                .get("before")
+                                .and_then(|cursor| cursor.split_once(':'))
+                                .and_then(|(_, message_id)| {
+                                    filtered.iter().position(|message| {
+                                        message["id"].as_str() == Some(message_id)
+                                    })
+                                })
+                                .map_or(0, |index| index + 1);
+                            let page_size = chat_page_size
+                                .lock()
+                                .unwrap()
+                                .or_else(|| {
+                                    query
+                                        .get("limit")
+                                        .and_then(|limit| limit.parse::<usize>().ok())
+                                })
+                                .unwrap_or(50)
+                                .max(1);
+                            let end = (start + page_size).min(filtered.len());
+                            let page = if start >= filtered.len() {
+                                Vec::new()
+                            } else {
+                                filtered[start..end].to_vec()
+                            };
+                            let next_cursor = if end < filtered.len() {
+                                page.last().map(|message| {
+                                    format!(
+                                        "{}:{}",
+                                        message["createdAtMs"].as_i64().unwrap_or_default(),
+                                        message["id"].as_str().unwrap_or_default()
+                                    )
+                                })
+                            } else {
+                                None
+                            };
+                            return Json(json!({
+                                "messages": page,
+                                "nextCursor": next_cursor
+                            }))
+                            .into_response();
+                        }
+                        Json(json!({
+                            "messages": [{
+                                "id": "msg_0123456789abcdef0123456789abcdef",
+                                "spaceId": id,
+                                "senderKind": "task",
+                                "senderWorkerId": "0000000000000000",
+                                "taskId": "VDEF9MW1430B91M0",
+                                "markdown": "hello @owner",
+                                "createdAtMs": 100,
+                                "mentions": ["owner"],
+                                "deliveries": [{"target": "owner", "outcome": "inbox"}],
+                                "inInbox": true,
+                                "visibility": "space"
+                            }],
+                            "nextCursor": null
+                        }))
+                        .into_response()
+                    }
                 },
             )
             .post(
@@ -692,19 +848,30 @@ pub(crate) fn router(hub: Hub) -> Router {
         )
         .route(
             "/v1/tasks/:id/rounds",
-            get(
-                |axum::extract::Path(id): axum::extract::Path<String>,
-                 axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>| async move {
-                    let mut page = round_page();
-                    page["rounds"][0]["taskId"] = json!(id);
-                    page["rounds"][1]["taskId"] = json!(id);
-                    if query.contains_key("after") {
-                        page["rounds"] = json!([]);
-                        page["nextAfter"] = Value::Null;
+            get({
+                let round_usage = Arc::clone(&round_usage);
+                move |axum::extract::Path(id): axum::extract::Path<String>,
+                      axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>| {
+                    let round_usage = Arc::clone(&round_usage);
+                    async move {
+                        let mut page = round_page();
+                        page["rounds"][0]["taskId"] = json!(id);
+                        page["rounds"][1]["taskId"] = json!(id);
+                        if let Some(usage) = round_usage.lock().unwrap().clone() {
+                            if let Some(rounds) = page["rounds"].as_array_mut() {
+                                for round in rounds {
+                                    round["usage"] = usage.clone();
+                                }
+                            }
+                        }
+                        if query.contains_key("after") {
+                            page["rounds"] = json!([]);
+                            page["nextAfter"] = Value::Null;
+                        }
+                        Json(page)
                     }
-                    Json(page)
-                },
-            ),
+                }
+            }),
         )
         .route(
             "/v1/tasks/:id/rounds/:number",
@@ -1046,6 +1213,8 @@ pub(crate) fn router(hub: Hub) -> Router {
                 let rejected_request_ids = Arc::clone(&rejected_request_ids);
                 let released_claims = Arc::clone(&released_claims);
                 let task_settled = Arc::clone(&task_settled);
+                let task_links = Arc::clone(&task_links);
+                let task_terminal_at_ms = Arc::clone(&task_terminal_at_ms);
                 async move {
                     let _in_flight =
                         ReadInFlight::enter(task_reads_in_flight, task_reads_max_in_flight);
@@ -1102,6 +1271,9 @@ pub(crate) fn router(hub: Hub) -> Router {
                         read["task"]["rounds"]["settled"] = json!(settled);
                         read["task"]["rounds"]["observed"] = json!(settled.max(2));
                     }
+                    if let Some(terminal) = task_terminal_at_ms.lock().unwrap().get(&id).copied() {
+                        read["task"]["terminalAtMs"] = json!(terminal);
+                    }
                     if let Some(input) = task_input.lock().unwrap().clone() {
                         read["task"]["task"]["input"] = input;
                     }
@@ -1113,6 +1285,9 @@ pub(crate) fn router(hub: Hub) -> Router {
                             "sizeBytes": artifact.size_bytes,
                             "sha256": artifact.sha256,
                         }]);
+                    }
+                    if let Some(links) = task_links.lock().unwrap().clone() {
+                        read["task"]["deliverable"]["links"] = json!(links);
                     }
                     Json(read).into_response()
                 }
@@ -1259,7 +1434,15 @@ pub(crate) fn router(hub: Hub) -> Router {
         )
         .route(
             "/v1/workers",
-            get(|| async { Json(json!({ "workers": [worker_value()] })) }),
+            get(move || {
+                let workers = Arc::clone(&workers);
+                async move {
+                    match workers.lock().unwrap().clone() {
+                        Some(workers) => Json(json!({ "workers": workers })),
+                        None => Json(json!({ "workers": [worker_value()] })),
+                    }
+                }
+            }),
         )
         .route(
             "/v1/workers/:id",
@@ -1274,6 +1457,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                         "workerId": "0000000000000000",
                         "permissionTier": permission_tier,
                         "name": body.get("name").cloned().unwrap_or(Value::Null),
+                        "draining": body.get("draining").cloned().unwrap_or(Value::Bool(false)),
                     }))
                 },
             ),
@@ -1374,7 +1558,55 @@ pub(crate) fn router(hub: Hub) -> Router {
             ),
         )
         .route(
-            "/v1/events",get(events_route))
+            "/v1/webhook-deliveries",
+            get(|| async {
+                Json(json!({
+                    "deliveries": [{
+                        "eventId": "evt_0123456789abcdef0123456789abcdef",
+                        "webhookId": "ops-alerts",
+                        "eventType": "task.failed",
+                        "statusCode": 200,
+                        "attempts": 2,
+                        "latencyMs": 15,
+                        "timestampMs": 1_700_000_000_000_i64,
+                        "error": null
+                    }]
+                }))
+            }),
+        )
+        .route(
+            "/v1/webhooks/:id/test",
+            post(
+                |axum::extract::Path(id): axum::extract::Path<String>| async move {
+                    Json(json!({
+                        "webhookId": id,
+                        "eventId": "evt_0123456789abcdef0123456789abcdef",
+                        "statusCode": 500,
+                        "latencyMs": 12,
+                        "error": "non-2xx response"
+                    }))
+                },
+            ),
+        )
+        .route(
+            "/v1/events",
+            get({
+                let event_frames = Arc::clone(&hub.event_frames);
+                let event_delay_ms = Arc::clone(&hub.event_delay_ms);
+                move |axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>| {
+                    let event_frames = Arc::clone(&event_frames);
+                    let event_delay_ms = Arc::clone(&event_delay_ms);
+                    async move {
+                        let delay = event_delay_ms.lock().unwrap().unwrap_or(0);
+                        if delay > 0 {
+                            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                        }
+                        let frames = event_frames.lock().unwrap().clone();
+                        events_response(frames, &query)
+                    }
+                }
+            }),
+        )
         .layer(axum::middleware::from_fn_with_state(hub, capture))
 }
 

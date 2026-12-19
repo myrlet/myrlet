@@ -18,6 +18,10 @@ fn parsed(argv: &[&str]) -> Command {
 fn label(command: &Command) -> &'static str {
     match command {
         Command::Help(_) => "help",
+        Command::Version => "version",
+        Command::Doctor => "doctor",
+        Command::Completions(_) => "completions",
+        Command::Mcp => "mcp",
         Command::CheckConfig => "check config",
         Command::Pair { .. } => "pair",
         Command::ImportWorker { .. } => "import worker",
@@ -30,6 +34,7 @@ fn label(command: &Command) -> &'static str {
         Command::Answer(_) => "answer",
         Command::Chat(ChatCommand::Post(_)) => "chat post",
         Command::Chat(ChatCommand::List(_)) => "chat list",
+        Command::WebhookTest { .. } => "webhook test",
         Command::List(ListCommand::Workers) => "list workers",
         Command::List(ListCommand::Spaces) => "list spaces",
         Command::List(ListCommand::Prompts) => "list prompts",
@@ -38,6 +43,7 @@ fn label(command: &Command) -> &'static str {
         Command::List(ListCommand::Credentials { local: false }) => "list credentials",
         Command::List(ListCommand::Credentials { local: true }) => "list credentials --local",
         Command::List(ListCommand::Schedules) => "list schedules",
+        Command::List(ListCommand::WebhookDeliveries) => "list webhook-deliveries",
         Command::Show(ShowCommand::Schedule { .. }) => "show schedule",
         Command::Create(CreateCommand::Schedule { .. }) => "create schedule",
         Command::Update(UpdateCommand::Schedule { .. }) => "update schedule",
@@ -52,6 +58,11 @@ fn label(command: &Command) -> &'static str {
         Command::Show(ShowCommand::Role { .. }) => "show role",
         Command::Show(ShowCommand::Policy) => "show policy",
         Command::Download(_) => "download",
+        Command::Backup { .. } => "backup",
+        Command::Prune { dry_run: false, .. } => "prune",
+        Command::Prune { dry_run: true, .. } => "prune --dry-run",
+        Command::Restore { .. } => "restore",
+        Command::Export(_) => "export",
         Command::Create(CreateCommand::Task { .. }) => "create task",
         Command::Create(CreateCommand::Role { .. }) => "create role",
         Command::Create(CreateCommand::Space { .. }) => "create space",
@@ -86,7 +97,9 @@ fn label(command: &Command) -> &'static str {
         | Command::Tasks(TasksCommand::Pause { request, .. })
         | Command::Tasks(TasksCommand::Close { request, .. }) => request.operation().as_str(),
         Command::Watch { .. } => "watch",
-        Command::Stats => "stats",
+        Command::Stats { usage: false, .. } => "stats",
+        Command::Stats { usage: true, .. } => "stats --usage",
+        Command::Search { .. } => "search",
         Command::Auth(AuthCommand::Login { .. }) => "login",
         Command::Auth(AuthCommand::Logout) => "logout",
         Command::Auth(AuthCommand::Whoami) => "whoami",
@@ -118,6 +131,14 @@ fn label(command: &Command) -> &'static str {
 #[test]
 fn every_command_parses_to_its_operation() {
     let cases: &[(&[&str], &str)] = &[
+        (&["mcp"], "mcp"),
+        (&["version"], "version"),
+        (&["doctor"], "doctor"),
+        (&["completions", "bash"], "completions"),
+        (&["completions", "zsh"], "completions"),
+        (&["completions", "fish"], "completions"),
+        (&["--version"], "version"),
+        (&["-V"], "version"),
         (&["list", "tasks"], "list tasks"),
         (
             &[
@@ -205,6 +226,8 @@ fn every_command_parses_to_its_operation() {
             "list credentials --local",
         ),
         (&["list", "schedules"], "list schedules"),
+        (&["list", "webhook-deliveries"], "list webhook-deliveries"),
+        (&["webhook", "test", "ops-alerts"], "webhook test"),
         (&["show", "schedule:ABCDEFGHJKMNPQRS"], "show schedule"),
         (&["delete", "schedule:ABCDEFGHJKMNPQRS"], "delete schedule"),
         (&["show", "R1DX502S605EFK24"], "show task"),
@@ -389,6 +412,18 @@ fn every_command_parses_to_its_operation() {
         ),
         (&["watch", "--limit", "0"], "watch"),
         (&["stats"], "stats"),
+        (&["stats", "--usage"], "stats --usage"),
+        (
+            &["stats", "--usage", "--space", "ops", "--since", "24h"],
+            "stats --usage",
+        ),
+        (&["search", "nebula"], "search"),
+        (
+            &[
+                "search", "nebula", "--space", "general", "--kind", "doc", "--limit", "5",
+            ],
+            "search",
+        ),
         (&["context", "R1DX502S605EFK24"], "context"),
         (&["progress", "R1DX502S605EFK24"], "progress"),
         (&["result", "R1DX502S605EFK24"], "result"),
@@ -406,6 +441,23 @@ fn every_command_parses_to_its_operation() {
         (&["unlink", "R1DX502S605EFK24", "link_1"], "unlink"),
         (&["done", "R1DX502S605EFK24"], "done"),
         (&["login"], "login"),
+        (&["prune", "--local", "--older-than", "30d"], "prune"),
+        (
+            &["prune", "--local", "--older-than", "24h", "--dry-run"],
+            "prune --dry-run",
+        ),
+        (
+            &[
+                "restore",
+                "--local",
+                "--input",
+                "backup.tar.gz",
+                "--target",
+                "/var/lib/myrlet/hub",
+                "--force",
+            ],
+            "restore",
+        ),
         (&["create", "credential", "--local"], "create credential"),
         (&["logout"], "logout"),
         (&["whoami"], "whoami"),

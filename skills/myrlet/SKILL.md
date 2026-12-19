@@ -131,6 +131,7 @@ myrlet --json watch --until settled --timeout 600          # fleet: any new Roun
 myrlet --json watch --round 2 --timeout 600                # fleet: any visible Round 2 settled
 myrlet --json watch --until inbox --after '<cursor>' --timeout 600 # new visible Inbox message
 myrlet --json watch --until any --after '<cursor>' --timeout 600   # new Round settlement or Inbox message
+myrlet --json watch --until attention --space myrlet --timeout 600 # high-signal Owner signals only
 ```
 
 A targeted wait prints one decision when any named Task reaches the requested condition, then
@@ -157,6 +158,17 @@ sending Worker withdraws it. Use `list messages --summary` for bounded per-Task
 `pendingDecisionCount` and `unreadNoticeCount` across all Inbox pages, and `show message:<id>`
 for choices, answer, and `appendResult`; these waits read authoritative Inbox state and do not
 depend on SSE delivery or automatic Agent wake-up.
+
+`--until attention` is the high-signal Owner wait for busy fleets. It wakes only on a new
+Space Chat message explicitly mentioning `@owner` or `@admin` (`--space <id>` scopes Space
+Chat to one Space; omit it to poll every visible Space), a new unread Inbox message or pending
+decision request, a Task newly entering `failed`, an approved Worker going offline, or a new
+pending Worker awaiting approval. Routine `running`/`idle`/`finished` transitions and peer
+Space Chat handoffs without `@owner`/`@admin` never wake it. It accepts no Task IDs and no
+`--after`; it returns outcome `attention` with `terminal` (`failed` Task entries), `messages`
+and `inboxCursor` for Inbox signals, `chatMentions` for Space Chat mentions, and `workers`
+entries for Worker events. Already-failed Tasks and already-pending Workers present on the
+first successful read are baseline, not wake-ups.
 
 A `manual` execution can become `idle` and hold its Slot after a Round settles. Heartbeat
 samples never wake either watch. `--until idle` is the supported wait; `controlAvailable` is
@@ -284,8 +296,8 @@ input.
 
 ## Interpret status and retry honestly
 
-Read the current status from `show`, together with `kind`. The nine execution states (`draft`,
-`held`, `queued`, `starting`, `running`, `idle`, `closing`, `finished`, `cancelled`) and legal
+Read the current status from `show`, together with `kind`. The ten execution states (`draft`,
+`held`, `queued`, `starting`, `running`, `idle`, `closing`, `finished`, `failed`, `cancelled`) and legal
 transitions are owned by [Task model — Lifecycle](https://github.com/myrlet/myrlet/blob/main/docs/architecture/task-model.md#lifecycle);
 a coordination group only displays `pending`, `active`, or `finished`, derived from its children.
 `idle` is a first-class, claim-retaining status between Rounds, not suspension. A `draft` is

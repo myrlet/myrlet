@@ -577,3 +577,47 @@ async fn auto_completion_keeps_process_eligibility_and_diagnostics_agree() {
     let (committed, _) = store.claim_task(worker_id, claim(&auto), T0).await.unwrap();
     assert_eq!(committed.executor_kind, protocol::ExecutorKind::Process);
 }
+
+/// A soft named ACP preference resolves the ACP kind even when the Worker's default order
+/// starts with another compatible kind; an unmatched alias falls back to ordinary routing.
+#[tokio::test]
+async fn preferred_executor_name_resolves_a_named_acp_kind() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (worker_id, _credential) = enrolled(&store).await;
+    let inventory: WorkerInventory = serde_json::from_value(serde_json::json!({
+        "slots": 2,
+        "capabilities": [],
+        "executors": [
+            {"kind": "claude", "models": []},
+            {"kind": "acp", "name": "dsh", "models": ["deepseek-chat"]},
+            {"kind": "acp", "name": "opencode", "models": ["anthropic/claude-sonnet-4"]}
+        ],
+    }))
+    .unwrap();
+    store
+        .record_inventory(worker_id.clone(), inventory, T0)
+        .await
+        .unwrap();
+    store.approve_worker(worker_id.clone(), T0).await.unwrap();
+
+    let mut named = definition("named acp");
+    named.routing.preferred_executor_name = Some("dsh".into());
+    let named = submit(&store, "named-acp", named).await;
+    let (committed, _) = store
+        .claim_task(worker_id.clone(), claim(&named.id), T0)
+        .await
+        .unwrap();
+    assert_eq!(committed.executor_kind, protocol::ExecutorKind::Acp);
+
+    let mut unmatched = definition("unmatched acp alias");
+    unmatched.routing.preferred_executor_name = Some("missing".into());
+    let unmatched = submit(&store, "unmatched-acp", unmatched).await;
+    let mut second = claim(&unmatched.id);
+    second.slot_id = "slot-2".into();
+    let (committed, _) = store.claim_task(worker_id, second, T0).await.unwrap();
+    assert_eq!(
+        committed.executor_kind,
+        protocol::ExecutorKind::Claude,
+        "an unmatched alias is soft and falls back to declaration order"
+    );
+}

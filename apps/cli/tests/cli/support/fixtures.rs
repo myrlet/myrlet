@@ -54,7 +54,7 @@ pub(crate) fn task(status: &str, claim: Value) -> Value {
             "executorKind":"claude","model":"claude-sonnet","sessionId":"sess_1",
             "startedAtMs":100,"endedAtMs":200,"endOutcome":"completed"
         },
-        "subtree":{"total":1,"draft":0,"held":1,"queued":0,"starting":0,"running":0,"idle":0,"closing":0,"finished":0,"cancelled":0}
+        "subtree":{"total":1,"draft":0,"held":1,"queued":0,"starting":0,"running":0,"idle":0,"closing":0,"finished":0,"failed":0,"cancelled":0}
     });
     if let Value::Object(object) = &mut record {
         match claim {
@@ -94,9 +94,36 @@ pub(crate) fn stats_value() -> Value {
     json!({
         "generatedAtMs":100,
         "workers":{"online":1,"offline":0,"pendingApproval":0},
-        "tasks":{"draft":0,"held":0,"queued":1,"starting":0,"running":0,"idle":0,"closing":0,"finished":0,"cancelled":0},
+        "tasks":{"draft":0,"held":0,"queued":1,"starting":0,"running":0,"idle":0,"closing":0,"finished":0,"failed":0,"cancelled":0},
         "totals":{"tasks":1},
         "queued":{"count":1,"oldestQueuedForMs":100,"dependencyReady":1}
+    })
+}
+
+pub(crate) fn usage_stats_value() -> Value {
+    json!({
+        "generatedAtMs": 100,
+        "sinceMs": 86_400_100,
+        "spaceId": "general",
+        "tasks": { "total": 4, "finished": 2, "failed": 1, "cancelled": 1 },
+        "rounds": {
+            "total": 5,
+            "durationMs": { "median": 2_000, "p90": 4_000, "max": 4_000 }
+        },
+        "tokens": {
+            "inputTokens": 300, "outputTokens": 100,
+            "cacheReadTokens": 700, "cacheWriteTokens": 0,
+            "reasoningTokens": null, "cacheHitRate": 0.7
+        },
+        "workers": [{
+            "workerId": "0000000000000000",
+            "tasks": 2,
+            "tokens": {
+                "inputTokens": 300, "outputTokens": 100,
+                "cacheReadTokens": 700, "cacheWriteTokens": 0,
+                "reasoningTokens": null, "cacheHitRate": 0.7
+            }
+        }]
     })
 }
 
@@ -129,7 +156,7 @@ pub(crate) fn fleet_task_summary(
         "activityCount": 0,
         "subtree": {
             "total": 1, "draft": 0, "held": 0, "queued": 0, "starting": 0,
-            "running": 0, "idle": 0, "closing": 0, "finished": 0, "cancelled": 0
+            "running": 0, "idle": 0, "closing": 0, "finished": 0, "failed":0, "cancelled": 0
         }
     })
 }
@@ -156,7 +183,7 @@ pub(crate) fn task_list() -> Value {
             "claimedWorkerId":null,"slotId":null,"executorKind":null,
             "rounds":{"current":null,"observed":1,"settled":1,"completedSteps":1,"knownSteps":3,"activeMs":1000,"usage":null},
             "activityCount":2,
-            "subtree":{"total":1,"draft":0,"held":1,"queued":0,"starting":0,"running":0,"idle":0,"closing":0,"finished":0,"cancelled":0}
+            "subtree":{"total":1,"draft":0,"held":1,"queued":0,"starting":0,"running":0,"idle":0,"closing":0,"finished":0,"failed":0,"cancelled":0}
         }],
         "totalTasks":1,"truncated":false,"nextCursor":null
     })
@@ -254,7 +281,7 @@ pub(crate) fn snapshot_value() -> Value {
 pub(crate) fn worker_value() -> Value {
     json!({
         "workerId":"0000000000000000","online":true,"revoked":false,"approval":"approved",
-        "permissionTier":"worker","lastSeenAtMs":null,"activeTasks":0,
+        "permissionTier":"worker","draining":false,"lastSeenAtMs":null,"activeTasks":0,
         "inventory":{"slots":4,"capabilities":["docker"],"executors":[{"kind":"claude","models":["claude-sonnet-5-5"]},{"kind":"codex","models":[]}],"osFamily":"linux"},
         "unknownCapabilities":["gone"],
         "name":"builder"
@@ -285,15 +312,24 @@ pub(crate) fn summary_only_read(id: &str) -> Value {
     })
 }
 
-/// Write a JSON fixture file that is removed when the returned handle drops.
-pub(crate) fn temp_json(name: &str, contents: &str) -> tempfile::NamedTempFile {
+fn temp_fixture(name: &str, suffix: &str, contents: &str) -> tempfile::NamedTempFile {
     let mut file = tempfile::Builder::new()
         .prefix(&format!("myrlet-{name}-"))
-        .suffix(".json")
+        .suffix(suffix)
         .tempfile()
         .unwrap();
     file.write_all(contents.as_bytes()).unwrap();
     file
+}
+
+/// Write a JSON fixture file that is removed when the returned handle drops.
+pub(crate) fn temp_json(name: &str, contents: &str) -> tempfile::NamedTempFile {
+    temp_fixture(name, ".json", contents)
+}
+
+/// Write a YAML fixture file that is removed when the returned handle drops.
+pub(crate) fn temp_yaml(name: &str, contents: &str) -> tempfile::NamedTempFile {
+    temp_fixture(name, ".yaml", contents)
 }
 
 /// One `TaskControlReply` for a live append.

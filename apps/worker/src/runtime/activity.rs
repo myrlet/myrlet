@@ -187,6 +187,15 @@ impl ActivityTracker {
         self.abandoned || (self.finalized && self.queue.is_empty() && self.final_payload_settled)
     }
 
+    /// Completed tool-call counters for closed Rounds whose observed byte range has been
+    /// fully parsed. An abandoned observation reports no metrics.
+    pub(crate) fn settled_tool_metrics(&mut self) -> Vec<(u32, execution::RoundToolMetrics)> {
+        if self.abandoned {
+            return Vec::new();
+        }
+        self.tailer.settled_tool_metrics()
+    }
+
     pub(crate) fn facts(&self) -> &RunFacts {
         self.tailer.facts()
     }

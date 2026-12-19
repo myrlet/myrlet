@@ -4,19 +4,23 @@
 
 use std::io::{self, Write};
 
-use protocol::{GlobalSnapshot, HubEventEnvelope, LocalReply};
+use protocol::{GlobalSnapshot, HubStreamEvent, LocalReply};
 use serde::Serialize;
 
 pub(crate) mod auth;
 mod control;
+pub(crate) mod doctor;
 mod documents;
 mod download;
+mod export;
 mod prompts;
+mod restore;
 mod roles;
 mod schedules;
 mod setup;
 mod tasks;
 mod watch;
+mod webhooks;
 mod workers;
 
 pub use self::auth::{
@@ -27,23 +31,27 @@ pub use self::control::{
 };
 pub use self::documents::{document_revision_list, document_saved};
 pub use self::download::{download_receipt, DownloadReceipt};
+pub use self::export::{export_receipt, ExportReceipt};
 pub use self::prompts::{prompt_list, prompt_removed, prompt_saved};
+pub use self::restore::{restore_receipt, RestoreReceipt};
 pub use self::roles::{role_list, role_record, role_removed};
 pub use self::schedules::{schedule_list, schedule_record, schedule_removed};
 pub use self::setup::{
     capability_added, capability_list, capability_removed, policy, space_grant, space_grant_list,
-    space_grant_removed, space_list, space_record, space_removed, stats,
+    space_grant_removed, space_list, space_record, space_removed, stats, usage_stats,
 };
 pub use self::workers::{
     approved, enrollment, revoked, rotate, worker_detail, worker_list, worker_updated,
 };
 pub use tasks::{
-    bundle_import, round_detail, round_list, task_activity, task_eligibility, task_list, task_read,
-    task_receipt, task_record, task_tree, task_trigger,
+    bundle_dry_run, bundle_import, round_detail, round_list, task_activity, task_eligibility,
+    task_list, task_read, task_receipt, task_record, task_tree, task_trigger,
 };
 pub use watch::{
-    watch_decision, WatchCondition, WatchDecision, WatchInboxMessage, WatchOutcome, WatchTerminal,
+    watch_decision, WatchChatMention, WatchCondition, WatchDecision, WatchInboxMessage,
+    WatchOutcome, WatchTerminal, WatchWorkerEvent, WatchWorkerEventKind,
 };
+pub use webhooks::{webhook_deliveries, webhook_test};
 
 pub(crate) fn to_json<W: Write, T: Serialize>(out: &mut W, value: &T) -> io::Result<()> {
     serde_json::to_writer(&mut *out, value).map_err(io::Error::other)?;
@@ -155,14 +163,14 @@ pub fn snapshot_line<W: Write>(
 }
 
 /// Print one NDJSON event line for `watch`.
-pub fn event_line<W: Write>(
-    out: &mut W,
-    event: &HubEventEnvelope,
-    as_json: bool,
-) -> io::Result<()> {
+pub fn event_line<W: Write>(out: &mut W, event: &HubStreamEvent, as_json: bool) -> io::Result<()> {
     if as_json {
         let payload = serde_json::json!({ "type": "event", "event": event });
         return to_json(out, &payload);
     }
-    writeln!(out, "event {} at {}", event.kind, event.created_at_ms)
+    writeln!(
+        out,
+        "event {} #{} at {}",
+        event.kind, event.event_seq, event.created_at_ms
+    )
 }

@@ -171,12 +171,12 @@ pub fn redeem_pairing_code(
     let credential = random_hex(CREDENTIAL_BYTES);
     tx.execute(
         "INSERT INTO workers \
-         (worker_id, token_sha256, revoked, approval, permission_tier, name, \
+         (worker_id, token_sha256, revoked, approval, permission_tier, draining, name, \
           inventory_json, last_seen_at_ms, created_at_ms, rotated_at_ms) \
-         VALUES (?1, ?2, 0, ?3, 'worker', NULL, NULL, NULL, ?4, NULL) \
+         VALUES (?1, ?2, 0, ?3, 'worker', 0, NULL, NULL, NULL, ?4, NULL) \
          ON CONFLICT(worker_id) DO UPDATE SET \
          token_sha256 = excluded.token_sha256, revoked = 0, approval = excluded.approval, \
-         permission_tier = 'worker', name = NULL, inventory_json = NULL, \
+         permission_tier = 'worker', draining = 0, name = NULL, inventory_json = NULL, \
          rotated_at_ms = ?4",
         params![
             worker_id.as_str(),
@@ -290,7 +290,7 @@ pub fn pair_with_credential(
          (worker_id, token_sha256, revoked, approval, permission_tier, created_at_ms) \
          VALUES (?1, ?2, 0, 'approved', 'worker', ?3) \
          ON CONFLICT(worker_id) DO UPDATE SET token_sha256 = excluded.token_sha256, \
-         revoked = 0, approval = 'approved', permission_tier = 'worker'",
+         revoked = 0, approval = 'approved', permission_tier = 'worker', draining = 0",
         params![worker_id.as_str(), sha256_hex(token.as_bytes()), now_ms],
     )?;
     tx.commit()?;

@@ -99,13 +99,10 @@ fn restored_codex_tailer_keeps_missing_and_unknown_turn_observations_ungrouped()
             "turn":{"id":"current","status":"completed","items":[]}}}),
     );
     let ended = resumed.poll(&events);
-    assert_eq!(ended.items.len(), 1);
-    assert!(matches!(
-        &ended.items[0].data,
-        ActivityData::Lifecycle(data)
-            if data.scope == protocol::LifecycleScope::Turn
-                && data.phase == protocol::LifecyclePhase::End
-    ));
+    assert!(
+        ended.items.is_empty(),
+        "a plain completed Turn End is filtered from Activity"
+    );
     assert_eq!(
         resumed.facts().end_outcome,
         Some(protocol::RunEndOutcome::Completed)
@@ -186,11 +183,9 @@ fn restored_codex_tailer_rejects_stale_turn_starts_and_responses() {
     let next = resumed.poll(&events);
     assert_eq!(resumed.facts().turn_id.as_deref(), Some("C"));
     assert_eq!(resumed.facts().end_outcome, None);
-    assert!(next.items.iter().any(|item| matches!(
+    assert!(next.items.iter().all(|item| !matches!(
         &item.data,
-        ActivityData::Lifecycle(data)
-            if data.scope == protocol::LifecycleScope::Turn
-                && data.phase == protocol::LifecyclePhase::Start
+        ActivityData::Lifecycle(data) if data.scope == protocol::LifecycleScope::Turn
     )));
     assert!(next
         .items
@@ -216,7 +211,7 @@ fn restored_codex_tailer_ignores_a_duplicate_completion_of_a_finished_turn() {
     append_events(
         &events,
         &json!({"method":"turn/completed","params":{"threadId":"th",
-            "turn":{"id":"B","status":"completed","items":[]}}}),
+            "turn":{"id":"B","status":"failed","items":[]}}}),
     );
     append_events(
         &events,
@@ -238,14 +233,14 @@ fn restored_codex_tailer_ignores_a_duplicate_completion_of_a_finished_turn() {
             ))
             .count(),
         1,
-        "B's completion ends a turn once"
+        "B's substantive failed ending is retained once"
     );
 
     // A late completion for B must not close C or replace C's open run state.
     append_events(
         &events,
         &json!({"method":"turn/completed","params":{"threadId":"th",
-            "turn":{"id":"B","status":"completed","items":[]}}}),
+            "turn":{"id":"B","status":"failed","items":[]}}}),
     );
     let finished = resumed.finish(&events);
     assert!(
@@ -259,4 +254,57 @@ fn restored_codex_tailer_ignores_a_duplicate_completion_of_a_finished_turn() {
         None,
         "the active next turn does not inherit B's completed outcome"
     );
+}
+
+#[test]
+fn empty_reasoning_creates_no_activity_rows_while_summaries_are_kept() {
+    let temp = tempfile::tempdir().unwrap();
+
+    let pi_events = temp.path().join("pi.jsonl");
+    let mut pi_tailer = ActivityTailer::new(HarnessKind::Pi, ActivityCheckpoint::fresh());
+    append_events(
+        &pi_events,
+        &json!({"type":"message_end","message":{"role":"assistant",
+            "content":[{"type":"thinking","thinking":"raw secret"}],"stopReason":"stop"}}),
+    );
+    assert!(
+        pi_tailer.poll(&pi_events).items.is_empty(),
+        "an empty Pi thinking block creates no Activity row"
+    );
+    append_events(
+        &pi_events,
+        &json!({"type":"message_end","message":{"role":"assistant",
+            "content":[{"type":"thinking","summary":"Visible summary"}],"stopReason":"stop"}}),
+    );
+    let pi_batch = pi_tailer.poll(&pi_events);
+    assert_eq!(pi_batch.items.len(), 1);
+    assert!(matches!(
+        &pi_batch.items[0].data,
+        ActivityData::Reasoning(data)
+            if data.display_summary.as_deref() == Some("Visible summary")
+    ));
+
+    let codex_events = temp.path().join("codex.jsonl");
+    let mut codex_tailer = ActivityTailer::new(HarnessKind::Codex, ActivityCheckpoint::fresh());
+    append_events(
+        &codex_events,
+        &json!({"method":"item/completed","params":{"item":{"id":"r1","type":"reasoning",
+            "summary":[],"content":["raw secret"]},"threadId":"th","turnId":"tu"}}),
+    );
+    assert!(
+        codex_tailer.poll(&codex_events).items.is_empty(),
+        "an empty Codex reasoning item creates no Activity row"
+    );
+    append_events(
+        &codex_events,
+        &json!({"method":"item/completed","params":{"item":{"id":"r2","type":"reasoning",
+            "summary":["Visible summary"],"content":["raw secret"]},"threadId":"th","turnId":"tu"}}),
+    );
+    let codex_batch = codex_tailer.poll(&codex_events);
+    assert_eq!(codex_batch.items.len(), 1);
+    assert!(matches!(
+        &codex_batch.items[0].data,
+        ActivityData::Reasoning(data)
+            if data.display_summary.as_deref() == Some("Visible summary")
+    ));
 }

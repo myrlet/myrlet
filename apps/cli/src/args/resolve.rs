@@ -3,8 +3,8 @@
 use super::Target;
 use super::{
     resource, task, usage, AnswerCommand, AuthCommand, ChatCommand, ChatListCommand,
-    ChatPostCommand, ChatVerb, CheckTarget, CliError, Command, DownloadCommand, ImportWorker,
-    ListCommand, LocalTarget, TaskKey, TasksCommand, Verb,
+    ChatPostCommand, ChatVerb, CheckTarget, CliError, Command, DownloadCommand, ExportCommand,
+    ExportFormat, ImportWorker, ListCommand, LocalTarget, TaskKey, TasksCommand, Verb, WebhookVerb,
 };
 use protocol::{LocalCommand, TaskId};
 
@@ -17,6 +17,10 @@ impl Verb {
         let auth =
             |command: AuthCommand| -> Result<Command, CliError> { Ok(Command::Auth(command)) };
         match self {
+            Self::Mcp => Ok(Command::Mcp),
+            Self::Version => Ok(Command::Version),
+            Self::Doctor => Ok(Command::Doctor),
+            Self::Completions { shell } => Ok(Command::Completions(shell)),
             Self::List(list) => {
                 if let ListCommand::Messages {
                     summary: false,
@@ -46,6 +50,75 @@ impl Verb {
                 artifact_id,
                 output,
             })),
+            Self::Backup { output, local } => {
+                if !local {
+                    return Err(resource::require_local("backup"));
+                }
+                Ok(Command::Backup { output })
+            }
+            Self::Prune {
+                older_than,
+                dry_run,
+                local,
+            } => {
+                if !local {
+                    return Err(resource::require_local("prune"));
+                }
+                let older_than_ms = protocol::parse_positive_duration_ms(&older_than)
+                    .map_err(|message| usage(format!("--older-than: {message}")))?;
+                let older_than_ms =
+                    i64::try_from(older_than_ms).map_err(|_| usage("--older-than is too large"))?;
+                Ok(Command::Prune {
+                    older_than_ms,
+                    dry_run,
+                })
+            }
+            Self::Restore {
+                input,
+                target,
+                force,
+                local,
+            } => {
+                if !local {
+                    return Err(resource::require_local("restore"));
+                }
+                Ok(Command::Restore {
+                    input,
+                    target,
+                    force,
+                })
+            }
+            Self::Export {
+                space,
+                since,
+                output,
+                format,
+            } => {
+                if let Some(since) = since {
+                    if since < 0 {
+                        return Err(usage("--since must be a non-negative Unix-ms timestamp"));
+                    }
+                }
+                let format = match format.as_deref() {
+                    Some("jsonl") => ExportFormat::Jsonl,
+                    Some("markdown") => ExportFormat::Markdown,
+                    Some(_) => unreachable!("clap validates --format"),
+                    None => {
+                        let lower = output.to_ascii_lowercase();
+                        if lower.ends_with(".md") || lower.ends_with(".markdown") {
+                            ExportFormat::Markdown
+                        } else {
+                            ExportFormat::Jsonl
+                        }
+                    }
+                };
+                Ok(Command::Export(ExportCommand {
+                    space_id: space,
+                    since_ms: since,
+                    output,
+                    format,
+                }))
+            }
             Self::Create(args) => args.resolve().map(Command::Create),
             Self::Update(args) => args.resolve().map(Command::Update),
             Self::Answer {
@@ -144,6 +217,9 @@ impl Verb {
                     })))
                 }
             },
+            Self::Webhook { command } => match command {
+                WebhookVerb::Test { id } => Ok(Command::WebhookTest { id }),
+            },
             Self::Delete {
                 target,
                 idempotency_key,
@@ -155,12 +231,21 @@ impl Verb {
             } => Ok(Command::ImportWorker { file, stdin }),
             Self::Import {
                 file,
+                variables,
+                dry_run,
                 idempotency_key,
                 worker: None,
-            } => Ok(tasks(TasksCommand::Import {
-                file: file.ok_or_else(|| usage("import requires --file"))?,
-                idempotency_key,
-            })),
+            } => {
+                let variables =
+                    crate::template::parse_assignments(variables.iter().map(String::as_str))
+                        .map_err(usage)?;
+                Ok(tasks(TasksCommand::Import {
+                    file: file.ok_or_else(|| usage("import requires --file"))?,
+                    variables,
+                    dry_run,
+                    idempotency_key,
+                }))
+            }
             Self::Check(CheckTarget::Config) => Ok(Command::CheckConfig),
             Self::Pair { hub_url, worker_id } => Ok(Command::Pair { hub_url, worker_id }),
             Self::Trigger(TaskKey {
@@ -261,21 +346,40 @@ impl Verb {
                 task_ids,
                 limit,
                 until,
+                space,
                 round,
                 after,
+                after_event,
                 timeout,
             } => {
                 task::distinct(&task_ids)?;
                 let inbox_wait = matches!(until.as_deref(), Some("inbox" | "any"));
+                let attention_wait = until.as_deref() == Some("attention");
                 if inbox_wait && !task_ids.is_empty() {
                     return Err(usage(
                         "--until inbox and --until any do not accept Task IDs",
                     ));
                 }
+                if attention_wait && !task_ids.is_empty() {
+                    return Err(usage("--until attention does not accept Task IDs"));
+                }
+                if space.is_some() && !attention_wait {
+                    return Err(usage("--space applies only to --until attention"));
+                }
                 if after.is_some() && !inbox_wait {
                     return Err(usage(
                         "--after applies only to --until inbox or --until any",
                     ));
+                }
+                if after_event.is_some() {
+                    let resume_wait =
+                        matches!(until.as_deref(), Some("attention" | "settled" | "any"));
+                    if !task_ids.is_empty() || round.is_some() || (!resume_wait && until.is_some())
+                    {
+                        return Err(usage(
+                            "--after-event applies only to the global stream or --until attention, --until settled, or --until any",
+                        ));
+                    }
                 }
                 if task_ids.is_empty() && timeout.is_some() && until.is_none() && round.is_none() {
                     return Err(usage(
@@ -296,12 +400,54 @@ impl Verb {
                     until_settled: until.as_deref() == Some("settled"),
                     until_inbox: until.as_deref() == Some("inbox"),
                     until_any: until.as_deref() == Some("any"),
+                    until_attention: attention_wait,
+                    space,
                     inbox_after,
+                    after_event,
                     round,
                     timeout_seconds: timeout,
                 })
             }
-            Self::Stats => Ok(Command::Stats),
+            Self::Stats {
+                usage: include_usage,
+                space,
+                since,
+            } => {
+                if include_usage {
+                    if let Some(raw) = &since {
+                        protocol::parse_since(raw, protocol::now_ms())
+                            .map_err(|message| usage(format!("--since: {message}")))?;
+                    }
+                }
+                Ok(Command::Stats {
+                    usage: include_usage,
+                    space_id: space,
+                    since,
+                })
+            }
+            Self::Search {
+                query,
+                space,
+                kind,
+                limit,
+            } => {
+                let query = query.trim().to_owned();
+                if query.is_empty() {
+                    return Err(usage("search query must not be blank"));
+                }
+                if query.len() > protocol::MAX_SEARCH_QUERY_BYTES {
+                    return Err(usage(format!(
+                        "search query must be at most {} bytes",
+                        protocol::MAX_SEARCH_QUERY_BYTES
+                    )));
+                }
+                Ok(Command::Search {
+                    query,
+                    space_id: space,
+                    kind,
+                    limit,
+                })
+            }
             Self::Context(task) => local(LocalCommand::Context {
                 task_id: TaskId::new(task.task_id)
                     .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,

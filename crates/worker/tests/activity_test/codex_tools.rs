@@ -1,5 +1,6 @@
 //! Codex tool result, failure visibility, progress, completion-only and late-event coverage.
 
+use execution::HarnessKind;
 use protocol as p;
 use serde_json::json;
 
@@ -202,9 +203,17 @@ fn codex_mcp_preserves_bounded_display_safe_result_content_and_failure() {
     assert_eq!(failed.is_error, Some(true));
     assert_eq!(failed.output.as_deref(), Some("permission denied"));
 
-    let bounded = tool("m3").output.as_deref().expect("bounded output");
-    assert!(bounded.len() <= 64 * 1024, "{} bytes", bounded.len());
-    assert!(bounded.contains("…[truncated "), "{bounded:?}");
+    let large = tool("m3");
+    let bounded = large.output.as_deref().expect("bounded output");
+    assert!(
+        bounded.len() <= protocol::MAX_TOOL_OUTPUT_PREVIEW_BYTES,
+        "{} bytes",
+        bounded.len()
+    );
+    assert!(bounded.contains("\n... [truncated "), "{bounded:?}");
+    assert!(bounded.ends_with("tail"), "{bounded:?}");
+    assert_eq!(large.truncated, Some(true));
+    assert_eq!(large.original_bytes, Some((70 * 1024 + 4) as u64));
 }
 
 #[test]
@@ -238,8 +247,15 @@ fn codex_mcp_standard_result_is_error_marks_failure_and_keeps_bounded_text() {
         output.starts_with("MCP tool failed: denied\nMCP tool failed: "),
         "{output:?}"
     );
-    assert!(output.len() <= 64 * 1024, "{} bytes", output.len());
-    assert!(output.contains("…[truncated "), "{output:?}");
+    assert!(
+        output.len() <= protocol::MAX_TOOL_OUTPUT_PREVIEW_BYTES,
+        "{} bytes",
+        output.len()
+    );
+    assert!(output.contains("\n... [truncated "), "{output:?}");
+    assert!(output.ends_with('e'), "{output:?}");
+    assert_eq!(tool.truncated, Some(true));
+    assert!(tool.original_bytes.is_some_and(|bytes| bytes > 70 * 1024));
     assert_eq!(tool.duration_ms, Some(9));
 }
 
@@ -344,4 +360,28 @@ fn codex_completion_only_progress_and_foreign_thread_events_are_isolated() {
             .all(|event| event.source_id.as_deref() != Some("foreign")),
         "foreign thread item leaked into Activity"
     );
+}
+
+#[test]
+fn codex_tool_duration_falls_back_to_start_and_completion_timestamps() {
+    let records = [
+        json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}),
+        json!({"method":"item/started","params":{"threadId":"th","turnId":"tu",
+            "item":{"id":"cmd_t","type":"commandExecution","command":"sleep",
+                "status":"inProgress","startedAtMs":1000}}}),
+        json!({"method":"item/completed","params":{"threadId":"th","turnId":"tu",
+            "item":{"id":"cmd_t","type":"commandExecution","command":"sleep",
+                "status":"completed","exitCode":0,"completedAtMs":1250}}}),
+    ];
+    let (events, _) = parse(HarnessKind::Codex, &stream(&records));
+    let completed = events
+        .iter()
+        .find_map(|event| match &event.data {
+            p::ActivityData::ToolCall(data) if data.status == p::ActivityStatus::Completed => {
+                Some(data)
+            }
+            _ => None,
+        })
+        .expect("completed command");
+    assert_eq!(completed.duration_ms, Some(250));
 }

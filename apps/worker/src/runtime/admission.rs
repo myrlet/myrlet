@@ -14,8 +14,8 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use execution::{
-    build_startup_prompt, ActivityCheckpoint, ActivityTailer, ExecutorAdapter, HarnessKind,
-    SubmitRequest,
+    build_startup_prompt, ActivityCheckpoint, ActivityTailer, AdapterError, ExecutorAdapter,
+    HarnessKind, SubmitRequest,
 };
 use protocol::{ExecutorKind, TaskDefinition, TaskId};
 
@@ -92,6 +92,9 @@ impl RuntimeCore {
         };
         match adapter.submit(request, self.on_exit.clone()).await {
             Ok(execution_ref) => {
+                // The managed Runner owns this live execution's exit classification; the Slot
+                // probe must not race its callback with an unknown status.
+                entry.set_runner_managed();
                 let started_at_ms = crate::now_ms();
                 // A plain process has no native boundary: its Round begins at this successful
                 // spawn, recorded through the same durable queue as a driver Begin.
@@ -128,8 +131,13 @@ impl RuntimeCore {
                                 request_id: None,
                                 result_text: None,
                                 usage: None,
+                                tool_duration_ms: None,
+                                tool_call_count: None,
+                                tool_error_count: None,
+                                tool_observed_at_ms: None,
                                 result_pending: false,
                                 usage_pending: false,
+                                tool_pending: false,
                             });
                         }
                     },
@@ -149,16 +157,30 @@ impl RuntimeCore {
                 }
             }
             Err(error) => {
-                // Registration already happened, so the claim stands; this local start
-                // failure is reported as the end of handling through the ordinary Finish
-                // path, never as a fabricated success/failure verdict.
+                // Registration already happened, so the claim stands. A spawn/launch
+                // failure before any process existed is an abnormal zero-round failure; a
+                // spawned process that ended during session open carries the Runner's
+                // authoritative reason and exit status instead.
+                let message = error.to_string();
                 tracing::warn!(
                     task = %task_id,
                     kind = kind.as_str(),
                     %error,
                     "adapter submission failed after registration; converging handling"
                 );
-                self.record_start_failure(&task_id, error.to_string()).await;
+                match error {
+                    AdapterError::Spawn { .. } => {
+                        self.record_start_failure(&task_id, message).await;
+                    }
+                    AdapterError::Start {
+                        reason,
+                        exit_success,
+                        ..
+                    } => {
+                        self.record_started_end(&task_id, message, reason, exit_success)
+                            .await;
+                    }
+                }
             }
         }
     }

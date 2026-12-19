@@ -9,9 +9,17 @@ use crate::support::*;
 
 /// Every one-word command documented by the CLI reference.
 const COMMANDS: &[&str] = &[
+    "mcp",
+    "version",
+    "doctor",
+    "completions",
     "list",
     "show",
     "download",
+    "backup",
+    "prune",
+    "restore",
+    "export",
     "create",
     "update",
     "delete",
@@ -34,6 +42,7 @@ const COMMANDS: &[&str] = &[
     "close",
     "watch",
     "stats",
+    "search",
     "context",
     "progress",
     "result",
@@ -49,7 +58,41 @@ const COMMANDS: &[&str] = &[
     "approve",
     "rotate",
     "revoke",
+    "webhook",
 ];
+
+#[tokio::test]
+async fn version_flags_and_subcommand_report_the_same_build_identity() {
+    let version = env!("CARGO_PKG_VERSION");
+    let revision = option_env!("MYRLET_GIT_REVISION");
+    let expected_human = revision.map_or_else(
+        || format!("myrlet {version}\n"),
+        |revision| format!("myrlet {version} (revision {revision})\n"),
+    );
+
+    for args in [&["--version"][..], &["-V"], &["version"]] {
+        let (code, out, err) = run(args, None, None).await;
+        assert_eq!(code, ExitCode::SUCCESS, "{args:?}: {err}");
+        assert_eq!(out, expected_human, "{args:?}");
+        assert!(err.is_empty(), "{args:?}: {err}");
+    }
+
+    let mut expected_json = json!({ "version": version });
+    if let Some(revision) = revision {
+        expected_json["revision"] = json!(revision);
+    }
+    for args in [
+        &["version", "--json"][..],
+        &["--json", "version"],
+        &["--json", "--version"],
+    ] {
+        let (code, out, err) = run(args, None, None).await;
+        assert_eq!(code, ExitCode::SUCCESS, "{args:?}: {err}");
+        let value: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(value, expected_json, "{args:?}");
+        assert!(err.is_empty(), "{args:?}: {err}");
+    }
+}
 
 #[tokio::test]
 async fn json_flag_anywhere_and_usage_errors() {
@@ -483,7 +526,14 @@ fn documented_flags(reference: &str) -> BTreeMap<Vec<String>, BTreeSet<String>> 
         };
         let path: Vec<String> = rest
             .split_whitespace()
-            .take_while(|word| word.bytes().all(|byte| byte.is_ascii_lowercase()))
+            .take_while(|word| {
+                word.bytes()
+                    .next()
+                    .is_some_and(|byte| byte.is_ascii_lowercase())
+                    && word
+                        .bytes()
+                        .all(|byte| byte.is_ascii_lowercase() || byte == b'-')
+            })
             .map(str::to_string)
             .collect();
         if path.is_empty() {

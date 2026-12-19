@@ -15,11 +15,33 @@ myrlet --json show worker:<worker-id>
 
 A pending Worker can be healthy and connected while claiming nothing. A disconnected Worker is not evidence that its running Harness stopped. Worker connectivity (`workerOnline`) and control availability (`controlAvailable`) are reported separately from Task lifecycle; neither proves that a remote process has ended. Heartbeats carry liveness and freshness only and never change Task status.
 
+### Run local diagnostics
+
+`myrlet doctor` runs a read-only checkup of the CLI environment, the selected credential's identity and permission tier, Hub `/v1/health` reachability and latency, clock skew against the Hub response `Date` header, local `worker/worker.yaml` validity and Executor executability when present, and `MYRLET_HOME` permissions. It never prints a credential or token.
+
+```bash
+myrlet doctor
+myrlet --json doctor
+```
+
+Each check reports `OK`, `WARN`, `FAIL`, or `SKIP`. The command exits `0` when the checkup completes even if a check fails; scripts should inspect the JSON `ok` and `status` fields. Exact check ids, fields, and flags are in the [CLI reference](../../skills/myrlet/references/cli.md#diagnostics-and-shell-completions).
+
+Generate a completion script for your shell when you want tab completion for commands and flags. Generation is offline and never contacts the Hub:
+
+```bash
+myrlet completions zsh > ~/.zfunc/_myrlet
+myrlet completions bash
+myrlet completions fish
+```
+
 ## Observe the fleet
 
 ```bash
 # Read-only operational overview
 myrlet --json stats
+
+# Usage and latency analytics for a Space and time window
+myrlet --json stats --usage --space general --since 24h
 
 # Global observation
 myrlet --json list tasks --status queued
@@ -36,9 +58,45 @@ In the Web UI, open a held Task and check **Blockers** for the condition each up
 
 `stats` reports online/offline/pending Worker counts, execution Task counts per status, and the queued backlog (`count`, `oldestQueuedForMs`, `dependencyReady`). `dependencyReady` is only the dependency condition; it ignores connectivity, approval, Slots, and capabilities, so it is not a claimability verdict. An `idle` Task still occupies its Slot: do not count it as free capacity.
 
-Subscribe with `myrlet --json watch`. Refresh the Snapshot and visible Tasks on every connection. SSE hints may be lost. Read current state over HTTP before acting.
+`stats --usage` reports Task terminal-state counts (`finished`, `failed`, `cancelled`), total Rounds, token totals with cache hit rate, settled-Round duration percentiles (`median`, `p90`, `max`), summed observed tool duration/calls/errors with tool latency share and tool error rate, and a per-Worker task/token breakdown. `--space <id>` and `--since <duration|rfc3339>` (for example `--since 24h` or an RFC3339 timestamp) filter the Task cohort by `createdAtMs`; both require `--usage`. Unknown token observations stay unknown rather than zero, and an empty store or window reports zero counts with `null` percentiles, tool fields, and cache hit rate. `--json` prints the complete structured response.
+
+For Prometheus scraping, `GET /metrics` returns a read-only text exposition with online Workers, per-status Task gauges, cumulative finished/failed Tasks, cumulative Rounds, and token counters. It uses the same Owner/Admin credential as `myrlet stats` (for example an Admin CLI bearer token via `Authorization: Bearer` or a Prometheus `bearer_token_file`), and carries no Task or Worker identifiers, per-entity labels, titles, prompts, paths, or secrets; the only label is the fixed `status` token on `myrlet_tasks`.
+
+Subscribe with `myrlet --json watch`. Refresh the Snapshot and visible Tasks on every connection. Events carry `eventSeq` and `epochId`; the CLI resumes reconnects from the last sequence, and `--after-event <seq>` replays retained missed events, while `resyncRequired` means the gap exceeded the in-memory ring or the Hub restarted. Re-read current state over HTTP before acting.
 
 Task and Round changes publish a `task.lifecycle` invalidation hint. Treat it as a signal to reread the Task and `rounds`; it is not a durable event log, carries no payload for replay, and a missed hint changes nothing about the stored facts.
+
+## Outbound webhooks
+
+The Hub can POST a small set of high-signal events to external HTTP endpoints declared statically in `$MYRLET_HOME/hub/hub.yaml`. The list is read at startup only: after editing it, restart the Hub. The event set, signing, retry bounds, and URL safety rules are owned by [Hub outbound webhooks](../architecture/webhooks.md); the signing secret stays in that private file and is never logged or returned by the API.
+
+```yaml
+webhooks:
+  - id: ops-alerts
+    url: https://hooks.example.com/myrlet
+    secret: replace-with-a-long-random-value
+    events: [task.failed, inbox.decision_created, chat.owner_mentioned, worker.offline, worker.pending_approval]
+  - id: local-test
+    url: http://127.0.0.1:9000/hook
+    events: [inbox.message_created]
+```
+
+Each delivery is a JSON `POST` carrying `X-Myrlet-Event`, `X-Myrlet-Event-Id`, and, when a `secret` is set, `X-Myrlet-Signature-256: sha256=<hex>`. Verify the signature over the exact raw request body before trusting it, and deduplicate on `eventId`, which is reused across retries of the same occurrence:
+
+```bash
+printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | cut -d' ' -f1
+```
+
+A receiver that answers 2xx within 10 s is done; otherwise the Hub retries after 1 s, 5 s, and 15 s and then drops the event with a warning in the Hub log. Delivery verifies TLS, ignores proxy environment variables, and never follows redirects: a 3xx answer is retried on the same configured URL, never on its `Location` target. Delivery is asynchronous, best-effort, and unordered: a slow or failing receiver never blocks a Hub request, and nothing is queued across a Hub restart. Use the Hub API (`show`, `list`, or `watch`) as the authoritative source for state.
+
+To check one endpoint on demand and inspect recent deliveries (Admin credential):
+
+```bash
+myrlet webhook test ops-alerts
+myrlet --json list webhook-deliveries
+```
+
+`webhook test <id>` synchronously sends one `webhook.test` event with the configured signature, makes a single attempt with no retries, and reports the target HTTP status code, latency, and coarse error; it also works for a disabled entry. `list webhook-deliveries` returns the Hub's in-memory recent completed deliveries, newest first and at most 50. Each receipt carries `eventId`, `webhookId`, `eventType`, `statusCode`, `attempts`, `latencyMs`, `timestampMs`, and `error`, never the secret or event body, and clears when the Hub restarts. The full rules are owned by [Hub outbound webhooks](../architecture/webhooks.md#connectivity-test).
 
 ## Recover Admin access
 
@@ -70,9 +128,11 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 
 Hub and Worker log to `stdout`/`stderr` for the supervisor (`systemd`, `launchd`, Docker). The layout and file permissions are owned by [Storage, configuration, and runtime state](../architecture/storage.md#data-root-myrlet_home).
 
+To retain or inspect a Space before cleanup, `myrlet export --space <id> --output <path>` writes a read-only JSONL or Markdown summary of its Tasks, Rounds, Usage, Links, Space Chat, and Inbox summary without credentials. `myrlet backup --local --output <path.tar.gz>` archives the Hub database snapshot, configuration, Archives, and Artifacts with a SHA-256 manifest; see [Backup and recovery](backup-and-recovery.md#back-up-the-hub-database-and-artifacts). To reclaim space from old terminal Task archives and expired idempotency keys without deleting Task metadata, use `myrlet prune --local --older-than <duration> [--dry-run]`; see [Backup and recovery — Prune old Task archives](backup-and-recovery.md#prune-old-task-archives-and-expired-idempotency-keys).
+
 ## Drain and shutdown
 
-**Drain** retires a Worker from rotation without stopping it. Send `SIGUSR1` to the Worker process. In drain the Worker ignores wakeups and admits no new claims, but keeps its WSS session, heartbeats, cancellation handling, and in-flight Tasks (including idle manual executions) until they finish. Drain is in-memory only; a restart clears it. The rule is owned by [Drain mode](../architecture/worker-protocol.md#drain-mode).
+**Drain** retires a Worker from rotation without stopping it. Two independent switches do this: the Hub-side `myrlet update worker:<worker-id> --draining true` (shown by `list workers` and `show worker:<id>`, cleared with `--draining false`; see [Hub and Worker management](hub-worker-management.md#drain-a-worker-before-maintenance)) stops the Hub from waking that Worker or accepting its new claims while existing Tasks continue, and the Worker-local `SIGUSR1` ignores wakeups and admits no new claims inside the process. In both cases the Worker keeps its WSS session, heartbeats, cancellation handling, and in-flight Tasks (including idle manual executions) until they finish. The Worker-local signal is in-memory only; a restart clears it, while the Hub-side switch persists until Admin clears it or a revoked Worker is re-paired. The rules are owned by [Drain mode](../architecture/worker-protocol.md#drain-mode) and [Hub-configured draining](../architecture/worker-protocol.md#hub-configured-draining).
 
 **Shutdown** stops the process. On `SIGTERM` or `SIGINT`, the Hub stops admitting mutations and drains in-flight requests up to `shutdownTimeoutMs`; the Worker closes WSS, stops admitting claims, drains active work up to `shutdownTimeoutMs`, reaps owned process groups, persists any pending lifecycle reports before network submission, and exits without fabricating `finished` reports. A drain is the gentler step when you only want to stop taking new work.
 
@@ -110,7 +170,7 @@ Invalid configuration or a change to `hub`, `hubCaFile`, or `shutdownTimeoutMs` 
 
 ### A Task stays claimed after the Harness exits
 
-A Task reaches `finished` only after two facts: the Worker proved the original process group gone or a definite no-launch outcome, and the Hub accepted the ordered Finish report. An open Round settles before that Finish. The Worker keeps the claim and Slot until then; `cancelled` alone does not release it. A missing heartbeat alone cannot tell you whether execution stopped.
+A Task reaches `finished` only after two facts: the Worker proved the original process group gone or a definite no-launch outcome, and the Hub accepted the ordered Finish report. An open Round settles before that Finish. An abnormal termination (`reason=terminated`), including a spawn failure or early abnormal exit before Round 1 (reported as a zero-round `terminated` event with a bounded stderr diagnostic), moves the Task to terminal `failed`, not `finished`; the Task detail exposes the readable `failureDiagnostic` when one was reported. The Worker keeps the claim and Slot until Finish; `cancelled` or `failed` alone does not release it. A missing heartbeat alone cannot tell you whether execution stopped.
 
 1. Check `myrlet show <task-id>` and the claiming Worker's logs. `recorded execution identity is unprovable` or `registered execution has no provable identity` means the Worker cannot prove that the process ended, so its Slot stays occupied and it reports nothing.
 2. If the process still runs, let it finish or `cancel` the Task. When the process group disappears, including after an operator ends it by hand, the Worker's probe observes it and reports Finish.
@@ -121,4 +181,4 @@ Missing Activity items are accepted loss and never block Finish. The complete st
 
 ## Keep Hub and Workers aligned
 
-Pre-release releases carry no mixed-version wire compatibility. Upgrade Hub and Workers together: stop Workers, stop the Hub, back up state, deploy the new binaries, start the Hub then the Workers, and verify the handshake plus one submitted Task being claimed, opening a Round, and reaching `finished`. See [Backup and recovery](backup-and-recovery.md).
+Pre-release releases carry no mixed-version wire compatibility. Upgrade Hub and Workers together: drain each Worker (`--draining true`, then wait for `activeTasks` to reach `0`), stop Workers, stop the Hub, back up state, deploy the new binaries, start the Hub then the Workers, clear draining, and verify the handshake plus one submitted Task being claimed, opening a Round, and reaching `finished`. See [Backup and recovery](backup-and-recovery.md).

@@ -10,27 +10,36 @@ use client::{Client, ClientError};
 
 use crate::args::{
     AnswerCommand, AuthCommand, Command, CreateCommand, DeleteCommand, ListCommand, ShowCommand,
-    UpdateCommand,
+    TasksCommand, UpdateCommand,
 };
 use crate::CliError;
 
 mod admin;
 mod auth;
+mod bundle;
 mod chat;
+mod completions;
 mod control_retry;
 mod credential;
+mod doctor;
 mod documents;
 mod download;
+mod export;
 mod inbox;
 mod local;
+mod mcp;
 mod password;
 mod prompts;
+mod restore;
 mod roles;
 mod schedules;
+mod search;
 mod setup;
 mod spaces;
 mod tasks;
+mod version;
 mod watch;
+mod webhooks;
 mod worker_setup;
 mod workers;
 
@@ -82,6 +91,19 @@ pub async fn execute_with_stdin<W: Write, E: Write>(
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<(), CliError> {
+    if matches!(command, Command::Mcp) {
+        return match stdin_line {
+            Some(text) => {
+                let reader =
+                    tokio::io::BufReader::new(std::io::Cursor::new(text.as_bytes().to_vec()));
+                mcp::serve(reader, env, stdout, stderr).await
+            }
+            None => {
+                let reader = tokio::io::BufReader::new(tokio::io::stdin());
+                mcp::serve(reader, env, stdout, stderr).await
+            }
+        };
+    }
     if let Some(create_only) = command.web_password() {
         return auth::run_web_password(env, create_only, json, stdout);
     }
@@ -90,6 +112,9 @@ pub async fn execute_with_stdin<W: Write, E: Write>(
     }
     match command {
         Command::Help(_) => Ok(()),
+        Command::Version => version::execute(json, stdout),
+        Command::Doctor => doctor::execute(env, json, stdout).await,
+        Command::Completions(shell) => completions::execute(shell, json, stdout),
         Command::CheckConfig => worker_setup::check_config(env, json, stdout),
         Command::Pair { hub_url, worker_id } => {
             worker_setup::pair(env, hub_url, worker_id, json, stdout, stderr).await
@@ -98,6 +123,11 @@ pub async fn execute_with_stdin<W: Write, E: Write>(
             worker_setup::import(env, file, stdin, json, stdout)
         }
         Command::Local(command) => local::execute(env, command, json, stdout),
+        Command::Restore {
+            input,
+            target,
+            force,
+        } => restore::execute(input, target, force, json, stdout).await,
         Command::Auth(command) => match command {
             AuthCommand::Login { .. } | AuthCommand::Logout | AuthCommand::Whoami => {
                 auth::execute(env, command, json, stdin_line, stdout, stderr).await
@@ -107,6 +137,12 @@ pub async fn execute_with_stdin<W: Write, E: Write>(
         Command::List(ListCommand::Credentials { local: false }) => {
             admin::credentials_list(env, json, stdout).await
         }
+        Command::Tasks(TasksCommand::Import {
+            file,
+            variables,
+            dry_run: true,
+            ..
+        }) => bundle::dry_run(file, variables, json, stdout),
         operation => {
             let client = authorize(env, operation.requires_admin()).await?;
             run_hub(&client, operation, json, stdout).await
@@ -160,6 +196,7 @@ async fn run_hub<W: Write>(
             }
         }
         Command::Chat(command) => chat::execute(client, command, json, stdout).await,
+        Command::WebhookTest { id } => webhooks::test(client, id, json, stdout).await,
         Command::Answer(AnswerCommand {
             id,
             request,
@@ -207,6 +244,9 @@ async fn run_hub<W: Write>(
             setup::capabilities_list(client, json, stdout).await
         }
         Command::List(ListCommand::Schedules) => schedules::list(client, json, stdout).await,
+        Command::List(ListCommand::WebhookDeliveries) => {
+            webhooks::list_deliveries(client, json, stdout).await
+        }
         Command::Show(ShowCommand::Schedule { id }) => {
             schedules::show(client, id, json, stdout).await
         }
@@ -225,6 +265,7 @@ async fn run_hub<W: Write>(
             tasks::show_round(client, id, number, json, stdout).await
         }
         Command::Download(command) => download::execute(client, command, json, stdout).await,
+        Command::Export(command) => export::execute(client, command, json, stdout).await,
         Command::Show(ShowCommand::Worker { id }) => workers::show(client, id, json, stdout).await,
         Command::Show(ShowCommand::Space { id }) => spaces::show(client, id, json, stdout).await,
         Command::Show(ShowCommand::SpaceGrants { id }) => {
@@ -292,7 +333,17 @@ async fn run_hub<W: Write>(
             setup::capability_delete(client, name, json, stdout).await
         }
         Command::Tasks(command) => tasks::coordinate(client, command, json, stdout).await,
-        Command::Stats => setup::stats(client, json, stdout).await,
+        Command::Stats {
+            usage,
+            space_id,
+            since,
+        } => setup::stats(client, usage, space_id, since, json, stdout).await,
+        Command::Search {
+            query,
+            space_id,
+            kind,
+            limit,
+        } => search::execute(client, query, space_id, kind, limit, json, stdout).await,
         Command::Watch {
             limit,
             targets,
@@ -300,7 +351,10 @@ async fn run_hub<W: Write>(
             until_settled,
             until_inbox,
             until_any,
+            until_attention,
+            space,
             inbox_after,
+            after_event,
             round,
             timeout_seconds,
         } => {
@@ -313,7 +367,10 @@ async fn run_hub<W: Write>(
                     until_settled,
                     until_inbox,
                     until_any,
+                    until_attention,
+                    space,
                     inbox_after,
+                    after_event,
                     round,
                     timeout_seconds,
                 },
@@ -396,7 +453,7 @@ pub(super) fn runtime(error: ClientError) -> CliError {
 }
 
 /// Render one client failure, appending the Hub's structured remediation fields.
-fn client_error_message(error: &ClientError) -> String {
+pub(super) fn client_error_message(error: &ClientError) -> String {
     match error {
         ClientError::Unauthorized(Some(detail)) => {
             let mut message = format!("Hub rejected the bearer credential: {}", detail.message);

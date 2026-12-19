@@ -79,14 +79,17 @@ Common submission options:
 | A logical grouping | `--space <id>` (default `general`) |
 | Required environment | `--capability <name>` (from the Hub capability list) |
 | Structured context | `--input <json>`, `--expected-output <json>`, `--ref <text>` |
-| Soft routing | `--preferred-executor-kind claude\|codex\|pi\|process` |
+| Soft routing | `--preferred-executor-kind claude\|codex\|pi\|acp\|process`, `--preferred-executor-name <name>` |
 | Harness model | `--preferred-model <model>` (omit for the Harness default) |
 | Completion policy | `--completion-policy auto\|manual` |
+| Claim priority | `--priority high\|normal\|low` (default `normal`) |
 | A full definition file | `--file task.json` |
 
-`--preferred-model` is passed unchanged to the Harness that runs the Task. Worker inventory advertises the operator-maintained model lists per Executor, but the list is advisory: an explicit value that is not advertised is still accepted, and no fallback or validation against the advertised list occurs. Inspect a Worker with `myrlet show worker:<worker-id>` (add `--json` for the same inventory as structured data).
+`--preferred-model` is passed unchanged to the Harness that runs the Task. Worker inventory advertises the operator-maintained model lists per Executor, but the list is advisory: an explicit value that is not advertised is still accepted, and no validation against the advertised list occurs. When a Worker configures several named `acp` instances, `--preferred-executor-name` selects one by its exact alias, or an exact advertised model match prefers that instance; otherwise declaration order applies. Inspect a Worker with `myrlet show worker:<worker-id>` (add `--json` for the same inventory as structured data).
 
 Use a fresh idempotency key for a new request. Repeating the exact request with the same key returns the original receipt; a different caller reusing that key performs its own operation. Task writes print a receipt (`id`, `status`, `ownerWorkerId`), not the Task; read the current state with `show`.
+
+A higher-priority ready Task is hinted and claimed before lower-priority ones, and Tasks of the same priority keep FIFO arrival order. Priority never overrides dependency readiness: a `held` Task stays unclaimable regardless of priority, and an already-claimed Task is never preempted. There is no priority aging or starvation guarantee. `list tasks` and `show` display the priority; see [Task Priority](../architecture/task-model.md#task-priority).
 
 ## Continue work across Rounds
 
@@ -125,13 +128,67 @@ Put reusable project conventions in the Space Prompt, and instruct Harnesses to 
 
 **Goal:** submit up to 100 related Tasks as one atomic transaction.
 
-A bundle submits up to 100 Tasks atomically, resolving bundle-local `clientRef` parent and sibling references:
+`myrlet import --file <bundle>` accepts a JSON Task Bundle or a YAML template
+(`.yaml`/`.yml`). Entries may use a stored
+[Role](../architecture/collaboration.md#roles-and-readable-handles) for defaults, set a readable
+`handle`, and declare bundle-local dependencies with `dependsOn` (`finished`) or
+`dependsOnIdle` (`idle`). A dependency value is either a `clientRef` or `@handle` from the same
+file:
 
-```bash
-myrlet --json import --file bundle.json --idempotency-key release-42-bundle-1
+```yaml
+tasks:
+  - clientRef: build
+    handle: build
+    title: Build {version}
+    prompt: Build and test release {version}.
+
+  - clientRef: verify
+    handle: verify
+    title: Verify {version}
+    prompt: Verify release {{version}}.
+    dependsOn: '@build'
+
+  - clientRef: gate
+    handle: gate
+    title: Release gate
+    prompt: Approve release {version}.
+
+  - clientRef: publish
+    handle: publish
+    role: release
+    spaceId: general
+    title: Publish {version}
+    prompt: Publish the verified build.
+    dependsOn: verify
+    dependsOnIdle: '@gate'
 ```
 
-The transaction applies the same readiness rules. Tasks whose dependency conditions are all satisfied after the transaction become `queued`; the rest stay `held`. Dependencies use the structured `{ taskId, condition }` shape and stay within one Space. It never picks a Worker or claims a Task. Bundle details are owned by [Task Bundle import](../architecture/task-model.md#task-bundle-import).
+Replace `release` with an existing Role on your Hub, or remove `role` if you do not use Roles.
+`clientRef` identifies an entry inside the file; `handle` is the readable Task handle created on
+the Hub. Entry fields override Role defaults, so the explicit `spaceId` keeps this example in one
+Space even if the Role defaults elsewhere.
+
+Expand variables and inspect the ordered plan without contacting the Hub:
+
+```bash
+myrlet import --file release.yaml --var version=1.4.0 --dry-run
+```
+
+`--var` is repeatable and replaces `{key}` and `{{key}}` in string values. A missing variable
+stops the command before submission. During a real import, the CLI orders prerequisites before
+dependents, rejects unresolved local references and cycles, and sends the Bundle atomically:
+
+```bash
+myrlet --json import --file release.yaml \
+  --var version=1.4.0 --idempotency-key release-1.4.0-1
+```
+
+The transaction applies the same readiness rules. Tasks whose dependency conditions are all
+satisfied after the transaction become `queued`; the rest stay `held`. It never picks a Worker or
+claims a Task. `--dry-run` checks only what is available locally; it does not resolve Role
+defaults or verify Hub Roles, Spaces, or external Task IDs. Exact flags are in the
+[CLI reference](../../skills/myrlet/references/cli.md#task-coordination), and Bundle behavior is
+owned by [Task Bundle import](../architecture/task-model.md#task-bundle-import).
 
 ## Inspect Tasks, Rounds, and blockers
 
@@ -150,7 +207,7 @@ myrlet --json activity '<task-id>'  # Task-global stream; filter client-side by 
 ```
 
 - `show` returns the full Task when you may read it in full: definition, `status`, claim, `blockedBy`, the `rounds` statistics object, connectivity and control facts (`workerOnline`, `controlAvailable`), `claimReleasedAtMs`, the Task Result, Artifact metadata, Links, the run record, and `activityCount`. There is no stored Task-level Progress or Usage; both are derived from Rounds.
-- `rounds` lists Round summaries in ascending number order. Each summary carries `taskId`, `number`, `startedAtMs`, `endedAtMs`, `settledReceivedAtMs` once settled, the settlement `reason`, the correlating `requestId` when the Round started from live input, `usage`, `completedSteps`, `knownSteps`, and `hasResult`. The page is bounded (default 20, maximum 100) and returns `nextAfter` when more Rounds exist. Continue from that value with `--after <number>`. The API routes are `GET /v1/tasks/{id}/rounds?after=&limit=` and `GET /v1/tasks/{id}/rounds/{number}`, owned by [Hub API](../architecture/hub-api.md).
+- `rounds` lists Round summaries in ascending number order. Each summary carries `taskId`, `number`, `startedAtMs`, `endedAtMs`, `settledReceivedAtMs` once settled, the settlement `reason`, the correlating `requestId` when the Round started from live input, `usage`, optional `toolDurationMs`/`toolCallCount`/`toolErrorCount`, `completedSteps`, `knownSteps`, and `hasResult`. Human `rounds` output also shows tool latency share and error rate when observed. The page is bounded (default 20, maximum 100) and returns `nextAfter` when more Rounds exist. Continue from that value with `--after <number>`. The API routes are `GET /v1/tasks/{id}/rounds?after=&limit=` and `GET /v1/tasks/{id}/rounds/{number}`, owned by [Hub API](../architecture/hub-api.md).
 - `show ... --round <number>` returns one Round detail: its summary (`hasResult` says whether a Round Result exists) plus the Round's Progress steps and Round Result text. A Round ends with reason `idle`, `interrupted`, `closed`, `terminated`, `cancelled`, or `timeout`; a Round Result may be absent when no complete output exists, and the Task Result is separate.
 - `tree` returns a bounded hierarchy; `eligibility` explains whether a Task is claimable now and what is missing.
 - `activity` reads the Task-global Activity timeline projected from the Harness's own stdout, starting at `seq 0`. Items may carry a Round association (`roundNumber`) and a `parentSeq` grouping. Activity is one Task-global ordered stream and is not filtered by Round: the CLI has no `--round` option for it, `GET /v1/tasks/{id}/activity?round=<number>` is rejected with `400 InvalidInput`, and callers filter client-side by each item's `roundNumber`. It is best effort: items can be missing or late and `seq` can have gaps, so it is never evidence of completion. Empty stdout yields no items; the Task prompt is not an Activity item. The complete output is the raw archive below.
@@ -181,6 +238,7 @@ While a Task is `draft`, `held`, or `queued`, you may change its definition or d
 ```bash
 myrlet --json update '<task-id>' --depends-on '<other-id>'
 myrlet --json update '<task-id>' --title 'New title'
+myrlet --json update '<task-id>' --priority high
 myrlet --json update '<task-id>' --capability gpu --capability docker
 myrlet --json update '<task-id>' --clear-capabilities
 myrlet --json update '<task-id>' --clear-preferred-worker
@@ -212,7 +270,7 @@ myrlet --json retry '<task-id>'
 
 **Goal:** guide the work that is already executing, or start the next Round after an idle boundary.
 
-A `claude`, `codex`, or `pi` execution on a `running` or `idle` Task accepts live control over the CLI through its claiming Worker. A `process` Executor has no interactive control. The Web UI exposes no live control surface; appended messages appear passively in the Activity timeline.
+A `claude`, `codex`, `pi`, or `acp` execution on a `running` or `idle` Task accepts live control over the CLI through its claiming Worker. `acp` has no Steer, so a running `append` is `unsupported`; `pause` (`session/cancel`) and idle `append` work. A `process` Executor has no interactive control. The Web UI exposes no live control surface; appended messages appear passively in the Activity timeline.
 
 ```bash
 # Steer the active turn (or start the next Round from idle)
@@ -228,7 +286,7 @@ myrlet --json append '<task-id>' --message 'Address the review findings.' --afte
 
 `append` prints an `outcome`, plus optional `roundNumber`, `startsRound`, and `reason`, and exits `1` unless the outcome is `accepted`:
 
-- While a Round is open, Append uses the Harness-native Steer on Pi, Claude Code, and Codex and stays in the same Round. A Round is a deliverable checkpoint settled after the native foreground turn completes and no explicitly tracked child agent (for example Claude Code Agent/Subagent work or Codex managed child threads) remains active. Ordinary background shell commands, servers, tests, tail/watch monitors and generic notifications do not keep the same Round open; a settled Round and its Result are final, and a later real foreground turn belongs to a new Round. Acceptance means the Harness accepted the Steer, not that the active turn consumed it: keep consumption separate, and do not treat an ended turn as a successful injection. There is no mode choice, and neither the Worker nor the Hub buffers, replays, or deliberately downgrades a running Steer to a later turn; Claude Code's native `priority: "next"` queue is the explicit exception that may continue in the next native turn of the same Session/Round if the active turn ends first. `accepted` guarantees only native acceptance, never consumption or a new Round; an unsupported Harness version stays explicit. A message that actually starts a new Round from Idle reports `startsRound: true` and the anticipated `roundNumber`; an already open Round reports `startsRound: false`. Wait only for an exact request and Round match; never infer it from a prior idle.
+- While a Round is open, Append uses the Harness-native Steer on Pi, Claude Code, and Codex and stays in the same Round; an ACP Executor returns `unsupported` while a turn is active. A Round is a deliverable checkpoint settled after the native foreground turn completes and no explicitly tracked child agent (for example Claude Code Agent/Subagent work or Codex managed child threads) remains active. Ordinary background shell commands, servers, tests, tail/watch monitors and generic notifications do not keep the same Round open; a settled Round and its Result are final, and a later real foreground turn belongs to a new Round. Acceptance means the Harness accepted the Steer, not that the active turn consumed it: keep consumption separate, and do not treat an ended turn as a successful injection. There is no mode choice, and neither the Worker nor the Hub buffers, replays, or deliberately downgrades a running Steer to a later turn; Claude Code's native `priority: "next"` queue is the explicit exception that may continue in the next native turn of the same Session/Round if the active turn ends first. `accepted` guarantees only native acceptance, never consumption or a new Round; an unsupported Harness version stays explicit. A message that actually starts a new Round from Idle reports `startsRound: true` and the anticipated `roundNumber`; an already open Round reports `startsRound: false`. Wait only for an exact request and Round match; never infer it from a prior idle.
 - Accepted idle input leaves the Task `idle` until actual execution begins; opening the next Round moves it directly to `running`. A conclusively rejected idle input leaves the Task `idle` without a new Round and is recorded as the claim's last rejected request ID.
 - `--after-round <n>` is a compare-and-act guard enforced inside the serialized Worker driver, not merely a CLI check. If the open Round (running) or last settled Round (idle) does not match, the answer carries reason `roundMismatch` and nothing is applied.
 - `--wait` waits for the returned Round to settle. A new Round must also carry the same `requestId`. For an in-flight message the open Round keeps its original start request. A prior Idle cannot satisfy either wait.
@@ -247,7 +305,7 @@ myrlet --json append '<task-id>' --message 'Address the review comments.'
 myrlet --json close '<task-id>'
 ```
 
-A Task created with `execution.completionPolicy: "manual"` (supported by `claude`, `codex`, and `pi`; omitted means `auto`) keeps its live Harness and Slot after each settled Round. Append a further instruction to run it as the next Round in the same native Session, then leave it `idle` again. An authorized `myrlet close '<task-id>'` moves the Task to `closing`: the current Round and already accepted Steers or queued continuations finish, new appends are rejected, the open Round settles with reason `closed`, and the Worker performs its normal cleanup and Finish. An accepted prompt that has not started when Close is latched still runs inside `closing`, then settles, rather than being dropped. Auto completion instead settles and closes without exposing `idle`. Cancel stays immediate; the configured whole-execution timeout includes idle and drain and is never reset by Append. No Task creation UI exists. See the [completion policy contract](../architecture/task-model.md#execution-completion-policy).
+A Task created with `execution.completionPolicy: "manual"` (supported by `claude`, `codex`, `pi`, and `acp`; omitted means `auto`) keeps its live Harness and Slot after each settled Round. Append a further instruction to run it as the next Round in the same native Session, then leave it `idle` again. An authorized `myrlet close '<task-id>'` moves the Task to `closing`: the current Round and already accepted Steers or queued continuations finish, new appends are rejected, the open Round settles with reason `closed`, and the Worker performs its normal cleanup and Finish. An accepted prompt that has not started when Close is latched still runs inside `closing`, then settles, rather than being dropped. Auto completion instead settles and closes without exposing `idle`. Cancel stays immediate; the configured whole-execution timeout includes idle and drain and is never reset by Append. No Task creation UI exists. See the [completion policy contract](../architecture/task-model.md#execution-completion-policy).
 
 ## Read Round Progress, Round Result, and the Task Result
 
@@ -278,7 +336,7 @@ Read the metadata through `show`; download a confirmed Artifact with `myrlet dow
 
 **Goal:** obtain the exact Harness stdout for auditing or debugging.
 
-The Worker keeps the exact uncompressed Harness stdout as a separate per-Task archive, independent of the parsed Activity and the local log. A client with full Task visibility (Owner, Admin, the claiming Worker, or a Worker with `read` on the Task's Space) downloads it from `GET /v1/tasks/{id}/archive`; an absent or unconfirmed archive is `404`. The Hub never expires a confirmed archive, and the parse can differ from the raw bytes when the Harness emits unknown or malformed records. Raw output can contain secrets, so it follows the Task's read scope and never appears in summaries, the Snapshot, or related-Task reads. Bounds and upload mechanics are owned by [Harness integration — Raw Task archive](../architecture/harness-integration.md#raw-task-archive).
+The Worker keeps the exact uncompressed Harness stdout as a separate per-Task archive, independent of the parsed Activity and the local log. A client with full Task visibility (Owner, Admin, the claiming Worker, or a Worker with `read` on the Task's Space) downloads it from `GET /v1/tasks/{id}/archive`; an absent or unconfirmed archive is `404`. The Hub keeps a confirmed archive by default; if the operator configures `archiveRetentionDays`, the stored file bytes are pruned after that age, its metadata remains for audit, and download returns `404`. The parse can differ from the raw bytes when the Harness emits unknown or malformed records. Raw output can contain secrets, so it follows the Task's read scope and never appears in summaries, the Snapshot, or related-Task reads. Bounds and upload mechanics are owned by [Harness integration — Raw Task archive](../architecture/harness-integration.md#raw-task-archive).
 
 ## Wait for a Round or an actionable Idle
 
@@ -308,14 +366,22 @@ myrlet --json watch --until inbox --after '<inboxCursor>' --timeout 600
 
 # Combined wait: a new fleet Round settlement or a new Inbox message
 myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
+
+# Attention wait: only high-signal Owner signals (Space Chat @owner/@admin,
+# Inbox attention, newly failed Tasks, Worker offline/pending approval)
+myrlet --json watch --until attention --space '<space-id>' --timeout 600
+
+# Resume the global stream or a wait after a previously observed eventSeq
+myrlet --json watch --after-event '<eventSeq>' --until attention --space '<space-id>' --timeout 600
 ```
 
-- The default targeted wait is terminal-only: `finished` or `cancelled` (a coordination group when derived `finished`). It does not wake on Progress, Activity, or a non-terminal status change.
+- The default targeted wait is terminal-only: `finished`, `failed`, or `cancelled` (a coordination group when derived `finished`). It does not wake on Progress, Activity, or a non-terminal status change.
 - `--until idle` waits for the current connection to prove a usable live control channel and report this Task among its live interactive executions. It uses only `liveTaskIds` freshness data, never a stored or heartbeat-inferred execution state. A previous idle sample or a stale connection never satisfies it. The rule is owned by [Worker protocol](../architecture/worker-protocol.md).
 - `--round <n>` wakes only after that Round has a durable settlement. It is the right boundary before reading a Round Result and deciding on Review/Fix input.
 - Omitting Task IDs with `--until idle`, `--until settled`, or `--round <n>` polls the visible non-archived fleet fresh on every round, so Tasks created or changing after the wait starts are included. `--until settled` uses the first successful fleet read as its settled-Round baseline and wakes only on a newer settlement; `--round <n>` wakes on any visible Task whose Round `n` is durably settled. Candidates are re-read authoritatively before the decision is printed, and SSE loss cannot hide the wake-up. A fleet decision has `remaining: []`.
 - `--until inbox` walks visible Inbox pages from newest toward `--after <cursor>` (or the baseline established on the first successful read), collects every newer message, and wakes when any exists. Its decision carries `messages` metadata and `inboxCursor`; pass that cursor to the next `--after`. `--until any` combines the fleet settlement baseline with the Inbox cursor and wakes on either a new Round settlement or a new Inbox message, returning outcome `any` with `terminal` and/or `messages`. Message creation, answers, and withdrawals emit the existing `inbox.changed` invalidation on Admin and Owner-tier streams; the waits use authoritative reads and do not depend on SSE delivery. Admin and Owner-tier Workers share Inbox visibility; ordinary Worker-tier credentials receive `403`. These waits are explicit polling and never automatically wake an Agent.
-- Every wait rereads authoritative state after reconnecting; SSE events are invalidation hints only. A missing or forbidden named target is fatal. A timeout is exit `8` with a decision object, not an error. Exact output and exit rules are in [CLI reference — Watch](../../skills/myrlet/references/cli.md#watch).
+- `--until attention` is a high-signal Owner wait over explicit `@owner`/`@admin` Space Chat mentions (`--space <id>` scopes Space Chat to one Space; omit it to poll every visible Space), new unread or pending-decision Inbox messages, newly `failed` Tasks, approved Worker offline transitions, and new pending Workers. Routine Task transitions and peer chatter never wake it. It returns outcome `attention` with `terminal` (`failed` entries), `messages` with `inboxCursor`, `chatMentions`, and `workers`; already-failed Tasks and already-pending Workers on the first successful read are baseline.
+- Every wait rereads authoritative state after reconnecting; SSE events are invalidation hints only. Each event carries a monotonic `eventSeq` and Hub-process `epochId`. The global stream and `--until attention`, `--until settled`, or `--until any` accept `--after-event <seq>` to replay retained events after that cursor (`--json` outputs include `eventSeq` and `epochId`; resume-wait decisions also include them). If the cursor was evicted or the Hub restarted, the Hub emits `resyncRequired`; the CLI prints a fresh Snapshot for the global stream, sets `resyncRequired: true` on a wait decision, and you must reconcile with full reads. A missing or forbidden named target is fatal. A timeout is exit `8` with a decision object, not an error. Exact output and exit rules are in [CLI reference — Watch](../../skills/myrlet/references/cli.md#watch).
 
 ## Owner-driven Review/Fix example
 

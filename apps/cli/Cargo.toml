@@ -11,14 +11,17 @@ path = "src/main.rs"
 
 [dependencies]
 clap.workspace = true
+clap_complete.workspace = true
 futures.workspace = true
 libc.workspace = true
 client.workspace = true
 execution.workspace = true
 worker-sdk.workspace = true
 protocol.workspace = true
+store.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde-saphyr.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 tokio.workspace = true

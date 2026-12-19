@@ -1,6 +1,6 @@
 //! Targeted waits for named Tasks: the polling loop behind `watch` for explicit Task IDs.
 //!
-//! `watch` supports terminal (`finished`/`cancelled`), the current actionable Idle, a new
+//! `watch` supports terminal (`finished`/`failed`/`cancelled`), the current actionable Idle, a new
 //! Round settlement after the wait begins, and durable settlement of an exact Round number.
 //! Every decision comes from an authoritative Hub read, never from an SSE hint, a heartbeat
 //! sample, or a previous Idle.
@@ -145,8 +145,14 @@ async fn observe(
         },
         Target::Settled => match client.get_task(&task_id).await {
             Ok(TaskReadResponse::Full { task, .. }) => {
-                let protected =
-                    task.claimed_worker_id.is_some() && task.claim_released_at_ms.is_none();
+                // Only a cancelled Task may still report work accepted before cancellation.
+                // A failed Task already closed its Round and can never start or settle another
+                // Round, even while its claim is retained until Finish.
+                let protected = matches!(
+                    task.state,
+                    TaskState::Execution(protocol::TaskStatus::Cancelled)
+                ) && task.claimed_worker_id.is_some()
+                    && task.claim_released_at_ms.is_none();
                 if baseline.is_some_and(|baseline| task.rounds.settled > baseline) {
                     return Ok(Observation::Reached(WatchTerminal::round(
                         task.id.to_string(),
@@ -186,7 +192,9 @@ async fn observe(
             Err(error) if error.is_retryable() => Ok(Observation::Retry),
             Err(error) => Err(runtime(error)),
         },
-        Target::Inbox | Target::Any => unreachable!("targeted waits do not use Inbox/Any"),
+        Target::Inbox | Target::Any | Target::Attention => {
+            unreachable!("targeted waits do not use Inbox/Any/Attention")
+        }
     }
 }
 
@@ -206,15 +214,18 @@ async fn impossible_if_terminal(
                     "Round {number} requires full Task access"
                 ))));
             }
-            // A terminal Task still owing a protected claim can report and settle work that
+            // A cancelled Task still owing a protected claim can report and settle work that
             // was accepted before cancellation. Its Round numbers are gapless and monotonic,
             // so only the open Round or a not-yet-observed later number remains possible; an
-            // older missing number can never appear. A released claim proves no further
-            // report can come.
+            // older missing number can never appear. A failed Task can never start or settle
+            // another Round even while its claim is retained until Finish.
             let protected = matches!(
                 &read,
                 TaskReadResponse::Full { task, .. }
-                    if task.claimed_worker_id.is_some()
+                    if matches!(
+                        task.state,
+                        TaskState::Execution(protocol::TaskStatus::Cancelled)
+                    ) && task.claimed_worker_id.is_some()
                         && task.claim_released_at_ms.is_none()
                         && (task.rounds.current == Some(number) || number > task.rounds.observed)
             );
@@ -269,7 +280,7 @@ fn state_observation(read: &TaskReadResponse, target: Target) -> Observation {
             )),
             _ => Observation::Pending,
         },
-        Target::Settled | Target::Round(_) | Target::Inbox | Target::Any => {
+        Target::Settled | Target::Round(_) | Target::Inbox | Target::Any | Target::Attention => {
             unreachable!("state_observation is only for terminal and idle targets")
         }
     }

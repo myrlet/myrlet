@@ -25,6 +25,7 @@ const WORKERS: readonly WorkerRecord[] = [
     revoked: false,
     approval: "approved",
     permissionTier: "worker",
+    draining: false,
     activeTasks: 0,
     name: "Builder",
     inventory: null,

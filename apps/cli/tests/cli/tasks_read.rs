@@ -189,6 +189,55 @@ async fn list_tasks_filters_and_stats_render() {
     assert!(human.contains("Workers: 1 online"), "{human}");
     assert!(human.contains("dependency-ready 1"), "{human}");
 }
+
+#[tokio::test]
+async fn stats_usage_sends_filters_renders_and_validates() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let (raw, _) = ok(
+        &[
+            "--json", "stats", "--usage", "--space", "ops", "--since", "24h",
+        ],
+        &url,
+    )
+    .await;
+    let value: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(value["tasks"]["total"], 4);
+    assert_eq!(value["tasks"]["failed"], 1);
+    assert_eq!(value["rounds"]["durationMs"]["p90"], 4_000);
+    assert_eq!(value["tokens"]["cacheHitRate"], 0.7);
+    assert_eq!(value["workers"][0]["workerId"], "0000000000000000");
+    let recorded = hub.all().pop().unwrap();
+    assert_eq!(recorded.method, "GET");
+    assert_eq!(recorded.path, "/v1/stats/usage?spaceId=ops&since=24h");
+
+    let (human, _) = ok(&["stats", "--usage"], &url).await;
+    assert!(
+        human.contains("Tasks: 4 total (finished 2, failed 1, cancelled 1)"),
+        "{human}"
+    );
+    assert!(human.contains("median=2000ms"), "{human}");
+    assert!(human.contains("cacheHitRate=70.00%"), "{human}");
+    assert!(human.contains("0000000000000000  tasks=2"), "{human}");
+    let recorded = hub.all().pop().unwrap();
+    assert_eq!(recorded.path, "/v1/stats/usage");
+
+    // --since is validated locally as a usage error and never reaches the Hub.
+    let before = hub.all().len();
+    let (code, _, err) = run(
+        &["stats", "--usage", "--since", "bogus"],
+        Some(&url),
+        Some("t"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(2u8));
+    assert!(err.contains("--since"), "{err}");
+    // --space and --since require --usage.
+    let (code, _, err) = run(&["stats", "--space", "ops"], Some(&url), Some("t")).await;
+    assert_eq!(code, ExitCode::from(2u8));
+    assert!(err.contains("--usage"), "{err}");
+    assert_eq!(hub.all().len(), before);
+}
 #[tokio::test]
 async fn submit_passes_structured_context_flags() {
     let hub = Hub::default();

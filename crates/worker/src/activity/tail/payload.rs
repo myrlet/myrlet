@@ -50,6 +50,8 @@ pub(super) fn merge_missing_payload(previous: &ActivityData, current: &mut Activ
             }
             if current.output.is_none() {
                 current.output = previous.output.clone();
+                current.truncated = previous.truncated;
+                current.original_bytes = previous.original_bytes;
             }
             if current.progress.is_none() {
                 current.progress = previous.progress.clone();

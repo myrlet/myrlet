@@ -8,12 +8,13 @@ use clap::builder::BoolishValueParser;
 use clap::Args;
 use protocol::{
     CompletionPolicy, ExecutorKind, InboxChoice, InboxDecision, PermissionTier, PutRoleRequest,
-    SpaceAccessLevel, SpaceId, TaskExecution, TaskRouting, WorkerId, MAX_WORKER_CAPABILITIES,
+    SpaceAccessLevel, SpaceId, TaskExecution, TaskPriority, TaskRouting, WorkerId,
+    MAX_WORKER_CAPABILITIES,
 };
 
 use super::locator::{
-    canonical_space, canonical_task, canonical_worker, capability_name, create_target, tokens,
-    worker_id, Target,
+    canonical_space, canonical_task, canonical_worker, capability_name, create_target,
+    executor_name, tokens, worker_id, Target,
 };
 use super::task::TaskEdit;
 use super::{
@@ -21,7 +22,7 @@ use super::{
 };
 use crate::CliError;
 
-const ROLE_EXECUTOR_KINDS: &[&str] = &["claude", "codex", "pi", "process"];
+const ROLE_EXECUTOR_KINDS: &[&str] = &["claude", "codex", "pi", "acp", "process"];
 const ROLE_COMPLETION_POLICIES: &[&str] = &["auto", "manual"];
 
 pub(super) fn show(
@@ -109,6 +110,9 @@ pub(super) struct CreateArgs {
     /// Space ID (default general; Role default space)
     #[arg(long, value_name = "ID", value_parser = canonical_space, help_heading = "Task")]
     space: Option<SpaceId>,
+    /// Claim priority: high, normal (default), or low (draft Task or Role default)
+    #[arg(long, value_name = "PRIORITY", value_parser = tokens(&["high", "normal", "low"], TaskPriority::parse), help_heading = "Task")]
+    priority: Option<TaskPriority>,
     /// Role: referenced Named Prompt key
     #[arg(long, value_name = "KEY")]
     prompt_key: Option<String>,
@@ -124,6 +128,9 @@ pub(super) struct CreateArgs {
     /// Role: soft Executor preference
     #[arg(long, value_name = "KIND", value_parser = tokens(ROLE_EXECUTOR_KINDS, ExecutorKind::parse))]
     preferred_executor_kind: Option<ExecutorKind>,
+    /// Role: soft named ACP Executor instance preference
+    #[arg(long, value_name = "NAME", value_parser = executor_name)]
+    preferred_executor_name: Option<String>,
     /// Role: native model passed verbatim
     #[arg(long, value_name = "MODEL")]
     preferred_model: Option<String>,
@@ -185,6 +192,7 @@ impl CreateArgs {
             ("--title", self.title.is_some()),
             ("--prompt", self.prompt.is_some()),
             ("--space", self.space.is_some()),
+            ("--priority", self.priority.is_some()),
         ];
         let schedule = [
             ("--name", self.name.is_some()),
@@ -216,6 +224,10 @@ impl CreateArgs {
             (
                 "--preferred-executor-kind",
                 self.preferred_executor_kind.is_some(),
+            ),
+            (
+                "--preferred-executor-name",
+                self.preferred_executor_name.is_some(),
             ),
             ("--preferred-model", self.preferred_model.is_some()),
             ("--timeout-seconds", self.timeout_seconds.is_some()),
@@ -298,9 +310,11 @@ impl CreateArgs {
                     || !self.capabilities.is_empty()
                     || self.preferred_worker_id.is_some()
                     || self.preferred_executor_kind.is_some()
+                    || self.preferred_executor_name.is_some()
                     || self.preferred_model.is_some()
                     || self.timeout_seconds.is_some()
                     || self.completion_policy.is_some()
+                    || self.priority.is_some()
                     || self.description.is_some()
                     || self.space.is_some();
                 let request: PutRoleRequest = if let Some(path) = self.file {
@@ -322,11 +336,13 @@ impl CreateArgs {
                         description: self.description.unwrap_or_default(),
                         prompt_key: self.prompt_key,
                         space_id: self.space,
+                        priority: self.priority.unwrap_or_default(),
                         tags: self.tags,
                         routing: TaskRouting {
                             required_capabilities: self.capabilities,
                             preferred_worker_id: self.preferred_worker_id,
                             preferred_executor_kind: self.preferred_executor_kind,
+                            preferred_executor_name: self.preferred_executor_name,
                         },
                         execution: TaskExecution {
                             preferred_model: self.preferred_model,
@@ -349,6 +365,7 @@ impl CreateArgs {
                     title: required(self.title, "create task", "--title")?,
                     prompt: self.prompt,
                     space_id: self.space,
+                    priority: self.priority.unwrap_or_default(),
                 })
             }
             Target::Schedule(id) if id == "schedule" => {
@@ -468,6 +485,9 @@ pub(super) struct UpdateArgs {
     name: Option<String>,
     #[arg(long, value_name = "TIER", value_parser = tokens(&["worker", "owner"], PermissionTier::parse), help_heading = "Worker")]
     permission_tier: Option<PermissionTier>,
+    /// Stop assigning new Tasks to this Worker while existing Tasks finish
+    #[arg(long, value_name = "BOOL", value_parser = BoolishValueParser::new(), help_heading = "Worker")]
+    draining: Option<bool>,
     /// Enable or disable automatic Worker approval
     #[arg(long, value_name = "BOOL", value_parser = BoolishValueParser::new(), help_heading = "Policy")]
     auto_approve: Option<bool>,
@@ -514,6 +534,7 @@ impl UpdateArgs {
         let file = ("--file", self.file.is_some());
         let name = ("--name", self.name.is_some());
         let tier = ("--permission-tier", self.permission_tier.is_some());
+        let draining = ("--draining", self.draining.is_some());
         let auto_approve = ("--auto-approve", self.auto_approve.is_some());
         let grant_worker = ("--grant-worker", self.grant_worker.is_some());
         let access = ("--access", self.access.is_some());
@@ -537,6 +558,7 @@ impl UpdateArgs {
                         expected_revision,
                         name,
                         tier,
+                        draining,
                         auto_approve,
                         grant_worker,
                         access,
@@ -549,6 +571,7 @@ impl UpdateArgs {
                         expected_revision,
                         name,
                         tier,
+                        draining,
                         auto_approve,
                         grant_worker,
                         access,
@@ -569,7 +592,7 @@ impl UpdateArgs {
                 ),
                 Target::Space(_) => (
                     "update space:<id>",
-                    vec![key, file, expected_revision, tier, auto_approve],
+                    vec![key, file, expected_revision, tier, draining, auto_approve],
                 ),
                 Target::Prompt(_) => (
                     "update prompt:<id>",
@@ -578,6 +601,7 @@ impl UpdateArgs {
                         expected_revision,
                         name,
                         tier,
+                        draining,
                         auto_approve,
                         grant_worker,
                         access,
@@ -590,6 +614,7 @@ impl UpdateArgs {
                         key,
                         name,
                         tier,
+                        draining,
                         auto_approve,
                         grant_worker,
                         access,
@@ -604,6 +629,7 @@ impl UpdateArgs {
                         expected_revision,
                         name,
                         tier,
+                        draining,
                         grant_worker,
                         access,
                         revoke_worker,
@@ -614,6 +640,7 @@ impl UpdateArgs {
                     vec![
                         expected_revision,
                         tier,
+                        draining,
                         auto_approve,
                         grant_worker,
                         access,
@@ -622,7 +649,7 @@ impl UpdateArgs {
                 ),
                 Target::Role(_) => (
                     "update role:<name>",
-                    vec![key, name, tier, auto_approve, grant_worker, access, revoke_worker],
+                    vec![key, name, tier, draining, auto_approve, grant_worker, access, revoke_worker],
                 ),
                 other => return Err(unsupported(
                     "update",
@@ -716,15 +743,16 @@ impl UpdateArgs {
             }
             Target::Task(id) => self.task.into_update(id, self.idempotency_key, self.file)?,
             Target::Worker(id) => {
-                if !(name.1 || tier.1) {
+                if !(name.1 || tier.1 || draining.1) {
                     return Err(usage(
-                        "update worker requires --permission-tier and/or --name",
+                        "update worker requires --permission-tier, --name, and/or --draining",
                     ));
                 }
                 UpdateCommand::Worker {
                     id,
                     permission_tier: self.permission_tier,
                     name: self.name,
+                    draining: self.draining,
                 }
             }
             Target::Space(id) => {
@@ -779,12 +807,15 @@ impl UpdateArgs {
             Target::Role(id) => {
                 let allowed = [
                     "--space",
+                    "--priority",
                     "--capability",
                     "--clear-capabilities",
                     "--preferred-worker-id",
                     "--clear-preferred-worker",
                     "--preferred-executor-kind",
                     "--clear-preferred-executor-kind",
+                    "--preferred-executor-name",
+                    "--clear-preferred-executor-name",
                     "--completion-policy",
                 ];
                 if let Some((flag, _)) = task
@@ -828,6 +859,7 @@ impl UpdateArgs {
                         description: self.description.unwrap_or_default(),
                         prompt_key: self.prompt_key,
                         space_id: self.task.space.clone(),
+                        priority: self.task.priority.unwrap_or_default(),
                         tags: self.tags,
                         routing: TaskRouting {
                             required_capabilities: capabilities,
@@ -840,6 +872,11 @@ impl UpdateArgs {
                                 None
                             } else {
                                 self.task.preferred_executor_kind
+                            },
+                            preferred_executor_name: if self.task.clear_preferred_executor_name {
+                                None
+                            } else {
+                                self.task.preferred_executor_name.clone()
                             },
                         },
                         execution: TaskExecution {
@@ -944,7 +981,7 @@ fn unsupported(command: &str, target: &Target, accepted: &str) -> CliError {
     ))
 }
 
-fn require_local(form: &str) -> CliError {
+pub(super) fn require_local(form: &str) -> CliError {
     usage(format!(
         "{form} is a Hub-local Root operation and requires --local; run it on the Hub host as \
          the OS administrator"

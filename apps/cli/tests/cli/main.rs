@@ -3,17 +3,26 @@
 //! Each module owns one command surface; shared harness pieces live in [`support`].
 
 mod admin_auth;
+mod backup;
+mod bundle;
 mod chat;
+mod completions;
 mod credentials;
+mod doctor;
 mod documents;
 mod download;
+mod export;
 mod grammar;
 mod inbox;
 mod local;
+mod mcp;
 mod password_pty;
 mod prompts;
+mod prune;
+mod restore;
 mod roles;
 mod schedules;
+mod search;
 mod setup;
 mod support;
 mod tasks;
@@ -23,4 +32,5 @@ mod tasks_update;
 mod tls;
 mod usage;
 mod watch;
+mod webhooks;
 mod workers;

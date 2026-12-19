@@ -246,12 +246,28 @@ pub struct LocalRound {
     /// Usage observed for this Round; unknown stays absent.
     #[serde(default)]
     pub usage: Option<protocol::Usage>,
+    /// Observed completed tool-call duration in milliseconds, clamped to the Round
+    /// duration; absent when tool telemetry was not observed.
+    #[serde(default)]
+    pub tool_duration_ms: Option<u64>,
+    /// Completed tool-call count observed for this Round.
+    #[serde(default)]
+    pub tool_call_count: Option<u64>,
+    /// Completed tool-call error count observed for this Round.
+    #[serde(default)]
+    pub tool_error_count: Option<u64>,
+    /// Observation stamp of the latest pending or acknowledged tool-metric report.
+    #[serde(default)]
+    pub tool_observed_at_ms: Option<i64>,
     /// The result text has not been acknowledged by the Hub.
     #[serde(default)]
     pub result_pending: bool,
     /// The usage observation has not been acknowledged by the Hub.
     #[serde(default)]
     pub usage_pending: bool,
+    /// The tool-call metrics have not been acknowledged by the Hub.
+    #[serde(default)]
+    pub tool_pending: bool,
 }
 
 /// One Round's Progress reconciliation state: the latest acknowledged digest, the durable
@@ -295,6 +311,10 @@ pub struct LocalTaskRecord {
     pub task_id: TaskId,
     pub slot_id: SlotId,
     pub executor_kind: ExecutorKind,
+    /// Optional alias of the selected named `acp` Executor instance; absent for unnamed and
+    /// non-ACP Executors. Durable so recovery and cancellation resolve the same adapter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executor_name: Option<String>,
     /// `worker/tasks/<taskId>/`; the Harness writes `result.md` here and per-Round files
     /// under `rounds/<number>/`.
     pub task_dir: PathBuf,
@@ -361,6 +381,7 @@ impl LocalTaskRecord {
             task_id,
             slot_id,
             executor_kind,
+            executor_name: None,
             task_dir,
             execution_ref: None,
             finish: None,
@@ -382,6 +403,14 @@ impl LocalTaskRecord {
             archived_at_ms: None,
             started_at_ms: None,
             ended_at_ms: None,
+        }
+    }
+
+    /// The configured Executor instance that owns this Task's adapter.
+    pub fn executor_key(&self) -> crate::config::ExecutorKey {
+        crate::config::ExecutorKey {
+            kind: self.executor_kind,
+            name: self.executor_name.clone(),
         }
     }
 
@@ -521,7 +550,7 @@ impl LocalTaskRecord {
             && self
                 .rounds
                 .iter()
-                .all(|round| !round.result_pending && !round.usage_pending)
+                .all(|round| !round.result_pending && !round.usage_pending && !round.tool_pending)
             && self
                 .round_progress
                 .iter()

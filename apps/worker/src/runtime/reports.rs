@@ -58,7 +58,8 @@ impl RuntimeCore {
             // `conclude_handling` is the one finalization boundary: it waits (bounded) for
             // the active driver's last checkpoint, then records the pending Finish, so this
             // path never closes the door on an observation the driver has not persisted.
-            self.conclude_handling(&ended.task_id, ended.reason).await;
+            self.conclude_handling(&ended.task_id, ended.reason, ended.exit_success)
+                .await;
             // Network and file reconciliation run on the existing bounded report loop.
         }
     }
@@ -115,6 +116,11 @@ impl RuntimeCore {
                 }
                 let entry = self.registry.entry(&task_id);
                 let _guard = entry.reconcile.lock().await;
+                if entry.runner_managed() {
+                    // The managed Runner still owns this execution's authoritative exit
+                    // callback (reason and natural-exit status); a probe must not preempt it.
+                    continue;
+                }
                 let Some(execution_ref) = self.store.pending_group_probe(&task_id) else {
                     continue;
                 };
@@ -128,16 +134,22 @@ impl RuntimeCore {
                 // settle the Round under the driver or append Finish before its final
                 // Settle. The durable observed-gone flag it records also stops this probe
                 // from selecting the Task again.
-                self.conclude_handling(&task_id, RoundEndReason::Terminated)
+                self.conclude_handling(&task_id, RoundEndReason::Terminated, None)
                     .await;
             }
         }
     }
 
     /// Durably append the closing lifecycle reports: an explicit Settle for an open Round,
-    /// then Finish. Both are observed facts; neither is invented when the Round already
-    /// settled or never began.
-    pub(super) async fn conclude_handling(&self, task_id: &TaskId, reason: RoundEndReason) {
+    /// or a zero-round `terminated` report when an abnormal exit happened before Round 1
+    /// opened, then Finish. Both are observed facts; neither is invented when the Round
+    /// already settled or the exit was an ordinary close.
+    pub(super) async fn conclude_handling(
+        &self,
+        task_id: &TaskId,
+        reason: RoundEndReason,
+        exit_success: Option<bool>,
+    ) {
         // A driver may still be checkpointing its final authoritative observation. Wait for
         // it (bounded) so finalization never overtakes it; no driver means immediate.
         if let Some(entry) = self.registry.get(task_id) {
@@ -154,6 +166,12 @@ impl RuntimeCore {
             (protocol::ExecutorKind::Process, RoundEndReason::Terminated) => RoundEndReason::Closed,
             _ => reason,
         };
+        let abnormal_zero_round = reason == RoundEndReason::Terminated
+            && exit_success == Some(false)
+            && record.open_round().is_none()
+            && record.rounds.is_empty();
+        let diagnostic =
+            abnormal_zero_round.then(|| super::claims::failure_diagnostic(&record, None));
         let now = crate::now_ms();
         if let Err(error) =
             blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
@@ -198,6 +216,12 @@ impl RuntimeCore {
                     {
                         record.lifecycle.enqueue(settle, now);
                     }
+                } else if let Some(diagnostic) = diagnostic {
+                    if !record.lifecycle_is_finishing() {
+                        record
+                            .lifecycle
+                            .enqueue(LifecycleEvent::Terminated { diagnostic }, now);
+                    }
                 }
                 if !record.lifecycle_is_finishing() {
                     record.lifecycle.enqueue(LifecycleEvent::Finish, now);
@@ -239,7 +263,7 @@ impl RuntimeCore {
         }
         let ended = record.finish_pending();
         if ended && !record.finish_acknowledged_or_owed() {
-            self.conclude_handling(task_id, RoundEndReason::Terminated)
+            self.conclude_handling(task_id, RoundEndReason::Terminated, None)
                 .await;
         }
         // Establish Round identity before sending observations that reference it.
@@ -317,23 +341,101 @@ impl RuntimeCore {
         self.sync_deliverables(&record, &connection_id).await;
     }
 
-    /// Post pending Round Result text and Usage. A failure leaves the intent and does not
-    /// affect lifecycle reporting.
+    /// Copy finished per-Round tool metrics from Activity into the durable local Round so
+    /// they travel with the Round Result/Usage report. Activity remains best-effort: an
+    /// abandoned observation simply leaves the metrics unknown.
+    async fn sync_round_tool_metrics(&self, task_id: &TaskId) {
+        let Some(entry) = self.registry.get(task_id) else {
+            return;
+        };
+        let metrics = entry
+            .with_activity(|tracker| tracker.settled_tool_metrics())
+            .unwrap_or_default();
+        if metrics.is_empty() {
+            return;
+        }
+        let now_ms = crate::now_ms();
+        let result =
+            blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
+                for (number, raw) in metrics {
+                    let Some(round) = record
+                        .rounds
+                        .iter_mut()
+                        .find(|round| round.number == number)
+                    else {
+                        continue;
+                    };
+                    let Some(ended_at_ms) = round.ended_at_ms else {
+                        continue;
+                    };
+                    let round_duration_ms =
+                        u64::try_from(ended_at_ms.saturating_sub(round.started_at_ms)).unwrap_or(0);
+                    let clamped = raw.clamp_duration_to(round_duration_ms);
+                    let reported = (
+                        Some(clamped.duration_ms),
+                        Some(clamped.call_count),
+                        Some(clamped.error_count),
+                    );
+                    let stored = (
+                        round.tool_duration_ms,
+                        round.tool_call_count,
+                        round.tool_error_count,
+                    );
+                    if reported == stored {
+                        continue;
+                    }
+                    round.tool_duration_ms = reported.0;
+                    round.tool_call_count = reported.1;
+                    round.tool_error_count = reported.2;
+                    round.tool_observed_at_ms = Some(
+                        round
+                            .tool_observed_at_ms
+                            .map_or(now_ms, |previous| now_ms.max(previous.saturating_add(1))),
+                    );
+                    round.tool_pending = true;
+                }
+            })
+            .await;
+        if let Err(error) = result {
+            tracing::warn!(%task_id, %error, "Round tool metrics were not saved");
+        }
+    }
+
+    /// Post pending Round Result text, Usage and tool metrics. A failure leaves the intent
+    /// and does not affect lifecycle reporting.
     async fn flush_round_facts(&self, task_id: &TaskId, connection_id: &str) {
+        self.sync_round_tool_metrics(task_id).await;
         let Some(record) = self.store.get(task_id) else {
             return;
         };
         for round in record.rounds.clone() {
-            if !round.result_pending && !round.usage_pending {
+            if !round.result_pending && !round.usage_pending && !round.tool_pending {
                 continue;
             }
+            let observed_at_ms = round
+                .tool_pending
+                .then_some(round.tool_observed_at_ms)
+                .flatten()
+                .unwrap_or_else(|| round.ended_at_ms.unwrap_or_else(crate::now_ms));
             let report = protocol::RoundResultReport {
-                observed_at_ms: round.ended_at_ms.unwrap_or_else(crate::now_ms),
+                observed_at_ms,
                 text: round
                     .result_pending
                     .then(|| round.result_text.clone())
                     .flatten(),
                 usage: round.usage_pending.then_some(round.usage).flatten(),
+                tool_duration_ms: round
+                    .tool_pending
+                    .then_some(round.tool_duration_ms)
+                    .flatten(),
+                tool_call_count: round
+                    .tool_pending
+                    .then_some(round.tool_call_count)
+                    .flatten(),
+                tool_error_count: round
+                    .tool_pending
+                    .then_some(round.tool_error_count)
+                    .flatten(),
             };
             let number = round.number;
             match self
@@ -354,6 +456,9 @@ impl RuntimeCore {
                                 }
                                 if report.usage.is_some() {
                                     stored.usage_pending = false;
+                                }
+                                if report.tool_duration_ms.is_some() {
+                                    stored.tool_pending = false;
                                 }
                             }
                         },

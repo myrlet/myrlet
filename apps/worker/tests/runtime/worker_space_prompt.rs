@@ -31,6 +31,8 @@ fn fixture() -> ClaimFixture {
     ClaimFixture {
         completion_policy: None,
         timeout_seconds: None,
+        preferred_executor_name: None,
+        preferred_model: None,
         space_id: SPACE_ID.to_owned(),
         hub_prompt: Some(HUB_PROMPT.to_owned()),
         space_prompt: Some(SPACE_PROMPT.to_owned()),
@@ -343,19 +345,31 @@ async fn an_oversized_context_is_rejected_explicitly_and_never_started() {
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame(TASK_ID));
 
-    // Admission refuses before submitting: the Task converges through Finish with an
-    // explicit start-failure diagnostic instead of launching a Harness.
+    // Admission refuses before submitting: the Task reports a zero-round terminated
+    // diagnostic, then finishes instead of launching a Harness.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
-    while tokio::time::Instant::now() < deadline {
+    let mut terminated = None;
+    let mut finished = false;
+    while tokio::time::Instant::now() < deadline && !finished {
         match tokio::time::timeout(Duration::from_secs(5), hub.next_report()).await {
+            Ok(Report::Lifecycle {
+                event: protocol::LifecycleEvent::Terminated { diagnostic },
+                ..
+            }) => terminated = Some(diagnostic),
             Ok(Report::Lifecycle {
                 event: protocol::LifecycleEvent::Finish,
                 ..
-            }) => break,
+            }) => finished = true,
             Ok(_) => {}
             Err(_) => break,
         }
     }
+    assert!(finished, "the rejected Context converges Finish");
+    let reported = terminated.expect("a zero-round terminated report precedes Finish");
+    assert!(
+        reported.contains("exceeding the") && reported.contains(&MAX_LOCAL_REPLY_BYTES.to_string()),
+        "the termination diagnostic names the size and the limit: {reported}"
+    );
     let record = support::stored_record(&home, TASK_ID).expect("record");
     let diagnostic = record.submit_error.expect("the start failure is recorded");
     assert!(
@@ -380,7 +394,12 @@ async fn an_oversized_context_is_rejected_explicitly_and_never_started() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn every_executor_kind_receives_the_same_minimal_bootstrap_on_its_native_input() {
-    for kind in [ExecutorKind::Claude, ExecutorKind::Codex, ExecutorKind::Pi] {
+    for kind in [
+        ExecutorKind::Claude,
+        ExecutorKind::Codex,
+        ExecutorKind::Pi,
+        ExecutorKind::Acp,
+    ] {
         assert_bootstrap(kind).await;
     }
 }
@@ -437,6 +456,7 @@ async fn assert_bootstrap(kind: ExecutorKind) {
         ExecutorKind::Pi => &frame["message"],
         ExecutorKind::Claude => &frame["message"]["content"],
         ExecutorKind::Codex => &frame["params"]["input"][0]["text"],
+        ExecutorKind::Acp => &frame["params"]["prompt"][0]["text"],
         ExecutorKind::Process => unreachable!("only Harness kinds here"),
     }
     .as_str()
@@ -478,6 +498,10 @@ fn stand_in(kind: ExecutorKind, dir: &Path, capture: &Path) -> PathBuf {
         ExecutorKind::Codex => {
             "IFS= read -r line\nprintf '%s\\n' '{\"id\":1,\"result\":{}}'\nIFS= read -r line\n\
              IFS= read -r line\nprintf '%s\\n' '{\"id\":2,\"result\":{\"thread\":{\"id\":\"th\"}}}'\n"
+        }
+        ExecutorKind::Acp => {
+            "IFS= read -r line\nprintf '%s\\n' '{\"id\":1,\"result\":{\"protocolVersion\":1}}'\n\
+             IFS= read -r line\nprintf '%s\\n' '{\"id\":2,\"result\":{\"sessionId\":\"s1\"}}'\n"
         }
         // Pi is asked for its state (`get_state`) before the prompt.
         ExecutorKind::Pi => "IFS= read -r line\n",

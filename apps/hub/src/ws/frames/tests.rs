@@ -28,6 +28,8 @@ async fn hub_with_worker() -> (tempfile::TempDir, HubState, WorkerId) {
         home: MyrletHome::resolve(Some(home.path())).unwrap(),
         shutdown_timeout_ms: 1_000,
         ui_enabled: false,
+        archive_retention_days: None,
+        webhooks: Vec::new(),
     };
     let state = HubState::new(config, Arc::new(HubStore::open_in_memory().unwrap()));
     let worker_id = WorkerId::new(WORKER).unwrap();
@@ -388,6 +390,7 @@ async fn a_current_session_heartbeat_can_refresh_inventory() {
         capabilities: vec!["docker".to_string()],
         executors: vec![ExecutorInventory {
             kind: ExecutorKind::Claude,
+            name: None,
             models: vec!["claude-sonnet-5-5".to_string()],
         }],
         os_family: None,

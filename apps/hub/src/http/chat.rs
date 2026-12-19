@@ -21,6 +21,7 @@ use crate::error::ApiError;
 use crate::http::query;
 use crate::http::{idempotency_key, ids, read_bounded_json};
 use crate::state::{now_ms, HubState};
+use crate::webhooks::WebhookEvent;
 
 async fn authorize(state: &HubState, headers: &HeaderMap) -> Result<Coordinator, ApiError> {
     super::caller_proof(auth::authenticate(state, headers).await?, headers)
@@ -138,6 +139,30 @@ async fn deliver_mention(
     }
 }
 
+/// Notify the high-signal webhooks for one freshly committed Inbox-visible Space Chat
+/// message: a Task sender's `@owner`/`@admin` mention also raises `chat.owner_mentioned`.
+fn notify_space_message_created(state: &HubState, message: &SpaceMessage) {
+    let data = serde_json::json!({
+        "messageId": message.id,
+        "spaceId": message.space_id,
+        "senderKind": message.sender_kind,
+        "senderWorkerId": message.sender_worker_id,
+        "taskId": message.task_id,
+        "intent": if message.decision.is_some() { "decision" } else { "notice" },
+    });
+    state.notify_webhook(WebhookEvent::InboxMessageCreated, data.clone());
+    if message.decision.is_some() {
+        state.notify_webhook(WebhookEvent::InboxDecisionCreated, data.clone());
+    }
+    if message
+        .mentions
+        .iter()
+        .any(|mention| mention == "owner" || mention == "admin")
+    {
+        state.notify_webhook(WebhookEvent::ChatOwnerMentioned, data);
+    }
+}
+
 /// `POST /v1/spaces/{spaceId}/messages`: persist one message and route its mentions.
 pub async fn create_message(
     State(state): State<HubState>,
@@ -212,6 +237,9 @@ pub async fn create_message(
                 now_ms(),
             )
             .await?;
+        if event.is_some() {
+            notify_space_message_created(&task_state, &message);
+        }
         task_state.publish_event(event);
         Ok::<SpaceMessage, ApiError>(message)
     });

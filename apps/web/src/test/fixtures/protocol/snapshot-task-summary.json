@@ -7,6 +7,7 @@
   "dependencies": [],
   "blockedBy": [],
   "spaceId": "general",
+  "priority": "normal",
   "title": "Cross-check the Web wire fixtures",
   "kind": "execution",
   "status": "running",
@@ -41,6 +42,7 @@
     "idle": 0,
     "closing": 0,
     "finished": 0,
+    "failed": 0,
     "cancelled": 0
   }
 }

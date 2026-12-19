@@ -47,6 +47,10 @@ pub enum LocalAdminCommand {
     WebPasswordCreate { verifier: String },
     /// Replace the Web login credential with an operator-chosen passphrase verifier.
     WebPasswordRotate { verifier: String },
+    /// Write a consistent tar.gz backup of the Hub data root to `output`.
+    Backup { output: String },
+    /// Prune old terminal archive files and expired idempotency keys, then reclaim SQLite space.
+    Prune { older_than_ms: i64, dry_run: bool },
 }
 
 impl std::fmt::Debug for LocalAdminCommand {
@@ -71,6 +75,8 @@ impl LocalAdminCommand {
             Self::WebTokenRotate => "web_token_rotate",
             Self::WebPasswordCreate { .. } => "web_password_create",
             Self::WebPasswordRotate { .. } => "web_password_rotate",
+            Self::Backup { .. } => "backup",
+            Self::Prune { .. } => "prune",
         }
     }
 
@@ -81,6 +87,38 @@ impl LocalAdminCommand {
             Self::WebPasswordCreate { .. } | Self::WebPasswordRotate { .. }
         )
     }
+}
+
+/// The compact receipt of one completed Hub-local Root backup.
+///
+/// The per-file SHA-256 and size list lives in the archive's `manifest.json`; this receipt
+/// stays small enough for the bounded local reply line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupSummary {
+    /// Destination `.tar.gz` path the Hub wrote.
+    pub output: String,
+    /// Number of archived files, excluding `manifest.json`.
+    pub files: u32,
+    /// Archive byte size.
+    pub bytes: u64,
+    /// Lowercase hex SHA-256 of the complete `.tar.gz` archive.
+    pub sha256: String,
+}
+
+/// The compact receipt of one Hub-local Root prune operation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PruneSummary {
+    /// Whether the command only reported eligible work and changed nothing.
+    pub dry_run: bool,
+    /// Number of archive files removed (or that would be removed by a dry run).
+    pub files: u32,
+    /// Number of expired idempotency-key rows removed (or selected by a dry run).
+    pub idempotency_keys: u64,
+    /// Bytes reclaimed by archive removal and, on a real run, SQLite WAL/checkpoint and
+    /// VACUUM. A dry run counts only bytes of eligible archive files.
+    pub bytes_freed: u64,
 }
 
 /// One local Root reply. `ok` is `false` for a refused operation; the message is safe text.
@@ -106,6 +144,12 @@ pub struct LocalAdminReply {
     /// A newly issued per-device Admin CLI credential, present once and never persisted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admin_credential: Option<IssueAdminCredentialResponse>,
+    /// Receipt of one completed `backup` operation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup: Option<BackupSummary>,
+    /// Receipt of one completed `prune` operation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prune: Option<PruneSummary>,
 }
 
 impl LocalAdminReply {
@@ -119,6 +163,8 @@ impl LocalAdminReply {
             credentials: Vec::new(),
             web_admin_token: None,
             admin_credential: None,
+            backup: None,
+            prune: None,
         }
     }
 
@@ -153,6 +199,8 @@ impl std::fmt::Debug for LocalAdminReply {
                 "admin_credential",
                 &self.admin_credential.as_ref().map(|_| "<redacted>"),
             )
+            .field("backup", &self.backup.is_some())
+            .field("prune", &self.prune.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -281,6 +329,71 @@ mod tests {
         let refused = LocalAdminReply::refused(&LocalAdminCommand::RevokeAll, "denied");
         assert!(!refused.ok);
         assert!(refused.issued_token().is_none());
+    }
+
+    #[test]
+    fn backup_command_and_receipt_use_canonical_camel_case() {
+        let command = LocalAdminCommand::Backup {
+            output: "/var/lib/myrlet/hub-backup.tar.gz".into(),
+        };
+        assert_eq!(command.kind(), "backup");
+        assert_eq!(
+            serde_json::to_value(&command).unwrap(),
+            serde_json::json!({
+                "operation": "backup",
+                "output": "/var/lib/myrlet/hub-backup.tar.gz",
+            })
+        );
+        let reply = LocalAdminReply {
+            backup: Some(BackupSummary {
+                output: "/var/lib/myrlet/hub-backup.tar.gz".into(),
+                files: 4,
+                bytes: 2048,
+                sha256: "abc123".into(),
+            }),
+            ..LocalAdminReply::ok(&command, "backup written")
+        };
+        let value = serde_json::to_value(&reply).unwrap();
+        assert_eq!(value["operation"], "backup");
+        assert_eq!(
+            value["backup"]["output"],
+            "/var/lib/myrlet/hub-backup.tar.gz"
+        );
+        assert_eq!(value["backup"]["files"], 4);
+        assert_eq!(value["backup"]["bytes"], 2048);
+        assert_eq!(value["backup"]["sha256"], "abc123");
+    }
+
+    #[test]
+    fn prune_command_and_receipt_use_canonical_camel_case() {
+        let command = LocalAdminCommand::Prune {
+            older_than_ms: 2_592_000_000,
+            dry_run: true,
+        };
+        assert_eq!(command.kind(), "prune");
+        assert_eq!(
+            serde_json::to_value(&command).unwrap(),
+            serde_json::json!({
+                "operation": "prune",
+                "olderThanMs": 2_592_000_000_i64,
+                "dryRun": true,
+            })
+        );
+        let reply = LocalAdminReply {
+            prune: Some(PruneSummary {
+                dry_run: true,
+                files: 2,
+                idempotency_keys: 3,
+                bytes_freed: 4096,
+            }),
+            ..LocalAdminReply::ok(&command, "dry run")
+        };
+        let value = serde_json::to_value(&reply).unwrap();
+        assert_eq!(value["operation"], "prune");
+        assert_eq!(value["prune"]["dryRun"], true);
+        assert_eq!(value["prune"]["files"], 2);
+        assert_eq!(value["prune"]["idempotencyKeys"], 3);
+        assert_eq!(value["prune"]["bytesFreed"], 4096);
     }
 
     #[test]

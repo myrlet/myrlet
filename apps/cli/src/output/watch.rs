@@ -2,7 +2,7 @@
 
 use std::io::{self, Write};
 
-use protocol::{InboxMessage, TaskId, TaskState, WorkerId};
+use protocol::{InboxMessage, MessageSenderKind, SpaceId, TaskId, TaskState, WorkerId};
 use serde::Serialize;
 
 use super::{sanitize_terminal, to_json};
@@ -16,6 +16,7 @@ pub enum WatchOutcome {
     Round,
     Inbox,
     Any,
+    Attention,
     Unavailable,
     Timeout,
 }
@@ -28,6 +29,7 @@ impl WatchOutcome {
             Self::Round => "round",
             Self::Inbox => "inbox",
             Self::Any => "any",
+            Self::Attention => "attention",
             Self::Unavailable => "unavailable",
             Self::Timeout => "timeout",
         }
@@ -103,11 +105,74 @@ impl From<InboxMessage> for WatchInboxMessage {
     }
 }
 
+/// One Space Chat message observed to explicitly mention `@owner` or `@admin`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchChatMention {
+    pub id: String,
+    pub space_id: SpaceId,
+    pub sender_kind: MessageSenderKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sender_worker_id: Option<WorkerId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<TaskId>,
+    pub mentions: Vec<String>,
+    pub in_inbox: bool,
+    pub created_at_ms: i64,
+}
+
+impl From<protocol::SpaceMessage> for WatchChatMention {
+    fn from(message: protocol::SpaceMessage) -> Self {
+        Self {
+            id: message.id,
+            space_id: message.space_id,
+            sender_kind: message.sender_kind,
+            sender_worker_id: message.sender_worker_id,
+            task_id: message.task_id,
+            mentions: message.mentions,
+            in_inbox: message.in_inbox,
+            created_at_ms: message.created_at_ms,
+        }
+    }
+}
+
+/// The kind of Worker attention event an attention wait observed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WatchWorkerEventKind {
+    Offline,
+    PendingApproval,
+}
+
+impl WatchWorkerEventKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Offline => "offline",
+            Self::PendingApproval => "pending_approval",
+        }
+    }
+}
+
+/// One Worker connectivity or approval event observed by an attention wait.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchWorkerEvent {
+    pub worker_id: WorkerId,
+    pub event: WatchWorkerEventKind,
+}
+
+impl WatchWorkerEvent {
+    pub fn new(worker_id: WorkerId, event: WatchWorkerEventKind) -> Self {
+        Self { worker_id, event }
+    }
+}
+
 /// The compact decision object a blocking `watch` emits on a match or timeout.
 ///
 /// `terminal` holds only conditions confirmed by an authoritative Hub read; every other
 /// requested ID, including one whose state could not be verified, stays in `remaining` in
-/// argument order. `finished` is an observation, never a success verdict.
+/// argument order. `finished` is an observation, never a success verdict; `failed` records
+/// abnormal termination.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchDecision {
@@ -117,12 +182,31 @@ pub struct WatchDecision {
     /// New Inbox messages observed on an Inbox or combined wake.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub messages: Vec<WatchInboxMessage>,
+    /// Space Chat messages that explicitly mention `@owner` or `@admin`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chat_mentions: Vec<WatchChatMention>,
+    /// Worker connectivity or approval events observed by an attention wake.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workers: Vec<WatchWorkerEvent>,
     /// Cursor of the newest Inbox message in this decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbox_cursor: Option<String>,
     /// Why the condition can no longer occur; present only for `unavailable`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Last Hub stream position observed by a `--after-event` resume wait.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_seq: Option<u64>,
+    /// Hub stream epoch carried by the last observed event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epoch_id: Option<String>,
+    /// Whether the resumed stream reported that incremental replay was unavailable.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub resync_required: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl WatchDecision {
@@ -140,8 +224,13 @@ impl WatchDecision {
             terminal,
             remaining,
             messages: Vec::new(),
+            chat_mentions: Vec::new(),
+            workers: Vec::new(),
             inbox_cursor: None,
             reason: None,
+            event_seq: None,
+            epoch_id: None,
+            resync_required: false,
         }
     }
 
@@ -152,8 +241,13 @@ impl WatchDecision {
             terminal: Vec::new(),
             remaining: Vec::new(),
             messages,
+            chat_mentions: Vec::new(),
+            workers: Vec::new(),
             inbox_cursor,
             reason: None,
+            event_seq: None,
+            epoch_id: None,
+            resync_required: false,
         }
     }
 
@@ -168,8 +262,36 @@ impl WatchDecision {
             terminal,
             remaining: Vec::new(),
             messages,
+            chat_mentions: Vec::new(),
+            workers: Vec::new(),
             inbox_cursor,
             reason: None,
+            event_seq: None,
+            epoch_id: None,
+            resync_required: false,
+        }
+    }
+
+    /// A high-signal attention wait that matched one or more Owner attention signals.
+    pub fn matched_attention(
+        terminal: Vec<WatchTerminal>,
+        messages: Vec<WatchInboxMessage>,
+        inbox_cursor: Option<String>,
+        chat_mentions: Vec<WatchChatMention>,
+        workers: Vec<WatchWorkerEvent>,
+    ) -> Self {
+        Self {
+            outcome: WatchOutcome::Attention,
+            terminal,
+            remaining: Vec::new(),
+            messages,
+            chat_mentions,
+            workers,
+            inbox_cursor,
+            reason: None,
+            event_seq: None,
+            epoch_id: None,
+            resync_required: false,
         }
     }
 
@@ -181,8 +303,13 @@ impl WatchDecision {
             terminal: Vec::new(),
             remaining,
             messages: Vec::new(),
+            chat_mentions: Vec::new(),
+            workers: Vec::new(),
             inbox_cursor: None,
             reason: Some(reason),
+            event_seq: None,
+            epoch_id: None,
+            resync_required: false,
         }
     }
 
@@ -193,8 +320,13 @@ impl WatchDecision {
             terminal: Vec::new(),
             remaining,
             messages: Vec::new(),
+            chat_mentions: Vec::new(),
+            workers: Vec::new(),
             inbox_cursor: None,
             reason: None,
+            event_seq: None,
+            epoch_id: None,
+            resync_required: false,
         }
     }
 
@@ -245,11 +377,51 @@ pub fn watch_decision<W: Write>(
             .join(", ");
         writeln!(out, "messages: {messages}")?;
     }
+    if !decision.chat_mentions.is_empty() {
+        let mentions = decision
+            .chat_mentions
+            .iter()
+            .map(|mention| {
+                format!(
+                    "{} space {} at {}",
+                    sanitize_terminal(&mention.id),
+                    sanitize_terminal(mention.space_id.as_str()),
+                    mention.created_at_ms
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(out, "chatMentions: {mentions}")?;
+    }
+    if !decision.workers.is_empty() {
+        let workers = decision
+            .workers
+            .iter()
+            .map(|event| {
+                format!(
+                    "{} {}",
+                    sanitize_terminal(event.worker_id.as_str()),
+                    event.event.as_str()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(out, "workers: {workers}")?;
+    }
     if let Some(cursor) = &decision.inbox_cursor {
         writeln!(out, "inboxCursor: {}", sanitize_terminal(cursor))?;
     }
     if let Some(reason) = &decision.reason {
         writeln!(out, "reason: {}", sanitize_terminal(reason))?;
+    }
+    if let Some(sequence) = decision.event_seq {
+        writeln!(out, "eventSeq: {sequence}")?;
+    }
+    if let Some(epoch) = &decision.epoch_id {
+        writeln!(out, "epochId: {}", sanitize_terminal(epoch))?;
+    }
+    if decision.resync_required {
+        writeln!(out, "resyncRequired: true")?;
     }
     let remaining = if decision.remaining.is_empty() {
         "none".to_string()

@@ -4,15 +4,17 @@
 //! YAML only: environment variables never override it. `hub`, `hubCaFile`,
 //! `shutdownTimeoutMs`, and Executor `path` / `args` stay local and are never
 //! reported; only the derived inventory (`slots`, `capabilities`, ordered `executors` with
-//! their advisory model lists, and the bounded display-only `osFamily`) leaves the Worker.
+//! their optional ACP instance names and advisory model lists, and the bounded display-only
+//! `osFamily`) leaves the Worker.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use protocol::open_private_read;
 use protocol::{
-    is_capability_name, ExecutorInventory, ExecutorKind, InventoryValidationError, OsFamily,
-    WorkerInventory, MAX_EXECUTOR_KINDS, MAX_WORKER_CAPABILITIES,
+    effective_executor_name, is_capability_name, is_executor_name, ExecutorInventory, ExecutorKind,
+    InventoryValidationError, OsFamily, WorkerInventory, MAX_EXECUTOR_INSTANCES,
+    MAX_EXECUTOR_KINDS, MAX_WORKER_CAPABILITIES,
 };
 use protocol::{SlotId, MAX_SLOTS};
 use serde::Deserialize;
@@ -56,18 +58,22 @@ pub struct WorkerConfig {
     pub executors: Vec<ExecutorConfig>,
 }
 
-/// One configured Harness adapter: `kind`, an optional local `path`, `args` only for
-/// the plain `process` Executor, an optional operator-maintained `models` list.
-/// There is no Executor `id` and no Executor timeout.
+/// One configured Harness adapter: `kind`, an optional local `path`, `args` for the plain
+/// `process` Executor and the generic `acp` Executor, an optional operator-maintained
+/// `models` list. There is no Executor `id` and no Executor timeout.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExecutorConfig {
     pub kind: ExecutorKind,
+    /// Optional lowercase alias for a named `acp` instance. Other kinds and an unnamed
+    /// single `acp` omit it.
+    #[serde(default)]
+    pub name: Option<String>,
     /// Local binary; default is the kind's name resolved from `PATH` (`/bin/sh` for
     /// `process`).
     #[serde(default)]
     pub path: Option<PathBuf>,
-    /// Only `process` accepts `args`; any other kind naming `args` is rejected.
+    /// Only `process` and `acp` accept `args`; any other kind naming `args` is rejected.
     #[serde(default)]
     pub args: Option<Vec<String>>,
     /// Advisory native CLI model strings for this Executor. Missing or empty means the
@@ -77,11 +83,140 @@ pub struct ExecutorConfig {
 }
 
 impl ExecutorConfig {
+    /// Stable per-Worker identity for this configured Executor instance: its kind plus the
+    /// optional ACP alias. A single unnamed `acp` keeps `name: None` for backward-compatible
+    /// configuration and wire reporting.
+    pub fn key(&self) -> ExecutorKey {
+        ExecutorKey {
+            kind: self.kind,
+            name: self.name.clone(),
+        }
+    }
+
+    /// Human-readable Executor identity for diagnostics.
+    pub fn label(&self) -> String {
+        match &self.name {
+            Some(name) => format!("{} ({name})", self.kind.as_str()),
+            None => self.kind.as_str().to_owned(),
+        }
+    }
+
     /// Whether two definitions launch the same adapter. Advisory models do not affect
     /// the adapter process, so an existing adapter can be reused when only models change.
     pub fn same_launch_as(&self, other: &Self) -> bool {
-        self.kind == other.kind && self.path == other.path && self.args == other.args
+        self.kind == other.kind
+            && self.name == other.name
+            && self.path == other.path
+            && self.args == other.args
     }
+
+    /// Default executable when `path` is omitted, matching the adapters' launch defaults.
+    pub fn default_program(&self) -> PathBuf {
+        match self.kind {
+            ExecutorKind::Process => PathBuf::from("/bin/sh"),
+            _ => PathBuf::from(self.kind.as_str()),
+        }
+    }
+
+    /// Preflight that this Executor's configured/default executable exists, is a regular
+    /// executable file, and is not a directory. Bare names resolve on `PATH` exactly as a
+    /// native launch would; configured paths containing a separator are checked directly.
+    pub fn check_executable(&self) -> Result<(), ConfigError> {
+        let label = self.label();
+        let configured = self.path.clone();
+        let program = configured.clone().unwrap_or_else(|| self.default_program());
+        let direct = program.is_absolute() || program.components().count() > 1;
+        let candidates: Vec<PathBuf> = if direct {
+            vec![program.clone()]
+        } else {
+            resolve_on_path(&program)
+        };
+        if candidates.is_empty() {
+            return Err(ConfigError::ExecutableNotOnPath {
+                executor: label,
+                program,
+            });
+        }
+        let mut first_existing: Option<PathBuf> = None;
+        for candidate in candidates {
+            let metadata = match std::fs::metadata(&candidate) {
+                Ok(metadata) => metadata,
+                Err(source) if source.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(source) => {
+                    return Err(ConfigError::ExecutableUnreadable {
+                        executor: label,
+                        program: candidate,
+                        source,
+                    });
+                }
+            };
+            if !metadata.is_file() {
+                if first_existing.is_none() {
+                    first_existing = Some(candidate.clone());
+                }
+                if configured.is_some() {
+                    return Err(ConfigError::ExecutableNotFile {
+                        executor: label,
+                        program: candidate,
+                    });
+                }
+                continue;
+            }
+            if is_executable(&metadata) {
+                return Ok(());
+            }
+            if first_existing.is_none() {
+                first_existing = Some(candidate);
+            }
+        }
+        match first_existing {
+            Some(program) => Err(ConfigError::ExecutableNotExecutable {
+                executor: label,
+                program,
+            }),
+            None if configured.is_some() => Err(ConfigError::ExecutableNotFound {
+                executor: label,
+                program,
+            }),
+            None => Err(ConfigError::ExecutableNotOnPath {
+                executor: label,
+                program,
+            }),
+        }
+    }
+}
+
+/// Identity of one configured Executor instance within a Worker.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ExecutorKey {
+    pub kind: ExecutorKind,
+    pub name: Option<String>,
+}
+
+fn resolve_on_path(program: &Path) -> Vec<PathBuf> {
+    let Some(path) = std::env::var_os("PATH") else {
+        return Vec::new();
+    };
+    std::env::split_paths(&path)
+        .map(|dir| {
+            if dir.as_os_str().is_empty() {
+                program.to_path_buf()
+            } else {
+                dir.join(program)
+            }
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+fn is_executable(metadata: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    metadata.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn is_executable(_metadata: &std::fs::Metadata) -> bool {
+    true
 }
 
 impl WorkerConfig {
@@ -102,7 +237,7 @@ impl WorkerConfig {
     }
 
     /// Fail-closed structural checks: usable Hub URL, bounded Slots and capability names,
-    /// unique Executor kinds, `args` only for `process`, and a valid derived inventory.
+    /// unique Executor kinds, `args` only for `process`/`acp`, and a valid derived inventory.
     pub fn validate(&self) -> Result<(), ConfigError> {
         let url = Url::parse(self.hub.trim()).map_err(|error| ConfigError::InvalidHubUrl {
             message: error.to_string(),
@@ -125,19 +260,43 @@ impl WorkerConfig {
                 reported: self.slots,
             });
         }
-        if self.executors.len() > MAX_EXECUTOR_KINDS {
+        if self.executors.len() > MAX_EXECUTOR_INSTANCES {
             return Err(ConfigError::TooManyExecutors {
                 reported: self.executors.len(),
             });
         }
         let mut kinds = HashSet::with_capacity(self.executors.len());
+        let mut acp_names = HashSet::with_capacity(self.executors.len());
         for executor in &self.executors {
-            if !kinds.insert(executor.kind) {
-                return Err(ConfigError::DuplicateKind {
-                    kind: executor.kind.as_str(),
-                });
+            if executor.kind == ExecutorKind::Acp {
+                if let Some(name) = &executor.name {
+                    if !is_executor_name(name) {
+                        return Err(ConfigError::InvalidExecutorName { name: name.clone() });
+                    }
+                }
+                let effective = effective_executor_name(executor.kind, executor.name.as_deref());
+                if !acp_names.insert(effective.to_owned()) {
+                    return Err(ConfigError::DuplicateExecutorName {
+                        name: effective.to_owned(),
+                    });
+                }
+                kinds.insert(executor.kind);
+            } else {
+                if let Some(name) = &executor.name {
+                    return Err(ConfigError::UnexpectedName {
+                        kind: executor.kind.as_str(),
+                        name: name.clone(),
+                    });
+                }
+                if !kinds.insert(executor.kind) {
+                    return Err(ConfigError::DuplicateKind {
+                        kind: executor.kind.as_str(),
+                    });
+                }
             }
-            if executor.args.is_some() && executor.kind != ExecutorKind::Process {
+            if executor.args.is_some()
+                && !matches!(executor.kind, ExecutorKind::Process | ExecutorKind::Acp)
+            {
                 return Err(ConfigError::UnexpectedArgs {
                     kind: executor.kind.as_str(),
                 });
@@ -165,6 +324,11 @@ impl WorkerConfig {
                     });
                 }
             }
+        }
+        if kinds.len() > MAX_EXECUTOR_KINDS {
+            return Err(ConfigError::TooManyExecutorKinds {
+                reported: kinds.len(),
+            });
         }
         if self.slots > 0 && self.executors.is_empty() {
             return Err(ConfigError::NoExecutor);
@@ -208,9 +372,52 @@ impl WorkerConfig {
         Ok(())
     }
 
-    /// The configured Executor definition for `kind`, if any.
+    /// The configured Executor definition for `kind`, if any. When several named `acp`
+    /// instances are configured this returns the first in declaration order.
     pub fn executor(&self, kind: ExecutorKind) -> Option<&ExecutorConfig> {
         self.executors.iter().find(|executor| executor.kind == kind)
+    }
+
+    /// Select the configured Executor instance for `kind` and one Task stage: the soft
+    /// `preferredExecutorName` first, then the soft `preferredModel` against that kind's
+    /// advisory model lists, then declaration order. The selected model is still passed
+    /// unchanged to the launch; this only chooses among same-kind instances.
+    pub fn select_executor(
+        &self,
+        kind: ExecutorKind,
+        preferred_name: Option<&str>,
+        preferred_model: Option<&str>,
+    ) -> Option<&ExecutorConfig> {
+        let first = self
+            .executors
+            .iter()
+            .find(|executor| executor.kind == kind)?;
+        if let Some(name) = preferred_name {
+            if let Some(selected) = self.executors.iter().find(|executor| {
+                executor.kind == kind
+                    && effective_executor_name(executor.kind, executor.name.as_deref()) == name
+            }) {
+                return Some(selected);
+            }
+        }
+        if let Some(model) = preferred_model {
+            if let Some(selected) = self.executors.iter().find(|executor| {
+                executor.kind == kind && executor.models.iter().any(|listed| listed == model)
+            }) {
+                return Some(selected);
+            }
+        }
+        Some(first)
+    }
+
+    /// Resolve every configured Executor's executable under the current environment.
+    /// Called by `myrlet check config`; it reads filesystem metadata only and never
+    /// launches a process or contacts the Hub.
+    pub fn check_executables(&self) -> Result<(), ConfigError> {
+        for executor in &self.executors {
+            executor.check_executable()?;
+        }
+        Ok(())
     }
 
     /// Reportable inventory for `worker.hello` and inventory-refresh heartbeats.
@@ -223,6 +430,7 @@ impl WorkerConfig {
                 .iter()
                 .map(|executor| ExecutorInventory {
                     kind: executor.kind,
+                    name: executor.name.clone(),
                     models: executor.models.clone(),
                 })
                 .collect(),
@@ -259,11 +467,34 @@ pub enum ConfigError {
     InvalidHubUrl { message: String },
     #[error("worker.yaml reports {reported} slots, maximum is {MAX_SLOTS}")]
     TooManySlots { reported: u16 },
-    #[error("worker.yaml configures {reported} executors, maximum is {MAX_EXECUTOR_KINDS}")]
+    #[error("worker.yaml configures {reported} executors, maximum is {MAX_EXECUTOR_INSTANCES}")]
     TooManyExecutors { reported: usize },
+    #[error("worker.yaml configures {reported} executor kinds, maximum is {MAX_EXECUTOR_KINDS}")]
+    TooManyExecutorKinds { reported: usize },
     #[error("worker.yaml configures the executor kind {kind:?} more than once")]
     DuplicateKind { kind: &'static str },
-    #[error("executor kind {kind:?} must not declare args; only process does")]
+    #[error("worker.yaml names an acp executor {name:?} more than once")]
+    DuplicateExecutorName { name: String },
+    #[error("worker.yaml executor name {name:?} is not a valid lowercase alias")]
+    InvalidExecutorName { name: String },
+    #[error("worker.yaml executor kind {kind:?} must not declare a name ({name:?}); only acp instances are named")]
+    UnexpectedName { kind: &'static str, name: String },
+    #[error("executor {executor} executable {program:?} was not found on PATH")]
+    ExecutableNotOnPath { executor: String, program: PathBuf },
+    #[error("executor {executor} path {program:?} does not exist")]
+    ExecutableNotFound { executor: String, program: PathBuf },
+    #[error("executor {executor} path {program:?} is not a regular executable file")]
+    ExecutableNotFile { executor: String, program: PathBuf },
+    #[error("executor {executor} path {program:?} is not executable")]
+    ExecutableNotExecutable { executor: String, program: PathBuf },
+    #[error("executor {executor} path {program:?} could not be inspected: {source}")]
+    ExecutableUnreadable {
+        executor: String,
+        program: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("executor kind {kind:?} must not declare args; only process and acp do")]
     UnexpectedArgs { kind: &'static str },
     #[error("executor kind {kind:?} has an empty path")]
     EmptyPath { kind: &'static str },

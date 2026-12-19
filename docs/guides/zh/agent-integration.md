@@ -89,9 +89,9 @@ myrlet --json show '<task-id>'
 
 只要还有可协调的工作且用户没有要求停止，Owner 就保持自己的当前回合打开。用中间消息报告进展；不要把 watch 丢到后台就发送最终回复，因为后台命令的输出或退出不能保证已结束的 Agent 回合会自动恢复。先处理已就绪的工作，再在当前回合用下面的有界定向等待阻塞等待。每次等待返回后读取权威状态、处理已就绪事项，然后继续等待；Owner 自己的回合与 Worker Task 的 Round 相互独立。
 
-用 `myrlet --json watch` 订阅更新。它在每次连接建立时打印一份新的 Snapshot，然后输出变更提示。每次连接后都要重新读取关注的任务。SSE 通知可能丢失，请通过 HTTP 查询确认最新状态。
+用 `myrlet --json watch` 订阅更新。它在每次连接建立时打印一份新的 Snapshot，然后输出携带 `eventSeq` 与 `epochId` 的变更提示。每次连接后都要重新读取关注的任务。连接中断后，CLI 会从最后观察到的事件位置续传，不会重复投递；若游标已超出环形缓冲或 Hub 重启，会收到明确的 `resyncRequired` 事件并打印新的 Snapshot 供全量对账。无人值守 Owner 可能重启时，把自己记录中的最后 `eventSeq`/`epochId` 保存下来，并用 `--after-event <seq>` 重放仍在窗口内的遗漏提示。
 
-对已知的一批任务，用 `myrlet --json watch '<task-a>' '<task-b>' --timeout 600` 等待。任一命名任务进入 `finished` 或 `cancelled`（协调任务为派生的 `finished`）时，它打印一个决策对象并以 `0` 退出，未确认的 ID 留在 `remaining`。到达截止时间则以 `8` 退出并输出 `outcome: "timeout"`。具体模式见 [CLI 参考 — Watch](../../../skills/myrlet/references/cli.md#watch)。
+对已知的一批任务，用 `myrlet --json watch '<task-a>' '<task-b>' --timeout 600` 等待。任一命名任务进入终态 `finished`、`failed` 或 `cancelled`（协调任务为派生的 `finished`）时，它打印一个决策对象并以 `0` 退出，未确认的 ID 留在 `remaining`。到达截止时间则以 `8` 退出并输出 `outcome: "timeout"`。具体模式见 [CLI 参考 — Watch](../../../skills/myrlet/references/cli.md#watch)。
 
 对于交互边界，等待你真正需要的事实，而不是轮询短暂状态。省略任务 ID 可以监视可见的整个任务集合，因此等待开始后才知道 ID 的任务或 Round 也能唤醒：
 
@@ -116,15 +116,23 @@ myrlet --json watch --until inbox --after '<inboxCursor>' --timeout 600
 
 # 一次阻塞等待：新的任务集合 Round 结算或新的 Inbox 消息。
 myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
+
+# 高信噪比 Owner 等待：只在 @owner/@admin Space Chat 提及、Inbox 关注信号、
+# 新进入 failed 的任务，或 Worker 掉线/待审批时唤醒。
+myrlet --json watch --until attention --space '<space-id>' --timeout 600
+
+# 从之前观察到的 eventSeq 续传（适用于全局流以及
+# --until attention、--until settled、--until any）。
+myrlet --json watch --after-event '<eventSeq>' --until attention --space '<space-id>' --timeout 600
 ```
 
-`--until idle` 只使用当前连接的新鲜度数据（`liveTaskIds`），绝不使用存储的执行状态或之前的 idle 采样。`--round <n>` 只在该精确 Round 结算后唤醒；`--until settled` 在第一次成功读取时建立可见任务集合已结算 Round 的基线，只在更新的 Round 结算后唤醒。`--until inbox` 建立或从可见收件箱 cursor 继续，返回 `outcome: "inbox"`，带有 `messages` 元数据和最新 `inboxCursor`；`--until any` 组合任务集合结算基线与收件箱 cursor，返回 `outcome: "any"`，带有 `terminal` Round 条目、`messages` 或两者。省略 `--after` 时，从第一次成功读取时的最新可见消息开始等待。每次等待都会打印一个决策对象后退出，在返回前重新权威读取候选任务，并且不依赖 SSE 送达。集合或收件箱等待没有固定目标列表，因此其 `remaining` 为 `[]`；查看 `terminal` 和 `messages`，再按 ID 读取完整任务状态、Round 输出或消息。Admin 与 Owner 层级 Worker 凭据共享收件箱可见性并接收 `inbox.changed`；普通 Worker 层级凭据不能读取收件箱。
+`--until idle` 只使用当前连接的新鲜度数据（`liveTaskIds`），绝不使用存储的执行状态或之前的 idle 采样。`--round <n>` 只在该精确 Round 结算后唤醒；`--until settled` 在第一次成功读取时建立可见任务集合已结算 Round 的基线，只在更新的 Round 结算后唤醒。`--until inbox` 建立或从可见收件箱 cursor 继续，返回 `outcome: "inbox"`，带有 `messages` 元数据和最新 `inboxCursor`；`--until any` 组合任务集合结算基线与收件箱 cursor，返回 `outcome: "any"`，带有 `terminal` Round 条目、`messages` 或两者。省略 `--after` 时，从第一次成功读取时的最新可见消息开始等待。`--until attention` 返回 outcome `attention`，只在以下信号唤醒：显式 `@owner` 或 `@admin` 的新 Space Chat 消息（`--space <id>` 把 Space Chat 轮询限定到一个 Space；省略则轮询所有可见 Space）、新的未读 Inbox 消息或待回答 decision 请求、新进入 `failed` 的任务、已批准 Worker 掉线，或新的 pending Worker 等待审批。它忽略常规 `running`/`idle`/`finished` 流转和同行 Space Chat 闲聊，不接受任务 ID 或 `--after`，并把匹配信号放在 `terminal`（`failed` 任务条目）、`messages` 与 `inboxCursor`、`chatMentions` 和 `workers` 中。每次等待都会打印一个决策对象后退出，在返回前重新权威读取候选任务，并且不依赖 SSE 送达。配合 `--after-event <seq>` 时，等待还会从该序列打开可续传的 Hub 事件流；重放或实时的任务失败、Round 结算、Inbox 变化、Worker 掉线或待审批提示会作为额外唤醒触发，并同样经过权威读取确认。此时决策还会包含 `eventSeq` 与 `epochId`，可保存游标供下次调用使用；若 Hub 因游标被淘汰或重启返回 `resyncRequired`，决策会标记 `resyncRequired: true`，此时必须用完整 `list`/`show` 读取进行对账，不能假设重放覆盖了全部遗漏事件。集合、收件箱或关注等待没有固定目标列表，因此其 `remaining` 为 `[]`；查看 `terminal`、`messages`、`chatMentions` 和 `workers`，再按 ID 读取完整任务状态、Round 输出或消息。Admin 与 Owner 层级 Worker 凭据共享收件箱可见性并接收 `inbox.changed`；普通 Worker 层级凭据不能读取收件箱。
 
 退出码 `8` 表示超时，不是完成。超时或任何唤醒后，都要重新核对权威状态、其他关注的任务，以及你有权读取的 Inbox 中在处理期间发生的事项，处理已就绪工作后继续等待。重连或恢复后先重读关注的任务，并处理所有未处理的 Round 再等待。只有工作已完成、用户叫停，或剩余事项确实都在等待外部决定时，才结束当前回合并交代待办；如果只剩空闲的常驻审查任务，就无需继续等待。
 
 ### 5. 让 Worker 领取
 
-`queued` 任务可领取。Hub 唤醒符合条件的 Worker，恰好一个 claim 获胜；你绝不匹配 claim 选择 Worker。Slot 选择和 `requiredCapabilities` 是硬约束；`preferredWorkerId` 和 `preferredExecutorKind` 是软偏好，绝不阻塞 claim。参见[唤醒与领取](../../architecture/worker-protocol.md#wakeup-and-claim)。
+`queued` 任务可领取。Hub 唤醒符合条件的 Worker，恰好一个 claim 获胜；你绝不匹配 claim 选择 Worker。Slot 选择和 `requiredCapabilities` 是硬约束；`preferredWorkerId`、`preferredExecutorKind` 和 `preferredExecutorName` 是软偏好，绝不阻塞 claim。参见[唤醒与领取](../../architecture/worker-protocol.md#wakeup-and-claim)。
 
 提交的 claim 会把任务移到 `starting`；实际执行打开一个 Round 并进入 `running`。claim 和 Slot 会在多个 Round 之间保留，直到确认 Finish。
 
@@ -137,6 +145,7 @@ myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
 | Pi | 原生 `steer` | 支持 |
 | Codex | 带 `expectedTurnId` 的 `turn/steer` | 支持（`turn/interrupt`） |
 | Claude Code | 带 `priority: "next"` 和 UUID 的 stream-json `user` 消息 | 具备原生能力时支持（回执 + 撤回排队输入） |
+| ACP | `unsupported`（无 Steer） | 支持（`session/cancel`） |
 
 如果已安装的 Harness 版本返回 `unsupported`（例如旧版 Claude Code 缺少所需能力），请等待可操作的 idle 或明确保留 unsupported 结果；不要把运行中的 Steer 主动降级到之后的轮次；Claude Code 的原生 `priority: "next"` 续接例外见上文。`myrlet pause` 是保留 session 的中断：在支持时停止当前原生轮次，将该 Round 结算为 `interrupted`，保留 claim、Slot 和 Session 并保持 idle，之后的 `append` 会在同一 Session 中恢复。暂停/中断与 Close 沿用各自独立的控制契约，不会因普通后台工作而变成排空屏障；`cancel` 与执行超时仍是硬停止。不要为规则或措辞变更而取消并重新提交。
 
@@ -159,7 +168,7 @@ myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
 - 用 `myrlet --json submit --file group.json` 提交 `{"kind":"coordination","title":"验证"}`。协调任务的状态由子任务决定，执行任务由领取它的 Worker 报告结束。
 - 任务 owner 分配是协调元数据，不是授权边界：Owner 层级 Worker 和 Admin 可以协调任何任务，`createdByWorkerId` 是不可变的创建者来源。用 `myrlet take <task-id>` 取得所有权；参见 [任务所有权](../../architecture/authorization.md#task-ownership)。
 - 只要仍是同一项持续工作，就在一个 Task 内跨 Round 推进。只有确实需要独立的、具有全新原生执行的工作时，才用新的 `submit --source-task-id <task-id>`；要重新运行完全相同的定义，使用 `myrlet retry <task-id>`。复制或重试绝不取消或覆盖源任务。
-- 任务 `finished` 后，在假设 Slot 可复用前核对 `claimReleasedAtMs`。仅 `cancelled` 会保留 claim，直到 Worker 确认 Finish。
+- 任务 `finished`、`failed` 或 `cancelled` 后，在假设 Slot 可复用前核对 `claimReleasedAtMs`。`cancelled` 和 `failed` 会保留 claim，直到 Worker 确认 Finish。
 - 绝不要假设断开的 Worker 已停止执行。
 
 ### 9. 运行开发与审查循环
@@ -223,17 +232,99 @@ myrlet --json close <修复 ID> 和 myrlet --json close <评审 ID>，继续等�
 - **`append` 返回 `roundMismatch`**：任务已越过你用 `--after-round` 保护的 Round。重读 `rounds` 和 `show --round` 后再决定。没有应用任何内容。
 - **`append` 或 `close` 返回 `taskNotLive`**：当前连接无法证明实时控制通道。不要把这一点当作进程已停止的证据；检查连接性、最后结算的 Round 和 Activity，然后等待或提交独立的后续任务。
 - **Worker 离线或缺少 Progress**：缺少 Progress 不是失败或终止。检查任务的 `updatedAtMs` 和 `activityCount`（`myrlet --json show <task-id>`），或读取 Activity 时间线（`myrlet --json activity <task-id>`），然后决定是等待、取消，还是创建一个单独的重试任务。
-- **取消**：`cancelled` 对任务立即成为终态，不证明远程进程或副作用已停止。它之后也绝不会变成 `finished`，claim 会保留到 Worker 确认 Finish。
+- **取消与失败**：`cancelled` 和 `failed` 对任务立即成为终态，不证明远程进程或副作用已停止。它们之后也绝不会变成 `finished`，claim 会保留到 Worker 确认 Finish。`failed` 记录已观测到的异常终止（`reason=terminated`），其下游依赖保持 `held`。
 
 ## 低噪 Owner 协调与 Space 协作
 
 在并发任务较多的车队里（例如并行只读审计或多轮开发/审查交接），如果 Owner 在每一次 Round 结算时都被唤醒并重读全量任务列表，会话上下文会迅速膨胀。建议把 Owner 循环收口到高信噪比事件上：
 
-- **点对点协作就绪时优先等待 Inbox**：当开发与审查任务通过 `append` 直接交接、且 `auto` 任务通过 `--depends-on` 自动接力时，活跃 Owner 回合可优先阻塞在 `myrlet --json watch --until inbox --timeout 300`（配合 `--after <inboxCursor>`）。仅将真正需要 Owner 或维护者介入的事件（`[merged]`、`[blocked]`、`[partial]`、`[decision-needed]` 或执行器硬故障）发入 Inbox。
+- **点对点协作就绪时优先使用 attention 等待**：当开发与审查任务通过 `append` 直接交接、`auto` 任务通过 `--depends-on` 自动接力、且日常同行交接留在 Space Chat 中不提及 `@owner` 时，活跃 Owner 回合可优先阻塞在 `myrlet --json watch --until attention --space <space-id> --timeout 300`。它只在 `@owner`/`@admin` Space Chat 提及、新的未读或 decision Inbox 消息、新进入 `failed` 的任务、已批准 Worker 掉线或新的 pending Worker 等待审批时唤醒。若只想跟踪共享 Inbox，可使用 `myrlet --json watch --until inbox --after <inboxCursor> --timeout 300`。仅将真正需要 Owner 或维护者介入的事件（`[merged]`、`[blocked]`、`[partial]`、`[decision-needed]` 或执行器硬故障）发入 Inbox 或通过 `@owner` 提及。
 - **把超时作为轻量兜底，避免全量刷屏**：有界等待超时且无新 Inbox 消息时，仅按需检查单个活动状态（例如 `myrlet --json list tasks --status running`、`--status idle`，或对活跃任务定向 `myrlet --json show <task-id>`），不要反复拉取几十条历史 `finished` 任务。
 - **要求 `auto` 任务对部分完成/环境受阻显式上报**：`finished` 只表示执行结束，不代表外部验收全部通过。在任务或 Space Prompt 中约定：只要遇到环境或登录阻断导致核心验收未完成，即使 `completionPolicy` 为 `auto`，也必须发 `[blocked]` 或 `[partial]` 到 Inbox，方便 Owner 及时介入。
 - **按波次重置长 Owner 会话**：一个协调批次全部排空、只剩空闲常驻审查任务时，整理简洁交接并开启新的 Owner 会话，避免长上下文漂移。
 - **规划中的 Space 协作架构**：静态 **Role**（岗位模板）与可读 `@handle`、**Space Chat**（日常同行交接留在群聊、仅 `@owner` 进入 Inbox）以及协调层专属 **`Hub Memory` / `Space Memory` / `Space Board`** 的目标契约见 [Space 协作、Role 与协调文档](../../architecture/collaboration.md)。
+
+## MCP 客户端
+
+支持 MCP 的客户端可以直接启动 `myrlet mcp` 作为 stdio MCP Server，无需通过 bash 拼接 CLI。它通过标准输入/输出交换按行分隔的 JSON-RPC 2.0 消息；标准输出只承载 MCP 协议帧，诊断写入标准错误。每次工具调用都沿用与 CLI 相同的 `MYRLET_HUB_URL`、凭据选择和服务端授权，因此现有的 Worker/Owner/Admin 权限边界不变；Worker 启动的进程设置 `MYRLET_CREDENTIAL_MODE=worker` 时，仍只能使用绑定的 Worker 凭据。不要把 token 写入命令行或客户端 JSON；使用 `MYRLET_HOME`（Worker 凭据或已保存的 Admin 凭据）或客户端继承的环境变量。
+
+服务暴露 `myrlet_list_tasks`、`myrlet_show_task`、`myrlet_submit_task`（支持 `role`、`handle`、`depends_on`、`depends_on_idle`）、`myrlet_append_task`、`myrlet_close_task`、`myrlet_cancel_task`、`myrlet_retry_task`、`myrlet_chat_post`、`myrlet_chat_list`、`myrlet_list_messages`、`myrlet_answer_message`、`myrlet_show_doc`、`myrlet_update_doc`（带 `expected_revision`）、`myrlet_watch_attention`（`space_id` 与 `timeout_seconds`，默认 300）、`myrlet_stats`、`myrlet_list_workers` 和 `myrlet_list_roles`。参数名按 `tools/list` 的 schema 使用 `snake_case`。成功结果在文本内容中返回紧凑 JSON；Hub 或参数错误返回 `isError: true` 的错误文本，未知工具返回 JSON-RPC `-32602` 错误。`myrlet_watch_attention` 捕获到已确认的高信噪比信号时返回 `outcome: "attention"`；截止时没有信号则返回 `outcome: "timeout"`。工具调用与标准输入读取并发执行，长等待期间仍可响应 `ping`、其他请求和 `notifications/cancelled`。在 Worker Harness 内启动时，请在客户端环境中同时保留 `MYRLET_HOME` 与 `MYRLET_CREDENTIAL_MODE=worker`，避免共享 HOME 时错误选中 Admin 凭据而不是绑定的 Worker 凭据。
+
+Claude Code（`.mcp.json`）：
+
+```json
+{
+  "mcpServers": {
+    "myrlet": {
+      "command": "myrlet",
+      "args": ["mcp"],
+      "env": {
+        "MYRLET_HUB_URL": "https://hub.example.com",
+        "MYRLET_HOME": "/var/lib/myrlet-agent"
+      }
+    }
+  }
+}
+```
+
+Codex（`~/.codex/config.toml`）：
+
+```toml
+[mcp_servers.myrlet]
+command = "myrlet"
+args = ["mcp"]
+env = { MYRLET_HUB_URL = "https://hub.example.com", MYRLET_HOME = "/var/lib/myrlet-agent" }
+```
+
+DeepSeek Harness（`dsh`）：在已安装版本的 MCP 配置中登记 stdio MCP Server，命令为 `myrlet`，参数为 `mcp`；如果它接受通用 server 对象，可使用与上文相同的 `command`/`args`/`env` 形状，例如：
+
+```json
+{
+  "mcpServers": {
+    "myrlet": {
+      "command": "myrlet",
+      "args": ["mcp"],
+      "env": {
+        "MYRLET_HUB_URL": "https://hub.example.com",
+        "MYRLET_HOME": "/var/lib/myrlet-agent"
+      }
+    }
+  }
+}
+```
+
+OpenCode（`opencode.json`）：
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "myrlet": {
+      "type": "local",
+      "command": ["myrlet", "mcp"],
+      "enabled": true,
+      "environment": {
+        "MYRLET_HUB_URL": "https://hub.example.com",
+        "MYRLET_HOME": "/var/lib/myrlet-agent"
+      }
+    }
+  }
+}
+```
+
+用客户端的 MCP 工具列表（`initialize`、`tools/list`）确认连接，再调用 `myrlet_list_tasks` 或 `myrlet_stats`。所有 Task、Inbox、Space Chat 和协调文档权限仍由 Hub 强制执行；权限层级不足或缺少 Space grant 会作为工具错误文本返回。
+
+## 远程 MCP 与云端自主 Bot
+
+除了本地 `stdio` MCP 和托管的 `myrlet-worker` 守护进程外，Myrlet 还支持将**云端托管 Bot**（例如 ChatGPT / OpenAI `dots`、Claude Cowork / Routines、Grok Bot）与本地 CLI Harness 纳入同一套 Hub 协同编排：
+
+- **以 Owner 身份接入（统筹与审批）**：让云端 AI 客户端通过 HTTPS 连接 Hub 的 Remote MCP 端点（`POST /mcp` + OAuth 2.1 Bearer 认证），即可在网页或手机端直接观察任务态势、读写 Space Board / Memory 文档、应答 Inbox 决策请求、在 Space Chat 中 `@handle` 接力或提交新任务。
+- **以自主 Pull-Worker 身份接入（无需常驻守护进程）**：自带云端虚拟电脑或 Computer Use 沙箱的智能 Bot 不需要安装常驻的 `myrlet-worker` 或编写专用 Harness Adapter。持有已批准 Worker 凭据后，它们可以直接通过 Hub HTTP API、Remote MCP Worker 工具或单文件 `myrlet` CLI 自主认领可执行的排队任务、上报进度与交付物并完成 Round 结算。
+- **三类唤醒模式**：
+  - *自托管常驻主机 / VM*（如独立的 Linux LXC 或 macOS 主机）：直接运行 `myrlet-worker` 或 `myrlet watch --until attention`，通过长连接秒级唤醒。
+  - *支持外部触发的云端 Bot*（如 Grok Bot 或 Claude Code Routines）：由 Myrlet Hub 的 Outbound Webhook 触发对方 Inbound Webhook 唤醒，醒来后经 Remote MCP 或 CLI 回写结果。
+  - *按需休眠的云端 VM Bot*（如消费级 OpenAI `dots` 或 Claude Cowork）：配置轻量定时巡检，经 Remote MCP 检查待领任务或 `@mention`，有任务即执行交差、无任务即退出，不受云端休眠影响。
+- **跨厂商协作原则**：不要在多个 Bot 之间建立网状点对点直连，统一通过 Hub 的三个共享原语协同：**Task 与 DAG 依赖**承载正式交付、**Space Chat（`@handle` / `@role`）** 承载轻量接力、**Space Board & Memory** 沉淀长期共享上下文。
 
 ## 最小操作规则
 

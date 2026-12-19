@@ -8,22 +8,29 @@ By the end of this guide you will be able to back up a Hub and its Workers, rest
 | --- | --- | --- |
 | Hub `hub/hub.sqlite` | Tasks, Rounds, Progress, Task Result, Workers, credentials (as hashes), Spaces, scoped Prompts, Activity, standalone Schedules and occurrences | Back up online; treat as sensitive. Metrics are in-memory only (latest heartbeat sample per connected Worker) and are not in SQLite. |
 | Hub `hub/artifacts/` | Confirmed Artifact files | Must be restored with the database. See the warning below. |
+| Hub `hub/archives/` | Confirmed compressed Task archives | Must be restored with the database to keep raw archive downloads working. |
 | Hub and Worker YAML | Reproducible configuration | `hub/hub.yaml`, `worker/worker.yaml`. |
 | Worker `worker/credentials.json` | Preserves Worker identity | Mode `0600`; back up separately. |
 | Worker `worker/tasks/` | Local Task records, pending lifecycle reports, per-Round Progress, Task Result | Needed to reconcile after a restore. |
 
 The Hub database contains token verifiers, so protect backups with the same care as the live data root.
 
-**Confirmed Artifacts are database rows plus files.** The Hub keeps Artifact metadata in `hub.sqlite` and the confirmed bytes under `hub/artifacts/<taskId>/<artifactId>`. A database restored without its files keeps the Artifact metadata, but every download of a missing or corrupt file answers `404`. Back up and restore the directory with the database.
+**Confirmed Artifacts and Task archives are database rows plus files.** The Hub keeps Artifact metadata in `hub.sqlite` and the confirmed bytes under `hub/artifacts/<taskId>/<artifactId>`, and Task archive metadata in `hub.sqlite` with the confirmed compressed bytes under `hub/archives/<taskId>.gz`. A database restored without its files keeps the metadata, but every download of a missing or corrupt file answers `404`. Back up and restore both directories with the database.
 
 ## Back up the Hub database and Artifacts
 
-Use SQLite's online backup while the Hub is running, then copy the Artifact directory:
+On the Hub host as the OS administrator, run `myrlet backup --local --output <path.tar.gz>` (the Hub-local Root path over `$MYRLET_HOME/hub/admin.sock`, for example `sudo env MYRLET_HOME=/var/lib/myrlet myrlet backup --local --output /var/lib/myrlet/hub-backup.tar.gz`). The Hub writes a private `0600` archive atomically and never overwrites an existing destination; the Hub service identity must be able to write `--output`, and a relative path resolves against the CLI's working directory.
 
-```bash
-sqlite3 /var/lib/myrlet/hub/hub.sqlite ".backup '/path/to/backup.sqlite'"
-tar -C /var/lib/myrlet -czf /path/to/hub-artifacts.tar.gz hub/artifacts
-```
+`myrlet backup` snapshots `hub.sqlite` with the SQLite Online Backup API from a separate read-only connection, so the copy is consistent and retains WAL mode while live Hub writes continue. The `.tar.gz` contains, relative to `$MYRLET_HOME/hub/`:
+
+- `hub.sqlite` — the consistent snapshot;
+- `hub.yaml` — when present;
+- `archives/<taskId>.gz` and `artifacts/<taskId>/<artifactId>` — every regular file under those roots;
+- `manifest.json` — `createdAtMs`, `hubVersion`, and each archived file's `path`, `sizeBytes`, and `sha256`, plus the explicitly excluded `admin.sock` and `hub.lock`.
+
+`admin.sock`, `hub.lock`, live SQLite sidecars (`hub.sqlite-wal`, `hub.sqlite-shm`), and reserved in-progress upload staging files (`.myrlet-upload-*`) are not archived. Verify a backup by extracting it and checking every file against `manifest.json`.
+
+Before a cleanup or schema cutover, export one Space as a read-only retrospective summary with `myrlet export --space <id> [--since <ms>] --output <path.jsonl>` (or a `.md` destination, or `--format markdown`). It includes Tasks, Rounds, Usage, Links, Space Chat, and the Inbox summary and never includes credentials or token material.
 
 Back up each Worker's `credentials.json` separately with mode `0600`:
 
@@ -33,14 +40,18 @@ install -m 0600 /var/lib/myrlet-worker/worker/credentials.json /path/to/worker-c
 
 Copy `worker/tasks/` or snapshot the Worker data volume. It holds `task.json`, the Task-wide `result.md`, and `rounds/<number>/progress.json`. Reuse the same data directory on restart so Task records, the current Round, and pending lifecycle reports survive.
 
+## Prune old Task archives and expired idempotency keys
+
+To reclaim disk space without clearing the Hub database, run `myrlet prune --local --older-than <duration> [--dry-run]` on the Hub host as the OS administrator over `$MYRLET_HOME/hub/admin.sock`, for example `sudo env MYRLET_HOME=/var/lib/myrlet myrlet prune --local --older-than 30d --dry-run`. Durations use `ms`, `s`, `m`, `h`, `d`, or `w`, and must be positive. `--older-than` applies to confirmed `hub/archives/<taskId>.gz` files whose Task is `finished`, `failed`, or `cancelled` and whose `terminalAtMs` is older than the threshold; active Tasks are never touched. Expired `idempotency_keys` use the fixed seven-day retention, and credentials, Spaces, Roles, Prompts, and Coordinator Documents are never deleted. Pruning keeps every Task and `task_archives` metadata row for audit, stamps `pruned_at_ms`, and makes the archive download answer `404`. A real run then checkpoints the WAL and runs SQLite `VACUUM`, reporting the removed archive files, expired idempotency keys, and freed bytes; `--dry-run` reports eligible work without changing files or the database. Back up first when you need to preserve raw archive bytes.
+
 ## Restore
 
 Restoring each Worker's `worker/tasks/` directory matters for Result and Round reconciliation. A missing volume, failed read, or incomplete restore cannot establish that an operator cleared a Result, so it preserves the Hub copy; only confirmed absence or emptiness after recovery clears it. A restored old Round directory must not be attributed to a newer Round; the Worker resolves the current Round from its own serialized state, not from file ordering.
 
-Order: stop Workers, stop the Hub, restore the Hub database and Artifact directory, restore Worker data roots, start the Hub, then start the Workers. Restore the database and `hub/artifacts/` together; Artifacts whose files were not restored stay listed but cannot be downloaded.
+Order: stop Workers, stop the Hub, restore the Hub database and Artifact/Archive directories, restore Worker data roots, start the Hub, then start the Workers. Restore the database and `hub/artifacts/` and `hub/archives/` together; files that were not restored stay listed but cannot be downloaded.
 
 1. Stop Workers and the Hub cleanly (`SIGTERM`).
-2. Restore `hub/hub.sqlite` and the `hub/artifacts/` directory into `$MYRLET_HOME/hub/`.
+2. On the Hub host as the OS administrator, restore the backup into the stopped Hub directory (here `$MYRLET_HOME/hub/`), for example `sudo env MYRLET_HOME=/var/lib/myrlet myrlet restore --local --input /var/lib/myrlet/hub-backup.tar.gz --target /var/lib/myrlet/hub`. `restore` verifies `manifest.json` and every file's size and SHA-256, rejects unsafe paths, refuses target entries other than `hub.lock` unless `--force` is given, and refuses while the target `hub.lock` is held. It restores `hub.sqlite`, `hub.yaml`, `archives/`, and `artifacts/`, removes pre-existing `hub.sqlite-wal` and `hub.sqlite-shm` sidecars, verifies the database read-only (rejecting empty/foreign databases) before checking `PRAGMA integrity_check` with WAL mode, preserves the target directory owner/group for the restored tree and lock, and writes private `0600`/`0700` modes. The target must be an existing private directory owned by the Hub service account; use `--force` only after stopping the Hub and confirming no active lock.
 3. Restore each Worker's `worker/` directory, including `credentials.json` and `tasks/`.
 4. Restore `hub.yaml` and `worker.yaml`, keeping file modes private.
 5. Start the Hub, then the Workers.

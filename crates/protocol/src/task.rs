@@ -1,4 +1,4 @@
-//! Durable Task domain types: the nine-state lifecycle, immutable definition, and Hub record.
+//! Durable Task domain types: the ten-state lifecycle, immutable definition, and Hub record.
 //!
 //! A Task carries its own claim (Worker, Slot, Executor kind, cancel state), its derived
 //! Round aggregates, its Result deliverable, and its run record (`task-model.md`). Rounds
@@ -170,11 +170,12 @@ impl TaskState {
     }
 }
 
-/// The nine Hub-owned Task states; no success/failure verdict.
+/// The ten Hub-owned Task states. `finished` is ordinary completion, `failed` is an abnormal
+/// termination, and `cancelled` is explicit cancellation; none is a success/failure verdict.
 ///
 /// `draft | held | queued` are the unclaimed lifecycle; `starting | running | idle |
 /// closing` are the claimed execution lifecycle, each backed by a serialized Worker
-/// lifecycle report; `finished | cancelled` are terminal. Coordination groups keep their
+/// lifecycle report; `finished | failed | cancelled` are terminal. Coordination groups keep their
 /// own derived state and never enter this enum's execution states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -187,15 +188,16 @@ pub enum TaskStatus {
     Idle,
     Closing,
     Finished,
+    Failed,
     Cancelled,
 }
 
 impl TaskStatus {
-    /// `finished` and `cancelled` never change again.
+    /// `finished`, `failed`, and `cancelled` never change again.
     ///
     /// A `draft` is not terminal: it can be edited, triggered, or cancelled.
     pub fn is_terminal(&self) -> bool {
-        matches!(self, Self::Finished | Self::Cancelled)
+        matches!(self, Self::Finished | Self::Failed | Self::Cancelled)
     }
 
     /// Whether this state holds the Task's one claim and Slot: `starting`, `running`,
@@ -216,9 +218,11 @@ impl TaskStatus {
     /// (`running`). A later Round, or Round 1 from a zero-Round `idle` Task with accepted
     /// idle input, begins directly from `idle`. An `idle` settlement returns a Manual Task
     /// to `idle` and moves an Auto Task to `closing`; an `interrupted` settlement returns
-    /// either policy to `idle`. An edit
+    /// either policy to `idle`, while a `terminated` settlement moves a `running` or
+    /// `closing` Task to the terminal `failed` state. An edit
     /// that makes a `queued` Task wait on a non-`finished` dependency moves it back to
-    /// `held`. Cancellation is allowed from every non-terminal state and is never
+    /// `held`. A zero-round abnormal termination moves `starting`, `idle`, or `closing` to
+    /// `failed`. Cancellation is allowed from every non-terminal state and is never
     /// overwritten. Finish is reachable only from `starting` (no launch happened), `idle`,
     /// or `closing`; a `running` Task must settle its open Round first.
     pub fn can_transition_to(&self, next: TaskStatus) -> bool {
@@ -237,11 +241,15 @@ impl TaskStatus {
                 | (Starting, Idle)
                 | (Starting, Closing)
                 | (Starting, Finished)
+                | (Starting, Failed)
                 | (Running, Idle)
                 | (Running, Closing)
+                | (Running, Failed)
                 | (Idle, Running)
                 | (Idle, Closing)
                 | (Idle, Finished)
+                | (Idle, Failed)
+                | (Closing, Failed)
                 | (Closing, Finished)
         )
     }
@@ -257,6 +265,7 @@ wire_tokens! {
         Idle => "idle",
         Closing => "closing",
         Finished => "finished",
+        Failed => "failed",
         Cancelled => "cancelled",
     }
 }
@@ -284,6 +293,53 @@ wire_tokens! {
     }
 }
 
+/// Claim ordering priority (`task-model.md#task-priority`): a `high` Task is claimed before
+/// a `normal` (default) one, and `normal` before `low`. Omitted on the wire means `normal`.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum TaskPriority {
+    Low,
+    #[default]
+    Normal,
+    High,
+}
+
+wire_tokens! {
+    TaskPriority {
+        Low => "low",
+        Normal => "normal",
+        High => "high",
+    }
+}
+
+impl TaskPriority {
+    /// Numeric rank stored in the `tasks.priority` column for claim ordering.
+    pub fn rank(self) -> i64 {
+        match self {
+            Self::Low => 0,
+            Self::Normal => 1,
+            Self::High => 2,
+        }
+    }
+
+    /// The priority for a stored numeric rank; an unknown rank is corrupt storage.
+    pub fn from_rank(rank: i64) -> Option<Self> {
+        match rank {
+            0 => Some(Self::Low),
+            1 => Some(Self::Normal),
+            2 => Some(Self::High),
+            _ => None,
+        }
+    }
+
+    /// Whether `self` is the omitted/default token, so the wire omits it.
+    pub(crate) fn is_normal(&self) -> bool {
+        *self == Self::Normal
+    }
+}
+
 impl CompletionPolicy {
     /// Whether this interactive Executor kind can honor the policy. Manual completion needs
     /// a native bidirectional interface; the plain `process` executor is non-interactive.
@@ -292,7 +348,7 @@ impl CompletionPolicy {
             Self::Auto => true,
             Self::Manual => matches!(
                 kind,
-                ExecutorKind::Claude | ExecutorKind::Codex | ExecutorKind::Pi
+                ExecutorKind::Claude | ExecutorKind::Codex | ExecutorKind::Pi | ExecutorKind::Acp
             ),
         }
     }
@@ -341,6 +397,9 @@ pub struct TaskRouting {
     #[serde(default, deserialize_with = "deserialize_optional_worker_id")]
     pub preferred_worker_id: Option<WorkerId>,
     pub preferred_executor_kind: Option<ExecutorKind>,
+    /// Optional soft preference for a named `acp` Executor instance; never blocks a claim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferred_executor_name: Option<String>,
 }
 
 fn deserialize_optional_worker_id<'de, D>(deserializer: D) -> Result<Option<WorkerId>, D::Error>
@@ -507,9 +566,11 @@ impl<R: std::fmt::Display> std::fmt::Display for Dependency<R> {
 #[derive(Debug, Clone, Default)]
 pub struct TaskDefinitionPresence {
     pub space_id: bool,
+    pub priority: bool,
     pub routing_required_capabilities: bool,
     pub routing_preferred_worker_id: bool,
     pub routing_preferred_executor_kind: bool,
+    pub routing_preferred_executor_name: bool,
     pub execution_preferred_model: bool,
     pub execution_timeout_seconds: bool,
     pub execution_completion_policy: bool,
@@ -529,9 +590,11 @@ impl TaskDefinitionPresence {
     pub fn all_present() -> Self {
         Self {
             space_id: true,
+            priority: true,
             routing_required_capabilities: true,
             routing_preferred_worker_id: true,
             routing_preferred_executor_kind: true,
+            routing_preferred_executor_name: true,
             execution_preferred_model: true,
             execution_timeout_seconds: true,
             execution_completion_policy: true,
@@ -558,6 +621,8 @@ struct RawTaskRouting {
     preferred_worker_id: Option<Option<WorkerId>>,
     #[serde(default, deserialize_with = "crate::api::present")]
     preferred_executor_kind: Option<Option<ExecutorKind>>,
+    #[serde(default, deserialize_with = "crate::api::present")]
+    preferred_executor_name: Option<Option<String>>,
 }
 
 #[derive(Deserialize)]
@@ -589,6 +654,8 @@ struct TaskDefinitionWire<R> {
     dependencies: Vec<Dependency<R>>,
     #[serde(default, deserialize_with = "present_non_null")]
     space_id: Option<SpaceId>,
+    #[serde(default)]
+    priority: Option<TaskPriority>,
     #[serde(default)]
     tags: Vec<String>,
     title: String,
@@ -626,6 +693,9 @@ pub struct TaskDefinition<R = TaskId> {
     pub dependencies: Vec<Dependency<R>>,
     #[serde(default = "default_space_id")]
     pub space_id: SpaceId,
+    /// Claim ordering priority; omitted means `normal`.
+    #[serde(default, skip_serializing_if = "TaskPriority::is_normal")]
+    pub priority: TaskPriority,
     #[serde(default)]
     pub tags: Vec<String>,
     pub title: String,
@@ -666,6 +736,7 @@ where
             .transpose()?;
         let mut presence = TaskDefinitionPresence {
             space_id: wire.space_id.is_some(),
+            priority: wire.priority.is_some(),
             ..Default::default()
         };
         let mut routing = TaskRouting::default();
@@ -681,6 +752,10 @@ where
             if let Some(value) = raw.preferred_executor_kind {
                 routing.preferred_executor_kind = value;
                 presence.routing_preferred_executor_kind = true;
+            }
+            if let Some(value) = raw.preferred_executor_name {
+                routing.preferred_executor_name = value;
+                presence.routing_preferred_executor_name = true;
             }
         }
         let mut execution = TaskExecution::default();
@@ -709,6 +784,7 @@ where
             source_task_id: wire.source_task_id,
             dependencies: wire.dependencies,
             space_id: wire.space_id.unwrap_or_else(default_space_id),
+            priority: wire.priority.unwrap_or_default(),
             tags: wire.tags,
             title: wire.title,
             prompt: wire.prompt,
@@ -753,6 +829,14 @@ impl<R: Serialize> TaskDefinition<R> {
         if !self.presence.space_id {
             object.remove("spaceId");
         }
+        if self.presence.priority {
+            object.insert(
+                "priority".to_string(),
+                serde_json::Value::String(self.priority.as_str().to_string()),
+            );
+        } else {
+            object.remove("priority");
+        }
         let routing_empty = match object
             .get_mut("routing")
             .and_then(serde_json::Value::as_object_mut)
@@ -766,6 +850,9 @@ impl<R: Serialize> TaskDefinition<R> {
                 }
                 if !self.presence.routing_preferred_executor_kind {
                     routing.remove("preferredExecutorKind");
+                }
+                if !self.presence.routing_preferred_executor_name {
+                    routing.remove("preferredExecutorName");
                 }
                 routing.is_empty()
             }
@@ -823,6 +910,7 @@ impl<R: AsRef<str>> TaskDefinition<R> {
     fn validate_executable(&self) -> Result<(), TaskValidationError> {
         if self.kind == TaskKind::Coordination
             && (!self.dependencies.is_empty()
+                || self.priority != TaskPriority::Normal
                 || self.execution != TaskExecution::default()
                 || self.routing != TaskRouting::default()
                 || self.role.is_some()
@@ -883,6 +971,11 @@ impl<R: AsRef<str>> TaskDefinition<R> {
         {
             return Err(TaskValidationError::InvalidCapability);
         }
+        if let Some(name) = &self.routing.preferred_executor_name {
+            if !crate::is_executor_name(name) {
+                return Err(TaskValidationError::InvalidExecutorName);
+            }
+        }
         if let Some(model) = &self.execution.preferred_model {
             if model.len() > MAX_PREFERRED_MODEL_BYTES {
                 return Err(TaskValidationError::PreferredModelTooLong);
@@ -911,7 +1004,13 @@ impl TaskDefinition<TaskId> {
 impl TaskDefinition<TaskReference> {
     /// Validate one raw bundle task before local `clientRef` resolution.
     pub fn validate_bundle(&self) -> Result<(), TaskValidationError> {
-        self.validate_executable()
+        if self.role.is_some() && self.kind != TaskKind::Coordination {
+            // Role resolution may compose the Named Prompt before the Hub validates the
+            // resolved executable snapshot. Coordination Tasks still cannot use a Role.
+            self.validate_common(false)
+        } else {
+            self.validate_executable()
+        }
     }
 }
 
@@ -964,6 +1063,8 @@ pub enum TaskValidationError {
     TooManyRequiredCapabilities,
     #[error("invalid capability name")]
     InvalidCapability,
+    #[error("routing.preferredExecutorName is not a valid lowercase Executor alias")]
+    InvalidExecutorName,
     #[error("execution.preferredModel exceeds the maximum size")]
     PreferredModelTooLong,
 }
@@ -981,6 +1082,7 @@ pub struct SubtreeCounts {
     pub idle: u64,
     pub closing: u64,
     pub finished: u64,
+    pub failed: u64,
     pub cancelled: u64,
 }
 
@@ -1014,7 +1116,7 @@ pub struct TaskRecord {
     pub created_by_worker_id: Option<WorkerId>,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
-    /// When the Hub first observed this Task terminal (`finished` or `cancelled`).
+    /// When the Hub first observed this Task terminal (`finished`, `failed`, or `cancelled`).
     ///
     /// `null` only for legacy rows that predate the lifecycle stamp; such a Task is never
     /// archived and never allows a Worker-local cleanup.
@@ -1026,8 +1128,13 @@ pub struct TaskRecord {
     #[serde(default)]
     pub archived_at_ms: Option<i64>,
     /// When the Hub stored `finished`; it never changes after the Task reaches `finished`,
-    /// and it stays `null` for a Task cancelled before it finished.
+    /// and it stays `null` for a Task that failed or was cancelled before it finished.
     pub finished_at_ms: Option<i64>,
+    /// Readable abnormal-termination diagnostic captured from Worker stderr (at most
+    /// [`crate::MAX_FAILURE_DIAGNOSTIC_BYTES`] UTF-8 bytes); absent unless a zero-round
+    /// `terminated` report supplied one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_diagnostic: Option<String>,
     pub task: TaskDefinition,
     /// Dependencies that are not `finished`, with their status, in Task-ID order.
     #[serde(default)]
@@ -1141,6 +1248,7 @@ mod tests {
             source_task_id: None,
             dependencies: Vec::new(),
             space_id: default_space_id(),
+            priority: TaskPriority::Normal,
             tags: Vec::new(),
             input: None,
             expected_output: None,
@@ -1193,7 +1301,10 @@ mod tests {
         assert_eq!(TaskStatus::Idle.as_str(), "idle");
         assert_eq!(TaskStatus::Closing.as_str(), "closing");
         assert_eq!(TaskStatus::Finished.as_str(), "finished");
+        assert_eq!(TaskStatus::Failed.as_str(), "failed");
         assert_eq!(TaskStatus::Cancelled.as_str(), "cancelled");
+        assert!(TaskStatus::Finished.is_terminal());
+        assert!(TaskStatus::Failed.is_terminal());
         assert!(TaskStatus::Cancelled.is_terminal());
         assert!(!TaskStatus::Draft.is_terminal());
         assert!(!TaskStatus::Held.is_terminal());
@@ -1213,8 +1324,10 @@ mod tests {
         assert!(TaskStatus::Starting.can_transition_to(TaskStatus::Running));
         assert!(TaskStatus::Starting.can_transition_to(TaskStatus::Idle));
         assert!(TaskStatus::Starting.can_transition_to(TaskStatus::Closing));
+        assert!(TaskStatus::Starting.can_transition_to(TaskStatus::Failed));
         assert!(TaskStatus::Running.can_transition_to(TaskStatus::Idle));
         assert!(TaskStatus::Running.can_transition_to(TaskStatus::Closing));
+        assert!(TaskStatus::Running.can_transition_to(TaskStatus::Failed));
         assert!(!TaskStatus::Running.can_transition_to(TaskStatus::Starting));
         assert!(
             !TaskStatus::Running.can_transition_to(TaskStatus::Finished),
@@ -1223,10 +1336,13 @@ mod tests {
         assert!(!TaskStatus::Idle.can_transition_to(TaskStatus::Starting));
         assert!(TaskStatus::Idle.can_transition_to(TaskStatus::Closing));
         assert!(TaskStatus::Idle.can_transition_to(TaskStatus::Running));
+        assert!(TaskStatus::Idle.can_transition_to(TaskStatus::Failed));
         assert!(TaskStatus::Closing.can_transition_to(TaskStatus::Finished));
+        assert!(TaskStatus::Closing.can_transition_to(TaskStatus::Failed));
         assert!(!TaskStatus::Closing.can_transition_to(TaskStatus::Idle));
         assert!(TaskStatus::Closing.can_transition_to(TaskStatus::Cancelled));
         assert!(!TaskStatus::Finished.can_transition_to(TaskStatus::Cancelled));
+        assert!(!TaskStatus::Failed.can_transition_to(TaskStatus::Queued));
         assert!(!TaskStatus::Cancelled.can_transition_to(TaskStatus::Queued));
     }
 
@@ -1234,7 +1350,7 @@ mod tests {
     fn the_full_transition_matrix_matches_the_contract() {
         use TaskStatus::*;
         let statuses = [
-            Draft, Held, Queued, Starting, Running, Idle, Closing, Finished, Cancelled,
+            Draft, Held, Queued, Starting, Running, Idle, Closing, Finished, Failed, Cancelled,
         ];
         // The complete legal set: cancellation is allowed from every non-terminal state,
         // `queued -> held` covers an edit that reintroduces an unfinished dependency, and
@@ -1253,15 +1369,19 @@ mod tests {
             (Starting, Idle),
             (Starting, Closing),
             (Starting, Finished),
+            (Starting, Failed),
             (Starting, Cancelled),
             (Running, Idle),
             (Running, Closing),
+            (Running, Failed),
             (Running, Cancelled),
             (Idle, Running),
             (Idle, Closing),
             (Idle, Finished),
+            (Idle, Failed),
             (Idle, Cancelled),
             (Closing, Finished),
+            (Closing, Failed),
             (Closing, Cancelled),
         ];
         for from in statuses {
@@ -1274,7 +1394,7 @@ mod tests {
             }
         }
         // Terminal states are immutable in both directions.
-        for terminal in [Finished, Cancelled] {
+        for terminal in [Finished, Failed, Cancelled] {
             for to in statuses {
                 assert!(!terminal.can_transition_to(to), "{terminal:?} -> {to:?}");
             }
@@ -1285,7 +1405,7 @@ mod tests {
     fn claim_lifecycle_states_are_exactly_starting_running_idle_closing() {
         use TaskStatus::*;
         for status in [
-            Draft, Held, Queued, Starting, Running, Idle, Closing, Finished, Cancelled,
+            Draft, Held, Queued, Starting, Running, Idle, Closing, Finished, Failed, Cancelled,
         ] {
             assert_eq!(
                 status.is_claimed(),
@@ -1306,6 +1426,7 @@ mod tests {
             TaskStatus::Idle,
             TaskStatus::Closing,
             TaskStatus::Finished,
+            TaskStatus::Failed,
             TaskStatus::Cancelled,
         ] {
             assert_eq!(TaskStatus::parse(status.as_str()), Some(status));
@@ -1403,15 +1524,36 @@ mod tests {
     }
 
     #[test]
-    fn routing_uses_executor_kind_not_executor_id() {
-        let routing: TaskRouting =
-            serde_json::from_str(r#"{"preferredExecutorKind":"codex"}"#).unwrap();
-        assert_eq!(routing.preferred_executor_kind, Some(ExecutorKind::Codex));
+    fn routing_uses_executor_kind_and_named_acp_alias() {
+        let routing: TaskRouting = serde_json::from_str(
+            r#"{"preferredExecutorKind":"acp","preferredExecutorName":"dsh"}"#,
+        )
+        .unwrap();
+        assert_eq!(routing.preferred_executor_kind, Some(ExecutorKind::Acp));
+        assert_eq!(routing.preferred_executor_name.as_deref(), Some("dsh"));
         assert!(serde_json::from_str::<TaskRouting>(r#"{"preferredExecutorId":"x"}"#).is_err());
         assert!(serde_json::from_str::<TaskRouting>(r#"{"preferredRole":"builder"}"#).is_err());
+        assert!(
+            serde_json::from_str::<TaskRouting>(r#"{"preferredExecutorName":"Not An Alias"}"#)
+                .is_ok(),
+            "format is validated at TaskDefinition validate, not raw routing parse"
+        );
         assert_eq!(
             serde_json::to_value(TaskRouting::default()).unwrap()["preferredExecutorKind"],
             serde_json::Value::Null
+        );
+        assert!(serde_json::to_value(TaskRouting::default())
+            .unwrap()
+            .get("preferredExecutorName")
+            .is_none());
+
+        let mut task = definition();
+        task.routing.preferred_executor_name = Some("dsh".into());
+        assert!(task.validate().is_ok());
+        task.routing.preferred_executor_name = Some("Not An Alias".into());
+        assert_eq!(
+            task.validate(),
+            Err(TaskValidationError::InvalidExecutorName)
         );
     }
 

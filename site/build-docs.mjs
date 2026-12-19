@@ -1056,6 +1056,43 @@ function buildPageHtml(item, bodyHtml, toc) {
     noMatchesTemplate: chrome.searchNoMatches,
   }).replace(/</g, '\\u003c');
 
+  const origin =
+    typeof config.siteOrigin === 'string'
+      ? config.siteOrigin.replace(/\/+$/, '')
+      : '';
+  const canonicalHref = origin ? publicDocHref(item) : '';
+  const alternateTags = [];
+  if (origin && !item.unpaired) {
+    let enHref = '';
+    for (const info of localeInfos.values()) {
+      const target = (localeItems.get(info.name) || []).find(
+        (entry) => entry.slug === item.slug
+      );
+      if (!target) continue;
+      const href = publicDocHref(target);
+      if (info.name === 'en') enHref = href;
+      alternateTags.push(
+        `  <link rel="alternate" hreflang="${escapeHtml(info.htmlLang)}" href="${escapeHtml(href)}">`
+      );
+    }
+    if (enHref && alternateTags.length > 1) {
+      alternateTags.push(
+        `  <link rel="alternate" hreflang="x-default" href="${escapeHtml(enHref)}">`
+      );
+    }
+  }
+  const seoMetaLines = [
+    canonicalHref ? `  <link rel="canonical" href="${escapeHtml(canonicalHref)}">` : '',
+    ...alternateTags,
+    `  <meta property="og:type" content="article">`,
+    `  <meta property="og:site_name" content="Myrlet">`,
+    `  <meta property="og:title" content="${escapeHtml(item.title)} — ${escapeHtml(item.locale.titleSuffix)}">`,
+    `  <meta property="og:description" content="${escapeHtml(item.summary)}">`,
+    canonicalHref ? `  <meta property="og:url" content="${escapeHtml(canonicalHref)}">` : '',
+    origin ? `  <meta property="og:image" content="${escapeHtml(`${origin}/assets/myrlet-social.png`)}">` : '',
+    `  <meta name="twitter:card" content="summary_large_image">`,
+  ].filter(Boolean);
+
   return `<!DOCTYPE html>
 <html lang="${escapeHtml(item.locale.htmlLang)}">
 <head>
@@ -1063,6 +1100,7 @@ function buildPageHtml(item, bodyHtml, toc) {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${escapeHtml(item.title)} — ${escapeHtml(item.locale.titleSuffix)}</title>
   <meta name="description" content="${escapeHtml(item.summary)}">
+${seoMetaLines.join('\n')}
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f6f2e5" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0c1511" media="(prefers-color-scheme: dark)">
@@ -1278,10 +1316,18 @@ for (const [name, pages] of localeSearchPages) {
   );
 }
 
+const siteOrigin =
+  typeof config.siteOrigin === 'string'
+    ? config.siteOrigin.replace(/\/+$/, '')
+    : '';
+
 const llmsLines = [
   '# Myrlet',
   '',
-  '> Self-hosted Rust task broker for Claude Code, Codex, and Pi.',
+  '> Open-source, self-hosted Rust coordination bus connecting local CLI harnesses (Claude Code, Codex, Pi, and ACP) and self-driven cloud AI bots via Workers, Remote MCP (Streamable HTTP + OAuth 2.1), and CLI. Zero-LLM Hub, non-invasive native harnesses, Space Chat, shared Board/Memory documents, Roles, and Outbound Webhooks.',
+  '',
+  ...(siteOrigin ? [`- Website: ${siteOrigin}/`] : []),
+  '- GitHub: https://github.com/myrlet/myrlet',
   '',
 ];
 
@@ -1300,6 +1346,29 @@ for (const [name, items] of localeItems) {
 }
 
 await fs.writeFile(path.join(__dirname, 'llms.txt'), llmsLines.join('\n'), 'utf8');
+
+const sitemapUrls = [
+  ...(siteOrigin ? [`${siteOrigin}/`] : []),
+  ...allItems.map((item) => publicDocHref(item)),
+].filter((href) => href.startsWith('http://') || href.startsWith('https://'));
+
+const sitemapXml = [
+  '<?xml version="1.0" encoding="UTF-8"?>',
+  '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+  ...sitemapUrls.map((href) => `  <url><loc>${escapeHtml(href)}</loc></url>`),
+  '</urlset>',
+  '',
+].join('\n');
+await fs.writeFile(path.join(__dirname, 'sitemap.xml'), sitemapXml, 'utf8');
+
+const robotsTxt = [
+  'User-agent: *',
+  'Allow: /',
+  ...(siteOrigin ? [`Sitemap: ${siteOrigin}/sitemap.xml`] : []),
+  '',
+].join('\n');
+await fs.writeFile(path.join(__dirname, 'robots.txt'), robotsTxt, 'utf8');
+
 console.log(
-  `Built ${allItems.length} guide pages across ${localeInfos.size} locale(s) into site/docs/ and generated site/llms.txt`
+  `Built ${allItems.length} guide pages across ${localeInfos.size} locale(s) into site/docs/ and generated site/llms.txt, site/sitemap.xml, site/robots.txt`
 );

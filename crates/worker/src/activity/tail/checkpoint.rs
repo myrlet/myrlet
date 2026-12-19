@@ -48,9 +48,34 @@ pub struct ActivityCheckpoint {
     pub terminal: Vec<TerminalCorrelation>,
     /// Run facts observed so far (model, session). Usage is not an Activity concern.
     pub facts: RunFacts,
+    /// Optional Harness parser phase (ACP load-replay gate and stream identity).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parser_state: Option<serde_json::Value>,
     /// Immutable Round collectors persisted with their observed byte intervals.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rounds: Vec<ActivityRoundCollector>,
+    /// Per-Round completed tool-call counters accumulated from toolCall Activity events.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_metrics: Vec<RoundToolMetricEntry>,
+    /// Rounds whose tool-call observation was incomplete (for example an omitted oversized
+    /// record or a checkpoint predating tool metrics); they never report observed zeros.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub incomplete_tool_rounds: Vec<u32>,
+    /// Whether this checkpoint was written with per-Round tool tracking enabled. Older
+    /// checkpoints omit it; a nonzero offset then means earlier bytes were untracked.
+    #[serde(default)]
+    pub tool_metrics_tracked: bool,
+}
+
+/// One Round's persisted tool-call counters. Unknown stays absent; an observed zero stays
+/// zero. Only completed tool calls contribute.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RoundToolMetricEntry {
+    pub round_number: u32,
+    pub duration_ms: u64,
+    pub call_count: u64,
+    pub error_count: u64,
 }
 
 /// One started-but-unpaired logical item with its last observed wire payload, so a
@@ -79,7 +104,11 @@ impl ActivityCheckpoint {
             pending: Vec::new(),
             terminal: Vec::new(),
             facts: RunFacts::default(),
+            parser_state: None,
             rounds: Vec::new(),
+            tool_metrics: Vec::new(),
+            incomplete_tool_rounds: Vec::new(),
+            tool_metrics_tracked: false,
         }
     }
 }

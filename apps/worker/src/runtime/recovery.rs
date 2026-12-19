@@ -41,7 +41,7 @@ impl RuntimeCore {
                 continue;
             }
             let entry = self.registry.entry(&record.task_id);
-            if let Some(adapter) = adapters.get(&record.executor_kind).cloned() {
+            if let Some(adapter) = adapters.get(&record.executor_key()).cloned() {
                 entry.set_adapter(adapter);
             }
             // An observed exit or an accepted events prefix can outlive the execution reference.
@@ -139,7 +139,7 @@ impl RuntimeCore {
             // The group is proven gone and the end of handling is durable: converge through
             // the same finalization path the exit handler uses. There is no runner event to
             // wait for, so no separate wake is needed.
-            self.conclude_handling(&record.task_id, protocol::RoundEndReason::Terminated)
+            self.conclude_handling(&record.task_id, protocol::RoundEndReason::Terminated, None)
                 .await;
         }
     }
@@ -149,7 +149,7 @@ impl RuntimeCore {
         let entry = self.registry.entry(&record.task_id);
         let adapter = entry
             .adapter()
-            .or_else(|| self.adapter_for_kind(record.executor_kind));
+            .or_else(|| self.adapter_for_key(&record.executor_key()));
         let interactive = HarnessKind::for_kind(record.executor_kind).is_some();
         if interactive {
             entry.mark_control_lost();

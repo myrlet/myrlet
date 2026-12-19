@@ -15,11 +15,33 @@ myrlet --json show worker:<worker-id>
 
 待批准的 Worker 可以健康且已连接，同时不领取任何工作。断开的 Worker 不能证明其正在运行的 Harness 已停止。Worker 连接性（`workerOnline`）与控制可用性（`controlAvailable`）同任务生命周期分开报告；两者都不能证明远程进程已结束。心跳只承载存活与新鲜度，绝不改变任务状态。
 
+### 运行本地诊断
+
+`myrlet doctor` 对 CLI 环境、所选凭据的身份与权限层级、Hub `/v1/health` 连通性与延迟、相对 Hub 响应 `Date` 头的时钟偏差、本地 `worker/worker.yaml` 与各 Executor 可执行性（若存在）以及 `MYRLET_HOME` 权限做一次只读体检。它绝不打印凭据或令牌。
+
+```bash
+myrlet doctor
+myrlet --json doctor
+```
+
+每项检查会报告 `OK`、`WARN`、`FAIL` 或 `SKIP`。即使某项检查失败，体检完成时命令仍以 `0` 退出；脚本应读取 JSON 的 `ok` 与 `status` 字段。完整的检查项、字段与参数见 [CLI 参考](../../../skills/myrlet/references/cli.md#diagnostics-and-shell-completions)。
+
+需要命令与参数补全时，可生成对应 Shell 的补全脚本。生成过程离线进行，绝不访问 Hub：
+
+```bash
+myrlet completions zsh > ~/.zfunc/_myrlet
+myrlet completions bash
+myrlet completions fish
+```
+
 ## 观察集群
 
 ```bash
 # 只读运维概览
 myrlet --json stats
+
+# 按空间和时间窗查看用量与延迟分析
+myrlet --json stats --usage --space general --since 24h
 
 # 全局观察
 myrlet --json list tasks --status queued
@@ -36,9 +58,45 @@ myrlet --json watch
 
 `stats` 报告在线/离线/待批准的 Worker 数量、各状态的执行任务数量，以及 queued 积压（`count`、`oldestQueuedForMs`、`dependencyReady`）。`dependencyReady` 只表示依赖条件；它忽略连接性、批准、Slot 和 capability，因此不是可领取性判定。`idle` 任务仍占用其 Slot：不要把它算作空闲容量。
 
-用 `myrlet --json watch` 订阅更新。首次连接和重连后都要刷新 Snapshot 和正在查看的任务。SSE 通知可能丢失，请通过 HTTP 查询确认最新状态。
+`stats --usage` 报告任务终态数量（`finished`、`failed`、`cancelled`）、总 Round 数、Token 汇总与缓存命中率、已结算 Round 耗时分位数（`median`、`p90`、`max`）、观测到的工具耗时/调用/错误汇总及工具耗时占比与错误率，以及按 Worker 维度的任务数与 Token 汇总。`--space <id>` 和 `--since <duration|rfc3339>`（例如 `--since 24h` 或 RFC3339 时间戳）按 `createdAtMs` 筛选任务队列；两者都必须搭配 `--usage`。未观测的 Token 保持未知而不是零；空库或空时间窗返回零计数以及 `null` 分位数、工具指标和缓存命中率。`--json` 输出完整的结构化响应。
+
+使用 Prometheus 抓取时，`GET /metrics` 返回只读文本格式的指标，包括在线 Worker 数、按状态的任务 Gauge、累计完成/失败任务数、累计 Round 数和 Token 计数。它与 `myrlet stats` 使用相同的 Owner/Admin 凭据（例如通过 `Authorization: Bearer` 或 Prometheus 的 `bearer_token_file` 提供 Admin CLI bearer token），且不包含任务或 Worker 标识、按实体维度的高基数标签、标题、Prompt、路径或密钥；唯一的标签是 `myrlet_tasks` 上固定的 `status` 取值。
+
+用 `myrlet --json watch` 订阅更新。首次连接和重连后都要刷新 Snapshot 和正在查看的任务。事件带有 `eventSeq` 与 `epochId`；CLI 重连会从最后序列续传，`--after-event <seq>` 可重放仍保留的遗漏事件，而 `resyncRequired` 表示缺口超出内存环形缓冲或 Hub 已重启。行动前仍应通过 HTTP 重新读取当前状态。
 
 Task 与 Round 的变化会发布 `task.lifecycle` 失效提示。把它当作重读任务和 `rounds` 的信号；它不是持久事件日志，不携带可重放的负载，漏掉一次提示也不会改变已存储的事实。
+
+## 出站 Webhook
+
+Hub 可以把少量高信噪比事件以 HTTP POST 投递到 `$MYRLET_HOME/hub/hub.yaml` 中静态声明的外部端点。该列表只在启动时读取：修改后需要重启 Hub。事件集合、签名、重试边界与 URL 安全规则由[Hub 出站 Webhook](../../architecture/webhooks.md) 定义；签名密钥只保存在该私有文件中，绝不会被记录到日志或通过 API 返回。
+
+```yaml
+webhooks:
+  - id: ops-alerts
+    url: https://hooks.example.com/myrlet
+    secret: replace-with-a-long-random-value
+    events: [task.failed, inbox.decision_created, chat.owner_mentioned, worker.offline, worker.pending_approval]
+  - id: local-test
+    url: http://127.0.0.1:9000/hook
+    events: [inbox.message_created]
+```
+
+每次投递都是 JSON `POST`，携带 `X-Myrlet-Event`、`X-Myrlet-Event-Id`；配置了 `secret` 时还会携带 `X-Myrlet-Signature-256: sha256=<hex>`。请对原始请求体精确校验签名后再信任内容，并按 `eventId` 去重——同一次事件的重试会复用同一个 `eventId`：
+
+```bash
+printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | cut -d' ' -f1
+```
+
+接收端在 10 秒内返回 2xx 即完成；否则 Hub 会分别在 1 秒、5 秒、15 秒后重试，之后丢弃该事件并在 Hub 日志中写入警告。投递会校验 TLS、忽略代理环境变量且绝不跟随重定向：3xx 响应会在同一配置 URL 上按失败重试，而不会请求其 `Location` 目标。投递是异步、尽力而为且无序的：响应慢或失败的接收端不会阻塞 Hub 请求，Hub 重启也不会保留待投递事件。请以 Hub API（`show`、`list` 或 `watch`）作为状态的权威来源。
+
+需要按需检查单个端点并查看最近投递（Admin 凭据）：
+
+```bash
+myrlet webhook test ops-alerts
+myrlet --json list webhook-deliveries
+```
+
+`webhook test <id>` 会携带已配置的签名同步发送一条 `webhook.test` 事件，只尝试一次且不重试，并返回目标 HTTP 状态码、耗时及简要错误信息；对已禁用的条目同样可用。`list webhook-deliveries` 返回 Hub 内存中最近的已完成投递记录，最新在前且最多 50 条；每条记录包含 `eventId`、`webhookId`、`eventType`、`statusCode`、`attempts`、`latencyMs`、`timestampMs` 与 `error`，绝不包含密钥或事件正文，并在 Hub 重启后清空。完整规则由[Hub 出站 Webhook](../../architecture/webhooks.md#connectivity-test) 定义。
 
 ## 恢复 Admin 访问
 
@@ -70,9 +128,11 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 
 Hub 和 Worker 把日志写入 `stdout`/`stderr`，交给 supervisor（`systemd`、`launchd`、Docker）。布局和文件权限由[存储、配置与运行时状态](../../architecture/storage.md#data-root-myrlet_home)定义。
 
+要在清理前留存或检查某个 Space，`myrlet export --space <id> --output <path>` 会写出只读 JSONL 或 Markdown 摘要，包含该 Space 的 Tasks、Rounds、Usage、Links、Space Chat 与 Inbox 摘要且不含凭据。`myrlet backup --local --output <path.tar.gz>` 会归档 Hub 数据库快照、配置、Archive 与 Artifact 及 SHA-256 清单；参见[备份与恢复](backup-and-recovery.md#备份-hub-数据库与-artifact)。若要在不删除任务元数据的情况下回收旧终态任务归档与过期幂等键占用的空间，可使用 `myrlet prune --local --older-than <duration> [--dry-run]`；参见[备份与恢复 — 清理旧任务归档与过期幂等键](backup-and-recovery.md#清理旧任务归档与过期幂等键)。
+
 ## Drain 与关闭
 
-**Drain** 会让 Worker 退出轮转而无需停止它。向 Worker 进程发送 `SIGUSR1`。在 drain 状态下，Worker 忽略唤醒且不接受新 claim，但保留其 WSS 会话、心跳、取消处理和飞行中的任务，直到它们完成。Drain 仅存在于内存中；重启会清除它。规则由 [Drain 模式](../../architecture/worker-protocol.md#drain-mode)定义。
+**Drain** 会让 Worker 退出轮转而无需停止它。两个独立开关都可以实现：Hub 侧的 `myrlet update worker:<worker-id> --draining true`（由 `list workers` 和 `show worker:<id>` 显示，用 `--draining false` 清除；参见 [Hub 与 Worker 管理](hub-worker-management.md#维护前排空-worker)）让 Hub 不再唤醒该 Worker 或接受它的新 claim，同时已有任务继续运行；Worker 本地的 `SIGUSR1` 则在进程内忽略唤醒并拒绝新 claim。两种情况下 Worker 都保留其 WSS 会话、心跳、取消处理和飞行中的任务（包括 idle manual 执行），直到它们完成。Worker 本地信号仅存在于内存中，重启会清除它；Hub 侧开关则持续生效，直到 Admin 清除它或已吊销 Worker 重新配对。规则由 [Drain 模式](../../architecture/worker-protocol.md#drain-mode)和 [Hub 配置的 draining](../../architecture/worker-protocol.md#hub-configured-draining)定义。
 
 **关闭**会停止进程。收到 `SIGTERM` 或 `SIGINT` 时，Hub 停止接受变更并最多用 `shutdownTimeoutMs` 排空飞行中的请求；Worker 关闭 WSS、停止接受 claim、最多用 `shutdownTimeoutMs` 排空活动工作、回收自己拥有的进程组、在网络提交前持久化任何待发送的生命周期报告，并在不伪造 `finished` 报告的情况下退出。当你只想停止接收新工作时，drain 是更温和的步骤。
 
@@ -110,7 +170,7 @@ kill -HUP <worker-pid>
 
 ### Harness 退出后任务仍被 claim
 
-任务只有在两个事实都成立后才达到 `finished`：Worker 证明原进程组已消失或确实从未启动，且 Hub 接受了有序的 Finish 报告。任何打开的 Round 都会在该 Finish 之前结算。在此之前 Worker 保留 claim 和 Slot；仅 `cancelled` 不会释放它。不能仅凭心跳消失判断执行结束。
+任务只有在两个事实都成立后才达到 `finished`：Worker 证明原进程组已消失或确实从未启动，且 Hub 接受了有序的 Finish 报告。任何打开的 Round 都会在该 Finish 之前结算。异常终止（`reason=terminated`），包括 spawn 失败或 Round 1 之前提前异常退出（以零 Round 的 `terminated` 事件和受限 stderr 诊断上报），会使任务进入终态 `failed` 而非 `finished`；上报了诊断时，Task 详情会暴露可读的 `failureDiagnostic`。在此之前 Worker 保留 claim 和 Slot；仅 `cancelled` 或 `failed` 不会释放它。不能仅凭心跳消失判断执行结束。
 
 1. 检查 `myrlet show <task-id>` 和领取任务的 Worker 日志。出现 `recorded execution identity is unprovable` 或 `registered execution has no provable identity`，表示 Worker 无法证明进程已结束，因此其 Slot 保持占用，且不上报任何结果。
 2. 如果进程仍在运行，等待它结束或取消任务。进程组消失后（包括操作者手动结束它），Worker 的探测会观察到并上报 Finish。
@@ -121,4 +181,4 @@ kill -HUP <worker-pid>
 
 ## 保持 Hub 与 Worker 一致
 
-预发布版本不提供混合版本的线上兼容性。请一起升级 Hub 与 Worker：停止 Worker、停止 Hub、备份状态、部署新二进制、先启动 Hub 再启动 Worker，并验证握手以及一个提交的任务达到 `finished`。参见[备份与恢复](backup-and-recovery.md)。
+预发布版本不提供混合版本的线上兼容性。请一起升级 Hub 与 Worker：先排空每个 Worker（执行 `--draining true`，等待 `activeTasks` 变为 `0`），停止 Worker、停止 Hub、备份状态、部署新二进制、先启动 Hub 再启动 Worker，清除 draining，并验证握手以及一个提交的任务被领取、开启 Round 并达到 `finished`。参见[备份与恢复](backup-and-recovery.md)。

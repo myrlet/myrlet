@@ -30,6 +30,7 @@ impl Machine {
                 purpose,
                 timed_out: false,
                 consumed: false,
+                staged: false,
             },
         );
         self.out.push(Action::Native {

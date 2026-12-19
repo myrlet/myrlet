@@ -155,6 +155,12 @@ pub struct TaskRoutingUpdate {
         skip_serializing_if = "Option::is_none"
     )]
     pub preferred_executor_kind: Option<Option<crate::ExecutorKind>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub preferred_executor_name: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -189,6 +195,8 @@ pub struct PendingTaskUpdate {
     pub dependencies: Option<Vec<crate::Dependency>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_id: Option<SpaceId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<crate::TaskPriority>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -457,6 +465,7 @@ pub struct TaskStatusCounts {
     pub idle: u64,
     pub closing: u64,
     pub finished: u64,
+    pub failed: u64,
     pub cancelled: u64,
 }
 

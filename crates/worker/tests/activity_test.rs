@@ -1,5 +1,5 @@
-//! Harness stdout parsers: Claude Code, Codex, and Pi JSONL normalize into the shared typed
-//! Activity events plus run facts, and malformed input is skipped rather than fatal.
+//! Harness stdout parsers: Claude Code, Codex, Pi, and ACP JSONL normalize into the shared
+//! typed Activity events plus run facts, and malformed input is skipped rather than fatal.
 //!
 //! The tests are grouped by Harness and by cross-Harness responsibility. `support` holds the
 //! retained captures and the shared projections; production code lives elsewhere.
@@ -17,6 +17,11 @@ mod codex;
 mod codex_tools;
 #[path = "activity_test/pi.rs"]
 mod pi;
+
+#[path = "activity_test/acp.rs"]
+mod acp;
+#[path = "activity_test/category.rs"]
+mod category;
 #[path = "activity_test/pi_outcome.rs"]
 mod pi_outcome;
 #[path = "activity_test/shared.rs"]
@@ -34,6 +39,7 @@ fn unparsable_lines_are_skipped_for_every_harness() {
         execution::HarnessKind::Claude,
         execution::HarnessKind::Codex,
         execution::HarnessKind::Pi,
+        execution::HarnessKind::Acp,
     ] {
         let mut parser = execution::ActivityParser::new(kind);
         for line in lines {

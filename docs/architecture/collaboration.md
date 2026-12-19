@@ -22,8 +22,9 @@ A **Role** is a static, Hub-stored Task creation template that bundles reusable 
 | `description` | Optional human-readable summary. |
 | `promptKey` | Optional reference to an independent [Named Prompt](context.md#scoped-prompts) in `prompts` (e.g., `review-web`). |
 | `spaceId` | Optional default Space (`spaces.id`). |
+| `priority` | Optional default claim `TaskPriority` (`high`, `normal`, `low`; default `normal`) applied at submit time when the Task omits `priority`. |
 | `tags` | Default tags merged at submit time (automatically includes `role:<name>`). |
-| `routing` | Default `TaskRouting` (`requiredCapabilities`, `preferredWorkerId`, `preferredExecutorKind`, `preferredModel`). |
+| `routing` | Default `TaskRouting` (`requiredCapabilities`, `preferredWorkerId`, `preferredExecutorKind`, `preferredExecutorName`), plus `execution.preferredModel`. |
 | `execution` | Default `TaskExecution` (`completionPolicy`, `timeoutSeconds`). |
 
 - **Submit-time resolution only:** When a Task is submitted with `role`, Hub fills omitted fields from the Role and composes the Task prompt from `promptKey` plus any task-specific prompt body. Once created, the Task is an ordinary Task with its own immutable snapshot; later edits or deletion of the Role affect only newly submitted Tasks and never mutate existing Tasks.
@@ -34,7 +35,7 @@ A **Role** is a static, Hub-stored Task creation template that bundles reusable 
 
 - `TaskDefinition` and `tasks` gain an optional `handle` (1–32 lowercase ASCII characters `[a-z0-9-]`, starting and ending with an alphanumeric character, e.g., `review-a`, `pr-reviewer-1`).
 - Reserved routing names — `owner`, `admin`, `all`, and `task` — are rejected with `400 InvalidInput` so no Task handle can shadow `@owner`, `@admin`, or `@task:<id>` routing.
-- Uniqueness is enforced per Space across **non-terminal** Tasks only (`WHERE handle IS NOT NULL AND status NOT IN ('finished', 'cancelled')`), so a handle may be cleanly reused once its prior Task finishes or is cancelled.
+- Uniqueness is enforced per Space across **non-terminal** Tasks only (`WHERE handle IS NOT NULL AND status NOT IN ('finished', 'failed', 'cancelled')`), so a handle may be cleanly reused once its prior Task finishes, fails, or is cancelled.
 - Handles provide human- and Agent-friendly addressing in Space Chat without replacing canonical 16-character `taskId` values as the durable identity.
 
 ## Space Chat and Unified `messages`
@@ -62,9 +63,12 @@ Key additions on `messages`:
 
 ### Three Hard Routing Rules
 
+Mention parsing is deterministic over `@task:<id>`, `@role:<name>`, `@<handle>`, `@owner`, and `@admin`, ignoring fenced code blocks and inline backtick spans; `@all` is rejected, repeated identical targets are deduplicated, and one message accepts at most five unique targets.
+
 1. **No `@mention` (passive log only):** Persists to the Space timeline (`in_inbox = 0`, `deliveries = []`) and wakes no Task. **`@all` / broadcast is explicitly excluded** to prevent broadcast storms and runaway token spend.
-2. **`@task:<id>` or `@<handle>` (Task-to-Task delivery):** Resolves the target Task within the same Space.
-   - If the target is `finished` or `cancelled`, records `skipped_finished` without failing the post.
+2. **Task target (`@task:<id>`, `@role:<name>`, or `@<handle>`):** Resolves the target Task within the same Space.
+   - `@task:<id>` names one Task; `@<handle>` names the Space's non-terminal Task with that handle. `@role:<name>` resolves to the Space's live Task belonging to that Role — only `running` and `idle` Tasks qualify, and when several qualify the most recently updated live Task wins (ties: newest `created_at_ms`, then highest `taskId`). With no qualifying live Task, the receipt is `rejected`.
+   - If a resolved Task is `finished`, `failed`, or `cancelled`, records `skipped_finished` without failing the post.
    - If the target is live (`starting`, `running`, `idle`, `closing`), applies a lightweight anti-ping-pong rate guard and forwards through the existing `control_relay` `append` path with deterministic `requestId = chat_<msg_id>_<target_id>` and a Hub-verified provenance header (`[from task:<id> (@<handle>)]`).
 3. **`@owner` / `@admin` (Inbox projection):** Sets `in_inbox = 1` on the same row. Preserves [#326](https://github.com/myrlet/myrlet/issues/326) (no automatic Owner process wake-up) and [#353](https://github.com/myrlet/myrlet/issues/353) (no threaded Inbox chat; optional one-shot decision/answer).
 
@@ -72,7 +76,7 @@ Key additions on `messages`:
 
 - **No automatic full-history injection:** A mentioned Task receives only the specific message that mentioned it. Reading recent Space Chat history is an explicit, bounded read (`GET /v1/spaces/{id}/messages?limit=N&before=...`, default 20, max 50).
 - **Task sender provenance:** Task-originated posts require an active Worker claim on `task_id` and Space `collaborate` authority, matching [#342](https://github.com/myrlet/myrlet/pull/342).
-- **Low-noise Owner coordination:** Routine peer handoffs (e.g., Dev ↔ Reviewer `[review-requested]`, `[changes-requested]`, `[approved]`) and autonomous `auto` DAG progress stay in Space Chat without `@owner`, keeping them out of the shared Inbox. Only escalation events (`[merged]`, `[blocked]`, `[partial]`, `[decision-needed]`, hard failures) mention `@owner` so an online Owner can run on `myrlet --json watch --until inbox --timeout 300` instead of waking on every fleet Round settlement.
+- **Low-noise Owner coordination:** Routine peer handoffs (e.g., Dev ↔ Reviewer `[review-requested]`, `[changes-requested]`, `[approved]`) and autonomous `auto` DAG progress stay in Space Chat without `@owner`, keeping them out of the shared Inbox. Only escalation events (`[merged]`, `[blocked]`, `[partial]`, `[decision-needed]`, hard failures) mention `@owner` so an online Owner can run `myrlet --json watch --until attention --space <id> --timeout 300` instead of waking on every fleet Round settlement. The attention wait wakes only on explicit `@owner`/`@admin` Space Chat mentions, new unread or pending-decision Inbox messages, a Task entering `failed`, an approved Worker going offline, or a new pending Worker awaiting approval; routine Task `running`/`idle`/`finished` transitions and peer Space Chat chatter without `@owner`/`@admin` never wake it. Existing `--until settled`, `--until inbox`, and `--until any` waits keep their behavior.
 
 ## Coordinator-Only Memory and Space Board
 

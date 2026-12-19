@@ -99,6 +99,7 @@ describe("task filters", () => {
       idle: 1,
       closing: 0,
       finished: 1,
+      failed: 0,
       cancelled: 1,
     });
   });

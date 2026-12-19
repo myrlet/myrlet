@@ -120,6 +120,16 @@ fn space_id(raw: &str) -> Result<String, String> {
     Ok(raw.to_string())
 }
 
+/// A `hub.yaml` webhook identifier (`[a-z0-9][a-z0-9._-]*`, at most 64 chars).
+pub(super) fn webhook_id(raw: &str) -> Result<String, String> {
+    if protocol::is_webhook_id(raw) {
+        return Ok(raw.to_string());
+    }
+    Err(format!(
+        "a webhook id must match [a-z0-9][a-z0-9._-]* and be at most 64 characters, got {raw:?}"
+    ))
+}
+
 /// A canonical Schedule ID (16 Crockford Base32 characters).
 fn schedule_id(raw: &str) -> Result<String, String> {
     protocol::ScheduleId::new(raw)
@@ -146,6 +156,16 @@ pub(super) fn role_name(raw: &str) -> Result<String, String> {
     protocol::RoleName::new(raw)
         .map(|name| name.as_str().to_owned())
         .map_err(|error| format!("{error}, got {raw:?}"))
+}
+
+/// An Executor instance alias with the protocol rule.
+pub(super) fn executor_name(raw: &str) -> Result<String, String> {
+    if !protocol::is_executor_name(raw) {
+        return Err(format!(
+            "an executor name must match [a-z0-9][a-z0-9-]* (at most 32 characters), got {raw:?}"
+        ));
+    }
+    Ok(raw.to_string())
 }
 
 /// A capability name with the protocol rule.

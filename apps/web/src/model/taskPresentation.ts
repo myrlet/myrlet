@@ -52,6 +52,7 @@ type TaskSignalTone =
   | "closing"
   | "stale"
   | "finished"
+  | "failed"
   | "cancel"
   | "group";
 
@@ -223,6 +224,12 @@ function buildSignal(
       }
       const text = tokens.join(" · ");
       return simpleSignal(text, text, "finished");
+    }
+
+    case "failed": {
+      const elapsed = recordedElapsed(task);
+      const text = elapsed ? `Failed · ${elapsed}` : "Failed";
+      return simpleSignal(text, "Execution terminated abnormally", "failed");
     }
 
     case "cancelled": {

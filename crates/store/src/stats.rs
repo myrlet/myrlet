@@ -9,10 +9,48 @@ use std::collections::HashSet;
 use rusqlite::Connection;
 
 use protocol::{
-    QueuedStats, StatsResponse, StatsTotals, TaskStatus, TaskStatusCounts, WorkerId, WorkerStats,
+    QueuedStats, StatsResponse, StatsTotals, TaskStatus, TaskStatusCounts, Usage, WorkerId,
+    WorkerStats,
 };
 
 use crate::error::StoreError;
+
+/// Read-only counters for the Prometheus `/metrics` exposition.
+///
+/// Like [`stats`], every value is computed from existing rows and holds no counter state.
+pub struct PrometheusCounts {
+    pub tasks: TaskStatusCounts,
+    pub rounds: u64,
+    pub tokens: Usage,
+}
+
+/// Aggregate Task statuses, Round count, and reported tokens for `/metrics`.
+pub fn prometheus_counts(conn: &Connection) -> Result<PrometheusCounts, StoreError> {
+    let tasks = task_status_counts(conn)?;
+    let rounds = count_where(conn, "SELECT COUNT(*) FROM task_rounds")?;
+    let mut tokens = Usage::default();
+    let mut stmt = conn.prepare(
+        "SELECT usage_input_tokens, usage_output_tokens, usage_cache_read_tokens, \
+         usage_cache_write_tokens, usage_reasoning_tokens FROM task_rounds",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok([
+            row.get::<_, Option<i64>>(0)?,
+            row.get::<_, Option<i64>>(1)?,
+            row.get::<_, Option<i64>>(2)?,
+            row.get::<_, Option<i64>>(3)?,
+            row.get::<_, Option<i64>>(4)?,
+        ])
+    })?;
+    for row in rows {
+        crate::usage_stats::accumulate_usage(&mut tokens, row?);
+    }
+    Ok(PrometheusCounts {
+        tasks,
+        rounds,
+        tokens,
+    })
+}
 
 /// Build the operations overview as of `now_ms`.
 pub fn stats(
@@ -35,6 +73,7 @@ pub fn stats(
                 + tasks.idle
                 + tasks.closing
                 + tasks.finished
+                + tasks.failed
                 + tasks.cancelled,
         },
         tasks,
@@ -66,6 +105,7 @@ fn task_status_counts(conn: &Connection) -> Result<TaskStatusCounts, StoreError>
             Some(TaskStatus::Idle) => counts.idle = count,
             Some(TaskStatus::Closing) => counts.closing = count,
             Some(TaskStatus::Finished) => counts.finished = count,
+            Some(TaskStatus::Failed) => counts.failed = count,
             Some(TaskStatus::Cancelled) => counts.cancelled = count,
             None => {
                 return Err(StoreError::corrupt(format!(

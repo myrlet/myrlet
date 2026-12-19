@@ -56,6 +56,7 @@ fn task_record() -> TaskRecord {
             "idle": 0,
             "closing": 0,
             "finished": 0,
+            "failed":0,
             "cancelled": 0
         }
     }))

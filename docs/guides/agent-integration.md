@@ -79,7 +79,7 @@ myrlet --json submit \
 myrlet --json show '<task-id>'
 ```
 
-For a task tree, pass `--parent-task-id` and sibling `--depends-on` (Finish) or `--depends-on-idle` (durable idle Round or Finish) references, or import a bundle of up to 100 Tasks with local `clientRef` references. Readiness, `held`/`queued`, and `blockedBy` are owned by [Task model — Submission and readiness](../architecture/task-model.md#submission-and-readiness).
+For a task tree, pass `--parent-task-id` and sibling `--depends-on` (Finish) or `--depends-on-idle` (durable idle Round or Finish) references, or import a bundle of up to 100 Tasks with local `clientRef` or `@handle` references and optional YAML templates, `--var`, and `--dry-run` (see [CLI reference](../../skills/myrlet/references/cli.md#task-coordination)). Readiness, `held`/`queued`, and `blockedBy` are owned by [Task model — Submission and readiness](../architecture/task-model.md#submission-and-readiness); Bundle rules are owned by [Task model — Task Bundle Import](../architecture/task-model.md#task-bundle-import).
 
 ### 3. Diagnose blocked work
 
@@ -89,9 +89,9 @@ A `held` Task names its blocking dependency IDs, statuses, and conditions in `bl
 
 Keep your own Owner turn open while coordination work remains and the user has not asked you to stop. Send intermediate messages to report progress; do not put a watch in the background and send a final reply, because a background command's output or exit does not guarantee that an ended Agent turn resumes. Process ready work first, then block in the current turn with the bounded targeted waits below. Read authoritative state after each wait, handle ready work, and wait again; a Worker Task's Round settles independently of your turn.
 
-Subscribe with `myrlet --json watch`. It prints a fresh Snapshot each time a connection opens, then live invalidations. Re-read tracked Tasks on each connection and before acting. SSE hints may be lost.
+Subscribe with `myrlet --json watch`. It prints a fresh Snapshot each time a connection opens, then live invalidations carrying `eventSeq` and `epochId`. Re-read tracked Tasks on each connection and before acting. After an interrupted connection the CLI resumes from the last observed event without duplicates; an evicted cursor or Hub restart yields an explicit `resyncRequired` event and a fresh Snapshot for reconciliation. Save the last `eventSeq`/`epochId` in your own notes when an unattended Owner may restart, then pass `--after-event <seq>` to replay retained missed invalidations.
 
-For a known batch, wait with `myrlet --json watch '<task-a>' '<task-b>' --timeout 600`. It prints one decision object when any named Task is `finished` or `cancelled` (a coordination group when derived `finished`), exits `0`, and leaves every unverified ID in `remaining`. Reaching the deadline exits `8` with `outcome: "timeout"`. Exact modes are in the [CLI reference — Watch](../../skills/myrlet/references/cli.md#watch).
+For a known batch, wait with `myrlet --json watch '<task-a>' '<task-b>' --timeout 600`. It prints one decision object when any named Task is terminal (`finished`, `failed`, or `cancelled`; a coordination group when derived `finished`), exits `0`, and leaves every unverified ID in `remaining`. Reaching the deadline exits `8` with `outcome: "timeout"`. Exact modes are in the [CLI reference — Watch](../../skills/myrlet/references/cli.md#watch).
 
 For interaction boundaries, wait on the fact you actually need instead of polling an ephemeral state. Omit Task IDs to watch the visible fleet, so a Task or Round you did not know up front still wakes the wait:
 
@@ -116,15 +116,19 @@ myrlet --json watch --until inbox --after '<inboxCursor>' --timeout 600
 
 # One blocking wait for a new fleet Round settlement or a new Inbox message.
 myrlet --json watch --until any --after '<inboxCursor>' --timeout 600
+
+# High-signal Owner wait: only @owner/@admin Space Chat mentions, Inbox attention,
+# newly failed Tasks, or Worker offline/pending approval.
+myrlet --json watch --until attention --space '<space-id>' --timeout 600
 ```
 
-`--until idle` uses only current-connection freshness data (`liveTaskIds`), never a stored execution state or a prior idle sample. `--round <n>` wakes only after that exact Round settles; `--until settled` establishes the visible fleet's settled-Round baseline on its first successful read and wakes only when a newer Round settles. `--until inbox` establishes or resumes from the visible Inbox cursor and returns outcome `inbox` with `messages` metadata and the newest `inboxCursor`; `--until any` combines the fleet settlement baseline with the Inbox cursor and returns outcome `any` with `terminal` Round entries, `messages`, or both. Omit `--after` to start from the newest visible message on the first successful read. Every wait prints one decision object and exits, re-reads candidate Tasks authoritatively before returning, and does not depend on SSE delivery. A fleet or Inbox wait has no fixed target list, so its `remaining` is `[]`; inspect `terminal` and `messages`, then read the full Task state, Round output, or message by ID. Admin and Owner-tier Worker credentials share Inbox visibility and receive `inbox.changed`; ordinary Worker-tier credentials cannot read the Inbox.
+`--until idle` uses only current-connection freshness data (`liveTaskIds`), never a stored execution state or a prior idle sample. `--round <n>` wakes only after that exact Round settles; `--until settled` establishes the visible fleet's settled-Round baseline on its first successful read and wakes only when a newer Round settles. `--until inbox` establishes or resumes from the visible Inbox cursor and returns outcome `inbox` with `messages` metadata and the newest `inboxCursor`; `--until any` combines the fleet settlement baseline with the Inbox cursor and returns outcome `any` with `terminal` Round entries, `messages`, or both. Omit `--after` to start from the newest visible message on the first successful read. `--until attention` returns outcome `attention` and wakes only on a new Space Chat message that explicitly mentions `@owner` or `@admin` (`--space <id>` scopes Space Chat polling to one Space; omit it to poll every visible Space), a new unread Inbox message or pending decision request, a Task newly entering `failed`, an approved Worker going offline, or a new pending Worker awaiting approval. It ignores routine `running`/`idle`/`finished` transitions and peer Space Chat chatter, accepts no Task IDs or `--after`, and reports matched signals in `terminal` (`failed` Task entries), `messages` with `inboxCursor`, `chatMentions`, and `workers`. Every wait prints one decision object and exits, re-reads candidate Tasks authoritatively before returning, and does not depend on SSE delivery. With `--after-event <seq>`, a wait also opens the resumable Hub event stream from that sequence; replayed or live invalidations for failed Tasks, settlements, Inbox changes, Worker offline, or pending approval become extra wake triggers confirmed by the same authoritative reads. The decision then includes `eventSeq` and `epochId` so you can save the cursor for the next call; if the Hub reports `resyncRequired` because the cursor was evicted or the Hub restarted, the decision sets `resyncRequired: true` and you must reconcile with full `list`/`show` reads instead of assuming replay covered the gap. A fleet, Inbox, or attention wait has no fixed target list, so its `remaining` is `[]`; inspect `terminal`, `messages`, `chatMentions`, and `workers`, then read the full Task state, Round output, or message by ID. Admin and Owner-tier Worker credentials share Inbox visibility and receive `inbox.changed`; ordinary Worker-tier credentials cannot read the Inbox.
 
 Exit `8` is a timeout, not completion. On timeout or after any wake, recheck authoritative state, other tracked Tasks, and the Inbox you are authorized to read for work that arrived while you were busy, then handle ready work and wait again. After reconnect or resume, reread tracked Tasks and handle any unhandled Rounds before waiting. End your turn only when the work is complete, the user stops you, or every remaining item truly waits on an external decision; state the pending items. Once only an idle standing review Task remains, you do not need to keep waiting.
 
 ### 5. Let Workers claim
 
-A `queued` Task is claimable. The Hub wakes an eligible Worker and exactly one claim wins; you never choose the Worker for a matched claim. Slot choice and `requiredCapabilities` are hard constraints; `preferredWorkerId` and `preferredExecutorKind` are soft preferences and never block a claim. See [Wakeup and claim](../architecture/worker-protocol.md#wakeup-and-claim).
+A `queued` Task is claimable. The Hub wakes an eligible Worker and exactly one claim wins; you never choose the Worker for a matched claim. Slot choice and `requiredCapabilities` are hard constraints; `preferredWorkerId`, `preferredExecutorKind`, and `preferredExecutorName` are soft preferences and never block a claim. See [Wakeup and claim](../architecture/worker-protocol.md#wakeup-and-claim).
 
 A committed claim moves the Task to `starting`; actual execution opens a Round and moves it to `running`. Claim and Slot stay attached across Rounds until a confirmed Finish.
 
@@ -137,6 +141,7 @@ While a Task is `running` on a Harness Executor, `append` always uses the Harnes
 | Pi | native `steer` | supported |
 | Codex | `turn/steer` with `expectedTurnId` | supported (`turn/interrupt`) |
 | Claude Code | stream-json `user` with `priority: "next"` and UUID | supported with native capabilities (receipt + cancel queued) |
+| ACP | `unsupported` (no Steer) | supported (`session/cancel`) |
 
 If the installed Harness version reports `unsupported` (for example an older Claude Code without the required capabilities), wait for actionable Idle or keep the unsupported outcome explicit; do not silently downgrade a running Steer to a later turn. `myrlet pause` is the session-preserving Interrupt: it stops the active native turn where supported, settles the Round as `interrupted`, keeps the claim, Slot, and Session live in Idle, and a later `append` resumes the same Session. Pause/Interrupt and Close keep their independent control contracts and are not expanded into process-drain barriers for ordinary background work; `cancel` and the execution timeout remain hard stops. Do not cancel and resubmit for a rule or wording change.
 
@@ -159,7 +164,7 @@ Use `rounds.current`, `rounds.observed`, `rounds.settled`, `rounds.completedStep
 - Submit `{"kind":"coordination","title":"Verify"}` with `myrlet --json submit --file group.json`. A group reflects its children. An execution parent ends through its own Worker report.
 - Task owner assignment is coordination metadata, not an authorization boundary: Owner-tier Workers and the Admin coordinate any Task, and `createdByWorkerId` is immutable creator provenance. Take ownership with `myrlet take <task-id>`; see [Task ownership](../architecture/authorization.md#task-ownership).
 - Keep the collaboration in one Task across Rounds when it is the same ongoing work. Use a new `submit --source-task-id <task-id>` only for deliberately separate work with fresh native execution; use `myrlet retry <task-id>` to rerun the exact same definition. Copying or retrying never cancels or overwrites the source Task.
-- After a Task is `finished`, verify `claimReleasedAtMs` before assuming the Slot is reusable. `cancelled` alone retains the claim until the Worker confirms Finish.
+- After a Task is `finished`, `failed`, or `cancelled`, verify `claimReleasedAtMs` before assuming the Slot is reusable. `cancelled` and `failed` retain the claim until the Worker confirms Finish.
 - Never assume a disconnected Worker stopped executing.
 
 ### 9. Run a development and review loop
@@ -232,17 +237,99 @@ An idle Task holds its Slot and stays controllable only while the current connec
 - **`roundMismatch` on append**: the Task moved past the Round you guarded with `--after-round`. Re-read `rounds` and `show --round`, then decide again. Nothing was applied.
 - **`taskNotLive` on append or close**: the current connection cannot prove a live control channel. Do not treat that as proof the process stopped; inspect connectivity, the last settled Round, and Activity, then wait or submit a separate Task.
 - **Offline Worker or missing Progress**: absence of Progress is not failure or termination. Inspect the Task's `updatedAtMs` and `activityCount` (`myrlet --json show <task-id>`) or read the Activity timeline (`myrlet --json activity <task-id>`), then decide whether to wait, cancel, or create a separate retry Task.
-- **Cancellation**: `cancelled` is terminal for the Task immediately and is not proof that a remote process or side effect stopped. It never becomes `finished` later, and the claim stays until the Worker confirms Finish.
+- **Cancellation and failure**: `cancelled` and `failed` are terminal for the Task immediately and are not proof that a remote process or side effect stopped. Neither becomes `finished` later, and the claim stays until the Worker confirms Finish. A `failed` Task records observed abnormal termination (`reason=terminated`); its dependents stay `held`.
 
 ## Low-noise Owner coordination and Space collaboration
 
 Long-running Owner sessions quickly accumulate context when they wake on every Round settlement across a busy fleet (for example, parallel read-only audits or multi-round peer handoffs) and re-read full Task lists on every tick. Keep the Owner loop signal-focused:
 
-- **Prefer Inbox-driven waits when peer Tasks coordinate directly:** when development and review Tasks hand off directly via `append` and autonomous `auto` Tasks chain via `--depends-on`, block the active Owner turn on `myrlet --json watch --until inbox --timeout 300` (passing `--after <inboxCursor>`). Reserve Inbox messages for events that truly require Owner or maintainer action (`[merged]`, `[blocked]`, `[partial]`, `[decision-needed]`, or hard runtime failures).
+- **Prefer the attention wait when peer Tasks coordinate directly:** when development and review Tasks hand off directly via `append`, autonomous `auto` Tasks chain via `--depends-on`, and routine peer handoffs stay in Space Chat without `@owner`, block the active Owner turn on `myrlet --json watch --until attention --space <space-id> --timeout 300`. It wakes only for `@owner`/`@admin` Space Chat mentions, new unread or decision Inbox messages, newly `failed` Tasks, an approved Worker going offline, or a new pending Worker awaiting approval. Use `myrlet --json watch --until inbox --after <inboxCursor> --timeout 300` when you intentionally track only the shared Inbox. Reserve Inbox messages and `@owner` mentions for events that truly require Owner or maintainer action (`[merged]`, `[blocked]`, `[partial]`, `[decision-needed]`, or hard runtime failures).
 - **Use timeout as a lightweight backstop, not a full dump:** when a bounded wait times out with no new Inbox messages, check only the specific live statuses you need (for example `myrlet --json list tasks --status running` and `--status idle`, or `myrlet --json show <task-id>` on active targets) rather than re-reading dozens of historical `finished` Tasks.
 - **Require explicit partial/blocked reporting on `auto` Tasks:** `finished` only proves execution ended, not that every external check succeeded. Instruct `auto` Tasks in their prompt or Space Prompt to post `[blocked]` or `[partial]` to the Inbox whenever an environment or login barrier leaves acceptance checks incomplete.
 - **Reset Owner sessions between drained waves:** once a coordinated batch finishes and only an idle standing reviewer remains, record a concise handoff summary and start a fresh Owner session for the next wave to prevent long-context drift.
 - **Planned Space collaboration extensions:** the target architecture for reusable static **Roles** and readable Task `@handle`s, **Space Chat** (keeping routine peer handoffs out of the shared Inbox unless `@owner` is mentioned), and coordinator-only **`Hub Memory` / `Space Memory` / `Space Board`** is specified in [Space Collaboration, Roles, and Coordinator Documents](../architecture/collaboration.md).
+
+## MCP clients
+
+Instead of invoking the CLI through bash, an MCP-capable client can launch `myrlet mcp` as a stdio MCP server. It speaks newline-delimited JSON-RPC 2.0 on standard input/output; standard output carries only MCP frames and diagnostics go to standard error. Every tool call uses the same `MYRLET_HUB_URL`, credential selection, and server-side authorization as the CLI, so existing Worker/Owner/Admin boundaries apply unchanged and `MYRLET_CREDENTIAL_MODE=worker` still limits a Worker-launched process to its bound Worker credential. Do not put tokens in the command line or client JSON; use `MYRLET_HOME` (Worker credential or stored Admin credential) or the client's inherited environment.
+
+The server exposes `myrlet_list_tasks`, `myrlet_show_task`, `myrlet_submit_task` (including `role`, `handle`, `depends_on`, and `depends_on_idle`), `myrlet_append_task`, `myrlet_close_task`, `myrlet_cancel_task`, `myrlet_retry_task`, `myrlet_chat_post`, `myrlet_chat_list`, `myrlet_list_messages`, `myrlet_answer_message`, `myrlet_show_doc`, `myrlet_update_doc` (with `expected_revision`), `myrlet_watch_attention` (`space_id` and `timeout_seconds`, default 300), `myrlet_stats`, `myrlet_list_workers`, and `myrlet_list_roles`. Arguments use `snake_case` as shown by `tools/list`. Successful results carry compact JSON in the text content; a Hub or argument failure returns `isError: true` with the error text, while an unknown tool is a JSON-RPC `-32602` error. `myrlet_watch_attention` returns `outcome: "attention"` when it captured confirmed high-signal signals; a deadline with no signal returns `outcome: "timeout"`. Tool calls run concurrently with stdin processing so `ping`, other requests, and `notifications/cancelled` remain responsive during a long wait. When launched inside a Worker Harness, preserve `MYRLET_CREDENTIAL_MODE=worker` in the client environment alongside `MYRLET_HOME` so a shared HOME never causes an Admin credential to be selected instead of the bound Worker credential.
+
+Claude Code (`.mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "myrlet": {
+      "command": "myrlet",
+      "args": ["mcp"],
+      "env": {
+        "MYRLET_HUB_URL": "https://hub.example.com",
+        "MYRLET_HOME": "/var/lib/myrlet-agent"
+      }
+    }
+  }
+}
+```
+
+Codex (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.myrlet]
+command = "myrlet"
+args = ["mcp"]
+env = { MYRLET_HUB_URL = "https://hub.example.com", MYRLET_HOME = "/var/lib/myrlet-agent" }
+```
+
+DeepSeek Harness (`dsh`): register a stdio MCP server in the installed `dsh` version's MCP configuration with command `myrlet` and argument `mcp`; where it accepts the common server object, use the same `command`/`args`/`env` shape as above, for example:
+
+```json
+{
+  "mcpServers": {
+    "myrlet": {
+      "command": "myrlet",
+      "args": ["mcp"],
+      "env": {
+        "MYRLET_HUB_URL": "https://hub.example.com",
+        "MYRLET_HOME": "/var/lib/myrlet-agent"
+      }
+    }
+  }
+}
+```
+
+OpenCode (`opencode.json`):
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "myrlet": {
+      "type": "local",
+      "command": ["myrlet", "mcp"],
+      "enabled": true,
+      "environment": {
+        "MYRLET_HUB_URL": "https://hub.example.com",
+        "MYRLET_HOME": "/var/lib/myrlet-agent"
+      }
+    }
+  }
+}
+```
+
+Verify the connection with the client's MCP tool list (`initialize`, `tools/list`), then call `myrlet_list_tasks` or `myrlet_stats`. All Task, Inbox, Space Chat, and coordinator Document permissions remain enforced by the Hub; an insufficient tier or missing Space grant comes back as the tool error text.
+
+## Remote MCP and self-driven cloud bots
+
+In addition to local `stdio` MCP and managed `myrlet-worker` daemons, Myrlet is designed to coordinate **hosted cloud bots** (such as ChatGPT / OpenAI `dots`, Claude Cowork / Routines, and Grok Bot) alongside your local CLI harnesses:
+
+- **As an Owner (coordination & approval)**: Connect a cloud AI client over HTTPS to the Hub's Remote MCP endpoint (`POST /mcp` with OAuth 2.1 Bearer authentication) to inspect Tasks, read or update Space Board and Memory documents, answer Inbox decisions, post Space Chat `@handle` handoffs, and submit new Tasks from web or mobile.
+- **As a self-driven Pull-Worker (execution without a resident daemon)**: Cloud agents that run inside their own managed VMs or computer-use sandboxes do not need a resident `myrlet-worker` process or custom Harness adapter. Using an approved Worker credential, they can claim eligible queued Tasks, report progress and deliverables, and settle Rounds directly via the Hub's HTTP API, Remote MCP Worker tools, or the single-binary `myrlet` CLI.
+- **Wake-up patterns**:
+  - *Self-hosted persistent VMs* (such as a dedicated Linux LXC or macOS host): run `myrlet-worker` or `myrlet watch --until attention` for instant WebSocket/SSE wake-ups.
+  - *Event-driven cloud bots* (such as Grok Bot or Claude Code Routines): trigger the bot's inbound webhook from Myrlet Hub's Outbound Webhooks, then let the bot read and write back through Remote MCP or the CLI.
+  - *Scheduled cloud-VM bots* (such as consumer OpenAI `dots` or Claude Cowork): use a lightweight recurring schedule to check for eligible Tasks or `@mention` handoffs via Remote MCP and exit cleanly when idle.
+- **Cross-vendor collaboration**: Never wire point-to-point chats between bots. Route all handoffs through the Hub's three shared primitives: **Tasks & DAG dependencies** for stateful deliverables, **Space Chat (`@handle` / `@role`)** for lightweight relay, and **Space Board & Memory** for durable shared context.
 
 ## Minimal operating rules
 

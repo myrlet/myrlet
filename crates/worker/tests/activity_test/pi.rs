@@ -11,17 +11,17 @@ use super::support::{parse, PI};
 fn pi_stream_reconciles_tool_representations_and_counts_completed_edits() {
     let (events, facts) = parse(execution::HarnessKind::Pi, PI);
 
-    // Session, agent and turn boundaries.
-    for scope in [
-        p::LifecycleScope::Session,
-        p::LifecycleScope::Agent,
-        p::LifecycleScope::Turn,
-    ] {
+    // Session and Agent boundaries remain; plain per-step Turn boundaries are filtered.
+    for scope in [p::LifecycleScope::Session, p::LifecycleScope::Agent] {
         assert!(events.iter().any(|event| matches!(
             event.data,
             p::ActivityData::Lifecycle(ref data) if data.scope == scope
         )));
     }
+    assert!(events.iter().all(|event| !matches!(
+        event.data,
+        p::ActivityData::Lifecycle(ref data) if data.scope == p::LifecycleScope::Turn
+    )));
 
     // Bash runs in both turns; the assistant tool block, `tool_execution_*` and the
     // `toolResult` message all collapse onto one row per call.
@@ -229,7 +229,7 @@ fn pi_message_roles_follow_the_native_role_and_the_startup_prompt_is_excluded() 
 }
 
 #[test]
-fn pi_thinking_without_a_designated_summary_projects_no_display_text() {
+fn pi_empty_thinking_does_not_emit_reasoning_activity() {
     let stream = [
         json!({"type":"message_start","message":{"role":"assistant","content":[]}}),
         json!({"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","contentIndex":0,"delta":"secret raw reasoning"}}),
@@ -245,18 +245,41 @@ fn pi_thinking_without_a_designated_summary_projects_no_display_text() {
         .into_iter()
         .filter(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
         .collect();
-    assert!(!reasoning.is_empty(), "the emitted block is visible");
-    for event in &reasoning {
-        match &event.data {
-            p::ActivityData::Reasoning(data) => {
-                assert_eq!(data.text, None);
-                assert_eq!(data.display_summary, None);
-            }
-            _ => unreachable!(),
+    assert!(
+        reasoning.is_empty(),
+        "empty thinking must not create a reasoning Activity row: {reasoning:?}"
+    );
+}
+
+#[test]
+fn pi_non_empty_thinking_summary_is_preserved_without_raw_reasoning() {
+    let stream = [
+        json!({"type":"message_start","message":{"role":"assistant","content":[]}}),
+        json!({"type":"message_update","message":{"role":"assistant","content":[{"type":"thinking","thinking":"secret raw reasoning","summary":"Plan the change","durationMs":840}]}}),
+        json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"secret raw reasoning","summary":"Plan the change","durationMs":840}],"stopReason":"stop"}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Pi, &stream);
+    let reasoning: Vec<_> = events
+        .iter()
+        .filter(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
+        .collect();
+    assert!(!reasoning.is_empty(), "a non-empty summary is visible");
+    let last = reasoning.last().unwrap();
+    match &last.data {
+        p::ActivityData::Reasoning(data) => {
+            assert_eq!(data.status, p::ActivityStatus::Completed);
+            assert_eq!(data.text, None);
+            assert_eq!(data.display_summary.as_deref(), Some("Plan the change"));
+            assert_eq!(data.duration_ms, Some(840));
         }
-        let serialized = serde_json::to_string(&event.data).unwrap();
-        assert!(!serialized.contains("secret raw reasoning"), "{serialized}");
+        _ => unreachable!(),
     }
+    let serialized = serde_json::to_string(&last.data).unwrap();
+    assert!(!serialized.contains("secret raw reasoning"), "{serialized}");
 }
 
 #[test]
@@ -515,9 +538,12 @@ fn pi_mixed_text_reasoning_and_tool_blocks_keep_display_safe_rows() {
         &event.data,
         p::ActivityData::ToolCall(data) if data.name == "bash"
     )));
-    assert!(events
-        .iter()
-        .any(|event| matches!(event.data, p::ActivityData::Reasoning(_))));
+    assert!(
+        events
+            .iter()
+            .all(|event| !matches!(event.data, p::ActivityData::Reasoning(_))),
+        "an empty reasoning block emits no Activity row"
+    );
     for event in &events {
         let serialized = serde_json::to_string(&event.data).unwrap();
         assert!(!serialized.contains("secret raw reasoning"), "{serialized}");
@@ -584,7 +610,7 @@ fn pi_native_message_timestamps_map_to_activity_and_missing_times_stay_absent() 
         json!({"type":"message_start","message":{"role":"assistant","content":[],"timestamp":5_000}}),
         json!({"type":"message_update","message":{"role":"assistant"},"assistantMessageEvent":{"type":"thinking_start","contentIndex":0}}),
         json!({"type":"message_update","message":{"role":"assistant"},"assistantMessageEvent":{"type":"text_delta","contentIndex":1,"delta":"streamed"}}),
-        json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking"},{"type":"text","text":"streamed"}],"timestamp":5_000}}),
+        json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","summary":"Timed summary"},{"type":"text","text":"streamed"}],"timestamp":5_000}}),
         json!({"type":"message_start","message":{"role":"assistant","content":[]}}),
         json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"untimed"}]}}),
     ]
@@ -598,6 +624,11 @@ fn pi_native_message_timestamps_map_to_activity_and_missing_times_stay_absent() 
         .find(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
         .expect("timed reasoning");
     assert_eq!(timed_reasoning.timestamp_ms, Some(5_000));
+    assert!(matches!(
+        &timed_reasoning.data,
+        p::ActivityData::Reasoning(data)
+            if data.display_summary.as_deref() == Some("Timed summary")
+    ));
     let timed_message = events
         .iter()
         .find(|event| {
@@ -618,4 +649,27 @@ fn pi_native_message_timestamps_map_to_activity_and_missing_times_stay_absent() 
         })
         .expect("untimed message");
     assert_eq!(untimed.timestamp_ms, None);
+}
+
+#[test]
+fn pi_completion_only_without_duration_does_not_fabricate_zero() {
+    let stream = [
+        json!({"type":"tool_execution_end","toolCallId":"b1","toolName":"bash",
+               "args":{"command":"echo hi"},
+               "result":{"content":[{"type":"text","text":"hi"}]},
+               "isError":false}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Pi, &stream);
+    let data = events
+        .iter()
+        .find_map(|event| match &event.data {
+            p::ActivityData::ToolCall(data) => Some(data),
+            _ => None,
+        })
+        .expect("completion-only tool");
+    assert_eq!(data.duration_ms, None);
 }

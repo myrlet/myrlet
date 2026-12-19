@@ -495,6 +495,165 @@ async fn mentions_skip_terminal_targets_project_inbox_and_legacy_inbox_stays_pri
 }
 
 #[tokio::test]
+async fn role_mentions_route_live_rotations_and_ignore_code_spans() {
+    let hub = start().await;
+    let put_role = hub
+        .request(
+            "PUT",
+            "/v1/roles/pr-reviewer",
+            Some(ADMIN),
+            None,
+            Some(r#"{"execution":{"completionPolicy":"manual"}}"#),
+        )
+        .await;
+    assert_eq!(put_role.0, 200, "{}", put_role.1);
+
+    let (_sender_worker, sender_credential, mut sender_socket, sender_connection) =
+        hub.enrolled().await;
+    let (_old_worker, old_credential, mut old_socket, old_connection) = hub.enrolled().await;
+    let (new_worker, new_credential, mut new_socket, new_connection) = hub.enrolled().await;
+
+    let sender_task = claimed_task(
+        &hub,
+        &mut sender_socket,
+        &sender_credential,
+        &sender_connection,
+        "role-sender",
+        json!({"title": "Sender", "prompt": "p"}),
+    )
+    .await;
+    let old_task = claimed_task(
+        &hub,
+        &mut old_socket,
+        &old_credential,
+        &old_connection,
+        "role-old",
+        json!({"title": "Old reviewer", "prompt": "p", "role": "pr-reviewer"}),
+    )
+    .await;
+    let new_task = claimed_task(
+        &hub,
+        &mut new_socket,
+        &new_credential,
+        &new_connection,
+        "role-new",
+        json!({"title": "New reviewer", "prompt": "p", "role": "pr-reviewer"}),
+    )
+    .await;
+
+    // The standing reviewer rotated: the old instance is terminal, the new one is live.
+    hub.set_task_status(&old_task, "finished").await;
+    hub.set_task_status(&new_task, "running").await;
+
+    // Mentions inside fenced blocks and inline code spans are ignored before validation.
+    let code_only = hub
+        .request(
+            "POST",
+            "/v1/spaces/general/messages",
+            Some(&sender_credential),
+            Some("role-code-only"),
+            Some(
+                &json!({
+                    "markdown": format!(
+                        "```\n@all @role:pr-reviewer @task:{new_task}\n```\n`@admin` and ``@owner``"
+                    ),
+                    "fromTaskId": sender_task.clone(),
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(code_only.0, 201, "{}", code_only.1);
+    assert_eq!(code_only.1["mentions"], json!([]));
+    assert_eq!(code_only.1["deliveries"], json!([]));
+    assert_no_control_frame(&mut old_socket).await;
+    assert_no_control_frame(&mut new_socket).await;
+
+    // `@role:<name>` routes to the active rotated instance, not the finished old one.
+    let request = spawn_chat_post(
+        &hub,
+        "general",
+        sender_credential.clone(),
+        "role-live".into(),
+        json!({
+            "markdown": "please review @role:pr-reviewer\n```\n@owner\n```\n`@all`",
+            "fromTaskId": sender_task.clone(),
+        })
+        .to_string(),
+    );
+    let frame = next_control(&mut new_socket).await;
+    assert_eq!(frame["payload"]["taskId"], new_task);
+    assert_eq!(frame["payload"]["operation"], "append");
+    let request_id = frame["payload"]["requestId"].as_str().unwrap().to_owned();
+    assert!(
+        request_id.ends_with(&format!("_{new_task}")),
+        "{request_id}"
+    );
+    let forwarded = frame["payload"]["message"].as_str().unwrap();
+    assert!(
+        forwarded.starts_with(&format!("[from task:{sender_task}]\n\nplease review")),
+        "{forwarded}"
+    );
+    reply_control(&mut new_socket, &new_worker, &frame, "accepted").await;
+    let (status, response) = request.await.unwrap();
+    assert_eq!(status, 201, "{}", response);
+    assert_eq!(response["mentions"], json!(["role:pr-reviewer"]));
+    assert_eq!(
+        response["deliveries"],
+        json!([{
+            "target": "role:pr-reviewer",
+            "outcome": "appended",
+            "requestId": request_id,
+        }])
+    );
+    assert_no_control_frame(&mut old_socket).await;
+
+    // An idle Role instance remains a live target.
+    hub.set_task_status(&new_task, "idle").await;
+    let request = spawn_chat_post(
+        &hub,
+        "general",
+        sender_credential.clone(),
+        "role-idle".into(),
+        json!({
+            "markdown": "@role:pr-reviewer",
+            "fromTaskId": sender_task.clone(),
+        })
+        .to_string(),
+    );
+    let frame = next_control(&mut new_socket).await;
+    reply_control(&mut new_socket, &new_worker, &frame, "accepted").await;
+    let (status, response) = request.await.unwrap();
+    assert_eq!(status, 201, "{}", response);
+    assert_eq!(response["deliveries"][0]["outcome"], "appended");
+
+    // No running or idle instance for the Role: an explicit rejected receipt, no relay.
+    hub.set_task_status(&new_task, "closing").await;
+    let none_live = hub
+        .request(
+            "POST",
+            "/v1/spaces/general/messages",
+            Some(&sender_credential),
+            Some("role-none-live"),
+            Some(
+                &json!({
+                    "markdown": "@role:pr-reviewer",
+                    "fromTaskId": sender_task,
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(none_live.0, 201, "{}", none_live.1);
+    assert_eq!(
+        none_live.1["deliveries"],
+        json!([{"target": "role:pr-reviewer", "outcome": "rejected"}])
+    );
+    assert_no_control_frame(&mut old_socket).await;
+    assert_no_control_frame(&mut new_socket).await;
+}
+
+#[tokio::test]
 async fn chat_decision_answer_via_inbox_round_trips_into_the_space_timeline() {
     let hub = start().await;
     let (worker_id, credential, mut socket, connection) = hub.enrolled().await;

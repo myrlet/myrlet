@@ -3,19 +3,20 @@
 use clap::Args;
 use protocol::{
     valid_control_request_id, CompletionPolicy, ControlOperation, Dependency, ExecutorKind,
-    SpaceId, TaskControlRequest, TaskDefinition, TaskExecution, TaskId, TaskRouting,
+    SpaceId, TaskControlRequest, TaskDefinition, TaskExecution, TaskId, TaskPriority, TaskRouting,
     TaskRoutingUpdate, WorkerId, MAX_WORKER_CAPABILITIES,
 };
 
 use super::locator::{
     canonical_role, canonical_space, canonical_task, canonical_worker, capability_name,
-    task_handle, tokens,
+    executor_name, task_handle, tokens,
 };
 use super::{usage, Command, TasksCommand, UpdateCommand};
 use crate::CliError;
 
-const EXECUTOR_KINDS: &[&str] = &["claude", "codex", "pi", "process"];
+const EXECUTOR_KINDS: &[&str] = &["claude", "codex", "pi", "acp", "process"];
 const COMPLETION_POLICIES: &[&str] = &["auto", "manual"];
+const PRIORITIES: &[&str] = &["high", "normal", "low"];
 
 /// `submit`: a full TaskDefinition file, or an inline definition.
 #[derive(Args)]
@@ -29,6 +30,9 @@ pub(super) struct SubmitArgs {
     /// Optional readable Task handle
     #[arg(long, value_name = "HANDLE", allow_hyphen_values = true, value_parser = task_handle)]
     handle: Option<protocol::TaskHandle>,
+    /// Claim priority: high, normal (default), or low
+    #[arg(long, value_name = "PRIORITY", value_parser = tokens(PRIORITIES, TaskPriority::parse))]
+    priority: Option<TaskPriority>,
     /// Full TaskDefinition JSON file; excludes every inline flag
     #[arg(long, conflicts_with = "inline")]
     file: Option<String>,
@@ -79,6 +83,9 @@ struct InlineTask {
     /// Soft Executor preference
     #[arg(long, value_name = "KIND", value_parser = tokens(EXECUTOR_KINDS, ExecutorKind::parse))]
     pub(super) preferred_executor_kind: Option<ExecutorKind>,
+    /// Soft named ACP Executor instance preference
+    #[arg(long, value_name = "NAME", value_parser = executor_name)]
+    pub(super) preferred_executor_name: Option<String>,
     /// Native model, passed verbatim; omit for the Harness default
     #[arg(long, value_name = "MODEL")]
     preferred_model: Option<String>,
@@ -106,6 +113,7 @@ impl SubmitArgs {
             definition,
             role: self.role,
             handle: self.handle,
+            priority: self.priority,
         })
     }
 }
@@ -114,9 +122,11 @@ impl InlineTask {
     fn definition(self, allow_missing_prompt: bool) -> Result<TaskDefinition, CliError> {
         let presence = protocol::TaskDefinitionPresence {
             space_id: self.space.is_some(),
+            priority: false,
             routing_required_capabilities: !self.capabilities.is_empty(),
             routing_preferred_worker_id: self.preferred_worker_id.is_some(),
             routing_preferred_executor_kind: self.preferred_executor_kind.is_some(),
+            routing_preferred_executor_name: self.preferred_executor_name.is_some(),
             execution_preferred_model: self.preferred_model.is_some(),
             execution_timeout_seconds: self.timeout_seconds.is_some(),
             execution_completion_policy: self.completion_policy.is_some(),
@@ -142,6 +152,7 @@ impl InlineTask {
                 .chain(self.dependencies_idle.into_iter().map(Dependency::idle))
                 .collect(),
             space_id: self.space.unwrap_or_else(protocol::default_space_id),
+            priority: Default::default(),
             tags: self.tags,
             title,
             prompt,
@@ -152,6 +163,7 @@ impl InlineTask {
                 required_capabilities: bounded(self.capabilities)?,
                 preferred_worker_id: self.preferred_worker_id,
                 preferred_executor_kind: self.preferred_executor_kind,
+                preferred_executor_name: self.preferred_executor_name,
             },
             execution: TaskExecution {
                 preferred_model: self.preferred_model,
@@ -177,6 +189,9 @@ pub(super) struct TaskEdit {
     /// Existing Space ID
     #[arg(long, value_name = "ID", value_parser = canonical_space)]
     pub(super) space: Option<SpaceId>,
+    /// Claim priority: high, normal (default), or low
+    #[arg(long, value_name = "PRIORITY", value_parser = tokens(PRIORITIES, TaskPriority::parse))]
+    pub(super) priority: Option<TaskPriority>,
     /// Replace dependencies with these finished-condition edges (repeatable)
     #[arg(long = "depends-on", value_name = "ID", value_parser = canonical_task)]
     pub(super) dependencies: Option<Vec<TaskId>>,
@@ -197,17 +212,22 @@ pub(super) struct TaskEdit {
     pub(super) preferred_executor_kind: Option<ExecutorKind>,
     #[arg(long, conflicts_with = "preferred_executor_kind")]
     pub(super) clear_preferred_executor_kind: bool,
+    #[arg(long, value_name = "NAME", value_parser = executor_name)]
+    pub(super) preferred_executor_name: Option<String>,
+    #[arg(long, conflicts_with = "preferred_executor_name")]
+    pub(super) clear_preferred_executor_name: bool,
     #[arg(long, value_name = "POLICY", value_parser = tokens(COMPLETION_POLICIES, CompletionPolicy::parse))]
     pub(super) completion_policy: Option<CompletionPolicy>,
 }
 
 impl TaskEdit {
     /// Every edit flag and whether it was given, for target checks.
-    pub(super) fn given(&self) -> [(&'static str, bool); 12] {
+    pub(super) fn given(&self) -> [(&'static str, bool); 15] {
         [
             ("--title", self.title.is_some()),
             ("--prompt", self.prompt.is_some()),
             ("--space", self.space.is_some()),
+            ("--priority", self.priority.is_some()),
             ("--depends-on", self.dependencies.is_some()),
             ("--depends-on-idle", self.dependencies_idle.is_some()),
             ("--capability", self.capabilities.is_some()),
@@ -222,6 +242,14 @@ impl TaskEdit {
                 "--clear-preferred-executor-kind",
                 self.clear_preferred_executor_kind,
             ),
+            (
+                "--preferred-executor-name",
+                self.preferred_executor_name.is_some(),
+            ),
+            (
+                "--clear-preferred-executor-name",
+                self.clear_preferred_executor_name,
+            ),
             ("--completion-policy", self.completion_policy.is_some()),
         ]
     }
@@ -235,7 +263,7 @@ impl TaskEdit {
         if file.is_none() && !self.given().iter().any(|(_, given)| *given) {
             return Err(usage(
                 "update <task-id> requires at least one of --title, --prompt, --space, \
-                 --depends-on, --depends-on-idle, --completion-policy, --file, \
+                 --priority, --depends-on, --depends-on-idle, --completion-policy, --file, \
                  or a routing flag",
             ));
         }
@@ -266,6 +294,7 @@ impl TaskEdit {
             idempotency_key,
             dependencies,
             space_id: self.space,
+            priority: self.priority,
             title: self.title,
             prompt: self.prompt,
             routing: Box::new(TaskRoutingUpdate {
@@ -277,6 +306,10 @@ impl TaskEdit {
                 preferred_executor_kind: clearable(
                     self.preferred_executor_kind,
                     self.clear_preferred_executor_kind,
+                ),
+                preferred_executor_name: clearable(
+                    self.preferred_executor_name,
+                    self.clear_preferred_executor_name,
                 ),
             }),
             completion_policy: self.completion_policy,

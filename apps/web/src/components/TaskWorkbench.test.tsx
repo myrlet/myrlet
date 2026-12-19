@@ -278,7 +278,7 @@ describe("Floating workbench", () => {
         kind: "coordination",
         status: "finished",
         task: { title: "Release group" },
-        subtree: { total: 2, draft: 0, held: 0, queued: 0, starting: 0, running: 0, idle: 0, closing: 0, finished: 1, cancelled: 1 },
+        subtree: { total: 2, draft: 0, held: 0, queued: 0, starting: 0, running: 0, idle: 0, closing: 0, finished: 1, failed: 0, cancelled: 1 },
       }),
     );
     expect(screen.getByRole("heading", { name: "Release group" })).toBeTruthy();

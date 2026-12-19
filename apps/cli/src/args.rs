@@ -20,10 +20,12 @@ mod task;
 
 pub use command::{
     AnswerCommand, AuthCommand, ChatCommand, ChatListCommand, ChatPostCommand, Command,
-    CreateCommand, DeleteCommand, DownloadCommand, ListCommand, ShowCommand, TasksCommand,
-    UpdateCommand,
+    CompletionShell, CreateCommand, DeleteCommand, DownloadCommand, ExportCommand, ExportFormat,
+    ListCommand, ShowCommand, TasksCommand, UpdateCommand,
 };
-use locator::{canonical_space, canonical_task, task_target, tokens, worker_id, Target};
+use locator::{
+    canonical_space, canonical_task, task_target, tokens, webhook_id, worker_id, Target,
+};
 
 /// Default Hub base URL when `MYRLET_HUB_URL` is unset.
 pub const DEFAULT_HUB_URL: &str = "http://127.0.0.1:4140";
@@ -63,6 +65,7 @@ Exit codes: 0 success, 1 runtime error, 2 usage error, 8 watch wait timeout.";
 #[derive(Parser)]
 #[command(
     name = "myrlet",
+    version,
     after_help = AFTER_HELP,
     disable_help_subcommand = true,
     arg_required_else_help = false
@@ -94,6 +97,40 @@ struct LocalTask {
 
 #[derive(Subcommand)]
 enum Verb {
+    /// Run the built-in stdio MCP (Model Context Protocol) JSON-RPC 2.0 server
+    ///
+    /// Reads newline-delimited JSON-RPC requests on standard input and writes only MCP
+    /// protocol frames to standard output; diagnostics go to standard error. Tools reuse
+    /// the existing Hub URL, credential selection, and server-side authorization.
+    ///
+    /// Credential: the selected Worker, Owner, or Admin credential for each tool call.
+    Mcp,
+    /// Print package version and embedded git revision when available
+    ///
+    /// Read-only; never contacts the Hub, reads credentials, or requires MYRLET_HOME.
+    ///
+    /// Credential: none.
+    Version,
+    /// Run read-only local and Hub diagnostics
+    ///
+    /// Reports the selected credential identity and validated permission tier (never the
+    /// secret itself), Hub `/v1/health` connectivity and round-trip latency, local clock
+    /// skew against the Hub response `Date` header, local `worker.yaml` validity and Executor
+    /// executability (when present), and `MYRLET_HOME` permissions.
+    ///
+    /// Credential: none required; the selected Worker, Owner, or Admin credential is validated read-only when present.
+    Doctor,
+    /// Print a shell completion script for zsh, bash, or fish
+    ///
+    /// Writes the generated script to stdout. Read-only and offline: never contacts the Hub
+    /// or reads credentials. Does not support `--json`.
+    ///
+    /// Credential: none.
+    Completions {
+        /// Target shell
+        #[arg(value_parser = tokens(&["zsh", "bash", "fish"], completion_shell))]
+        shell: CompletionShell,
+    },
     /// List tasks, messages, workers, spaces, prompts, roles, capabilities, or schedules
     #[command(subcommand, arg_required_else_help = false)]
     List(ListCommand),
@@ -136,6 +173,92 @@ enum Verb {
         /// Destination path; an existing file is never overwritten
         #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
         output: String,
+    },
+    /// Write a consistent Hub backup archive (.tar.gz) of the Hub data root
+    ///
+    /// The Hub copies hub.sqlite through the SQLite Online Backup API from a separate
+    /// read-only connection, so live writes proceed in WAL mode, then archives hub.sqlite,
+    /// hub.yaml, archives/, artifacts/, and a manifest.json of sizes and SHA-256s.
+    /// admin.sock and hub.lock are excluded. A relative --output resolves against the
+    /// caller's cwd; the Hub service identity writes the destination, which must not exist.
+    ///
+    /// Credential: Hub-local Root with --local, on the Hub host as the OS administrator.
+    Backup {
+        /// Destination tar.gz path; an existing file is never overwritten
+        #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        output: String,
+        /// Run as Hub-local Root over hub/admin.sock
+        #[arg(long)]
+        local: bool,
+    },
+    /// Prune old terminal Task archives and expired idempotency keys, then reclaim SQLite space
+    ///
+    /// Deletes only `hub/archives/<taskId>.gz` files for `finished`, `failed`, or `cancelled`
+    /// Tasks whose `terminalAtMs` is older than --older-than, stamps `pruned_at_ms`, and
+    /// retains every metadata row. Expired `Idempotency-Key` rows are deleted at the fixed
+    /// seven-day retention. Active Tasks, credentials, Spaces, Roles, Prompts, and Documents
+    /// are never touched. The Hub then checkpoints the WAL and runs VACUUM to reclaim space.
+    /// --dry-run reports eligible archive files, expired idempotency keys, and bytes without
+    /// changing files or the database.
+    ///
+    /// Credential: Hub-local Root with --local, on the Hub host as the OS administrator.
+    Prune {
+        /// Delete only terminal Tasks whose terminal time is older than this duration (for example 30d, 24h, 30m)
+        #[arg(long, value_name = "DURATION", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        older_than: String,
+        /// Report eligible archive files, idempotency keys, and bytes without changing anything
+        #[arg(long)]
+        dry_run: bool,
+        /// Run as Hub-local Root over hub/admin.sock
+        #[arg(long)]
+        local: bool,
+    },
+    /// Restore one Hub backup archive into a stopped Hub directory
+    ///
+    /// Verifies manifest.json and every archived file's size and SHA-256, rejects unsafe
+    /// paths, refuses target entries other than hub.lock unless --force is given, and
+    /// refuses while the target's hub.lock is held. Restores hub.sqlite, hub.yaml,
+    /// archives/, and artifacts/ into an existing private target directory, preserves the
+    /// target owner/group, verifies the Myrlet schema and PRAGMA integrity_check read-only
+    /// before enabling WAL mode, and keeps modes 0600/0700.
+    ///
+    /// Credential: Hub-local Root with --local, on the Hub host as the OS administrator.
+    Restore {
+        /// Backup archive (.tar.gz) to restore
+        #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        input: String,
+        /// Destination Hub directory (for example $MYRLET_HOME/hub)
+        #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        target: String,
+        /// Replace a non-empty target directory after checking hub.lock is not held
+        #[arg(long)]
+        force: bool,
+        /// Run as offline Hub-local Root
+        #[arg(long)]
+        local: bool,
+    },
+    /// Export one Space as a JSONL or Markdown retrospective summary
+    ///
+    /// Reads only public Hub read endpoints; the output contains Tasks, Rounds, Usage,
+    /// Links, Space Chat, and the Inbox summary, and never credentials or token material.
+    /// The --output extension selects JSONL (.jsonl) or Markdown (.md); --format overrides it.
+    /// --since <ms> keeps Tasks updated, Rounds started, or Space Chat messages created at
+    /// or after the Unix-ms timestamp.
+    ///
+    /// Credential: Owner or Admin.
+    Export {
+        /// Space to export
+        #[arg(long, value_name = "ID", value_parser = canonical_space)]
+        space: protocol::SpaceId,
+        /// Unix-ms lower bound on Task/Round/Space-Chat timestamps
+        #[arg(long, value_name = "MS")]
+        since: Option<i64>,
+        /// Destination file; an existing file is never overwritten
+        #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        output: String,
+        /// Explicit output format: jsonl or markdown
+        #[arg(long, value_name = "FORMAT", value_parser = tokens(&["jsonl", "markdown"], |raw| matches!(raw, "jsonl" | "markdown").then(|| raw.to_string())))]
+        format: Option<String>,
     },
     /// Create a draft Task, Inbox message, space:<id>, capability:<name>, role:<name>, schedule, credential, webtoken, or password
     ///
@@ -209,6 +332,17 @@ enum Verb {
         #[command(subcommand)]
         command: ChatVerb,
     },
+    /// Test outbound webhook connectivity
+    ///
+    /// webhook test <id> sends one signed `webhook.test` event to the configured webhook
+    /// and reports the target HTTP status code, elapsed latency, and coarse error. It makes
+    /// one attempt with no retries and also works for a disabled entry.
+    ///
+    /// Credential: Admin.
+    Webhook {
+        #[command(subcommand)]
+        command: WebhookVerb,
+    },
     /// Delete space:<id>, prompt:<id>, role:<name>, capability:<name>, or schedule:<id>
     ///
     /// Credential: Admin, or Owner-tier for schedule:<id>.
@@ -226,14 +360,20 @@ enum Verb {
     ///
     /// Credential: Owner or Admin.
     Submit(Box<task::SubmitArgs>),
-    /// Submit up to 100 Tasks from a --file Bundle, or store a Worker credential
+    /// Submit up to 100 Tasks from a JSON/YAML --file Bundle, or store a Worker credential
     ///
-    /// Credential: Owner or Admin for a Bundle; none for import worker.
+    /// Credential: Owner or Admin for a Bundle submission; none for --dry-run or import worker.
     #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
     Import {
-        /// Task Bundle JSON file
+        /// Task Bundle JSON or YAML file
         #[arg(long, required = true)]
         file: Option<String>,
+        /// Template variable KEY=VALUE for {key} and {{key}} placeholders (repeatable)
+        #[arg(long = "var", value_name = "KEY=VALUE")]
+        variables: Vec<String>,
+        /// Validate, expand, and order the Bundle without contacting the Hub
+        #[arg(long)]
+        dry_run: bool,
         /// Key that makes a retried import safe; generated when omitted
         #[arg(long)]
         idempotency_key: Option<String>,
@@ -381,16 +521,19 @@ enum Verb {
         #[arg(long, value_name = "ID", value_parser = task::request_id)]
         request_id: Option<String>,
     },
-    /// Follow the Hub event stream, or wait for Tasks, the fleet, or the Inbox to change
+    /// Follow the Hub event stream, or wait for Tasks, the fleet, the Inbox, or attention to change
     ///
     /// Without targets or a wait condition, follow the Snapshot and event stream until
-    /// --limit events. With up to 64 bare Task IDs, wait until any named Task is finished or
-    /// cancelled, with --until idle until it is actionable idle, with --until settled until a
+    /// --limit events. With up to 64 bare Task IDs, wait until any named Task is terminal
+    /// (finished, failed, or cancelled), with --until idle until it is actionable idle, with --until settled until a
     /// new Round settles, or with --round <n> until that Round is durably settled. With no
-    /// Task IDs, --until idle, --until settled, --until inbox, --until any, or --round <n>
-    /// waits on the visible fleet or Inbox; --after supplies the Inbox cursor for inbox/any
-    /// (Admin and Owner-tier Worker credentials share Inbox visibility).
-    /// --timeout bounds the whole wait and reaching it exits 8.
+    /// Task IDs, --until idle, --until settled, --until inbox, --until any, --until attention,
+    /// or --round <n> waits on the visible fleet, Inbox, or high-signal attention signals;
+    /// --space scopes --until attention Space Chat mention polling; --after supplies the Inbox
+    /// cursor for inbox/any (Admin and Owner-tier Worker credentials share Inbox visibility).
+    /// --after-event resumes the Hub event stream from a previously observed eventSeq for the
+    /// global stream and --until attention, settled, or any; --json events include eventSeq and
+    /// epochId. --timeout bounds the whole wait and reaching it exits 8.
     ///
     /// Credential: Owner or Admin.
     Watch {
@@ -399,12 +542,15 @@ enum Verb {
         /// Events to print before exiting (global stream only)
         #[arg(long, value_name = "N", conflicts_with_all = ["task_ids", "until", "round", "after", "timeout"])]
         limit: Option<usize>,
-        /// Wait for actionable Idle, a Round settlement, an Inbox message, or either wake
+        /// Wait for actionable Idle, a Round settlement, an Inbox message, either wake, or high-signal attention
         #[arg(long, value_name = "CONDITION",
-              value_parser = tokens(&["idle", "settled", "inbox", "any"], |raw| {
-                  matches!(raw, "idle" | "settled" | "inbox" | "any").then(|| raw.to_string())
+              value_parser = tokens(&["idle", "settled", "inbox", "any", "attention"], |raw| {
+                  matches!(raw, "idle" | "settled" | "inbox" | "any" | "attention").then(|| raw.to_string())
               }))]
         until: Option<String>,
+        /// Space whose Space Chat mentions `--until attention` polls (default: all visible Spaces)
+        #[arg(long, value_name = "ID", value_parser = canonical_space)]
+        space: Option<protocol::SpaceId>,
         /// Wait for this Round to be durably settled
         #[arg(long, value_name = "N", conflicts_with = "until",
               value_parser = clap::value_parser!(u32).range(1..))]
@@ -412,15 +558,58 @@ enum Verb {
         /// Inbox cursor to wait after (opaque createdAtMs:messageId cursor)
         #[arg(long, value_name = "CURSOR")]
         after: Option<String>,
+        /// Resume the Hub event stream after this eventSeq (global stream and
+        /// --until attention, settled, or any)
+        #[arg(long, value_name = "SEQ", value_parser = clap::value_parser!(u64))]
+        after_event: Option<u64>,
         /// Whole-wait bound in seconds (targeted, fleet, or Inbox wait only)
         #[arg(long, value_name = "SECONDS",
               value_parser = clap::value_parser!(u64).range(1..=86_400))]
         timeout: Option<u64>,
     },
-    /// Read-only Hub operations overview
+    /// Read-only Hub operations overview, or usage and latency analytics with --usage
+    ///
+    /// --usage reports Task terminal-state counts, total Rounds, token totals and cache hit
+    /// rate, settled-Round duration percentiles, and a per-Worker breakdown. --space and
+    /// --since filter the Task cohort; --since accepts a duration such as 24h or an
+    /// RFC3339 timestamp.
     ///
     /// Credential: Owner or Admin.
-    Stats,
+    Stats {
+        /// Report usage and latency analytics
+        #[arg(long)]
+        usage: bool,
+        /// Restrict analytics to one Space
+        #[arg(long, value_name = "ID", value_parser = canonical_space, requires = "usage")]
+        space: Option<protocol::SpaceId>,
+        /// Lower bound on Task creation time: a positive duration (for example 24h) or an RFC3339 timestamp
+        #[arg(long, value_name = "WHEN", requires = "usage")]
+        since: Option<String>,
+    },
+    /// Search Tasks, Space Chat messages, and Coordinator Documents
+    ///
+    /// Full-text search over Task titles and Results, Space Chat messages, and Coordinator
+    /// Documents, returning highlighted snippets. Results follow existing Space read
+    /// permissions; Document results require the Owner or Admin tier.
+    ///
+    /// Credential: Worker, Owner, or Admin.
+    Search {
+        /// Search query terms
+        #[arg(value_name = "QUERY")]
+        query: String,
+        /// Restrict results to one Space
+        #[arg(long, value_name = "ID", value_parser = canonical_space)]
+        space: Option<protocol::SpaceId>,
+        /// Restrict results to one kind: task, message, or doc
+        #[arg(long, value_parser = tokens(
+            &["task", "message", "doc"],
+            protocol::SearchKind::parse,
+        ))]
+        kind: Option<protocol::SearchKind>,
+        /// Maximum number of results (default 20, maximum 100)
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(1..=100))]
+        limit: Option<u8>,
+    },
     /// Print the complete claim-captured Context as Markdown
     ///
     /// --json prints the structured context object.
@@ -607,6 +796,18 @@ enum ChatVerb {
 }
 
 #[derive(Subcommand)]
+enum WebhookVerb {
+    /// Send one `webhook.test` event to the configured webhook and report the outcome
+    ///
+    /// Credential: Admin.
+    Test {
+        /// Webhook id declared in hub.yaml
+        #[arg(value_parser = webhook_id)]
+        id: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum ImportWorker {
     /// Store a complete Worker credential document
     ///
@@ -646,6 +847,20 @@ fn direction(raw: &str) -> Option<TaskTreeDirection> {
         "descendants" => Some(TaskTreeDirection::Descendants),
         _ => None,
     }
+}
+
+fn completion_shell(raw: &str) -> Option<CompletionShell> {
+    match raw {
+        "bash" => Some(CompletionShell::Bash),
+        "zsh" => Some(CompletionShell::Zsh),
+        "fish" => Some(CompletionShell::Fish),
+        _ => None,
+    }
+}
+
+/// The complete clap command definition, used to generate shell completions.
+pub fn command() -> clap::Command {
+    Cli::command()
 }
 
 /// A parse failure plus whether `--json` was requested, which selects the error format.
@@ -689,6 +904,10 @@ pub fn parse_args(args: &[String]) -> Result<ParsedCli, ParseFailure> {
                 json: cli.json,
             }),
         },
+        Err(error) if error.kind() == clap::error::ErrorKind::DisplayVersion => Ok(ParsedCli {
+            json: args.iter().any(|arg| arg == "--json"),
+            command: Command::Version,
+        }),
         Err(error) if !error.use_stderr() => Ok(ParsedCli {
             json: false,
             command: Command::Help(error.render().to_string()),

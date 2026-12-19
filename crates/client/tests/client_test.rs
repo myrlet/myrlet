@@ -62,7 +62,7 @@ fn task_record() -> Value {
         "activityCount": 0,
         "run": null,
         "subtree": { "total": 1, "draft": 0, "held": 1, "queued": 0, "starting": 0, "running": 0,
-                     "idle": 0, "closing": 0, "finished": 0, "cancelled": 0 }
+                     "idle": 0, "closing": 0, "finished": 0, "failed":0, "cancelled": 0 }
     })
 }
 
@@ -81,6 +81,24 @@ async fn health_and_snapshot_match_the_contract() {
 
     let snapshot = client.snapshot().await.unwrap();
     assert_eq!(snapshot.total_tasks, 0);
+}
+
+#[tokio::test]
+async fn health_probe_reports_latency_and_the_hub_date_header() {
+    let app = Router::new().route(
+        "/v1/health",
+        get(|| async {
+            (
+                [(axum::http::header::DATE, "Sat, 19 Dec 2026 14:28:17 GMT")],
+                Json(json!({ "status": "ok" })),
+            )
+        }),
+    );
+    let client = Client::new(spawn(app).await, "").unwrap();
+    let probe = client.health_probe().await.unwrap();
+    assert_eq!(probe.status, "ok");
+    assert_eq!(probe.server_time_ms, Some(1_797_690_497_000));
+    assert!(probe.latency_ms < 10_000, "{}", probe.latency_ms);
 }
 
 #[derive(Clone, Default)]
@@ -210,7 +228,7 @@ async fn events(State(seen): State<Seen>, headers: HeaderMap) -> Response {
         .map(str::to_owned);
     *seen.0.lock().unwrap() = last_event_id;
 
-    let data = r#"{"kind":"task.status_changed","createdAtMs":123,"payload":{"title":"héllo ✓"}}"#;
+    let data = r#"{"kind":"task.status_changed","createdAtMs":123,"payload":{"title":"héllo ✓"},"eventSeq":7,"epochId":"epoch-1"}"#;
     let body = format!("id: 43\nevent: task.status_changed\ndata: {data}\n\n").into_bytes();
     // Split inside a multi-byte UTF-8 character so chunks never align to char boundaries.
     let split = body.iter().position(|byte| *byte == 0xc3).unwrap() + 1;
@@ -239,7 +257,7 @@ async fn open_events_streams_fragmented_utf8_without_a_cursor() {
         .with_state(seen.clone());
     let client = Client::new(spawn(app).await, "admin-token").unwrap();
 
-    let mut stream = client.open_events().await.unwrap();
+    let mut stream = client.open_events(None, None).await.unwrap();
     let event = stream.next().await.unwrap().unwrap();
     assert_eq!(event.kind, "task.status_changed");
     assert_eq!(event.payload["title"], "héllo ✓");
@@ -255,7 +273,7 @@ async fn a_single_chunk_with_many_events_is_not_rejected() {
             let mut body = String::new();
             for seq in 1..=300u64 {
                 let data = format!(
-                    r#"{{"kind":"task.status_changed","createdAtMs":{seq},"payload":{{}}}}"#
+                    r#"{{"kind":"task.status_changed","createdAtMs":{seq},"payload":{{}},"eventSeq":{seq},"epochId":"epoch-1"}}"#
                 );
                 body.push_str(&format!(
                     "id: {seq}\nevent: task.status_changed\ndata: {data}\n\n"
@@ -273,7 +291,7 @@ async fn a_single_chunk_with_many_events_is_not_rejected() {
     );
     let client = Client::new(spawn(app).await, "admin-token").unwrap();
 
-    let mut stream = client.open_events().await.unwrap();
+    let mut stream = client.open_events(None, None).await.unwrap();
     let mut count = 0;
     while let Some(item) = stream.next().await {
         item.expect("a large single chunk must stream without a frame-count cap");
@@ -554,6 +572,7 @@ async fn valid_ids_and_capability_names_still_reach_the_hub() {
                         "revoked": false,
                         "approval": "approved",
                         "permissionTier": "owner",
+                        "draining": false,
                         "lastSeenAtMs": 1,
                         "activeTasks": 0,
                         "inventory": null,
@@ -736,7 +755,8 @@ async fn worker_update_and_capabilities_use_the_contract_routes() {
                     Json(json!({
                         "workerId": "0000000000000000",
                         "permissionTier": "owner",
-                        "name": "builder"
+                        "name": "builder",
+                        "draining": false
                     }))
                 },
             ),
@@ -775,6 +795,7 @@ async fn worker_update_and_capabilities_use_the_contract_routes() {
             &WorkerUpdateRequest {
                 permission_tier: Some(PermissionTier::Owner),
                 name: Some("builder".into()),
+                draining: Some(true),
             },
         )
         .await
@@ -787,6 +808,7 @@ async fn worker_update_and_capabilities_use_the_contract_routes() {
     let body: Value = serde_json::from_str(recorded.2.as_deref().unwrap()).unwrap();
     assert_eq!(body["permissionTier"], "owner");
     assert_eq!(body["name"], "builder");
+    assert_eq!(body["draining"], true);
     assert!(body.get("roles").is_none());
 
     let list = client.list_capabilities().await.unwrap();
@@ -848,7 +870,7 @@ async fn list_tasks_builds_a_filtered_cursor_query_and_reads_stats() {
                     "generatedAtMs": 1,
                     "workers": { "online": 1, "offline": 0, "pendingApproval": 0 },
                     "tasks": { "draft": 0, "held": 0, "queued": 1, "starting": 0, "running": 0,
-                               "idle": 0, "closing": 0, "finished": 0, "cancelled": 0 },
+                               "idle": 0, "closing": 0, "finished": 0, "failed":0, "cancelled": 0 },
                     "totals": { "tasks": 1 },
                     "queued": { "count": 1, "oldestQueuedForMs": 100, "dependencyReady": 1 }
                 }))
@@ -1046,7 +1068,10 @@ async fn sse_stream_transport_errors_never_echo_the_request_url() {
         let _ = stream.shutdown().await;
     });
     let client = Client::new(format!("http://{address}"), "secret-token").unwrap();
-    let mut stream = client.open_events().await.expect("SSE handshake succeeds");
+    let mut stream = client
+        .open_events(None, None)
+        .await
+        .expect("SSE handshake succeeds");
     let error = stream
         .next()
         .await

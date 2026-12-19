@@ -82,6 +82,8 @@ struct InFlight {
     timed_out: bool,
     /// Native consumption evidence arrived before this operation's acceptance response.
     consumed: bool,
+    /// Awaiting a staged write's response before the actual prompt frame is written.
+    staged: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -482,6 +484,7 @@ impl Machine {
                 purpose,
                 timed_out: false,
                 consumed: false,
+                staged: false,
             },
         );
         self.out.push(Action::Native { op, command });

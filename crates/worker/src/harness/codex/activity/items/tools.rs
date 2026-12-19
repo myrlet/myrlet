@@ -3,16 +3,23 @@
 use protocol as p;
 use serde_json::{Map, Value};
 
-use crate::activity::{bounded, first_string, string_field, ActivityEvent};
-
-const MAX_TOOL_OUTPUT_BYTES: usize = 64 * 1024;
+use crate::activity::{
+    first_string, input_value, string_field, text_content, ActivityEvent, ActivityStatus,
+};
 
 /// Item types that keep open/terminal correlation across `item/started`, progress and
 /// `item/completed` observations.
 pub(super) fn is_tool_item(kind: &str) -> bool {
     matches!(
         kind,
-        "commandExecution" | "fileChange" | "mcpToolCall" | "webSearch"
+        "commandExecution"
+            | "fileChange"
+            | "mcpToolCall"
+            | "webSearch"
+            | "collabAgentToolCall"
+            | "dynamicToolCall"
+            | "functionCallOutput"
+            | "imageGeneration"
     )
 }
 
@@ -98,7 +105,7 @@ pub(super) fn mcp_tool_output(item: &Map<String, Value>) -> Option<String> {
         (None, Some(error)) => error,
         (None, None) => return None,
     };
-    Some(bounded(text, MAX_TOOL_OUTPUT_BYTES))
+    Some(text)
 }
 
 /// Extract only display-safe text blocks from MCP `result.content`; binary/image/resource
@@ -135,5 +142,95 @@ fn mcp_error_text(item: &Map<String, Value>) -> Option<String> {
         Value::String(message) => Some(message.clone()),
         Value::Object(error) => string_field(error, "message").map(str::to_owned),
         _ => None,
+    }
+}
+
+pub(super) fn collab_agent_tool_data(
+    item: &Map<String, Value>,
+    status: ActivityStatus,
+    previous: Option<&p::ToolCallData>,
+    category: p::ToolCallCategory,
+) -> p::ToolCallData {
+    let name = first_string(item, &["tool"]).unwrap_or_else(|| "collabAgentToolCall".to_owned());
+    let input = item
+        .get("receiverThreadIds")
+        .map(|ids| serde_json::json!({"receiverThreadIds": ids}));
+    let is_error = match string_field(item, "status") {
+        Some("failed") => Some(true),
+        Some("completed") => Some(false),
+        _ => None,
+    };
+    p::ToolCallData {
+        status,
+        duration_ms: None,
+        is_error,
+        progress: previous.and_then(|data| data.progress.clone()),
+        name,
+        category: Some(category),
+        input,
+        output: None,
+        truncated: None,
+        original_bytes: None,
+    }
+}
+
+pub(super) fn dynamic_tool_data(
+    item: &Map<String, Value>,
+    status: ActivityStatus,
+    terminal: bool,
+    previous: Option<&p::ToolCallData>,
+    category: p::ToolCallCategory,
+) -> p::ToolCallData {
+    let tool = first_string(item, &["tool"]).unwrap_or_else(|| "dynamicToolCall".to_owned());
+    let name = first_string(item, &["namespace"])
+        .map(|namespace| format!("{namespace}/{tool}"))
+        .unwrap_or(tool);
+    let input = item
+        .get("arguments")
+        .and_then(|arguments| input_value(Some(arguments)));
+    let output = terminal
+        .then(|| item.get("contentItems").and_then(text_content))
+        .flatten();
+    let is_error = match item.get("success").and_then(Value::as_bool) {
+        Some(true) => Some(false),
+        Some(false) => Some(true),
+        None => match string_field(item, "status") {
+            Some("failed") => Some(true),
+            Some("completed") => Some(false),
+            _ => None,
+        },
+    };
+    p::ToolCallData {
+        status,
+        duration_ms: item.get("durationMs").and_then(Value::as_u64),
+        is_error,
+        progress: previous.and_then(|data| data.progress.clone()),
+        name,
+        category: Some(category),
+        input,
+        output,
+        truncated: None,
+        original_bytes: None,
+    }
+}
+
+pub(super) fn function_call_output_data(
+    item: &Map<String, Value>,
+    status: ActivityStatus,
+    previous: Option<&p::ToolCallData>,
+    category: p::ToolCallCategory,
+) -> p::ToolCallData {
+    let name = first_string(item, &["name"]).unwrap_or_else(|| "function_call_output".to_owned());
+    p::ToolCallData {
+        status,
+        duration_ms: None,
+        is_error: None,
+        progress: previous.and_then(|data| data.progress.clone()),
+        name,
+        category: Some(category),
+        input: None,
+        output: item.get("output").and_then(text_content),
+        truncated: None,
+        original_bytes: None,
     }
 }

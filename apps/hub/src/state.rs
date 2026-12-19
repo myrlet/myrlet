@@ -13,10 +13,13 @@ use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, Notify, Semaphore};
 
 use protocol::HubEventEnvelope;
 
+use crate::event_stream::EventBroadcaster;
+
 use crate::chat_rate::ChatRateLimiter;
 use crate::config::{HubConfig, MAX_CONCURRENT_REQUESTS, MAX_CONCURRENT_WEB_LOGINS};
 use crate::control_relay::{ControlGuard, ControlRelay, ControlWaiter};
 use crate::wakeup::WakeupSignals;
+use crate::webhooks::{WebhookEvent, Webhooks};
 
 /// Outbound frame queue depth of one live Worker session.
 pub const CONNECTION_QUEUE: usize = 256;
@@ -76,8 +79,8 @@ pub struct HubState {
     pub store: Arc<HubStore>,
     /// The concrete origin this Hub is reached at. Never secret.
     pub public_origin: String,
-    /// Slow subscribers reconnect and refresh after overflowing this bounded ring.
-    pub events_tx: tokio::sync::broadcast::Sender<HubEventEnvelope>,
+    /// Monotonic positioned events with the bounded replay ring and live fan-out.
+    pub events: Arc<EventBroadcaster>,
     connections: Arc<RwLock<HashMap<WorkerId, LiveWorker>>>,
     /// One fence per Worker, created on first use and retained for the process lifetime so
     /// a frame and a concurrent `register_connection` always contend on the same lock.
@@ -105,6 +108,8 @@ pub struct HubState {
     pub control: Arc<ControlRelay>,
     /// Lightweight in-memory task-to-task Space Chat anti-ping-pong guard.
     pub(crate) chat_rate: Arc<ChatRateLimiter>,
+    /// Outbound webhook dispatcher; the queue is in memory only and delivery is best-effort.
+    pub(crate) webhooks: Arc<Webhooks>,
     /// Latest in-memory resource-metric snapshot per connected Worker; never persisted.
     pub metrics: Arc<store::metrics::MetricSnapshots>,
     /// Latest connection-local set of Task IDs the Worker still holds a usable interactive
@@ -124,11 +129,11 @@ pub struct ConnectionPresence {
 impl HubState {
     /// Build the shared state. Admin credentials live in the store, never in this struct.
     pub fn new(config: HubConfig, store: Arc<HubStore>) -> Self {
-        let (events_tx, _) = tokio::sync::broadcast::channel(128);
+        let webhooks = Arc::new(Webhooks::new(config.webhooks.clone()));
         Self {
             store,
             public_origin: format!("http://{}", config.bind_addr),
-            events_tx,
+            events: Arc::new(EventBroadcaster::new()),
             connections: Arc::default(),
             fences: Arc::default(),
             inbox_gates: Arc::default(),
@@ -145,6 +150,7 @@ impl HubState {
                 CONTROL_REPLY_TIMEOUT_MS,
             ))),
             chat_rate: Arc::new(ChatRateLimiter::default()),
+            webhooks,
             live_presence: Arc::default(),
             metrics: Arc::default(),
         }
@@ -155,8 +161,76 @@ impl HubState {
     }
     pub fn publish_events(&self, events: impl IntoIterator<Item = HubEventEnvelope>) {
         for event in events {
-            let _ = self.events_tx.send(event);
+            self.note_queue_order_change(&event);
+            self.notify_webhook_from_envelope(&event);
+            self.events.publish(event);
         }
+    }
+
+    /// A created, queued, or edited Task may have entered the claim order or moved within it.
+    /// The wakeup loop records its ID and rewinds its scan cursor if the Task now sorts at or
+    /// before that cursor, so a new or reprioritized higher-priority Task is not delayed
+    /// behind the rest of the sweep.
+    fn note_queue_order_change(&self, event: &HubEventEnvelope) {
+        if !matches!(
+            event.kind.as_str(),
+            store::tasks::EVENT_TASK_CREATED
+                | store::tasks::EVENT_TASK_QUEUED
+                | store::tasks::EVENT_TASK_UPDATED
+        ) {
+            return;
+        }
+        let Some(task_id) = event
+            .payload
+            .get("taskId")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|raw| TaskId::new(raw).ok())
+        else {
+            return;
+        };
+        crate::wakeup::queued_task_changed(self, task_id);
+    }
+
+    /// Forward one committed invalidation to the webhook dispatcher when it proves a
+    /// high-signal event. The SSE invalidation payloads are the committed facts, so the
+    /// mapping is derived from them instead of adding a second emission point.
+    fn notify_webhook_from_envelope(&self, event: &HubEventEnvelope) {
+        let payload = &event.payload;
+        let field = |name: &str| payload.get(name).and_then(serde_json::Value::as_str);
+        match event.kind.as_str() {
+            store::tasks::EVENT_TASK_LIFECYCLE
+                if field("status") == Some("failed")
+                    && payload
+                        .get("enteredFailed")
+                        .and_then(serde_json::Value::as_bool)
+                        == Some(true) =>
+            {
+                if let Some(task_id) = field("taskId") {
+                    self.notify_webhook(
+                        WebhookEvent::TaskFailed,
+                        serde_json::json!({
+                            "taskId": task_id,
+                        }),
+                    );
+                }
+            }
+            store::workers::EVENT_WORKER_PAIRED if field("approval") == Some("pending") => {
+                if let Some(worker_id) = field("workerId") {
+                    self.notify_webhook(
+                        WebhookEvent::WorkerPendingApproval,
+                        serde_json::json!({
+                            "workerId": worker_id,
+                        }),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Enqueue one high-signal webhook event without blocking the caller.
+    pub(crate) fn notify_webhook(&self, event: WebhookEvent, data: serde_json::Value) {
+        self.webhooks.notify(event, data);
     }
 
     /// Live Worker IDs, used to derive connectivity.
@@ -396,7 +470,7 @@ impl HubState {
     /// Publish one presence invalidation. It is a hint to refresh fleet and Task detail; the
     /// payload carries only connectivity and proves nothing about execution.
     fn publish_presence(&self, worker_id: &WorkerId, online: bool) {
-        let _ = self.events_tx.send(protocol::HubEventEnvelope {
+        self.events.publish(HubEventEnvelope {
             kind: EVENT_WORKER_PRESENCE.to_owned(),
             created_at_ms: now_ms(),
             payload: serde_json::json!({
@@ -404,6 +478,16 @@ impl HubState {
                 "online": online,
             }),
         });
+        // A graceful Hub shutdown disconnects every online Worker; that planned loss of
+        // presence is not the worker.offline anomaly an operator wants to page on.
+        if !online && !self.is_shutting_down() {
+            self.notify_webhook(
+                WebhookEvent::WorkerOffline,
+                serde_json::json!({
+                    "workerId": worker_id.as_str(),
+                }),
+            );
+        }
     }
 
     /// Run `f` while holding the per-Worker fence and confirming `connection_id` is still
@@ -582,6 +666,8 @@ mod tests {
             home: MyrletHome::resolve(Some(home.path())).unwrap(),
             shutdown_timeout_ms: 1_000,
             ui_enabled: false,
+            archive_retention_days: None,
+            webhooks: Vec::new(),
         };
         let state = HubState::new(config, Arc::new(HubStore::open_in_memory().unwrap()));
         (home, state)

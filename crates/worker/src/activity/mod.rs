@@ -14,8 +14,38 @@ pub use protocol::{ActivityStatus, RunEndOutcome};
 
 use crate::HarnessKind;
 
+pub(crate) mod category;
 pub(crate) mod tail;
 pub(crate) mod time;
+
+/// One Round's accumulated completed tool-call observations: observed duration sum,
+/// completed call count, and completed error count. Unknown durations contribute nothing;
+/// the caller clamps the duration to the Round's observed duration.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RoundToolMetrics {
+    pub duration_ms: u64,
+    pub call_count: u64,
+    pub error_count: u64,
+}
+
+impl RoundToolMetrics {
+    /// Clamp the observed duration sum to the settled Round's duration, so concurrent or
+    /// overlapping tool calls never attribute more than the Round itself.
+    pub fn clamp_duration_to(self, round_duration_ms: u64) -> Self {
+        Self {
+            duration_ms: self.duration_ms.min(round_duration_ms),
+            ..self
+        }
+    }
+}
+
+/// Nonnegative source-time difference in milliseconds, when both endpoints are known.
+pub(crate) fn elapsed_ms(start: Option<i64>, end: Option<i64>) -> Option<u64> {
+    let (Some(start), Some(end)) = (start, end) else {
+        return None;
+    };
+    (end >= start).then(|| u64::try_from(end - start).unwrap_or(u64::MAX))
+}
 
 /// One normalized observation from a Harness stream, before `seq` assignment.
 ///
@@ -82,6 +112,7 @@ pub enum Inner {
     Claude(crate::harness::claude::activity::ClaudeParser),
     Codex(crate::harness::codex::activity::CodexParser),
     Pi(crate::harness::pi::activity::PiParser),
+    Acp(crate::harness::acp::activity::AcpParser),
 }
 
 /// Incremental parser for one Harness stream. Feed it one line at a time; it returns the
@@ -97,6 +128,9 @@ fn parser_for(kind: crate::harness::HarnessKind) -> Inner {
             Inner::Codex(crate::harness::codex::activity::CodexParser::new())
         }
         crate::harness::HarnessKind::Pi => Inner::Pi(crate::harness::pi::activity::PiParser::new()),
+        crate::harness::HarnessKind::Acp => {
+            Inner::Acp(crate::harness::acp::activity::AcpParser::new())
+        }
     }
 }
 
@@ -118,7 +152,25 @@ impl ActivityParser {
     /// stay ungrouped until the active turn completes and a new one is registered. No counter
     /// is reset and no event is replayed.
     pub fn restored(kind: HarnessKind, facts: RunFacts) -> Self {
-        Self::from_facts(kind, facts, true)
+        Self::restored_with(kind, facts, None)
+    }
+
+    /// Restore persisted parser phase in addition to the run facts. Currently only ACP
+    /// carries phase (load-replay gate and bounded stream identity); other Harnesses ignore it.
+    pub fn restored_with(kind: HarnessKind, facts: RunFacts, state: Option<&Value>) -> Self {
+        let mut parser = Self::from_facts(kind, facts, true);
+        if let (Inner::Acp(inner), Some(state)) = (&mut parser.inner, state) {
+            inner.restore(state);
+        }
+        parser
+    }
+
+    /// Parser phase to persist in the Activity checkpoint, when the parser needs it.
+    pub fn state(&self) -> Option<Value> {
+        match &self.inner {
+            Inner::Acp(inner) => Some(inner.snapshot()),
+            _ => None,
+        }
     }
 
     fn from_facts(kind: HarnessKind, facts: RunFacts, restored: bool) -> Self {
@@ -146,7 +198,12 @@ impl ActivityParser {
             Inner::Claude(parser) => parser.push(&value, &mut self.facts, &mut out),
             Inner::Codex(parser) => parser.push(&value, &mut self.facts, &mut out),
             Inner::Pi(parser) => parser.push(&value, &mut self.facts, &mut out),
+            Inner::Acp(parser) => parser.push(&value, &mut self.facts, &mut out),
         }
+        // Bare per-LLM-step Turn start/end pairs carry no lifecycle state change; keep the
+        // timeline round-level without inflating `task_activity`. Substantive boundaries
+        // (Session, Agent, settled, or abnormal/aborted/retrying Turn ends) remain.
+        out.retain(|event| !event.data.is_plain_step_boundary());
         out
     }
 
@@ -160,6 +217,7 @@ impl ActivityParser {
             Inner::Claude(parser) => parser.finish(&mut self.facts),
             Inner::Codex(parser) => parser.finish(&mut self.facts),
             Inner::Pi(parser) => parser.finish(&mut self.facts),
+            Inner::Acp(parser) => parser.finish(&mut self.facts),
         }
     }
 
@@ -286,7 +344,13 @@ pub(crate) fn notification_event(data: protocol::NotificationData) -> ActivityEv
 }
 
 /// A command item. `output` is the combined stream when separate ones are unavailable.
-pub(crate) fn tool_call_event(key: Option<String>, data: protocol::ToolCallData) -> ActivityEvent {
+/// The output preview is bounded here at Worker emission; the Hub repeats the guardrail
+/// before persistence so an older or buggy Worker cannot bypass it.
+pub(crate) fn tool_call_event(
+    key: Option<String>,
+    mut data: protocol::ToolCallData,
+) -> ActivityEvent {
+    data.bound_output_preview();
     let mut event = ActivityEvent::new(protocol::ActivityData::ToolCall(data));
     event.key = key;
     event

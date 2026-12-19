@@ -1,0 +1,810 @@
+//! `myrlet mcp`: stdio JSON-RPC frames, tool schemas, and client-backed tool calls.
+
+use std::collections::BTreeSet;
+use std::process::{ExitStatus, Stdio};
+use std::time::{Duration, Instant};
+
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
+
+use crate::support::*;
+
+const TASK_ID: &str = "R1DX502S605EFK24";
+const DEPENDENCY_ID: &str = "VDEF9MW1430B91M0";
+const MESSAGE_ID: &str = "msg_0123456789abcdef0123456789abcdef";
+
+struct McpSession {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+    stderr: ChildStderr,
+}
+
+impl McpSession {
+    async fn start(url: &str) -> Self {
+        Self::start_with_env(url, &[]).await
+    }
+
+    async fn start_with_env(url: &str, extras: &[(&str, &str)]) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_myrlet"));
+        command
+            .arg("mcp")
+            .env("MYRLET_HUB_URL", url)
+            .env("MYRLET_ADMIN_TOKEN", "admin-token")
+            .env_remove("MYRLET_CREDENTIAL_MODE")
+            .env_remove("MYRLET_HOME")
+            .env_remove("MYRLET_HUB_CA_FILE");
+        for (key, value) in extras {
+            command.env(key, value);
+        }
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("spawn myrlet mcp");
+        let stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let stderr = child.stderr.take().unwrap();
+        Self {
+            child,
+            stdin,
+            stdout,
+            stderr,
+        }
+    }
+
+    async fn send(&mut self, value: &Value) {
+        let mut line = serde_json::to_string(value).unwrap();
+        line.push('\n');
+        self.stdin.write_all(line.as_bytes()).await.unwrap();
+        self.stdin.flush().await.unwrap();
+    }
+
+    async fn send_raw(&mut self, line: &str) {
+        self.stdin.write_all(line.as_bytes()).await.unwrap();
+        self.stdin.flush().await.unwrap();
+    }
+
+    async fn recv(&mut self) -> Value {
+        let mut line = String::new();
+        let read = tokio::time::timeout(Duration::from_secs(10), self.stdout.read_line(&mut line))
+            .await
+            .expect("timed out waiting for an MCP response");
+        assert!(read.unwrap() > 0, "myrlet mcp closed stdout unexpectedly");
+        serde_json::from_str(&line)
+            .unwrap_or_else(|error| panic!("stdout line is not JSON ({error}): {line:?}"))
+    }
+
+    async fn request(&mut self, id: Value, method: &str, params: Option<Value>) -> Value {
+        let mut request = json!({ "jsonrpc": "2.0", "id": id, "method": method });
+        if let Some(params) = params {
+            request["params"] = params;
+        }
+        self.send(&request).await;
+        self.recv().await
+    }
+
+    async fn notify(&mut self, method: &str) {
+        self.send(&json!({ "jsonrpc": "2.0", "method": method }))
+            .await;
+    }
+
+    async fn notify_with_params(&mut self, method: &str, params: Value) {
+        self.send(&json!({ "jsonrpc": "2.0", "method": method, "params": params }))
+            .await;
+    }
+
+    async fn initialize(&mut self) -> Value {
+        let response = self
+            .request(
+                json!(1),
+                "initialize",
+                Some(json!({
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "clientInfo": { "name": "myrlet-test", "version": "1" }
+                })),
+            )
+            .await;
+        self.notify("notifications/initialized").await;
+        response
+    }
+
+    async fn call(&mut self, id: Value, name: &str, arguments: Value) -> Value {
+        self.request(
+            id,
+            "tools/call",
+            Some(json!({ "name": name, "arguments": arguments })),
+        )
+        .await
+    }
+
+    async fn finish(mut self) -> (ExitStatus, String) {
+        drop(self.stdin);
+        let status = tokio::time::timeout(Duration::from_secs(10), self.child.wait())
+            .await
+            .expect("timed out waiting for myrlet mcp to exit")
+            .unwrap();
+        let mut extra_stdout = String::new();
+        let _ = self.stdout.read_to_string(&mut extra_stdout).await;
+        assert!(
+            extra_stdout.is_empty(),
+            "unexpected extra stdout after responses: {extra_stdout:?}"
+        );
+        let mut stderr = String::new();
+        self.stderr.read_to_string(&mut stderr).await.unwrap();
+        (status, stderr)
+    }
+}
+
+fn assert_tool_ok(response: &Value) -> Value {
+    assert!(
+        response.get("error").is_none(),
+        "unexpected JSON-RPC error: {response}"
+    );
+    let result = &response["result"];
+    assert_ne!(result["isError"], json!(true), "tool failed: {result}");
+    let text = result["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("tool result has no text content: {result}"));
+    serde_json::from_str(text)
+        .unwrap_or_else(|error| panic!("tool result text is not JSON ({error}): {text:?}"))
+}
+
+fn assert_tool_error(response: &Value) -> String {
+    assert!(
+        response.get("error").is_none(),
+        "tool failures must use result.isError, got: {response}"
+    );
+    let result = &response["result"];
+    assert_eq!(
+        result["isError"],
+        json!(true),
+        "expected tool error: {result}"
+    );
+    result["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("tool error has no text content: {result}"))
+        .to_owned()
+}
+
+#[tokio::test]
+async fn mcp_initialize_lists_tools_and_reports_protocol_and_hub_errors() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let mut mcp = McpSession::start(&url).await;
+
+    let init = mcp.initialize().await;
+    assert_eq!(init["id"], 1);
+    assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
+    assert_eq!(init["result"]["serverInfo"]["name"], "myrlet");
+    assert!(init["result"]["capabilities"]["tools"].is_object());
+
+    // The initialized notification emitted no response; ping answers with its own id.
+    let pong = mcp.request(json!("ping-2"), "ping", None).await;
+    assert_eq!(pong["id"], "ping-2");
+    assert_eq!(pong["result"], json!({}));
+
+    // The negotiated 2025-03-26 protocol requires receiving JSON-RPC batches.
+    mcp.send(&json!([
+        { "jsonrpc": "2.0", "id": "batch-ping", "method": "ping" },
+        { "jsonrpc": "2.0", "method": "notifications/initialized" },
+        { "jsonrpc": "2.0", "id": "batch-tools", "method": "tools/list" }
+    ]))
+    .await;
+    let batch = mcp.recv().await;
+    let batch = batch
+        .as_array()
+        .expect("batch must answer with a JSON array");
+    assert_eq!(batch.len(), 2, "{batch:?}");
+    assert_eq!(batch[0]["id"], "batch-ping");
+    assert_eq!(batch[0]["result"], json!({}));
+    assert_eq!(batch[1]["id"], "batch-tools");
+    assert!(batch[1]["result"]["tools"].is_array());
+
+    let list = mcp.request(json!(3), "tools/list", None).await;
+    let tools = list["result"]["tools"].as_array().unwrap();
+    let names: BTreeSet<&str> = tools
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    let expected: BTreeSet<&str> = [
+        "myrlet_list_tasks",
+        "myrlet_show_task",
+        "myrlet_submit_task",
+        "myrlet_append_task",
+        "myrlet_close_task",
+        "myrlet_cancel_task",
+        "myrlet_retry_task",
+        "myrlet_chat_post",
+        "myrlet_chat_list",
+        "myrlet_list_messages",
+        "myrlet_answer_message",
+        "myrlet_show_doc",
+        "myrlet_update_doc",
+        "myrlet_watch_attention",
+        "myrlet_stats",
+        "myrlet_list_workers",
+        "myrlet_list_roles",
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(names, expected);
+    for tool in tools {
+        assert!(
+            tool["description"]
+                .as_str()
+                .is_some_and(|text| !text.is_empty()),
+            "missing description: {tool}"
+        );
+        assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
+        assert_eq!(tool["inputSchema"]["additionalProperties"], false, "{tool}");
+    }
+
+    let unknown = mcp.call(json!(4), "myrlet_missing", json!({})).await;
+    assert_eq!(unknown["error"]["code"], -32602, "{unknown}");
+    assert!(unknown["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("myrlet_missing"));
+
+    let invalid = mcp
+        .call(json!(5), "myrlet_show_task", json!({ "bogus": true }))
+        .await;
+    let error = assert_tool_error(&invalid);
+    assert!(
+        error.contains("bogus") || error.contains("unknown field"),
+        "{error}"
+    );
+    assert!(
+        hub.all().is_empty(),
+        "invalid arguments must not reach the Hub"
+    );
+
+    hub.missing_tasks
+        .lock()
+        .unwrap()
+        .insert(TASK_ID.to_string());
+    let missing = mcp
+        .call(json!(6), "myrlet_show_task", json!({ "task_id": TASK_ID }))
+        .await;
+    let error = assert_tool_error(&missing);
+    assert!(error.contains("404"), "{error}");
+    assert!(error.contains("no such Task"), "{error}");
+    let request = hub.all().pop().unwrap();
+    assert_eq!(request.authorization.as_deref(), Some("Bearer admin-token"));
+
+    mcp.send_raw("{not json\n").await;
+    let parse_error = mcp.recv().await;
+    assert_eq!(parse_error["error"]["code"], -32700, "{parse_error}");
+    assert!(parse_error["id"].is_null());
+
+    let pong = mcp.request(json!(7), "ping", None).await;
+    assert_eq!(pong["id"], 7);
+
+    let (status, stderr) = mcp.finish().await;
+    assert!(status.success(), "{stderr}");
+    assert!(stderr.contains("myrlet mcp:"), "{stderr}");
+}
+
+#[tokio::test]
+async fn mcp_preserves_worker_credential_mode_without_admin_fallback() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = private_tempdir();
+    let mut mcp = McpSession::start_with_env(
+        &url,
+        &[
+            ("MYRLET_CREDENTIAL_MODE", "worker"),
+            ("MYRLET_HOME", home.path().to_str().unwrap()),
+        ],
+    )
+    .await;
+    let _ = mcp.initialize().await;
+    let response = mcp
+        .call(json!(2), "myrlet_show_task", json!({ "task_id": TASK_ID }))
+        .await;
+    let error = assert_tool_error(&response);
+    assert!(error.contains("MYRLET_CREDENTIAL_MODE=worker"), "{error}");
+    assert!(
+        hub.all().is_empty(),
+        "worker mode must not fall back to the Admin token"
+    );
+    let (status, _stderr) = mcp.finish().await;
+    assert!(status.success());
+}
+
+#[tokio::test]
+async fn mcp_tools_call_the_hub_client_with_existing_auth_and_core_surfaces() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let mut mcp = McpSession::start(&url).await;
+    let _ = mcp.initialize().await;
+
+    let submitted = mcp
+        .call(
+            json!(10),
+            "myrlet_submit_task",
+            json!({
+                "title": "Review PR",
+                "prompt": "Review the change.",
+                "role": "reviewer",
+                "handle": "review-42",
+                "priority": "high",
+                "depends_on": [DEPENDENCY_ID],
+                "space_id": "ops",
+                "capabilities": ["docker"],
+                "preferred_executor_kind": "codex",
+                "completion_policy": "manual",
+                "idempotency_key": "submit-k1"
+            }),
+        )
+        .await;
+    let receipt = assert_tool_ok(&submitted);
+    assert_eq!(receipt["id"], TASK_ID);
+    assert_eq!(receipt["status"], "queued");
+    let request = hub.all().pop().unwrap();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.path, "/v1/tasks");
+    assert_eq!(request.key.as_deref(), Some("submit-k1"));
+    assert_eq!(request.authorization.as_deref(), Some("Bearer admin-token"));
+    assert_eq!(request.body["role"], "reviewer");
+    assert_eq!(request.body["handle"], "review-42");
+    assert_eq!(request.body["priority"], "high");
+    assert_eq!(request.body["spaceId"], "ops");
+    assert_eq!(
+        request.body["dependencies"],
+        json!([{ "taskId": DEPENDENCY_ID, "condition": "finished" }])
+    );
+    assert_eq!(
+        request.body["routing"]["requiredCapabilities"],
+        json!(["docker"])
+    );
+    assert_eq!(request.body["routing"]["preferredExecutorKind"], "codex");
+    assert_eq!(request.body["execution"]["completionPolicy"], "manual");
+    assert!(
+        request.body["execution"].get("preferredModel").is_none(),
+        "omitted role-resolvable fields must stay absent: {}",
+        request.body
+    );
+
+    let page = assert_tool_ok(
+        &mcp.call(
+            json!(11),
+            "myrlet_list_tasks",
+            json!({ "status": "running", "space_id": "ops", "limit": 5 }),
+        )
+        .await,
+    );
+    assert_eq!(page["totalTasks"], 1);
+    let request = hub.all().pop().unwrap();
+    assert_eq!(request.path, "/v1/tasks?status=running&spaceId=ops&limit=5");
+
+    let show = assert_tool_ok(
+        &mcp.call(json!(12), "myrlet_show_task", json!({ "task_id": TASK_ID }))
+            .await,
+    );
+    assert_eq!(show["task"]["id"], TASK_ID);
+    let request = hub.all().pop().unwrap();
+    assert_eq!(request.path, format!("/v1/tasks/{TASK_ID}"));
+
+    let chat = assert_tool_ok(
+        &mcp.call(
+            json!(13),
+            "myrlet_chat_post",
+            json!({
+                "space_id": "myrlet",
+                "message": "@review-a ready",
+                "from_task_id": TASK_ID,
+                "idempotency_key": "chat-k1"
+            }),
+        )
+        .await,
+    );
+    assert_eq!(chat["markdown"], "@review-a ready");
+    let request = hub.all().pop().unwrap();
+    assert_eq!(request.path, "/v1/spaces/myrlet/messages");
+    assert_eq!(request.key.as_deref(), Some("chat-k1"));
+    assert_eq!(request.body["fromTaskId"], TASK_ID);
+    assert_eq!(request.body["markdown"], "@review-a ready");
+
+    let chat_page = assert_tool_ok(
+        &mcp.call(
+            json!(14),
+            "myrlet_chat_list",
+            json!({ "space_id": "myrlet", "limit": 10 }),
+        )
+        .await,
+    );
+    assert_eq!(chat_page["messages"][0]["id"], MESSAGE_ID);
+    let request = hub.all().pop().unwrap();
+    assert_eq!(request.path, "/v1/spaces/myrlet/messages?limit=10");
+
+    let board = assert_tool_ok(
+        &mcp.call(
+            json!(15),
+            "myrlet_show_doc",
+            json!({ "doc_id": "space:myrlet:board" }),
+        )
+        .await,
+    );
+    assert_eq!(board["id"], "space:myrlet:board");
+    let request = hub.all().pop().unwrap();
+    assert_eq!(request.path, "/v1/documents/space:myrlet:board");
+
+    let updated = assert_tool_ok(
+        &mcp.call(
+            json!(16),
+            "myrlet_update_doc",
+            json!({
+                "doc_id": "space:myrlet:board",
+                "markdown": "# Board\n",
+                "expected_revision": 2
+            }),
+        )
+        .await,
+    );
+    assert_eq!(updated["revision"], 3);
+    let request = hub.all().pop().unwrap();
+    assert_eq!(request.method, "PUT");
+    assert_eq!(request.path, "/v1/documents/space:myrlet:board");
+    assert_eq!(
+        request.body,
+        json!({ "markdown": "# Board\n", "expectedRevision": 2 })
+    );
+
+    let inbox = assert_tool_ok(
+        &mcp.call(json!(17), "myrlet_list_messages", json!({ "limit": 5 }))
+            .await,
+    );
+    assert!(inbox["messages"].is_array());
+    let request = hub.all().pop().unwrap();
+    assert_eq!(request.path, "/v1/inbox?limit=5");
+
+    let answered = assert_tool_ok(
+        &mcp.call(
+            json!(18),
+            "myrlet_answer_message",
+            json!({
+                "message_id": MESSAGE_ID,
+                "choice_id": "publish",
+                "idempotency_key": "answer-k1"
+            }),
+        )
+        .await,
+    );
+    assert_eq!(answered["answer"]["choiceId"], "publish");
+    let request = hub.all().pop().unwrap();
+    assert_eq!(request.path, format!("/v1/inbox/{MESSAGE_ID}/answer"));
+    assert_eq!(request.key.as_deref(), Some("answer-k1"));
+    assert_eq!(request.body, json!({ "choiceId": "publish" }));
+
+    let appended = assert_tool_ok(
+        &mcp.call(
+            json!(19),
+            "myrlet_append_task",
+            json!({
+                "task_id": TASK_ID,
+                "message": "also add the regression test",
+                "request_id": "req_mcp_1",
+                "after_round": 2
+            }),
+        )
+        .await,
+    );
+    assert_eq!(appended["outcome"], "accepted");
+    let request = hub.all().pop().unwrap();
+    assert_eq!(request.path, format!("/v1/tasks/{TASK_ID}/control"));
+    assert_eq!(request.body["operation"], "append");
+    assert_eq!(request.body["requestId"], "req_mcp_1");
+    assert_eq!(request.body["afterRound"], 2);
+
+    let closed = assert_tool_ok(
+        &mcp.call(
+            json!(20),
+            "myrlet_close_task",
+            json!({ "task_id": TASK_ID, "request_id": "req_close_1" }),
+        )
+        .await,
+    );
+    assert_eq!(closed["outcome"], "accepted");
+    let request = hub.all().pop().unwrap();
+    assert_eq!(request.body["operation"], "close");
+    assert_eq!(request.body["requestId"], "req_close_1");
+
+    let cancelled = assert_tool_ok(
+        &mcp.call(
+            json!(21),
+            "myrlet_cancel_task",
+            json!({
+                "task_id": TASK_ID,
+                "reason": "stop",
+                "idempotency_key": "cancel-k1"
+            }),
+        )
+        .await,
+    );
+    assert_eq!(cancelled["status"], "cancelled");
+    let request = hub.all().pop().unwrap();
+    assert_eq!(request.path, format!("/v1/tasks/{TASK_ID}/cancel"));
+    assert_eq!(request.key.as_deref(), Some("cancel-k1"));
+    assert_eq!(request.body, json!({ "reason": "stop" }));
+
+    let retried = assert_tool_ok(
+        &mcp.call(
+            json!(22),
+            "myrlet_retry_task",
+            json!({ "task_id": TASK_ID, "idempotency_key": "retry-k1" }),
+        )
+        .await,
+    );
+    assert_eq!(retried["id"], TASK_ID);
+    let retry_create = hub.all().pop().unwrap();
+    assert_eq!(retry_create.method, "POST");
+    assert_eq!(retry_create.path, "/v1/tasks");
+    assert_eq!(retry_create.key.as_deref(), Some("retry-k1"));
+    assert_eq!(retry_create.body["sourceTaskId"], TASK_ID);
+
+    let attention = assert_tool_ok(
+        &mcp.call(
+            json!(23),
+            "myrlet_watch_attention",
+            json!({ "timeout_seconds": 1 }),
+        )
+        .await,
+    );
+    assert!(
+        matches!(attention["outcome"].as_str(), Some("attention" | "timeout")),
+        "{attention}"
+    );
+
+    let stats = assert_tool_ok(&mcp.call(json!(24), "myrlet_stats", json!({})).await);
+    assert_eq!(stats["generatedAtMs"], 100);
+    let request = hub.all().pop().unwrap();
+    assert_eq!(request.path, "/v1/stats");
+
+    let workers = assert_tool_ok(&mcp.call(json!(25), "myrlet_list_workers", json!({})).await);
+    assert_eq!(workers["workers"][0]["workerId"], "0000000000000000");
+    let request = hub.all().pop().unwrap();
+    assert_eq!(request.path, "/v1/workers");
+
+    let roles = assert_tool_ok(&mcp.call(json!(26), "myrlet_list_roles", json!({})).await);
+    assert_eq!(roles["roles"][0]["name"], "reviewer");
+    let request = hub.all().pop().unwrap();
+    assert_eq!(request.path, "/v1/roles");
+
+    let rejected_control = mcp
+        .call(
+            json!(27),
+            "myrlet_append_task",
+            json!({
+                "task_id": TASK_ID,
+                "message": "REJECT",
+                "request_id": "req_reject_mcp"
+            }),
+        )
+        .await;
+    let error = assert_tool_error(&rejected_control);
+    assert!(error.contains("\"outcome\":\"rejected\""), "{error}");
+
+    let bad_args = mcp
+        .call(
+            json!(28),
+            "myrlet_update_doc",
+            json!({
+                "doc_id": "space:myrlet:board",
+                "markdown": "# Board\n",
+                "expected_revision": -1
+            }),
+        )
+        .await;
+    let error = assert_tool_error(&bad_args);
+    assert!(
+        error.contains("expected_revision") || error.contains("invalid value"),
+        "{error}"
+    );
+
+    mcp.send(&json!([
+        {
+            "jsonrpc": "2.0",
+            "id": 40,
+            "method": "tools/call",
+            "params": { "name": "myrlet_stats", "arguments": {} }
+        },
+        { "jsonrpc": "2.0", "id": 41, "method": "ping" }
+    ]))
+    .await;
+    let batch = mcp.recv().await;
+    let batch = batch.as_array().expect("batch response");
+    assert_eq!(batch.len(), 2, "{batch:?}");
+    let stats_result =
+        serde_json::from_str::<Value>(batch[0]["result"]["content"][0]["text"].as_str().unwrap())
+            .unwrap();
+    assert_eq!(stats_result["generatedAtMs"], 100);
+    assert_eq!(batch[1]["id"], 41);
+
+    let (status, stderr) = mcp.finish().await;
+    assert!(status.success(), "{stderr}");
+}
+
+#[tokio::test]
+async fn mcp_keeps_requests_responsive_during_long_watch_and_cancels_it() {
+    let hub = Hub::default();
+    *hub.chat_messages.lock().unwrap() = Some(Vec::new());
+    let url = start(hub.clone()).await;
+    let mut mcp = McpSession::start(&url).await;
+    let _ = mcp.initialize().await;
+
+    let started = Instant::now();
+    mcp.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 30,
+        "method": "tools/call",
+        "params": {
+            "name": "myrlet_watch_attention",
+            "arguments": { "timeout_seconds": 5 }
+        }
+    }))
+    .await;
+
+    let pong = tokio::time::timeout(Duration::from_secs(2), mcp.request(json!(31), "ping", None))
+        .await
+        .expect("ping must not wait for a long watch");
+    assert_eq!(pong["id"], 31);
+
+    let stats = tokio::time::timeout(
+        Duration::from_secs(2),
+        mcp.call(json!(32), "myrlet_stats", json!({})),
+    )
+    .await
+    .expect("other tool calls must not wait for a long watch");
+    let stats = assert_tool_ok(&stats);
+    assert_eq!(stats["generatedAtMs"], 100);
+
+    mcp.notify_with_params(
+        "notifications/cancelled",
+        json!({ "requestId": 30, "reason": "test cancellation" }),
+    )
+    .await;
+    let cancelled = tokio::time::timeout(Duration::from_secs(2), mcp.recv())
+        .await
+        .expect("cancelled watch must return promptly");
+    assert_eq!(cancelled["id"], 30, "{cancelled}");
+    assert_eq!(cancelled["error"]["code"], -32800, "{cancelled}");
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "the 5s watch must have been cancelled"
+    );
+
+    let pong = mcp.request(json!(33), "ping", None).await;
+    assert_eq!(pong["id"], 33);
+    let (status, stderr) = mcp.finish().await;
+    assert!(status.success(), "{stderr}");
+}
+
+#[tokio::test]
+async fn mcp_batch_cancellation_prevents_a_queued_write_from_reaching_the_hub() {
+    let hub = Hub::default();
+    *hub.chat_messages.lock().unwrap() = Some(Vec::new());
+    let url = start(hub.clone()).await;
+    let mut mcp = McpSession::start(&url).await;
+    let _ = mcp.initialize().await;
+
+    mcp.send(&json!([
+        {
+            "jsonrpc": "2.0",
+            "id": 30,
+            "method": "tools/call",
+            "params": {
+                "name": "myrlet_watch_attention",
+                "arguments": { "timeout_seconds": 1 }
+            }
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 31,
+            "method": "tools/call",
+            "params": {
+                "name": "myrlet_cancel_task",
+                "arguments": {
+                    "task_id": TASK_ID,
+                    "reason": "must not write",
+                    "idempotency_key": "withdrawn-31"
+                }
+            }
+        }
+    ]))
+    .await;
+    mcp.notify_with_params(
+        "notifications/cancelled",
+        json!({ "requestId": 31, "reason": "withdraw queued call" }),
+    )
+    .await;
+
+    let response = mcp.recv().await;
+    let batch = response
+        .as_array()
+        .expect("cancelled batch call must keep one aggregate array response");
+    assert_eq!(batch.len(), 2, "{batch:?}");
+    let watcher = batch
+        .iter()
+        .find(|entry| entry["id"] == 30)
+        .expect("id 30 response");
+    assert!(
+        watcher["result"]["content"][0]["text"].is_string(),
+        "{watcher}"
+    );
+    let cancelled = batch
+        .iter()
+        .find(|entry| entry["id"] == 31)
+        .expect("id 31 response");
+    assert_eq!(cancelled["error"]["code"], -32800, "{cancelled}");
+    assert!(
+        hub.all()
+            .iter()
+            .all(|request| !request.path.ends_with("/cancel")),
+        "the withdrawn cancel_task must perform zero Hub writes: {:?}",
+        hub.all()
+    );
+
+    let (status, stderr) = mcp.finish().await;
+    assert!(status.success(), "{stderr}");
+}
+
+#[tokio::test]
+async fn mcp_batch_cancellation_cancels_an_active_standalone_watch() {
+    let hub = Hub::default();
+    *hub.chat_messages.lock().unwrap() = Some(Vec::new());
+    let url = start(hub.clone()).await;
+    let mut mcp = McpSession::start(&url).await;
+    let _ = mcp.initialize().await;
+
+    mcp.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 40,
+        "method": "tools/call",
+        "params": {
+            "name": "myrlet_watch_attention",
+            "arguments": { "timeout_seconds": 5 }
+        }
+    }))
+    .await;
+    // The response to ping guarantees the watch request was admitted before the batch.
+    let pong = mcp.request(json!(42), "ping", None).await;
+    assert_eq!(pong["id"], 42);
+
+    mcp.send(&json!([
+        {
+            "jsonrpc": "2.0",
+            "method": "notifications/cancelled",
+            "params": { "requestId": 40, "reason": "batch cancel" }
+        },
+        { "jsonrpc": "2.0", "id": 41, "method": "ping" }
+    ]))
+    .await;
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut saw_cancel = false;
+    let mut saw_batch = false;
+    while !(saw_cancel && saw_batch) {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let frame = tokio::time::timeout(remaining, mcp.recv())
+            .await
+            .expect("batch cancellation must not wait for the watch timeout");
+        if let Some(batch) = frame.as_array() {
+            assert_eq!(batch.len(), 1, "{batch:?}");
+            assert_eq!(batch[0]["id"], 41, "{batch:?}");
+            assert_eq!(batch[0]["result"], json!({}), "{batch:?}");
+            saw_batch = true;
+        } else {
+            assert_eq!(frame["id"], 40, "{frame}");
+            assert_eq!(frame["error"]["code"], -32800, "{frame}");
+            saw_cancel = true;
+        }
+    }
+
+    let (status, stderr) = mcp.finish().await;
+    assert!(status.success(), "{stderr}");
+}

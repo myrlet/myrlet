@@ -11,6 +11,7 @@
 //! is missing and drain has not won that race; until then it stays droppable.
 
 use std::future::Future;
+use std::io::Read;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -144,7 +145,10 @@ impl RuntimeCore {
             self.retry_committed_admission();
             return;
         }
-        let adapter = self.adapter_for_kind(kind);
+        let selected_key = self.select_executor_key(kind, &task);
+        let adapter = selected_key
+            .as_ref()
+            .and_then(|key| self.adapter_for_key(key));
         let task_dir =
             match blocking::prepare_task_dir(Arc::clone(&self.store), task_id.clone()).await {
                 Ok(dir) => dir,
@@ -155,6 +159,7 @@ impl RuntimeCore {
                 }
             };
         let mut record = LocalTaskRecord::new(task_id.clone(), slot_id, kind, task_dir.clone());
+        record.executor_name = selected_key.as_ref().and_then(|key| key.name.clone());
         record.claim_context_snapshot = Some(context);
         record.task_definition = Some(task.clone());
         let events_path = record.events_path();
@@ -177,17 +182,21 @@ impl RuntimeCore {
         // finds the local Task and cannot launch a second execution.
         self.session.take_pending();
         let Some(adapter) = adapter else {
+            let label = selected_key
+                .as_ref()
+                .map(|key| match &key.name {
+                    Some(name) => format!("{} ({name})", key.kind.as_str()),
+                    None => key.kind.as_str().to_owned(),
+                })
+                .unwrap_or_else(|| kind.as_str().to_owned());
             tracing::warn!(
                 task = %task_id,
-                kind = kind.as_str(),
-                "committed executor kind is absent from the claim-time adapter snapshot"
+                executor = %label,
+                "committed executor is absent from the claim-time adapter snapshot"
             );
             self.record_start_failure(
                 &task_id,
-                format!(
-                    "executor kind {} was not advertised when the claim was sent",
-                    kind.as_str()
-                ),
+                format!("executor {label} was not advertised when the claim was sent"),
             )
             .await;
             return;
@@ -222,17 +231,48 @@ impl RuntimeCore {
 
     /// Persist a post-registration start failure and append the closing lifecycle reports.
     ///
-    /// No Harness received the startup prompt, so no Round began: only Finish is reported,
-    /// which the Hub accepts as a start that never opened a Round. The Slot is released once
-    /// observing the group gone or the Finish acknowledgement lands.
+    /// No Harness received the startup prompt, so no Round began: a zero-round `terminated`
+    /// report carries the readable diagnostic, followed by Finish. The Hub moves the Task to
+    /// terminal `failed`; the Slot is released once observing the group gone or the Finish
+    /// acknowledgement lands.
     pub(super) async fn record_start_failure(&self, task_id: &TaskId, message: String) {
+        self.record_start_outcome(task_id, message, true).await;
+    }
+
+    /// Persist the end of a spawned process that failed during native Session open. Only an
+    /// authoritative abnormal natural exit (`terminated` with unsuccessful status) becomes a
+    /// zero-round `terminated`; clean exits and timeouts finish through the ordinary path.
+    pub(super) async fn record_started_end(
+        &self,
+        task_id: &TaskId,
+        message: String,
+        reason: protocol::RoundEndReason,
+        exit_success: Option<bool>,
+    ) {
+        let failed = reason == protocol::RoundEndReason::Terminated && exit_success == Some(false);
+        self.record_start_outcome(task_id, message, failed).await;
+    }
+
+    async fn record_start_outcome(&self, task_id: &TaskId, message: String, failed: bool) {
+        let diagnostic = failed.then(|| {
+            self.store
+                .get(task_id)
+                .map(|record| failure_diagnostic(&record, Some(&message)))
+                .unwrap_or_else(|| bounded_head(&message, protocol::MAX_FAILURE_DIAGNOSTIC_BYTES))
+        });
+        let now = crate::now_ms();
         match blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
             record.submit_error = Some(message);
-            record.mark_finish_pending_at(crate::now_ms());
+            record.mark_finish_pending_at(now);
             record.group_observed_gone = true;
+            if let Some(diagnostic) = diagnostic {
+                record
+                    .lifecycle
+                    .enqueue(protocol::LifecycleEvent::Terminated { diagnostic }, now);
+            }
             record
                 .lifecycle
-                .enqueue(protocol::LifecycleEvent::Finish, crate::now_ms());
+                .enqueue(protocol::LifecycleEvent::Finish, now);
         })
         .await
         {
@@ -268,4 +308,48 @@ impl RuntimeCore {
         }
         slot_ids.into_iter().find(|id| !occupied.contains(id))
     }
+}
+
+/// Build a bounded readable failure diagnostic from the Harness stderr head and a local
+/// observation. Stderr is primary; the local message is appended when room remains.
+pub(super) fn failure_diagnostic(record: &LocalTaskRecord, message: Option<&str>) -> String {
+    let stderr = stderr_head(record).unwrap_or_default();
+    let message = message.unwrap_or("").trim();
+    let mut diagnostic = String::new();
+    if !stderr.is_empty() {
+        diagnostic.push_str(&stderr);
+        if !message.is_empty() {
+            diagnostic.push_str("\n\n");
+            diagnostic.push_str(message);
+        }
+    } else if !message.is_empty() {
+        diagnostic.push_str(message);
+    } else {
+        diagnostic.push_str("the Harness exited abnormally before Round 1 started");
+    }
+    bounded_head(&diagnostic, protocol::MAX_FAILURE_DIAGNOSTIC_BYTES)
+}
+
+/// Read at most the first bounded stderr bytes from the private Task directory.
+fn stderr_head(record: &LocalTaskRecord) -> Option<String> {
+    let file = protocol::open_private_read(&record.stderr_path()).ok()?;
+    let mut bytes = Vec::new();
+    file.take(protocol::MAX_FAILURE_DIAGNOSTIC_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+/// Keep the leading UTF-8-safe bytes up to `limit`.
+fn bounded_head(text: &str, limit: usize) -> String {
+    if text.len() <= limit {
+        return text.to_owned();
+    }
+    let mut end = limit;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
 }

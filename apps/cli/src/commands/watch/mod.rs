@@ -11,13 +11,26 @@ use crate::output::{self, WatchDecision, WatchTerminal};
 use crate::CliError;
 
 mod append_wait;
+mod attention;
+mod attention_chat;
+mod attention_workers;
 mod combined;
 mod fleet;
 mod fleet_scan;
 mod inbox_wait;
+mod resume;
 mod targeted;
 
 pub(crate) use append_wait::wait_for_append;
+
+/// Run the high-signal attention wait and return its decision without rendering it.
+pub(crate) async fn watch_attention_decision(
+    client: &client::Client,
+    space: Option<protocol::SpaceId>,
+    timeout_seconds: Option<u64>,
+) -> Result<output::WatchDecision, CliError> {
+    attention::decision(client, space, timeout_seconds).await
+}
 
 type NativeClient = client::Client;
 
@@ -142,8 +155,14 @@ pub(super) struct Request {
     pub until_inbox: bool,
     /// Wait for either a new Round settlement on the fleet or a new Inbox message.
     pub until_any: bool,
+    /// Wait for high-signal Owner attention signals only.
+    pub until_attention: bool,
+    /// Space whose Space Chat mentions attention polling tracks; absent polls all Spaces.
+    pub space: Option<protocol::SpaceId>,
     /// Inbox cursor to wait after; absent establishes the wait's own baseline.
     pub inbox_after: Option<protocol::InboxCursor>,
+    /// Resume the Hub event stream after this previously observed eventSeq.
+    pub after_event: Option<u64>,
     /// Wait for this Round to be durably settled.
     pub round: Option<u32>,
     pub timeout_seconds: Option<u64>,
@@ -158,6 +177,7 @@ pub(super) enum Target {
     Round(u32),
     Inbox,
     Any,
+    Attention,
 }
 
 impl Target {
@@ -170,6 +190,8 @@ impl Target {
             Self::Inbox
         } else if request.until_any {
             Self::Any
+        } else if request.until_attention {
+            Self::Attention
         } else if let Some(round) = request.round {
             Self::Round(round)
         } else {
@@ -185,9 +207,28 @@ pub(super) async fn watch<W: Write>(
     stdout: &mut W,
 ) -> Result<(), CliError> {
     if request.targets.is_empty() {
+        if request.until_attention {
+            return attention::watch_attention(
+                client,
+                request.space,
+                request.after_event,
+                request.timeout_seconds,
+                json,
+                stdout,
+            )
+            .await;
+        }
         if request.until_idle || request.until_settled || request.round.is_some() {
             let target = Target::from_request(&request);
-            return fleet::watch_fleet(client, target, request.timeout_seconds, json, stdout).await;
+            return fleet::watch_fleet(
+                client,
+                target,
+                request.after_event,
+                request.timeout_seconds,
+                json,
+                stdout,
+            )
+            .await;
         }
         if request.until_inbox {
             return inbox_wait::watch_inbox(
@@ -203,13 +244,14 @@ pub(super) async fn watch<W: Write>(
             return combined::watch_any(
                 client,
                 request.inbox_after,
+                request.after_event,
                 request.timeout_seconds,
                 json,
                 stdout,
             )
             .await;
         }
-        return stream(client, request.limit, json, stdout).await;
+        return stream(client, request.limit, request.after_event, json, stdout).await;
     }
     let target = Target::from_request(&request);
     targeted::watch(
@@ -227,6 +269,7 @@ pub(super) async fn watch<W: Write>(
 async fn stream<W: Write>(
     client: &NativeClient,
     limit: Option<usize>,
+    after_event: Option<u64>,
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
@@ -239,10 +282,15 @@ async fn stream<W: Write>(
     }
     let mut emitted = 0usize;
     let mut backoff = Backoff::new();
+    let mut cursor: Option<(u64, Option<String>)> = after_event.map(|seq| (seq, None));
     loop {
+        let (after, epoch) = match &cursor {
+            Some((seq, epoch)) => (Some(*seq), epoch.clone()),
+            None => (None, None),
+        };
         // Subscribe first. If the snapshot fails, discard the stream before backing off.
         let connect = async {
-            let stream = client.open_events().await?;
+            let stream = client.open_events(after, epoch.as_deref()).await?;
             client.snapshot().await.map(|snapshot| (stream, snapshot))
         };
         let (mut stream, snapshot) = match connect.await {
@@ -258,7 +306,31 @@ async fn stream<W: Write>(
         loop {
             match stream.next().await {
                 Some(Ok(event)) => {
+                    if event.kind == protocol::EVENT_RESYNC_REQUIRED {
+                        render_result(output::event_line(stdout, &event, json))?;
+                        delivered = true;
+                        emitted += 1;
+                        if limit.is_some_and(|max| emitted >= max) {
+                            return Ok(());
+                        }
+                        cursor = Some((event.event_seq, Some(event.epoch_id.clone())));
+                        match client.snapshot().await {
+                            Ok(snapshot) => {
+                                render_result(output::snapshot_line(stdout, &snapshot, json))?;
+                            }
+                            Err(error) if error.is_retryable() => break,
+                            Err(error) => return Err(runtime(error)),
+                        }
+                        continue;
+                    }
+                    if cursor
+                        .as_ref()
+                        .is_some_and(|(last, _)| event.event_seq <= *last)
+                    {
+                        continue;
+                    }
                     render_result(output::event_line(stdout, &event, json))?;
+                    cursor = Some((event.event_seq, Some(event.epoch_id.clone())));
                     delivered = true;
                     emitted += 1;
                     if limit.is_some_and(|max| emitted >= max) {

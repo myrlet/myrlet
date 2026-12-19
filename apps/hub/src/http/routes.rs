@@ -6,8 +6,9 @@ use axum::routing::{delete, get, post, put};
 use axum::Router;
 
 use super::{
-    auth, capabilities, chat, context, control, documents, downloads, events, inbox, reports,
-    roles, schedules, settings, spaces, stats, tasks, ui, workers,
+    auth, capabilities, chat, context, control, documents, downloads, events, inbox, prometheus,
+    reports, roles, schedules, search, settings, spaces, stats, tasks, ui, usage_stats, webhooks,
+    workers,
 };
 use crate::{error::ApiError, state::HubState};
 
@@ -29,6 +30,32 @@ macro_rules! method_name {
     };
 }
 
+#[cfg(test)]
+macro_rules! method_verb {
+    (get) => {
+        "GET"
+    };
+    (post) => {
+        "POST"
+    };
+    (put) => {
+        "PUT"
+    };
+    (patch) => {
+        "PATCH"
+    };
+    (delete) => {
+        "DELETE"
+    };
+}
+
+/// One route registered by [`define_routes`], shared by the router and the OpenAPI drift test.
+#[cfg(test)]
+pub(crate) struct RouteSpec {
+    pub path: &'static str,
+    pub methods: &'static [(&'static str, &'static str)],
+}
+
 fn method_not_allowed(allow: &'static str) -> Response {
     (
         [(header::ALLOW, HeaderValue::from_static(allow))],
@@ -37,26 +64,44 @@ fn method_not_allowed(allow: &'static str) -> Response {
         .into_response()
 }
 
-/// Register the handlers and their 405 response from the same method list. Axum's `get`
-/// also serves HEAD. As before, the cookie-write guard runs only on supported methods.
-macro_rules! routes {
-    ($guard:expr; $($path:literal => $first:ident($handler:path) $(.$more:ident($next:path))*),+ $(,)?) => {
-        Router::new()$(.route(
-            $path,
-            $first($handler)$(.$more($next))*
-                .route_layer($guard.clone())
-                .fallback(|| async {
-                    const ALLOW: &str = concat!(method_name!($first) $(, ", ", method_name!($more))*);
-                    method_not_allowed(ALLOW)
-                }),
-        ))+
+/// Define the route table, the handlers, their 405 response, and the router from one list.
+///
+/// Axum's `get` also serves HEAD. As before, the cookie-write guard runs only on supported
+/// methods. The test-only [`RouteSpec`] table lets the OpenAPI drift test prove the checked-in
+/// document covers every registered path and method.
+macro_rules! define_routes {
+    ($guard:path; $($path:literal => $first:ident($handler:path) $(.$more:ident($next:path))*),+ $(,)?) => {
+        #[cfg(test)]
+        pub(crate) static ROUTE_SPECS: &[RouteSpec] = &[
+            $(RouteSpec {
+                path: $path,
+                methods: &[
+                    (method_verb!($first), stringify!($handler))
+                    $(, (method_verb!($more), stringify!($next)))*
+                ],
+            }),+
+        ];
+
+        /// Build the complete V1 Hub router from the shared state.
+        pub fn build_router(state: HubState) -> Router {
+            let guard = axum::middleware::from_fn_with_state(state.clone(), $guard);
+            Router::new()$(.route(
+                $path,
+                $first($handler)$(.$more($next))*
+                    .route_layer(guard.clone())
+                    .fallback(|| async {
+                        const ALLOW: &str =
+                            concat!(method_name!($first) $(, ", ", method_name!($more))*);
+                        method_not_allowed(ALLOW)
+                    }),
+            ))+
+            .fallback(ui::serve_ui)
+            .with_state(state)
+        }
     };
 }
 
-/// Build the complete V1 Hub router from the shared state.
-pub fn build_router(state: HubState) -> Router {
-    let guard = axum::middleware::from_fn_with_state(state.clone(), auth::same_origin_guard);
-    routes! { guard;
+define_routes! { auth::same_origin_guard;
         "/v1/health" => get(workers::health),
         "/v1/worker/pair" => post(workers::pair_worker),
         "/v1/auth/web/login" => post(auth::web_login),
@@ -64,8 +109,13 @@ pub fn build_router(state: HubState) -> Router {
         "/v1/admin/credentials" => get(auth::list_credentials).post(auth::issue_credential),
         "/v1/admin/credentials/:credential_id" => delete(auth::revoke_credential),
         "/v1/admin/web-token/rotate" => post(auth::rotate_web_token),
+        "/v1/webhook-deliveries" => get(webhooks::list_deliveries),
+        "/v1/webhooks/:id/test" => post(webhooks::test_webhook),
         "/v1/snapshot" => get(events::snapshot),
         "/v1/stats" => get(stats::stats),
+        "/v1/stats/usage" => get(usage_stats::usage_stats),
+        "/v1/search" => get(search::search),
+        "/metrics" => get(prometheus::metrics),
         "/v1/events" => get(events::events),
         "/v1/inbox" => get(inbox::list_messages).post(inbox::create_message),
         "/v1/inbox/summary" => get(inbox::summary),
@@ -118,7 +168,4 @@ pub fn build_router(state: HubState) -> Router {
         "/v1/worker/tasks/:task_id/archive" => put(super::uploads::archive),
         "/v1/worker/tasks/:task_id/deliverable/artifacts/:artifact_id" => put(super::uploads::artifact).delete(reports::delete_artifact),
         "/v1/worker/tasks/:task_id/deliverable/links/:link_id" => put(reports::register_link).delete(reports::delete_link),
-    }
-    .fallback(ui::serve_ui)
-    .with_state(state)
 }

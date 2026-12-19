@@ -6,7 +6,7 @@ use std::io::{self, Write};
 use protocol::{
     CapabilityListResponse, CreateCapabilityResponse, DeleteSpaceGrantResponse,
     DeleteSpaceResponse, RemoveCapabilityResponse, SecurityTrustSettings, Space, SpaceGrant,
-    SpaceGrantListResponse, SpaceListResponse, StatsResponse,
+    SpaceGrantListResponse, SpaceListResponse, StatsResponse, TokenTotals, UsageStatsResponse,
 };
 
 /// Print the Hub-wide Worker approval policy.
@@ -27,7 +27,7 @@ pub fn stats<W: Write>(out: &mut W, overview: &StatsResponse) -> io::Result<()> 
     )?;
     writeln!(
         out,
-        "Tasks: {} total (draft {} / held {} / queued {} / starting {} / running {} / idle {} / closing {} / finished {} / cancelled {})",
+        "Tasks: {} total (draft {} / held {} / queued {} / starting {} / running {} / idle {} / closing {} / finished {} / failed {} / cancelled {})",
         overview.totals.tasks,
         overview.tasks.draft,
         overview.tasks.held,
@@ -37,6 +37,7 @@ pub fn stats<W: Write>(out: &mut W, overview: &StatsResponse) -> io::Result<()> 
         overview.tasks.idle,
         overview.tasks.closing,
         overview.tasks.finished,
+        overview.tasks.failed,
         overview.tasks.cancelled
     )?;
     let oldest = overview
@@ -47,6 +48,80 @@ pub fn stats<W: Write>(out: &mut W, overview: &StatsResponse) -> io::Result<()> 
         out,
         "Queued: {} (backlog, dependency-ready {}), oldest {}",
         overview.queued.count, overview.queued.dependency_ready, oldest
+    )
+}
+
+/// Print usage and latency analytics.
+pub fn usage_stats<W: Write>(out: &mut W, stats: &UsageStatsResponse) -> io::Result<()> {
+    writeln!(
+        out,
+        "Tasks: {} total (finished {}, failed {}, cancelled {})",
+        stats.tasks.total, stats.tasks.finished, stats.tasks.failed, stats.tasks.cancelled
+    )?;
+    let duration = &stats.rounds.duration_ms;
+    writeln!(
+        out,
+        "Rounds: {} total; duration median={} p90={} max={}",
+        stats.rounds.total,
+        format_duration(duration.median),
+        format_duration(duration.p90),
+        format_duration(duration.max)
+    )?;
+    writeln!(
+        out,
+        "Tools: duration={} latencyShare={} calls={} errors={} errorRate={}",
+        format_duration(stats.rounds.tool_duration_ms),
+        format_ratio(stats.rounds.tool_latency_share),
+        format_counter(stats.rounds.tool_call_count),
+        format_counter(stats.rounds.tool_error_count),
+        format_ratio(stats.rounds.tool_error_rate)
+    )?;
+    writeln!(out, "Tokens: {}", format_tokens(&stats.tokens))?;
+    if stats.workers.is_empty() {
+        writeln!(out, "Workers: none")?;
+    } else {
+        writeln!(out, "Workers:")?;
+        for worker in &stats.workers {
+            writeln!(
+                out,
+                "  {}  tasks={}  {}",
+                worker.worker_id,
+                worker.tasks,
+                format_tokens(&worker.tokens)
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn format_duration(value: Option<u64>) -> String {
+    value.map_or_else(|| "unknown".to_string(), |ms| format!("{ms}ms"))
+}
+
+fn format_counter(value: Option<u64>) -> String {
+    value.map_or_else(|| "unknown".to_string(), |count| count.to_string())
+}
+
+fn format_ratio(value: Option<f64>) -> String {
+    value.map_or_else(
+        || "unknown".to_string(),
+        |ratio| format!("{:.1}%", ratio * 100.0),
+    )
+}
+
+fn format_tokens(tokens: &TokenTotals) -> String {
+    let cache_hit_rate = tokens.cache_hit_rate.map_or_else(
+        || "unknown".to_string(),
+        |rate| format!("{:.2}%", rate * 100.0),
+    );
+    format!(
+        "input={} output={} cacheRead={} cacheWrite={} reasoning={} cacheHitRate={}",
+        format_counter(tokens.input_tokens),
+        format_counter(tokens.output_tokens),
+        format_counter(tokens.cache_read_tokens),
+        format_counter(tokens.cache_write_tokens),
+        format_counter(tokens.reasoning_tokens),
+        cache_hit_rate
     )
 }
 

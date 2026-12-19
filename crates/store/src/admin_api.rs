@@ -78,11 +78,41 @@ impl crate::HubStore {
     }
 
     /// Run one Hub-local Root operation from the already verified local socket.
+    ///
+    /// A backup runs on its own read-only connection and never holds the single writer
+    /// permit, so live Hub writes proceed while the snapshot is copied.
     pub async fn run_local_admin(
         &self,
         command: LocalAdminCommand,
         now_ms: i64,
     ) -> Result<(LocalAdminReply, Vec<HubEventEnvelope>), StoreError> {
+        if let LocalAdminCommand::Backup { output } = &command {
+            let hub_dir = self.hub_dir.clone().ok_or_else(|| {
+                StoreError::internal("a backup requires a file-backed Hub database")
+            })?;
+            let output = std::path::PathBuf::from(output);
+            let summary = tokio::task::spawn_blocking(move || {
+                crate::backup::create_backup(&hub_dir, &output, now_ms)
+            })
+            .await
+            .map_err(|error| StoreError::internal(format!("backup task failed: {error}")))?
+            .map_err(|error| StoreError::InvalidInput(error.to_string()))?;
+            let mut reply =
+                LocalAdminReply::ok(&command, format!("backup written to {}", summary.output));
+            reply.backup = Some(summary);
+            return Ok((reply, Vec::new()));
+        }
+        if let LocalAdminCommand::Prune {
+            older_than_ms,
+            dry_run,
+        } = &command
+        {
+            let summary = self.prune(*older_than_ms, *dry_run, now_ms).await?;
+            let message = prune_message(&summary);
+            let mut reply = LocalAdminReply::ok(&command, message);
+            reply.prune = Some(summary);
+            return Ok((reply, Vec::new()));
+        }
         self.db
             .call(move |conn| admin::run_local_admin(conn, &command, now_ms))
             .await
@@ -121,5 +151,19 @@ impl crate::HubStore {
                 Ok(())
             })
             .await
+    }
+}
+
+fn prune_message(summary: &protocol::PruneSummary) -> String {
+    if summary.dry_run {
+        format!(
+            "dry run: would remove {} archive file(s) and {} expired idempotency key(s), freeing {} archive byte(s)",
+            summary.files, summary.idempotency_keys, summary.bytes_freed
+        )
+    } else {
+        format!(
+            "pruned {} archive file(s) and {} expired idempotency key(s); freed {} byte(s)",
+            summary.files, summary.idempotency_keys, summary.bytes_freed
+        )
     }
 }
