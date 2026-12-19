@@ -219,7 +219,7 @@ function CapabilityDiff({ model }: { model: TaskPresentation }) {
   );
 }
 
-function CardCopy({ id, handle }: { id: string; handle?: string | null }) {
+export function CardCopy({ id, handle }: { id: string; handle?: string | null }) {
   const [feedback, setFeedback] = useState("");
   const timer = useRef<number>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -354,7 +354,7 @@ export const TaskCard = memo(function TaskCard({
   const showOutputs = roomy && showContext && (m.totalArtifacts > 0 || m.links.length > 0);
   const showHistory = (status === "cancelled" || (summaryOnly && status === "finished")) && m.progress.knownSteps > 0;
   const planShown = showHistory || !!m.stateFacts;
-  const showMetrics = m.kind === "execution" && density !== "compact" &&
+  const showMetrics = m.kind === "execution" && (density !== "compact" || status === "running") &&
     (detailed || tokenCount(m.usage) !== null || (!planShown && m.observedRounds > 1));
   const steps = !showHistory && m.progress.knownSteps > 0 && `${m.progress.completedSteps}/${m.progress.knownSteps} steps`;
   let facts: string | null = null;

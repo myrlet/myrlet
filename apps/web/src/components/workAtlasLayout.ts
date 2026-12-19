@@ -12,13 +12,15 @@ import { isTaskTerminal, taskStateOf } from "../model/taskState";
 export const NODE_WIDTH = 320;
 /** Shared height for active and staging cards. */
 export const NODE_HEIGHT = 192;
-/** Terminal cards have no active-plan row. */
+/** Finished executions only need a two-line title and references. */
+export const FINISHED_HEIGHT = 104;
 export const NODE_HEIGHT_COMPACT = 176;
-/** Cancelled and finished cards share a footprint. */
+/** Cancelled cards retain their reason. */
 export const NODE_HEIGHT_CANCELLED = NODE_HEIGHT_COMPACT;
 
 /** Morphological status-driven fixed card height on the Topology canvas. */
 export function nodeHeightFor(state: TaskState): number {
+  if (state.kind === "execution" && state.status === "finished") return FINISHED_HEIGHT;
   if (state.kind === "execution" && state.status === "cancelled") return NODE_HEIGHT_CANCELLED;
   return isTaskTerminal(state) ? NODE_HEIGHT_COMPACT : NODE_HEIGHT;
 }

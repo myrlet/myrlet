@@ -132,8 +132,13 @@ describe("Atlas Task card information allocation", () => {
       activeMs: 90_000, completedSteps: 36, knownSteps: 36, usage,
     }) });
     const view = renderCard(task);
-    expect(textOf(view.container, ".triage-rounds")).toBe("9 rounds");
-    expect(view.getByText("176M tok").parentElement?.title).toContain("175,989,539 reported tokens");
+    if (status === "finished") {
+      expect(view.container.querySelector(".triage-metrics")).toBeNull();
+      expect(view.container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("9 rounds");
+    } else {
+      expect(textOf(view.container, ".triage-rounds")).toBe("9 rounds");
+      expect(view.getByText("176M tok").parentElement?.title).toContain("175,989,539 reported tokens");
+    }
     expect(view.container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("175,989,539 reported tokens");
     const card = (zoom: number) => <TaskCard presentation={selectTaskPresentation(task)} density={densityFor(zoom)} summaryOnly />;
     for (const zoom of [1, 1.15, 1.5]) {
@@ -142,7 +147,7 @@ describe("Atlas Task card information allocation", () => {
       expect(view.getAllByText("176M tok")).toHaveLength(1);
     }
     view.rerender(card(.45));
-    expect(view.queryByText("176M tok")).toBeNull();
+    expect(!!view.queryByText("176M tok")).toBe(status === "running");
   });
 
   it("distinguishes a measured zero from unreported usage and includes cache totals", () => {
@@ -357,9 +362,11 @@ describe("Atlas Task card information allocation", () => {
     const unselected = renderCard(task, false);
     const unselectedNode = unselected.container.querySelector<HTMLElement>(".atlas-node");
     const facts = visibleFacts(unselected.container);
-    expect(facts).toEqual(["Finished", "Stable card", "2m 5s"]);
+    expect(facts).toEqual(["", "Stable card", ""]);
+    expect(unselectedNode?.dataset.outcome).toBe("done");
+    expect(unselectedNode?.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("2m 5s");
     expect(unselectedNode?.style.width).toBe("320px");
-    expect(unselectedNode?.style.height).toBe("176px");
+    expect(unselectedNode?.style.height).toBe("104px");
     unselected.unmount();
 
     const selected = renderCard(task, true);
@@ -367,7 +374,7 @@ describe("Atlas Task card information allocation", () => {
     expect(selectedNode?.getAttribute("data-selected")).toBe("true");
     expect(visibleFacts(selected.container)).toEqual(facts);
     expect(selectedNode?.style.width).toBe("320px");
-    expect(selectedNode?.style.height).toBe("176px");
+    expect(selectedNode?.style.height).toBe("104px");
   });
 
   it("explains Idle even when all reported steps are complete", () => {
@@ -407,12 +414,9 @@ describe("Atlas Task card information allocation", () => {
     view.rerender(cardElement(finished, true));
 
     const node = view.container.querySelector<HTMLElement>(".atlas-node");
-    expect(node?.style.height).toBe("176px");
-    expect(visibleFacts(view.container)).toEqual([
-      "Finished",
-      "Long running",
-      "3/5 steps · 3m 5s",
-    ]);
+    expect(node?.style.height).toBe("104px");
+    expect(view.container.querySelector(".triage-open")?.getAttribute("aria-label")).toMatch(/Long running.*Finished.*3m 5s.*3\/5 steps/);
+    expect(view.queryByRole("progressbar")).toBeNull();
     // No Result excerpt or StepSegments leak back onto the card, and a
     // terminal Task never shows an active progress frontier.
     expect(view.container.querySelector(".atlas-node-document")).toBeNull();
@@ -495,13 +499,13 @@ describe("Atlas Task card information allocation", () => {
       finishedAtMs: CREATED_MS + 305_000,
     });
     const withRecord = renderCard(finished);
-    expect(textOf(withRecord.container, ".triage-footer > .truncate")).toBe(
+    expect(withRecord.container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain(
       formatDuration(CREATED_MS, CREATED_MS + 305_000),
     );
-    expect(textOf(withRecord.container, ".triage-footer > .truncate")).toContain("5m 5s");
+    expect(withRecord.container.textContent).not.toContain("5m 5s");
   });
 
-  it("shows the executor name beside its glyph without a duplicate space label", () => {
+  it("keeps the executor in the completed card accessible description", () => {
     const task = makeSnapshot("task-compact-tokens", {
       title: "Compact metadata",
       executorKind: "claude",
@@ -529,7 +533,7 @@ describe("Atlas Task card information allocation", () => {
       />,
     );
 
-    expect(container.querySelector(".triage-executor")?.getAttribute("aria-label")).toBe("Harness · Claude");
+    expect(container.querySelector(".triage-executor")).toBeNull();
     expect(container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("Harness Claude");
     expect(container.querySelector(".task-card-space")).toBeNull();
     // Archived stays a quiet data flag instead of a visible token.
@@ -545,9 +549,9 @@ describe("Atlas Task card information allocation", () => {
       rounds: rounds(4, 5),
     });
     const view1 = renderCard(withSteps);
-    expect(textOf(view1.container, ".triage-footer")).toContain("4/5 steps");
-    expect(view1.container.querySelector(".triage-footer .triage-swap")?.textContent).toBeTruthy();
-    expect(view1.container.querySelector(".triage-executor")).not.toBeNull();
+    expect(view1.container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("4/5 steps");
+    expect(view1.container.querySelector(".atlas-outcome-time")?.textContent).toBeTruthy();
+    expect(view1.container.querySelector(".triage-executor")).toBeNull();
     view1.unmount();
 
     const withoutSteps = makeSnapshot("task-micro-no-steps", {
@@ -559,7 +563,7 @@ describe("Atlas Task card information allocation", () => {
     const view2 = renderCard(withoutSteps);
     expect(view2.container.querySelector(".task-card-steps")).toBeNull();
     expect(view2.container.querySelector(".triage-executor")).toBeNull();
-    expect(view2.container.querySelector(".triage-footer .triage-swap")?.textContent).toBeTruthy();
+    expect(view2.container.querySelector(".atlas-outcome-time")?.textContent).toBeTruthy();
     view2.unmount();
 
     const heldBlocked = makeSnapshot("task-micro-held", {

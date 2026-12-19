@@ -114,6 +114,7 @@ export function AtlasCanvas({
       data-lod={lod}
       data-tiled={!!cardMetrics || undefined}
       data-low-zoom={summaryOnly || undefined}
+      data-dense={view.scale < 0.62 || undefined}
       onFocus={compact ? undefined : event => {
         const control = event.target;
         if (!control.matches(":focus-visible") || !event.currentTarget.contains(control)) return;

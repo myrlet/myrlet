@@ -4,10 +4,10 @@ import { ArrowUpRight, ChevronDown, ChevronRight, Layers } from "lucide-react";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { compareSlotOrder } from "../../model/taskRouting";
 import { cardRelationState, dependencyPeersOf } from "../../model/taskDependencyHighlight";
-import { holdsClaim, isLiveState } from "../../model/taskState";
+import { holdsClaim, isLiveState, isTaskTerminal } from "../../model/taskState";
 import { workerLabel } from "../../model/workerPresence";
 import { useTaskCardFacts, useTaskPresentation } from "../../state/TaskCardFacts";
-import { nodeHeightFor } from "../workAtlasLayout";
+import { NODE_HEIGHT, NODE_HEIGHT_COMPACT } from "../workAtlasLayout";
 import { slotLabel } from "../../format";
 import { TaskCard, taskCardAriaParts } from "../TaskCard";
 import { ClusterSlotSummary } from "./WorkerClusterSlots";
@@ -44,7 +44,7 @@ function LaneTask({
     <div
       ref={observeCard}
       className="slot-task-card relative flex cursor-pointer overflow-hidden rounded-card bg-card"
-      style={{ minHeight: nodeHeightFor(task) }}
+      style={{ minHeight: isTaskTerminal(task) ? NODE_HEIGHT_COMPACT : NODE_HEIGHT }}
       data-task-id={task.id}
       data-status={task.status}
       data-relation={relation}

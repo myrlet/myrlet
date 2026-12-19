@@ -89,15 +89,13 @@ describe("cancellation answer stays visible", () => {
 });
 
 describe("terminal Task markers use the neutral icon set", () => {
-  it("renders finished as a neutral endpoint mark instead of a success check", () => {
+  it("names the compact Finished marker without asserting success", () => {
     const node = renderCard(
       summary({ id: "f1", title: "Ended", status: "finished", cancelState: null }),
     );
-    const icon = node.querySelector(".task-card-status[data-status=\"finished\"]");
-
     expect(node.style.width).toBe("320px");
-    expect(icon?.getAttribute("aria-label")).toBe("Finished");
-    expect(icon?.querySelector("svg")).not.toBeNull();
+    expect(node.querySelector(".atlas-outcome-title svg")).toHaveAttribute("aria-label", "Finished");
+    expect(node.querySelector(".triage-open")).toHaveAccessibleName(/Ended.*Finished/);
   });
 
   it("renders cancelled as a compact card with neutral ban icon and accessible label", () => {
