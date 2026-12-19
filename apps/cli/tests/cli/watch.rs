@@ -3922,6 +3922,135 @@ async fn attention_resume_fast_paginated_chat_reaches_second_page_and_reaches_b_
 }
 
 #[tokio::test]
+async fn attention_resume_fast_paginated_chat_completes_before_a_second_space_mention_reaches_b() {
+    let hub = Hub::default();
+    let first = "ABCDEFGHJKMNPQRS";
+    let second = "ABCDEFGHJKMNPQRT";
+    let paginated = "alpha";
+    let mentioned = "myrlet";
+    let peer_new = "msg_00000000000000000000000000000f01";
+    let peer_old = "msg_00000000000000000000000000000f02";
+    let mention = "msg_00000000000000000000000000000f03";
+    set_spaces(
+        &hub,
+        vec![
+            space_value(paginated, "Alpha"),
+            space_value(mentioned, "Myrlet"),
+        ],
+    );
+    set_chat_page_size(&hub, 1);
+    set_chat_messages(
+        &hub,
+        vec![
+            chat_message(peer_new, paginated, 65, &["dev"]),
+            chat_message(peer_old, paginated, 55, &["dev"]),
+            chat_message(mention, mentioned, 60, &["owner"]),
+        ],
+    );
+    set_inbox_messages(&hub, Vec::new());
+    set_status(&hub, first, "failed");
+    set_terminal_at_ms(&hub, first, 70);
+    set_status(&hub, second, "failed");
+    set_terminal_at_ms(&hub, second, 80);
+    set_event_frames(
+        &hub,
+        vec![
+            json!({
+                "kind": "inbox.changed",
+                "createdAtMs": 60,
+                "payload": {},
+                "eventSeq": 6,
+                "epochId": "epoch-two-spaces",
+            }),
+            json!({
+                "kind": "task.lifecycle",
+                "createdAtMs": 70,
+                "payload": {"taskId": first, "kind": "settle", "status": "failed", "enteredFailed": true},
+                "eventSeq": 7,
+                "epochId": "epoch-two-spaces",
+            }),
+            json!({
+                "kind": "task.lifecycle",
+                "createdAtMs": 80,
+                "payload": {"taskId": second, "kind": "settle", "status": "failed", "enteredFailed": true},
+                "eventSeq": 8,
+                "epochId": "epoch-two-spaces",
+            }),
+        ],
+    );
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "5",
+            "--until",
+            "attention",
+            "--timeout",
+            "5",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(
+        decision["terminal"],
+        json!([{"id": first, "kind": "execution", "status": "failed"}])
+    );
+    assert_eq!(decision["chatMentions"].as_array().unwrap().len(), 1);
+    assert_eq!(decision["chatMentions"][0]["id"], mention);
+    assert_eq!(decision["chatMentions"][0]["spaceId"], mentioned);
+    assert_eq!(
+        decision["eventSeq"], 7,
+        "the paginated Space's continuation completes before the mention and A finalize"
+    );
+    assert!(
+        chat_reads(&hub, paginated) >= 2,
+        "the second page of the paginated Space must be read"
+    );
+    assert!(
+        hub.all().iter().any(|request| {
+            request
+                .path
+                .starts_with(&format!("/v1/spaces/{paginated}/messages?"))
+                && request.path.contains("before=")
+        }),
+        "the paginated Space must be followed through its before continuation"
+    );
+
+    let cursor = decision["eventSeq"].as_u64().unwrap().to_string();
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            cursor.as_str(),
+            "--until",
+            "attention",
+            "--timeout",
+            "5",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(
+        decision["terminal"],
+        json!([{"id": second, "kind": "execution", "status": "failed"}])
+    );
+    assert_eq!(
+        decision["eventSeq"], 8,
+        "the next wait resumes from the first decision's actual cursor and reaches B"
+    );
+}
+
+#[tokio::test]
 async fn attention_resume_stalled_chat_page_keeps_held_cursor_and_confirmed_mentions() {
     let hub = Hub::default();
     let failed = "ABCDEFGHJKMNPQRS";

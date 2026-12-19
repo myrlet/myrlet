@@ -289,7 +289,38 @@ fn failed_step(state: &mut SpaceState, deadline: Option<Instant>) -> ChatSpaceOu
     }
 }
 
+/// Follow one Space's resumed pagination to completion within the poll's original time
+/// budget before aggregating with the other Spaces, so a mention in one Space never
+/// finalizes a decision while another Space still has a fast next page to read.
 async fn chat_space_step(
+    client: &Client,
+    space: &SpaceId,
+    mut state: SpaceState,
+    end: Instant,
+    deadline: Option<Instant>,
+    fixed: bool,
+) -> (SpaceState, Result<ChatSpaceOutcome, CliError>) {
+    loop {
+        let (next, outcome) =
+            chat_space_page_step(client, space, state, end, deadline, fixed).await;
+        state = next;
+        match outcome {
+            Ok(ChatSpaceOutcome::Progress) => {
+                if Instant::now() < end {
+                    continue;
+                }
+                if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                    let mentions = state.take_scanned_mentions();
+                    return (state, Ok(ChatSpaceOutcome::TimedOut(mentions)));
+                }
+                return (state, Ok(ChatSpaceOutcome::Progress));
+            }
+            other => return (state, other),
+        }
+    }
+}
+
+async fn chat_space_page_step(
     client: &Client,
     space: &SpaceId,
     mut state: SpaceState,
