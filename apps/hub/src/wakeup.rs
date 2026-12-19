@@ -62,8 +62,8 @@ pub(crate) struct WakeupSignals {
     /// queued, or edited). A changed Task that is now queued at or before the scan cursor
     /// rewinds the next pass to the head of the claim order.
     queued_changed: HashSet<TaskId>,
-    /// Workers whose confirmed Finish released a claim; the next pass clears their busy
-    /// coverage and throttle and rechecks whether their claim-order head was already passed.
+    /// Workers whose confirmed Finish released a claim; the next pass clears their hint
+    /// throttle and rechecks whether their claim-order head was already passed.
     released_workers: HashSet<WorkerId>,
 }
 
@@ -85,8 +85,8 @@ pub(crate) fn queued_task_changed(state: &HubState, task_id: TaskId) {
     signals(state).queued_changed.insert(task_id);
 }
 
-/// A confirmed Finish released a claim for `worker_id`; wake the loop and record the Worker
-/// so its busy coverage and throttle can be refreshed from its claim-order head.
+/// A confirmed Finish released a claim for `worker_id`; record the Worker so the next pass
+/// can clear its throttle and refresh its claim-order head. The caller requests the pass.
 pub(crate) fn slot_released(state: &HubState, worker_id: &WorkerId) {
     signals(state).released_workers.insert(worker_id.clone());
 }
