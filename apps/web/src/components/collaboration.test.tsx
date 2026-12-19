@@ -7,6 +7,7 @@ import { HubApiError } from "../api/http";
 import type { DocumentRecord, RoleRecord, SpaceMessage } from "../api/types";
 import { makeSnapshot, makeWorker } from "../test/fixtures";
 import { selectTaskPresentation } from "../model/taskPresentation";
+import ResultMarkdown from "./ResultMarkdown";
 import { TaskCard } from "./TaskCard";
 import { TaskCardFactsProvider } from "../state/TaskCardFacts";
 import { buildTaskRelationIndex } from "../model/taskRelations";
@@ -252,4 +253,13 @@ it("shows revision changes in one reader and restores only through an explicit r
   fireEvent.click(view.getByText("Save rev 4"));
   await view.findByText("rev 4");
   expect(putDocument).toHaveBeenCalledWith(current.id, { markdown: prior.markdown, expectedRevision: 3 });
+});
+
+it("compacts only bare GitHub references while preserving their destinations and authored labels", () => {
+  const url = "https://github.com/org/repo/pull/423#pullrequestreview-777";
+  const view = render(<ResultMarkdown compactGitHubLinks markdown={`${url} https://github.com/org/repo/issues/4 [design](${url}) https://example.com/org/repo/pull/8`} />);
+  expect(view.getByText("PR #423 · review").getAttribute("href")).toBe(url);
+  expect(view.getByText("Issue #4")).toBeTruthy();
+  expect(view.getByText("design")).toBeTruthy();
+  expect(view.container.querySelectorAll(".github-ref")).toHaveLength(2);
 });

@@ -388,7 +388,10 @@
   height: 8px;
 }
 
-.triage-swap button.open-label {
+.triage .triage-swap button.open-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   padding: 0;
   background: transparent;
 }

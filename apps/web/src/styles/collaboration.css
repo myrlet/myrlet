@@ -402,7 +402,26 @@
   .workspace-stage > .workspace-drawer { position: absolute; inset: 0; z-index: 2; max-width: none; width: 100%; border: none; }
   .workspace-stage:has(.workspace-drawer) > .workspace-split { visibility: hidden; }
 }
-@media (min-width: 640px) { .settings-popover .mobile-drawer-item { display: none; } }
+@media (min-width: 640px) {
+  .settings-popover .mobile-drawer-item { display: none; }
+  .workspace-bar .drawer-trigger { width: 30px; height: 30px; }
+}
+.chat-message .result-markdown .github-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding-inline: var(--space-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-well);
+  color: var(--accent);
+  font-size: var(--type-fact);
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.chat-message .result-markdown .github-ref:is(:hover, :focus-visible) { background: var(--bg-selected); }
 @media (max-width: 900px) {
   .workspace-bar .projection-switch-btn > span, .workspace-bar .mode-switch-list > span { display: none; }
   .workspace-bar .projection-switch-btn { width: 32px; padding: 0; }

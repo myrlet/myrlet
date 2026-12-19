@@ -28,7 +28,15 @@
 .signal-strip { flex: none; overflow-x: auto; white-space: nowrap; }
 .signal-strip > * { flex: none; }
 .signal-strip.attention { color: var(--atlas-queued-amber); background: color-mix(in srgb, var(--status-held-bg) 34%, var(--bg-surface)); }
-.digest { position: relative; z-index: 2; }
+.digest { position: relative; z-index: 2; flex: none; }
+.digest .signal-strip { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--space-1); overflow: visible; }
+.digest-label { white-space: normal; text-wrap: pretty; font-variant-numeric: tabular-nums; padding: var(--space-1); }
+.digest .digest-toggle { color: var(--accent); font-weight: 550; }
+@media (width < 640px) {
+  .digest .signal-strip { grid-template-columns: 1fr auto; padding: var(--space-1) var(--space-2); }
+  .digest-label { grid-column: 1 / -1; }
+  .digest button { height: 32px; justify-self: start; }
+}
 .digest-body { position: absolute; inset-inline: 0; max-height: 36dvh; overflow: auto; padding-block: var(--space-2); box-shadow: var(--shadow-card); }
 .digest-body button { display: flex; width: 100%; text-align: left; }
 .digest-body button:disabled { cursor: default; }

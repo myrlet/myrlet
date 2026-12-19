@@ -87,7 +87,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, workers, canPost, feed,
           return <article key={msg.id} className="chat-message">
             <header>{task && !isTaskTerminal(task) ? <button className="chat-link truncate" title={task.title} onClick={() => onOpenTask(task.id)}>{sender}</button> : <strong>{sender}</strong>}
               <time>{formatCompactDateTime(msg.createdAtMs)}</time></header>
-            <MarkdownText markdown={msg.markdown} renderText={text => renderText(text, msg)} />
+            <MarkdownText compactGitHubLinks markdown={msg.markdown} renderText={text => renderText(text, msg)} />
             {msg.inInbox && (onOpenInbox ? <button className="chat-link" onClick={() => onOpenInbox(msg.id)}>{decision} ↗</button> : <span>{decision}</span>)}
             {msg.deliveries.filter(d => d.outcome !== "inbox" || !msg.inInbox).map(d =>
               <span className="chat-receipt" key={d.target} data-outcome={d.outcome} title={d.requestId ?? undefined}>@{d.target} <span>{d.outcome.replaceAll("_", " ")}</span></span>)}

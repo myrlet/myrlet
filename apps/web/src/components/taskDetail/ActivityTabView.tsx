@@ -490,7 +490,7 @@ function ActivityTimeline({
             </button>
           </label>
         ) : null}
-        <ActivitySpark items={shownItems} listRef={listRef} onJump={jump} />
+        {shownItems.length > 1 && <ActivitySpark items={shownItems} listRef={listRef} onJump={jump} />}
       </div>
       {activity.error ? (
         <div className="alert alert-error" role="alert">
@@ -588,7 +588,11 @@ function ActivityTimeline({
                           <ChevronRight size={12} className="log-chevron" aria-hidden />
                         </summary>
                       ) : entry.kind === "read" || entry.kind === "bash" ? <summary className="log-line">
-                        <ChevronRight size={12} /><span className="log-summary">{entry.kind === "read" ? `Read ${entry.items.length} files` : `${entry.items.length} Bash calls`}</span>
+                        <ActivityStamp timestampMs={entry.items[0].timestampMs} receivedAtMs={entry.items[0].receivedAtMs}
+                          seq={entry.items[0].seq} round={entry.items[0].roundNumber} />
+                        <ActivityIcon kind="toolCall" label={entry.kind === "read" ? "Read" : "Bash"} />
+                        <span className="log-summary">{entry.kind === "read" ? `Read ${entry.items.length} files` : `Ran ${entry.items.length} commands`}</span>
+                        <ChevronRight size={13} className="log-chevron" aria-hidden />
                       </summary> : <summary className="log-line">
                         <ActivityStamp
                           timestampMs={entry.items[0].timestampMs}

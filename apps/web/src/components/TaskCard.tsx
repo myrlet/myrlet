@@ -14,7 +14,7 @@ import { TaskCardStatus } from "./StatusBadge";
 import { HarnessGlyph, harnessName } from "./workers/WorkerInventory";
 import { DEPENDENCY_LABELS, formatCount, formatDuration, formatRoundStepCounts, formatTimestamp, slotLabel, taskStateMeta } from "../format";
 import { useDispatchFacts } from "../state/DispatchContext";
-import { age, minutes, pressure, silence } from "../model/dispatch";
+import { age, minutes, pressure, reviewerTags, silence } from "../model/dispatch";
 import { workerLabel } from "../model/workerPresence";
 import { tokenCount } from "../model/triage";
 import type { TaskPresentation } from "../model/taskPresentation";
@@ -141,11 +141,15 @@ export function CardPlan({ model: m, slotShown, expanded, roomy }: {
   const eta = m.status === "running" ? estimates.get(m.id)?.finish : undefined;
   const last = sample?.rounds?.at(-1);
   const idleMs = m.status === "idle" && last?.endedAtMs && last.number === m.observedRounds ? m.nowMs - last.endedAtMs : null;
-  const awaiting = idleMs != null && prs.get(m.id)?.some(key => reviews.get(key)?.label.endsWith("reviewing"));
-  const reviewer = idleMs != null && workers.find(w => w.online && w.inventory?.slots && w.activeTasks >= w.inventory.slots &&
-    tasks.some(t => t.claimedWorkerId === w.workerId && !t.claimReleasedAtMs && t.spaceId === byId.get(m.id)?.spaceId &&
-      factsById.get(t.id)?.tags?.some(tag => /^role:.*review/i.test(tag))));
-  const waiting = idleMs != null && idleMs >= 0 ? `Idle ${age(idleMs)}${awaiting ? " · awaiting review" : ""}${reviewer ? ` · ${workerLabel(reviewer)} ${reviewer.activeTasks}/${reviewer.inventory!.slots} full` : ""}` : null;
+  const task = byId.get(m.id);
+  const standby = m.status === "idle" && reviewerTags(factsById.get(m.id)?.tags);
+  const awaiting = !standby && idleMs != null && prs.get(m.id)?.some(key => reviews.get(key)?.label.endsWith("reviewing"));
+  const reviewer = awaiting && workers.find(w => w.online && !w.revoked && w.approval === "approved" &&
+    w.inventory?.slots && w.activeTasks >= w.inventory.slots && tasks.some(t => t.claimedWorkerId === w.workerId &&
+      t.status === "running" && t.spaceId === task?.spaceId && reviewerTags(factsById.get(t.id)?.tags)));
+  const waiting = idleMs != null && idleMs >= 0
+    ? `${standby ? "Standby" : "Idle"} ${age(idleMs)}${awaiting ? " · awaiting review" : ""}${reviewer ? ` · ${workerLabel(reviewer)} ${reviewer.activeTasks}/${reviewer.inventory!.slots} full` : ""}`
+    : standby ? "Standby" : null;
   const { knownSteps, completedSteps } = currentPlan ?? progress;
   const total = !currentPlan && m.observedRounds > 1;
   const label = currentPlan ? `Round ${roundNumber} steps` : "Reported steps across rounds";
@@ -160,7 +164,7 @@ export function CardPlan({ model: m, slotShown, expanded, roomy }: {
   return (
     <span className="triage-plan triage-progress" title={signal.ariaText}>
       {note && (
-        <span className="triage-focus" data-waiting={idleMs != null && idleMs > 900000 || undefined} data-stale={stale || undefined}>
+        <span className="triage-focus" data-waiting={!stale && !standby && idleMs != null && idleMs > 900000 || undefined} data-stale={stale || undefined}>
           <span className="truncate" title={waiting ?? (idle && !stale ? signal.ariaText : note)}>{note}</span>
           {!stale && currentPlan && currentPlan.additional > 0 && ` +${currentPlan.additional}`}
           {expanded && !stale && currentPlan && <StepTiming plan={currentPlan} nowMs={m.nowMs} />}
@@ -484,7 +488,7 @@ export const TaskCard = memo(function TaskCard({
         </span>}
         <span className="triage-swap">
           {activity ? <span className="activity-age truncate" data-tone={activity.tone} title={activity.text}>{activity.text}</span> :
-            <span title={formatTimestamp(m.updatedAtMs)}>{m.relativeTime}</span>}
+            <span title={formatTimestamp(m.updatedAtMs)}>{status === "finished" && facts && "· "}{m.relativeTime}</span>}
           <span className="triage-actions">
             {onZoom && <Tooltip label={zoomed ? "Fit overview" : "Zoom to task"}>
               <button type="button" className="triage-zoom" aria-label={zoomed ? "Fit overview" : `Zoom to ${m.title}`}
@@ -493,7 +497,7 @@ export const TaskCard = memo(function TaskCard({
               </button>
             </Tooltip>}
             <Tooltip label="Open workbench">
-              <button className="open-label" type="button" tabIndex={-1} aria-label="Open workbench">
+              <button className="open-label whitespace-nowrap" type="button" tabIndex={-1} aria-label="Open workbench">
                 {onZoom ? null : "Open"} <ArrowUpRight size={onZoom ? 16 : 12} />
               </button>
             </Tooltip>

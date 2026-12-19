@@ -93,7 +93,8 @@ export function matchesFilter(item: ActivityItem, filter: ActivityFilter): boole
     case "errors":
       return reportedError(item);
     case "key":
-      return item.kind === "message" || reportedError(item) || matchesFilter(item, "edits");
+      return item.kind === "message" || reportedError(item) || matchesFilter(item, "edits") ||
+        (item.kind === "toolCall" && /^(read|bash)$/i.test(item.data.name));
     case "edits":
       return item.kind === "toolCall" && /^(?:multi[_-]?)?(?:edit|write|apply[_-]?patch|replace)(?:[_-]?file)?$/i.test(item.data.name.trim());
   }

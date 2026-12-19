@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { CircleAlert, X } from "lucide-react";
 import { useDispatchFacts } from "../../state/DispatchContext";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
@@ -10,38 +10,14 @@ import { tokenCount } from "../../model/triage";
 import { formatCompactDateTime } from "../../format";
 import { formatTokens } from "../taskDetail/TokenUsage";
 
-const visitKey = "myrlet.lastVisitedAt";
-function lastVisit() {
-  try { return Number(localStorage.getItem(visitKey)); } catch { return 0; }
-}
-function recordVisit() {
-  try { localStorage.setItem(visitKey, String(Date.now())); } catch { /* Private browsing. */ }
-}
 function CatchUp() {
-  const { tasks, reviews, inspect, observations } = useDispatchFacts();
+  const { tasks, reviews, inspect, observations, visit, partialHistory } = useDispatchFacts();
   const { factsById } = useTaskCardFacts();
-  const [visit, setVisit] = useState(() => ({ since: lastVisit(), until: Date.now() }));
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    function visibility() {
-      if (!document.hidden) {
-        const since = lastVisit();
-        if (Date.now() - since > 1800000) { setVisit({ since, until: Date.now() }); setOpen(false); }
-      }
-      recordVisit();
-    }
-    recordVisit();
-    document.addEventListener("visibilitychange", visibility);
-    window.addEventListener("pagehide", recordVisit);
-    const timer = window.setInterval(() => { if (!document.hidden) recordVisit(); }, 60000);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", visibility);
-      window.removeEventListener("pagehide", recordVisit);
-    };
-  }, []);
+  const [dismissed, dismiss] = useState<number>();
+  const [expanded, expand] = useState<number>();
+  if (!visit || dismissed === visit.until) return null;
   const { since, until } = visit;
-  if (!since || until - since <= 1800000) return null;
+  const open = expanded === until;
   const during = (at?: number | null): at is number => at != null && at > since && at <= until;
   const events: { at: number; label: string; id?: string }[] = [];
   let finished = 0, merged = 0, failed = 0, tokens = 0;
@@ -60,17 +36,23 @@ function CatchUp() {
       if (!during(task.finishedAtMs)) events.push({ at: r.endedAtMs, label: `Round ${r.number} ended · ${task.title}`, id: task.id });
     }
   }
-  for (const [key, review] of reviews) if (review.label === "merged" && during(review.time)) {
+  for (const [key, review] of reviews) if (during(review.mergedAtMs)) {
     merged++;
-    events.push({ at: review.time, label: `Reported merged · ${key}` });
+    events.push({ at: review.mergedAtMs, label: `Reported merged · ${key}` });
   }
   if (!events.length) return null;
   const away = until - since;
   const elapsed = away >= 3600000 ? `${Math.floor(away / 3600000)}h` : `${Math.round(away / 60000)}m`;
   return <section className="digest">
     <div className="signal-strip">
-      <button aria-expanded={open} onClick={() => setOpen(!open)}>While you were away ({elapsed}) · {finished ? `${finished} finished` : `${events.length} milestones`}{merged ? ` · ${merged} reported merged` : ""}{failed ? ` · ${failed} failed runs` : ""}{tokens ? ` · ${formatTokens(tokens)} tok` : ""} · View digest</button>
-      <button onClick={() => setVisit({ since: 0, until })} aria-label="Dismiss digest"><X size={14} />Dismiss</button>
+      <span id="digest-label" className="digest-label">While you were away ({elapsed}) · {finished ? `${finished} finished` : `${events.length} milestones`}
+          {merged ? ` · ${merged} reported merged` : ""}{failed ? ` · ${failed} failed runs` : ""}{tokens ? ` · ${formatTokens(tokens)} tok` : ""}
+          {partialHistory && " · Partial history"}
+        </span>
+      <button className="digest-toggle" aria-labelledby="digest-label digest-action" aria-expanded={open} onClick={() => expand(open ? undefined : until)}>
+        <span id="digest-action">{open ? "Hide digest" : "View digest"}</span>
+      </button>
+      <button onClick={() => dismiss(until)} aria-label="Dismiss digest"><X size={14} />Dismiss</button>
     </div>
     {open && <div className="digest-body"><p>Loaded Tasks and Space messages · Tokens from complete Tasks or Rounds within the interval</p>
       {events.sort((a,b) => b.at - a.at).map((event, i) => <button key={i} disabled={!event.id} onClick={() => event.id && inspect?.(event.id)}>

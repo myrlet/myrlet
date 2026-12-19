@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { RoundSummary, SpaceMessage } from "../api/types";
 import { emptyRoundStats, makeSnapshot, makeTaskRecord, makeWorker } from "../test/fixtures";
 import { targetTask, mentions } from "./chatTargets";
-import { estimates, median, pressure, resourceLevels, reviewStates, silence, slotMix } from "./dispatch";
+import { age, reviewerTags, estimates, median, pressure, resourceLevels, reviewStates, silence, slotMix } from "./dispatch";
 import { lineDiff } from "./lineDiff";
 import { dependencyPeersOf } from "./taskDependencyHighlight";
 import { cardFacts } from "./triage";
@@ -80,4 +80,20 @@ describe("dispatch projections", () => {
     expect(lineDiff("a\nb\nc", "a\nd\nc").map(l => l.kind)).toEqual(["same", "removed", "added", "same"]);
     expect(lineDiff("a\n".repeat(4000), "b\n".repeat(4000))).toHaveLength(8001);
   });
+});
+
+it("uses hours for long waits and recognizes actual reviewer tags, not handle substrings", () => {
+  expect(age(59999)).toBe("59s");
+  expect(age(3600000)).toBe("1h 0m");
+  expect(age(987 * 60000)).toBe("16h 27m");
+  expect(reviewerTags(["review", "role:pr-review-chatgpt"])).toBe(true);
+  expect(reviewerTags(["role:reviewer"])).toBe(true);
+  expect(reviewerTags(["role:preview", "role:dev"])).toBe(false);
+});
+
+it("does not move a merge to a later visit or regress it on a delayed review", () => {
+  const rows = ["merged", "merged", "approved"].map((tag, i) => ({ ...message, createdAtMs: i + 1,
+    markdown: `@owner [${tag}] https://github.com/Org/One/pull/123` }));
+  const state = reviewStates(rows, new Map());
+  expect(state.get("org/one/pull/123")).toMatchObject({ label: "merged", mergedAtMs: 1 });
 });

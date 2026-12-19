@@ -290,7 +290,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     expect(screen.queryByRole("button", { name: "Bottom" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Show 1 match" }));
     expect(document.activeElement).toBe(input);
-    expect(screen.getByRole("slider").getAttribute("aria-valuemax")).toBe("1");
+    expect(screen.queryByRole("slider")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Close search" }));
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Search Activity" }));
   });
@@ -645,7 +645,7 @@ it("renders Assistant Markdown, copy icon and a stable event clock on expansion"
   const clock = container.querySelector("time");
   expect(clock?.dateTime).toBe(new Date(1234).toISOString());
   expect(clock?.textContent).toMatch(/^\d{2}:\d{2}:\d{2}$/);
-  expect(container.querySelector(".activity-controls .activity-spark")).toBeTruthy();
+  expect(container.querySelector(".activity-controls .activity-spark")).toBeNull();
   fireEvent.click(container.querySelector(".activity-toggle")!);
   expect(await screen.findByRole("heading", { name: "Delivered" })).toBeTruthy();
   expect(screen.getByRole("link").getAttribute("href")).toContain("example.com");
@@ -1305,8 +1305,8 @@ describe("ActivityTabView historical message placeholders", () => {
     expect(filters.getByRole("button", { name: /^Errors/ }).textContent).toContain("0");
 
     fireEvent.click(filters.getByRole("button", { name: "Key Milestones" }));
-    expect(shownSeqs()).toEqual(["3"]);
-    expect(container.querySelector(".activity-count")?.textContent).toContain("1/2");
+    expect(shownSeqs()).toEqual(["1", "3"]);
+    expect(container.querySelector(".activity-count")?.textContent).toContain("2/2");
     fireEvent.click(filters.getByRole("button", { name: /^All\b/ }));
 
     fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
@@ -1419,8 +1419,9 @@ it("defaults to milestones, jumps to errors and folds successful repeated tools 
   })), { seq: 4, kind: "toolCall", data: { name: "Edit", status: "completed" } }];
   const view = render(<Timeline task={makeTaskRecord("story", { activityCount: 5 })} activity={makeActivityState(items)} onCopyText={vi.fn()} />);
   expect(view.getByText("Key Milestones").getAttribute("aria-pressed")).toBe("true");
-  expect(view.container.querySelector('[data-seq="2"]')).toBeNull();
+  expect(view.getByText("Read 2 files").closest("details")?.open).toBe(false);
   fireEvent.click(view.getByLabelText("Jump to 1 error"));
+  expect(view.queryByRole("slider")).toBeNull();
   expect(view.container.querySelector('[data-seq="1"]')).toBeTruthy();
   fireEvent.click(view.getByRole("button", { name: /^All / }));
   fireEvent.click(view.getByText("Read 2 files"));

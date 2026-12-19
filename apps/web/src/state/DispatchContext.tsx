@@ -5,6 +5,7 @@ import { estimates, pullRequests, reviewStates, type Estimate } from "../model/d
 import { targetTask } from "../model/chatTargets";
 import { useTaskCardFacts } from "./TaskCardFacts";
 import { useObservations, type Observation } from "./useObservations";
+import { useReviewHistory, useVisit } from "./useVisit";
 import type { useSpaceFeed } from "./useSpaceFeed";
 
 const Dispatch = createContext<{
@@ -14,6 +15,8 @@ const Dispatch = createContext<{
   estimates: ReadonlyMap<string, Estimate>;
   prs: ReturnType<typeof pullRequests>;
   reviews: ReturnType<typeof reviewStates>;
+  visit?: ReturnType<typeof useVisit>;
+  partialHistory?: boolean;
   pulses: ReadonlySet<string>;
   messages: readonly SpaceMessage[];
   hours: number;
@@ -37,7 +40,10 @@ export function DispatchProvider({ client, connected, tasks, feed, inspect, chil
   }), [tasks, factsById]);
   const byId = useMemo(() => new Map(resolved.map(t => [t.id,t])), [resolved]);
   const prs = useMemo(() => pullRequests(factsById, tasks), [factsById, tasks]);
-  const reviews = useMemo(() => reviewStates(feed.messages, prs, observations), [feed.messages, prs, observations]);
+  const visit = useVisit();
+  const history = useReviewHistory(client, feed, visit?.since);
+  const reviews = useMemo(() => reviewStates(history.rows ? [...history.rows, ...feed.messages] : feed.messages, prs, observations),
+    [history.rows, feed.messages, prs, observations]);
   const [pulses, pulse] = useState(new Set<string>());
   const targets = useRef(resolved);
   targets.current = resolved;
@@ -53,6 +59,6 @@ export function DispatchProvider({ client, connected, tasks, feed, inspect, chil
     const timer = window.setTimeout(() => pulse(new Set()), 1500);
     return () => window.clearTimeout(timer);
   }, [feed.arrivals]);
-  return <Dispatch.Provider value={{ tasks: resolved, byId, observations, estimates: forecast, prs, reviews, pulses,
+  return <Dispatch.Provider value={{ tasks: resolved, byId, observations, estimates: forecast, prs, reviews, visit, partialHistory: history.partial, pulses,
     hours, setHours, messages: feed.messages, inspect }}>{children}</Dispatch.Provider>;
 }

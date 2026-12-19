@@ -15,6 +15,7 @@ import remarkGfm from "remark-gfm";
 
 export interface ResultMarkdownProps {
   readonly markdown: string;
+  readonly compactGitHubLinks?: boolean;
   readonly renderText?: (text: string) => ReactNode;
   readonly onCopyText?: (label: string, text: string) => void;
   readonly onSections?: (sections: HTMLElement[]) => void;
@@ -46,7 +47,16 @@ const inlineComponents = {
   h1: inlineElement("h1"), h2: inlineElement("h2"), h3: inlineElement("h3"),
 };
 
-export default function ResultMarkdown({ markdown, onSections, onCopyText, renderText }: ResultMarkdownProps) {
+/** Compact only bare GitHub URLs. Preserve authored link text and the exact destination. */
+function githubLabel(href: string) {
+  const match = /^https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)(?=[/?#]|$)/i.exec(href);
+  if (!match) return;
+  if (match[1].toLowerCase() === "issues") return `Issue #${match[2]}`;
+  const review = /#(?:pullrequestreview-|discussion_r)|\/reviews\//i.test(href);
+  return `PR #${match[2]}${review ? " · review" : ""}`;
+}
+
+export default function ResultMarkdown({ markdown, onSections, onCopyText, renderText, compactGitHubLinks }: ResultMarkdownProps) {
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (onSections && root.current) {
@@ -112,9 +122,11 @@ export default function ResultMarkdown({ markdown, onSections, onCopyText, rende
             if (target === undefined || !isSafeHref(target)) {
               return <span>{children}</span>;
             }
+            const label = compactGitHubLinks && typeof children === "string" && children === target ? githubLabel(target) : undefined;
             return (
-              <a href={target} target="_blank" rel="noreferrer noopener">
-                {children}
+              <a href={target} target="_blank" rel="noreferrer noopener" className={label ? "github-ref" : undefined}
+                title={label ? target : undefined}>
+                {label ?? children}
                 <ExternalLink size={11} aria-hidden="true" />
               </a>
             );

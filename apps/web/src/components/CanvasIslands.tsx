@@ -276,6 +276,7 @@ export function RightIsland(props: RightIslandProps) {
           </button>
         }
       >
+        <div className="settings-section-label mobile-drawer-item">Workspace</div>
         <MenuItem className="settings-menu-item mobile-drawer-item" onClick={onOpenDocuments}>
           <BookOpen size={14} aria-hidden />
           <span className="settings-menu-item-label">Board &amp; Memory</span>
@@ -288,6 +289,7 @@ export function RightIsland(props: RightIslandProps) {
           <ChevronRight size={13} aria-hidden />
         </MenuItem>
 
+        <div className="settings-divider mobile-drawer-item" role="separator" />
         <div className="settings-section-label">Appearance</div>
         <MenuRadioGroup className="theme-segment" aria-label="Appearance" value={theme} onValueChange={onChangeTheme}>
           {THEMES.map((option) => {

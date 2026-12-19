@@ -8,7 +8,15 @@ export type Sample = { rounds?: readonly RoundSummary[]; last?: { time: number; 
 type Facts = { links: readonly ClassifiedLink[]; updatedAtMs: number; tags?: readonly string[]; failed?: boolean };
 export type FactsMap = ReadonlyMap<string, Facts | null>;
 export const minutes = (ms: number) => `${Math.max(1, Math.ceil(ms / 60000))}m`;
-export const age = (ms: number) => ms < 60000 ? `${Math.floor(ms / 1000)}s` : `${Math.floor(ms / 60000)}m`;
+export function age(ms: number) {
+  if (ms < 60000) return `${Math.floor(ms / 1000)}s`;
+  const elapsed = Math.floor(ms / 60000);
+  return elapsed < 60 ? `${elapsed}m` : `${Math.floor(elapsed / 60)}h ${elapsed % 60}m`;
+}
+
+export function reviewerTags(tags?: readonly string[]) {
+  return tags?.some(tag => /^(?:review(?:er)?|role:(?:[a-z0-9]+-)*review(?:er)?(?:-|$))/i.test(tag)) ?? false;
+}
 export function slotMix(workers: readonly WorkerRecord[], tasks: readonly SnapshotTaskSummary[]) {
   let running = 0, idle = 0, occupied = 0, slots = 0;
   for (const w of workers) {
@@ -126,7 +134,7 @@ export function pullRequests(facts: FactsMap, tasks: readonly SnapshotTaskSummar
 // The review cycle is a handoff, not every native execution Round. Bound it by
 // confirmed changes requests, using the linked Task's Round only as provenance.
 export function reviewStates(messages: readonly SpaceMessage[], prs: ReadonlyMap<string, string[]>, observations?: ReadonlyMap<string, Sample>) {
-  const result = new Map<string, { label: string; changes: number; time: number; sourceRound?: number }>();
+  const result = new Map<string, { label: string; changes: number; time: number; mergedAtMs?: number; sourceRound?: number }>();
   for (const m of messages) {
     const tag = /^\s*(?:@[\w:-]+[\s,]*)*\[(review-requested|changes-requested|approved|merged)\]/i.exec(m.markdown)?.[1].toLowerCase();
     if (!tag) continue;
@@ -137,12 +145,14 @@ export function reviewStates(messages: readonly SpaceMessage[], prs: ReadonlyMap
     if (candidates.length !== 1) continue;
     const key = candidates[0];
     const previous = result.get(key);
+    // A repeated report must not move yesterday's merge into this visit window.
+    if (previous?.mergedAtMs != null) continue;
     const sourceRound = m.taskId ? observations?.get(m.taskId)?.rounds?.find(r =>
       r.startedAtMs <= m.createdAtMs && (r.endedAtMs == null || r.endedAtMs >= m.createdAtMs))?.number : undefined;
     const changes = (previous?.changes ?? 0) + Number(tag === "changes-requested" && !previous?.label.endsWith("rework") && previous?.label !== "R3 cap");
     const label = tag === "review-requested" ? `R${changes + 1} reviewing` : tag === "changes-requested"
       ? changes >= 3 ? "R3 cap" : `R${changes} rework` : tag;
-    result.set(key, { label, changes, time: m.createdAtMs, sourceRound });
+    result.set(key, { label, changes, time: m.createdAtMs, sourceRound, mergedAtMs: tag === "merged" ? m.createdAtMs : undefined });
   }
   return result;
 }

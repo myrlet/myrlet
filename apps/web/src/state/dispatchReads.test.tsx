@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { HubClient } from "../api/client";
 import type { SpaceMessage } from "../api/types";
 import { emptyRoundStats, makeSnapshot } from "../test/fixtures";
+import { useReviewHistory } from "./useVisit";
 import { useSpaceFeed } from "./useSpaceFeed";
 import { useObservations } from "./useObservations";
 
@@ -41,4 +42,20 @@ it("isolates Space changes, historical pagination and live deliveries", async ()
   act(() => old.merge([row("5")]));
   expect(hook.result.current.messages.map(m => m.id)).toEqual(["4"]);
   expect(hook.result.current.arrivals).toEqual([]);
+});
+
+it("reads earlier PR reports through the visit boundary without changing the visible page", async () => {
+  const row = (createdAtMs: number): SpaceMessage => ({ id: String(createdAtMs), spaceId: "a", senderKind: "admin", createdAtMs,
+    markdown: "[merged] https://github.com/org/repo/pull/42", inInbox: false, visibility: "space", mentions: [], deliveries: [] });
+  const listSpaceMessages = vi.fn().mockResolvedValueOnce({ messages: [row(20)], nextCursor: "first" })
+    .mockResolvedValueOnce({ messages: [row(15)], nextCursor: "second" })
+    .mockResolvedValueOnce({ messages: [row(12), row(8)], nextCursor: "third" });
+  const client = { listSpaceMessages } as unknown as HubClient;
+  const hook = renderHook(() => {
+    const feed = useSpaceFeed(client, "a", true, 0, true);
+    return { history: useReviewHistory(client, feed, 10), feed };
+  });
+  await waitFor(() => expect(hook.result.current.history.rows?.map(m => m.createdAtMs)).toEqual([12, 15]));
+  expect(hook.result.current.feed.messages.map(m => m.createdAtMs)).toEqual([20]);
+  expect(listSpaceMessages).toHaveBeenCalledTimes(3);
 });
