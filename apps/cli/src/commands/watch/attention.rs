@@ -6,6 +6,7 @@
 //! approved Workers going offline or new pending Workers waiting for approval. Routine
 //! Task states/transitions and peer Space Chat handoffs are ignored.
 
+use std::collections::HashSet;
 use std::io::Write;
 use std::time::Duration;
 
@@ -81,6 +82,7 @@ async fn wait_attention(
     let mut inbox = InboxWatch::new(None);
     let mut chats = ChatWatch::new(space);
     let mut workers = WorkerWatch::new();
+    let mut failed_watch = FailedWatch::default();
     let mut task_scan = TaskScan::new();
     let mut watermark: Option<i64> = None;
     let mut watermark_backoff = Backoff::new();
@@ -179,8 +181,9 @@ async fn wait_attention(
             match task_step {
                 Ok(TaskStep::Page(page)) => {
                     let watermark = watermark.expect("task scan follows watermark acquisition");
-                    failed_tasks =
-                        observe_failed_tasks(client, &page.tasks, watermark, deadline).await?;
+                    failed_tasks = failed_watch
+                        .observe(client, &page.tasks, watermark, deadline)
+                        .await?;
                     if page.complete {
                         any_ready = true;
                     } else {
@@ -244,47 +247,85 @@ async fn wait_attention(
     }
 }
 
-/// Re-read each `failed` fleet candidate and match only an authoritative terminal stamp
+/// Re-reads `failed` fleet candidates and matches only an authoritative terminal stamp
 /// observed after the wait's Hub watermark.
 ///
 /// A Task summary's `updatedAtMs` can change after termination (for example a later
 /// ownership change), so a historical `failed` Task must not wake merely because its
-/// summary was touched.
-async fn observe_failed_tasks(
-    client: &Client,
-    tasks: &[SnapshotTaskSummary],
-    watermark: i64,
-    deadline: Option<Instant>,
-) -> Result<Vec<WatchTerminal>, CliError> {
-    let candidates: Vec<TaskId> = tasks
-        .iter()
-        .filter(|task| matches!(task.state, TaskState::Execution(TaskStatus::Failed)))
-        .map(|task| task.id.clone())
-        .collect();
-    if candidates.is_empty() {
-        return Ok(Vec::new());
-    }
-    let cycle_end = Instant::now() + TARGET_POLL_INTERVAL;
-    let end = deadline.map_or(cycle_end, |deadline| deadline.min(cycle_end));
-    let mut results = stream::iter(
-        candidates
-            .into_iter()
-            .enumerate()
-            .map(|(index, task_id)| async move {
-                (index, verify_failed(client, &task_id, watermark, end).await)
-            }),
-    )
-    .buffer_unordered(TARGET_READ_CONCURRENCY)
-    .collect::<Vec<_>>()
-    .await;
-    results.sort_by_key(|(index, _)| *index);
-    let mut matched = Vec::new();
-    for (_, result) in results {
-        if let Some(entry) = result? {
-            matched.push(entry);
+/// summary was touched. Confirmed historical failures are cached for the wait, and
+/// unverified candidates are retained across cycles with fair rotation so a large page of
+/// candidates plus slow detail reads cannot permanently starve the last one.
+#[derive(Default)]
+struct FailedWatch {
+    historical: HashSet<TaskId>,
+    pending: Vec<TaskId>,
+}
+
+enum FailedCheck {
+    New(WatchTerminal),
+    Historical,
+    Pending,
+    Skipped,
+}
+
+impl FailedWatch {
+    async fn observe(
+        &mut self,
+        client: &Client,
+        tasks: &[SnapshotTaskSummary],
+        watermark: i64,
+        deadline: Option<Instant>,
+    ) -> Result<Vec<WatchTerminal>, CliError> {
+        for task in tasks {
+            if matches!(task.state, TaskState::Execution(TaskStatus::Failed))
+                && !self.historical.contains(&task.id)
+                && !self.pending.contains(&task.id)
+            {
+                self.pending.push(task.id.clone());
+            }
         }
+        if self.pending.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ordered = std::mem::take(&mut self.pending);
+        let cycle_end = Instant::now() + TARGET_POLL_INTERVAL;
+        let end = deadline.map_or(cycle_end, |deadline| deadline.min(cycle_end));
+        let mut results = stream::iter(ordered.into_iter().enumerate().map(
+            |(index, task_id)| async move {
+                let outcome = verify_failed(client, &task_id, watermark, end).await;
+                (index, task_id, outcome)
+            },
+        ))
+        .buffer_unordered(TARGET_READ_CONCURRENCY)
+        .collect::<Vec<_>>()
+        .await;
+        results.sort_by_key(|(index, _, _)| *index);
+        let mut matched = Vec::new();
+        let mut next_pending = Vec::new();
+        let mut first_skipped: Option<TaskId> = None;
+        for (_, task_id, outcome) in results {
+            match outcome? {
+                FailedCheck::New(terminal) => matched.push(terminal),
+                FailedCheck::Historical => {
+                    self.historical.insert(task_id);
+                }
+                FailedCheck::Pending => next_pending.push(task_id),
+                FailedCheck::Skipped => {
+                    if first_skipped.is_none() {
+                        first_skipped = Some(task_id.clone());
+                    }
+                    next_pending.push(task_id);
+                }
+            }
+        }
+        if let Some(skipped) = first_skipped {
+            if let Some(index) = next_pending.iter().position(|id| id == &skipped) {
+                next_pending.rotate_left(index);
+            }
+        }
+        self.pending = next_pending;
+        Ok(matched)
     }
-    Ok(matched)
 }
 
 async fn verify_failed(
@@ -292,9 +333,9 @@ async fn verify_failed(
     task_id: &TaskId,
     watermark: i64,
     end: Instant,
-) -> Result<Option<WatchTerminal>, CliError> {
+) -> Result<FailedCheck, CliError> {
     if Instant::now() >= end {
-        return Ok(None);
+        return Ok(FailedCheck::Skipped);
     }
     match tokio::time::timeout_at(end, client.get_task(task_id)).await {
         Ok(Ok(TaskReadResponse::Full { task, .. }))
@@ -303,12 +344,20 @@ async fn verify_failed(
                     .terminal_at_ms
                     .is_some_and(|terminal_at_ms| terminal_at_ms >= watermark) =>
         {
-            Ok(Some(WatchTerminal::task(task.id.to_string(), task.state)))
+            Ok(FailedCheck::New(WatchTerminal::task(
+                task.id.to_string(),
+                task.state,
+            )))
         }
-        Ok(Ok(_)) => Ok(None),
-        Ok(Err(error)) if error.is_retryable() || is_not_found(&error) => Ok(None),
+        Ok(Ok(TaskReadResponse::Full { task, .. }))
+            if matches!(task.state, TaskState::Execution(TaskStatus::Failed)) =>
+        {
+            Ok(FailedCheck::Historical)
+        }
+        Ok(Ok(_)) => Ok(FailedCheck::Pending),
+        Ok(Err(error)) if error.is_retryable() || is_not_found(&error) => Ok(FailedCheck::Pending),
         Ok(Err(error)) => Err(runtime(error)),
-        Err(_) => Ok(None),
+        Err(_) => Ok(FailedCheck::Pending),
     }
 }
 

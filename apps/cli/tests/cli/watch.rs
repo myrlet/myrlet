@@ -2464,3 +2464,44 @@ async fn slow_space_chat_polling_rotates_fairly_across_rounds() {
     assert_eq!(decision["chatMentions"][0]["id"], mention);
     assert_eq!(decision["chatMentions"][0]["spaceId"], "space16");
 }
+
+#[tokio::test]
+async fn attention_watch_verifies_all_failed_candidates_with_slow_detail_reads() {
+    let hub = Hub::default();
+    let candidates: Vec<String> = (0..17).map(|index| format!("ATNFA{index:011}")).collect();
+    let newest = candidates.last().unwrap().clone();
+    let mut summaries = Vec::new();
+    for (index, id) in candidates.iter().enumerate() {
+        set_status(&hub, id, "failed");
+        set_terminal_at_ms(&hub, id, if index == 16 { 200 } else { 20 });
+        delay_task_read(&hub, id, Duration::from_millis(400));
+        let mut summary = fleet_task_summary(id, "failed", false, 0, 1);
+        summary["updatedAtMs"] = json!(if index == 16 { 200 } else { 999 });
+        summaries.push(summary);
+    }
+    set_fleet_tasks(&hub, summaries);
+    let url = start(hub.clone()).await;
+    let args = [
+        "--json",
+        "watch",
+        "--until",
+        "attention",
+        "--space",
+        "myrlet",
+        "--timeout",
+        "6",
+    ];
+    let (out, err) = ok(&args, &url).await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(
+        decision["terminal"],
+        json!([{"id": newest, "kind": "execution", "status": "failed"}])
+    );
+    assert_eq!(
+        task_reads(&hub, &candidates[0]),
+        1,
+        "confirmed historical failures are cached instead of re-read every cycle"
+    );
+}
