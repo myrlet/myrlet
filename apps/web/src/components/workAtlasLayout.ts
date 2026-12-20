@@ -72,66 +72,6 @@ export interface AtlasView { panX: number; panY: number; scale: number; }
 
 export interface AtlasFramingBounds { minX: number; minY: number; width: number; height: number; }
 
-export interface AtlasFramingOptions {
-  minScale: number;
-  maxScale: number;
-  padX: number;
-  padTop: number;
-  /** Bottom inset; the overview map and the zoom cluster live here. */
-  padBottom: number;
-  /** Left inset beyond `padX`, added to the overview map's own width. */
-  padLeft?: number;
-}
-
-export interface AtlasComfortOptions {
-  /** Fit scales under this read as unreadable cards, so the first frame stays crisp. */
-  minScale: number;
-  maxScale: number;
-  pad: number;
-  /** Extra insets for the overlays that sit above the canvas. */
-  padding?: { top?: number; right?: number; bottom?: number; left?: number };
-}
-
-/** Whole-atlas frame; `zoomToFit` is the same scale so callers can compare it. */
-export function fitAtlasFrame(
-  width: number,
-  height: number,
-  bounds: AtlasFramingBounds,
-  options: AtlasFramingOptions,
-): { view: AtlasView; zoomToFit: number } {
-  const padLeft = options.padX + (options.padLeft ?? 0);
-  const availW = Math.max(120, width - padLeft - options.padX);
-  const availH = Math.max(120, height - options.padTop - options.padBottom);
-  const zoomToFit = Math.min(availW / bounds.width, availH / bounds.height);
-  const scale = Math.min(options.maxScale, Math.max(options.minScale, zoomToFit));
-  return {
-    view: {
-      scale,
-      panX: padLeft + Math.max(0, (availW - bounds.width * scale) / 2) - bounds.minX * scale,
-      panY: options.padTop + Math.max(0, (availH - bounds.height * scale) / 2) - bounds.minY * scale,
-    },
-    zoomToFit,
-  };
-}
-
-/**
- * Readable first frame: anchor the atlas origin — never the atlas center — at a
- * comfortable inset, so cards stay crisp and keep their Delivery/Progress
- * footer. It never magnifies past the size that actually fills the stage, so a
- * tall board still starts with all of its cards on screen instead of a crisp
- * crop the operator has to `Fit` by hand.
- */
-export function comfortableAtlasFrame(
-  bounds: AtlasFramingBounds,
-  zoomToFit: number,
-  options: AtlasComfortOptions,
-): AtlasView {
-  const scale = Math.min(options.maxScale, Math.max(options.minScale, zoomToFit));
-  const padLeft = options.pad + (options.padding?.left ?? 0);
-  const padTop = options.pad + (options.padding?.top ?? 0);
-  return { scale, panX: padLeft - bounds.minX * scale, panY: padTop - bounds.minY * scale };
-}
-
 interface RoutedEdge {
   path: string;
   labelX: number;

@@ -19,6 +19,7 @@ import {
   itemStatus,
   reportedError,
 } from "./activityFacts";
+import { formatDurationMs } from "../../format";
 import { ActivityBody } from "./activity/ActivityBody";
 import { RowHeader } from "./activity/rowParts";
 
@@ -32,16 +33,6 @@ interface ActivityRowProps {
   readonly onOpenWide?: (seq: number) => void;
   /** The reported native parent is visible above this row. Indentation only. */
   readonly nativeChild?: boolean;
-}
-
-function formatActivityDuration(durationMs: number | null | undefined): string | null {
-  if (durationMs == null || !Number.isFinite(durationMs) || durationMs < 0) return null;
-  if (durationMs < 1000) return `${Math.round(durationMs)}ms`;
-  const totalSec = durationMs / 1000;
-  if (totalSec < 60) return `${totalSec < 10 ? totalSec.toFixed(1) : Math.round(totalSec)}s`;
-  const mins = Math.floor(totalSec / 60);
-  const secs = Math.round(totalSec % 60);
-  return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
 }
 
 /** Whether this kind has anything behind a toggle. */
@@ -92,7 +83,7 @@ export const ActivityRow = memo(function ActivityRow({
 
   let trailing = null;
   if (!expanded && (item.kind === "toolCall" || item.kind === "backgroundTask")) {
-    const durationLabel = formatActivityDuration(item.data.durationMs);
+    const durationLabel = formatDurationMs(item.data.durationMs);
     if (durationLabel !== null) {
       trailing = (
         <span className="activity-trailing-group mono tabular" data-instant={item.data.durationMs === 0 || undefined}>

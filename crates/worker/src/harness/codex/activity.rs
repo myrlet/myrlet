@@ -22,7 +22,8 @@ use serde_json::{Map, Value};
 use protocol as p;
 
 use crate::activity::{
-    error_event, lifecycle_event, string_field, ActivityEvent, RunEndOutcome, RunFacts,
+    error_event, lifecycle_event, record_unknown, string_field, ActivityEvent, RunEndOutcome,
+    RunFacts,
 };
 
 mod items;
@@ -412,14 +413,7 @@ impl CodexParser {
 
     fn unknown_type(&mut self, kind: &str, subtype: Option<&str>, out: &mut Vec<ActivityEvent>) {
         let key = format!("unk:{kind}:{}", subtype.unwrap_or("-"));
-        let count = self.unknown.entry(key.clone()).or_insert(0);
-        *count += 1;
-        let mut event =
-            ActivityEvent::new(p::ActivityData::Unknown(p::UnknownData { count: *count }));
-        event.key = Some(key);
-        event.source_type = Some(kind.to_owned());
-        event.source_subtype = subtype.map(str::to_owned);
-        out.push(event);
+        out.push(record_unknown(&mut self.unknown, key, kind, subtype));
     }
 
     /// A turn still open at handling end proves no terminal behavior for the final turn, so

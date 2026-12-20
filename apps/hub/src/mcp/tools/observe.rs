@@ -4,35 +4,21 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use protocol::{
-    InboxCursor, InboxMessage, SnapshotWorker, SpaceId, TaskId, TaskStatus, WorkerApprovalStatus,
-    WorkerId, WorkerListResponse,
+    is_inbox_attention, mentions_owner_or_admin, EmptyArgs, InboxCursor, InboxMessage,
+    SnapshotWorker, SpaceId, SpaceMessage, TaskId, TaskState, TaskStatus, WatchAttentionArgs,
+    WatchChatMention, WatchDecision, WatchInboxMessage, WatchTerminal, WatchWorkerTracker,
+    WorkerListResponse,
 };
-use serde::Deserialize;
-use serde_json::{json, Value};
 use tokio::time::Instant;
 
-use super::{parse_space, store, text};
+use super::{store, text};
 use crate::state::{now_ms, HubState};
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "snake_case")]
-pub(super) struct WatchAttentionArgs {
-    space_id: Option<String>,
-    timeout_seconds: Option<u64>,
-}
 
 pub(super) async fn watch_attention(
     state: &HubState,
     args: Result<WatchAttentionArgs, String>,
 ) -> Result<String, String> {
-    let args = args?;
-    let space = args.space_id.as_deref().map(parse_space).transpose()?;
-    let timeout = args.timeout_seconds.unwrap_or(300);
-    if !(1..=86_400).contains(&timeout) {
-        return Err(format!(
-            "timeout_seconds must be between 1 and 86400, got {timeout}"
-        ));
-    }
+    let (space, timeout) = args?.into_parts()?;
     let deadline = Instant::now() + Duration::from_secs(timeout);
     let mut watcher = AttentionWatcher::baseline(state, space).await?;
     loop {
@@ -40,26 +26,9 @@ pub(super) async fn watch_attention(
             return text(&decision);
         }
         if Instant::now() >= deadline {
-            return text(&json!({"outcome": "timeout", "terminal": [], "remaining": []}));
+            return text(&WatchDecision::timeout(Vec::new()));
         }
         tokio::time::sleep_until((Instant::now() + Duration::from_secs(1)).min(deadline)).await;
-    }
-}
-
-#[derive(Clone, Copy)]
-struct WorkerBaseline {
-    online: bool,
-    revoked: bool,
-    approval: WorkerApprovalStatus,
-}
-
-impl From<&SnapshotWorker> for WorkerBaseline {
-    fn from(worker: &SnapshotWorker) -> Self {
-        Self {
-            online: worker.online,
-            revoked: worker.revoked,
-            approval: worker.approval,
-        }
     }
 }
 
@@ -67,7 +36,7 @@ struct AttentionWatcher {
     space: Option<SpaceId>,
     inbox_baseline: Option<(i64, String)>,
     failed: HashSet<TaskId>,
-    workers: HashMap<WorkerId, WorkerBaseline>,
+    workers: WatchWorkerTracker,
     chat_baselines: HashMap<String, Option<(i64, String)>>,
 }
 
@@ -79,7 +48,8 @@ impl AttentionWatcher {
             .first()
             .map(|message| (message.created_at_ms, message.id.clone()));
         let failed = failed_ids(state).await?;
-        let workers = worker_baselines(state).await?;
+        let mut workers = WatchWorkerTracker::new();
+        workers.arm(&worker_snapshots(state).await?);
         let mut chat_baselines = HashMap::new();
         for space_id in tracked_spaces(state, space.as_ref()).await? {
             let newest = newest_space_message(state, &space_id).await?;
@@ -94,8 +64,8 @@ impl AttentionWatcher {
         })
     }
 
-    async fn poll(&mut self, state: &HubState) -> Result<Option<Value>, String> {
-        let mut messages: Vec<Value> = Vec::new();
+    async fn poll(&mut self, state: &HubState) -> Result<Option<WatchDecision>, String> {
+        let mut messages: Vec<WatchInboxMessage> = Vec::new();
         let mut inbox_cursor = None;
 
         let inbox = store(state.store.inbox_list(super::coordinator(), 50, None).await)?;
@@ -108,18 +78,14 @@ impl AttentionWatcher {
             .into_iter()
             .filter(|message| is_inbox_attention(message) && self.is_new_inbox(message))
         {
-            let cursor = InboxCursor {
-                created_at_ms: message.created_at_ms,
-                id: message.id.clone(),
-            }
-            .encode();
-            inbox_cursor = Some(cursor);
-            messages.push(json!({
-                "id": message.id,
-                "senderWorkerId": message.sender_worker_id,
-                "taskId": message.task_id,
-                "createdAtMs": message.created_at_ms,
-            }));
+            inbox_cursor = Some(
+                InboxCursor {
+                    created_at_ms: message.created_at_ms,
+                    id: message.id.clone(),
+                }
+                .encode(),
+            );
+            messages.push(WatchInboxMessage::from(message));
         }
         if let Some((created, id)) = newest_inbox {
             if self
@@ -132,14 +98,14 @@ impl AttentionWatcher {
         }
 
         let current_failed = failed_ids(state).await?;
-        let terminals: Vec<Value> = current_failed
+        let terminals: Vec<WatchTerminal> = current_failed
             .iter()
             .filter(|id| !self.failed.contains(*id))
-            .map(|id| json!({"id": id, "kind": "execution", "status": "failed"}))
+            .map(|id| WatchTerminal::task(id.to_string(), TaskState::Execution(TaskStatus::Failed)))
             .collect();
         self.failed = current_failed;
 
-        let worker_events = self.poll_workers(state).await?;
+        let worker_events = self.workers.observe(&worker_snapshots(state).await?);
         let chat_mentions = self.poll_chat(state).await?;
 
         if messages.is_empty()
@@ -149,24 +115,13 @@ impl AttentionWatcher {
         {
             return Ok(None);
         }
-        let mut decision = json!({
-            "outcome": "attention",
-            "terminal": terminals,
-            "remaining": [],
-        });
-        if !messages.is_empty() {
-            decision["messages"] = Value::Array(messages);
-        }
-        if let Some(cursor) = inbox_cursor {
-            decision["inboxCursor"] = Value::String(cursor);
-        }
-        if !chat_mentions.is_empty() {
-            decision["chatMentions"] = Value::Array(chat_mentions);
-        }
-        if !worker_events.is_empty() {
-            decision["workers"] = Value::Array(worker_events);
-        }
-        Ok(Some(decision))
+        Ok(Some(WatchDecision::matched_attention(
+            terminals,
+            messages,
+            inbox_cursor,
+            chat_mentions,
+            worker_events,
+        )))
     }
 
     fn is_new_inbox(&self, message: &InboxMessage) -> bool {
@@ -178,40 +133,7 @@ impl AttentionWatcher {
         }
     }
 
-    async fn poll_workers(&mut self, state: &HubState) -> Result<Vec<Value>, String> {
-        let current = worker_baselines(state).await?;
-        let mut events = Vec::new();
-        for (worker_id, now) in &current {
-            match self.workers.get(worker_id) {
-                Some(previous) => {
-                    if !previous.revoked
-                        && previous.approval == WorkerApprovalStatus::Approved
-                        && previous.online
-                        && now.approval == WorkerApprovalStatus::Approved
-                        && !now.revoked
-                        && !now.online
-                    {
-                        events.push(json!({"workerId": worker_id, "event": "offline"}));
-                    }
-                    if !now.revoked
-                        && now.approval == WorkerApprovalStatus::Pending
-                        && (previous.revoked || previous.approval != WorkerApprovalStatus::Pending)
-                    {
-                        events.push(json!({"workerId": worker_id, "event": "pending_approval"}));
-                    }
-                }
-                None => {
-                    if !now.revoked && now.approval == WorkerApprovalStatus::Pending {
-                        events.push(json!({"workerId": worker_id, "event": "pending_approval"}));
-                    }
-                }
-            }
-        }
-        self.workers = current;
-        Ok(events)
-    }
-
-    async fn poll_chat(&mut self, state: &HubState) -> Result<Vec<Value>, String> {
+    async fn poll_chat(&mut self, state: &HubState) -> Result<Vec<WatchChatMention>, String> {
         let spaces = match &self.space {
             Some(space) => vec![space.clone()],
             None => tracked_spaces(state, None).await?,
@@ -231,29 +153,14 @@ impl AttentionWatcher {
                 .first()
                 .map(|message| (message.created_at_ms, message.id.clone()));
             for message in &page.messages {
-                let newer = baseline.as_ref().is_none_or(|baseline| {
-                    (message.created_at_ms, message.id.as_str()) > (baseline.0, baseline.1.as_str())
-                });
-                if newer
-                    && message
-                        .mentions
-                        .iter()
-                        .any(|mention| mention == "owner" || mention == "admin")
+                if is_newer_space_message(message, baseline.as_ref())
+                    && mentions_owner_or_admin(message)
                 {
-                    mentions.push(json!({
-                        "id": message.id,
-                        "spaceId": message.space_id,
-                        "senderKind": message.sender_kind,
-                        "senderWorkerId": message.sender_worker_id,
-                        "taskId": message.task_id,
-                        "mentions": message.mentions,
-                        "inInbox": message.in_inbox,
-                        "createdAtMs": message.created_at_ms,
-                    }));
+                    mentions.push(WatchChatMention::from(message.clone()));
                 }
             }
             if let Some(newest) = newest {
-                if baseline.is_none_or(|baseline| {
+                if baseline.as_ref().is_none_or(|baseline| {
                     (newest.0, newest.1.as_str()) > (baseline.0, baseline.1.as_str())
                 }) {
                     self.chat_baselines.insert(key, Some(newest));
@@ -264,8 +171,10 @@ impl AttentionWatcher {
     }
 }
 
-fn is_inbox_attention(message: &InboxMessage) -> bool {
-    message.read_at_ms.is_none() || message.is_decision_pending()
+fn is_newer_space_message(message: &SpaceMessage, baseline: Option<&(i64, String)>) -> bool {
+    baseline.is_none_or(|baseline| {
+        (message.created_at_ms, message.id.as_str()) > (baseline.0, baseline.1.as_str())
+    })
 }
 
 async fn failed_ids(state: &HubState) -> Result<HashSet<TaskId>, String> {
@@ -283,17 +192,13 @@ async fn failed_ids(state: &HubState) -> Result<HashSet<TaskId>, String> {
     Ok(page.tasks.into_iter().map(|task| task.id).collect())
 }
 
-async fn worker_baselines(state: &HubState) -> Result<HashMap<WorkerId, WorkerBaseline>, String> {
-    let workers = store(
+async fn worker_snapshots(state: &HubState) -> Result<Vec<SnapshotWorker>, String> {
+    store(
         state
             .store
             .list_workers(state.online_map(), state.metrics.all())
             .await,
-    )?;
-    Ok(workers
-        .into_iter()
-        .map(|worker| (worker.worker_id.clone(), WorkerBaseline::from(&worker)))
-        .collect())
+    )
 }
 
 async fn tracked_spaces(state: &HubState, fixed: Option<&SpaceId>) -> Result<Vec<SpaceId>, String> {
@@ -320,10 +225,6 @@ async fn newest_space_message(
         .map(|message| (message.created_at_ms, message.id.clone())))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct EmptyArgs {}
-
 pub(super) async fn stats(
     state: &HubState,
     args: Result<EmptyArgs, String>,
@@ -338,12 +239,7 @@ pub(super) async fn list_workers(
     args: Result<EmptyArgs, String>,
 ) -> Result<String, String> {
     let _ = args?;
-    let workers = store(
-        state
-            .store
-            .list_workers(state.online_map(), state.metrics.all())
-            .await,
-    )?;
+    let workers = worker_snapshots(state).await?;
     text(&WorkerListResponse { workers })
 }
 

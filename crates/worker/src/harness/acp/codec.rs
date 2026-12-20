@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use super::TextAccum;
+use crate::activity::u64_field;
 use crate::harness::codec::{line, text, Decoded};
 use crate::harness::state::{Command, Native, NativeReply, Op};
 
@@ -401,17 +402,13 @@ fn push_round_note(text: Option<String>, usage: Option<protocol::Usage>, decoded
 fn acp_usage(result: &Value) -> Option<protocol::Usage> {
     let usage = result.get("usage")?.as_object()?;
     let turn = protocol::Usage {
-        input_tokens: json_u64(usage, "inputTokens"),
-        output_tokens: json_u64(usage, "outputTokens"),
-        cache_read_tokens: json_u64(usage, "cachedReadTokens"),
-        cache_write_tokens: json_u64(usage, "cachedWriteTokens"),
-        reasoning_tokens: json_u64(usage, "thoughtTokens"),
+        input_tokens: u64_field(usage, "inputTokens"),
+        output_tokens: u64_field(usage, "outputTokens"),
+        cache_read_tokens: u64_field(usage, "cachedReadTokens"),
+        cache_write_tokens: u64_field(usage, "cachedWriteTokens"),
+        reasoning_tokens: u64_field(usage, "thoughtTokens"),
     };
     (turn != protocol::Usage::default()).then_some(turn)
-}
-
-fn json_u64(obj: &serde_json::Map<String, Value>, key: &str) -> Option<u64> {
-    obj.get(key).and_then(Value::as_u64)
 }
 
 /// Refuse an Agent-initiated request the Worker cannot honour. Permission prompts are

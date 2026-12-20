@@ -1,28 +1,153 @@
 import type { Deliverable, LinkMetadata, ProgressStep, RoundDetail, SnapshotTaskSummary, TaskRecord, TokenUsage } from "../api/types";
 
-export function classifyLink(link: LinkMetadata) {
+/** Absolute HTTP(S) destination only; anything else is refused rather than linked. */
+export function safeHttpUrl(url: string | null | undefined): string | null {
+  if (url == null) return null;
   try {
-    const url = new URL(link.url);
-    if (!["https:", "http:"].includes(url.protocol)) return null;
-    const match =
-      url.hostname === "github.com" && url.pathname.match(/^\/([^/]+\/[^/]+)\/(pull|issues)\/(\d+)(?:\/|$)/);
-    if (match) {
-      const pr = match[2] === "pull";
-      return {
-        ...link,
-        kind: pr ? "github_pr" : "github_issue",
-        shortLabel: `${pr ? "PR" : "Issue"} #${match[3]}`,
-        fullLabel: `${match[1]} #${match[3]}`,
-      };
+    const parsed = new URL(url);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.toString();
     }
-    const label = link.title?.trim() || url.hostname;
-    return { ...link, kind: "external", shortLabel: label, fullLabel: label };
+    return null;
   } catch {
     return null;
   }
 }
 
-export type ClassifiedLink = NonNullable<ReturnType<typeof classifyLink>>;
+export type LinkKind =
+  | "github_pr"
+  | "github_issue"
+  | "pull_request"
+  | "issue"
+  | "commit"
+  | "document"
+  | "file"
+  | "external";
+
+export interface ClassifiedLink extends LinkMetadata {
+  readonly kind: LinkKind;
+  readonly shortLabel: string;
+  readonly fullLabel: string;
+  /** Lowercase repository/path key for PR review correlation, when applicable. */
+  readonly key: string | null;
+}
+
+const GENERIC_TITLES = /^(?:PR|MR|issue|commit|link|file|document)$/i;
+
+function classifyParsed(url: URL): Pick<ClassifiedLink, "kind" | "shortLabel" | "fullLabel" | "key"> {
+  const host = url.hostname.toLowerCase();
+  const codeHost = host === "github.com" || host === "gitlab.com";
+  const path = url.pathname;
+  if (codeHost) {
+    const match = path.match(/^\/([^/]+\/[^/]+)\/(?:-\/)?(pull|merge_requests|issues)\/(\d+)(?:\/|$)/);
+    if (match) {
+      const [, repo, operation, number] = match;
+      if (operation === "issues") {
+        return {
+          kind: host === "github.com" ? "github_issue" : "issue",
+          shortLabel: `Issue #${number}`,
+          fullLabel: `${repo} #${number}`,
+          key: null,
+        };
+      }
+      const merge = operation === "merge_requests";
+      return {
+        kind: host === "github.com" ? "github_pr" : "pull_request",
+        shortLabel: merge ? `MR !${number}` : `PR #${number}`,
+        fullLabel: merge ? `${repo} !${number}` : `${repo} #${number}`,
+        key: `${repo}/${operation}/${number}`.toLowerCase(),
+      };
+    }
+    const commit = path.match(/\/commit\/([0-9a-f]{7,64})\/?$/i);
+    if (commit) {
+      const short = commit[1].slice(0, 12);
+      return { kind: "commit", shortLabel: short, fullLabel: short, key: null };
+    }
+  }
+  if (/\.(?:md|pdf|docx?|odt)\/?$/i.test(path) || host === "docs.google.com") {
+    const part = path.split("/").filter(Boolean).pop() ?? host;
+    return { kind: "document", shortLabel: part, fullLabel: part, key: null };
+  }
+  if ((codeHost && /\/blob\/|\/releases\/download\//.test(path)) || /\.[a-z0-9]{1,8}$/i.test(path)) {
+    const part = path.split("/").filter(Boolean).pop() ?? host;
+    return { kind: "file", shortLabel: part, fullLabel: part, key: null };
+  }
+  const label = url.hostname;
+  return { kind: "external", shortLabel: label, fullLabel: label, key: null };
+}
+
+/** Classify one HTTP(S) URL with optional supplied title; non-HTTP(S) is refused. */
+export function classifyHref(
+  raw: string,
+  suppliedTitle?: string | null,
+  id = "link",
+  sourceRoundNumber?: number | null,
+): ClassifiedLink | null {
+  const href = safeHttpUrl(raw);
+  if (href === null) return null;
+  const url = new URL(href);
+  const classified = classifyParsed(url);
+  const clean = (suppliedTitle ?? "").trim().replace(/\s+/g, " ");
+  let shortLabel = classified.shortLabel;
+  let fullLabel = classified.fullLabel;
+  if (clean && classified.kind !== "github_pr" && classified.kind !== "github_issue"
+      && classified.kind !== "pull_request" && classified.kind !== "issue") {
+    shortLabel = clean;
+    fullLabel = clean;
+  }
+  return {
+    id,
+    title: suppliedTitle ?? null,
+    url: href,
+    sourceRoundNumber: sourceRoundNumber ?? undefined,
+    kind: classified.kind,
+    shortLabel,
+    fullLabel,
+    key: classified.key,
+  };
+}
+
+export function classifyLink(link: LinkMetadata): ClassifiedLink | null {
+  return classifyHref(link.url, link.title, link.id, link.sourceRoundNumber);
+}
+
+/** Stable human title for one classified link (used by related resources). */
+export function linkTitle(link: ClassifiedLink): string {
+  const clean = (link.title ?? "").trim().replace(/\s+/g, " ");
+  if (clean && clean !== link.url && !GENERIC_TITLES.test(clean)) return clean;
+  const url = new URL(link.url);
+  const match = url.pathname.match(/\/(pull|merge_requests|issues)\/(\d+)\/?$/);
+  if (match) {
+    return match[1] === "issues" ? `Issue #${match[2]}` : match[1] === "pull" ? `PR #${match[2]}` : `MR !${match[2]}`;
+  }
+  const part = url.pathname.split("/").filter(Boolean).pop();
+  if (link.kind === "commit") return (part ?? url.hostname).slice(0, 12);
+  return part || url.hostname;
+}
+
+/** Human kind label for one classified link. */
+export function linkKindLabel(link: ClassifiedLink): string {
+  switch (link.kind) {
+    case "github_pr":
+    case "pull_request":
+      return new URL(link.url).pathname.includes("/merge_requests/") ? "Merge Request" : "Pull Request";
+    case "github_issue":
+    case "issue": return "Issue";
+    case "commit": return "Commit";
+    case "file": return "File";
+    case "document": return "Document";
+    case "external": return "Link";
+  }
+}
+
+/** Repository display path for a recognized code host, else the hostname. */
+export function linkRepoLabel(link: ClassifiedLink): string {
+  const url = new URL(link.url);
+  const isRepo = /^(?:github\.com|gitlab\.com)$/i.test(url.hostname);
+  return isRepo ? url.pathname.split("/").slice(1, 3).join("/") : url.hostname;
+}
+
+
 
 export function linkSource(link: ClassifiedLink) {
   if (link.sourceRoundNumber != null) return `Registered in Round ${link.sourceRoundNumber}`;

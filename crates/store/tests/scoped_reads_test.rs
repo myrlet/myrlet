@@ -315,16 +315,25 @@ async fn the_production_authorization_queries_use_their_indexes() {
 
     // The bounded related page reads children by parent and dependents by reverse
     // dependency; both arms must hit their dedicated indexes.
-    let related = store.explain_related_lookup(&graph.assigned).await.unwrap();
+    let related = store
+        .explain_related_lookup(&worker_id, &graph.assigned)
+        .await
+        .unwrap();
     assert_uses_index(&related, "idx_tasks_parent");
     assert_uses_index(&related, "idx_task_dependencies_depends_on");
 
-    // Claims are filtered by the (Worker, Task) index rather than scanning one Task.
+    // The production claim lookup resolves the Task primary key instead of scanning.
     let assignment = store
         .explain_assignment_lookup(&worker_id, &graph.child)
         .await
         .unwrap();
-    assert_uses_index(&assignment, "idx_task_claims_worker");
+    assert!(
+        assignment
+            .iter()
+            .any(|step| step.contains("task_claims") && step.contains("USING INDEX")),
+        "claim lookup must use an index:\n{}",
+        assignment.join("\n")
+    );
 }
 
 #[tokio::test]

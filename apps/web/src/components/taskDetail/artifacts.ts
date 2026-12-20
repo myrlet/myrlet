@@ -1,5 +1,5 @@
 /** Classify metadata for display. Artifact bytes are download-only. */
-import type { ArtifactMetadata, TaskRecord } from "../../api/types";
+import type { ArtifactMetadata } from "../../api/types";
 
 export type ArtifactKind = "markdown" | "code" | "diff" | "image" | "html" | "file";
 
@@ -52,8 +52,4 @@ export function projectArtifact(artifact: ArtifactMetadata): TaskArtifact {
     kind: artifactKind(artifact.name, artifact.mediaType),
     extension: artifactExtension(artifact.name),
   };
-}
-
-export function taskArtifacts(task: TaskRecord): readonly TaskArtifact[] {
-  return task.deliverable.artifacts.map(projectArtifact);
 }

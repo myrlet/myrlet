@@ -20,25 +20,6 @@
   gap: 2px;
 }
 
-.projection-switch-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: calc(50% - 3px);
-  height: calc(100% - 4px);
-  border-radius: calc(var(--radius-md) - 2px);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  box-shadow: var(--shadow-card);
-  transform: translate3d(0, 0, 0);
-  transition: transform var(--duration-base) var(--ease-settle);
-  pointer-events: none;
-}
-
-.projection-switch-thumb[data-projection="workers"] {
-  transform: translate3d(calc(100% + 2px), 0, 0);
-}
-
 .projection-switch-btn {
   position: relative;
   z-index: var(--z-canvas);
@@ -246,13 +227,11 @@
   background: var(--bg-selected);
 }
 
-
 .history-ledger-icon {
   flex: none;
   width: 20px;
   justify-self: center;
 }
-
 
 .history-ledger-icon[data-tone="finished"] {
   color: var(--status-finished-fg);
@@ -278,7 +257,6 @@
   font-weight: 500;
 }
 
-
 .history-ledger-warn {
   justify-self: start;
   padding: 1px 8px;
@@ -298,7 +276,6 @@
   justify-self: stretch;
   text-align: right;
 }
-
 
 @container (max-width: 580px) {
   .history-ledger-columns { display: none; }
@@ -344,123 +321,6 @@
   background: var(--bg-hover);
 }
 
-/* Fleet slot summary. */
-.worker-slots-view {
-  --slot-kind-claude: var(--atlas-queued-amber);
-  --slot-kind-codex: var(--status-dispatched-fg);
-  --slot-kind-pi: var(--status-draft-fg);
-  --slot-kind-other: var(--text-muted);
-  --slot-kind-free: var(--border-strong);
-}
-.worker-cluster {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 12px;
-  min-width: 0;
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-}
-
-.worker-cluster-bar {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  width: 100%;
-  min-width: 0;
-}
-
-.worker-cluster .worker-slot-segment { flex: 1 1 0; min-width: 0; }
-
-.worker-cluster-label {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
-  flex: none;
-  white-space: nowrap;
-}
-
-.worker-cluster-active {
-  color: var(--text-primary);
-  font-weight: 600;
-}
-
-.worker-cluster-legend {
-  justify-content: flex-end;
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.worker-cluster-legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--text-muted);
-  white-space: nowrap;
-}
-
-.worker-cluster-legend-count {
-  color: var(--text-secondary);
-  font-weight: 600;
-}
-
-.worker-cluster-dot {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--slot-kind-other);
-}
-
-.worker-slot-overflow {
-  flex: none;
-  color: var(--text-muted);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.worker-cluster-empty {
-  margin: 0;
-  padding: 6px 2px;
-  color: var(--text-muted);
-  font-size: var(--text-xs);
-}
-
-.worker-slot-segment {
-  width: 16px;
-  min-width: 0;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--slot-kind-free);
-  opacity: 0.55;
-}
-
-.worker-slot-segment[data-state="busy"] {
-  background: var(--slot-kind-other);
-  opacity: 1;
-}
-
-/* Known Executor kinds keep one hue across the fleet summary and lane bars. */
-.worker-slot-segment[data-kind="claude"],
-.worker-cluster-dot[data-kind="claude"] { background: var(--slot-kind-claude); }
-
-.worker-slot-segment[data-kind="codex"],
-.worker-cluster-dot[data-kind="codex"] { background: var(--slot-kind-codex); }
-
-.worker-slot-segment[data-kind="pi"],
-.worker-cluster-dot[data-kind="pi"] { background: var(--slot-kind-pi); }
-
-.worker-slot-segment[data-kind="other"],
-.worker-cluster-dot[data-kind="other"] { background: var(--slot-kind-other); }
-
-.worker-slot-segment[data-kind="free"],
-.worker-cluster-dot[data-kind="free"] { background: var(--slot-kind-free); }
-
 .list-panel-slot-duration {
   text-align: right;
   font-size: inherit;
@@ -487,10 +347,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .projection-switch-thumb,
-  .history-ledger-drawer,
-  .history-ledger-chevron,
-  .atlas-edges {
+  .history-ledger-drawer, .history-ledger-chevron, .atlas-edges {
     transition: none !important;
     animation: none !important;
   }

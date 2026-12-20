@@ -434,11 +434,12 @@ impl HubStore {
     #[cfg(any(test, feature = "test-support"))]
     pub async fn explain_related_lookup(
         &self,
+        worker_id: &WorkerId,
         task_id: &TaskId,
     ) -> Result<Vec<String>, StoreError> {
-        let task_id = task_id.clone();
+        let (worker_id, task_id) = (worker_id.clone(), task_id.clone());
         self.db
-            .call(move |conn| scoped::explain_related_lookup(conn, &task_id))
+            .call(move |conn| scoped::explain_related_lookup(conn, &worker_id, &task_id))
             .await
     }
 

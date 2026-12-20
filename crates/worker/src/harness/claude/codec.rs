@@ -7,6 +7,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::activity::u64_field;
 use crate::harness::codec::{line, text, Decoded};
 use crate::harness::state::{Command, Native, NativeReply, Op};
 
@@ -363,17 +364,13 @@ fn claude_result_text(record: &Value) -> Option<String> {
 fn claude_usage(record: &Value) -> Option<protocol::Usage> {
     let usage = record.get("usage")?.as_object()?;
     let turn = protocol::Usage {
-        input_tokens: json_u64(usage, "input_tokens"),
-        output_tokens: json_u64(usage, "output_tokens"),
-        cache_read_tokens: json_u64(usage, "cache_read_input_tokens"),
-        cache_write_tokens: json_u64(usage, "cache_creation_input_tokens"),
+        input_tokens: u64_field(usage, "input_tokens"),
+        output_tokens: u64_field(usage, "output_tokens"),
+        cache_read_tokens: u64_field(usage, "cache_read_input_tokens"),
+        cache_write_tokens: u64_field(usage, "cache_creation_input_tokens"),
         reasoning_tokens: None,
     };
     (turn != protocol::Usage::default()).then_some(turn)
-}
-
-fn json_u64(obj: &serde_json::Map<String, Value>, key: &str) -> Option<u64> {
-    obj.get(key).and_then(Value::as_u64)
 }
 
 #[cfg(test)]

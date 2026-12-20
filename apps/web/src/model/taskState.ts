@@ -72,11 +72,6 @@ export function isLiveStatus(status: TaskStatus): boolean {
   return isClaimedStatus(status);
 }
 
-/** Whether two projections carry the same served pair. */
-export function sameTaskState(a: TaskState, b: TaskState): boolean {
-  return a.kind === b.kind && a.status === b.status;
-}
-
 /**
  * The Hub's terminal reading: a `finished`, `failed`, or `cancelled` execution,
  * or a coordination Task that currently displays `finished`. A group can leave

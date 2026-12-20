@@ -11,8 +11,11 @@ pub(crate) mod oauth;
 mod tools;
 
 use axum::http::HeaderMap;
-use protocol::McpMode;
-use serde_json::{json, Map, Value};
+use protocol::{
+    error_response, initialize_result, message_id, success_response, tool_call_parameters,
+    tool_result, McpMode,
+};
+use serde_json::{json, Value};
 
 use crate::auth::extract_bearer;
 use crate::error::ApiError;
@@ -177,7 +180,7 @@ async fn handle_single(
     };
     let id = match message_id(object) {
         Ok(id) => id,
-        Err(()) => return Some(error_response(Value::Null, -32600, "Invalid Request")),
+        Err(_) => return Some(error_response(Value::Null, -32600, "Invalid Request")),
     };
     if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
         return Some(error_response(
@@ -213,33 +216,12 @@ async fn handle_single(
     }
 }
 
-fn message_id(object: &Map<String, Value>) -> Result<Option<Value>, ()> {
-    match object.get("id") {
-        None => Ok(None),
-        Some(Value::String(_)) => Ok(object.get("id").cloned()),
-        Some(Value::Number(number)) if number.is_i64() || number.is_u64() => {
-            Ok(object.get("id").cloned())
-        }
-        Some(_) => Err(()),
-    }
-}
-
 fn initialize(params: Option<&Value>) -> Result<Value, (i64, String)> {
-    let protocol_version = match params {
-        None | Some(Value::Null) => protocol::MCP_LATEST_PROTOCOL_VERSION,
-        Some(Value::Object(params)) => params
-            .get("protocolVersion")
-            .and_then(Value::as_str)
-            .filter(|version| protocol::MCP_SUPPORTED_PROTOCOL_VERSIONS.contains(version))
-            .unwrap_or(protocol::MCP_LATEST_PROTOCOL_VERSION),
-        Some(_) => return Err((-32602, "initialize params must be an object".to_owned())),
-    };
-    Ok(json!({
-        "protocolVersion": protocol_version,
-        "capabilities": { "tools": { "listChanged": false } },
-        "serverInfo": { "name": "myrlet-hub", "version": env!("CARGO_PKG_VERSION") },
-        "instructions": "Use myrlet_* tools to coordinate Tasks, Space Chat, the Inbox, coordinator Documents, attention waits, stats, Workers, and Roles. The Hub executes these tools in-process under the configured mcp.mode. Before submitting tasks or coordinating in a Space, read doc:space:<space>:memory (standing operating contract) and doc:space:<space>:board (live state)."
-    }))
+    initialize_result(
+        "myrlet-hub",
+        "Use myrlet_* tools to coordinate Tasks, Space Chat, the Inbox, coordinator Documents, attention waits, stats, Workers, and Roles. The Hub executes these tools in-process under the configured mcp.mode. Before submitting tasks or coordinating in a Space, read doc:space:<space>:memory (standing operating contract) and doc:space:<space>:board (live state).",
+        params,
+    )
 }
 
 async fn tool_call(
@@ -249,23 +231,14 @@ async fn tool_call(
     id: Value,
     params: Option<&Value>,
 ) -> Value {
-    let Some(Value::Object(params)) = params else {
-        return error_response(id, -32602, "tools/call params must be an object");
+    let (name, arguments) = match tool_call_parameters(params) {
+        Ok(parsed) => parsed,
+        Err((code, message)) => return error_response(id, code, message),
     };
-    let Some(name) = params.get("name").and_then(Value::as_str) else {
-        return error_response(id, -32602, "tools/call requires a string name");
-    };
-    let arguments = match params.get("arguments") {
-        None | Some(Value::Null) => None,
-        Some(Value::Object(_)) => params.get("arguments").cloned(),
-        Some(_) => {
-            return error_response(id, -32602, "tools/call arguments must be a JSON object");
-        }
-    };
-    if !protocol::mcp_tool_exists(name) {
+    if !protocol::mcp_tool_exists(&name) {
         return error_response(id, -32602, format!("Unknown tool: {name}"));
     }
-    let is_worker_tool = protocol::mcp_worker_tool(name);
+    let is_worker_tool = protocol::mcp_worker_tool(&name);
     if is_worker_tool != caller.is_worker() {
         return error_response(
             id,
@@ -277,7 +250,7 @@ async fn tool_call(
             },
         );
     }
-    if !mode.allows(name) {
+    if !mode.allows(&name) {
         return error_response(
             id,
             -32602,
@@ -288,8 +261,8 @@ async fn tool_call(
         McpCaller::Worker {
             worker_id,
             credential,
-        } => tools::worker::call(state, worker_id, credential, name, arguments).await,
-        McpCaller::AdminBearer | McpCaller::OAuth(_) => tools::call(state, name, arguments).await,
+        } => tools::worker::call(state, worker_id, credential, &name, arguments).await,
+        McpCaller::AdminBearer | McpCaller::OAuth(_) => tools::call(state, &name, arguments).await,
     };
     match result {
         Ok(text) => success_response(id, tool_result(text, false)),
@@ -298,26 +271,4 @@ async fn tool_call(
         }
         Err(tools::CallError::Failed(message)) => success_response(id, tool_result(message, true)),
     }
-}
-
-fn tool_result(text: String, is_error: bool) -> Value {
-    let mut result = json!({
-        "content": [{ "type": "text", "text": text }],
-    });
-    if is_error {
-        result["isError"] = Value::Bool(true);
-    }
-    result
-}
-
-fn success_response(id: Value, result: Value) -> Value {
-    json!({ "jsonrpc": "2.0", "id": id, "result": result })
-}
-
-fn error_response(id: Value, code: i64, message: impl Into<String>) -> Value {
-    json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "error": { "code": code, "message": message.into() },
-    })
 }

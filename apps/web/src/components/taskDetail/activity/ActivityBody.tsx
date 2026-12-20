@@ -5,14 +5,14 @@ import { MarkdownText } from "../MarkdownText";
 import type { ActivityItem } from "../../../api/types";
 import {
   activityStatusLabel,
-  formatDuration,
   itemStatus,
   reasoningMeta,
   reasoningSummary,
   reasoningText,
-  safeHttpUrl,
   structuredInput,
 } from "../activityFacts";
+import { formatDurationMs } from "../../../format";
+import { safeHttpUrl } from "../../../model/triage";
 import { IoBlock, MetaLine } from "./rowParts";
 
 function activeStatusLabel(item: ActivityItem): string | null {
@@ -125,7 +125,7 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
             parts={[
               data.name,
               activeStatusLabel(item),
-              formatDuration(data.durationMs),
+              formatDurationMs(data.durationMs),
               data.progress,
             ]}
           />
@@ -167,7 +167,7 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
               `task ${data.taskId}`,
               activeStatusLabel(item),
               data.reportedStatus,
-              formatDuration(data.durationMs),
+              formatDurationMs(data.durationMs),
             ]}
           />
           {data.description == null ? null : (

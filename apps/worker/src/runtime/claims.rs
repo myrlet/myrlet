@@ -71,7 +71,7 @@ impl RuntimeCore {
             return Ok(());
         };
         let request = &attempt.request;
-        let mut claim = std::pin::pin!(self.reporter.claim(&attempt.connection_id, request));
+        let mut claim = std::pin::pin!(self.reporter.claim(Some(&attempt.connection_id), request));
         let mut first_poll = true;
         let response = std::future::poll_fn(|context| {
             // The first poll is the commit point: it either marks the claim `Attempting` or
@@ -90,10 +90,7 @@ impl RuntimeCore {
             Err(ClaimDropped::Drain) => return Ok(()),
         };
         match response {
-            Ok(Some(response)) => self.admit_claim(response).await,
-            Ok(None) => {
-                self.session.take_pending();
-            }
+            Ok(response) => self.admit_claim(response).await,
             Err(error)
                 if error.is_retryable()
                     || matches!(error, worker_sdk::reporting::ReportError::Decode(_)) =>

@@ -239,7 +239,7 @@ async fn reporter_fences_progress_and_finish_with_the_connection_token() {
     let progress = support::progress_report(10, 1, "step one", 8);
 
     let receipt = reporter
-        .post_progress(CONNECTION_ID, &task_id, &progress)
+        .post_progress(Some(CONNECTION_ID), &task_id, &progress)
         .await
         .expect("progress accepted");
     assert_eq!(receipt.task_id, task_id);
@@ -254,18 +254,18 @@ async fn reporter_fences_progress_and_finish_with_the_connection_token() {
 
     // A wrong connection token is a superseded write, not a delivery-epoch problem.
     let stale = reporter
-        .post_progress("conn_superseded", &task_id, &progress)
+        .post_progress(Some("conn_superseded"), &task_id, &progress)
         .await;
     assert!(matches!(stale, Err(ReportError::StaleWrite(_))));
 
     let denied = HubReporter::new(hub.url.clone(), "wrong-credential", http)
-        .post_progress(CONNECTION_ID, &task_id, &progress)
+        .post_progress(Some(CONNECTION_ID), &task_id, &progress)
         .await;
     assert!(matches!(denied, Err(ReportError::Unauthorized)));
 
     let receipt = reporter
         .post_lifecycle(
-            CONNECTION_ID,
+            Some(CONNECTION_ID),
             &task_id,
             &protocol::LifecycleReport {
                 seq: 1,
@@ -302,7 +302,7 @@ async fn an_undecodable_success_reply_is_not_a_retryable_transport_failure() {
 
     let error = reporter
         .post_result(
-            CONNECTION_ID,
+            Some(CONNECTION_ID),
             &TaskId::new("Q8DVKZVVB8V065P9").unwrap(),
             &request,
         )

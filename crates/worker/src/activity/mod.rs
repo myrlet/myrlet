@@ -332,6 +332,37 @@ pub(crate) fn reasoning_event(key: Option<String>, data: protocol::ReasoningData
     event
 }
 
+/// One `unknown` event with its key and native source identity already attached.
+pub(crate) fn unknown_event(
+    key: String,
+    count: u64,
+    source_type: &str,
+    source_subtype: Option<&str>,
+) -> ActivityEvent {
+    let mut event = ActivityEvent::new(protocol::ActivityData::Unknown(protocol::UnknownData {
+        count,
+    }));
+    event.key = Some(key);
+    event.source_type = Some(source_type.to_owned());
+    event.source_subtype = source_subtype.map(str::to_owned);
+    event
+}
+
+/// Accumulate an unknown native type/subtype under `key` and build its event.
+pub(crate) fn record_unknown(
+    unknown: &mut std::collections::HashMap<String, u64>,
+    key: String,
+    source_type: &str,
+    source_subtype: Option<&str>,
+) -> ActivityEvent {
+    let count = {
+        let count = unknown.entry(key.clone()).or_insert(0);
+        *count += 1;
+        *count
+    };
+    unknown_event(key, count, source_type, source_subtype)
+}
+
 pub(crate) fn error_event(text: impl Into<String>) -> ActivityEvent {
     ActivityEvent::new(protocol::ActivityData::Error(protocol::ErrorData {
         text: text.into(),

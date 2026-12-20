@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest";
 import { makeWorker } from "../test/fixtures";
 import {
   normalizeOsFamily,
-  workerExecutorKinds,
   workerExecutors,
   workerOsFamily,
   workerSlots,
@@ -25,7 +24,6 @@ describe("worker inventory executors", () => {
       },
     });
 
-    expect(workerExecutorKinds(worker)).toEqual(["claude", "codex", "pi"]);
     expect(workerExecutors(worker)[0].models).toEqual([
       "claude-sonnet-5-5",
       "claude-opus-5-5",
@@ -43,7 +41,6 @@ describe("worker inventory executors", () => {
     const worker = makeWorker("w1", { inventory: null });
     expect(workerSlots(worker)).toBe(0);
     expect(workerExecutors(worker)).toEqual([]);
-    expect(workerExecutorKinds(worker)).toEqual([]);
   });
 });
 

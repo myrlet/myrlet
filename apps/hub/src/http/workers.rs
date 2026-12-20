@@ -6,10 +6,10 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use protocol::{
-    ClaimNextRequest, ClaimTaskRequest, CreateEnrollmentCodeRequest, ExecutorKind, HealthResponse,
-    PairWorkerRequest, SlotId, WorkerDetailView, WorkerListResponse, WorkerUpdateRequest,
+    ClaimNextRequest, ClaimRequest, ClaimTaskRequest, ClaimTaskResponse,
+    CreateEnrollmentCodeRequest, HealthResponse, PairWorkerRequest, WorkerDetailView,
+    WorkerListResponse, WorkerUpdateRequest,
 };
-use serde::Deserialize;
 
 use crate::auth::{self, require_global_reader};
 use crate::config::MAX_BODY_BYTES;
@@ -169,19 +169,44 @@ pub async fn claim_next_task(
     claim_handler(state, headers, body, true).await
 }
 
-/// The claim body accepts the legacy explicit `taskId` request and the optional-taskId
-/// claim-next form with optional claim-time pull-Worker capabilities.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ClaimBody {
-    #[serde(default)]
-    task_id: Option<protocol::TaskId>,
-    #[serde(default)]
-    slot_id: Option<SlotId>,
-    #[serde(default)]
-    executor_kind: Option<ExecutorKind>,
-    #[serde(default)]
-    capabilities: Vec<String>,
+/// Shared explicit-Task claim used by HTTP and Remote MCP.
+pub(crate) async fn claim_explicit(
+    state: &HubState,
+    worker_id: protocol::WorkerId,
+    request: ClaimTaskRequest,
+    now_ms: i64,
+) -> Result<(ClaimTaskResponse, Option<protocol::HubEventEnvelope>), ApiError> {
+    let task_id = request.task_id.clone();
+    match state
+        .store
+        .claim_task_with_capabilities(worker_id.clone(), request, now_ms)
+        .await
+    {
+        Ok((response, event)) => Ok((response, event)),
+        Err(error @ StoreError::ContextSnapshotTooLarge { size, limit }) => {
+            crate::wakeup::context_refused(state, &task_id, &worker_id);
+            tracing::warn!(
+                task = %task_id,
+                worker = %worker_id,
+                size,
+                limit,
+                "claim refused: the complete Context exceeds the budget; shorten \
+                 a scoped Prompt or edit the Task"
+            );
+            Err(error.into())
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Shared claim-next used by HTTP and Remote MCP.
+pub(crate) async fn claim_next(
+    state: &HubState,
+    worker_id: protocol::WorkerId,
+    request: ClaimNextRequest,
+    now_ms: i64,
+) -> Result<Option<(ClaimTaskResponse, Option<protocol::HubEventEnvelope>)>, ApiError> {
+    Ok(state.store.claim_next(worker_id, request, now_ms).await?)
 }
 
 async fn claim_handler(
@@ -190,70 +215,41 @@ async fn claim_handler(
     body: Body,
     next_only: bool,
 ) -> Result<Response, ApiError> {
-    let wakeup = state.clone();
+    let claim_state = state.clone();
     worker_write(
         state,
         headers,
         body,
-        move |store, worker_id, request: ClaimBody, now_ms| async move {
-            if next_only && request.task_id.is_some() {
-                return Err(ApiError::invalid_field(
-                    "taskId",
-                    "claim-next does not accept taskId",
-                    "omit taskId or POST /v1/worker/claim for an explicit Task",
-                ));
-            }
-            let Some(task_id) = request.task_id else {
-                let next = ClaimNextRequest {
-                    slot_id: request.slot_id,
-                    executor_kind: request.executor_kind,
-                    capabilities: request.capabilities,
-                };
-                return match store.claim_next(worker_id.clone(), next, now_ms).await {
-                    Ok(Some((response, event))) => {
-                        request_wakeup(&wakeup);
-                        Ok((
-                            serde_json::to_value(response).map_err(|_| ApiError::internal())?,
-                            event.into_iter().collect(),
-                        ))
-                    }
-                    Ok(None) => Ok((serde_json::json!({ "claimed": null }), Vec::new())),
-                    Err(error) => Err(error.into()),
-                };
-            };
-            let slot_id = request.slot_id.unwrap_or_else(|| SlotId::new("slot-1"));
-            let claim = ClaimTaskRequest {
-                task_id: task_id.clone(),
-                slot_id,
-                executor_kind: request.executor_kind,
-                capabilities: request.capabilities,
-            };
-            match store
-                .claim_task_with_capabilities(worker_id.clone(), claim, now_ms)
-                .await
-            {
-                Ok((response, event)) => {
-                    // The claimed Task left the queue: offer the Worker its next head so
-                    // remaining free Slots fill without waiting for the periodic pass.
-                    request_wakeup(&wakeup);
-                    Ok((
-                        serde_json::to_value(response).map_err(|_| ApiError::internal())?,
-                        event.into_iter().collect(),
-                    ))
+        move |_store, worker_id, request: ClaimRequest, now_ms| {
+            let claim_state = claim_state.clone();
+            async move {
+                if next_only && request.task_id.is_some() {
+                    return Err(ApiError::invalid_field(
+                        "taskId",
+                        "claim-next does not accept taskId",
+                        "omit taskId or POST /v1/worker/claim for an explicit Task",
+                    ));
                 }
-                Err(error @ StoreError::ContextSnapshotTooLarge { size, limit }) => {
-                    crate::wakeup::context_refused(&wakeup, &task_id, &worker_id);
-                    tracing::warn!(
-                        task = %task_id,
-                        worker = %worker_id,
-                        size,
-                        limit,
-                        "claim refused: the complete Context exceeds the budget; shorten \
-                         a scoped Prompt or edit the Task"
-                    );
-                    Err(error.into())
-                }
-                Err(error) => Err(error.into()),
+                let Some(claim) = request.explicit() else {
+                    return match claim_next(&claim_state, worker_id, request.next(), now_ms).await {
+                        Ok(Some((response, event))) => {
+                            request_wakeup(&claim_state);
+                            Ok((
+                                serde_json::to_value(response).map_err(|_| ApiError::internal())?,
+                                event.into_iter().collect(),
+                            ))
+                        }
+                        Ok(None) => Ok((serde_json::json!({ "claimed": null }), Vec::new())),
+                        Err(error) => Err(error),
+                    };
+                };
+                let (response, event) =
+                    claim_explicit(&claim_state, worker_id, claim, now_ms).await?;
+                request_wakeup(&claim_state);
+                Ok((
+                    serde_json::to_value(response).map_err(|_| ApiError::internal())?,
+                    event.into_iter().collect(),
+                ))
             }
         },
     )

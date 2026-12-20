@@ -156,8 +156,7 @@
   border-color: var(--status-pending-border);
 }
 
-.connection-pill,
-.reachability-pill {
+.connection-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -186,35 +185,22 @@
 .connection-dot[data-state="online"] { color: var(--status-online-fg); }
 .connection-dot[data-state="offline"] { color: var(--status-offline-fg); }
 
-.connection-pill[data-state="connected"],
-.reachability-pill[data-state="reachable"],
-.reachability-pill[data-state="online"] {
+.connection-pill[data-state="connected"] {
   color: var(--status-online-fg);
   background: var(--status-online-bg);
   border-color: var(--status-online-border);
 }
 
-.connection-pill[data-state="connecting"],
-.connection-pill[data-state="reconnecting"],
-.reachability-pill[data-state="checking"] {
+.connection-pill[data-state="connecting"], .connection-pill[data-state="reconnecting"] {
   color: var(--status-queued-fg);
   background: var(--status-queued-bg);
   border-color: var(--status-queued-border);
 }
 
-.connection-pill[data-state="offline"],
-.connection-pill[data-state="disconnected"],
-.reachability-pill[data-state="idle"],
-.reachability-pill[data-state="offline"] {
+.connection-pill[data-state="offline"], .connection-pill[data-state="disconnected"] {
   color: var(--status-offline-fg);
   background: var(--status-offline-bg);
   border-color: var(--status-offline-border);
-}
-
-.reachability-pill[data-state="unreachable"] {
-  color: var(--status-cancelled-fg);
-  background: var(--status-cancelled-bg);
-  border-color: var(--status-cancelled-border);
 }
 
 /* Keep the status and its name together even when the Worker name truncates. */

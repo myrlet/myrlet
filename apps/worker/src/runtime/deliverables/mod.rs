@@ -56,7 +56,7 @@ impl RuntimeCore {
         if artifact.remove_pending {
             return match self
                 .reporter
-                .delete_artifact(connection_id, task_id, &artifact.artifact_id)
+                .delete_artifact(Some(connection_id), task_id, &artifact.artifact_id)
                 .await
             {
                 Ok(()) => {
@@ -107,7 +107,7 @@ impl RuntimeCore {
         match self
             .reporter
             .put_artifact(
-                connection_id,
+                Some(connection_id),
                 task_id,
                 &artifact.artifact_id,
                 &metadata,
@@ -145,7 +145,7 @@ impl RuntimeCore {
         if link.remove_pending {
             return match self
                 .reporter
-                .delete_link(connection_id, task_id, &link.link_id)
+                .delete_link(Some(connection_id), task_id, &link.link_id)
                 .await
             {
                 Ok(()) => {
@@ -176,7 +176,7 @@ impl RuntimeCore {
         };
         match self
             .reporter
-            .put_link(connection_id, task_id, &link.link_id, &request)
+            .put_link(Some(connection_id), task_id, &link.link_id, &request)
             .await
         {
             Ok(_) => {

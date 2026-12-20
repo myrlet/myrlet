@@ -30,4 +30,3 @@ export function Popover({
     </Base.Root>
   );
 }
-export const PopoverClose = Base.Close;

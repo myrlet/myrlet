@@ -11,12 +11,6 @@
   box-shadow: var(--shadow-card);
 }
 
-.pairing-heading {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
 .pairing-title {
   font-size: var(--text-lg);
   font-weight: 650;
@@ -104,14 +98,6 @@
   border-color: rgba(255, 255, 255, 0.24);
 }
 
-/* --- Shared detail primitives ---------------------------------------- */
-
-.capability-list {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
 .capability-chip {
   display: inline-flex;
   align-items: center;
@@ -144,7 +130,6 @@
   align-items: center;
   gap: var(--space-2);
 }
-
 
 .worker-pair-dialog { margin: auto; padding: 0; width: min(420px, 90vw); max-height: min(90dvh, calc(100dvh - var(--space-6))); overflow: auto; overscroll-behavior: contain; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--bg-surface); color: var(--text-primary); }
 .worker-pair-dialog::backdrop { background: var(--bg-overlay); }

@@ -48,7 +48,7 @@
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
-.overview-plan-duration, .overview-plan-section-counts {
+.overview-plan-duration {
   color: var(--text-secondary);
   font-size: var(--type-fact);
 }
@@ -65,13 +65,6 @@
   overflow-wrap: anywhere;
 }
 .overview-plan-empty { margin: 0; color: var(--text-muted); font-size: var(--type-body); line-height: 1.45; }
-.overview-plan-head {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 2px 10px;
-  min-width: 0;
-}
 .overview-plan-toggle {
   display: block;
   width: 100%;
@@ -80,12 +73,6 @@
   cursor: pointer;
 }
 .overview-plan-toggle::-webkit-details-marker { display: none; }
-.overview-plan-head .plan-title {
-  margin-right: auto;
-  color: var(--text-primary);
-  font-size: var(--type-body);
-  font-weight: 600;
-}
 /* Historical running/blocked steps keep their reported glyph and label. */
 .overview-plan-section[data-historical] .overview-plan-mark {
   color: var(--text-secondary);

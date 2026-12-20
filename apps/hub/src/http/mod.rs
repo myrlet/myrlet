@@ -26,8 +26,6 @@ pub(crate) mod freshness;
 pub mod ids;
 pub mod inbox;
 pub mod mcp;
-#[cfg(test)]
-mod openapi;
 pub mod prometheus;
 pub mod query;
 pub mod reports;

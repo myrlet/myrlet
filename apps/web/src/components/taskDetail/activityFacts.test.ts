@@ -4,6 +4,7 @@ import type { ActivityItem, ReasoningData } from "../../api/types";
 import {
   activityDisplayTime,
   activityLabel,
+  formatDuration,
   activityPreview,
   activityTimeSourceLabel,
   backgroundFailureStatus,
@@ -126,6 +127,13 @@ describe("unknown system and reasoning presentation facts", () => {
       }),
     ).toBe(false);
   });
+});
+
+it("formats single durations with the shared compact formatter", () => {
+  expect(formatDuration(5_300)).toBe("5.3s");
+  expect(formatDuration(60_000)).toBe("1m");
+  expect(formatDuration(65_000)).toBe("1m 5s");
+  expect(formatDuration(-1)).toBeNull();
 });
 
 describe("activity time source preference", () => {

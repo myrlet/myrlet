@@ -334,8 +334,7 @@
 .log-stream [data-error] > .log-line :is(.log-kind, .log-tool, .log-summary) {
   color: var(--status-cancelled-fg);
 }
-.activity-trailing-group,
-.activity-meta-badges {
+.activity-trailing-group {
   display: inline-flex;
   gap: 6px;
 }
@@ -386,10 +385,7 @@
   font-size: 11px;
   height: 22px;
 }
-.activity-io-head,
-.activity-io-label,
-.activity-meta-line,
-.activity-meta-badges {
+.activity-io-head, .activity-io-label, .activity-meta-line {
   color: var(--text-muted);
   font: 11px/1.55 var(--font-sans);
 }

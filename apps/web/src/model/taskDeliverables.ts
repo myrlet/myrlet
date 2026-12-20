@@ -1,4 +1,5 @@
 import type { TaskRecord } from "../api/types";
+import { classifyHref, linkTitle, type LinkKind } from "./triage";
 
 export type DeliverableKind = "pullRequest" | "issue" | "commit" | "file" | "document" | "link";
 
@@ -9,35 +10,17 @@ export interface TaskDeliverable {
   readonly source: "Deliverable Link" | "Task reference";
 }
 
-function safeHttpUrl(value: string): string | null {
-  try {
-    const url = new URL(value);
-    return ["http:", "https:"].includes(url.protocol) ? url.href : null;
-  } catch {
-    return null;
+function deliverableKind(kind: LinkKind): DeliverableKind {
+  switch (kind) {
+    case "github_pr":
+    case "pull_request": return "pullRequest";
+    case "github_issue":
+    case "issue": return "issue";
+    case "commit": return "commit";
+    case "file": return "file";
+    case "document": return "document";
+    case "external": return "link";
   }
-}
-
-function classify(href: string): DeliverableKind {
-  const url = new URL(href);
-  const path = url.pathname;
-  if (/\/(?:pull|merge_requests)\/\d+\/?$/.test(path)) return "pullRequest";
-  if (/\/issues\/\d+\/?$/.test(path)) return "issue";
-  if (/\/commit\/[0-9a-f]{7,64}\/?$/i.test(path)) return "commit";
-  if (/\.(?:md|pdf|docx?|odt)\/?$/i.test(path) || url.hostname === "docs.google.com") return "document";
-  if (/\/blob\/|\/releases\/download\/|\.[a-z0-9]{1,8}$/i.test(path)) return "file";
-  return "link";
-}
-
-function titleFor(href: string, supplied: string): string {
-  const clean = supplied.trim().replace(/\s+/g, " ");
-  if (clean && clean !== href && !/^(?:PR|MR|issue|commit|link|file|document)$/i.test(clean)) return clean;
-  const url = new URL(href);
-  const match = url.pathname.match(/\/(pull|merge_requests|issues)\/(\d+)\/?$/);
-  if (match) return match[1] === "issues" ? `Issue #${match[2]}` : match[1] === "pull" ? `PR #${match[2]}` : `MR !${match[2]}`;
-  const part = url.pathname.split("/").filter(Boolean).pop();
-  if (classify(href) === "commit") return part!.slice(0, 12);
-  return part || url.hostname;
 }
 
 /**
@@ -48,13 +31,13 @@ export function taskDeliverables(task: TaskRecord): readonly TaskDeliverable[] {
   const found: TaskDeliverable[] = [];
   const seen = new Set<string>();
   const add = (raw: string, title: string, source: TaskDeliverable["source"]): void => {
-    const href = safeHttpUrl(raw);
-    if (href === null || seen.has(href)) return;
-    seen.add(href);
+    const link = classifyHref(raw, title, "external", null);
+    if (link === null || seen.has(link.url)) return;
+    seen.add(link.url);
     found.push({
-      kind: classify(href),
-      href,
-      title: titleFor(href, title),
+      kind: deliverableKind(link.kind),
+      href: link.url,
+      title: linkTitle(link),
       source,
     });
   };

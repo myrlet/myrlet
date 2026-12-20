@@ -1,25 +1,4 @@
-/* Task Detail — relationship lists, mini tree, hierarchy link, and the
-   latest Harness Progress block. */
 
-.hierarchy-link {
-  display: inline-flex;
-  align-self: flex-start;
-  max-width: 100%;
-  padding: 5px var(--space-2);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--bg-canvas);
-  color: var(--accent);
-  font-size: var(--text-xs);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.hierarchy-link:hover {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
 
 .detail-relation-title {
   margin: 0;
@@ -75,53 +54,6 @@
   font-size: var(--type-meta);
 }
 
-.mini-tree {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.mini-tree-node {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  height: 28px;
-  padding-right: var(--space-2);
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-  text-align: left;
-  transition: var(--transition-colors);
-}
-
-.mini-tree-node:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.mini-tree-node[data-current="true"] {
-  background: var(--bg-selected);
-  color: var(--text-primary);
-  font-weight: 600;
-}
-
-.mini-tree-title {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.mini-tree-id {
-  flex: none;
-  color: var(--text-muted);
-  font-size: var(--text-2xs);
-}
-
 .progress-block {
   display: flex;
   flex-direction: column;
@@ -130,23 +62,4 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-canvas);
-}
-
-.progress-block-text {
-  max-height: 220px;
-  overflow: auto;
-  font-size: var(--text-sm);
-  line-height: 1.5;
-  color: var(--text-primary);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.progress-block-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 14px;
-  font-size: var(--text-2xs);
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
 }

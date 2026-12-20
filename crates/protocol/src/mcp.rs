@@ -54,6 +54,158 @@ impl McpMode {
     }
 }
 
+/// One MCP tool name with its single source of mode and caller classification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpTool {
+    ListTasks,
+    ShowTask,
+    SubmitTask,
+    AppendTask,
+    CloseTask,
+    CancelTask,
+    RetryTask,
+    ChatPost,
+    ChatList,
+    ListMessages,
+    AnswerMessage,
+    ShowDoc,
+    UpdateDoc,
+    Search,
+    WatchAttention,
+    Stats,
+    ListWorkers,
+    ListRoles,
+    ClaimTask,
+    ReportProgress,
+    ReportResult,
+    RegisterLink,
+    SettleTask,
+}
+
+impl McpTool {
+    pub const ALL: &'static [Self] = &[
+        Self::ListTasks,
+        Self::ShowTask,
+        Self::SubmitTask,
+        Self::AppendTask,
+        Self::CloseTask,
+        Self::CancelTask,
+        Self::RetryTask,
+        Self::ChatPost,
+        Self::ChatList,
+        Self::ListMessages,
+        Self::AnswerMessage,
+        Self::ShowDoc,
+        Self::UpdateDoc,
+        Self::Search,
+        Self::WatchAttention,
+        Self::Stats,
+        Self::ListWorkers,
+        Self::ListRoles,
+        Self::ClaimTask,
+        Self::ReportProgress,
+        Self::ReportResult,
+        Self::RegisterLink,
+        Self::SettleTask,
+    ];
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "myrlet_list_tasks" => Self::ListTasks,
+            "myrlet_show_task" => Self::ShowTask,
+            "myrlet_submit_task" => Self::SubmitTask,
+            "myrlet_append_task" => Self::AppendTask,
+            "myrlet_close_task" => Self::CloseTask,
+            "myrlet_cancel_task" => Self::CancelTask,
+            "myrlet_retry_task" => Self::RetryTask,
+            "myrlet_chat_post" => Self::ChatPost,
+            "myrlet_chat_list" => Self::ChatList,
+            "myrlet_list_messages" => Self::ListMessages,
+            "myrlet_answer_message" => Self::AnswerMessage,
+            "myrlet_show_doc" => Self::ShowDoc,
+            "myrlet_update_doc" => Self::UpdateDoc,
+            "myrlet_search" => Self::Search,
+            "myrlet_watch_attention" => Self::WatchAttention,
+            "myrlet_stats" => Self::Stats,
+            "myrlet_list_workers" => Self::ListWorkers,
+            "myrlet_list_roles" => Self::ListRoles,
+            "myrlet_claim_task" => Self::ClaimTask,
+            "myrlet_report_progress" => Self::ReportProgress,
+            "myrlet_report_result" => Self::ReportResult,
+            "myrlet_register_link" => Self::RegisterLink,
+            "myrlet_settle_task" => Self::SettleTask,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ListTasks => "myrlet_list_tasks",
+            Self::ShowTask => "myrlet_show_task",
+            Self::SubmitTask => "myrlet_submit_task",
+            Self::AppendTask => "myrlet_append_task",
+            Self::CloseTask => "myrlet_close_task",
+            Self::CancelTask => "myrlet_cancel_task",
+            Self::RetryTask => "myrlet_retry_task",
+            Self::ChatPost => "myrlet_chat_post",
+            Self::ChatList => "myrlet_chat_list",
+            Self::ListMessages => "myrlet_list_messages",
+            Self::AnswerMessage => "myrlet_answer_message",
+            Self::ShowDoc => "myrlet_show_doc",
+            Self::UpdateDoc => "myrlet_update_doc",
+            Self::Search => "myrlet_search",
+            Self::WatchAttention => "myrlet_watch_attention",
+            Self::Stats => "myrlet_stats",
+            Self::ListWorkers => "myrlet_list_workers",
+            Self::ListRoles => "myrlet_list_roles",
+            Self::ClaimTask => "myrlet_claim_task",
+            Self::ReportProgress => "myrlet_report_progress",
+            Self::ReportResult => "myrlet_report_result",
+            Self::RegisterLink => "myrlet_register_link",
+            Self::SettleTask => "myrlet_settle_task",
+        }
+    }
+
+    pub fn mode(self) -> McpMode {
+        match self {
+            Self::ListTasks
+            | Self::ShowTask
+            | Self::ChatList
+            | Self::ListMessages
+            | Self::ShowDoc
+            | Self::WatchAttention
+            | Self::Stats
+            | Self::ListWorkers
+            | Self::ListRoles
+            | Self::Search => McpMode::ReadOnly,
+            Self::AnswerMessage
+            | Self::AppendTask
+            | Self::ChatPost
+            | Self::UpdateDoc
+            | Self::ReportProgress
+            | Self::ReportResult
+            | Self::RegisterLink => McpMode::LightActions,
+            Self::SubmitTask
+            | Self::CloseTask
+            | Self::CancelTask
+            | Self::RetryTask
+            | Self::ClaimTask
+            | Self::SettleTask => McpMode::Full,
+        }
+    }
+
+    pub fn worker_only(self) -> bool {
+        matches!(
+            self,
+            Self::ClaimTask
+                | Self::ReportProgress
+                | Self::ReportResult
+                | Self::RegisterLink
+                | Self::SettleTask
+        )
+    }
+}
+
 /// The complete MCP tool catalog, including standard tool annotations.
 pub fn mcp_tools() -> &'static [Value] {
     static TOOLS: OnceLock<Vec<Value>> = OnceLock::new();
@@ -64,48 +216,21 @@ pub fn mcp_tools() -> &'static [Value] {
 
 /// Whether the catalog exposes `name`.
 pub fn mcp_tool_exists(name: &str) -> bool {
-    mcp_tools()
-        .iter()
-        .any(|tool| tool.get("name").and_then(Value::as_str) == Some(name))
+    McpTool::parse(name).is_some()
+        && mcp_tools()
+            .iter()
+            .any(|tool| tool.get("name").and_then(Value::as_str) == Some(name))
 }
 
 /// The minimum Hub mode needed to expose `name`, or `None` for an unknown tool.
 pub fn mcp_tool_mode(name: &str) -> Option<McpMode> {
-    match name {
-        "myrlet_list_tasks"
-        | "myrlet_show_task"
-        | "myrlet_chat_list"
-        | "myrlet_list_messages"
-        | "myrlet_show_doc"
-        | "myrlet_watch_attention"
-        | "myrlet_stats"
-        | "myrlet_list_workers"
-        | "myrlet_list_roles"
-        | "myrlet_search" => Some(McpMode::ReadOnly),
-        "myrlet_answer_message"
-        | "myrlet_append_task"
-        | "myrlet_chat_post"
-        | "myrlet_update_doc" => Some(McpMode::LightActions),
-        "myrlet_submit_task" | "myrlet_close_task" | "myrlet_cancel_task" | "myrlet_retry_task"
-        | "myrlet_claim_task" | "myrlet_settle_task" => Some(McpMode::Full),
-        "myrlet_report_progress" | "myrlet_report_result" | "myrlet_register_link" => {
-            Some(McpMode::LightActions)
-        }
-        _ => None,
-    }
+    McpTool::parse(name).map(McpTool::mode)
 }
 
 /// Whether `name` is a Worker-execution tool that requires an authenticated Worker
 /// credential rather than an Admin or OAuth subject.
 pub fn mcp_worker_tool(name: &str) -> bool {
-    matches!(
-        name,
-        "myrlet_claim_task"
-            | "myrlet_report_progress"
-            | "myrlet_report_result"
-            | "myrlet_register_link"
-            | "myrlet_settle_task"
-    )
+    McpTool::parse(name).is_some_and(McpTool::worker_only)
 }
 
 /// The subset of tools visible in `mode` to one caller class.
@@ -503,6 +628,19 @@ const TOOLS_JSON: &str = r#"[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalog_and_tool_enum_stay_in_sync() {
+        let catalog: Vec<_> = mcp_tools()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        let enum_names: Vec<_> = McpTool::ALL.iter().map(|tool| tool.name()).collect();
+        assert_eq!(catalog, enum_names);
+        for tool in McpTool::ALL {
+            assert_eq!(McpTool::parse(tool.name()), Some(*tool));
+        }
+    }
 
     #[test]
     fn every_tool_has_all_standard_annotations() {

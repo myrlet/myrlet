@@ -15,10 +15,6 @@
   color: var(--text-muted);
 }
 
-.cell-muted {
-  color: var(--text-secondary);
-}
-
 .cell-empty {
   color: var(--text-muted);
 }
@@ -58,8 +54,7 @@
   min-width: 0;
 }
 
-.header-spacer,
-.view-header-spacer {
+.header-spacer {
   flex: 1 1 auto;
   min-width: 4px;
 }

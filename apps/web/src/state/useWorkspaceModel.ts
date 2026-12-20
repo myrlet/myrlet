@@ -43,7 +43,6 @@ export function useWorkspaceModel({
     toggleStatus,
     clearStatuses,
     archivedCount,
-    sort,
     selection,
     visibleTasks,
     perspectiveTasks,
@@ -67,7 +66,6 @@ export function useWorkspaceModel({
     outlineTasks,
     currentSpace,
     selection,
-    sort,
   );
 
   /* Switching scope clears the status narrowing: the new set is a fresh view,

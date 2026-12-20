@@ -202,7 +202,7 @@ impl RuntimeCore {
         let digest = pending.sha256.clone();
         match self
             .reporter
-            .post_progress(&connection_id, task_id, &request)
+            .post_progress(Some(&connection_id), task_id, &request)
             .await
         {
             Ok(_) => {

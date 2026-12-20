@@ -1,13 +1,11 @@
 import { useMemo, useState } from "react";
 import type { ActivityItem, RoundSummary, TaskRecord } from "../../api/types";
 import { activityTiming } from "../../model/activityTiming";
-import { formatDuration } from "../../format";
+import { formatDurationMs } from "../../format";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
-import { formatDuration as shortDuration } from "./activityFacts";
 
 function time(ms: number | null) {
-  if (ms == null) return "—";
-  return ms < 10000 ? shortDuration(ms) : formatDuration(0, ms);
+  return ms == null ? "—" : formatDurationMs(ms) ?? "—";
 }
 
 export function InspectorTiming({ task, rounds, items, onLocate, located }: {

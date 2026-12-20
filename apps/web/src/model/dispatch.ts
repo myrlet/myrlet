@@ -129,8 +129,7 @@ export function estimates(tasks: readonly SnapshotTaskSummary[], observations: R
 }
 
 export function prKey(link: ClassifiedLink) {
-  const url = new URL(link.url);
-  return url.pathname.split("/").slice(1,5).join("/").toLowerCase();
+  return link.key ?? link.url.toLowerCase();
 }
 export function pullRequests(facts: FactsMap, tasks: readonly SnapshotTaskSummary[]) {
   const byTask = new Map<string, string[]>();

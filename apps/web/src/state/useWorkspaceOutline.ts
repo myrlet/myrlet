@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { TaskFilterSelection, TaskSort } from "../model/taskFilters";
+import type { TaskFilterSelection } from "../model/taskFilters";
 import { toggleIn } from "../shared/toggleIn";
 import { buildTaskTreeRows } from "../model/taskTree";
 import type { TaskFilter } from "../model/taskTree";
@@ -20,7 +20,6 @@ export function useWorkspaceOutline(
   tasks: readonly TaskTreeSource[],
   scopeKey: string | null,
   selection?: TaskFilterSelection,
-  sort: TaskSort | null = null,
 ) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set<string>());
   const expandInitialized = useRef(false);
@@ -71,8 +70,8 @@ export function useWorkspaceOutline(
   );
 
   const rows = useMemo(
-    () => buildTaskTreeRows(tasks, expanded, filter, sort),
-    [tasks, expanded, filter, sort],
+    () => buildTaskTreeRows(tasks, expanded, filter),
+    [tasks, expanded, filter],
   );
 
   const allExpanded =
@@ -80,8 +79,8 @@ export function useWorkspaceOutline(
 
   // Search the same scope and filters without changing the expanded branches.
   const getSearchRows = useCallback(
-    () => buildTaskTreeRows(tasks, parentIds, filter, sort),
-    [tasks, parentIds, filter, sort],
+    () => buildTaskTreeRows(tasks, parentIds, filter),
+    [tasks, parentIds, filter],
   );
 
   const toggleExpand = useCallback((taskId: string) => {

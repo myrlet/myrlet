@@ -14,55 +14,6 @@
   background: var(--bg-canvas);
 }
 
-/* The relationship legend states the three real line styles the canvas draws. */
-.atlas-legend {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  flex: none;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  color: var(--text-muted);
-  font-size: var(--text-2xs);
-  white-space: nowrap;
-}
-
-.atlas-legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.atlas-legend-line {
-  flex: none;
-  width: 16px;
-  height: 0;
-  border-top: 1.4px solid var(--border-strong);
-}
-
-.atlas-legend-line[data-kind="dependency"] {
-  border-top-style: dashed;
-  border-top-width: 1.3px;
-}
-
-.atlas-legend-line[data-kind="source"] {
-  border-top: 1.2px dotted var(--text-muted);
-}
-
-/* The toolbar uses these two layout helpers; the old dock wrapper is gone. */
-.atlas-dock-spacer {
-  flex: 1 1 auto;
-  min-width: 4px;
-}
-
-.atlas-dock-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex: none;
-}
-
 .atlas-stage {
   position: relative;
   display: flex;

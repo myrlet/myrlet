@@ -19,37 +19,6 @@
   }
 }
 
-/* Top App Bar (52px, single workspace: brand · Board|List · actions) */
-.app-bar {
-  position: relative;
-  /* Above the fixed Inspector sheet (60) and below dialogs (200). */
-  z-index: var(--z-chrome);
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: center;
-  gap: var(--space-3);
-  flex: none;
-  height: var(--app-bar-height);
-  padding: 0 14px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  overflow: visible;
-}
-
-.app-bar-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.app-bar-center {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 0;
-}
-
 .app-bar-brand {
   display: inline-flex;
   align-items: center;
@@ -69,68 +38,6 @@
 .app-bar-left button.connection-pill:hover {
   border-color: var(--border-default);
   background: var(--bg-hover);
-}
-
-/* Workers pill: the drawer trigger, not a page tab. */
-.app-bar-workers-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-  height: 26px;
-  padding: 0 9px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  transition: var(--transition-control);
-}
-
-.app-bar-workers-btn:hover {
-  background: var(--bg-hover);
-  border-color: var(--border-default);
-  color: var(--text-primary);
-}
-
-.app-bar-workers-btn[data-open="true"] {
-  background: var(--bg-hover);
-  border-color: var(--border-strong);
-  color: var(--text-primary);
-}
-
-.app-bar-workers-count {
-  padding: 1px 5px;
-  border-radius: var(--radius-xs);
-  background: var(--bg-well);
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-}
-
-/* A pending approval is an actionable fact, not a health score: an amber dot on
-   the Workers pill, with the exact count in its accessible name and tooltip. */
-.app-bar-workers-btn[data-alert="true"] {
-  border-color: var(--status-pending-border);
-}
-
-.app-bar-workers-alert {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--status-pending-fg);
-  box-shadow: 0 0 0 2px var(--status-pending-bg);
-}
-
-.app-bar-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  min-width: 0;
 }
 
 /* Settings popover --------------------------------------------------- */

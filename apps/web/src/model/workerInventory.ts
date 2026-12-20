@@ -6,7 +6,7 @@
  * inventory means zero Slots and no executors — never a guessed capacity.
  */
 
-import type { ExecutorKind, ExecutorInventory, OsFamily, WorkerRecord } from "../api/types";
+import type { ExecutorInventory, OsFamily, WorkerRecord } from "../api/types";
 
 export function workerSlots(worker: WorkerRecord): number {
   return worker.inventory?.slots ?? 0;
@@ -18,10 +18,6 @@ export function workerCapabilities(worker: WorkerRecord): readonly string[] {
 
 export function workerExecutors(worker: WorkerRecord): readonly ExecutorInventory[] {
   return worker.inventory?.executors ?? [];
-}
-
-export function workerExecutorKinds(worker: WorkerRecord): readonly ExecutorKind[] {
-  return workerExecutors(worker).map((executor) => executor.kind);
 }
 
 const OS_FAMILIES: Record<OsFamily, string> = {

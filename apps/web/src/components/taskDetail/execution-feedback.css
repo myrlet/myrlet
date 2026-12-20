@@ -7,7 +7,6 @@
 .estimated-plan-meter > span + span {
   box-shadow: inset 1px 0 color-mix(in srgb, var(--bg-surface) 24%, transparent);
 }
-.plan-estimate-note { display: block; color: var(--text-muted); font-size: var(--type-meta); }
 
 .plan-step-picker { color: var(--text-secondary); font-size: var(--type-fact); }
 .plan-step-picker summary { cursor: pointer; color: var(--accent); padding-block: var(--space-2); }
@@ -20,7 +19,6 @@
 .detail-section-meta:has(.plan-step-picker) { position: relative; font-size: var(--type-fact); color: var(--text-secondary); }
 .detail-section-actions .plan-step-picker[open] { background:var(--bg-surface); position:absolute; top:0; right:0; max-width:100%; max-height: min(45vh, 300px); overflow:auto; z-index: var(--z-canvas); padding-inline:var(--space-2); border:1px solid var(--border-default); border-radius:var(--radius-sm); }
 .detail-section-actions .plan-step-picker summary { padding-block:var(--space-1); }
-.overview-plan-section-counts { margin-inline-end:auto; }
 .plan-finished-prefix > summary { min-height:30px; cursor:pointer; padding-inline:var(--space-2); list-style:none; color:var(--text-secondary); font-size:var(--type-fact); }
 .plan-finished-prefix > summary::-webkit-details-marker { display:none; }
 .plan-finished-prefix > summary > svg:first-child { color:var(--status-online-fg); }
@@ -204,6 +202,5 @@
   opacity: 0.5;
   cursor: default;
 }
-
 
 .activity-overflow-menu { min-width: 190px; }

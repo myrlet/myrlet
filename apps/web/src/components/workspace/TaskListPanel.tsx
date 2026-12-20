@@ -11,7 +11,7 @@ import { selectTaskPresentation } from "../../model/taskPresentation";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { liveActiveMs } from "../../model/dispatch";
 import { useDispatchFacts } from "../../state/DispatchContext";
-import { formatDuration, formatRoundStepCounts, taskStateMeta } from "../../format";
+import { formatCount, formatDuration, taskStateMeta } from "../../format";
 import { shortId } from "../../model/shortId";
 import type { TreeRow } from "../../model/taskTree";
 import { workerLabel } from "../../model/workerPresence";
@@ -324,8 +324,10 @@ export function TaskListPanel({
           <ul id={treeId} className="list-panel-rows" role="tree" aria-label="Task list">
             {visibleRows.map((row) => {
               const selected = row.id === activeTaskId;
-              const progress = row.task.rounds.knownSteps > 0 ? formatRoundStepCounts(row.task.rounds) : null;
               const model = selectTaskPresentation(row.task, { ...facts, workerById });
+              const progress = model.progress.knownSteps > 0
+                ? `${formatCount(model.progress.completedSteps)}/${formatCount(model.progress.knownSteps)}`
+                : null;
               const { executorKind } = model;
               const linked = model.links.find(link => link.kind === "github_pr");
               const active = liveActiveMs(row.task, observations.get(row.id), model.nowMs);

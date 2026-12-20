@@ -16,10 +16,6 @@ export function workerMeetsCapabilities(worker: WorkerRecord, required: readonly
   return required.every((capability) => reported.includes(capability) && !unknown.includes(capability));
 }
 
-export function hasEligibleWorker(workers: readonly WorkerRecord[], required: readonly string[]): boolean {
-  return required.length > 0 && workers.some((worker) => workerMeetsCapabilities(worker, required));
-}
-
 /**
  * True only when every eligible Worker reports a known capacity and none has a
  * free Slot. One unknown inventory means "unknown", never "full".

@@ -2,21 +2,8 @@
    never overlaps the connection state or the session actions. Each control
    keeps its own accessible name, so the visible text can go. */
 @media (max-width: 720px) {
-  .app-bar {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 6px;
-    padding: 0 var(--space-2);
-  }
-
-  .app-bar-left {
-    gap: 6px;
-  }
 
   .app-bar-left .brand-name {
-    display: none;
-  }
-
-  .app-bar-left .connection-text {
     display: none;
   }
 
@@ -32,21 +19,9 @@
     height: 7px;
   }
 
-  .app-bar-center {
-    justify-content: center;
-  }
-
   .app-bar-center .mode-switch-btn {
     height: 26px;
     padding: 0 9px;
     font-size: var(--text-xs);
-  }
-
-  .app-bar-actions {
-    gap: 3px;
-  }
-
-  .app-bar-workers-btn {
-    padding: 0 6px;
   }
 }
