@@ -30,32 +30,6 @@ macro_rules! method_name {
     };
 }
 
-#[cfg(test)]
-macro_rules! method_verb {
-    (get) => {
-        "GET"
-    };
-    (post) => {
-        "POST"
-    };
-    (put) => {
-        "PUT"
-    };
-    (patch) => {
-        "PATCH"
-    };
-    (delete) => {
-        "DELETE"
-    };
-}
-
-/// One route registered by [`define_routes`], shared by the router and the OpenAPI drift test.
-#[cfg(test)]
-pub(crate) struct RouteSpec {
-    pub path: &'static str,
-    pub methods: &'static [(&'static str, &'static str)],
-}
-
 fn method_not_allowed(allow: &'static str) -> Response {
     (
         [(header::ALLOW, HeaderValue::from_static(allow))],
@@ -67,21 +41,9 @@ fn method_not_allowed(allow: &'static str) -> Response {
 /// Define the route table, the handlers, their 405 response, and the router from one list.
 ///
 /// Axum's `get` also serves HEAD. As before, the cookie-write guard runs only on supported
-/// methods. The test-only [`RouteSpec`] table lets the OpenAPI drift test prove the checked-in
-/// document covers every registered path and method.
+/// methods.
 macro_rules! define_routes {
     ($guard:path; $($path:literal => $first:ident($handler:path) $(.$more:ident($next:path))*),+ $(,)?) => {
-        #[cfg(test)]
-        pub(crate) static ROUTE_SPECS: &[RouteSpec] = &[
-            $(RouteSpec {
-                path: $path,
-                methods: &[
-                    (method_verb!($first), stringify!($handler))
-                    $(, (method_verb!($more), stringify!($next)))*
-                ],
-            }),+
-        ];
-
         /// Build the complete V1 Hub router from the shared state.
         pub fn build_router(state: HubState) -> Router {
             let guard = axum::middleware::from_fn_with_state(state.clone(), $guard);

@@ -2,23 +2,22 @@
 //! executed in-process for an authenticated Worker credential.
 
 use protocol::{
-    generate_link_id, ClaimNextRequest, ClaimTaskRequest, ClaimTaskResponse, ExecutorKind,
-    LifecycleEvent, LifecycleReceipt, LifecycleReport, LinkRegistrationRequest,
-    ProgressFileDocument, ProgressReportRequest, ProgressStep, ResultReportRequest,
-    RoundResultReport, SlotId, TaskId, Usage, WorkerId,
+    generate_link_id, parse_arguments, ClaimTaskArgs, ClaimTaskResponse, LifecycleEvent,
+    LifecycleReceipt, LifecycleReport, LinkRegistrationRequest, McpTool, ProgressFileDocument,
+    ProgressReportRequest, RegisterLinkArgs, ReportProgressArgs, ReportResultArgs,
+    ResultReportRequest, RoundResultReport, SettleOutcomeKind, SettleTaskArgs, TaskId, WorkerId,
 };
-use serde::Deserialize;
 use serde_json::{json, Value};
 use store::access::WorkerProof;
 use store::StoreError;
 
 use super::{api, text, CallError};
 use crate::error::ApiError;
+use crate::http::reports::{
+    record_progress_op, record_result_op, record_round_result_op, register_link_op,
+    report_lifecycle_op,
+};
 use crate::state::{now_ms, HubState};
-
-fn parse<T: for<'de> Deserialize<'de>>(arguments: Value) -> Result<T, String> {
-    serde_json::from_value(arguments).map_err(|error| format!("invalid arguments: {error}"))
-}
 
 fn store_error(error: StoreError) -> String {
     api(ApiError::from(error))
@@ -41,6 +40,10 @@ pub(crate) async fn call(
             "tool arguments must be a JSON object".to_owned(),
         ));
     }
+    let tool = McpTool::parse(name).ok_or_else(|| CallError::UnknownTool(name.to_owned()))?;
+    if !tool.worker_only() {
+        return Err(CallError::UnknownTool(name.to_owned()));
+    }
     // Reuse the direct-HTTP Worker fence boundary: hold the per-Worker fence across the
     // complete tool mutation and re-check that no WSS connection installed after
     // authentication. Any live connection makes this unfenced bearer path unavailable.
@@ -56,26 +59,18 @@ pub(crate) async fn call(
         drop(fence);
         return Err(CallError::Failed(store_error(error)));
     }
-    let result = match name {
-        "myrlet_claim_task" => claim_task(state, worker_id, parse(arguments)).await,
-        "myrlet_report_progress" => report_progress(state, worker_id, parse(arguments)).await,
-        "myrlet_report_result" => report_result(state, worker_id, parse(arguments)).await,
-        "myrlet_register_link" => register_link(state, worker_id, parse(arguments)).await,
-        "myrlet_settle_task" => settle_task(state, worker_id, parse(arguments)).await,
+    let result = match tool {
+        McpTool::ClaimTask => claim_task(state, worker_id, parse_arguments(arguments)).await,
+        McpTool::ReportProgress => {
+            report_progress(state, worker_id, parse_arguments(arguments)).await
+        }
+        McpTool::ReportResult => report_result(state, worker_id, parse_arguments(arguments)).await,
+        McpTool::RegisterLink => register_link(state, worker_id, parse_arguments(arguments)).await,
+        McpTool::SettleTask => settle_task(state, worker_id, parse_arguments(arguments)).await,
         _ => return Err(CallError::UnknownTool(name.to_owned())),
     };
     drop(fence);
     result.map_err(CallError::Failed)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "snake_case")]
-struct ClaimTaskArgs {
-    task_id: Option<TaskId>,
-    slot_id: Option<String>,
-    #[serde(default)]
-    capabilities: Vec<String>,
-    executor_kind: Option<ExecutorKind>,
 }
 
 async fn claim_task(
@@ -83,48 +78,28 @@ async fn claim_task(
     worker_id: &WorkerId,
     args: Result<ClaimTaskArgs, String>,
 ) -> Result<String, String> {
-    let args = args?;
-    let slot_id = match args.slot_id {
-        Some(raw) => {
-            let id = SlotId::new(raw);
-            if id.index().is_some() {
-                Some(id)
-            } else {
-                return Err("slot_id must be slot-1 through slot-256".to_owned());
-            }
-        }
-        None => None,
-    };
+    let request = args?.into_request()?;
     let now = now_ms();
-    let claimed: Option<ClaimTaskResponse> = match args.task_id {
-        Some(task_id) => {
-            let request = ClaimTaskRequest {
-                task_id,
-                slot_id: slot_id.unwrap_or_else(|| SlotId::new("slot-1")),
-                executor_kind: args.executor_kind,
-                capabilities: args.capabilities,
-            };
-            Some(
-                state
-                    .store
-                    .claim_task_with_capabilities(worker_id.clone(), request, now)
+    let claimed: Option<ClaimTaskResponse> = match request.explicit() {
+        Some(claim) => {
+            let (response, event) =
+                crate::http::workers::claim_explicit(state, worker_id.clone(), claim, now)
                     .await
-                    .map_err(store_error)?
-                    .0,
-            )
+                    .map_err(api)?;
+            publish(state, event.into_iter().collect());
+            Some(response)
         }
         None => {
-            let request = ClaimNextRequest {
-                slot_id,
-                executor_kind: args.executor_kind,
-                capabilities: args.capabilities,
-            };
-            state
-                .store
-                .claim_next(worker_id.clone(), request, now)
+            match crate::http::workers::claim_next(state, worker_id.clone(), request.next(), now)
                 .await
-                .map_err(store_error)?
-                .map(|(response, _)| response)
+                .map_err(api)?
+            {
+                Some((response, event)) => {
+                    publish(state, event.into_iter().collect());
+                    Some(response)
+                }
+                None => None,
+            }
         }
     };
     let Some(response) = claimed else {
@@ -147,11 +122,15 @@ async fn claim_task(
                 request_id: None,
             },
         };
-        let (_, events) = state
-            .store
-            .report_lifecycle(worker_id.clone(), response.task_id.clone(), report, now)
-            .await
-            .map_err(store_error)?;
+        let (_, events) = report_lifecycle_op(
+            state,
+            worker_id.clone(),
+            response.task_id.clone(),
+            report,
+            now,
+        )
+        .await
+        .map_err(api)?;
         publish(state, events);
     }
     crate::wakeup::request_wakeup(state);
@@ -169,17 +148,6 @@ async fn open_round(
         .await
         .map_err(store_error)?
         .open_round)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "snake_case")]
-struct ReportProgressArgs {
-    task_id: TaskId,
-    #[serde(alias = "roundNumber")]
-    round_number: Option<u32>,
-    #[serde(alias = "steps")]
-    progress: Vec<ProgressStep>,
-    observed_at_ms: Option<i64>,
 }
 
 async fn report_progress(
@@ -207,27 +175,17 @@ async fn report_progress(
         report: document,
     };
     request.validate().map_err(|error| error.to_string())?;
-    let (receipt, event) = state
-        .store
-        .record_progress(worker_id.clone(), args.task_id, request, now)
-        .await
-        .map_err(store_error)?;
-    publish(state, event.into_iter().collect());
+    let (receipt, events) = record_progress_op(
+        state.store.clone(),
+        worker_id.clone(),
+        args.task_id,
+        request,
+        now,
+    )
+    .await
+    .map_err(api)?;
+    publish(state, events);
     text(&receipt)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "snake_case")]
-struct ReportResultArgs {
-    task_id: TaskId,
-    #[serde(alias = "roundNumber")]
-    round_number: Option<u32>,
-    #[serde(alias = "result", alias = "result_text")]
-    text: Option<String>,
-    #[serde(default)]
-    clear: bool,
-    usage: Option<Usage>,
-    observed_at_ms: Option<i64>,
 }
 
 async fn report_result(
@@ -246,11 +204,16 @@ async fn report_result(
             tool_call_count: None,
             tool_error_count: None,
         };
-        let (receipt, events) = state
-            .store
-            .record_round_result(worker_id.clone(), args.task_id, round, report, now)
-            .await
-            .map_err(store_error)?;
+        let (receipt, events) = record_round_result_op(
+            state.store.clone(),
+            worker_id.clone(),
+            args.task_id,
+            round,
+            report,
+            now,
+        )
+        .await
+        .map_err(api)?;
         publish(state, events);
         return text(&receipt);
     }
@@ -267,21 +230,17 @@ async fn report_result(
         text: Some(text_value),
     };
     request.validate().map_err(|error| error.to_string())?;
-    let (receipt, event) = state
-        .store
-        .record_result(worker_id.clone(), args.task_id, request, now)
-        .await
-        .map_err(store_error)?;
-    publish(state, event.into_iter().collect());
+    let (receipt, events) = record_result_op(
+        state.store.clone(),
+        worker_id.clone(),
+        args.task_id,
+        request,
+        now,
+    )
+    .await
+    .map_err(api)?;
+    publish(state, events);
     text(&receipt)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "snake_case")]
-struct RegisterLinkArgs {
-    task_id: TaskId,
-    url: String,
-    title: Option<String>,
 }
 
 async fn register_link(
@@ -299,23 +258,18 @@ async fn register_link(
     request.validate().map_err(|error| error.to_string())?;
     let now = now_ms();
     let link_id = generate_link_id();
-    let (receipt, events) = state
-        .store
-        .register_link(worker_id.clone(), args.task_id, link_id, request, now)
-        .await
-        .map_err(store_error)?;
+    let (receipt, events) = register_link_op(
+        state.store.clone(),
+        worker_id.clone(),
+        args.task_id,
+        link_id,
+        request,
+        now,
+    )
+    .await
+    .map_err(api)?;
     publish(state, events);
     text(&receipt)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "snake_case")]
-struct SettleTaskArgs {
-    task_id: TaskId,
-    #[serde(alias = "status")]
-    outcome: String,
-    diagnostic: Option<String>,
-    round_number: Option<u32>,
 }
 
 async fn settle_task(
@@ -390,48 +344,17 @@ async fn settle_task(
     if !lifecycle.active {
         return Err("the claim is not active".to_owned());
     }
+    let outcome = SettleOutcomeKind::parse(&args.outcome)
+        .ok_or_else(|| "outcome must be idle, finished, or failed".to_owned())?;
     let open_round = args.round_number.or(lifecycle.open_round);
+    let events_to_send = protocol::settle_lifecycle_events(
+        outcome,
+        open_round,
+        lifecycle.task_status,
+        args.diagnostic,
+    )
+    .map_err(str::to_owned)?;
     let now = now_ms();
-    let mut events_to_send = Vec::new();
-    match args.outcome.as_str() {
-        "idle" => {
-            let round = open_round.ok_or_else(|| "no open Round to settle".to_owned())?;
-            events_to_send.push(LifecycleEvent::Settle {
-                round_number: round,
-                reason: protocol::RoundEndReason::Idle,
-            });
-        }
-        "finished" => {
-            if let Some(round) = open_round {
-                events_to_send.push(LifecycleEvent::Settle {
-                    round_number: round,
-                    reason: protocol::RoundEndReason::Idle,
-                });
-            }
-            events_to_send.push(LifecycleEvent::Finish);
-        }
-        "failed" => {
-            if open_round.is_none() && lifecycle.task_status == Some(protocol::TaskStatus::Failed) {
-                // The terminating transition committed before its ACK was lost; only Finish
-                // remains to release the claim.
-                events_to_send.push(LifecycleEvent::Finish);
-            } else if let Some(round) = open_round {
-                events_to_send.push(LifecycleEvent::Settle {
-                    round_number: round,
-                    reason: protocol::RoundEndReason::Terminated,
-                });
-                events_to_send.push(LifecycleEvent::Finish);
-            } else {
-                events_to_send.push(LifecycleEvent::Terminated {
-                    diagnostic: args
-                        .diagnostic
-                        .unwrap_or_else(|| "pull Worker reported failure".to_owned()),
-                });
-                events_to_send.push(LifecycleEvent::Finish);
-            }
-        }
-        _ => return Err("outcome must be idle, finished, or failed".to_owned()),
-    }
     let mut receipts: Vec<LifecycleReceipt> = Vec::new();
     for (offset, event) in events_to_send.into_iter().enumerate() {
         let seq = lifecycle.seq + 1 + offset as u64;
@@ -440,11 +363,10 @@ async fn settle_task(
             observed_at_ms: now,
             event,
         };
-        let (receipt, events) = state
-            .store
-            .report_lifecycle(worker_id.clone(), args.task_id.clone(), report, now)
-            .await
-            .map_err(store_error)?;
+        let (receipt, events) =
+            report_lifecycle_op(state, worker_id.clone(), args.task_id.clone(), report, now)
+                .await
+                .map_err(api)?;
         publish(state, events);
         receipts.push(receipt);
     }

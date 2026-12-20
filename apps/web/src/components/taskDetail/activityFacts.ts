@@ -6,6 +6,7 @@
  * report stays on its call, and nothing is inferred from the Task's final status.
  */
 
+import { formatDurationMs } from "../../format";
 import type {
   ActivityItem,
   ActivityKind,
@@ -155,15 +156,7 @@ export function activityTimeSourceLabel(source: ActivityTimeSource | null): stri
   return "Sequence order";
 }
 
-export function formatDuration(durationMs: number | null | undefined): string | null {
-  if (durationMs == null) return null;
-  if (durationMs < 1000) return `${durationMs}ms`;
-  const seconds = durationMs / 1000;
-  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)}s`;
-  const minutes = Math.floor(seconds / 60);
-  const rest = Math.round(seconds % 60);
-  return `${minutes}m ${rest}s`;
-}
+export { formatDurationMs as formatDuration } from "../../format";
 
 /**
  * The provider-designated display summary of a reasoning block, or `null` when the Harness
@@ -198,7 +191,7 @@ export function isMetadataOnlyReasoning(item: ActivityItem): boolean {
 /** Duration and token estimate of a reasoning block, in a stable display order. */
 export function reasoningMeta(data: ReasoningData): string[] {
   const parts = [
-    formatDuration(data.durationMs),
+    formatDurationMs(data.durationMs),
     data.estimatedTokens == null ? null : `~${data.estimatedTokens} tokens`,
   ];
   return parts.filter((part): part is string => part != null);
@@ -221,7 +214,7 @@ export function reasoningGroupMeta(items: readonly ActivityItem[]): string[] {
   const parts: string[] = [];
   if (completeDurations) {
     const total = durations.reduce((sum, value) => sum + value, 0);
-    parts.push(formatDuration(total) ?? "");
+    parts.push(formatDurationMs(total) ?? "");
   }
   if (completeTokens) {
     const total = tokens.reduce((sum, value) => sum + value, 0);
@@ -264,20 +257,6 @@ function compactInput(input: unknown): string | null {
     return preview(firstLine(JSON.stringify(input)));
   } catch {
     return preview(firstLine(String(input)));
-  }
-}
-
-/** Absolute HTTP(S) destination only; anything else is refused rather than linked. */
-export function safeHttpUrl(url: string | null | undefined): string | null {
-  if (url == null) return null;
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      return parsed.toString();
-    }
-    return null;
-  } catch {
-    return null;
   }
 }
 

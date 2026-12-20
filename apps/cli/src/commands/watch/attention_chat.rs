@@ -420,10 +420,7 @@ fn is_newer(message: &SpaceMessage, cursor: &SpaceMessageCursor) -> bool {
 
 /// Whether a Space Chat message explicitly mentions `@owner` or `@admin`.
 pub(super) fn mentions_owner_or_admin(message: &SpaceMessage) -> bool {
-    message
-        .mentions
-        .iter()
-        .any(|target| target == "owner" || target == "admin")
+    protocol::mentions_owner_or_admin(message)
 }
 
 #[cfg(test)]

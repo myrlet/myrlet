@@ -151,12 +151,6 @@ export const TASK_STATUSES: readonly TaskStatus[] = [
   "cancelled",
 ];
 
-/** Canonical order of every served pair: executions first, then coordination groups. */
-export const TASK_STATES: readonly TaskState[] = [
-  ...TASK_STATUSES.map((status): TaskState => ({ kind: "execution", status })),
-  ...(["pending", "active", "finished"] as const).map((status): TaskState => ({ kind: "coordination", status })),
-];
-
 /* --------------------------------------------------------------------- */
 /* Claim, cancel, executor, and activity labels                           */
 /* --------------------------------------------------------------------- */
@@ -300,6 +294,27 @@ export function formatCount(value: number): string {
     return "—";
   }
   return new Intl.NumberFormat("en-US").format(value);
+}
+
+/**
+ * Compact duration for one reported millisecond value (activity/tool/reasoning
+ * and other single-value timings). Returns `null` for absent or invalid input.
+ */
+export function formatDurationMs(durationMs: number | null | undefined): string | null {
+  if (durationMs == null || !Number.isFinite(durationMs) || durationMs < 0) return null;
+  if (durationMs < 1000) return `${Math.round(durationMs)}ms`;
+  const totalSeconds = durationMs / 1000;
+  if (totalSeconds < 60) {
+    return `${totalSeconds < 10 ? totalSeconds.toFixed(1) : Math.round(totalSeconds)}s`;
+  }
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = Math.round(totalSeconds % 60);
+  if (minutes < 60) {
+    return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
+  }
+  const hours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  return remainder === 0 ? `${hours}h` : `${hours}h ${remainder}m`;
 }
 
 /**

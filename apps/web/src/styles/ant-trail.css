@@ -1,38 +1,10 @@
 /* A slot is occupied even while its task is idle. Ants settle once on entry. */
 .trail-ant { display: block; flex: none; pointer-events: none; }
-.worker-cluster-bar[data-trail] {
-  container: trail / inline-size;
-  min-height: 20px;
-}
-/* Keep the walk on the same timeline when a resize temporarily shows bars. */
-.worker-cluster-bar .trail-ant { visibility: hidden; width: 0; }
-@container trail (min-width: 228px) {
-  .worker-cluster-bar[data-trail] .worker-slot-segment {
-    display: grid;
-    place-items: center;
-    height: 18px;
-    background: none;
-  }
-  .worker-cluster-bar[data-trail] .trail-ant { visibility: visible; width: min(100%, 22px); }
-  .worker-cluster-bar[data-trail] [data-state="free"]::after {
-    content: "";
-    width: min(65%, 16px);
-    height: 4px;
-    border-radius: var(--radius-pill);
-    background: currentColor;
-  }
-}
 @media (prefers-reduced-motion: no-preference) {
-  .worker-slot-segment .trail-ant {
-    animation: ant-arrive calc(2 * var(--duration-base)) var(--ease-out) backwards;
-  }
-  .worker-slot-segment:nth-child(3n + 2) { --arrival: calc(var(--duration-fast) / 2); }
-  .worker-slot-segment:nth-child(3n) { --arrival: var(--duration-fast); }
   .ant-tripod {
     transform-origin: 0 0;
     animation: ant-stride var(--duration-fast) ease-in-out 3;
   }
-  .worker-slot-segment :is(.trail-ant, .ant-tripod) { animation-delay: var(--arrival, 0ms); }
   .ant-tripod:nth-child(2) { animation-direction: reverse; }
 }
 @keyframes ant-arrive {

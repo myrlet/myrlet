@@ -1,8 +1,7 @@
 //! Worker reporting failures and the claim-reply conflict classification.
 
 use protocol::{
-    ClaimTaskResponse, ErrorResponse, LifecycleValidationError, ProgressValidationError,
-    ResultValidationError,
+    ErrorResponse, LifecycleValidationError, ProgressValidationError, ResultValidationError,
 };
 
 /// Classify a `409` claim reply by its stable Hub error code.
@@ -11,10 +10,7 @@ use protocol::{
 /// refusal that committed nothing but is not a lost race: it keeps the code and the Hub's
 /// size/limit message so the Worker can report it. Every other conflict
 /// (`AlreadyClaimed`, `InvalidTransition`, ...) means another claim or state change won.
-pub(crate) fn claim_conflict(
-    task_id: &str,
-    body: &[u8],
-) -> Result<Option<ClaimTaskResponse>, ReportError> {
+pub(crate) fn claim_conflict(task_id: &str, body: &[u8]) -> Result<(), ReportError> {
     let parsed = serde_json::from_slice::<ErrorResponse>(body).ok();
     match parsed {
         Some(error) if error.error == "StaleWrite" => {
@@ -26,7 +22,7 @@ pub(crate) fn claim_conflict(
             field: error.field,
             message: error.message,
         }),
-        _ => Ok(None),
+        _ => Ok(()),
     }
 }
 
@@ -99,16 +95,13 @@ mod tests {
         for code in ["AlreadyClaimed", "InvalidTransition"] {
             let body = format!(r#"{{"error":"{code}","message":"m"}}"#);
             assert!(
-                matches!(
-                    claim_conflict("BXEGG8W34WTZTRM8", body.as_bytes()),
-                    Ok(None)
-                ),
+                matches!(claim_conflict("BXEGG8W34WTZTRM8", body.as_bytes()), Ok(())),
                 "{code} stays an ordinary claim conflict"
             );
         }
         assert!(matches!(
             claim_conflict("BXEGG8W34WTZTRM8", b"not json"),
-            Ok(None)
+            Ok(())
         ));
         assert!(matches!(
             claim_conflict("BXEGG8W34WTZTRM8", br#"{"error":"StaleWrite","message":"m"}"#),

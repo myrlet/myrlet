@@ -17,8 +17,8 @@ use protocol as p;
 use super::TextAccum;
 use crate::activity::time::field_ms;
 use crate::activity::{
-    category, error_event, lifecycle_event, message_event, reasoning_event, string_field,
-    tool_call_event, ActivityEvent, ActivityStatus, RunEndOutcome, RunFacts,
+    category, error_event, lifecycle_event, message_event, reasoning_event, record_unknown,
+    string_field, tool_call_event, ActivityEvent, ActivityStatus, RunEndOutcome, RunFacts,
 };
 
 /// Bounded message and reasoning accumulation; raw stdout stays in the Task archive.
@@ -603,14 +603,7 @@ impl AcpParser {
 
     fn unknown_type(&mut self, kind: &str, subtype: Option<&str>, out: &mut Vec<ActivityEvent>) {
         let key = format!("acp-unk:{kind}:{}", subtype.unwrap_or("-"));
-        let count = self.unknown.entry(key.clone()).or_insert(0);
-        *count += 1;
-        let mut event =
-            ActivityEvent::new(p::ActivityData::Unknown(p::UnknownData { count: *count }));
-        event.key = Some(key);
-        event.source_type = Some(kind.to_owned());
-        event.source_subtype = subtype.map(str::to_owned);
-        out.push(event);
+        out.push(record_unknown(&mut self.unknown, key, kind, subtype));
     }
 
     /// An unfinished turn at handling end has no conclusive terminal outcome.

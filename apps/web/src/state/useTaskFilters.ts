@@ -1,8 +1,8 @@
 /**
  * Workspace filter state for the unified control bar.
  *
- * Owns the perspective (All / Active), the multi-select status set, and the
- * List sort. The derived Task list and status counts are pure projections from
+ * Owns the perspective (All / Active) and the multi-select status set. The
+ * derived Task list and status counts are pure projections from
  * `model/taskFilters`, so the board, list, and Filter popover all read the same set.
  *
  * The perspective is the primary switch: `all` is the default so a first visit
@@ -23,10 +23,7 @@ import {
   toggleStatus,
   type TaskFilterSelection,
   type TaskPerspective,
-  type TaskSort,
 } from "../model/taskFilters";
-
-const LIST_SORT: TaskSort = { key: "status", direction: "asc" };
 
 export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
   const [perspective, setPerspectiveState] = useState<TaskPerspective>("all");
@@ -86,7 +83,6 @@ export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
     toggleStatus: toggle,
     clearStatuses,
     archivedCount,
-    sort: LIST_SORT,
     selection,
     visibleTasks,
     perspectiveTasks,

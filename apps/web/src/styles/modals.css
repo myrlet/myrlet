@@ -1,18 +1,4 @@
-/* ===================================================================== */
-/* 14. Modals, Shortcuts Sheet & Toast Stack                             */
-/* ===================================================================== */
 
-.backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-workbench);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-4);
-  background: var(--bg-overlay);
-  animation: fade-in var(--duration-fast) var(--ease-out);
-}
 
 /* A dialog's own width and height take precedence over these defaults. */
 :where(.ui-dialog) {

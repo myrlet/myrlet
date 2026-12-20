@@ -15,7 +15,6 @@
 import type {
   RoundEndReason,
   RoundStats,
-  RoundSummary,
   TaskState,
   TaskStatus,
 } from "../api/types";
@@ -127,7 +126,3 @@ export function roundOutcomeLabel(
   return reason === null ? "Settled" : `Settled · ${ROUND_END_REASON_LABELS[reason]}`;
 }
 
-/** Sort a Round page's summaries ascending by number, without dropping any. */
-export function ascendingRounds(rounds: readonly RoundSummary[]): RoundSummary[] {
-  return [...rounds].sort((a, b) => a.number - b.number);
-}

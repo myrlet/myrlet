@@ -14,7 +14,6 @@ import {
   EMPTY_STATUSES,
   filterTasks,
   matchesTaskFilters,
-  nextSort,
   taskComparator,
   toggleStatus,
   type TaskFilterSelection,
@@ -37,17 +36,6 @@ const ALL: TaskFilterSelection = { perspective: "all", statuses: EMPTY_STATUSES 
 const ACTIVE: TaskFilterSelection = { perspective: "active", statuses: EMPTY_STATUSES };
 
 const ids = (list: readonly SnapshotTaskSummary[]): string[] => list.map((item) => item.id);
-
-/** Derived Round statistics with a reported step count. */
-const steps = (completed: number, known: number) => ({
-  current: null,
-  observed: 1,
-  settled: 1,
-  completedSteps: completed,
-  knownSteps: known,
-  activeMs: 0,
-  usage: null,
-});
 
 describe("task filters", () => {
   it("keeps the Active perspective to the waiting and claimed states, including Idle", () => {
@@ -113,38 +101,13 @@ describe("task filters", () => {
     expect([...toggleStatus(second, "held")]).toEqual(["queued"]);
   });
 
-  it("sorts by attention first, then reported Round progress and update time", () => {
-    const byStatus = [...TASKS].sort(taskComparator({ key: "status", direction: "asc" }));
+  it("sorts by attention first, then newest update and id", () => {
+    const byStatus = [...TASKS].sort(taskComparator);
     expect(ids(byStatus)).toEqual(["held-1", "running", "idle", "queued-1", "cancelled", "ended"]);
 
-    const withProgress = [
-      makeSnapshot("p0", { status: "running", rounds: steps(0, 4) }),
-      makeSnapshot("p2", { status: "running", rounds: steps(2, 4) }),
-      makeSnapshot("none", { status: "running" }),
-    ];
-    expect(
-      ids([...withProgress].sort(taskComparator({ key: "progress", direction: "desc" }))),
-    ).toEqual(["p2", "p0", "none"]);
-
-    const newest = makeSnapshot("fresh", {
-      status: "running",
-      updatedAtMs: 1_800_000_000_000,
-    });
-    expect(
-      ids([...TASKS, newest].sort(taskComparator({ key: "updated", direction: "desc" })))[0],
-    ).toBe("fresh");
-  });
-
-  it("flips direction on the same column and starts a new column fresh", () => {
-    expect(nextSort(null, "updated")).toEqual({ key: "updated", direction: "desc" });
-    expect(nextSort({ key: "updated", direction: "desc" }, "updated")).toEqual({
-      key: "updated",
-      direction: "asc",
-    });
-    expect(nextSort({ key: "updated", direction: "desc" }, "status")).toEqual({
-      key: "status",
-      direction: "asc",
-    });
+    const newer = makeSnapshot("fresh", { status: "running", updatedAtMs: 1_800_000_000_000 });
+    const older = makeSnapshot("stale", { status: "running", updatedAtMs: 1 });
+    expect(ids([older, newer].sort(taskComparator))).toEqual(["fresh", "stale"]);
   });
 
   it("states membership for one Task without allocating a filtered list", () => {

@@ -38,22 +38,6 @@
   width: 100%;
   background: var(--bg-canvas);
 }
-.worker-slots-view > :is(.worker-cluster, .worker-cluster-empty) {
-  padding: 9px clamp(16px, 2.5vw, 28px);
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-}
-.worker-cluster .worker-cluster-label {
-  order: -1;
-}
-.worker-cluster .worker-cluster-bar {
-  flex: 1 1 120px;
-  width: auto;
-  max-width: 240px;
-}
-.worker-slots-view .worker-cluster {
-  justify-content: flex-start;
-}
 .lane-navigation {
   position: relative;
   display: flex;
@@ -108,10 +92,6 @@
 }
 .lane-claim-stat[data-status="idle"] {
   color: var(--status-idle-fg);
-}
-@media (max-width: 540px) {
-  .worker-slots-view > .worker-cluster { padding: var(--space-2) var(--space-3); justify-content: space-between; }
-  .worker-cluster .worker-cluster-bar { order: 1; flex-basis: 100%; max-width: none; }
 }
 .worker-sections {
   background: var(--workspace-dots) 0 0 / 24px 24px;
@@ -746,8 +726,7 @@
   }
 }
 @media (max-width: 1030px) {
-  .workspace-bar .mode-switch-list .kbd,
-  .workspace-bar-action-label {
+  .workspace-bar .mode-switch-list .kbd {
     display: none;
   }
 }
@@ -851,54 +830,7 @@
   border: 1px solid var(--border-default);
   background: var(--bg-well);
 }
-.worker-cluster .worker-cluster-legend {
-  flex: none;
-  margin-left: auto;
-}
-.worker-cluster .worker-slot-segment {
-  width: 0;
-}
-.worker-cluster-bar[data-proportional] { gap: 0; }
-.worker-cluster-bar[data-proportional] .worker-slot-segment { border-radius: 0; }
-.worker-cluster-bar[data-proportional] .worker-slot-segment:first-child { border-radius: 3px 0 0 3px; }
-.worker-cluster-bar[data-proportional] .worker-slot-segment:last-child { border-radius: 0 3px 3px 0; }
-.worker-cluster-bar[data-proportional] .worker-slot-segment:only-child { border-radius: 3px; }
-/* Read the Harness marks and occupancy cells together without relying on hue. */
-@media (hover: hover) and (pointer: fine) {
-  .worker-cluster:has([data-kind="claude"]:hover) [data-kind="claude"],
-  .worker-cluster:has([data-kind="codex"]:hover) [data-kind="codex"],
-  .worker-cluster:has([data-kind="pi"]:hover) [data-kind="pi"],
-  .worker-cluster:has([data-kind="other"]:hover) [data-kind="other"] {
-    --slot-match: 1;
-  }
-  .worker-cluster-legend-item, .worker-slot-segment[data-state="busy"] { position: relative; }
-  .worker-cluster-legend-item[data-kind="claude"]::after { color: var(--slot-kind-claude); }
-  .worker-cluster-legend-item[data-kind="codex"]::after { color: var(--slot-kind-codex); }
-  .worker-cluster-legend-item[data-kind="pi"]::after { color: var(--slot-kind-pi); }
-  .worker-cluster-legend-item::after, .worker-slot-segment[data-state="busy"]::after {
-    content: "";
-    position: absolute;
-    inset: auto 0 -3px;
-    min-width: 1px;
-    height: 2px;
-    border-radius: var(--radius-pill);
-    background: currentColor;
-    opacity: var(--slot-match, 0);
-    scale: var(--slot-match, 0) 1;
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .worker-cluster-legend-item::after, .worker-slot-segment[data-state="busy"]::after {
-      transition: opacity var(--duration-fast) var(--ease-out), scale var(--duration-fast) var(--ease-out);
-    }
-  }
-}
-.cluster-missing {
-  order: 2;
-  flex-basis: 100%;
-  text-align: center;
-  color: var(--status-pending-fg);
-  font-size: var(--type-meta);
-}
+
 .fleet-enrollment {margin-top:5px;line-height:1.5;font-size:11px;}
 .fleet-main :is(.worker-active-task-list, .worker-slot-row, .worker-backend-list, .worker-backend-row, .fleet-runtime,.fleet-executions) {background:none;border:0;box-shadow:none;}
 .fleet-main :is(.worker-slot-row,.worker-backend-row):hover {background:var(--bg-hover);}
@@ -921,8 +853,6 @@
 .fleet-slot-actions i { height: 3px; background: var(--border-subtle); }
 .fleet-slot-actions b { display: block; height: 100%; background: currentColor; }
 .fleet-strip {flex-wrap:wrap;gap:6px 12px;}
-
-
 
 .worker-grant {
   display: flex;
@@ -966,4 +896,3 @@
 .worker-staging-title .lane-count, .worker-lane-header :is(.lane-count, .lane-scope) { padding: 0; background: transparent; border: 0; }
 .worker-slots-view .slot-task-card:is([data-status="idle"], [data-status="held"], [data-status="queued"]) { background: transparent; box-shadow: none; }
 
-.worker-slots-view > .worker-cluster { border-bottom: 1px solid var(--border-subtle); background: transparent; }

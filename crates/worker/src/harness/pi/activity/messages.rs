@@ -4,8 +4,8 @@ use protocol as p;
 
 use super::{BlockState, FinalStop, MessageState, PiParser};
 use crate::activity::{
-    bounded, error_event, first_string, first_u64, message_event, reasoning_event, string_field,
-    ActivityEvent, ActivityStatus, RunFacts,
+    bounded, error_event, first_string, first_u64, message_event, reasoning_event, record_unknown,
+    string_field, ActivityEvent, ActivityStatus, RunFacts,
 };
 
 impl PiParser {
@@ -416,14 +416,8 @@ impl PiParser {
             }
             other => {
                 let key = format!("pi-unk:{msg_key}:{index}:{other}");
-                let count = self.unknown.entry(key.clone()).or_insert(0);
-                *count += 1;
-                let mut event =
-                    ActivityEvent::new(p::ActivityData::Unknown(p::UnknownData { count: *count }));
-                event.key = Some(key);
+                let mut event = record_unknown(&mut self.unknown, key, "message", Some(other));
                 event.timestamp_ms = timestamp_ms;
-                event.source_type = Some("message".to_owned());
-                event.source_subtype = Some(other.to_owned());
                 out.push(event);
             }
         }
@@ -536,9 +530,7 @@ impl PiParser {
 }
 
 pub(super) fn timestamp_of(obj: &Map<String, Value>) -> Option<i64> {
-    ["timestamp", "timestampMs", "startedAtMs"]
-        .iter()
-        .find_map(|key| crate::activity::time::field_ms(obj, key))
+    PiParser::native_timestamp_ms(obj)
 }
 
 fn message_timestamp(obj: &Map<String, Value>) -> Option<i64> {

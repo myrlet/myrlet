@@ -57,6 +57,11 @@ it("classifies links by actual hostname, strips markup, and keeps missing usage 
   });
   expect(classifyLink({ ...link, url: "https://fakegithub.com/org/repo/pull/42" })?.kind).toBe("external");
   expect(classifyLink({ ...link, url: "javascript:alert(1)" })).toBeNull();
+  expect(classifyLink({ ...link, url: "https://gitlab.com/org/repo/-/merge_requests/7" })).toMatchObject({
+    kind: "pull_request",
+    shortLabel: "MR !7",
+  });
+  expect(classifyLink({ ...link, url: "https://github.com/org/repo/commit/abcdef1234567890" })?.kind).toBe("commit");
   const deliverable = makeDeliverable({
     result: { markdown: "# **Done** `now`\n\nDetails", recordedAtMs: 1, sha256: "a" },
   });

@@ -15,8 +15,8 @@ use tokio::time::Instant;
 
 use client::Client;
 use protocol::{
-    InboxMessage, SnapshotTaskSummary, SpaceId, TaskId, TaskReadResponse, TaskState, TaskStatus,
-    WorkerId,
+    is_inbox_attention, InboxMessage, SnapshotTaskSummary, SpaceId, TaskId, TaskReadResponse,
+    TaskState, TaskStatus, WorkerId,
 };
 
 use super::attention_chat::{ChatPoll, ChatWatch};
@@ -31,12 +31,6 @@ use crate::output::{
     WatchChatMention, WatchDecision, WatchInboxMessage, WatchTerminal, WatchWorkerEvent,
 };
 use crate::CliError;
-
-/// Whether an Inbox message is an Owner attention signal: a new unread message or a
-/// pending decision request.
-fn is_inbox_attention(message: &InboxMessage) -> bool {
-    message.read_at_ms.is_none() || message.is_decision_pending()
-}
 
 /// Deadline decision that preserves confirmed signals from partially scanned sources.
 ///

@@ -8,7 +8,7 @@
  */
 
 import type { TaskRecord, TaskState, TaskStatus } from "../api/types";
-import { isTaskActive, statusSetIncludes, taskComparator, type TaskPerspective, type TaskSort } from "./taskFilters";
+import { isTaskActive, statusSetIncludes, taskComparator, type TaskPerspective } from "./taskFilters";
 import { indexTasks, taskParentId } from "./taskIndex";
 import type { TaskTreeSource } from "./taskIndex";
 import { taskStateOf } from "./taskState";
@@ -90,9 +90,8 @@ export function buildTaskTreeRows(
   tasks: readonly TaskTreeSource[],
   expanded: ReadonlySet<string>,
   filter: TaskFilter = {},
-  sort: TaskSort | null = null,
 ): TreeRow[] {
-  const { byId, roots, childrenByParent } = indexTasks(tasks, taskComparator(sort));
+  const { byId, roots, childrenByParent } = indexTasks(tasks, taskComparator);
 
   const statusSet = activeStatuses(filter);
   const perspective: TaskPerspective = filter.perspective ?? "all";

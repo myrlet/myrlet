@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, expect, it, vi } from "vitest";
 import { Dialog } from "./Dialog";
 import { DropdownMenu, MenuItem } from "./DropdownMenu";
-import { Popover, PopoverClose } from "./Popover";
+import { Popover } from "./Popover";
 import { Tooltip } from "./Tooltip";
 
 afterEach(cleanup);
@@ -12,7 +12,7 @@ it("keeps a scrollable dialog open while dismissing a nested popover", async () 
   render(
     <Dialog label="Frame" onClose={close} workbench>
       <Popover label="Telemetry" trigger={<button>Details</button>}>
-        <PopoverClose>Return</PopoverClose>
+        <button>Return</button>
       </Popover>
     </Dialog>,
   );

@@ -5,7 +5,7 @@ use protocol as p;
 use super::CodexParser;
 use crate::activity::{
     bounded, category, error_event, first_string, input_value, message_event, reasoning_event,
-    string_field, text_content, tool_call_event, ActivityEvent, ActivityStatus,
+    string_field, text_content, tool_call_event, unknown_event, ActivityEvent, ActivityStatus,
 };
 
 mod tools;
@@ -334,10 +334,8 @@ impl CodexParser {
         } else {
             *self.unknown.get(kind).unwrap_or(&1)
         };
-        let mut event = ActivityEvent::new(p::ActivityData::Unknown(p::UnknownData { count }));
-        event.key = Some(format!("unk:{kind}:{id}"));
+        let mut event = unknown_event(format!("unk:{kind}:{id}"), count, kind, None);
         event.timestamp_ms = timestamp_ms;
-        event.source_type = Some(kind.to_owned());
         event.source_id = Some(id.to_owned());
         // An unknown item that is still in flight stays open until its completion.
         event.status = if status == ActivityStatus::Running {

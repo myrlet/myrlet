@@ -151,7 +151,7 @@ impl RuntimeCore {
         self.persist_result_intent(task_id, request).await?;
         match self
             .reporter
-            .post_result(connection_id, task_id, request)
+            .post_result(Some(connection_id), task_id, request)
             .await
         {
             Ok(receipt) => {

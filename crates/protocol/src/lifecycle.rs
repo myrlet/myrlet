@@ -122,6 +122,75 @@ impl LifecycleReport {
     }
 }
 
+/// The pull-Worker settlement outcome requested by CLI or MCP.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettleOutcomeKind {
+    Idle,
+    Finished,
+    Failed,
+}
+
+impl SettleOutcomeKind {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "idle" => Some(Self::Idle),
+            "finished" => Some(Self::Finished),
+            "failed" => Some(Self::Failed),
+            _ => None,
+        }
+    }
+}
+
+/// The canonical ordered lifecycle event plan for one settlement outcome.
+///
+/// The Hub Remote MCP settle tool and the CLI pull lifecycle both derive their events from
+/// this one function, including the replay-safe `failed` case where the terminating
+/// transition committed before its ACK was lost.
+pub fn settle_lifecycle_events(
+    outcome: SettleOutcomeKind,
+    open_round: Option<u32>,
+    task_status: Option<crate::TaskStatus>,
+    diagnostic: Option<String>,
+) -> Result<Vec<LifecycleEvent>, &'static str> {
+    let mut events = Vec::new();
+    match outcome {
+        SettleOutcomeKind::Idle => {
+            let round = open_round.ok_or("no open Round to settle")?;
+            events.push(LifecycleEvent::Settle {
+                round_number: round,
+                reason: RoundEndReason::Idle,
+            });
+        }
+        SettleOutcomeKind::Finished => {
+            if let Some(round) = open_round {
+                events.push(LifecycleEvent::Settle {
+                    round_number: round,
+                    reason: RoundEndReason::Idle,
+                });
+            }
+            events.push(LifecycleEvent::Finish);
+        }
+        SettleOutcomeKind::Failed => {
+            if open_round.is_none() && task_status == Some(crate::TaskStatus::Failed) {
+                events.push(LifecycleEvent::Finish);
+            } else if let Some(round) = open_round {
+                events.push(LifecycleEvent::Settle {
+                    round_number: round,
+                    reason: RoundEndReason::Terminated,
+                });
+                events.push(LifecycleEvent::Finish);
+            } else {
+                events.push(LifecycleEvent::Terminated {
+                    diagnostic: diagnostic
+                        .unwrap_or_else(|| "pull Worker reported failure".to_owned()),
+                });
+                events.push(LifecycleEvent::Finish);
+            }
+        }
+    }
+    Ok(events)
+}
+
 /// Acknowledgement of one accepted lifecycle report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -264,6 +333,52 @@ mod tests {
             .validate(),
             Err(LifecycleValidationError::DiagnosticTooLong)
         ));
+    }
+
+    #[test]
+    fn settlement_events_have_one_shared_plan() {
+        assert_eq!(
+            settle_lifecycle_events(SettleOutcomeKind::Idle, Some(2), None, None).unwrap(),
+            vec![LifecycleEvent::Settle {
+                round_number: 2,
+                reason: RoundEndReason::Idle,
+            }]
+        );
+        assert_eq!(
+            settle_lifecycle_events(SettleOutcomeKind::Finished, Some(1), None, None).unwrap(),
+            vec![
+                LifecycleEvent::Settle {
+                    round_number: 1,
+                    reason: RoundEndReason::Idle,
+                },
+                LifecycleEvent::Finish,
+            ]
+        );
+        assert_eq!(
+            settle_lifecycle_events(
+                SettleOutcomeKind::Failed,
+                None,
+                Some(crate::TaskStatus::Failed),
+                Some("ignored on replay".into()),
+            )
+            .unwrap(),
+            vec![LifecycleEvent::Finish]
+        );
+        assert_eq!(
+            settle_lifecycle_events(
+                SettleOutcomeKind::Failed,
+                None,
+                Some(crate::TaskStatus::Starting),
+                None,
+            )
+            .unwrap(),
+            vec![
+                LifecycleEvent::Terminated {
+                    diagnostic: "pull Worker reported failure".into(),
+                },
+                LifecycleEvent::Finish,
+            ]
+        );
     }
 
     #[test]

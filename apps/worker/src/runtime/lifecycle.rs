@@ -141,7 +141,7 @@ impl RuntimeCore {
         let seq = report.seq;
         match self
             .reporter
-            .post_lifecycle(&connection_id, task_id, report)
+            .post_lifecycle(Some(&connection_id), task_id, report)
             .await
         {
             Ok(receipt) => {

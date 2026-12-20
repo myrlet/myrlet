@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, Check, ChevronRight, GitBranch, TriangleAlert, X } from "lucide-react";
 import type { SnapshotTaskSummary, TaskRecord, TaskTreeResponse, WorkerRecord } from "../../api/types";
-import { DEPENDENCY_LABELS, formatDuration, formatRelativeTime, formatRoundStepCounts, slotLabel } from "../../format";
-import { cancelAnswer } from "../../model/taskPresentation";
+import { DEPENDENCY_LABELS, formatCount, formatDuration, slotLabel } from "../../format";
+import { cancelAnswer, selectTaskPresentation } from "../../model/taskPresentation";
 import { shortId } from "../../model/shortId";
 import { matchCapabilities } from "../../model/taskRouting";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
@@ -75,19 +75,21 @@ export function BlockerDiagnostic({ task, tree, snapshots, labels, onSelect, con
         const latestName = latest && ("task" in latest ? latest.task.title : latest.title);
         const name = latestName || snapshot?.title || record?.task.title ||
           tree?.related.find(t => t.id === id)?.title || labels?.get(id);
-        const rounds = latest ? latest.rounds : null;
+        const presentation = latest
+          ? selectTaskPresentation(latest, { factsById, workerById, nowMs: now })
+          : null;
         const cached = factsById.get(id);
         const started = record?.run?.startedAtMs ?? cached?.startedAtMs;
         const ended = record?.run?.endedAtMs ?? cached?.endedAtMs;
         const worker = latest?.claimedWorkerId ? workerById.get(latest.claimedWorkerId) : null;
-        const hasSteps = rounds != null && rounds.knownSteps > 0;
+        const hasSteps = presentation != null && presentation.progress.knownSteps > 0;
         const running = connected && status === "running" && ended == null && worker?.online !== false;
         const time = hasSteps && running && started != null ? formatDuration(started, now)
-          : latest ? formatRelativeTime(latest.updatedAtMs, now) : null;
+          : presentation ? presentation.relativeTime : null;
         const progress = [
           worker && workerLabel(worker),
           latest?.slotId && latest.claimReleasedAtMs === null && slotLabel(latest.slotId),
-          hasSteps && `${formatRoundStepCounts(rounds)} steps`,
+          hasSteps && `${formatCount(presentation!.progress.completedSteps)}/${formatCount(presentation!.progress.knownSteps)} steps`,
           time,
         ].filter(Boolean).join(" · ");
         return <button className="blocker-link" type="button" data-relation-id={id} key={id} title={id}

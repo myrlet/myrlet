@@ -112,22 +112,6 @@
   font-weight: 600;
 }
 
-.hub-chip-toggle {
-  padding: 4px 9px;
-  border-radius: 7px;
-  border: 1px solid var(--border-default);
-  background: var(--bg-surface);
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-family: var(--font-mono);
-  cursor: pointer;
-}
-.hub-chip-toggle[data-selected="true"] {
-  border-color: var(--accent);
-  background: var(--bg-selected);
-  color: var(--accent);
-}
-
 /* ----------------------------- Roles Modal ----------------------------- */
 
 .roles-list {
@@ -185,8 +169,7 @@
   gap: var(--space-4);
 }
 
-.roles-detail-head,
-.roles-form-header {
+.roles-detail-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -205,15 +188,6 @@
   margin: 4px 0 0;
   font-size: 13px;
   color: var(--text-secondary);
-}
-
-.roles-detail-actions,
-.roles-form-actions,
-.roles-confirm-delete {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
 }
 
 .roles-spec-grid {
@@ -235,8 +209,7 @@
   color: var(--text-primary);
 }
 
-.roles-tag-row,
-.roles-cap-chips {
+.roles-tag-row {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -267,36 +240,6 @@
   font-size: 12px;
   color: var(--text-primary);
   overflow-x: auto;
-}
-
-.roles-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-.roles-form-header h3 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-}
-.roles-form-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-3);
-}
-.roles-field {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-.roles-field-full {
-  grid-column: 1 / -1;
-}
-.roles-field small {
-  font-size: 11px;
-  color: var(--text-muted);
 }
 
 /* ---------------- TaskCard Clickable Inbox Pills ----------------------- */

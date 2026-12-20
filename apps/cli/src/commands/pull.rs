@@ -12,11 +12,11 @@ use execution::{
     LocalTaskRecord, PendingProgress, ProgressSnapshot, TaskStore,
 };
 use protocol::{
-    ensure_private_dir, generate_artifact_id, generate_link_id, DeliverableOutcome, LifecycleEvent,
-    LifecycleReceipt, LocalCommand, LocalReply, MyrletHome, ProgressFileDocument, ProgressReceipt,
-    ProgressReportRequest, ProgressStep, ResultComparison, ResultReceipt, ResultReportRequest,
-    RoundEndReason, RoundResultReceipt, RoundResultReport, SlotId, TaskContext, TaskId,
-    TaskRuntimeFacts, Usage, MAX_PROGRESS_REPORT_BYTES,
+    ensure_private_dir, generate_artifact_id, generate_link_id, settle_lifecycle_events,
+    ClaimRequest, DeliverableOutcome, LifecycleEvent, LifecycleReceipt, LocalCommand, LocalReply,
+    MyrletHome, ProgressFileDocument, ProgressReceipt, ProgressReportRequest, ProgressStep,
+    ResultComparison, ResultReceipt, ResultReportRequest, RoundResultReceipt, RoundResultReport,
+    SettleOutcomeKind, TaskContext, TaskId, TaskRuntimeFacts, Usage, MAX_PROGRESS_REPORT_BYTES,
 };
 use worker_sdk::reporting::{HubReporter, ReportError};
 use worker_sdk::setup::HubEndpoint;
@@ -26,19 +26,21 @@ use super::{render, Env};
 use crate::output;
 use crate::CliError;
 
-/// Parsed claim parameters shared by the CLI verb and the stdio MCP tool.
-pub(super) struct ClaimArgs {
-    pub task_id: Option<TaskId>,
-    pub slot_id: Option<SlotId>,
-    pub capabilities: Vec<String>,
-    pub executor_kind: Option<protocol::ExecutorKind>,
-}
-
 /// Lifecycle outcome requested by `myrlet finish`, `myrlet fail`, or `settle --idle`.
 pub(super) enum SettleOutcome {
     Idle,
     Finished,
     Failed { diagnostic: Option<String> },
+}
+
+impl SettleOutcome {
+    pub(super) fn from_parts(kind: SettleOutcomeKind, diagnostic: Option<String>) -> Self {
+        match kind {
+            SettleOutcomeKind::Idle => Self::Idle,
+            SettleOutcomeKind::Finished => Self::Finished,
+            SettleOutcomeKind::Failed => Self::Failed { diagnostic },
+        }
+    }
 }
 
 fn report_error(error: ReportError) -> CliError {
@@ -93,7 +95,7 @@ async fn flush_lifecycle(
             break;
         };
         let receipt = reporter
-            .post_lifecycle_direct(task_id, &report)
+            .post_lifecycle(None, task_id, &report)
             .await
             .map_err(report_error)?;
         receipts.push(receipt.clone());
@@ -163,34 +165,16 @@ async fn begin_round(
 /// Claim one Task (next eligible or explicit) and persist its local record with Round 1 open.
 pub(super) async fn claim(
     env: &Env<'_>,
-    args: ClaimArgs,
+    args: ClaimRequest,
 ) -> Result<Option<protocol::ClaimTaskResponse>, CliError> {
     let (home, endpoint) = setup(env)?;
     let reporter = endpoint.reporter();
-    let response = match args.task_id {
-        Some(task_id) => {
-            let slot_id = args.slot_id.unwrap_or_else(|| SlotId::new("slot-1"));
-            let request = protocol::ClaimTaskRequest {
-                task_id,
-                slot_id,
-                executor_kind: args.executor_kind,
-                capabilities: args.capabilities,
-            };
-            Some(
-                reporter
-                    .claim_direct(&request)
-                    .await
-                    .map_err(report_error)?,
-            )
-        }
+    let response = match args.explicit() {
+        Some(request) => Some(reporter.claim(None, &request).await.map_err(report_error)?),
         None => {
-            let request = protocol::ClaimNextRequest {
-                slot_id: args.slot_id,
-                executor_kind: args.executor_kind,
-                capabilities: args.capabilities,
-            };
+            let request = args.next();
             reporter
-                .claim_next_direct(&request)
+                .claim_next(None, &request)
                 .await
                 .map_err(report_error)?
         }
@@ -309,7 +293,7 @@ async fn send_progress(
         .map_err(|error| CliError::Runtime(error.to_string()))?;
     let request = progress_request(round, observed_at_ms, snapshot.document)?;
     let receipt = reporter
-        .post_progress_direct(task_id, &request)
+        .post_progress(None, task_id, &request)
         .await
         .map_err(report_error)?;
     store
@@ -403,7 +387,7 @@ async fn send_task_result(
         text: Some(text),
     };
     let receipt = reporter
-        .post_result_direct(task_id, &request)
+        .post_result(None, task_id, &request)
         .await
         .map_err(report_error)?;
     store
@@ -445,7 +429,7 @@ pub(super) async fn report_result(
             tool_error_count: None,
         };
         let receipt: RoundResultReceipt = reporter
-            .post_round_result_direct(task_id, round, &report)
+            .post_round_result(None, task_id, round, &report)
             .await
             .map_err(report_error)?;
         return serde_json::to_string(&receipt)
@@ -486,7 +470,7 @@ pub(super) async fn attach(
     };
     let receipt = endpoint
         .reporter()
-        .put_artifact_direct(task_id, &artifact_id, &metadata, bytes)
+        .put_artifact(None, task_id, &artifact_id, &metadata, bytes.into())
         .await
         .map_err(report_error)?;
     let _ = std::fs::remove_file(&staged.staged_path);
@@ -514,7 +498,7 @@ pub(super) async fn link(
         .map_err(|error| CliError::Usage(error.to_string()))?;
     endpoint
         .reporter()
-        .put_link_direct(task_id, &link_id, &request)
+        .put_link(None, task_id, &link_id, &request)
         .await
         .map_err(report_error)
 }
@@ -531,58 +515,15 @@ pub(super) async fn settle(
     let record = local_record(&store, task_id)?;
     let open_round = round_override.or(record.open_round().map(|round| round.number));
     let now = protocol::now_ms();
-    match outcome {
-        SettleOutcome::Idle => {
-            let round = open_round
-                .ok_or_else(|| CliError::Runtime("no open Round to settle".to_owned()))?;
-            enqueue_lifecycle(
-                &store,
-                task_id,
-                LifecycleEvent::Settle {
-                    round_number: round,
-                    reason: RoundEndReason::Idle,
-                },
-                now,
-            )?;
-        }
-        SettleOutcome::Finished => {
-            if let Some(round) = open_round {
-                enqueue_lifecycle(
-                    &store,
-                    task_id,
-                    LifecycleEvent::Settle {
-                        round_number: round,
-                        reason: RoundEndReason::Idle,
-                    },
-                    now,
-                )?;
-            }
-            enqueue_lifecycle(&store, task_id, LifecycleEvent::Finish, now)?;
-        }
-        SettleOutcome::Failed { diagnostic } => {
-            if let Some(round) = open_round {
-                enqueue_lifecycle(
-                    &store,
-                    task_id,
-                    LifecycleEvent::Settle {
-                        round_number: round,
-                        reason: RoundEndReason::Terminated,
-                    },
-                    now,
-                )?;
-            } else {
-                enqueue_lifecycle(
-                    &store,
-                    task_id,
-                    LifecycleEvent::Terminated {
-                        diagnostic: diagnostic
-                            .unwrap_or_else(|| "pull Worker reported failure".to_owned()),
-                    },
-                    now,
-                )?;
-            }
-            enqueue_lifecycle(&store, task_id, LifecycleEvent::Finish, now)?;
-        }
+    let (kind, diagnostic) = match outcome {
+        SettleOutcome::Idle => (SettleOutcomeKind::Idle, None),
+        SettleOutcome::Finished => (SettleOutcomeKind::Finished, None),
+        SettleOutcome::Failed { diagnostic } => (SettleOutcomeKind::Failed, diagnostic),
+    };
+    let events = settle_lifecycle_events(kind, open_round, None, diagnostic)
+        .map_err(|error| CliError::Runtime(error.to_owned()))?;
+    for event in events {
+        enqueue_lifecycle(&store, task_id, event, now)?;
     }
     flush_lifecycle(&store, &endpoint.reporter(), task_id).await
 }
@@ -703,7 +644,7 @@ pub(super) async fn execute_local_direct<W: Write>(
             let (_, endpoint) = setup(env)?;
             endpoint
                 .reporter()
-                .delete_artifact_direct(&task_id, &artifact_id)
+                .delete_artifact(None, &task_id, &artifact_id)
                 .await
                 .map_err(report_error)?;
             LocalReply {
@@ -738,7 +679,7 @@ pub(super) async fn execute_local_direct<W: Write>(
             let (_, endpoint) = setup(env)?;
             endpoint
                 .reporter()
-                .delete_link_direct(&task_id, &link_id)
+                .delete_link(None, &task_id, &link_id)
                 .await
                 .map_err(report_error)?;
             LocalReply {
@@ -764,7 +705,7 @@ pub(super) async fn execute_local_direct<W: Write>(
 /// CLI `claim`: print the claimed Task and Context, or report that none is eligible.
 pub(super) async fn run_claim<W: Write>(
     env: &Env<'_>,
-    args: ClaimArgs,
+    args: ClaimRequest,
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {

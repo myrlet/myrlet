@@ -7,7 +7,6 @@ import { describe, expect, it } from "vitest";
 
 import { emptyRoundStats } from "../test/fixtures";
 import {
-  ascendingRounds,
   currentRound,
   formatActiveTime,
   formatElapsed,
@@ -95,18 +94,4 @@ describe("round outcome labels", () => {
     expect(roundOutcomeLabel("idle", null)).toBe("Open");
   });
 
-  it("sorts a page ascending by Round number without dropping any", () => {
-    const page = [{ number: 3 }, { number: 1 }, { number: 2 }].map((round) => ({
-      ...emptyRoundStats(),
-      ...round,
-      taskId: "t",
-      startedAtMs: 0,
-      endedAtMs: null,
-      reason: null,
-      requestId: null,
-      usage: null,
-      hasResult: false,
-    }));
-    expect(ascendingRounds(page).map((round) => round.number)).toEqual([1, 2, 3]);
-  });
 });

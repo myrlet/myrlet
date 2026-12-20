@@ -132,11 +132,11 @@ pub async fn execute_with_stdin<W: Write, E: Write>(
         } => {
             pull::run_claim(
                 env,
-                pull::ClaimArgs {
+                protocol::ClaimRequest {
                     task_id,
                     slot_id,
-                    capabilities,
                     executor_kind,
+                    capabilities,
                 },
                 json,
                 stdout,

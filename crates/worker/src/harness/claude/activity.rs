@@ -27,8 +27,8 @@ use protocol as p;
 
 use crate::activity::{
     bool_field, bounded, error_event, first_string, first_u64, lifecycle_event, message_event,
-    notification_event, reasoning_event, string_field, ActivityEvent, ActivityStatus,
-    RunEndOutcome, RunFacts,
+    notification_event, reasoning_event, record_unknown, string_field, ActivityEvent,
+    ActivityStatus, RunEndOutcome, RunFacts,
 };
 
 mod background;
@@ -451,14 +451,8 @@ impl ClaudeParser {
     ) {
         let scope = parent.unwrap_or("-");
         let key = format!("unknown:{scope}:{source_type}:{}", subtype.unwrap_or("-"));
-        let count = self.unknown.entry(key.clone()).or_insert(0);
-        *count += 1;
-        let mut event =
-            ActivityEvent::new(p::ActivityData::Unknown(p::UnknownData { count: *count }));
-        event.key = Some(key);
+        let mut event = record_unknown(&mut self.unknown, key, source_type, subtype);
         event.timestamp_ms = timestamp;
-        event.source_type = Some(source_type.to_owned());
-        event.source_subtype = subtype.map(str::to_owned);
         attach_parent(&mut event, parent);
         out.push(event);
     }

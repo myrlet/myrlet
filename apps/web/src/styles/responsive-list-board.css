@@ -1,35 +1,8 @@
-/* Phone and tablet workspace layout: the Board dock and the Workers surfaces. */
 
-@media (max-width: 820px) {
-  /* The legend is the first thing to go: Fit, Arrange, and Inspector are
-     actions, and a phone must not scroll to reach them. */
-  .atlas-legend {
-    display: none;
-  }
-
-  .atlas-dock-actions {
-    margin-left: auto;
-  }
-
-  .atlas-floating-btn {
-    height: 30px;
-    padding: 0 7px;
-    font-size: var(--text-xs);
-  }
-}
 
 /* Very narrow phones: the dock buttons go icon-only so all of them fit on one
    row instead of hiding Inspector past the edge. */
 @media (max-width: 480px) {
-  .atlas-floating-btn {
-    width: 30px;
-    padding: 0;
-    justify-content: center;
-  }
-
-  .atlas-floating-btn > span {
-    display: none;
-  }
 
   .atlas-floating-divider {
     margin: 0 2px;
@@ -37,9 +10,6 @@
 }
 
 @media (max-width: 820px) {
-  .atlas-hint {
-    display: none;
-  }
 
   .atlas-minimap {
     left: 10px;
@@ -49,10 +19,5 @@
   .atlas-minimap-collapse {
     width: 24px;
     height: 24px;
-  }
-
-
-  .app-bar-workers-label {
-    display: none;
   }
 }

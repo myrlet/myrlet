@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from "react";
 import type { TaskPresentation } from "../model/taskPresentation";
 import { age } from "../model/dispatch";
 import { useDispatchFacts } from "../state/DispatchContext";
-import { formatDuration } from "./taskDetail/activityFacts";
+import { formatDurationMs } from "../format";
 import { stepPace } from "./taskDetail/planSegments";
 
 /** The plan scrolls independently so that a new step never displaces neighbouring tasks. */
@@ -31,7 +31,7 @@ export function CardReadout({ model }: { model: TaskPresentation }) {
     {tools && tools.length > 0 && <div className="card-tools" aria-label="Latest tool calls">
       {tools.map(tool => <div key={tool.seq} data-error={tool.error || undefined}>
         <span className="truncate" title={tool.summary}>{tool.summary}</span>
-        <span>{formatDuration(tool.durationMs) ?? tool.status}</span>
+        <span>{formatDurationMs(tool.durationMs) ?? tool.status}</span>
       </div>)}
     </div>}
   </div>;

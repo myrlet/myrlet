@@ -15,8 +15,9 @@ import type {
   WorkerUpdateRequest,
   WorkerUpdateResponse,
 } from "../../api/types";
-import { formatRelativeTime, formatRoundStepCounts, formatTimestamp, slotLabel, taskStateMeta, type TaskStatusMeta } from "../../format";
+import { formatCount, formatRelativeTime, formatTimestamp, slotLabel, taskStateMeta, type TaskStatusMeta } from "../../format";
 import { shortId } from "../../model/shortId";
+import { selectTaskPresentation } from "../../model/taskPresentation";
 import { workerOsFamily, workerSlots } from "../../model/workerInventory";
 import { workerLabel, isWorkerOnline } from "../../model/workerPresence";
 import { SlotBar } from "./SlotBar";
@@ -361,7 +362,10 @@ export function WorkerDetailCanvas({
               {assignments.map((task) => {
                 const facts = factsById.get(task.id);
                 const model = facts && facts.updatedAtMs >= task.updatedAtMs ? facts.runModel : null;
-                const progress = task.rounds.knownSteps > 0 ? formatRoundStepCounts(task.rounds) : null;
+                const progressState = selectTaskPresentation(task, { factsById }).progress;
+                const progress = progressState.knownSteps > 0
+                  ? `${formatCount(progressState.completedSteps)}/${formatCount(progressState.knownSteps)}`
+                  : null;
                 return (
                   <li key={task.id} ref={observeCard} data-task-id={task.id} className="worker-slot-row worker-claim" data-slot={task.slotId ?? undefined}>
                     <span className="worker-slot-identity">

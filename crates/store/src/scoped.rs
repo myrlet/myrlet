@@ -25,35 +25,6 @@ use crate::task_row::load_task;
 /// Maximum number of one-hop related Tasks returned with a Worker-scoped read.
 pub const MAX_RELATED_SUMMARIES: usize = 200;
 
-/// The one-hop assignment-authorization `EXISTS` (retained for the performance guard).
-#[cfg(any(test, feature = "test-support"))]
-const RELATED_TO_ASSIGNMENT_SQL: &str = "SELECT EXISTS ( \
-     SELECT 1 FROM task_claims claimed JOIN tasks t ON t.id = ?2 \
-     WHERE claimed.worker_id = ?1 AND ( \
-         t.parent_task_id = claimed.task_id \
-         OR (SELECT parent_task_id FROM tasks WHERE id = claimed.task_id) = t.id \
-         OR EXISTS (SELECT 1 FROM task_dependencies \
-                    WHERE task_id = t.id AND depends_on_task_id = claimed.task_id) \
-         OR EXISTS (SELECT 1 FROM task_dependencies \
-                    WHERE task_id = claimed.task_id AND depends_on_task_id = t.id) \
-     ) \
- )";
-
-/// The bounded, deterministically ordered one-hop related-Task page.
-///
-/// Shared verbatim with [`explain_related_lookup`] so a test plans the production query.
-#[cfg(any(test, feature = "test-support"))]
-const RELATED_IDS_SQL: &str = "WITH related(id) AS ( \
-     SELECT parent_task_id FROM tasks WHERE id = ?1 AND parent_task_id IS NOT NULL \
-     UNION SELECT id FROM tasks WHERE parent_task_id = ?1 \
-     UNION SELECT depends_on_task_id FROM task_dependencies WHERE task_id = ?1 \
-     UNION SELECT task_id FROM task_dependencies WHERE depends_on_task_id = ?1 \
- ) \
- SELECT t.id FROM tasks t JOIN related r ON r.id = t.id \
- WHERE t.id != ?1 \
- ORDER BY t.created_at_ms ASC, t.id ASC \
- LIMIT ?2";
-
 /// One-hop related IDs restricted to Spaces the Worker may read.
 ///
 /// Binds `?1` task, `?2` fetch limit, `?3` approved `general` grant (0/1), `?4` Worker.
@@ -72,6 +43,10 @@ const RELATED_IDS_FOR_WORKER_SQL: &str = "WITH related(id) AS ( \
  ORDER BY t.created_at_ms ASC, t.id ASC \
  LIMIT ?2";
 
+/// Production claim check, shared verbatim with the query-plan guard.
+const WORKER_CLAIMED_SQL: &str =
+    "SELECT COUNT(*) FROM task_claims WHERE task_id = ?1 AND worker_id = ?2";
+
 /// Whether the given Worker's claim is recorded on this Task (any state).
 pub fn worker_claimed(
     conn: &Connection,
@@ -79,7 +54,7 @@ pub fn worker_claimed(
     task_id: &TaskId,
 ) -> Result<bool, StoreError> {
     let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM task_claims WHERE task_id = ?1 AND worker_id = ?2",
+        WORKER_CLAIMED_SQL,
         params![task_id.as_str(), worker_id.as_str()],
         |row| row.get(0),
     )?;
@@ -251,19 +226,22 @@ pub fn round_for_worker(
 /// `EXPLAIN QUERY PLAN` for the bounded related-page query.
 ///
 /// This is a deliberate performance guard, not a production API: `scoped_reads_test` plans
-/// the exact SQL the production read executes and asserts the dedicated indexes are used, so
-/// an accidental full scan fails CI. It stays behind the `test-support` feature because only
-/// integration tests need query-plan strings.
+/// the exact SQL constant the production read executes and asserts the dedicated indexes are
+/// used, so an accidental full scan fails CI. It stays behind the `test-support` feature
+/// because only integration tests need query-plan strings.
 #[cfg(any(test, feature = "test-support"))]
 pub fn explain_related_lookup(
     conn: &Connection,
+    worker_id: &WorkerId,
     task_id: &TaskId,
 ) -> Result<Vec<String>, StoreError> {
-    let sql = format!("EXPLAIN QUERY PLAN {RELATED_IDS_SQL}");
+    let approved = grants::is_approved(conn, worker_id)?;
+    let sql = format!("EXPLAIN QUERY PLAN {RELATED_IDS_FOR_WORKER_SQL}");
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params![task_id.as_str(), 10i64], |row| {
-        row.get::<_, String>(3)
-    })?;
+    let rows = stmt.query_map(
+        params![task_id.as_str(), 10i64, approved, worker_id.as_str()],
+        |row| row.get::<_, String>(3),
+    )?;
     let mut plan = Vec::new();
     for row in rows {
         plan.push(row?);
@@ -271,19 +249,19 @@ pub fn explain_related_lookup(
     Ok(plan)
 }
 
-/// `EXPLAIN QUERY PLAN` for the assignment-authorization `EXISTS`.
+/// `EXPLAIN QUERY PLAN` for the production claim-authorization lookup.
 ///
-/// Like [`explain_related_lookup`], this is a test-only performance guard: the integration
-/// test asserts the production statement uses the claim index instead of scanning one Task.
+/// Like [`explain_related_lookup`], this is a test-only performance guard planning the exact
+/// production [`WORKER_CLAIMED_SQL`] statement.
 #[cfg(any(test, feature = "test-support"))]
 pub fn explain_assignment_lookup(
     conn: &Connection,
     worker_id: &WorkerId,
     task_id: &TaskId,
 ) -> Result<Vec<String>, StoreError> {
-    let sql = format!("EXPLAIN QUERY PLAN {RELATED_TO_ASSIGNMENT_SQL}");
+    let sql = format!("EXPLAIN QUERY PLAN {WORKER_CLAIMED_SQL}");
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params![worker_id.as_str(), task_id.as_str()], |row| {
+    let rows = stmt.query_map(params![task_id.as_str(), worker_id.as_str()], |row| {
         row.get::<_, String>(3)
     })?;
     let mut plan = Vec::new();

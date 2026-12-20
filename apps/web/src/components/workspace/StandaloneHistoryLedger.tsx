@@ -13,7 +13,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "
 import { Archive, Ban, CheckCircle2, ChevronRight, Clock3, ListChecks, Search, X } from "lucide-react";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
-import { CANCEL_STATE_LABELS, formatDuration, formatRoundStepCounts, taskStateMeta } from "../../format";
+import { CANCEL_STATE_LABELS, formatCount, taskStateMeta } from "../../format";
 import { workerLabel } from "../../model/workerPresence";
 import { shortId } from "../../model/shortId";
 import { selectTaskPresentation } from "../../model/taskPresentation";
@@ -29,17 +29,6 @@ export interface StandaloneHistoryLedgerProps {
   /** Optional controlled open state so the quiet canvas button can expand it. */
   readonly open?: boolean;
   readonly onToggleOpen?: (next: boolean) => void;
-}
-
-function durationText(task: SnapshotTaskSummary): string | null {
-  if (
-    task.finishedAtMs === null ||
-    !Number.isFinite(task.createdAtMs) ||
-    !Number.isFinite(task.finishedAtMs)
-  ) {
-    return null;
-  }
-  return formatDuration(task.createdAtMs, task.finishedAtMs);
 }
 
 export function StandaloneHistoryLedger({
@@ -157,7 +146,9 @@ export function StandaloneHistoryLedger({
     const Icon = cancelled ? Ban : CheckCircle2;
     const warning = task.cancelState === "failed" || task.cancelState === "uncertain" ? task.cancelState : null;
     const model = selectTaskPresentation(task, context);
-    const steps = task.rounds;
+    const progress = model.progress.knownSteps > 0
+      ? `${formatCount(model.progress.completedSteps)}/${formatCount(model.progress.knownSteps)}`
+      : "—";
     return <li key={task.id}>
       <button type="button" className="history-ledger-row" data-task-id={task.id} data-selected={task.id === selectedTaskId || undefined}
         onClick={() => openTask(task.id)}>
@@ -179,10 +170,10 @@ export function StandaloneHistoryLedger({
         </span>
         <span className="history-ledger-meta history-steps" title="Steps across rounds">
           <ListChecks size={13} aria-hidden /><span className="visually-hidden">Steps </span>
-          {steps.knownSteps > 0 ? formatRoundStepCounts(steps) : "—"}
+          {progress}
         </span>
         <span className="history-ledger-meta history-duration" title="Duration">
-          <Clock3 size={12} aria-hidden /><span className="visually-hidden">Duration </span>{durationText(task) ?? "—"}
+          <Clock3 size={12} aria-hidden /><span className="visually-hidden">Duration </span>{model.duration ?? "—"}
         </span>
         <span className="history-ledger-meta history-updated"><span className="visually-hidden">Updated </span>{model.relativeTime}</span>
       </button>

@@ -15,69 +15,8 @@ import type { SnapshotTaskSummary, TaskState } from "../../api/types";
 import { isTaskTerminal } from "../../model/taskState";
 import type { SpatialGroup, StandaloneZone } from "../spatialLayout";
 import { FRAME_RIGHT_GUTTER, GROUP_HEADER_HEIGHT, GROUP_PADDING, STANDALONE_HEADER_HEIGHT } from "../spatialLayout";
-import {
-  FINISHED_HEIGHT,
-  NODE_HEIGHT,
-  NODE_HEIGHT_COMPACT,
-  NODE_WIDTH,
-} from "../workAtlasLayout";
+import { FINISHED_HEIGHT } from "../workAtlasLayout";
 import type { AtlasPosition } from "../workAtlasLayout";
-
-const WORLD_COL_STEP = NODE_WIDTH + 12;
-const WORLD_COMPACT_ROW_STEP = NODE_HEIGHT_COMPACT + 12;
-const WORLD_STD_ROW_STEP = NODE_HEIGHT + 12;
-
-type CurveStop = readonly [number, number];
-
-const WIDTH_STOPS: readonly CurveStop[] = [
-  [0.25, 100],
-  [0.48, 152],
-  [1.0, NODE_WIDTH],
-  [1.65, 360],
-];
-
-const COMPACT_HEIGHT_STOPS: readonly CurveStop[] = [
-  [0.25, 28],
-  [0.48, 42],
-  [0.75, 64],
-  [1.0, 76],
-  [1.35, 96],
-  [1.65, 108],
-];
-
-const STANDARD_HEIGHT_STOPS: readonly CurveStop[] = [
-  [0.25, 36],
-  [0.48, 56],
-  [0.75, 114],
-  [1.0, NODE_HEIGHT],
-  [1.35, 160],
-  [1.65, 172],
-];
-
-const GAP_X_STOPS: readonly CurveStop[] = [
-  [0.25, 6],
-  [1.0, 12],
-  [1.65, 18],
-];
-
-const GAP_Y_STOPS: readonly CurveStop[] = [
-  [0.25, 6],
-  [1.0, 12],
-  [1.65, 16],
-];
-
-function piecewiseLerp(scale: number, stops: readonly CurveStop[]): number {
-  if (scale <= stops[0][0]) return stops[0][1];
-  for (let i = 1; i < stops.length; i += 1) {
-    const [x0, y0] = stops[i - 1];
-    const [x1, y1] = stops[i];
-    if (scale <= x1) {
-      const t = (scale - x0) / (x1 - x0);
-      return y0 + (y1 - y0) * t;
-    }
-  }
-  return stops[stops.length - 1][1];
-}
 
 export interface AtlasCardMetrics {
   readonly width: number;
@@ -95,19 +34,6 @@ export interface AtlasAxisScales {
   readonly scaleY: number;
 }
 
-/**
- * Physical 1:1 CSS pixel card dimensions as a smooth, monotonic continuous
- * function of `scale`. Independent of discrete LOD hysteresis so card widths
- * and heights never jump across LOD thresholds.
- */
-export function atlasCardMetricsFor(scale: number): AtlasCardMetrics {
-  return {
-    width: Math.round(piecewiseLerp(scale, WIDTH_STOPS)),
-    compactHeight: Math.round(piecewiseLerp(scale, COMPACT_HEIGHT_STOPS)),
-    standardHeight: Math.round(piecewiseLerp(scale, STANDARD_HEIGHT_STOPS)),
-  };
-}
-
 export function projectedCardHeight(
   state: TaskState,
   metrics: AtlasCardMetrics,
@@ -116,54 +42,6 @@ export function projectedCardHeight(
   return isTaskTerminal(state)
     ? metrics.compactHeight
     : metrics.standardHeight;
-}
-
-/**
- * Continuous, strictly monotonic axis scales mapping world coordinates to 1:1
- * screen-space coordinates with guaranteed non-overlapping card spacing across
- * the entire zoom range (`0.25`–`1.65`).
- */
-export function atlasAxisScales(scale: number): AtlasAxisScales {
-  const width = piecewiseLerp(scale, WIDTH_STOPS);
-  const compactHeight = piecewiseLerp(scale, COMPACT_HEIGHT_STOPS);
-  const standardHeight = piecewiseLerp(scale, STANDARD_HEIGHT_STOPS);
-  const gapX = piecewiseLerp(scale, GAP_X_STOPS);
-  const gapY = piecewiseLerp(scale, GAP_Y_STOPS);
-
-  return {
-    scaleX: (width + gapX) / WORLD_COL_STEP,
-    scaleY: Math.max(
-      (compactHeight + gapY) / WORLD_COMPACT_ROW_STEP,
-      (standardHeight + gapY) / WORLD_STD_ROW_STEP,
-    ),
-  };
-}
-
-/** Project world-space positions into 1:1 screen-space pixel coordinates. */
-export function projectPositions(
-  positions: ReadonlyMap<string, AtlasPosition>,
-  scales: AtlasAxisScales,
-): Map<string, AtlasPosition> {
-  const projected = new Map<string, AtlasPosition>();
-  for (const [id, pos] of positions) {
-    projected.set(id, {
-      x: Math.round(pos.x * scales.scaleX * 100) / 100,
-      y: Math.round(pos.y * scales.scaleY * 100) / 100,
-    });
-  }
-  return projected;
-}
-
-/** Convert a screen-space drag delta (in CSS pixels) back into world units. */
-export function screenDeltaToWorld(
-  dx: number,
-  dy: number,
-  scales: AtlasAxisScales,
-): AtlasPosition {
-  return {
-    x: dx / scales.scaleX,
-    y: dy / scales.scaleY,
-  };
 }
 
 export interface ProjectedSpatialFrames {

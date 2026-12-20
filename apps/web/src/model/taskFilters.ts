@@ -1,6 +1,6 @@
 /**
- * Workspace filter state: the perspective (All / Active), the multi-select
- * status set, and the List sort key.
+ * Workspace filter state: the perspective (All / Active) and the multi-select
+ * status set.
  *
  * Pure functions only. The Hub stays the single source of Task facts; this
  * module decides which of those facts a view shows, never what they mean.
@@ -19,7 +19,6 @@
 
 import type { CoordinationState, SnapshotTaskSummary, TaskState, TaskStatus } from "../api/types";
 import { toggleIn } from "../shared/toggleIn";
-import { compareTasks, taskRoundStats } from "./taskIndex";
 import type { TaskTreeSource } from "./taskIndex";
 import { executionStatusOf } from "./taskState";
 
@@ -45,15 +44,6 @@ export function statusSetIncludes(statuses: ReadonlySet<TaskStatus>, task: TaskS
 }
 
 export type TaskPerspective = "active" | "recent" | "all";
-
-export type TaskSortKey = "status" | "progress" | "updated";
-
-export type TaskSortDirection = "asc" | "desc";
-
-export interface TaskSort {
-  readonly key: TaskSortKey;
-  readonly direction: TaskSortDirection;
-}
 
 /** Attention order for sorting: what needs a decision first. */
 const STATUS_RANK: Readonly<Record<TaskStatus, number>> = {
@@ -142,50 +132,17 @@ export function filterTasks(
   return tasks.filter((task) => matchesTaskFilters(task, selection));
 }
 
-const progressKey = (task: TaskTreeSource): number => {
-  const rounds = taskRoundStats(task);
-  if (rounds === null || rounds.knownSteps <= 0) {
-    return -1;
-  }
-  return rounds.completedSteps / rounds.knownSteps;
-};
-
 /**
- * Sorting is presentation only. `status` puts a Task that needs a decision
- * first, `progress` compares completed/known Round steps, and `updated` compares
- * the last Hub write. Ties fall back to `updatedAtMs`, then id, so the order is
- * stable. An unknown step count never sorts as zero.
+ * List order is fixed: attention first (status), then newest update, then id.
+ * There is no supported sort control; a future sort UI must define its own order.
  */
-export function taskComparator(sort: TaskSort | null) {
-  if (sort === null) return compareTasks;
-  const direction = sort.direction === "asc" ? 1 : -1;
-  return (a: TaskTreeSource, b: TaskTreeSource): number => {
-    let primary = 0;
-    switch (sort.key) {
-      case "status":
-        primary = stateRank(a) - stateRank(b);
-        break;
-      case "progress":
-        primary = progressKey(a) - progressKey(b);
-        break;
-      case "updated":
-        primary = a.updatedAtMs - b.updatedAtMs;
-        break;
-    }
-    if (primary !== 0) {
-      return primary * direction;
-    }
-    if (a.updatedAtMs !== b.updatedAtMs) {
-      return b.updatedAtMs - a.updatedAtMs;
-    }
-    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-  };
-}
-
-/** Clicking the active column flips direction; a new column starts descending. */
-export function nextSort(current: TaskSort | null, key: TaskSortKey): TaskSort {
-  if (current !== null && current.key === key) {
-    return { key, direction: current.direction === "desc" ? "asc" : "desc" };
+export function taskComparator(a: TaskTreeSource, b: TaskTreeSource): number {
+  const primary = stateRank(a) - stateRank(b);
+  if (primary !== 0) {
+    return primary;
   }
-  return { key, direction: key === "status" ? "asc" : "desc" };
+  if (a.updatedAtMs !== b.updatedAtMs) {
+    return b.updatedAtMs - a.updatedAtMs;
+  }
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }

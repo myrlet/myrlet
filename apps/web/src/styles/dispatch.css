@@ -4,9 +4,6 @@
 .fleet-slots.slot-mix > [data-slot="running"] { background: var(--status-running-fg); }
 .fleet-slots.slot-mix > [data-slot="idle"] { background: var(--status-idle-fg); }
 .fleet-slots.slot-mix > [data-slot="other"] { background: var(--text-muted); }
-.worker-cluster .worker-harness-pill-icon, .worker-cluster .worker-brand-mark { width: 16px; height: 16px; }
-.worker-slots-view .worker-cluster { flex-wrap: wrap; }
-.worker-cluster .worker-cluster-label { flex-wrap: wrap; min-width: 0; }
 .fleet-row .fleet-water { display: flex; gap: var(--space-2); font-size: var(--type-meta); font-variant-numeric: tabular-nums; flex-wrap: wrap; }
 .fleet-water > span { flex: 1 0 auto; }
 .fleet-water i, .fleet-water b { display: block; height: 3px; border-radius: var(--radius-pill); }
@@ -151,7 +148,6 @@
 
 .workspace-bar .fleet-occupancy { flex: none; }
 .workspace-bar .fleet-occupancy .slot-mix { flex: 0 0 44px; width: 44px; }
-.worker-cluster-bar .slot-mix { width: 100%; }
 .timeline-key { display: inline-flex; gap: var(--space-2); }
 .timeline-key i { font-style: normal; }
 .timeline-key i::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: var(--space-1); border-radius: 2px; background: var(--status-running-fg); }

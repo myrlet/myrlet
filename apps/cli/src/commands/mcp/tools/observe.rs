@@ -1,39 +1,21 @@
 //! Attention watch, stats, Worker, and Role observation tools.
 
-use serde::Deserialize;
-
-use super::{cli_message, connect, hub, parse_space, text};
 use crate::commands::Env;
+use protocol::{EmptyArgs, WatchAttentionArgs};
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "snake_case")]
-pub(super) struct WatchAttentionArgs {
-    space_id: Option<String>,
-    timeout_seconds: Option<u64>,
-}
+use super::{cli_message, connect, hub, text};
 
 pub(super) async fn watch_attention(
     env: &Env<'_>,
     args: Result<WatchAttentionArgs, String>,
 ) -> Result<String, String> {
-    let args = args?;
-    let space = args.space_id.as_deref().map(parse_space).transpose()?;
-    let timeout = args.timeout_seconds.unwrap_or(300);
-    if !(1..=86_400).contains(&timeout) {
-        return Err(format!(
-            "timeout_seconds must be between 1 and 86400, got {timeout}"
-        ));
-    }
+    let (space, timeout) = args?.into_parts()?;
     let client = connect(env).await?;
     let decision = crate::commands::watch::watch_attention_decision(&client, space, Some(timeout))
         .await
         .map_err(cli_message)?;
     text(&decision)
 }
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct EmptyArgs {}
 
 pub(super) async fn stats(
     env: &Env<'_>,

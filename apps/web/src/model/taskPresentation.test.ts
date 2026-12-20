@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { emptyRoundStats, makeSnapshot, makeTaskRecord, makeWorker } from "../test/fixtures";
 import type { RoundStats } from "../api/types";
 import { buildTaskRelationIndex, relatedTaskIds } from "./taskRelations";
-import { compareSlotOrder, hasEligibleWorker } from "./taskRouting";
+import { compareSlotOrder } from "./taskRouting";
 import { progressPresentation } from "./taskProgress";
 import { selectTaskPresentation } from "./taskPresentation";
 
@@ -291,17 +291,6 @@ describe("slot order and eligibility", () => {
     expect([...rows].sort(compareSlotOrder).map((row) => row.id)).toEqual(["c", "d", "a", "b"]);
   });
 
-  it("requires an online approved Worker that reports every capability", () => {
-    expect(hasEligibleWorker(workers, ["gpu"])).toBe(true);
-    expect(hasEligibleWorker(workers, ["tpu"])).toBe(false);
-    expect(hasEligibleWorker([], ["gpu"])).toBe(false);
-    expect(
-      hasEligibleWorker(
-        [makeWorker("w_off", { online: false, inventory: { slots: 1, capabilities: ["gpu"], executors: [] } })],
-        ["gpu"],
-      ),
-    ).toBe(false);
-  });
 });
 
 it("keeps drafts manual in both the snapshot and detail", () => {

@@ -7,6 +7,7 @@ use std::path::Path;
 
 use serde_json::{json, Map, Value};
 
+use crate::activity::u64_field;
 use crate::harness::codec::{line, text, Decoded};
 use crate::harness::state::{Command, Native, NativeReply, Op};
 
@@ -492,21 +493,17 @@ fn codex_agent_text(params: &Value) -> Option<String> {
 
 fn codex_usage(params: &Value) -> Option<protocol::Usage> {
     let last = params.get("tokenUsage")?.get("last")?.as_object()?;
-    let cached = json_u64(last, "cachedInputTokens");
+    let cached = u64_field(last, "cachedInputTokens");
     let input =
-        json_u64(last, "inputTokens").map(|total| total.saturating_sub(cached.unwrap_or(0)));
+        u64_field(last, "inputTokens").map(|total| total.saturating_sub(cached.unwrap_or(0)));
     let turn = protocol::Usage {
         input_tokens: input,
-        output_tokens: json_u64(last, "outputTokens"),
+        output_tokens: u64_field(last, "outputTokens"),
         cache_read_tokens: cached,
-        cache_write_tokens: json_u64(last, "cacheWriteInputTokens"),
-        reasoning_tokens: json_u64(last, "reasoningOutputTokens"),
+        cache_write_tokens: u64_field(last, "cacheWriteInputTokens"),
+        reasoning_tokens: u64_field(last, "reasoningOutputTokens"),
     };
     (turn != protocol::Usage::default()).then_some(turn)
-}
-
-fn json_u64(obj: &serde_json::Map<String, Value>, key: &str) -> Option<u64> {
-    obj.get(key).and_then(Value::as_u64)
 }
 
 #[cfg(test)]

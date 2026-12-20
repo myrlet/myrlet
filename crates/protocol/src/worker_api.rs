@@ -27,6 +27,45 @@ pub struct ClaimTaskRequest {
     pub capabilities: Vec<String>,
 }
 
+/// Canonical pull-Worker claim request: one explicit Task when `taskId` is present, or the
+/// next highest-priority eligible queued Task when it is absent.
+///
+/// HTTP pull routes, both MCP servers, and the CLI share this one request shape; the
+/// Store's explicit and next-specific helpers are derived from it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClaimRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<TaskId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_id: Option<SlotId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executor_kind: Option<ExecutorKind>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
+}
+
+impl ClaimRequest {
+    /// The explicit claim request, or `None` when this is a claim-next request.
+    pub fn explicit(&self) -> Option<ClaimTaskRequest> {
+        self.task_id.clone().map(|task_id| ClaimTaskRequest {
+            task_id,
+            slot_id: self.slot_id.clone().unwrap_or_else(default_slot_id),
+            executor_kind: self.executor_kind,
+            capabilities: self.capabilities.clone(),
+        })
+    }
+
+    /// The claim-next request shape.
+    pub fn next(&self) -> ClaimNextRequest {
+        ClaimNextRequest {
+            slot_id: self.slot_id.clone(),
+            executor_kind: self.executor_kind,
+            capabilities: self.capabilities.clone(),
+        }
+    }
+}
+
 fn default_slot_id() -> SlotId {
     "slot-1".into()
 }

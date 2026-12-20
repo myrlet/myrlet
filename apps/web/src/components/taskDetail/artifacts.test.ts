@@ -5,7 +5,6 @@ import {
   artifactExtension,
   artifactKind,
   projectArtifact,
-  taskArtifacts,
 } from "./artifacts";
 
 describe("artifact classification", () => {
@@ -50,7 +49,7 @@ describe("artifact classification", () => {
         links: [],
       },
     });
-    expect(taskArtifacts(task).map((item) => item.kind)).toEqual(["markdown", "file"]);
+    expect(task.deliverable.artifacts.map(projectArtifact).map((item) => item.kind)).toEqual(["markdown", "file"]);
     expect(projectArtifact(task.deliverable.artifacts[0]).extension).toBe("md");
   });
 });

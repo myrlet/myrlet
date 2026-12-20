@@ -440,7 +440,7 @@ impl RuntimeCore {
             let number = round.number;
             match self
                 .reporter
-                .post_round_result(connection_id, task_id, number, &report)
+                .post_round_result(Some(connection_id), task_id, number, &report)
                 .await
             {
                 Ok(_) => {
@@ -541,9 +541,9 @@ impl RuntimeCore {
         let Some(upload) = upload else {
             return entry.activity_drained();
         };
-        let call = self
-            .reporter
-            .post_activity(connection_id, &record.task_id, &upload.request);
+        let call =
+            self.reporter
+                .post_activity(Some(connection_id), &record.task_id, &upload.request);
         let disposition = match tokio::time::timeout(std::time::Duration::from_secs(2), call).await
         {
             Ok(Ok(_)) => ActivityDisposition::Accepted,

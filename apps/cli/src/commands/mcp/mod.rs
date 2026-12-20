@@ -12,19 +12,20 @@ use std::io::Write;
 use std::pin::Pin;
 
 use futures::stream::{FuturesUnordered, StreamExt};
-use serde_json::{json, Map, Value};
+use protocol::{
+    cancelled_request_key, error_response, initialize_result, message_id, request_key,
+    success_response, tool_call_parameters, tool_result,
+};
+use serde_json::{json, Value};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 use tokio::sync::oneshot;
 
 use super::Env;
 use crate::CliError;
 
-mod schema;
 mod tools;
 
 const MAX_MESSAGE_BYTES: usize = protocol::MAX_REQUEST_BODY_BYTES;
-const LATEST_PROTOCOL_VERSION: &str = protocol::MCP_LATEST_PROTOCOL_VERSION;
-const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = protocol::MCP_SUPPORTED_PROTOCOL_VERSIONS;
 const REQUEST_CANCELLED_CODE: i64 = -32800;
 
 enum LineRead {
@@ -294,7 +295,7 @@ fn action_for_message<E: Write>(message: Value, stderr: &mut E) -> Action {
     };
     let id = match message_id(object) {
         Ok(id) => id,
-        Err(()) => {
+        Err(_) => {
             diagnostic(stderr, "request id is not a string or integer");
             return Action::Response(error_response(Value::Null, -32600, "Invalid Request"));
         }
@@ -331,7 +332,10 @@ fn action_for_message<E: Write>(message: Value, stderr: &mut E) -> Action {
             Err((code, message)) => Action::Response(error_response(id, code, message)),
         },
         "ping" => Action::Response(success_response(id, json!({}))),
-        "tools/list" => Action::Response(success_response(id, json!({ "tools": schema::tools() }))),
+        "tools/list" => Action::Response(success_response(
+            id,
+            json!({ "tools": protocol::mcp_tools() }),
+        )),
         "tools/call" => match tool_call(params) {
             Ok((name, arguments)) => Action::ToolCall {
                 id,
@@ -347,69 +351,20 @@ fn action_for_message<E: Write>(message: Value, stderr: &mut E) -> Action {
     }
 }
 
-fn message_id(object: &Map<String, Value>) -> Result<Option<Value>, ()> {
-    match object.get("id") {
-        None => Ok(None),
-        Some(Value::String(_)) => Ok(object.get("id").cloned()),
-        Some(Value::Number(number)) if number.is_i64() || number.is_u64() => {
-            Ok(object.get("id").cloned())
-        }
-        Some(_) => Err(()),
-    }
-}
-
-fn request_key(id: &Value) -> Option<String> {
-    match id {
-        Value::String(value) => Some(format!("s:{value}")),
-        Value::Number(number) if number.is_i64() || number.is_u64() => Some(format!("n:{number}")),
-        _ => None,
-    }
-}
-
-fn cancelled_request_key(params: Option<&Value>) -> Option<String> {
-    let request_id = params?.as_object()?.get("requestId")?;
-    request_key(request_id)
-}
-
 fn initialize(params: Option<&Value>) -> Result<Value, (i64, String)> {
-    let protocol_version = match params {
-        None | Some(Value::Null) => LATEST_PROTOCOL_VERSION,
-        Some(Value::Object(params)) => params
-            .get("protocolVersion")
-            .and_then(Value::as_str)
-            .filter(|version| SUPPORTED_PROTOCOL_VERSIONS.contains(version))
-            .unwrap_or(LATEST_PROTOCOL_VERSION),
-        Some(_) => return Err((-32602, "initialize params must be an object".to_owned())),
-    };
-    Ok(json!({
-        "protocolVersion": protocol_version,
-        "capabilities": { "tools": { "listChanged": false } },
-        "serverInfo": { "name": "myrlet", "version": env!("CARGO_PKG_VERSION") },
-        "instructions": "Use myrlet_* tools to coordinate Tasks, Space Chat, the Inbox, coordinator Documents, attention waits, stats, Workers, and Roles. They reuse the myrlet CLI's Hub URL, credential selection, and server-side authorization. Before submitting tasks or coordinating in a Space, read doc:space:<space>:memory (standing operating contract) and doc:space:<space>:board (live state)."
-    }))
+    initialize_result(
+        "myrlet",
+        "Use myrlet_* tools to coordinate Tasks, Space Chat, the Inbox, coordinator Documents, attention waits, stats, Workers, and Roles. They reuse the myrlet CLI's Hub URL, credential selection, and server-side authorization. Before submitting tasks or coordinating in a Space, read doc:space:<space>:memory (standing operating contract) and doc:space:<space>:board (live state).",
+        params,
+    )
 }
 
 fn tool_call(params: Option<&Value>) -> Result<(String, Option<Value>), (i64, String)> {
-    let Some(Value::Object(params)) = params else {
-        return Err((-32602, "tools/call params must be an object".to_owned()));
-    };
-    let Some(name) = params.get("name").and_then(Value::as_str) else {
-        return Err((-32602, "tools/call requires a string name".to_owned()));
-    };
-    let arguments = match params.get("arguments") {
-        None | Some(Value::Null) => None,
-        Some(Value::Object(_)) => params.get("arguments").cloned(),
-        Some(_) => {
-            return Err((
-                -32602,
-                "tools/call arguments must be a JSON object".to_owned(),
-            ))
-        }
-    };
-    if !schema::contains(name) {
+    let (name, arguments) = tool_call_parameters(params)?;
+    if !protocol::mcp_tool_exists(&name) {
         return Err((-32602, format!("Unknown tool: {name}")));
     }
-    Ok((name.to_owned(), arguments))
+    Ok((name, arguments))
 }
 
 async fn execute_tool(
@@ -429,28 +384,6 @@ fn tool_response(id: Value, reply: Result<Value, (i64, String)>) -> Value {
         Ok(result) => success_response(id, result),
         Err((code, message)) => error_response(id, code, message),
     }
-}
-
-fn success_response(id: Value, result: Value) -> Value {
-    json!({ "jsonrpc": "2.0", "id": id, "result": result })
-}
-
-fn tool_result(text: String, is_error: bool) -> Value {
-    let mut result = json!({
-        "content": [{ "type": "text", "text": text }],
-    });
-    if is_error {
-        result["isError"] = Value::Bool(true);
-    }
-    result
-}
-
-fn error_response(id: Value, code: i64, message: impl Into<String>) -> Value {
-    json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "error": { "code": code, "message": message.into() },
-    })
 }
 
 fn emit<W: Write>(stdout: &mut W, response: &Value) -> Result<(), CliError> {

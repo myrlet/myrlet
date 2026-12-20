@@ -43,14 +43,15 @@ pub use self::setup::{
 pub use self::workers::{
     approved, enrollment, revoked, rotate, worker_detail, worker_list, worker_updated,
 };
+pub use protocol::{
+    WatchChatMention, WatchCondition, WatchDecision, WatchInboxMessage, WatchOutcome,
+    WatchTerminal, WatchWorkerEvent, WatchWorkerEventKind,
+};
 pub use tasks::{
     bundle_dry_run, bundle_import, round_detail, round_list, task_activity, task_eligibility,
     task_list, task_read, task_receipt, task_record, task_tree, task_trigger,
 };
-pub use watch::{
-    watch_decision, WatchChatMention, WatchCondition, WatchDecision, WatchInboxMessage,
-    WatchOutcome, WatchTerminal, WatchWorkerEvent, WatchWorkerEventKind,
-};
+pub use watch::watch_decision;
 pub use webhooks::{webhook_deliveries, webhook_test};
 
 pub(crate) fn to_json<W: Write, T: Serialize>(out: &mut W, value: &T) -> io::Result<()> {
