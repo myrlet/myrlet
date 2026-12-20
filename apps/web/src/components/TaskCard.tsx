@@ -21,6 +21,9 @@ import { tokenCount } from "../model/triage";
 import type { TaskPresentation } from "../model/taskPresentation";
 import { useTaskCardFacts } from "../state/TaskCardFacts";
 
+/** `detail` is the direct By Worker live-card mode; `densityFor` never returns it. */
+export type TaskCardDensity = AtlasDensity | "detail";
+
 export interface TaskCardProps {
   readonly presentation: TaskPresentation;
   readonly tileSize?: TileSize;
@@ -30,7 +33,7 @@ export interface TaskCardProps {
   /** A known Slot id, shown as one compact token (By Worker lanes only). */
   readonly slot?: string | null;
   /** Presentational distribution; the surface owns fonts and card height. */
-  readonly density?: AtlasDensity;
+  readonly density?: TaskCardDensity;
   readonly suppressResult?: boolean;
 }
 
@@ -288,7 +291,7 @@ export function CardCopy({ id, handle }: { id: string; handle?: string | null })
   );
 }
 
-function TriageBody({ model: m, density, suppressResult }: { model: TaskPresentation; density?: AtlasDensity; suppressResult?: boolean }) {
+function TriageBody({ model: m, density, suppressResult }: { model: TaskPresentation; density?: TaskCardDensity; suppressResult?: boolean }) {
   const expanded = density === "expanded";
   const forecast = useDispatchFacts().estimates.get(m.id);
   const result = expanded || density === "detail" ? m.resultPreview : m.resultExcerpt;

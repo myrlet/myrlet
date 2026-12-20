@@ -79,7 +79,7 @@ The path and lock rules are owned by [Transport and Filesystem Safety](../archit
 
 ## Treat captured content as sensitive
 
-Per-Round Progress, Round Results, the Task Result, Activity, tool inputs and outputs, and the run record are untrusted text and are not redacted. They follow the Task's read scope (claimed Worker, Owner, Admin). The Task Result Markdown is rendered by the Web UI with raw HTML disabled and no remote image loading.
+Per-Round Progress, Round Results, the Task Result, Activity, tool inputs and outputs, the run record, and the bounded zero-round `failureDiagnostic` captured from Harness stderr are untrusted text and are not redacted. They follow the Task's read scope (claimed Worker, Owner, Admin). The Task Result Markdown is rendered by the Web UI with raw HTML disabled and no remote image loading.
 
 - Do not put credentials or secrets in Task prompts, Prompts configured in the Hub, or Harness output you expect to be captured.
 - Keep Harness Provider Credentials outside `MYRLET_HOME`; Myrlet never stores or injects them.

@@ -74,7 +74,8 @@ export interface AtlasViewportSize {
   height: number;
 }
 
-export type AtlasDensity = "compact" | "regular" | "detail" | "expanded";
+/** Viewport density returned by `densityFor`; TaskCard-only `detail` lives on its prop type. */
+export type AtlasDensity = "compact" | "regular" | "expanded";
 
 const clampScale = (scale: number, currentScale: number): number => {
   /* A Fit that had to go below the manual floor must stay zoomable: otherwise

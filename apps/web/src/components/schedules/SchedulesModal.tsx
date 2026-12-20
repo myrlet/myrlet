@@ -83,7 +83,7 @@ export function SchedulesModal({
   );
   const cliCommands = selected
     ? `myrlet update schedule:${selected.id} --schedule-enabled ${selected.enabled ? "false" : "true"}\nmyrlet delete schedule:${selected.id}`
-    : `myrlet create schedule --name "Nightly audit" --file task.json --idempotency-key <key>`;
+    : `myrlet create schedule --name "Nightly audit" --file task.json --next-trigger-at-ms "<ms>"`;
 
   return (
     <Dialog

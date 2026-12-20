@@ -55,18 +55,19 @@ parameter is `400 InvalidInput` and is never clamped:
 | `limit` | Optional result count, 1–100, default 20. |
 
 The response is `{ results: [SearchResult] }`. Admin and Owner-tier global callers are
-ordered by FTS5 relevance (`bm25`) within each kind, then descending timestamp and ID; when
-kinds are merged, per-kind `bm25` scores are compared directly, so cross-kind relevance is
-approximate. A `worker`-tier caller is ordered deterministically by descending timestamp,
-then ID, then kind; that ordering depends only on visible rows, so unreadable Spaces'
-corpus statistics cannot influence ordering or `limit` truncation. Each `SearchResult`
-carries:
+ordered by FTS5 relevance (`bm25`) within each kind, then descending timestamp, ascending ID,
+and ascending kind; when kinds are merged, per-kind `bm25` scores are compared directly, so
+cross-kind relevance is approximate. A `worker`-tier caller is ordered deterministically by
+descending timestamp, ascending ID, and ascending kind; that ordering depends only on visible
+rows, so unreadable Spaces' corpus statistics cannot influence ordering or `limit` truncation.
+Each `SearchResult` carries:
 
 - `kind` — `task`, `message`, or `doc`.
 - `id` — the Task ID, `msg_...` message ID, or Document slot ID.
 - `spaceId` — the owning Space, or `null` for `hub:memory`.
 - `snippet` — a bounded FTS5 snippet (12 tokens) with matched terms wrapped in `<mark>` and
-  `</mark>` and an ellipsis marker where text is elided.
+  `</mark>` and an ellipsis marker where text is elided. It preserves source Markdown/HTML
+  text, so consumers must treat it as untrusted text and escape it before HTML rendering.
 - `timestampMs` — Task `updatedAtMs`, message `createdAtMs`, or Document `updatedAtMs`.
 
 ## Authorization
