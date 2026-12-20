@@ -492,6 +492,101 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
     assert_eq!(run.session_id.as_deref(), Some("session-a"));
 }
 
+/// Closing a recovered open Round publishes its durable end boundary to Activity, so the
+/// completed tool calls observed in that Round still reach the Hub's Round metrics.
+#[tokio::test(flavor = "multi_thread")]
+async fn recovery_closes_the_activity_collector_and_reports_round_tool_metrics() {
+    const TASK: &str = "A2B3C4D5E6F7G8H9";
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::claude_yaml(&hub.url, 1, "/bin/true"));
+    let task_dir = home.worker_tasks_dir().join(TASK);
+    ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
+    ensure_private_dir(&task_dir).expect("task dir");
+    let events = [
+        r#"{"type":"system","subtype":"init","model":"model-a","session_id":"session-a"}"#
+            .to_owned(),
+        r#"{"type":"assistant","timestamp":"2026-12-19T12:00:00Z","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"true"}}]},"parent_tool_use_id":null}"#
+            .to_owned(),
+        r#"{"type":"user","timestamp":"2026-12-19T12:00:01Z","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":false,"content":"ok"}]},"parent_tool_use_id":null}"#
+            .to_owned(),
+    ]
+    .join("\n")
+        + "\n";
+    std::fs::write(task_dir.join("events.jsonl"), &events).expect("events");
+
+    let mut record = LocalTaskRecord::new(
+        TaskId::new(TASK).unwrap(),
+        SlotId::new("slot-1"),
+        protocol::ExecutorKind::Claude,
+        task_dir,
+    );
+    record.started_at_ms = Some(1);
+    record.mark_finish_pending();
+    record.group_observed_gone = true;
+    record.rounds.push(execution::LocalRound {
+        number: 1,
+        started_at_ms: 1,
+        ended_at_ms: None,
+        start_offset: Some(0),
+        end_offset: None,
+        request_id: None,
+        result_text: None,
+        usage: None,
+        tool_duration_ms: None,
+        tool_call_count: None,
+        tool_error_count: None,
+        tool_observed_at_ms: None,
+        result_pending: false,
+        usage_pending: false,
+        tool_pending: false,
+    });
+    TaskStore::open(home.worker_tasks_dir())
+        .expect("store")
+        .register_if_absent(record)
+        .expect("seed record");
+
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    hub.complete_handshake().await;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let mut metrics = None;
+    let mut finished = false;
+    while !(finished && metrics.is_some()) && tokio::time::Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, hub.next_report()).await {
+            Ok(Report::RoundResult {
+                task_id,
+                tool_duration_ms,
+                tool_call_count,
+                tool_error_count,
+                ..
+            }) if task_id == TASK && tool_call_count.is_some() => {
+                metrics = Some((tool_duration_ms, tool_call_count, tool_error_count));
+            }
+            Ok(Report::Lifecycle {
+                task_id,
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            }) if task_id == TASK => finished = true,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    assert!(finished, "the recovered Task converges Finish");
+    assert_eq!(
+        metrics,
+        Some((Some(1_000), Some(1), Some(0))),
+        "the recovered open Round closed its collector and reported tool metrics"
+    );
+
+    support::stop_worker(worker, shutdown).await;
+}
+
 /// A registered Task whose execution reference was never durably written cannot have its
 /// process identity proven. Recovery keeps its Slot occupied and reports nothing: no Finish,
 /// and no cancellation answer for a Task the Hub never cancelled.

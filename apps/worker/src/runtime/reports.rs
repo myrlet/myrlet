@@ -173,63 +173,91 @@ impl RuntimeCore {
         let diagnostic =
             abnormal_zero_round.then(|| super::claims::failure_diagnostic(&record, None));
         let now = crate::now_ms();
-        if let Err(error) =
-            blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
-                // The driver has now had its bounded chance to checkpoint. Record the proven
-                // end of handling here, at the single finalization boundary, so no caller can
-                // mark it before the driver's last observation is durable.
-                record.group_observed_gone = true;
-                if record.finish_acked() {
-                    return;
-                }
-                record.mark_finish_pending_at(now);
-                let open = record
+        match blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
+            // The driver has now had its bounded chance to checkpoint. Record the proven
+            // end of handling here, at the single finalization boundary, so no caller can
+            // mark it before the driver's last observation is durable.
+            record.group_observed_gone = true;
+            let zero_round = reason == RoundEndReason::Terminated
+                && exit_success == Some(false)
+                && record.open_round().is_none()
+                && record.rounds.is_empty();
+            if zero_round && record.submit_error.is_none() {
+                record.submit_error = diagnostic.clone();
+            }
+            if record.finish_acked() {
+                return;
+            }
+            record.mark_finish_pending_at(now);
+            let open = record
+                .rounds
+                .iter()
+                .rev()
+                .find(|round| round.ended_at_ms.is_none())
+                .map(|round| round.number);
+            if let Some(number) = open {
+                if let Some(round) = record
                     .rounds
-                    .iter()
-                    .rev()
-                    .find(|round| round.ended_at_ms.is_none())
-                    .map(|round| round.number);
-                if let Some(number) = open {
-                    if let Some(round) = record
-                        .rounds
-                        .iter_mut()
-                        .find(|round| round.number == number)
-                    {
-                        round.ended_at_ms = Some(now);
-                        if round.start_offset.is_some() && round.end_offset.is_none() {
-                            round.end_offset = observed_end_offset;
+                    .iter_mut()
+                    .find(|round| round.number == number)
+                {
+                    round.ended_at_ms = Some(now);
+                    if round.start_offset.is_some() && round.end_offset.is_none() {
+                        round.end_offset = observed_end_offset;
+                    }
+                    if round.result_text.is_none() {
+                        if let Some(text) = process_result.clone() {
+                            round.result_text = Some(text);
+                            round.result_pending = true;
                         }
-                        if round.result_text.is_none() {
-                            if let Some(text) = process_result.clone() {
-                                round.result_text = Some(text);
-                                round.result_pending = true;
+                    }
+                }
+                let settle = LifecycleEvent::Settle {
+                    round_number: number,
+                    reason,
+                };
+                if !record
+                    .lifecycle
+                    .enqueue_before_trailing_finish(settle.clone(), now)
+                {
+                    record.lifecycle.enqueue(settle, now);
+                }
+            } else if let Some(diagnostic) = diagnostic {
+                if !record.lifecycle_is_finishing() {
+                    record
+                        .lifecycle
+                        .enqueue(LifecycleEvent::Terminated { diagnostic }, now);
+                }
+            }
+            if !record.lifecycle_is_finishing() {
+                record.lifecycle.enqueue(LifecycleEvent::Finish, now);
+            }
+        })
+        .await
+        {
+            Ok(Some(record)) => {
+                if let Some(entry) = self.registry.get(task_id) {
+                    let boundaries = entry.activity_boundaries();
+                    for round in &record.rounds {
+                        if let Some(start_offset) = round.start_offset {
+                            boundaries.begin(task_id.clone(), round.number, start_offset);
+                            if let Some(end_offset) = round.end_offset {
+                                boundaries.settle(task_id, round.number, end_offset);
                             }
                         }
                     }
-                    let settle = LifecycleEvent::Settle {
-                        round_number: number,
-                        reason,
-                    };
-                    if !record
-                        .lifecycle
-                        .enqueue_before_trailing_finish(settle.clone(), now)
-                    {
-                        record.lifecycle.enqueue(settle, now);
-                    }
-                } else if let Some(diagnostic) = diagnostic {
-                    if !record.lifecycle_is_finishing() {
-                        record
-                            .lifecycle
-                            .enqueue(LifecycleEvent::Terminated { diagnostic }, now);
-                    }
                 }
-                if !record.lifecycle_is_finishing() {
-                    record.lifecycle.enqueue(LifecycleEvent::Finish, now);
+                if reason == RoundEndReason::Terminated
+                    && exit_success == Some(false)
+                    && record.rounds.is_empty()
+                {
+                    self.registry.entry(task_id).drop_activity();
                 }
-            })
-            .await
-        {
-            tracing::warn!(task = %task_id, %error, "closing lifecycle reports were not saved");
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(task = %task_id, %error, "closing lifecycle reports were not saved");
+            }
         }
     }
 

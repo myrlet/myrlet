@@ -19,8 +19,8 @@ use tokio::sync::{oneshot, watch};
 use super::{AdapterError, HandlingEnded, SpawnSpec, StdinMode};
 use crate::process_group::{
     configure_process_group, group_alive, group_has_other_members, leader_exited,
-    terminate_pinned_group, terminate_process_group, ProcessIdentity, CANCEL_ACK_BOUND,
-    CANCEL_GRACE,
+    terminate_pinned_group, terminate_process_group, ProcessIdentity, Termination,
+    CANCEL_ACK_BOUND, CANCEL_GRACE,
 };
 #[cfg(unix)]
 use crate::process_group::{probe_identity, terminate_foreign_group, Probe};
@@ -188,18 +188,20 @@ impl ProcessRunner {
                     let wait = await_unreaped_leader_exit(pid);
                     tokio::pin!(wait);
                     tokio::select! {
-                        () = &mut wait => End::LeaderExited,
-                        _ = &mut cancel_rx => End::CancelRequested,
+                        biased;
                         _ = sleep_until(deadline) => End::TimedOut,
+                        _ = &mut cancel_rx => End::CancelRequested,
+                        () = &mut wait => End::LeaderExited,
                     }
                 }
                 None => {
                     let wait = child.wait();
                     tokio::pin!(wait);
                     tokio::select! {
-                        status = &mut wait => End::Exited(status),
-                        _ = &mut cancel_rx => End::CancelRequested,
+                        biased;
                         _ = sleep_until(deadline) => End::TimedOut,
+                        _ = &mut cancel_rx => End::CancelRequested,
+                        status = &mut wait => End::Exited(status),
                     }
                 }
             };
@@ -262,18 +264,24 @@ impl ProcessRunner {
                     if let Some(sender) = confirmed_tx.take() {
                         let _ = sender.send(termination.confirmed());
                     }
-                    termination.confirmed()
+                    converge_termination(termination, pgid, &watched_task, "cancelled execution")
+                        .await
                 }
                 End::TimedOut => {
                     let termination = terminate_process_group(&mut child, pgid, CANCEL_GRACE).await;
+                    if let Some(sender) = confirmed_tx.take() {
+                        let _ = sender.send(termination.confirmed());
+                    }
                     if !termination.confirmed() {
                         tracing::warn!(
                             task = %watched_task,
                             group_clear = termination.group_clear,
+                            leader_exited = termination.leader_exited,
                             "timed-out execution could not be confirmed stopped"
                         );
                     }
-                    termination.confirmed()
+                    converge_termination(termination, pgid, &watched_task, "timed-out execution")
+                        .await
                 }
             };
             active
@@ -344,6 +352,32 @@ async fn await_unreaped_leader_exit(pid: i32) {
     }
 }
 
+/// Finish an unconfirmed termination safely. After the leader was reaped, no group signal is
+/// safe; continue probe-only observation until any remaining descendants disappear so the
+/// Slot and Finish converge. A leader that resisted termination stays honestly unresolved.
+async fn converge_termination(
+    termination: Termination,
+    pgid: Option<u32>,
+    task_id: &TaskId,
+    context: &str,
+) -> bool {
+    if termination.group_clear {
+        return true;
+    }
+    if !termination.leader_exited {
+        return false;
+    }
+    tracing::warn!(
+        task = %task_id,
+        ?pgid,
+        "{context} process group remained after the leader was reaped; observing probe-only"
+    );
+    while group_alive(pgid) {
+        tokio::time::sleep(GROUP_POLL).await;
+    }
+    true
+}
+
 /// Execution state for a leader that exited but remains unreaped. Every real signal stays
 /// pin-safe while the zombie leader is held; after reaping, observation is probe-only.
 struct LeaderExit<'a> {
@@ -376,28 +410,25 @@ impl LeaderExit<'_> {
         *self.exit_success = None;
     }
 
-    /// Observe a group probe-only until it disappears, the deadline expires, or a cancel
-    /// request arrives. No real signal is ever sent here because the leader was reaped.
-    async fn observe_group_gone(&mut self) -> bool {
+    /// Observe an already-reaped leader's group until it disappears. No real signal is ever
+    /// sent here because the leader was reaped. A pending cancel receives an immediate
+    /// unconfirmed answer, and crossing the deadline normalizes the outcome to `Timeout`
+    /// while probe-only observation continues until the group is gone.
+    async fn probe_reaped_until_gone(&mut self) -> bool {
         loop {
             if !group_alive(self.pgid) {
                 return true;
             }
             if self.deadline_passed() {
-                return false;
+                self.timeout_outcome();
             }
-            let now = tokio::time::Instant::now();
-            let mut wake = now + GROUP_POLL;
-            if let Some(deadline) = self.deadline {
-                wake = wake.min(deadline);
-            }
-            let sleep = tokio::time::sleep_until(wake);
+            let sleep = tokio::time::sleep(GROUP_POLL);
             tokio::pin!(sleep);
             if self.cancel_open {
                 tokio::select! {
+                    biased;
                     () = &mut sleep => {}
                     _ = &mut *self.cancel_rx => {
-                        // The leader is already reaped; no post-reap signal is safe.
                         self.resolve_cancel(false);
                     }
                 }
@@ -420,14 +451,12 @@ impl LeaderExit<'_> {
                         "leader exited while its process group is still alive; \
                          observing probe-only"
                     );
-                    if !self.observe_group_gone().await {
-                        self.timeout_outcome();
-                        return false;
-                    }
+                    return self.probe_reaped_until_gone().await;
                 }
                 if self.deadline_passed() {
                     self.timeout_outcome();
-                } else if self.cancel_open && self.cancel_rx.try_recv().is_ok() {
+                }
+                if self.cancel_open && self.cancel_rx.try_recv().is_ok() {
                     self.resolve_cancel(true);
                 }
                 true
@@ -453,7 +482,18 @@ impl LeaderExit<'_> {
         let termination =
             terminate_pinned_group(self.child, self.pgid, CANCEL_GRACE, self.deadline).await;
         self.resolve_cancel(termination.confirmed());
-        termination.confirmed()
+        if termination.group_clear {
+            true
+        } else if termination.leader_exited {
+            tracing::warn!(
+                task = %self.task_id,
+                pgid = ?self.pgid,
+                "timed-out execution could not confirm the group gone; observing probe-only"
+            );
+            self.probe_reaped_until_gone().await
+        } else {
+            false
+        }
     }
 
     async fn terminate_forced(&mut self) -> bool {
@@ -467,10 +507,10 @@ impl LeaderExit<'_> {
         self.resolve_cancel(termination.confirmed());
         if self.deadline_passed() {
             self.timeout_outcome();
-            return termination.confirmed();
+        } else {
+            // Forced cleanup of surviving descendants is abnormal even when the leader exited 0.
+            *self.exit_success = Some(false);
         }
-        // Forced cleanup of surviving descendants is abnormal even when the leader exited 0.
-        *self.exit_success = Some(false);
         if termination.group_clear {
             true
         } else if termination.leader_exited {
@@ -479,12 +519,7 @@ impl LeaderExit<'_> {
                 pgid = ?self.pgid,
                 "forced orphan cleanup could not confirm the group gone; observing probe-only"
             );
-            if self.observe_group_gone().await {
-                true
-            } else {
-                self.timeout_outcome();
-                false
-            }
+            self.probe_reaped_until_gone().await
         } else {
             false
         }
@@ -529,10 +564,15 @@ impl LeaderExit<'_> {
             tokio::pin!(sleep);
             if self.cancel_open {
                 tokio::select! {
+                    biased;
                     () = &mut sleep => {}
                     _ = &mut *self.cancel_rx => {
                         self.cancel_open = false;
-                        terminate_now = true;
+                        if self.deadline_passed() {
+                            timeout_now = true;
+                        } else {
+                            terminate_now = true;
+                        }
                         break;
                     }
                 }
@@ -781,7 +821,7 @@ mod tests {
                 reason: &mut reason,
                 exit_success: &mut exit_success,
             };
-            leader.observe_group_gone().await
+            leader.probe_reaped_until_gone().await
         });
 
         tokio::time::sleep(Duration::from_millis(50)).await;

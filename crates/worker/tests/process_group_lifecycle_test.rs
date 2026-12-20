@@ -46,6 +46,106 @@ fn pgid_of(execution_ref: &ExecutionRef) -> i32 {
         .pgid
 }
 
+fn gated_exit_args(gate: &std::path::Path) -> Vec<String> {
+    vec![
+        "-c".to_owned(),
+        format!(
+            "while [ ! -f '{}' ]; do sleep 0.02; done; exit 0",
+            gate.display()
+        ),
+    ]
+}
+
+/// A process in the leader's original group whose parent remains this test process, so it
+/// can be left unreaped as a zombie while the Runner still holds the group identity.
+struct GroupMember(Option<std::process::Child>);
+
+impl GroupMember {
+    fn spawn_in_group(pgid: i32) -> Self {
+        use std::os::unix::process::CommandExt;
+        let mut command = std::process::Command::new("/bin/sleep");
+        command
+            .arg("30")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        // SAFETY: `setpgid` is async-signal-safe and touches no Rust-managed state after
+        // fork; failure is reported through `spawn()`.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::setpgid(0, pgid) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        Self(Some(
+            command.spawn().expect("spawn a member in the leader group"),
+        ))
+    }
+
+    fn pid(&self) -> i32 {
+        i32::try_from(self.0.as_ref().expect("member present").id()).expect("pid fits i32")
+    }
+
+    async fn kill_and_leave_zombie(&self) {
+        let pid = self.pid();
+        // SAFETY: the PID belongs to the un-reaped child held by this test.
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
+        wait_until_zombie(pid).await;
+    }
+
+    fn reap(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Drop for GroupMember {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+async fn wait_pid_gone(pid: i32, bound: Duration) {
+    let deadline = tokio::time::Instant::now() + bound;
+    loop {
+        // SAFETY: signal 0 only probes whether this PID still exists.
+        if unsafe { libc::kill(pid, 0) } != 0 {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the leader must be reaped within {bound:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn wait_until_zombie(pid: i32) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if process_state(pid) == Some('Z') {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the group member must become a zombie without being reaped"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn wait_until_zombie(_pid: i32) {
+    tokio::time::sleep(Duration::from_millis(100)).await;
+}
+
 #[cfg(target_os = "linux")]
 fn process_state(pid: i32) -> Option<char> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
@@ -392,7 +492,7 @@ async fn an_execution_timeout_during_orphan_grace_terminates_the_pinned_group() 
         .expect("spawn the leader")
         .execution_ref;
     let pgid = pgid_of(&execution_ref);
-    let started = std::time::Instant::now();
+    let started = tokio::time::Instant::now();
 
     let ended = tokio::time::timeout(Duration::from_secs(5), rx.recv())
         .await
@@ -408,5 +508,177 @@ async fn an_execution_timeout_during_orphan_grace_terminates_the_pinned_group() 
         "the execution deadline wins over the orphan termination"
     );
     assert_eq!(ended.exit_success, None);
+    assert!(!execution::group_alive(Some(pgid as u32)));
+}
+
+/// A natural leader exit whose only remaining group member is an unreaped zombie enters
+/// probe-only observation; a cancel is answered promptly as unconfirmed, and the observer
+/// converges as soon as the zombie is reaped and the group disappears.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_during_natural_probe_only_observation_is_unconfirmed_and_converges() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let events = directory.path().join("events.jsonl");
+    let stderr = directory.path().join("stderr.log");
+    let gate = directory.path().join("leader-exit");
+    let args = gated_exit_args(&gate);
+
+    let (tx, mut rx) = mpsc::channel::<HandlingEnded>(4);
+    let runner = ProcessRunner::new();
+    let execution_ref = runner
+        .spawn(
+            "process",
+            &TaskId::new("R2S3T4V5W6X7Y8Z9").unwrap(),
+            spec(
+                surviving_child_script(),
+                &args,
+                events.as_path(),
+                stderr.as_path(),
+            ),
+            tx,
+        )
+        .expect("spawn the leader")
+        .execution_ref;
+    let pgid = pgid_of(&execution_ref);
+
+    let mut member = GroupMember::spawn_in_group(pgid);
+    member.kill_and_leave_zombie().await;
+    std::fs::write(&gate, b"exit").expect("release the leader");
+    wait_pid_gone(pgid, Duration::from_secs(5)).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        rx.try_recv().is_err(),
+        "the unreaped zombie keeps the original group alive in probe-only observation"
+    );
+
+    let started = std::time::Instant::now();
+    assert_eq!(
+        runner.cancel(&execution_ref).await,
+        protocol::CancelState::Uncertain,
+        "a reaped leader cannot authorize a post-reap signal, so the cancel is unconfirmed"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "probe-only observation answers cancel promptly"
+    );
+
+    member.reap();
+    let ended = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .expect("reaping the zombie lets the probe converge")
+        .expect("end-of-handling channel stays open");
+    assert_eq!(ended.execution_ref, execution_ref);
+    assert_eq!(ended.reason, protocol::RoundEndReason::Terminated);
+    assert_eq!(ended.exit_success, Some(true));
+    assert!(!execution::group_alive(Some(pgid as u32)));
+}
+
+/// Crossing the execution deadline during probe-only observation normalizes the outcome to
+/// Timeout but keeps observing until the original group is actually gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn timeout_during_probe_only_observation_still_waits_for_the_group_gone() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let events = directory.path().join("events.jsonl");
+    let stderr = directory.path().join("stderr.log");
+    let gate = directory.path().join("leader-exit");
+    let args = gated_exit_args(&gate);
+    let mut spawn_spec = spec(
+        surviving_child_script(),
+        &args,
+        events.as_path(),
+        stderr.as_path(),
+    );
+    spawn_spec.timeout = Some(Duration::from_millis(800));
+
+    let (tx, mut rx) = mpsc::channel::<HandlingEnded>(4);
+    let runner = ProcessRunner::new();
+    let started = tokio::time::Instant::now();
+    let execution_ref = runner
+        .spawn(
+            "process",
+            &TaskId::new("S3T4V5W6X7Y8Z9A2").unwrap(),
+            spawn_spec,
+            tx,
+        )
+        .expect("spawn the leader")
+        .execution_ref;
+    let pgid = pgid_of(&execution_ref);
+
+    let mut member = GroupMember::spawn_in_group(pgid);
+    member.kill_and_leave_zombie().await;
+    std::fs::write(&gate, b"exit").expect("release the leader");
+    wait_pid_gone(pgid, Duration::from_secs(5)).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let after_deadline = started + Duration::from_millis(1_000);
+    let now = tokio::time::Instant::now();
+    if after_deadline > now {
+        tokio::time::sleep_until(after_deadline).await;
+    }
+    assert!(
+        rx.try_recv().is_err(),
+        "the deadline does not fabricate an end while the original group still exists"
+    );
+
+    member.reap();
+    let ended = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .expect("the probe reports the normalized timeout after the group disappears")
+        .expect("end-of-handling channel stays open");
+    assert_eq!(ended.execution_ref, execution_ref);
+    assert_eq!(ended.reason, protocol::RoundEndReason::Timeout);
+    assert_eq!(ended.exit_success, None);
+    assert!(!execution::group_alive(Some(pgid as u32)));
+}
+
+/// Forced orphan cleanup that leaves a descendant zombie unreaped does not drop the watch:
+/// the Runner keeps probe-only observation and converges once that last member disappears.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forced_orphan_cleanup_with_a_lingering_zombie_converges_when_it_is_reaped() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let events = directory.path().join("events.jsonl");
+    let stderr = directory.path().join("stderr.log");
+    let gate = directory.path().join("leader-exit");
+    let args = gated_exit_args(&gate);
+
+    let (tx, mut rx) = mpsc::channel::<HandlingEnded>(4);
+    let runner = ProcessRunner::new();
+    let execution_ref = runner
+        .spawn(
+            "process",
+            &TaskId::new("T4V5W6X7Y8Z9A2B3").unwrap(),
+            spec(
+                surviving_child_script(),
+                &args,
+                events.as_path(),
+                stderr.as_path(),
+            ),
+            tx,
+        )
+        .expect("spawn the leader")
+        .execution_ref;
+    let pgid = pgid_of(&execution_ref);
+
+    let mut member = GroupMember::spawn_in_group(pgid);
+    std::fs::write(&gate, b"exit").expect("release the leader");
+    wait_pid_gone(pgid, Duration::from_secs(8)).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    wait_until_zombie(member.pid()).await;
+    assert!(
+        rx.try_recv().is_err(),
+        "the unreaped zombie descendant keeps probe-only observation alive"
+    );
+
+    member.reap();
+    let ended = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .expect("reaping the last descendant converges the forced cleanup")
+        .expect("end-of-handling channel stays open");
+    assert_eq!(ended.execution_ref, execution_ref);
+    assert_eq!(ended.reason, protocol::RoundEndReason::Terminated);
+    assert_eq!(
+        ended.exit_success,
+        Some(false),
+        "forced orphan cleanup is abnormal even though the leader exited zero"
+    );
     assert!(!execution::group_alive(Some(pgid as u32)));
 }

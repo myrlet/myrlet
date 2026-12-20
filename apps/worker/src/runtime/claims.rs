@@ -335,7 +335,7 @@ pub(super) fn failure_diagnostic(record: &LocalTaskRecord, message: Option<&str>
 fn stderr_head(record: &LocalTaskRecord) -> Option<String> {
     let file = protocol::open_private_read(&record.stderr_path()).ok()?;
     let mut bytes = Vec::new();
-    file.take(protocol::MAX_FAILURE_DIAGNOSTIC_BYTES as u64 + 1)
+    file.take(protocol::MAX_FAILURE_DIAGNOSTIC_BYTES as u64)
         .read_to_end(&mut bytes)
         .ok()?;
     let text = String::from_utf8_lossy(&bytes);
@@ -353,4 +353,47 @@ fn bounded_head(text: &str, limit: usize) -> String {
         end -= 1;
     }
     text[..end].to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record_with_stderr(bytes: &[u8]) -> (tempfile::TempDir, LocalTaskRecord) {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let task_dir = directory.path().join("task");
+        protocol::ensure_private_dir(&task_dir).expect("private task dir");
+        let record = LocalTaskRecord::new(
+            TaskId::parse("R1DX502S605EFK24").expect("task id"),
+            SlotId::new("slot-1"),
+            protocol::ExecutorKind::Process,
+            task_dir,
+        );
+        protocol::write_private_file_atomic(&record.stderr_path(), bytes).expect("stderr");
+        (directory, record)
+    }
+
+    #[test]
+    fn failure_diagnostic_is_valid_utf8_when_truncation_splits_a_character() {
+        let mut bytes = vec![b'a'; protocol::MAX_FAILURE_DIAGNOSTIC_BYTES - 1];
+        bytes.extend_from_slice("é".as_bytes());
+        bytes.extend_from_slice(b"tail");
+        let (_directory, record) = record_with_stderr(&bytes);
+
+        let diagnostic = failure_diagnostic(&record, Some("message"));
+        assert!(diagnostic.len() <= protocol::MAX_FAILURE_DIAGNOSTIC_BYTES);
+        assert!(std::str::from_utf8(diagnostic.as_bytes()).is_ok());
+        assert!(diagnostic.starts_with('a'));
+    }
+
+    #[test]
+    fn failure_diagnostic_is_valid_utf8_and_bounded_for_invalid_stderr_bytes() {
+        let bytes = vec![0xff; protocol::MAX_FAILURE_DIAGNOSTIC_BYTES];
+        let (_directory, record) = record_with_stderr(&bytes);
+
+        let diagnostic = failure_diagnostic(&record, Some("message"));
+        assert!(diagnostic.len() <= protocol::MAX_FAILURE_DIAGNOSTIC_BYTES);
+        assert!(std::str::from_utf8(diagnostic.as_bytes()).is_ok());
+        assert!(diagnostic.contains('\u{fffd}'));
+    }
 }

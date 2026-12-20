@@ -63,8 +63,8 @@ pub fn round_list<W: Write>(out: &mut W, page: &RoundPage) -> io::Result<()> {
         ) {
             (Some(duration), share, rate) => {
                 let share = percent_or_dash(share);
-                let calls = optional_count(round.tool_call_count);
-                let errors = optional_count(round.tool_error_count);
+                let calls = table_count(round.tool_call_count);
+                let errors = table_count(round.tool_error_count);
                 format!(
                     "{duration}ms share={share} errors={errors}/{calls} rate={}",
                     percent_or_dash(rate)
@@ -183,7 +183,11 @@ fn percent_or_unknown(value: Option<f64>) -> String {
 }
 
 fn optional_count(value: Option<u64>) -> String {
-    value.map_or_else(|| "none".to_string(), |count| count.to_string())
+    value.map_or_else(|| "unknown".to_string(), |count| count.to_string())
+}
+
+fn table_count(value: Option<u64>) -> String {
+    value.map_or_else(|| "-".to_string(), |count| count.to_string())
 }
 
 /// Print the latest Round-local Progress snapshot in step-index order.

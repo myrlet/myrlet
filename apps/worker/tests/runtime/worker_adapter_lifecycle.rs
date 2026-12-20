@@ -1134,6 +1134,114 @@ exit 7\n",
     support::stop_worker(worker, shutdown).await;
 }
 
+/// A Harness that accepted the startup prompt but exited abnormally before producing any
+/// native execution evidence is still a zero-round failure: it uploads neither Activity nor
+/// a raw archive, even after Finish is acknowledged.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_started_zero_round_abnormal_exit_uploads_no_activity_or_archive() {
+    const TASK: &str = "N4P5Q6R7S8T9V2W3";
+    let mut hub = support::start_with_claude_executor().await;
+    let (directory, home) = temp_home();
+    let script = directory.path().join("claude-exits-before-evidence");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\n\
+IFS= read -r line || true\n\
+sleep 0.1\n\
+printf 'fatal: exited before execution evidence\\n' >&2\n\
+exit 7\n",
+    )
+    .expect("write failing Harness");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    write_config(
+        &home,
+        &support::claude_yaml(&hub.url, 1, script.to_str().unwrap()),
+    );
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.complete_handshake().await;
+    hub.send_frame(support::wakeup_frame(TASK));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+    let mut diagnostic = None;
+    let mut finished = false;
+    let mut saw_activity = false;
+    let mut saw_archive = false;
+    let mut saw_round = false;
+    while !finished && tokio::time::Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, hub.next_report()).await {
+            Ok(Report::Lifecycle {
+                task_id,
+                event:
+                    protocol::LifecycleEvent::Terminated {
+                        diagnostic: reported,
+                    },
+                ..
+            }) if task_id == TASK => diagnostic = Some(reported),
+            Ok(Report::Lifecycle {
+                task_id,
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            }) if task_id == TASK => finished = true,
+            Ok(Report::Lifecycle {
+                task_id,
+                event:
+                    protocol::LifecycleEvent::Begin { .. } | protocol::LifecycleEvent::Settle { .. },
+                ..
+            }) if task_id == TASK => saw_round = true,
+            Ok(Report::Activity { .. }) => saw_activity = true,
+            Ok(Report::Archive { .. }) => saw_archive = true,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    assert!(
+        finished,
+        "the abnormal zero-round execution converges Finish"
+    );
+    assert!(
+        !saw_round,
+        "an execution with no native evidence opens no Round"
+    );
+    let diagnostic = diagnostic.expect("the abnormal exit reports zero-round terminated");
+    assert!(
+        diagnostic.contains("exited before execution evidence"),
+        "the zero-round diagnostic keeps the stderr observation: {diagnostic}"
+    );
+
+    // Archive delivery has its own 3-second loop after Finish. Keep recording requests for
+    // longer than one interval so an archive or late Activity upload cannot escape the test.
+    let quiet = tokio::time::Instant::now() + Duration::from_millis(3_500);
+    while tokio::time::Instant::now() < quiet {
+        let remaining = quiet.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, hub.next_report()).await {
+            Ok(Report::Activity { .. }) => saw_activity = true,
+            Ok(Report::Archive { .. }) => saw_archive = true,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    assert!(
+        !saw_activity,
+        "no Activity request is posted for an abnormal zero-round execution"
+    );
+    assert!(
+        !saw_archive && hub.archive_attempts() == 0,
+        "no raw archive request is posted for an abnormal zero-round execution"
+    );
+
+    support::stop_worker(worker, shutdown).await;
+}
+
 /// The Hub commits `codex`, but the claim-time snapshot advertised only `claude`. Admission
 /// must not launch the other configured adapter: it registers the committed Task, records the
 /// start failure, and converges through the ordinary Finish path with no Activity.

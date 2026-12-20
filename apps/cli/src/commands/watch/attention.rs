@@ -23,7 +23,9 @@ use super::attention_chat::{ChatPoll, ChatWatch};
 use super::attention_workers::{WorkerStep, WorkerWatch};
 use super::fleet_scan::{next_watermark_step, TaskScan, TaskStep, WatermarkStep};
 use super::inbox_wait::{InboxStep, InboxWatch};
-use super::resume::{self, Check, InboxScanStep, ResumeDriver, ResumeInboxScan};
+use super::resume::{
+    self, ActiveInboxScan, Check, CompletedInboxScan, InboxScanStep, ResumeDriver, ResumeInterest,
+};
 use super::{
     finish_wait, is_not_found, runtime, Backoff, TARGET_POLL_INTERVAL, TARGET_READ_CONCURRENCY,
 };
@@ -63,7 +65,8 @@ pub(crate) async fn decision(
     timeout_seconds: Option<u64>,
 ) -> Result<WatchDecision, CliError> {
     let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
-    run_attention(client, space, None, deadline).await
+    let mut sink = std::io::sink();
+    run_attention(client, space, None, deadline, &mut sink).await
 }
 
 async fn run_attention(
@@ -71,27 +74,30 @@ async fn run_attention(
     space: Option<SpaceId>,
     after_event: Option<u64>,
     deadline: Option<Instant>,
+    stderr: &mut dyn Write,
 ) -> Result<WatchDecision, CliError> {
-    let mut resume = ResumeDriver::spawn(client, after_event);
-    let result = match wait_attention(client, space, deadline, &mut resume).await {
+    let mut resume = ResumeDriver::spawn(client, after_event, ResumeInterest::Attention);
+    let result = match wait_attention(client, space, deadline, &mut resume, stderr).await {
         Ok(decision) => Ok(decision),
         Err(CliError::Timeout) => Ok(WatchDecision::timeout(Vec::new())),
         Err(error) => Err(error),
     };
+    super::emit_resume_diagnostic(&mut resume, stderr);
     result.map(|decision| resume.decorate(decision))
 }
 
 /// Attention wait: block until any high-signal Owner event is observed.
-pub(super) async fn watch_attention<W: Write>(
+pub(super) async fn watch_attention<W: Write, E: Write>(
     client: &Client,
     space: Option<SpaceId>,
     after_event: Option<u64>,
     timeout_seconds: Option<u64>,
     json: bool,
     stdout: &mut W,
+    stderr: &mut E,
 ) -> Result<(), CliError> {
     let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
-    let result = run_attention(client, space, after_event, deadline).await;
+    let result = run_attention(client, space, after_event, deadline, stderr).await;
     finish_wait(result, Vec::new(), json, stdout).await
 }
 
@@ -99,7 +105,8 @@ pub(super) async fn watch_attention<W: Write>(
 #[derive(Default)]
 struct AttentionResumeState {
     position: Option<(u64, String)>,
-    inbox_scan: Option<ResumeInboxScan>,
+    inbox_scan: Option<ActiveInboxScan>,
+    completed_scan: Option<CompletedInboxScan>,
     chat_armed: bool,
     confirmed: Vec<InboxMessage>,
     pending_terminals: Vec<WatchTerminal>,
@@ -260,6 +267,7 @@ async fn wait_attention(
     space: Option<SpaceId>,
     deadline: Option<Instant>,
     resume: &mut ResumeDriver,
+    stderr: &mut dyn Write,
 ) -> Result<WatchDecision, CliError> {
     let mut inbox = InboxWatch::new(None);
     let mut chats = ChatWatch::new(space);
@@ -272,6 +280,7 @@ async fn wait_attention(
     let mut backoff = Backoff::new();
     let mut resume_state = AttentionResumeState::default();
     loop {
+        super::emit_resume_diagnostic(resume, stderr);
         let poll_started = Instant::now();
         if let Some(decision) =
             resume_attention_step(client, resume, &mut chats, &mut resume_state, deadline).await?
@@ -613,12 +622,27 @@ async fn resume_attention_step(
                 continue;
             }
             "inbox.changed" => {
-                if !state.chat_armed {
-                    chats.resume_from_ms(event.created_at_ms);
-                    state.arm_chat();
-                }
                 if state.inbox_scan.is_none() {
-                    state.inbox_scan = Some(ResumeInboxScan::new(event.created_at_ms, None));
+                    if state
+                        .completed_scan
+                        .as_ref()
+                        .is_some_and(|scan| scan.covers(&event))
+                    {
+                        resume.resolve();
+                        continue;
+                    }
+                    if !state.confirmed.is_empty() {
+                        return Ok(finalize_pending_attention(state, resume, chats));
+                    }
+                    if !state.chat_armed {
+                        chats.resume_from_ms(event.created_at_ms);
+                        state.arm_chat();
+                    }
+                    state.inbox_scan = Some(ActiveInboxScan::new(
+                        event.created_at_ms,
+                        None,
+                        resume.received_position(),
+                    ));
                 }
                 let step = state
                     .inbox_scan
@@ -650,6 +674,8 @@ async fn resume_attention_step(
                         )));
                     }
                     InboxScanStep::Complete(messages) => {
+                        state.completed_scan =
+                            state.inbox_scan.as_ref().map(ActiveInboxScan::coverage);
                         let matched: Vec<InboxMessage> =
                             messages.into_iter().filter(is_inbox_attention).collect();
                         state.add_confirmed(matched);

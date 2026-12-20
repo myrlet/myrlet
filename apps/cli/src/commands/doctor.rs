@@ -326,10 +326,21 @@ async fn probe_credential(
             detail,
             ..
         }) => {
-            let tier = detail
-                .and_then(|detail| detail.current_tier.as_deref().map(str::to_string))
-                .unwrap_or_else(|| "worker".to_string());
-            CredentialProbe::Valid { tier }
+            if kind != "worker" {
+                return CredentialProbe::Unverified(
+                    "the Hub returned 403 Forbidden for an Admin credential".to_string(),
+                );
+            }
+            let tier = detail.and_then(|detail| detail.current_tier.as_deref().map(str::to_owned));
+            match tier.as_deref() {
+                Some("worker") => CredentialProbe::Valid {
+                    tier: "worker".to_string(),
+                },
+                _ => CredentialProbe::Unverified(
+                    "the Hub returned 403 Forbidden without a worker-tier credential confirmation"
+                        .to_string(),
+                ),
+            }
         }
         Err(error) => CredentialProbe::Unverified(super::client_error_message(&error)),
     }
@@ -415,8 +426,8 @@ fn inspect_home(home: &MyrletHome) -> DoctorCheck {
         (home.worker_credentials(), "file", "0600"),
         (home.worker_config(), "file", "0600"),
     ] {
-        if path_exists(&path) {
-            entries.push(inspect_path(&path, kind, expected, false));
+        if let Some(entry) = inspect_optional_path(&path, kind, expected) {
+            entries.push(entry);
         }
     }
     let status = entries
@@ -438,6 +449,20 @@ fn inspect_home(home: &MyrletHome) -> DoctorCheck {
             entries,
         },
     )
+}
+
+/// Inspect an optional managed path, omitting only a genuinely absent file. Any other
+/// metadata failure is surfaced as a failed entry instead of disappearing from the checklist.
+fn inspect_optional_path(
+    path: &Path,
+    expected_kind: &str,
+    expected_mode: &str,
+) -> Option<PathCheck> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Some(inspect_path(path, expected_kind, expected_mode, false)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => Some(inspect_path(path, expected_kind, expected_mode, false)),
+    }
 }
 
 fn inspect_path(path: &Path, expected_kind: &str, expected_mode: &str, is_root: bool) -> PathCheck {
@@ -500,7 +525,10 @@ fn inspect_path(path: &Path, expected_kind: &str, expected_mode: &str, is_root: 
     }
     let mode = unix_mode(&metadata);
     let permissive = mode.is_some_and(|mode| mode & 0o077 != 0);
-    let status = if permissive {
+    let owner_mismatch = !unix_owner_matches(&metadata);
+    let status = if owner_mismatch {
+        CheckStatus::Fail
+    } else if permissive {
         if is_root {
             CheckStatus::Warn
         } else {
@@ -509,6 +537,17 @@ fn inspect_path(path: &Path, expected_kind: &str, expected_mode: &str, is_root: 
     } else {
         CheckStatus::Ok
     };
+    let mut issues = Vec::new();
+    if owner_mismatch {
+        issues.push(format!(
+            "owned by uid {} instead of uid {}",
+            unix_owner_uid(&metadata),
+            current_effective_uid()
+        ));
+    }
+    if permissive {
+        issues.push("accessible by group or others".to_string());
+    }
     PathCheck {
         path: shown,
         kind: expected_kind.to_string(),
@@ -516,14 +555,25 @@ fn inspect_path(path: &Path, expected_kind: &str, expected_mode: &str, is_root: 
         mode: mode.map(format_mode),
         expected_mode: Some(expected_mode.to_string()),
         status,
-        detail: permissive.then(|| "accessible by group or others".to_string()),
+        detail: (!issues.is_empty()).then(|| issues.join("; ")),
     }
 }
 
 fn inspect_worker_config(home: &MyrletHome) -> DoctorCheck {
     let path = home.worker_config();
     let shown = path.display().to_string();
-    if !path_exists(&path) {
+    if let Err(error) = fs::symlink_metadata(&path) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            return DoctorCheck::worker_config(
+                CheckStatus::Fail,
+                format!("could not inspect worker.yaml: {error}"),
+                WorkerConfigCheck {
+                    present: true,
+                    path: Some(shown),
+                    executors: Vec::new(),
+                },
+            );
+        }
         return DoctorCheck::worker_config(
             CheckStatus::Skipped,
             "worker.yaml is not present",
@@ -605,6 +655,43 @@ fn path_exists(path: &Path) -> bool {
 }
 
 #[cfg(unix)]
+fn unix_owner_uid(metadata: &fs::Metadata) -> u32 {
+    use std::os::unix::fs::MetadataExt;
+    metadata.uid()
+}
+
+#[cfg(not(unix))]
+fn unix_owner_uid(_metadata: &fs::Metadata) -> u32 {
+    0
+}
+
+#[cfg(unix)]
+fn current_effective_uid() -> u32 {
+    // SAFETY: `geteuid` is a thread-safe read-only libc query with no preconditions.
+    unsafe { libc::geteuid() }
+}
+
+#[cfg(not(unix))]
+fn current_effective_uid() -> u32 {
+    0
+}
+
+#[cfg(unix)]
+fn unix_owner_matches(metadata: &fs::Metadata) -> bool {
+    owner_matches(unix_owner_uid(metadata), current_effective_uid())
+}
+
+#[cfg(not(unix))]
+fn unix_owner_matches(_metadata: &fs::Metadata) -> bool {
+    true
+}
+
+#[cfg(any(unix, test))]
+fn owner_matches(owner_uid: u32, effective_uid: u32) -> bool {
+    owner_uid == effective_uid
+}
+
+#[cfg(unix)]
 fn unix_mode(metadata: &fs::Metadata) -> Option<u32> {
     use std::os::unix::fs::PermissionsExt;
     Some(metadata.permissions().mode() & 0o777)
@@ -623,5 +710,16 @@ fn cli_message(error: CliError) -> String {
     match error {
         CliError::Usage(message) | CliError::Runtime(message) => message,
         CliError::Timeout => "operation timed out".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::owner_matches;
+
+    #[test]
+    fn owner_mismatch_is_detected() {
+        assert!(owner_matches(1000, 1000));
+        assert!(!owner_matches(0, 1000));
     }
 }

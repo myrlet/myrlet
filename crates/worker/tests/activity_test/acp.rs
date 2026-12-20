@@ -508,6 +508,69 @@ fn acp_tool_duration_uses_start_and_completion_timestamps() {
     assert_eq!(completed.duration_ms, Some(250));
 }
 
+#[test]
+fn acp_tool_duration_starts_from_a_first_in_progress_update() {
+    let records = [
+        init(false),
+        session_result(),
+        json!({"jsonrpc":"2.0","timestampMs":1000,"method":"session/update","params":{"sessionId":"s1",
+            "update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"in_progress"}}}),
+        json!({"jsonrpc":"2.0","timestampMs":1300,"method":"session/update","params":{"sessionId":"s1",
+            "update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed"}}}),
+    ];
+    let (events, _) = parse(HarnessKind::Acp, &stream(&records));
+    let completed = events
+        .iter()
+        .find_map(|event| match &event.data {
+            p::ActivityData::ToolCall(data) if data.status == p::ActivityStatus::Completed => {
+                Some(data)
+            }
+            _ => None,
+        })
+        .expect("completed tool");
+    assert_eq!(completed.duration_ms, Some(300));
+}
+
+#[test]
+fn acp_kind_category_is_not_overwritten_by_a_later_title_only_update() {
+    let records = [
+        init(false),
+        session_result(),
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+            "update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Bash","kind":"execute",
+                "status":"pending"}}}),
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+            "update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","title":"Read",
+                "status":"completed"}}}),
+    ];
+    let (events, _) = parse(HarnessKind::Acp, &stream(&records));
+    assert_eq!(
+        tool_categories(&events),
+        vec![p::ToolCallCategory::Shell, p::ToolCallCategory::Shell],
+        "a later title-only update must preserve the kind-derived category"
+    );
+}
+
+#[test]
+fn acp_native_kind_takes_precedence_over_an_earlier_title_category() {
+    let records = [
+        init(false),
+        session_result(),
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+            "update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Bash",
+                "status":"in_progress"}}}),
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+            "update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","kind":"read",
+                "status":"completed"}}}),
+    ];
+    let (events, _) = parse(HarnessKind::Acp, &stream(&records));
+    assert_eq!(
+        tool_categories(&events),
+        vec![p::ToolCallCategory::Shell, p::ToolCallCategory::Read],
+        "a native kind update replaces a title fallback category"
+    );
+}
+
 fn tool_categories(events: &[execution::ActivityEvent]) -> Vec<p::ToolCallCategory> {
     events
         .iter()

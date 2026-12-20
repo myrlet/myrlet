@@ -11,7 +11,7 @@ use client::Client;
 use protocol::{SnapshotTaskSummary, TaskId, TaskReadResponse, TaskState};
 
 use super::fleet_scan::{hub_watermark, TaskScan, TaskStep};
-use super::resume::{self, Check, ResumeDriver};
+use super::resume::{self, Check, ResumeDriver, ResumeInterest};
 use super::{
     finish_wait, is_not_found, pause, runtime, Backoff, Target, TARGET_POLL_INTERVAL,
     TARGET_READ_CONCURRENCY,
@@ -143,30 +143,33 @@ pub(super) async fn verify_pending_baseline(
 }
 
 /// Fleet wait: block until any visible non-archived Task reaches the condition.
-pub(super) async fn watch_fleet<W: Write>(
+pub(super) async fn watch_fleet<W: Write, E: Write>(
     client: &Client,
     target: Target,
     after_event: Option<u64>,
     timeout_seconds: Option<u64>,
     json: bool,
     stdout: &mut W,
+    stderr: &mut E,
 ) -> Result<(), CliError> {
     let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
-    let mut resume = ResumeDriver::spawn(client, after_event);
-    let result = match wait_fleet(client, target, deadline, &mut resume).await {
+    let mut resume = ResumeDriver::spawn(client, after_event, ResumeInterest::Settled);
+    let result = match wait_fleet(client, target, deadline, &mut resume, stderr).await {
         Ok(decision) => Ok(decision),
         Err(CliError::Timeout) => Ok(WatchDecision::timeout(Vec::new())),
         Err(error) => Err(error),
-    }
-    .map(|decision| resume.decorate(decision));
+    };
+    super::emit_resume_diagnostic(&mut resume, stderr);
+    let result = result.map(|decision| resume.decorate(decision));
     finish_wait(result, Vec::new(), json, stdout).await
 }
 
-async fn wait_fleet(
+async fn wait_fleet<W: Write>(
     client: &Client,
     target: Target,
     deadline: Option<Instant>,
     resume: &mut ResumeDriver,
+    stderr: &mut W,
 ) -> Result<WatchDecision, CliError> {
     let watermark = if matches!(target, Target::Settled) {
         Some(hub_watermark(client, deadline).await?)
@@ -179,6 +182,7 @@ async fn wait_fleet(
     let mut pending_baseline: HashMap<String, u32> = HashMap::new();
     let mut settled_armed = false;
     loop {
+        super::emit_resume_diagnostic(resume, stderr);
         let poll_started = Instant::now();
         match resume_settled_step(client, resume, deadline).await? {
             SettledResume::Matched(decision) => return Ok(*decision),
@@ -272,23 +276,26 @@ enum SettledResume {
     Matched(Box<WatchDecision>),
 }
 
-/// Confirm the front resumed settlement hint through the authoritative Task read.
+/// Confirm replayed settlement hints through authoritative Task reads, coalescing consecutive
+/// confirmed settlements and deduplicating by `(Task, Round)`.
 async fn resume_settled_step(
     client: &Client,
     resume: &mut ResumeDriver,
     deadline: Option<Instant>,
 ) -> Result<SettledResume, CliError> {
+    let mut matched = Vec::new();
     loop {
         let Some(event) = resume.front_event() else {
-            return Ok(SettledResume::Idle);
+            return Ok(if matched.is_empty() {
+                SettledResume::Idle
+            } else {
+                SettledResume::Matched(Box::new(WatchDecision::matched(matched, Vec::new())))
+            });
         };
-        let settle = event.kind == "task.lifecycle"
-            && event
-                .payload
-                .get("kind")
-                .and_then(serde_json::Value::as_str)
-                == Some("settle");
-        if !settle {
+        if !resume::is_settlement(&event) {
+            if !matched.is_empty() {
+                break;
+            }
             resume.resolve();
             continue;
         }
@@ -303,20 +310,26 @@ async fn resume_settled_step(
         };
         let end = resume::check_end(deadline);
         match resume::settled_task(client, &id, event.created_at_ms, end).await? {
-            Check::Unresolved => return Ok(SettledResume::Pending),
+            Check::Unresolved => {
+                if matched.is_empty() {
+                    return Ok(SettledResume::Pending);
+                }
+                break;
+            }
             Check::Resolved(None) => {
                 resume.resolve();
                 continue;
             }
             Check::Resolved(Some(terminal)) => {
                 resume.resolve();
-                return Ok(SettledResume::Matched(Box::new(WatchDecision::matched(
-                    vec![terminal],
-                    Vec::new(),
-                ))));
+                resume::push_unique_round(&mut matched, terminal);
             }
         }
     }
+    Ok(SettledResume::Matched(Box::new(WatchDecision::matched(
+        matched,
+        Vec::new(),
+    ))))
 }
 
 pub(super) fn settled_candidates(
@@ -497,9 +510,14 @@ async fn verify_settled(
     let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
     let task_id = crate::commands::parse_task_id(id)?;
     match tokio::time::timeout_at(end, client.get_task(&task_id)).await {
-        Ok(Ok(TaskReadResponse::Full { task, .. })) if task.rounds.settled > baseline => Ok(Some(
-            WatchTerminal::round(task.id.to_string(), task.rounds.settled),
-        )),
+        Ok(Ok(TaskReadResponse::Full { task, .. }))
+            if task.archived_at_ms.is_none() && task.rounds.settled > baseline =>
+        {
+            Ok(Some(WatchTerminal::round(
+                task.id.to_string(),
+                task.rounds.settled,
+            )))
+        }
         Ok(Ok(_)) => Ok(None),
         Ok(Err(error)) if error.is_retryable() || is_not_found(&error) => Ok(None),
         Ok(Err(error)) => Err(runtime(error)),

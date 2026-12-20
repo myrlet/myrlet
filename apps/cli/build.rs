@@ -29,11 +29,13 @@ fn track_git_head(repo_root: &Path) {
     };
     println!("cargo:rerun-if-changed={}", head.display());
 
-    let Some(reference) = git(repo_root, &["symbolic-ref", "--quiet", "HEAD"]) else {
-        return;
-    };
-    if let Some(reference_path) = git_path(repo_root, &reference).filter(|path| path.exists()) {
-        println!("cargo:rerun-if-changed={}", reference_path.display());
+    if let Some(reference) = git(repo_root, &["symbolic-ref", "--quiet", "HEAD"]) {
+        if let Some(reference_path) = git_path(repo_root, &reference).filter(|path| path.exists()) {
+            println!("cargo:rerun-if-changed={}", reference_path.display());
+        }
+    }
+    if let Some(packed_refs) = git_path(repo_root, "packed-refs").filter(|path| path.exists()) {
+        println!("cargo:rerun-if-changed={}", packed_refs.display());
     }
 }
 

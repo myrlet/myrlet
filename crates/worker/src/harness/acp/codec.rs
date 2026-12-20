@@ -41,22 +41,31 @@ pub struct Codec {
     prompt_in_flight: bool,
     /// At least one execution `session/update` proved work for the active prompt.
     turn_activity: bool,
+    /// Monotonic order of the last observed assistant text chunk in the active turn.
+    next_text_order: u64,
     /// Current attributed assistant message for the active turn's Round Result.
     attributed_message: Option<AttributedMessage>,
     /// Unattributed assistant chunks (for example a leading warning without `messageId`).
     unattributed_message: TextAccum,
+    /// Order of the last chunk appended to `unattributed_message`.
+    unattributed_order: u64,
     /// Last complete attributed assistant message observed in the active turn.
-    last_attributed: Option<String>,
+    last_attributed: Option<OrderedText>,
     /// Last complete unattributed assistant block observed in the active turn.
-    last_unattributed: Option<String>,
-    /// The active turn saw at least one `agent_message_chunk` carrying `messageId`.
-    saw_message_id: bool,
+    last_unattributed: Option<OrderedText>,
 }
 
 #[derive(Debug)]
 struct AttributedMessage {
     id: String,
     text: TextAccum,
+    last_order: u64,
+}
+
+#[derive(Debug, Clone)]
+struct OrderedText {
+    order: u64,
+    text: String,
 }
 
 impl Default for Codec {
@@ -70,11 +79,12 @@ impl Default for Codec {
             needs_load: false,
             prompt_in_flight: false,
             turn_activity: false,
+            next_text_order: 0,
             attributed_message: None,
             unattributed_message: TextAccum::new(protocol::MAX_OUTPUT_TEXT_BYTES),
+            unattributed_order: 0,
             last_attributed: None,
             last_unattributed: None,
-            saw_message_id: false,
         }
     }
 }
@@ -280,19 +290,22 @@ impl Codec {
     }
 
     fn reset_turn_text(&mut self) {
+        self.next_text_order = 0;
         self.attributed_message = None;
         self.unattributed_message.clear();
+        self.unattributed_order = 0;
         self.last_attributed = None;
         self.last_unattributed = None;
-        self.saw_message_id = false;
     }
 
     fn append_message(&mut self, chunk: &str, message_id: Option<&str>) {
+        self.next_text_order = self.next_text_order.saturating_add(1);
+        let order = self.next_text_order;
         let Some(id) = message_id else {
+            self.unattributed_order = order;
             self.unattributed_message.push(chunk);
             return;
         };
-        self.saw_message_id = true;
         let starts_new = self
             .attributed_message
             .as_ref()
@@ -302,26 +315,35 @@ impl Codec {
             self.attributed_message = Some(AttributedMessage {
                 id: id.to_owned(),
                 text: TextAccum::new(protocol::MAX_OUTPUT_TEXT_BYTES),
+                last_order: order,
             });
         }
         if let Some(message) = &mut self.attributed_message {
             message.text.push(chunk);
+            message.last_order = order;
         }
     }
 
     fn finish_attributed(&mut self) {
         if let Some(message) = self.attributed_message.take() {
             if let Some(text) = message.text.preview() {
-                self.last_attributed = Some(text);
+                self.last_attributed = Some(OrderedText {
+                    order: message.last_order,
+                    text,
+                });
             }
         }
     }
 
     fn finish_unattributed(&mut self) {
         if let Some(text) = self.unattributed_message.preview() {
-            self.last_unattributed = Some(text);
+            self.last_unattributed = Some(OrderedText {
+                order: self.unattributed_order,
+                text,
+            });
         }
         self.unattributed_message.clear();
+        self.unattributed_order = 0;
     }
 
     fn close_message_boundary(&mut self) {
@@ -330,18 +352,30 @@ impl Codec {
     }
 
     fn final_message_text(&self) -> Option<String> {
-        if self.saw_message_id {
-            if let Some(message) = &self.attributed_message {
-                if let Some(text) = message.text.preview() {
-                    return Some(text);
-                }
-            }
-            self.last_attributed.clone()
-        } else if let Some(text) = self.unattributed_message.preview() {
-            Some(text)
-        } else {
-            self.last_unattributed.clone()
-        }
+        let open_attributed = self.attributed_message.as_ref().and_then(|message| {
+            message
+                .text
+                .preview()
+                .map(|text| (message.last_order, text))
+        });
+        let open_unattributed = self
+            .unattributed_message
+            .preview()
+            .map(|text| (self.unattributed_order, text));
+        let completed = [
+            self.last_attributed
+                .as_ref()
+                .map(|last| (last.order, last.text.clone())),
+            self.last_unattributed
+                .as_ref()
+                .map(|last| (last.order, last.text.clone())),
+        ];
+        open_attributed
+            .into_iter()
+            .chain(open_unattributed)
+            .chain(completed.into_iter().flatten())
+            .max_by_key(|(order, _)| *order)
+            .map(|(_, text)| text)
     }
 
     fn prompt_finished(&mut self, op: Op, result: Result<Value, String>, decoded: &mut Decoded) {
@@ -770,6 +804,49 @@ mod tests {
                 reasoning_tokens: None,
             })
         );
+    }
+
+    #[test]
+    fn a_later_unattributed_block_wins_after_an_attributed_block_and_tool_boundary() {
+        let mut codec = opened(false);
+        let _ = codec.encode(1, &Command::Prompt("go".into()));
+        let mut events = Vec::new();
+        for record in [
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+                "update":{"sessionUpdate":"agent_message_chunk","messageId":"msg-progress",
+                    "content":{"type":"text","text":"Inspecting the file."}}}}),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+                "update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Read",
+                    "kind":"read","status":"completed"}}}),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+                "update":{"sessionUpdate":"agent_message_chunk",
+                    "content":{"type":"text","text":"Unattributed final answer."}}}}),
+            json!({"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}),
+        ] {
+            events.extend(decode(&mut codec, record).events);
+        }
+        let (text, _) = round_note(&events);
+        assert_eq!(text.as_deref(), Some("Unattributed final answer."));
+    }
+
+    #[test]
+    fn a_leading_unattributed_warning_is_excluded_by_a_later_attributed_final() {
+        let mut codec = opened(false);
+        let _ = codec.encode(1, &Command::Prompt("go".into()));
+        let mut events = Vec::new();
+        for record in [
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+                "update":{"sessionUpdate":"agent_message_chunk",
+                    "content":{"type":"text","text":"Warning: leading notice\n"}}}}),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+                "update":{"sessionUpdate":"agent_message_chunk","messageId":"msg-final",
+                    "content":{"type":"text","text":"Final answer."}}}}),
+            json!({"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}),
+        ] {
+            events.extend(decode(&mut codec, record).events);
+        }
+        let (text, _) = round_note(&events);
+        assert_eq!(text.as_deref(), Some("Final answer."));
     }
 
     #[test]

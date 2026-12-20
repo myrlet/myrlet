@@ -249,3 +249,29 @@ fn human_task_list_prints_and_sanitizes_the_next_cursor() {
     let human = String::from_utf8(human).unwrap();
     assert!(human.contains("NextCursor: none"), "{human}");
 }
+
+#[test]
+fn human_round_detail_marks_missing_tool_counts_unknown() {
+    let detail: protocol::RoundDetail = serde_json::from_value(json!({
+        "taskId": "R1DX502S605EFK24",
+        "number": 1,
+        "startedAtMs": 1000,
+        "endedAtMs": 2000,
+        "reason": "idle",
+        "requestId": null,
+        "usage": null,
+        "completedSteps": 1,
+        "knownSteps": 2,
+        "hasResult": true,
+        "progress": [],
+        "result": null
+    }))
+    .unwrap();
+    let mut human = Vec::new();
+    output::round_detail(&mut human, &detail).unwrap();
+    let human = String::from_utf8(human).unwrap();
+    assert!(
+        human.contains("Tool: duration=unknown latencyShare=unknown calls=unknown errors=unknown errorRate=unknown"),
+        "{human}"
+    );
+}

@@ -122,6 +122,8 @@ enum BlockState {
     Thinking {
         display: Option<String>,
         duration_ms: Option<u64>,
+        /// Native final block or the final message snapshot has closed this block.
+        completed: bool,
     },
     ToolCall,
     Other,

@@ -56,6 +56,8 @@ pub(crate) struct Hub {
     pub(crate) task_settled: Arc<Mutex<HashMap<String, u32>>>,
     /// Per-Task `terminalAtMs` reported by full Task reads.
     pub(crate) task_terminal_at_ms: Arc<Mutex<HashMap<String, i64>>>,
+    /// Per-Task `archivedAtMs` reported by full Task reads.
+    pub(crate) task_archived_at_ms: Arc<Mutex<HashMap<String, i64>>>,
     /// Inbox messages returned by `GET /v1/inbox`, newest first.
     pub(crate) inbox_messages: Arc<Mutex<Vec<Value>>>,
     /// Space Chat messages returned by `GET /v1/spaces/:id/messages` when set.
@@ -290,6 +292,7 @@ pub(crate) fn router(hub: Hub) -> Router {
     let fleet_tasks = Arc::clone(&hub.fleet_tasks);
     let task_settled = Arc::clone(&hub.task_settled);
     let task_terminal_at_ms = Arc::clone(&hub.task_terminal_at_ms);
+    let task_archived_at_ms = Arc::clone(&hub.task_archived_at_ms);
     let inbox_messages = Arc::clone(&hub.inbox_messages);
     let inbox_messages_by_id = Arc::clone(&hub.inbox_messages);
     let chat_messages = Arc::clone(&hub.chat_messages);
@@ -1215,6 +1218,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                 let task_settled = Arc::clone(&task_settled);
                 let task_links = Arc::clone(&task_links);
                 let task_terminal_at_ms = Arc::clone(&task_terminal_at_ms);
+                let task_archived_at_ms = Arc::clone(&task_archived_at_ms);
                 async move {
                     let _in_flight =
                         ReadInFlight::enter(task_reads_in_flight, task_reads_max_in_flight);
@@ -1273,6 +1277,9 @@ pub(crate) fn router(hub: Hub) -> Router {
                     }
                     if let Some(terminal) = task_terminal_at_ms.lock().unwrap().get(&id).copied() {
                         read["task"]["terminalAtMs"] = json!(terminal);
+                    }
+                    if let Some(archived) = task_archived_at_ms.lock().unwrap().get(&id).copied() {
+                        read["task"]["archivedAtMs"] = json!(archived);
                     }
                     if let Some(input) = task_input.lock().unwrap().clone() {
                         read["task"]["task"]["input"] = input;

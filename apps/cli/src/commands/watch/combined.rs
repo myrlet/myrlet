@@ -7,38 +7,44 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use client::Client;
-use protocol::{InboxCursor, TaskId};
+use protocol::{InboxCursor, InboxMessage, TaskId};
 
 use super::fleet::{
     arm_settled_baseline, observe_fleet_settled, settled_candidates, verify_pending_baseline,
 };
 use super::fleet_scan::{next_watermark_step, TaskScan, TaskStep, WatermarkStep};
 use super::inbox_wait::{InboxStep, InboxWatch};
-use super::resume::{self, Check, InboxScanStep, ResumeDriver, ResumeInboxScan};
+use super::resume::{
+    self, ActiveInboxScan, Check, CompletedInboxScan, InboxScanStep, ResumeDriver, ResumeInterest,
+};
 use super::{finish_wait, Backoff, TARGET_POLL_INTERVAL};
-use crate::output::{WatchDecision, WatchInboxMessage};
+use crate::output::{WatchDecision, WatchInboxMessage, WatchTerminal};
 use crate::CliError;
 
-/// Pending page scan for the one unclassified `inbox.changed` resume event.
+/// Pending page scan and completed coverage for resumed Inbox hints.
 #[derive(Default)]
 struct CombinedResumeState {
     position: Option<(u64, String)>,
-    inbox_scan: Option<ResumeInboxScan>,
+    inbox_scan: Option<ActiveInboxScan>,
+    completed_scan: Option<CompletedInboxScan>,
 }
 
 impl CombinedResumeState {
     fn for_event(&mut self, event_seq: u64, epoch_id: &str) {
         let position = (event_seq, epoch_id.to_owned());
         if self.position.as_ref() != Some(&position) {
-            *self = Self {
-                position: Some(position),
-                inbox_scan: None,
-            };
+            self.position = Some(position);
+            self.inbox_scan = None;
         }
     }
 }
 
-/// Confirm the front resumed settlement or Inbox hint through authoritative reads.
+/// Confirm resumed settlement and Inbox hints through authoritative reads.
+///
+/// Consecutive confirmed settlements are coalesced and deduplicated by `(Task, Round)`.
+/// A burst of retained `inbox.changed` frames already covered by a completed scan is
+/// acknowledged without re-walking the same newest-first range. An unresolved or
+/// intervening event stops the pass before the decision cursor advances past it.
 async fn resume_any_step(
     client: &Client,
     resume: &mut ResumeDriver,
@@ -46,94 +52,110 @@ async fn resume_any_step(
     state: &mut CombinedResumeState,
     deadline: Option<Instant>,
 ) -> Result<Option<WatchDecision>, CliError> {
-    loop {
-        let Some(event) = resume.front_event() else {
-            return Ok(None);
-        };
+    let mut terminals: Vec<WatchTerminal> = Vec::new();
+    let mut messages: Vec<InboxMessage> = Vec::new();
+    while let Some(event) = resume.front_event() {
         state.for_event(event.event_seq, &event.epoch_id);
-        match event.kind.as_str() {
-            "task.lifecycle"
-                if event
-                    .payload
-                    .get("kind")
-                    .and_then(serde_json::Value::as_str)
-                    == Some("settle") =>
-            {
-                let Some(id) = event
-                    .payload
-                    .get("taskId")
-                    .and_then(serde_json::Value::as_str)
-                    .and_then(|raw| TaskId::new(raw).ok())
-                else {
-                    resume.resolve();
-                    continue;
-                };
-                let end = resume::check_end(deadline);
-                match resume::settled_task(client, &id, event.created_at_ms, end).await? {
-                    Check::Unresolved => return Ok(None),
-                    Check::Resolved(None) => {
-                        resume.resolve();
-                        continue;
-                    }
-                    Check::Resolved(Some(terminal)) => {
-                        resume.resolve();
-                        return Ok(Some(WatchDecision::matched_any(
-                            vec![terminal],
-                            Vec::new(),
-                            after.map(InboxCursor::encode),
-                        )));
-                    }
-                }
+        if resume::is_settlement(&event) {
+            if !messages.is_empty() {
+                break;
             }
-            "inbox.changed" => {
-                if state.inbox_scan.is_none() {
-                    state.inbox_scan =
-                        Some(ResumeInboxScan::new(event.created_at_ms, after.cloned()));
-                }
-                let step = state
-                    .inbox_scan
-                    .as_mut()
-                    .expect("inbox scan was just created")
-                    .next_step(client, deadline)
-                    .await?;
-                match step {
-                    InboxScanStep::Progress => continue,
-                    InboxScanStep::Retry => return Ok(None),
-                    InboxScanStep::TimedOut => {
-                        let partial = state
-                            .inbox_scan
-                            .as_ref()
-                            .map(|scan| scan.messages().to_vec())
-                            .unwrap_or_default();
-                        if partial.is_empty() {
-                            return Ok(None);
-                        }
-                        return Ok(Some(WatchDecision::matched_any(
-                            Vec::new(),
-                            resume::watch_inbox_messages(partial),
-                            after.map(InboxCursor::encode),
-                        )));
-                    }
-                    InboxScanStep::Complete(messages) => {
-                        resume.resolve();
-                        if messages.is_empty() {
-                            continue;
-                        }
-                        let cursor = resume::newest_inbox_cursor(&messages);
-                        return Ok(Some(WatchDecision::matched_any(
-                            Vec::new(),
-                            resume::watch_inbox_messages(messages),
-                            cursor,
-                        )));
-                    }
-                }
-            }
-            _ => {
+            let Some(id) = event
+                .payload
+                .get("taskId")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|raw| TaskId::new(raw).ok())
+            else {
                 resume.resolve();
                 continue;
+            };
+            let end = resume::check_end(deadline);
+            match resume::settled_task(client, &id, event.created_at_ms, end).await? {
+                Check::Unresolved => break,
+                Check::Resolved(None) => {
+                    resume.resolve();
+                    continue;
+                }
+                Check::Resolved(Some(terminal)) => {
+                    resume.resolve();
+                    resume::push_unique_round(&mut terminals, terminal);
+                }
             }
+        } else if event.kind == "inbox.changed" {
+            if !terminals.is_empty() {
+                break;
+            }
+            if state.inbox_scan.is_none() {
+                if state
+                    .completed_scan
+                    .as_ref()
+                    .is_some_and(|scan| scan.covers(&event))
+                {
+                    resume.resolve();
+                    continue;
+                }
+                if !messages.is_empty() {
+                    break;
+                }
+                state.inbox_scan = Some(ActiveInboxScan::new(
+                    event.created_at_ms,
+                    after.cloned(),
+                    resume.received_position(),
+                ));
+            }
+            let step = state
+                .inbox_scan
+                .as_mut()
+                .expect("inbox scan was just created")
+                .next_step(client, deadline)
+                .await?;
+            match step {
+                InboxScanStep::Progress => continue,
+                InboxScanStep::Retry => return Ok(None),
+                InboxScanStep::TimedOut => {
+                    let partial = state
+                        .inbox_scan
+                        .as_ref()
+                        .map(|scan| scan.messages().to_vec())
+                        .unwrap_or_default();
+                    if partial.is_empty() {
+                        return Ok(None);
+                    }
+                    return Ok(Some(WatchDecision::matched_any(
+                        Vec::new(),
+                        resume::watch_inbox_messages(partial),
+                        after.map(InboxCursor::encode),
+                    )));
+                }
+                InboxScanStep::Complete(scanned) => {
+                    state.completed_scan = state.inbox_scan.as_ref().map(ActiveInboxScan::coverage);
+                    state.inbox_scan = None;
+                    resume.resolve();
+                    if scanned.is_empty() {
+                        continue;
+                    }
+                    messages = scanned;
+                }
+            }
+        } else {
+            resume.resolve();
+            continue;
         }
     }
+
+    if terminals.is_empty() && messages.is_empty() {
+        return Ok(None);
+    }
+    let cursor = if messages.is_empty() {
+        after.map(InboxCursor::encode)
+    } else {
+        resume::newest_inbox_cursor(&messages)
+    };
+    Ok(Some(WatchDecision::matched_any(
+        terminals,
+        resume::watch_inbox_messages(messages),
+        cursor,
+    )))
 }
 
 fn deadline_any_decision(
@@ -172,32 +194,35 @@ fn deadline_any_decision(
 }
 
 /// Combined wait: wake on a new fleet Round settlement or a new Inbox message.
-pub(super) async fn watch_any<W: Write>(
+pub(super) async fn watch_any<W: Write, E: Write>(
     client: &Client,
     after: Option<InboxCursor>,
     after_event: Option<u64>,
     timeout_seconds: Option<u64>,
     json: bool,
     stdout: &mut W,
+    stderr: &mut E,
 ) -> Result<(), CliError> {
     let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
-    let mut resume = ResumeDriver::spawn(client, after_event);
+    let mut resume = ResumeDriver::spawn(client, after_event, ResumeInterest::Any);
     let resume_after = after.clone();
-    let result = match wait_any(client, after, deadline, &mut resume, &resume_after).await {
+    let result = match wait_any(client, after, deadline, &mut resume, &resume_after, stderr).await {
         Ok(decision) => Ok(decision),
         Err(CliError::Timeout) => Ok(WatchDecision::timeout(Vec::new())),
         Err(error) => Err(error),
-    }
-    .map(|decision| resume.decorate(decision));
+    };
+    super::emit_resume_diagnostic(&mut resume, stderr);
+    let result = result.map(|decision| resume.decorate(decision));
     finish_wait(result, Vec::new(), json, stdout).await
 }
 
-async fn wait_any(
+async fn wait_any<W: Write>(
     client: &Client,
     after: Option<InboxCursor>,
     deadline: Option<Instant>,
     resume: &mut ResumeDriver,
     resume_after: &Option<InboxCursor>,
+    stderr: &mut W,
 ) -> Result<WatchDecision, CliError> {
     let mut backoff = Backoff::new();
     let mut watermark_backoff = Backoff::new();
@@ -211,6 +236,7 @@ async fn wait_any(
     let mut next_task_poll = Instant::now();
     let mut resume_state = CombinedResumeState::default();
     loop {
+        super::emit_resume_diagnostic(resume, stderr);
         let poll_started = Instant::now();
         if let Some(decision) = resume_any_step(
             client,

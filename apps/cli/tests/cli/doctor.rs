@@ -15,6 +15,8 @@ use crate::support::*;
 enum StatsReply {
     Ok,
     Forbidden,
+    ForbiddenMissingTier,
+    ForbiddenUnexpectedTier,
     Unauthorized,
 }
 
@@ -139,6 +141,25 @@ async fn stats(State(stub): State<Stub>, headers: HeaderMap) -> Response {
                 "message": "owner tier required",
                 "requiredTier": "owner",
                 "currentTier": "worker"
+            })),
+        )
+            .into_response(),
+        StatsReply::ForbiddenMissingTier => (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": "Forbidden",
+                "message": "owner tier required",
+                "requiredTier": "owner"
+            })),
+        )
+            .into_response(),
+        StatsReply::ForbiddenUnexpectedTier => (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": "Forbidden",
+                "message": "owner tier required",
+                "requiredTier": "owner",
+                "currentTier": "unknown"
             })),
         )
             .into_response(),
@@ -599,6 +620,53 @@ async fn doctor_fails_closed_on_revoked_or_missing_worker_credentials() {
 }
 
 #[tokio::test]
+async fn doctor_requires_confirmed_worker_tier_for_forbidden_responses() {
+    for reply in [
+        StatsReply::ForbiddenMissingTier,
+        StatsReply::ForbiddenUnexpectedTier,
+    ] {
+        let (url, _) = start_stub(StubConfig::healthy(Some(http_date_now()), reply)).await;
+        let home = TestHome::new();
+        home.worker_credential("worker-unconfirmed-secret", &url);
+        let (code, out, err) = run_with_home_env(
+            &["--json", "doctor"],
+            &url,
+            home.path(),
+            &[("MYRLET_CREDENTIAL_MODE", "worker")],
+        )
+        .await;
+        assert_eq!(code, ExitCode::SUCCESS, "{err}");
+        let report = parse_json(&out);
+        let auth = check(&report, "auth");
+        assert_eq!(auth["status"], "warn", "{auth}");
+        assert!(auth["data"].get("permissionTier").is_none(), "{auth}");
+        assert!(auth["data"].get("valid").is_none(), "{auth}");
+        assert_no_secret(&[&out, &err], &["worker-unconfirmed-secret"]);
+    }
+
+    // An Admin credential receiving 403 is not mislabeled as a Worker credential.
+    let (url, _) = start_stub(StubConfig::healthy(
+        Some(http_date_now()),
+        StatsReply::Forbidden,
+    ))
+    .await;
+    let (code, out, err) = run(
+        &["--json", "doctor"],
+        Some(&url),
+        Some("admin-forbidden-secret"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let report = parse_json(&out);
+    let auth = check(&report, "auth");
+    assert_eq!(auth["status"], "warn", "{auth}");
+    assert_eq!(auth["data"]["credentialKind"], "admin");
+    assert!(auth["data"].get("permissionTier").is_none(), "{auth}");
+    assert!(auth["data"].get("valid").is_none(), "{auth}");
+    assert_no_secret(&[&out, &err], &["admin-forbidden-secret"]);
+}
+
+#[tokio::test]
 async fn doctor_skips_absent_worker_config_and_surfaces_config_failures() {
     let (url, _) = start_stub(StubConfig::healthy(
         Some(http_date_now()),
@@ -731,6 +799,47 @@ async fn doctor_checks_home_permissions_and_warns_on_a_shared_root() {
     assert_eq!(credentials["status"], "fail");
     assert_eq!(credentials["mode"], "0644");
     assert_no_secret(&[&out, &err], &["worker-bearer-secret"]);
+}
+
+#[tokio::test]
+async fn doctor_reports_non_not_found_metadata_errors() {
+    let (url, _) = start_stub(StubConfig::healthy(
+        Some(http_date_now()),
+        StatsReply::Forbidden,
+    ))
+    .await;
+    let home = TestHome::new();
+    // Replacing the `worker` directory with a regular file makes managed paths below it
+    // fail with ENOTDIR, which must be reported rather than treated as absent.
+    std::fs::remove_dir_all(home.path().join("worker")).unwrap();
+    std::fs::write(home.path().join("worker"), b"not a directory").unwrap();
+
+    let (code, out, err) = run_with_home(&["--json", "doctor"], &url, None, home.path()).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let report = parse_json(&out);
+    let permissions = check(&report, "home-permissions");
+    assert_eq!(permissions["status"], "fail", "{permissions}");
+    let entries = permissions["data"]["entries"].as_array().unwrap();
+    assert!(
+        entries.iter().any(|entry| {
+            entry["path"].as_str().unwrap().ends_with("worker/tasks")
+                && entry["status"] == "fail"
+                && entry["detail"]
+                    .as_str()
+                    .unwrap()
+                    .contains("could not inspect")
+        }),
+        "ENOTDIR must surface in the checklist: {permissions}"
+    );
+    let config = check(&report, "worker-config");
+    assert_eq!(config["status"], "fail", "{config}");
+    assert!(
+        config["detail"]
+            .as_str()
+            .unwrap()
+            .contains("could not inspect"),
+        "{config}"
+    );
 }
 
 #[tokio::test]

@@ -182,7 +182,7 @@ pub async fn terminate_pinned_group(
         let _ = wait_other_members_gone(pid, KILL_GRACE.saturating_add(GROUP_SETTLE)).await;
     }
     let leader_exited = reap_leader(child, REAP_GRACE).await;
-    let group_clear = leader_exited && !group_exists(pid);
+    let group_clear = leader_exited && await_group_gone(pid, GROUP_SETTLE).await;
     Termination {
         leader_exited,
         group_clear,
@@ -250,22 +250,80 @@ fn other_members(pgid: i32) -> Option<bool> {
             .checked_mul(std::mem::size_of::<libc::c_int>())
             .and_then(|bytes| libc::c_int::try_from(bytes).ok())?;
         let mut pids = vec![0 as libc::c_int; capacity];
+        clear_errno();
         // SAFETY: `proc_listpgrppids` writes at most `bytes` bytes into `pids` and reads
         // none; `pids` is a valid writable allocation of exactly that byte length. The API
         // takes the buffer size in bytes and returns the number of PIDs written.
         let returned = unsafe { libc::proc_listpgrppids(pgid, pids.as_mut_ptr().cast(), bytes) };
-        if returned < 0 {
-            return None;
+        let errno = current_errno();
+        match classify_member_scan(returned, capacity, errno, &pids, pgid) {
+            MemberScan::Complete(has_members) => return Some(has_members),
+            MemberScan::Failed => return None,
+            MemberScan::Full => {
+                // A full buffer may be truncated; grow within a fixed bound or report unproven.
+                if capacity >= MAX_CAPACITY {
+                    return None;
+                }
+                capacity = (capacity * 2).min(MAX_CAPACITY);
+            }
         }
-        let count = returned as usize;
-        if count < capacity {
-            return Some(pids[..count].iter().any(|pid| *pid > 0 && *pid != pgid));
-        }
-        // A full buffer may be truncated; grow within a fixed bound or report unproven.
-        if capacity >= MAX_CAPACITY {
-            return None;
-        }
-        capacity = (capacity * 2).min(MAX_CAPACITY);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn clear_errno() {
+    // SAFETY: `__error` returns this thread's errno storage.
+    unsafe {
+        *libc::__error() = 0;
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn current_errno() -> i32 {
+    // SAFETY: `__error` returns this thread's errno storage.
+    unsafe { *libc::__error() }
+}
+
+/// Interpret one `proc_listpgrppids` call. `0` is ambiguous between an empty group and an
+/// error that set `errno`, and a full buffer may have truncated members.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MemberScan {
+    Complete(bool),
+    Full,
+    Failed,
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn classify_member_scan(
+    returned: i32,
+    capacity: usize,
+    errno: i32,
+    pids: &[i32],
+    pgid: i32,
+) -> MemberScan {
+    if returned < 0 {
+        return MemberScan::Failed;
+    }
+    if returned == 0 {
+        return if errno == 0 {
+            MemberScan::Complete(false)
+        } else {
+            MemberScan::Failed
+        };
+    }
+    let count = returned as usize;
+    let has_member = |limit: usize| {
+        pids.iter()
+            .take(limit.min(pids.len()))
+            .any(|pid| *pid > 0 && *pid != pgid)
+    };
+    if count < capacity {
+        MemberScan::Complete(has_member(count))
+    } else if has_member(capacity) {
+        MemberScan::Complete(true)
+    } else {
+        MemberScan::Full
     }
 }
 
@@ -389,6 +447,58 @@ mod tests {
     async fn unconfirmed_wait_is_not_reported_as_exit() {
         assert!(!wait_confirmed(async { Err(Error::from(ErrorKind::Other)) }, CANCEL_GRACE).await);
         assert!(!wait_confirmed(std::future::pending(), Duration::from_millis(1)).await);
+    }
+
+    #[test]
+    fn missing_group_identity_is_unknown_membership() {
+        assert_eq!(group_has_other_members(None), None);
+        assert_eq!(group_has_other_members(Some(0)), None);
+    }
+
+    #[test]
+    fn macos_member_scan_interprets_errors_empty_and_saturation() {
+        let pgid = 42;
+        assert_eq!(
+            classify_member_scan(-1, 64, 0, &vec![0; 64], pgid),
+            MemberScan::Failed
+        );
+        assert_eq!(
+            classify_member_scan(0, 64, libc::EINVAL, &vec![0; 64], pgid),
+            MemberScan::Failed
+        );
+        assert_eq!(
+            classify_member_scan(0, 64, 0, &vec![0; 64], pgid),
+            MemberScan::Complete(false)
+        );
+
+        let mut pids = vec![0; 64];
+        pids[0] = pgid;
+        assert_eq!(
+            classify_member_scan(1, 64, 0, &pids, pgid),
+            MemberScan::Complete(false)
+        );
+        pids[1] = 99;
+        assert_eq!(
+            classify_member_scan(2, 64, 0, &pids, pgid),
+            MemberScan::Complete(true)
+        );
+
+        let mut full = vec![0; 64];
+        full[0] = pgid;
+        assert_eq!(
+            classify_member_scan(64, 64, 0, &full, pgid),
+            MemberScan::Full
+        );
+        full[63] = 99;
+        assert_eq!(
+            classify_member_scan(64, 64, 0, &full, pgid),
+            MemberScan::Complete(true)
+        );
+        assert_eq!(
+            classify_member_scan(128, 64, 0, &full, pgid),
+            MemberScan::Complete(true),
+            "a visible non-leader proves membership even when the count exceeds the buffer"
+        );
     }
 
     #[cfg(target_os = "macos")]
