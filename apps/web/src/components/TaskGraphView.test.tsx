@@ -514,7 +514,7 @@ describe("TaskGraphView standalone columns", () => {
     expect(nodeXs(view.container).join(",")).toBe(beforeResize);
   });
 
-  it("propagates data-lod and adapts 1:1 screen-space card dimensions across macro, standard, and micro tiers", async () => {
+  it("adapts 1:1 screen-space card dimensions across zoom tiers without emitting dead data-lod state", async () => {
     const controlsRef: MutableRefObject<TaskGraphControls | null> = { current: null };
     const tasksWithCancelledSteps: SnapshotTaskSummary[] = [
       ...TASKS,
@@ -535,7 +535,7 @@ describe("TaskGraphView standalone columns", () => {
     const node = view.container.querySelector<HTMLElement>(".atlas-node")!;
     const stdWidth = node.style.width;
     const stdHeight = node.style.height;
-    expect(stage.getAttribute("data-lod")).toBe("standard");
+    expect(stage.hasAttribute("data-lod")).toBe(false);
     expect(world.style.transform).toContain("scale(");
 
     // Zoom in past 1.25 -> stays standard with fixed card geometry (no Micro resizing)
@@ -545,7 +545,7 @@ describe("TaskGraphView standalone columns", () => {
       controlsRef.current?.zoomIn();
     });
     await settle(30);
-    expect(stage.getAttribute("data-lod")).toBe("standard");
+    expect(stage.hasAttribute("data-lod")).toBe(false);
     expect(node.style.width).toBe(stdWidth);
     expect(node.style.height).toBe(stdHeight);
 
@@ -558,16 +558,16 @@ describe("TaskGraphView standalone columns", () => {
     // Reset to 1.0 -> standard
     act(() => controlsRef.current?.resetZoom());
     await settle(30);
-    expect(stage.getAttribute("data-lod")).toBe("standard");
+    expect(stage.hasAttribute("data-lod")).toBe(false);
 
-    // Zoom out past 0.48 -> macro (fixed card geometry, Macro-only LOD)
+    // Zoom out keeps fixed card geometry; low-zoom styling remains data-driven.
     act(() => {
       for (let i = 0; i < 6; i += 1) {
         controlsRef.current?.zoomOut();
       }
     });
     await settle(30);
-    expect(stage.getAttribute("data-lod")).toBe("macro");
+    expect(stage.hasAttribute("data-lod")).toBe(false);
     expect(node.style.width).toBe(stdWidth);
     expect(node.style.height).toBe(stdHeight);
   });

@@ -27,6 +27,7 @@ import { PromptPreview } from "./PromptPreview";
 import { PromptScopeTree } from "./PromptScopeTree";
 import type { PromptSelection, ScopeTarget } from "./PromptScopeTree";
 import { Dialog } from "../../shared/ui/Dialog";
+import { useInlineConfirmation } from "../../shared/ui/useInlineConfirmation";
 
 export interface PromptsModalProps {
   readonly refreshRevision?: number;
@@ -65,8 +66,15 @@ export function PromptsModal({
   /** In-memory unsaved drafts keyed by Prompt ID; never persisted to Web Storage. */
   const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => new Map());
   /** Inline guard shown when closing the modal with unsaved drafts. */
-  const [confirmDiscardClose, setConfirmDiscardClose] = useState(false);
-  const keepEditingRef = useRef<HTMLButtonElement | null>(null);
+  const {
+    value: pendingDiscardClose,
+    cancelRef: keepEditingRef,
+    open: openDiscardConfirm,
+    cancel: cancelDiscardConfirm,
+    close: closeDiscardConfirm,
+    onKeyDown: discardConfirmKeyDown,
+  } = useInlineConfirmation<true>();
+  const confirmDiscardClose = pendingDiscardClose !== null;
 
   const setSelection = useCallback((next: PromptSelection | null): void => {
     // Re-selecting the current scope is not a new selection: it must not reload the
@@ -96,11 +104,13 @@ export function PromptsModal({
 
   const requestClose = useCallback((): void => {
     if (draftsSizeRef.current > 0) {
-      setConfirmDiscardClose(true);
+      const active = document.activeElement;
+      const trigger = active instanceof HTMLElement && active !== document.body ? active : closeRef.current;
+      openDiscardConfirm(true, trigger);
       return;
     }
     onClose();
-  }, [onClose]);
+  }, [onClose, openDiscardConfirm]);
 
   /** Full Prompt text for the selected scope; `null` when the scope is unset. */
   const [record, setRecord] = useState<PromptRecord | null>(null);
@@ -256,12 +266,6 @@ export function PromptsModal({
     return () => controller.abort();
   }, [loadDetail, selection, refreshRevision]);
 
-  useEffect(() => {
-    if (confirmDiscardClose) {
-      keepEditingRef.current?.focus();
-    }
-  }, [confirmDiscardClose]);
-
   const configured = useMemo(() => summaries, [summaries]);
   const summary = selectedId === null ? null : (configured.get(selectedId) ?? null);
   const actionErrorForSelection =
@@ -401,7 +405,12 @@ export function PromptsModal({
         </header>
 
         {confirmDiscardClose ? (
-          <div className="prompts-confirm" role="alertdialog" aria-label="Unsaved Prompt changes">
+          <div
+            className="prompts-confirm"
+            role="alertdialog"
+            aria-label="Unsaved Prompt changes"
+            onKeyDown={discardConfirmKeyDown}
+          >
             <p className="prompts-confirm-text">
               Discard unsaved edits in {drafts.size} {drafts.size === 1 ? "scope" : "scopes"}?
             </p>
@@ -410,14 +419,17 @@ export function PromptsModal({
                 ref={keepEditingRef}
                 type="button"
                 className="button button-sm"
-                onClick={() => setConfirmDiscardClose(false)}
+                onClick={cancelDiscardConfirm}
               >
                 Keep editing
               </button>
               <button
                 type="button"
                 className="button button-sm button-danger"
-                onClick={onClose}
+                onClick={() => {
+                  closeDiscardConfirm();
+                  onClose();
+                }}
               >
                 Discard &amp; close
               </button>

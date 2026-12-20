@@ -25,13 +25,11 @@ import {
   ZOOM_FACTOR,
   centerOnWorldPoint,
   densityFor,
-  resolveAtlasLod,
   visibleWorldRect,
 } from "./atlas/atlasViewport";
-import type { AtlasLod } from "./atlas/atlasViewport";
 import { AtlasCompactList } from "./atlas/AtlasCompactList";
 import { cardWidthFor, projectSpatialFrames } from "./atlas/atlasProjection";
-import { computeConnectedSubgraph, NODE_HEIGHT, NODE_HEIGHT_COMPACT, NODE_WIDTH, type AtlasView } from "./workAtlasLayout";
+import { computeConnectedSubgraph, NODE_HEIGHT, NODE_HEIGHT_COMPACT, NODE_WIDTH, type AtlasEdge, type AtlasView } from "./workAtlasLayout";
 import { useAtlasFocus } from "./atlas/useAtlasFocus";
 import { useAtlasOffsets } from "./atlas/useAtlasOffsets";
 import { useAtlasPointer } from "./atlas/useAtlasPointer";
@@ -47,6 +45,8 @@ import { dependencyPeersOf } from "../model/taskDependencyHighlight";
 import { buildTaskRelationIndex, relatedTaskIds, type TaskRelationIndex } from "../model/taskRelations";
 
 const DEFAULT_METRICS = { width: NODE_WIDTH, compactHeight: NODE_HEIGHT_COMPACT, standardHeight: NODE_HEIGHT };
+const NO_EDGES: readonly AtlasEdge[] = [];
+const NO_TASKS: readonly SnapshotTaskSummary[] = [];
 
 export interface TaskGraphControls {
   getCamera: () => AtlasView;
@@ -156,7 +156,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
      in-scope set is always laid out, so a filter mutes cards in place instead
      of moving them. */
   const zeroMatch = filterActive && tasks.length === 0;
-  const layoutTasks = zeroMatch ? [] : allTasks;
+  const layoutTasks = zeroMatch ? NO_TASKS : allTasks;
   const { spatial, positions, edges, workerById } = useSpatialModel(
     layoutTasks,
     workers,
@@ -194,12 +194,12 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   }, [dynamicFrames, positions, spatial.metrics]);
 
   const matchingIds = useMemo(() => new Set(tasks.map((task) => task.id)), [tasks]);
-  const filteredOutIds =
-    filterActive
-      ? new Set(
-          layoutTasks.filter((task) => !matchingIds.has(task.id)).map((task) => task.id),
-        )
-      : null;
+  const filteredOutIds = useMemo(
+    () => filterActive
+      ? new Set(layoutTasks.filter((task) => !matchingIds.has(task.id)).map((task) => task.id))
+      : null,
+    [filterActive, layoutTasks, matchingIds],
+  );
   const overlayOpen = useWorkspaceStore(state => !!state.surface && !["chat", "documents", "inbox"].includes(state.surface.kind));
   const [keyboardTask, setKeyboardTask] = useState<string | null>(null);
   const { hoveredTaskId, setHoveredTaskId, subgraph } = useAtlasFocus(edges, selectedTaskId, keyboardTask);
@@ -267,14 +267,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     standaloneMeasureKeyRef.current = key;
     setLayoutSize({ width, height: element.clientHeight });
   }, [layoutTasks.length, scopeKey, viewport.width]);
-
-  const [lod, setLod] = useState<AtlasLod>(() => resolveAtlasLod(view.scale, "standard"));
-  useEffect(() => {
-    setLod((current) => {
-      const next = resolveAtlasLod(view.scale, current);
-      return next === current ? current : next;
-    });
-  }, [view.scale]);
 
   const pointer = useAtlasPointer({
     stageRef,
@@ -494,7 +486,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     ...spatial.standalone,
     ...spatial.groups.filter(group => group.ended).flatMap(group => group.tasks),
   ] : [], [narrow, spatial]);
-  const onSelectTask = (id: string) => {
+  const onSelectTask = useCallback((id: string) => {
     if (narrow) {
       selectTask(id, compactTasks.filter(t => !filteredOutIds?.has(t.id)).map(t => t.id));
       return;
@@ -506,44 +498,52 @@ export function TaskGraphView(props: TaskGraphViewProps) {
       return left.y - right.y || left.x - right.x;
     }).map(node => node.task.id);
     selectTask(id, order);
-  };
+  }, [compactTasks, filteredOutIds, narrow, positions, selectTask, spatial.nodes]);
+  const onReveal = useCallback((dx: number, dy: number) => setView(previous => ({
+    ...previous, panX: previous.panX + dx, panY: previous.panY + dy,
+  })), [setView]);
   const viewWorld = visibleWorldRect(view, viewport);
   const density = spatial.metrics ? tileDensity(view.scale, spatial.metrics) : densityFor(view.scale);
   const empty = layoutTasks.length === 0;
+  const edgesForModel = useMemo(() => tiled ? NO_EDGES : edges, [tiled, edges]);
+  const model = useMemo(() => ({
+    layout: { nodes: spatial.nodes, width: dynamicFrames.width, height: dynamicFrames.height },
+    positions,
+    edges: edgesForModel,
+    cardMetrics: spatial.metrics,
+    workerById,
+    density,
+    filteredOutIds,
+    relationTaskIds: relatedIds,
+    selectedTaskId,
+  }), [
+    spatial.nodes, dynamicFrames.width, dynamicFrames.height, positions, edgesForModel,
+    spatial.metrics, workerById, density, filteredOutIds, relatedIds, selectedTaskId,
+  ]);
+  const focus = useMemo(() => ({
+    overlayOpen,
+    selectedTaskId,
+    hoveredTaskId,
+    subgraph: activeSubgraph,
+    onHover: setHoveredTaskId,
+    onKeyboardTask: setKeyboardTask,
+    onReveal,
+    onZoom: zoomToCard,
+    zoomedId,
+    onFit: fit,
+    onSelectTask,
+  }), [
+    overlayOpen, selectedTaskId, hoveredTaskId, activeSubgraph, setHoveredTaskId,
+    onReveal, zoomToCard, zoomedId, fit, onSelectTask,
+  ]);
 
   return (
     <div className="atlas-board">
       <AtlasCanvas
         stageRef={stageRef}
-        frame={{ view, panning: pointer.panning, animating, lod }}
-        model={{
-          layout: {
-            nodes: spatial.nodes,
-            width: dynamicFrames.width,
-            height: dynamicFrames.height,
-          },
-          positions,
-          edges: tiled ? [] : edges,
-          cardMetrics: spatial.metrics,
-          workerById,
-          density,
-          filteredOutIds,
-          relationTaskIds: relatedIds,
-          selectedTaskId,
-        }}
-        focus={{
-          overlayOpen,
-          selectedTaskId,
-          hoveredTaskId,
-          subgraph: activeSubgraph,
-          onHover: setHoveredTaskId,
-          onKeyboardTask: setKeyboardTask,
-          onReveal: (dx, dy) => setView(previous => ({ ...previous, panX: previous.panX + dx, panY: previous.panY + dy })),
-          onZoom: zoomToCard,
-          zoomedId,
-          onFit: fit,
-          onSelectTask,
-        }}
+        frame={{ view, panning: pointer.panning, animating }}
+        model={model}
+        focus={focus}
         interaction={{
           draggingTaskId: pointer.nodeDragId,
           onPointerDown: pointer.handlePointerDown,

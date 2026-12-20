@@ -19,11 +19,6 @@ import { SpaceChatWorkbench } from "./chat/SpaceChatWorkbench";
 
 afterEach(cleanup);
 
-const SPACES = [
-  { id: "general", name: "General", taskCount: 1 },
-  { id: "myrlet", name: "Myrlet", taskCount: 2 },
-];
-
 describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space Chat)", () => {
   it("shows readable @handle on TaskCard when present", () => {
     const task = makeSnapshot("t-handle", { title: "Review PR", status: "running", handle: "ui-review" });
@@ -151,6 +146,7 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
     expect(view.getByText(/@all is disabled/i)).toBeTruthy();
 
     fireEvent.change(textarea, { target: { value: "@ui-review please check dark mode" } });
+    expect(view.getByText(/1\/5 mentions · May wake Tasks/)).toBeTruthy();
     fireEvent.click(view.getByText("Send"));
 
     await waitFor(() => expect(postSpaceMessage).toHaveBeenCalledWith(
@@ -184,7 +180,7 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
     expect(onOpenInboxForTask).toHaveBeenCalledWith("t-inbox");
   });
 
-  it("lists and pauses/resumes standalone Schedules in SchedulesModal", async () => {
+  it("monitors standalone Schedules read-only and points authoring to the CLI/Owner Agent", async () => {
     const sched = {
       id: "sched-1",
       name: "Nightly audit",
@@ -196,27 +192,32 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
       updatedAtMs: 1_700_000_000_000,
       definition: { title: "Audit", prompt: "Check logs", spaceId: "myrlet" },
     };
-    const updateSchedule = vi.fn().mockResolvedValue({ ...sched, enabled: false });
     const client = {
       listSchedules: vi.fn().mockResolvedValue({ schedules: [sched] }),
-      listRoles: vi.fn().mockResolvedValue({ roles: [] }),
-      updateSchedule,
-      createSchedule: vi.fn(),
-      deleteSchedule: vi.fn(),
     } as unknown as HubClient;
+    const copy = vi.fn();
 
     const view = render(
       <SchedulesModal
         clientRef={{ current: client }}
-        spaces={SPACES}
-        canManage
         onClose={vi.fn()}
+        onCopyText={copy}
       />,
     );
 
     await waitFor(() => expect(view.getAllByText("Nightly audit").length).toBeGreaterThan(0));
-    fireEvent.click(view.getByText("Pause"));
-    await waitFor(() => expect(updateSchedule).toHaveBeenCalledWith("sched-1", { enabled: false }, expect.any(String)));
+    expect(view.getByText(/Read-only monitoring/)).toBeTruthy();
+    expect(document.querySelector("select")).toBeNull();
+    expect(view.queryByRole("button", { name: /New Schedule|Create Schedule|Pause|Resume|Delete/ })).toBeNull();
+    expect(document.body.textContent).toContain(
+      "myrlet update schedule:sched-1 --schedule-enabled false",
+    );
+    expect(document.body.textContent).toContain("myrlet delete schedule:sched-1");
+    fireEvent.click(view.getByRole("button", { name: "Copy Schedule commands" }));
+    expect(copy).toHaveBeenCalledWith(
+      "Schedule commands",
+      "myrlet update schedule:sched-1 --schedule-enabled false\nmyrlet delete schedule:sched-1",
+    );
   });
 });
 

@@ -191,7 +191,7 @@ describe("Atlas Task card information allocation", () => {
     expect(view.getByText("1.2M · 43%")).toBeTruthy();
   });
 
-  it("adds real metrics and a step note as a live card gains room, and removes them on zoom out", () => {
+  it("adds real metrics and a step note as a live card gains room, and removes them at overview density", () => {
     const task = makeSnapshot("run", {
       status: "running", workerOnline: true, activityCount: 1228,
       rounds: emptyRoundStats({ observed: 3, current: 3, activeMs: 120000, knownSteps: 13, completedSteps: 11 }),
@@ -200,19 +200,21 @@ describe("Atlas Task card information allocation", () => {
       focus: "Verify", note: "Run the targeted checks", additional: 0,
       remaining: [{ index: 4, title: "Publish report", status: "pending" as const, estimateMin: 8 }] };
     const presentation = selectTaskPresentation(task, { roundsById: new Map([[task.id, plan]]) });
-    const card = (zoom: number) => <TaskCard density={densityFor(zoom)} presentation={presentation} />;
-    const view = render(card(1));
+    const card = (density: "compact" | "regular" | "detail" | "expanded") =>
+      <TaskCard density={density} presentation={presentation} />;
+    // The By Worker live card uses `detail`; Topology uses `regular` through 115%.
+    const view = render(<TaskCard density={densityFor(1)} presentation={presentation} />);
     expect(view.container.querySelector(".triage-metrics")).toBeNull();
-    view.rerender(card(1.15));
+    view.rerender(card("detail"));
     expect(textOf(view.container, ".triage-metrics")).toContain("1,228 events");
     expect(textOf(view.container, ".triage-metrics")).toContain("2m");
     expect(view.queryByText(plan.note)).toBeNull();
     expect(textOf(view.container, ".triage-metrics")).toContain("11/13 total");
-    view.rerender(card(1.5));
+    view.rerender(<TaskCard density={densityFor(1.2)} presentation={presentation} />);
     expect(view.getByText(plan.note)).toBeTruthy();
     expect(view.getByTitle("Pending · Publish report").textContent).toContain("Est. 8m");
     expect(textOf(view.container, ".triage-line")).toContain("2/4 steps");
-    view.rerender(card(.6));
+    view.rerender(card("regular"));
     expect(view.queryByText("Publish report")).toBeNull();
     expect(view.queryByText(plan.note)).toBeNull();
     expect(textOf(view.container, ".triage-focus")).toBe("Verify");
@@ -685,8 +687,8 @@ it("weights all reported steps and refuses partial or invalid estimates", () => 
   expect(weightedPlan([{ ...steps[0], estimateMin: 0 }], 1)).toBeUndefined();
 });
 
-it("switches overview and open-round detail only outside the balanced zoom range", () => {
-  expect([.5, .549, .55, 1, 1.15, 1.151, 1.3].map(densityFor)).toEqual([
-    "compact", "compact", "regular", "regular", "detail", "expanded", "expanded",
+it("uses compact below 55%, regular through 115%, and expanded above 115%", () => {
+  expect([.5, .549, .55, 1, 1.1, 1.15, 1.151, 1.3].map(densityFor)).toEqual([
+    "compact", "compact", "regular", "regular", "regular", "regular", "expanded", "expanded",
   ]);
 });

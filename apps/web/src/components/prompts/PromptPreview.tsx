@@ -14,6 +14,7 @@ import { Copy, FileText, Folder, Globe, Pencil, Server, Trash2 } from "lucide-re
 import type { PromptRecord, PromptSummary } from "../../api/types";
 import { formatRelativeTime } from "../../format";
 import type { PromptSelection } from "./PromptScopeTree";
+import { useInlineConfirmation } from "../../shared/ui/useInlineConfirmation";
 
 const ResultMarkdown = lazy(() => import("../ResultMarkdown"));
 
@@ -110,14 +111,21 @@ export function PromptPreview(props: PromptPreviewProps) {
 
   const [editing, setEditing] = useState(unsavedDraft !== undefined);
   const [draft, setDraft] = useState(unsavedDraft ?? "");
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const editTrigger = useRef<HTMLButtonElement | null>(null);
   const restoreTrigger = useRef(false);
-  const cancelDeleteRef = useRef<HTMLButtonElement | null>(null);
+  const {
+    value: pendingDelete,
+    cancelRef: cancelDeleteRef,
+    open: openDeleteConfirm,
+    cancel: cancelDeleteConfirm,
+    close: closeDeleteConfirm,
+    onKeyDown: deleteConfirmKeyDown,
+  } = useInlineConfirmation<true>(saving);
+  const confirmDelete = pendingDelete !== null;
 
   useEffect(() => {
-    setConfirmDelete(false);
+    closeDeleteConfirm();
     if (unsavedDraft !== undefined) {
       setDraft(unsavedDraft);
       setEditing(true);
@@ -143,12 +151,6 @@ export function PromptPreview(props: PromptPreviewProps) {
     }
   }, [editing]);
 
-  useEffect(() => {
-    if (confirmDelete) {
-      cancelDeleteRef.current?.focus();
-    }
-  }, [confirmDelete]);
-
   const draftBytes = useMemo(() => utf8ByteLength(draft), [draft]);
   const localError = editing ? validatePromptText(draft) : null;
 
@@ -168,7 +170,7 @@ export function PromptPreview(props: PromptPreviewProps) {
     if (saving) return;
     setDraft(unsavedDraft ?? record?.text ?? "");
     onDismissActionError();
-    setConfirmDelete(false);
+    closeDeleteConfirm();
     setEditing(true);
   };
 
@@ -194,7 +196,7 @@ export function PromptPreview(props: PromptPreviewProps) {
 
   const confirmRemove = async (): Promise<void> => {
     const removed = await onDelete();
-    if (removed) setConfirmDelete(false);
+    if (removed) closeDeleteConfirm();
   };
 
   return (
@@ -233,8 +235,11 @@ export function PromptPreview(props: PromptPreviewProps) {
             )}
           </div>
         </div>
-        {!editing && record && !confirmDelete ? (
-          <div className="prompts-preview-tools">
+        {!editing && record ? (
+          <div
+            className="prompts-preview-tools"
+            style={confirmDelete ? { display: "none" } : undefined}
+          >
             <button
               type="button"
               className="prompts-copy-btn"
@@ -258,10 +263,10 @@ export function PromptPreview(props: PromptPreviewProps) {
             <button
               type="button"
               className="prompts-copy-btn prompts-delete-btn"
-              onClick={() => {
+              onClick={(event) => {
                 if (saving) return;
                 onDismissActionError();
-                setConfirmDelete(true);
+                openDeleteConfirm(true, event.currentTarget);
               }}
               disabled={saving}
               title={saving ? pendingTitle : "Delete Prompt"}
@@ -341,7 +346,12 @@ export function PromptPreview(props: PromptPreviewProps) {
           </div>
         </div>
       ) : confirmDelete ? (
-        <div className="prompts-confirm" role="alertdialog" aria-label="Confirm Prompt deletion">
+        <div
+          className="prompts-confirm"
+          role="alertdialog"
+          aria-label="Confirm Prompt deletion"
+          onKeyDown={deleteConfirmKeyDown}
+        >
           <p className="prompts-confirm-text">
             Delete the Prompt for {scopePhrase(selection)}? This cannot be undone.
           </p>
@@ -350,7 +360,7 @@ export function PromptPreview(props: PromptPreviewProps) {
               ref={cancelDeleteRef}
               type="button"
               className="button button-sm"
-              onClick={() => setConfirmDelete(false)}
+              onClick={cancelDeleteConfirm}
               disabled={saving}
             >
               Cancel

@@ -611,7 +611,57 @@ describe("PromptsModal", () => {
     // Delete confirmation focuses Cancel by default (UX-014).
     fireEvent.click(screen.getByRole("button", { name: /General · general Configured/ }));
     expect(await screen.findByText("General body.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const deleteTrigger = screen.getByRole("button", { name: "Delete" });
+    fireEvent.click(deleteTrigger);
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("alertdialog", { name: "Confirm Prompt deletion" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Prompts" })).toBeTruthy();
+    expect(document.activeElement).toBe(deleteTrigger);
+  });
+
+  it("owns Escape on deletion and discard confirmations and restores focus to their openers", async () => {
+    const { hub } = storeClient([
+      record("hub", "myrlet", "# Hub\n\nBe precise."),
+      record("space:general", "general", "# General\n\nGeneral body."),
+    ]);
+    const { onClose } = renderModal(hub);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Homelab · homelab Not set/ }));
+    expect(await screen.findByText("No Prompt set")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Create Prompt" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Markdown" }), {
+      target: { value: "# Unsaved Homelab draft" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /General · general Configured/ }));
+    expect(await screen.findByText("General body.")).toBeTruthy();
+
+    const deleteTrigger = screen.getByRole("button", { name: "Delete" });
+    deleteTrigger.focus();
+    fireEvent.click(deleteTrigger);
+    expect(screen.getByRole("alertdialog", { name: "Confirm Prompt deletion" })).toBeTruthy();
+    expect(screen.queryByRole("alertdialog", { name: "Unsaved Prompt changes" })).toBeNull();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("alertdialog", { name: "Confirm Prompt deletion" })).toBeNull();
+    expect(screen.queryByRole("alertdialog", { name: "Unsaved Prompt changes" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Prompts" })).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(deleteTrigger);
+
+    fireEvent.click(deleteTrigger);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog", { name: "Confirm Prompt deletion" })).toBeNull();
+    expect(document.activeElement).toBe(deleteTrigger);
+
+    const closeTrigger = screen.getByRole("button", { name: "Close Prompts" });
+    closeTrigger.focus();
+    fireEvent.click(closeTrigger);
+    const discard = screen.getByRole("alertdialog", { name: "Unsaved Prompt changes" });
+    expect(document.activeElement).toBe(within(discard).getByRole("button", { name: "Keep editing" }));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("alertdialog", { name: "Unsaved Prompt changes" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Prompts" })).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(closeTrigger);
   });
 });

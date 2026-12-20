@@ -1,7 +1,8 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { DEFAULT_ATLAS_STORAGE_KEY, readStoredOffsets } from "../components/atlas/atlasOffsets";
+import { DEFAULT_ATLAS_STORAGE_KEY, readStoredOffsets, writeStoredOffsets } from "../components/atlas/atlasOffsets";
 import { THEME_STORAGE_KEY, useAppearance } from "./useAppearance";
+import { useVisit } from "./useVisit";
 
 afterEach(() => {
   cleanup();
@@ -65,4 +66,24 @@ it("switches appearance when local storage denies writes", () => {
   act(() => result.current.setTheme("dark"));
   expect(document.documentElement.dataset.theme).toBe("dark");
   expect(result.current.theme).toBe("dark");
+});
+
+it("persists only theme and Board offsets while visit timing stays in memory", () => {
+  localStorage.clear();
+  const setItem = vi.spyOn(Storage.prototype, "setItem");
+  const appearance = renderHook(() => useAppearance());
+  act(() => appearance.result.current.setTheme("dark"));
+  writeStoredOffsets(DEFAULT_ATLAS_STORAGE_KEY, { "task-a": { x: 12, y: -4 } });
+  const visit = renderHook(() => useVisit());
+  act(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("pagehide"));
+  });
+  expect(visit.result.current).toBeNull();
+  expect(Object.keys(localStorage).sort()).toEqual(
+    [DEFAULT_ATLAS_STORAGE_KEY, THEME_STORAGE_KEY].sort(),
+  );
+  expect(setItem.mock.calls.map(([key]) => key).sort()).toEqual(
+    [DEFAULT_ATLAS_STORAGE_KEY, THEME_STORAGE_KEY].sort(),
+  );
 });

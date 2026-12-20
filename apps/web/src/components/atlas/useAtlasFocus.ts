@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { AtlasEdge, AtlasSubgraph } from "../workAtlasLayout";
 import { computeConnectedSubgraph } from "../workAtlasLayout";
@@ -15,11 +15,11 @@ export function useAtlasFocus(
   selectedTaskId: string | null,
   keyboardTask: string | null,
 ): UseAtlasFocusResult {
-  const [hoveredTaskId, setHoveredTaskId] = useState<string | null>(null);
+  const [hoveredTaskId, setHoveredTaskIdState] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   useEffect(() => {
     if (!pending) return;
-    const timer = window.setTimeout(() => setHoveredTaskId(pending), 80);
+    const timer = window.setTimeout(() => setHoveredTaskIdState(pending), 80);
     return () => window.clearTimeout(timer);
   }, [pending]);
   const inspected = keyboardTask ?? hoveredTaskId;
@@ -28,5 +28,12 @@ export function useAtlasFocus(
     () => (focused === null ? null : computeConnectedSubgraph(focused, edges)),
     [edges, focused],
   );
-  return { hoveredTaskId: inspected, setHoveredTaskId(id) { setPending(id); if (!id) setHoveredTaskId(null); }, subgraph };
+  const setHoveredTaskId = useCallback((id: string | null) => {
+    setPending(id);
+    if (!id) setHoveredTaskIdState(null);
+  }, []);
+  return useMemo(
+    () => ({ hoveredTaskId: inspected, setHoveredTaskId, subgraph }),
+    [inspected, setHoveredTaskId, subgraph],
+  );
 }

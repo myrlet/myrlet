@@ -113,4 +113,21 @@ describe("SpacesPanel", () => {
     expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
   });
+
+  it("cancels delete confirmation on Escape and restores focus to the Delete trigger", async () => {
+    const client = makeClient([makeSpace("general", "General"), makeSpace("ops", "Ops")]);
+    render(<SpacesPanel open canManage client={client} onClose={vi.fn()} />);
+    await screen.findByText("Ops");
+    const row = screen.getByText("Ops").closest("li")!;
+    const trigger = within(row).getByRole("button", { name: "Delete" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.keyDown(cancel, { key: "Escape" });
+    expect(screen.queryByRole("group", { name: "Confirm delete ops" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Spaces" })).toBeTruthy();
+    expect(document.activeElement).toBe(trigger);
+    expect(client.deleteSpace).not.toHaveBeenCalled();
+  });
 });

@@ -1128,33 +1128,6 @@ export interface ScheduleListResponse {
   schedules: ScheduleRecord[];
 }
 
-export interface CreateScheduleRequest {
-  name: string;
-  definition: {
-    title: string;
-    prompt: string;
-    spaceId?: SpaceId;
-    role?: string;
-    handle?: string;
-    tags?: string[];
-  };
-  nextTriggerAtMs: number | null;
-  repeatEverySeconds?: number | null;
-  enabled?: boolean;
-}
-
-export interface UpdateScheduleRequest {
-  name?: string;
-  enabled?: boolean;
-  nextTriggerAtMs?: number | null;
-  repeatEverySeconds?: number | null;
-}
-
-export interface DeleteScheduleResponse {
-  id: string;
-  removed: true;
-}
-
 /* --------------------------------------------------------------------- */
 /* Task commands                                                          */
 /* --------------------------------------------------------------------- */

@@ -18,6 +18,7 @@ import { HubApiError } from "../api/http";
 import type { Space } from "../api/types";
 import { formatTimestamp } from "../format";
 import { Dialog } from "../shared/ui/Dialog";
+import { useInlineConfirmation } from "../shared/ui/useInlineConfirmation";
 
 export interface SpacesPanelProps {
   readonly open: boolean;
@@ -72,7 +73,14 @@ export function SpacesPanel({
   const [formError, setFormError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const {
+    value: confirmDeleteId,
+    cancelRef: cancelDeleteRef,
+    open: openDeleteConfirm,
+    cancel: cancelDeleteConfirm,
+    close: closeDeleteConfirm,
+    onKeyDown: deleteConfirmKeyDown,
+  } = useInlineConfirmation<string>(busy !== null);
 
   const inFlight = useRef<{ client: HubClient; again: boolean } | null>(null);
   const load = useCallback(async () => {
@@ -109,12 +117,12 @@ export function SpacesPanel({
     setFormError(null);
     setEditingId(null);
     setEditingName("");
-    setConfirmDeleteId(null);
+    closeDeleteConfirm();
     void load();
     return () => {
       inFlight.current = null;
     };
-  }, [open, load]);
+  }, [closeDeleteConfirm, open, load]);
 
   const lastRevision = useRef(revision);
   useEffect(() => {
@@ -174,7 +182,7 @@ export function SpacesPanel({
   const remove = async (spaceId: string): Promise<void> => {
     if (!client) return;
     setBusy(`delete:${spaceId}`);
-    setConfirmDeleteId(null);
+    closeDeleteConfirm();
     setFormError(null);
     try {
       await client.deleteSpace(spaceId);
@@ -377,32 +385,16 @@ export function SpacesPanel({
                   </div>
 
                   {canManage && !isEditing && (
-                    isConfirmingDelete ? (
-                      <div className="capability-row-confirm" role="group" aria-label={`Confirm delete ${space.id}`}>
-                        <button
-                          type="button"
-                          className="button button-sm"
-                          onClick={() => setConfirmDeleteId(null)}
-                          disabled={rowBusy}
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="button"
-                          className="button button-sm button-danger"
-                          onClick={() => void remove(space.id)}
-                          disabled={rowBusy}
-                        >
-                          Confirm delete
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="capability-row-confirm">
+                    <>
+                      <div
+                        className="capability-row-confirm"
+                        style={isConfirmingDelete ? { display: "none" } : undefined}
+                      >
                         <button
                           type="button"
                           className="button button-ghost"
                           onClick={() => {
-                            setConfirmDeleteId(null);
+                            closeDeleteConfirm();
                             setEditingId(space.id);
                             setEditingName(space.name);
                           }}
@@ -414,9 +406,9 @@ export function SpacesPanel({
                           <button
                             type="button"
                             className="button button-ghost"
-                            onClick={() => {
+                            onClick={(event) => {
                               setEditingId(null);
-                              setConfirmDeleteId(space.id);
+                              openDeleteConfirm(space.id, event.currentTarget);
                             }}
                             disabled={rowBusy}
                           >
@@ -424,7 +416,33 @@ export function SpacesPanel({
                           </button>
                         )}
                       </div>
-                    )
+                      {isConfirmingDelete && (
+                        <div
+                          className="capability-row-confirm"
+                          role="group"
+                          aria-label={`Confirm delete ${space.id}`}
+                          onKeyDown={deleteConfirmKeyDown}
+                        >
+                          <button
+                            ref={cancelDeleteRef}
+                            type="button"
+                            className="button button-sm"
+                            onClick={cancelDeleteConfirm}
+                            disabled={rowBusy}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            className="button button-sm button-danger"
+                            onClick={() => void remove(space.id)}
+                            disabled={rowBusy}
+                          >
+                            Confirm delete
+                          </button>
+                        </div>
+                      )}
+                    </>
                   )}
                 </li>
               );

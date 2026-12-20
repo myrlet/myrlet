@@ -1,5 +1,7 @@
 /** Position the visible layout nodes. Muted cards retain their layout slots. */
 
+import { memo } from "react";
+
 import type { WorkerRecord } from "../../api/types";
 import { AtlasTaskNode } from "./AtlasTaskNode";
 import { cardWidthFor, projectedCardHeight } from "./atlasProjection";
@@ -31,7 +33,7 @@ interface AtlasCardLayerProps {
   readonly onSelectTask: (taskId: string) => void;
 }
 
-export function AtlasCardLayer({
+export function AtlasCardLayerView({
   nodes,
   tileSize,
   summaryOnly,
@@ -87,3 +89,5 @@ export function AtlasCardLayer({
     </>
   );
 }
+
+export const AtlasCardLayer = memo(AtlasCardLayerView);

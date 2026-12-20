@@ -3,37 +3,31 @@ import type { HubClient } from "../api/client";
 import type { SpaceMessage } from "../api/types";
 import type { useSpaceFeed } from "./useSpaceFeed";
 
-const visitKey = "myrlet.lastVisitedAt";
-function lastVisit() {
-  try { return Number(localStorage.getItem(visitKey)); } catch { return 0; }
+export interface VisitInterval {
+  readonly since: number;
+  readonly until: number;
 }
-function recordVisit() {
-  try { localStorage.setItem(visitKey, String(Date.now())); } catch { /* Private browsing. */ }
-}
-function readInterval() {
-  const since = lastVisit();
-  const until = Date.now();
-  return since > 0 && until - since > 1800000 ? { since, until } : null;
-}
-export function useVisit() {
-  const [visit, setVisit] = useState(readInterval);
+
+const AWAY_DIGEST_MS = 30 * 60 * 1000;
+
+/** Visit timing is session memory only; it is never written to browser storage. */
+export function useVisit(): VisitInterval | null {
+  const [visit, setVisit] = useState<VisitInterval | null>(null);
   useEffect(() => {
+    let lastActiveAt = Date.now();
     function visibility() {
-      if (!document.hidden) {
-        const interval = readInterval();
-        if (interval) setVisit(interval);
+      const now = Date.now();
+      if (document.hidden) {
+        lastActiveAt = now;
+        return;
       }
-      recordVisit();
+      if (lastActiveAt > 0 && now - lastActiveAt > AWAY_DIGEST_MS) {
+        setVisit({ since: lastActiveAt, until: now });
+      }
+      lastActiveAt = now;
     }
-    recordVisit();
     document.addEventListener("visibilitychange", visibility);
-    window.addEventListener("pagehide", recordVisit);
-    const timer = window.setInterval(() => { if (!document.hidden) recordVisit(); }, 60000);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", visibility);
-      window.removeEventListener("pagehide", recordVisit);
-    };
+    return () => document.removeEventListener("visibilitychange", visibility);
   }, []);
   return visit;
 }
