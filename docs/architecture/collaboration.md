@@ -57,7 +57,7 @@ Key additions on `messages`:
   - `'task'`: requires both `task_id` and `sender_worker_id` (verified active claim on `task_id` inside `space_id`);
   - `'owner'`: standalone Owner-tier Worker posting to a Space (`sender_worker_id IS NOT NULL`, `task_id IS NULL`);
   - `'admin'`: Admin principal posting to a Space (`task_id IS NULL`, `sender_worker_id IS NULL`).
-- `mentions_json` and `deliveries_json` (per-mention receipt: `appended`, `skipped_finished`, `inbox`, `rate_limited`, `rejected`, plus optional `requestId`)
+- `mentions_json` and `deliveries_json` (per-mention receipt: `appended`, `skipped_finished`, `inbox`, `attention`, `rate_limited`, `rejected`, plus optional `requestId`)
 - `in_inbox` (`0 | 1`) and `visibility` (`'space' | 'inbox_only'`, default `'space'`). Consistent with [Authorization — Inbox authority](authorization.md#inbox-authority), Admin and standalone Owner posts to Space Chat remain `in_inbox = 0` and never create Inbox entries on a Worker's behalf.
 - `inbox_answers` keeps its foreign key to `messages(id)` unchanged, so `#353` one-shot decision responses work seamlessly for Task-originated `@owner` messages posted in Space Chat.
 
@@ -70,7 +70,7 @@ Mention parsing is deterministic over `@task:<id>`, `@role:<name>`, `@<handle>`,
    - `@task:<id>` names one Task; `@<handle>` names the Space's non-terminal Task with that handle. `@role:<name>` resolves to the Space's live Task belonging to that Role — only `running` and `idle` Tasks qualify, and when several qualify the most recently updated live Task wins (ties: newest `created_at_ms`, then highest `taskId`). With no qualifying live Task, the receipt is `rejected`.
    - If a resolved Task is `finished`, `failed`, or `cancelled`, records `skipped_finished` without failing the post.
    - If the target is live (`starting`, `running`, `idle`, `closing`), applies a lightweight anti-ping-pong rate guard and forwards through the existing `control_relay` `append` path — waking the live Task and starting its next Round when it is idle — with deterministic `requestId = chat_<msg_id>_<target_id>` and a Hub-verified provenance header (`[from task:<id> (@<handle>)]`).
-3. **`@owner` / `@admin` (Inbox projection):** Sets `in_inbox = 1` on the same row. Preserves [#326](https://github.com/myrlet/myrlet/issues/326) (no automatic Owner process wake-up) and [#353](https://github.com/myrlet/myrlet/issues/353) (no threaded Inbox chat; optional one-shot decision/answer).
+3. **`@owner` / `@admin` (Owner attention / Inbox projection):** For a Task sender, sets `in_inbox = 1` on the same row with delivery outcome `inbox`. A standalone Admin or Owner-tier post keeps `in_inbox = 0` and records outcome `attention` as a global Owner attention signal rather than `rejected`; the committed row still surfaces through Owner attention polling and the existing `inbox.changed` SSE hint. Preserves [#326](https://github.com/myrlet/myrlet/issues/326) (no automatic Owner process wake-up) and [#353](https://github.com/myrlet/myrlet/issues/353) (no threaded Inbox chat; optional one-shot decision/answer).
 
 ### Guardrails and Owner Context Reduction
 

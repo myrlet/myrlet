@@ -46,7 +46,7 @@ webhook events.
 | `task.failed` | A Task settles abnormally (`terminated`) and enters terminal `failed`, through either the settlement or the confirming Finish report. | `taskId` |
 | `inbox.decision_created` | An Inbox-visible message carrying a decision is committed. | `messageId`, `taskId`, `senderWorkerId`, `intent` (`"decision"`) |
 | `inbox.message_created` | Any new Inbox-visible message is committed: `POST /v1/inbox`, or a Space Chat message that enters the Inbox. | `messageId`, `taskId`, `senderWorkerId`, `intent` (`"decision"` or `"notice"`) |
-| `chat.owner_mentioned` | A Task's Space Chat message explicitly mentions `@owner` or `@admin` (the mention also enters the Inbox). | `messageId`, `spaceId`, `senderKind`, `senderWorkerId`, `taskId`, `intent` |
+| `chat.owner_mentioned` | A Space Chat message explicitly mentions `@owner` or `@admin` (a Task sender's mention also enters the Inbox; a standalone Owner/Admin mention records the `attention` outcome). | `messageId`, `spaceId`, `senderKind`, `senderWorkerId`, `taskId`, `intent` |
 | `worker.offline` | A Worker's current connection ends without a replacement connection. A graceful Hub shutdown disconnects Workers without raising it. | `workerId` |
 | `worker.pending_approval` | Pairing stores a Worker requiring Admin approval. | `workerId` |
 | `webhook.test` | An Admin runs the explicit connectivity test for one webhook. | `{}` |

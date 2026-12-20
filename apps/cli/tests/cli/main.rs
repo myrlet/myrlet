@@ -16,6 +16,7 @@ mod grammar;
 mod inbox;
 mod local;
 mod mcp;
+mod owner;
 mod password_pty;
 mod prompts;
 mod prune;

@@ -29,22 +29,29 @@ pub async fn snapshot(
 ) -> Result<Response, ApiError> {
     auth::require_global_reader(&state, &headers).await?;
     crate::http::read_page(&state, async {
-        let mut snapshot = state
-            .store
-            .list_snapshot(
-                state.online_map(),
-                state.metrics.all(),
-                SNAPSHOT_MAX_TASKS,
-                now_ms(),
-            )
-            .await?;
-        let freshness = crate::http::freshness::TaskFreshness::capture(&state);
-        for task in &mut snapshot.tasks {
-            freshness.apply_summary(task);
-        }
+        let snapshot = snapshot_read(&state).await?;
         Ok(Json(snapshot).into_response())
     })
     .await
+}
+
+/// Read the same bounded Global Snapshot projection the HTTP route serves, including
+/// current-connection freshness, for in-process Remote MCP tools.
+pub(crate) async fn snapshot_read(state: &HubState) -> Result<protocol::GlobalSnapshot, ApiError> {
+    let mut snapshot = state
+        .store
+        .list_snapshot(
+            state.online_map(),
+            state.metrics.all(),
+            SNAPSHOT_MAX_TASKS,
+            now_ms(),
+        )
+        .await?;
+    let freshness = crate::http::freshness::TaskFreshness::capture(state);
+    for task in &mut snapshot.tasks {
+        freshness.apply_summary(task);
+    }
+    Ok(snapshot)
 }
 
 /// Optionally replay from `after_event` before continuing live. Without it, subscribe to

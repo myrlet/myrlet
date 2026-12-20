@@ -62,6 +62,7 @@ pub(super) async fn call(
         McpTool::Stats => observe::stats(state, parse_arguments(arguments)).await,
         McpTool::ListWorkers => observe::list_workers(state, parse_arguments(arguments)).await,
         McpTool::ListRoles => observe::list_roles(state, parse_arguments(arguments)).await,
+        McpTool::OwnerBrief => observe::owner_brief(state, parse_arguments(arguments)).await,
         McpTool::Search => search::search(state, parse_arguments(arguments)).await,
         _ => return Err(CallError::UnknownTool(name.to_owned())),
     };

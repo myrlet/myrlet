@@ -332,6 +332,19 @@ enum Verb {
         #[command(subcommand)]
         command: ChatVerb,
     },
+    /// Owner coordination primitives
+    ///
+    /// `owner brief` prints one compact cross-Space operational snapshot for an Owner
+    /// Agent: connected and offline Workers with slot usage, operational Tasks grouped by
+    /// Space, pending unanswered Inbox decisions, recent `@owner`/`@admin` Space Chat
+    /// messages, and pointers to each Space's `doc:space:<id>:memory` and
+    /// `doc:space:<id>:board`.
+    ///
+    /// Credential: Owner or Admin.
+    Owner {
+        #[command(subcommand)]
+        command: OwnerVerb,
+    },
     /// Test outbound webhook connectivity
     ///
     /// webhook test <id> sends one signed `webhook.test` event to the configured webhook
@@ -846,6 +859,18 @@ enum ChatVerb {
 }
 
 #[derive(Subcommand)]
+enum OwnerVerb {
+    /// Print one compact cross-Space operational brief
+    ///
+    /// Credential: Owner or Admin.
+    Brief {
+        /// Resume scanning older Inbox rows from a previous brief's pendingInboxDecisionsNextCursor
+        #[arg(long, value_name = "CURSOR", value_parser = inbox_cursor)]
+        inbox_cursor: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
 enum WebhookVerb {
     /// Send one `webhook.test` event to the configured webhook and report the outcome
     ///
@@ -897,6 +922,12 @@ fn direction(raw: &str) -> Option<TaskTreeDirection> {
         "descendants" => Some(TaskTreeDirection::Descendants),
         _ => None,
     }
+}
+
+fn inbox_cursor(raw: &str) -> Result<String, String> {
+    protocol::InboxCursor::decode(raw)
+        .map(|cursor| cursor.encode())
+        .ok_or_else(|| "inbox cursor must be a previously returned Inbox cursor".to_owned())
 }
 
 fn completion_shell(raw: &str) -> Option<CompletionShell> {

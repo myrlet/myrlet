@@ -38,6 +38,7 @@ const COMMANDS: &[&str] = &[
     "append",
     "answer",
     "chat",
+    "owner",
     "pause",
     "close",
     "watch",

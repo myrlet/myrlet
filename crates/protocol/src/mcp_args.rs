@@ -579,6 +579,26 @@ pub struct EmptyArgs {}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
+pub struct OwnerBriefArgs {
+    pub inbox_cursor: Option<String>,
+}
+
+impl OwnerBriefArgs {
+    /// Validate and decode the optional continuation cursor for older Inbox scanning.
+    pub fn into_cursor(self) -> Result<Option<InboxCursor>, String> {
+        self.inbox_cursor
+            .map(|raw| {
+                InboxCursor::decode(&raw).ok_or_else(|| {
+                    "inbox_cursor must be a valid Inbox cursor returned by a previous owner brief"
+                        .to_owned()
+                })
+            })
+            .transpose()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct ClaimTaskArgs {
     pub task_id: Option<TaskId>,
     pub slot_id: Option<String>,
