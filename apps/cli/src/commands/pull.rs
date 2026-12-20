@@ -202,6 +202,11 @@ pub(super) async fn claim(
         .map_err(|error| CliError::Runtime(error.to_string()))?;
     if inserted {
         begin_round(&store, &reporter, &response.task_id).await?;
+    } else {
+        // A previous claim may have persisted the local record and Round 1 but failed
+        // before the Hub acknowledged Begin. Replaying the claim must drain that pending
+        // lifecycle head before reporting success so progress/finish remain usable.
+        flush_lifecycle(&store, &reporter, &response.task_id).await?;
     }
     let _ = task_dir_text;
     Ok(Some(response))
@@ -600,20 +605,16 @@ pub(super) async fn execute_local_direct<W: Write>(
             let (home, _) = setup(env)?;
             let store = open_store(&home)?;
             let record = local_record(&store, &task_id)?;
-            match read_result(&record.result_path()) {
-                LocalResult::Unreadable => {
-                    return Err(CliError::Runtime(
-                        "result.md could not be read safely; preserve the Hub copy".to_owned(),
-                    ))
-                }
-                _ => LocalReply {
-                    operation: "result_check".to_owned(),
-                    task_id: task_id.to_string(),
-                    local_receipt: true,
-                    hub_confirmed: None,
-                    outcome: "result.md is readable".to_owned(),
-                    ..LocalReply::rejected_unknown("")
-                },
+            let local = read_result(&record.result_path());
+            LocalReply {
+                operation: "result_check".to_owned(),
+                task_id: task_id.to_string(),
+                local_receipt: true,
+                hub_confirmed: None,
+                outcome: "advisory only; warnings never block sync or finish".to_owned(),
+                warnings: execution::check_markdown(&local),
+                local_sha256: execution::local_result_text(&local).map(protocol::result_sha256),
+                ..LocalReply::rejected_unknown("")
             }
         }
         LocalCommand::Attach { task_id, path } => {

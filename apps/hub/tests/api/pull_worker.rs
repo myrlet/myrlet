@@ -642,6 +642,51 @@ async fn a_rotated_credential_cannot_commit_an_in_flight_direct_worker_write() {
 }
 
 #[tokio::test]
+async fn a_rotated_credential_cannot_use_an_in_flight_remote_mcp_request() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let hub = start_mcp(McpMode::Full).await;
+    let (worker_id, old_credential) = hub.pair().await;
+    hub.approve(&worker_id).await;
+
+    // Authenticate the old Worker credential, then hold the JSON-RPC body until after
+    // Admin rotation. The post-body credential recheck must still reject it with 401.
+    let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).to_string();
+    let address = hub.base.strip_prefix("http://").unwrap().to_owned();
+    let mut stream = tokio::net::TcpStream::connect(&address).await.unwrap();
+    let headers = format!(
+        "POST /mcp HTTP/1.1\r\n\
+         Host: {address}\r\n\
+         Authorization: Bearer {old_credential}\r\n\
+         Content-Type: application/json\r\n\
+         Content-Length: {}\r\n\
+         Connection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(headers.as_bytes()).await.unwrap();
+    stream.flush().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    let rotated = hub
+        .post_admin(&format!("/v1/workers/{worker_id}/rotate"), None, None)
+        .await;
+    assert_eq!(rotated.0, 200, "{}", rotated.1);
+
+    stream.write_all(body.as_bytes()).await.unwrap();
+    stream.flush().await.unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.unwrap();
+    assert!(
+        response.starts_with("HTTP/1.1 401"),
+        "rotated credential must be rejected before MCP dispatch: {response}"
+    );
+    assert!(
+        !response.contains("tools/list") && !response.contains("myrlet_claim_task"),
+        "no Worker MCP tool catalog may be returned after rotation: {response}"
+    );
+}
+
+#[tokio::test]
 async fn a_repaired_pending_worker_cannot_use_a_claim_over_http_until_approved() {
     let hub = start().await;
     let (worker_id, credential) = hub.pair().await;

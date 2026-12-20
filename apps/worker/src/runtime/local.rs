@@ -9,7 +9,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
 
-use execution::{read_result, LocalResult, LocalTaskRecord};
+use execution::{check_markdown, local_result_text, read_result, LocalTaskRecord};
 use protocol::{encode_reply, result_sha256, LocalCommand, LocalReply, ResultComparison, TaskId};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
@@ -159,7 +159,7 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
             let local = read_result(&record.result_path());
             let warnings = check_markdown(&local);
             LocalReply {
-                local_sha256: local_text(&local).map(result_sha256),
+                local_sha256: local_result_text(&local).map(result_sha256),
                 warnings,
                 outcome: "advisory only; warnings never block sync or finish".into(),
                 ..LocalReply::accepted(&command, "")
@@ -280,7 +280,7 @@ async fn status(
     record: &LocalTaskRecord,
 ) -> LocalReply {
     let local = read_result(&record.result_path());
-    let local_sha = local_text(&local).map(result_sha256);
+    let local_sha = local_result_text(&local).map(result_sha256);
     let (comparison, hub_sha) = match core.hub_result_sha(&record.task_id).await {
         Ok(hub) => (compare(local_sha.as_deref(), hub.as_deref()), hub),
         Err(_) => (ResultComparison::Unknown, None),
@@ -301,32 +301,5 @@ fn compare(local: Option<&str>, hub: Option<&str>) -> ResultComparison {
         (Some(_), None) => ResultComparison::MissingRemotely,
         (None, Some(_)) => ResultComparison::MissingLocally,
         (None, None) => ResultComparison::Absent,
-    }
-}
-
-fn local_text(local: &LocalResult) -> Option<&str> {
-    match local {
-        LocalResult::Content(text) => Some(text),
-        _ => None,
-    }
-}
-
-/// Advisory Markdown feedback: never fatal, never blocks sync or Finish.
-fn check_markdown(local: &LocalResult) -> Vec<String> {
-    match local {
-        LocalResult::Unreadable => {
-            vec!["the result file could not be read safely; the Hub copy is preserved".into()]
-        }
-        LocalResult::Absent | LocalResult::Empty => Vec::new(),
-        LocalResult::Content(text) => {
-            let mut warnings = Vec::new();
-            if !text.starts_with('#') {
-                warnings.push("the result does not start with a Markdown heading".into());
-            }
-            if text.lines().count() > 5_000 {
-                warnings.push("the result is unusually long (over 5000 lines)".into());
-            }
-            warnings
-        }
     }
 }

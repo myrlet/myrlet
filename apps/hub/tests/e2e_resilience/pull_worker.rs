@@ -3,16 +3,19 @@
 
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
+use axum::response::IntoResponse;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::fixtures::{create_task, show, show_status};
 use crate::harness::{binaries, cli, enroll_and_pair, record, register_capability, start_hub};
 
-fn pull_cli(bin: &Path, home: &Path, hub_url: &str, args: &[&str]) -> Value {
-    let output = Command::new(bin)
+fn pull_cli_output(bin: &Path, home: &Path, hub_url: &str, args: &[&str]) -> std::process::Output {
+    Command::new(bin)
         .args(args)
         .env("MYRLET_HOME", home)
         .env("MYRLET_HUB_URL", hub_url)
@@ -20,7 +23,11 @@ fn pull_cli(bin: &Path, home: &Path, hub_url: &str, args: &[&str]) -> Value {
         .env_remove("MYRLET_CREDENTIAL_MODE")
         .stdin(Stdio::null())
         .output()
-        .expect("run myrlet");
+        .expect("run myrlet")
+}
+
+fn pull_cli(bin: &Path, home: &Path, hub_url: &str, args: &[&str]) -> Value {
+    let output = pull_cli_output(bin, home, hub_url, args);
     assert!(
         output.status.success(),
         "myrlet {args:?} failed: {}\nstdout: {}\nstderr: {}",
@@ -29,6 +36,94 @@ fn pull_cli(bin: &Path, home: &Path, hub_url: &str, args: &[&str]) -> Value {
         String::from_utf8_lossy(&output.stderr)
     );
     serde_json::from_slice(&output.stdout).expect("myrlet JSON stdout")
+}
+
+#[derive(Clone)]
+struct LifecycleFailureProxy {
+    hub_url: String,
+    fail_next_lifecycle: Arc<AtomicBool>,
+}
+
+/// Forward every request to the real Hub, except the next lifecycle POST, which receives
+/// an injected retryable `503` so claim retry recovery can be exercised end to end.
+async fn forward_except_first_lifecycle(
+    axum::extract::State(state): axum::extract::State<LifecycleFailureProxy>,
+    request: axum::extract::Request,
+) -> axum::response::Response {
+    let (parts, body) = request.into_parts();
+    let path = parts
+        .uri
+        .path_and_query()
+        .map(std::string::ToString::to_string)
+        .unwrap_or_else(|| "/".to_owned());
+    if parts.uri.path().ends_with("/lifecycle")
+        && state.fail_next_lifecycle.swap(false, Ordering::SeqCst)
+    {
+        return (
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(json!({
+                "error": "ServiceUnavailable",
+                "message": "injected lifecycle failure"
+            })),
+        )
+            .into_response();
+    }
+    let bytes = axum::body::to_bytes(body, usize::MAX)
+        .await
+        .unwrap_or_default();
+    let method = reqwest::Method::from_bytes(parts.method.as_str().as_bytes()).unwrap();
+    let mut builder = reqwest::Client::new().request(method, format!("{}{}", state.hub_url, path));
+    for (name, value) in &parts.headers {
+        if matches!(
+            name.as_str().to_ascii_lowercase().as_str(),
+            "authorization" | "idempotency-key" | "content-type"
+        ) {
+            if let Ok(value) = value.to_str() {
+                builder = builder.header(name.as_str(), value);
+            }
+        }
+    }
+    if !bytes.is_empty() {
+        builder = builder.body(bytes.to_vec());
+    }
+    let response = builder.send().await.expect("forward request to Hub");
+    let status = axum::http::StatusCode::from_u16(response.status().as_u16()).unwrap();
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    let bytes = response
+        .bytes()
+        .await
+        .expect("read forwarded response")
+        .to_vec();
+    let mut reply = axum::response::Response::builder()
+        .status(status)
+        .body(axum::body::Body::from(bytes))
+        .expect("forwarded response");
+    if let Some(content_type) = content_type {
+        if let Ok(value) = content_type.parse() {
+            reply.headers_mut().insert("content-type", value);
+        }
+    }
+    reply
+}
+
+async fn start_failing_lifecycle_proxy(hub_url: &str) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind proxy");
+    let address = listener.local_addr().expect("proxy address");
+    let state = LifecycleFailureProxy {
+        hub_url: hub_url.to_owned(),
+        fail_next_lifecycle: Arc::new(AtomicBool::new(true)),
+    };
+    let app = axum::Router::new()
+        .fallback(forward_except_first_lifecycle)
+        .with_state(state);
+    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve proxy") });
+    format!("http://{address}")
 }
 
 fn worker_id(home: &Path) -> String {
@@ -99,6 +194,26 @@ async fn direct_http_cli_completes_a_pull_worker_lifecycle() {
     );
     assert_eq!(reported["operation"], "progress");
     assert_eq!(reported["hubConfirmed"], true);
+
+    priv_file(
+        &task_dir.join("result.md"),
+        "plain result without heading\n",
+    );
+    let checked = pull_cli(
+        &cli_bin,
+        &worker_home,
+        &hub_url,
+        &["--json", "result", &task, "--check"],
+    );
+    assert_eq!(checked["operation"], "result_check");
+    assert_eq!(
+        checked["warnings"][0],
+        "the result does not start with a Markdown heading"
+    );
+    assert_eq!(
+        checked["localSha256"],
+        protocol::result_sha256("plain result without heading\n")
+    );
 
     priv_file(&task_dir.join("result.md"), "# Direct CLI result\n");
     let synced = pull_cli(
@@ -215,6 +330,71 @@ async fn direct_http_cli_completes_a_pull_worker_lifecycle() {
 
     // Give the Hub time to persist before the guard shuts it down cleanly.
     tokio::time::sleep(Duration::from_millis(50)).await;
+    let _ = &mut hub_guard;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn direct_http_cli_claim_retry_flushes_a_failed_begin() {
+    let (hub_bin, worker_bin, cli_bin) = binaries();
+    let directory = tempfile::tempdir().expect("temp dir");
+    let hub_home = directory.path().join("hub-home");
+    let worker_home = directory.path().join("worker-home");
+    protocol::ensure_private_dir(&hub_home).expect("hub home");
+    protocol::ensure_private_dir(&worker_home).expect("worker home");
+    let (mut hub_guard, hub_url) = start_hub(&hub_bin, &hub_home).await;
+    let proxy_url = start_failing_lifecycle_proxy(&hub_url).await;
+    let admin = cli(&cli_bin, &hub_home, &hub_url);
+    register_capability(&admin, "shell");
+
+    // Pair through the proxy so the Worker credential is bound to the proxy origin.
+    let worker_cli = cli(&cli_bin, &worker_home, &proxy_url);
+    enroll_and_pair(&worker_cli, &worker_bin, &worker_home, &proxy_url);
+    admin.run(&[
+        "--json",
+        "approve",
+        &format!("worker:{}", worker_id(&worker_home)),
+    ]);
+    let task = create_task(&admin, "pull-retry-begin", "Pull retry Begin", "shell");
+
+    // The claim commits and the local record opens Round 1, but Begin receives a 503.
+    let failed = pull_cli_output(
+        &cli_bin,
+        &worker_home,
+        &proxy_url,
+        &["--json", "claim", &task, "--capability", "shell"],
+    );
+    assert!(
+        !failed.status.success(),
+        "the injected Begin failure exits nonzero"
+    );
+    assert_eq!(show_status(&show(&admin, &task)), "starting");
+
+    // Retrying the same claim must flush the persisted Begin before returning success.
+    let retried = pull_cli(
+        &cli_bin,
+        &worker_home,
+        &proxy_url,
+        &["--json", "claim", &task, "--capability", "shell"],
+    );
+    assert_eq!(retried["taskId"], task.as_str());
+    assert_eq!(show_status(&show(&admin, &task)), "running");
+
+    let task_dir = worker_home.join("worker/tasks").join(&task);
+    priv_file(
+        &task_dir.join("rounds/1/progress.json"),
+        &json!({
+            "progress": [{"index": 1, "title": "Work", "status": "done", "estimateMin": 5}]
+        })
+        .to_string(),
+    );
+    let reported = pull_cli(
+        &cli_bin,
+        &worker_home,
+        &proxy_url,
+        &["--json", "progress", &task],
+    );
+    assert_eq!(reported["operation"], "progress");
+    assert_eq!(reported["hubConfirmed"], true);
     let _ = &mut hub_guard;
 }
 
