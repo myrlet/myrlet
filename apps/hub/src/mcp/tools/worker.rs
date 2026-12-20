@@ -123,6 +123,7 @@ async fn claim_task(
             },
         };
         let (_, events) = report_lifecycle_op(
+            state.store.clone(),
             state,
             worker_id.clone(),
             response.task_id.clone(),
@@ -363,10 +364,16 @@ async fn settle_task(
             observed_at_ms: now,
             event,
         };
-        let (receipt, events) =
-            report_lifecycle_op(state, worker_id.clone(), args.task_id.clone(), report, now)
-                .await
-                .map_err(api)?;
+        let (receipt, events) = report_lifecycle_op(
+            state.store.clone(),
+            state,
+            worker_id.clone(),
+            args.task_id.clone(),
+            report,
+            now,
+        )
+        .await
+        .map_err(api)?;
         publish(state, events);
         receipts.push(receipt);
     }

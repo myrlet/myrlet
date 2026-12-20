@@ -139,8 +139,7 @@ impl Scheduler {
     async fn pass(&mut self, state: &HubState) {
         let signals = std::mem::take(&mut *signals(state));
         let released = signals.released_workers.clone();
-        let _ = self
-            .rewind_if_reordered(state, &signals.queued_changed)
+        self.rewind_if_reordered(state, &signals.queued_changed)
             .await;
         self.absorb(signals);
         self.apply_slot_releases(&released);
@@ -351,20 +350,19 @@ impl Scheduler {
     /// Restart the scan at the head of the claim order when a Task that was created,
     /// released, or reprioritized since the last pass is queued at or before the resume
     /// cursor. A Task that sorts after the cursor is reached by the ordinary continuation.
-    /// Returns whether the cursor was rewound.
-    async fn rewind_if_reordered(&mut self, state: &HubState, changed: &HashSet<TaskId>) -> bool {
+    async fn rewind_if_reordered(&mut self, state: &HubState, changed: &HashSet<TaskId>) {
         let Some(after) = self.after.clone() else {
-            return false;
+            return;
         };
         if changed.is_empty() {
-            return false;
+            return;
         }
         let ids: Vec<TaskId> = changed.iter().cloned().collect();
         let positions = match state.store.queued_positions(ids).await {
             Ok(positions) => positions,
             Err(error) => {
                 tracing::warn!(%error, "could not read changed queued Task positions");
-                return false;
+                return;
             }
         };
         if positions
@@ -372,9 +370,6 @@ impl Scheduler {
             .any(|position| claim_order_at_or_before(position, &after))
         {
             self.after = None;
-            true
-        } else {
-            false
         }
     }
 

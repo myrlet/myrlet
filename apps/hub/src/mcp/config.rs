@@ -23,7 +23,8 @@ pub struct McpOAuthConfig {
     pub issuer: String,
     /// Protected resource URL used as RFC 9728 `resource` and the metadata URL base.
     pub public_resource_url: String,
-    /// Optional expected JWT `aud`.
+    /// Optional expected JWT `aud`; strongly recommended for any shared IdP so tokens
+    /// issued for another resource cannot be substituted.
     pub audience: Option<String>,
     /// Direct JWKS URL; when absent, OIDC discovery at the issuer supplies `jwks_uri`.
     pub jwks_url: Option<String>,

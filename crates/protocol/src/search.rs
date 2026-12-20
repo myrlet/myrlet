@@ -41,7 +41,9 @@ pub struct SearchResult {
     pub id: String,
     /// The owning Space, or `null` for `hub:memory`.
     pub space_id: Option<SpaceId>,
-    /// FTS5 snippet with matched terms wrapped in `<mark>` and `</mark>`.
+    /// FTS5 snippet with matched terms wrapped in `<mark>` and `</mark>`. The surrounding
+    /// text is raw source Markdown (or HTML present in the source); renderers must treat the
+    /// whole snippet as untrusted text and escape it rather than injecting it as HTML.
     pub snippet: String,
     /// Task `updatedAtMs`, message `createdAtMs`, or Document `updatedAtMs`.
     pub timestamp_ms: i64,

@@ -1,5 +1,7 @@
 #![allow(unused_imports)]
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::extract::State;
@@ -19,27 +21,56 @@ use crate::common::{self, *};
 struct MockIdp {
     base: String,
     key: EcdsaKeyPair,
+    jwks: Value,
+    jwks_hits: Arc<AtomicUsize>,
 }
 
 #[derive(Clone)]
 struct IdpState {
     issuer: String,
+    discovery_issuer: Option<String>,
     jwks: Value,
+    jwks_hits: Arc<AtomicUsize>,
 }
 
 async fn discovery(State(state): State<IdpState>) -> Json<Value> {
     Json(json!({
-        "issuer": state.issuer,
+        "issuer": state.discovery_issuer.as_deref().unwrap_or(&state.issuer),
         "jwks_uri": format!("{}/jwks.json", state.issuer),
     }))
 }
 
 async fn serve_jwks(State(state): State<IdpState>) -> Json<Value> {
+    state.jwks_hits.fetch_add(1, Ordering::SeqCst);
     Json(state.jwks)
 }
 
 fn b64(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
+}
+
+async fn start_idp_server(
+    jwks: Value,
+    discovery_issuer: Option<String>,
+) -> (String, Arc<AtomicUsize>) {
+    let jwks_hits = Arc::new(AtomicUsize::new(0));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let base = format!("http://{address}");
+    let state = IdpState {
+        issuer: base.clone(),
+        discovery_issuer,
+        jwks,
+        jwks_hits: Arc::clone(&jwks_hits),
+    };
+    let app = Router::new()
+        .route("/.well-known/openid-configuration", get(discovery))
+        .route("/jwks.json", get(serve_jwks))
+        .with_state(state);
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (base, jwks_hits)
 }
 
 async fn mock_idp() -> MockIdp {
@@ -50,7 +81,7 @@ async fn mock_idp() -> MockIdp {
     let public = key.public_key().as_ref();
     assert_eq!(public.len(), 65);
     assert_eq!(public[0], 0x04);
-    let jwks_document = json!({"keys": [{
+    let jwks = json!({"keys": [{
         "kty": "EC",
         "crv": "P-256",
         "kid": "test-key",
@@ -59,21 +90,13 @@ async fn mock_idp() -> MockIdp {
         "x": b64(&public[1..33]),
         "y": b64(&public[33..65]),
     }]});
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let base = format!("http://{address}");
-    let state = IdpState {
-        issuer: base.clone(),
-        jwks: jwks_document,
-    };
-    let app = Router::new()
-        .route("/.well-known/openid-configuration", get(discovery))
-        .route("/jwks.json", get(serve_jwks))
-        .with_state(state);
-    tokio::spawn(async move {
-        axum::serve(listener, app).await.unwrap();
-    });
-    MockIdp { base, key }
+    let (base, jwks_hits) = start_idp_server(jwks.clone(), None).await;
+    MockIdp {
+        base,
+        key,
+        jwks,
+        jwks_hits,
+    }
 }
 
 fn now_secs() -> u64 {
@@ -103,6 +126,7 @@ fn token(idp: &MockIdp, subject: &str, email: Option<&str>) -> String {
     });
     if let Some(email) = email {
         claims["email"] = json!(email);
+        claims["email_verified"] = json!(true);
     }
     sign(
         idp,
@@ -327,7 +351,7 @@ async fn oauth_jwt_validation_against_mock_jwks() {
     assert_eq!(ping.status, 200);
     assert_eq!(ping.body["result"], json!({}));
 
-    // Allowlisted by email (case-insensitive).
+    // Allowlisted by email (case-insensitive) only when the email claim is verified.
     let by_email = token(&idp, "someone", Some("BOB@example.test"));
     assert_eq!(
         send(
@@ -340,6 +364,29 @@ async fn oauth_jwt_validation_against_mock_jwks() {
         .await
         .status,
         200
+    );
+    let unverified_email = sign(
+        &idp,
+        json!({"alg": "ES256", "kid": "test-key", "typ": "JWT"}),
+        json!({
+            "iss": idp.base,
+            "exp": now_secs() + 300,
+            "aud": "myrlet-mcp",
+            "sub": "someone",
+            "email": "bob@example.test",
+        }),
+    );
+    assert_eq!(
+        send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(&unverified_email),
+            Some(rpc(30, "ping", None))
+        )
+        .await
+        .status,
+        401
     );
 
     // Expired token.
@@ -794,9 +841,6 @@ async fn full_mode_end_to_end_with_oauth_and_docs_and_chat() {
 
 #[tokio::test]
 async fn oauth_discovery_and_jwks_refuse_redirects_and_do_not_follow_them() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
-
     let idp = mock_idp().await;
     let good = token(&idp, "alice", None);
 
@@ -904,5 +948,260 @@ async fn oauth_discovery_and_jwks_refuse_redirects_and_do_not_follow_them() {
         target_hits.load(Ordering::SeqCst),
         0,
         "the redirect target must never be requested"
+    );
+}
+
+#[tokio::test]
+async fn oauth_invalid_signature_refreshes_jwks_only_after_cooldown() {
+    let idp = mock_idp().await;
+    let hub = start_mcp(oauth_config(&idp.base, None, vec!["alice"], vec![])).await;
+    let good = token(&idp, "alice", None);
+    assert_eq!(
+        send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(&good),
+            Some(rpc(1, "ping", None))
+        )
+        .await
+        .status,
+        200
+    );
+    assert_eq!(idp.jwks_hits.load(Ordering::SeqCst), 1);
+
+    let mut sections: Vec<String> = good.split('.').map(str::to_owned).collect();
+    let mut signature = sections[2].clone().into_bytes();
+    signature[0] = if signature[0] == b'A' { b'B' } else { b'A' };
+    sections[2] = String::from_utf8(signature).unwrap();
+    let bad = sections.join(".");
+
+    // Within one second of the cached fetch no refresh is attempted.
+    assert_eq!(
+        send(&hub, "POST", "/mcp", Some(&bad), Some(rpc(2, "ping", None)))
+            .await
+            .status,
+        401
+    );
+    assert_eq!(idp.jwks_hits.load(Ordering::SeqCst), 1);
+
+    // After one second one refresh is allowed for a possibly rotated key.
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    assert_eq!(
+        send(&hub, "POST", "/mcp", Some(&bad), Some(rpc(3, "ping", None)))
+            .await
+            .status,
+        401
+    );
+    assert_eq!(idp.jwks_hits.load(Ordering::SeqCst), 2);
+
+    // Another second later the cooldown still suppresses repeated outbound fetches.
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    assert_eq!(
+        send(&hub, "POST", "/mcp", Some(&bad), Some(rpc(4, "ping", None)))
+            .await
+            .status,
+        401
+    );
+    assert_eq!(idp.jwks_hits.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn oauth_discovery_issuer_must_match_configured_issuer() {
+    let idp = mock_idp().await;
+    let (base, jwks_hits) = start_idp_server(
+        idp.jwks.clone(),
+        Some("https://wrong.example.test".to_owned()),
+    )
+    .await;
+    let hub = start_mcp(oauth_config(&base, None, vec!["alice"], vec![])).await;
+    let token = sign(
+        &idp,
+        json!({"alg": "ES256", "kid": "test-key", "typ": "JWT"}),
+        json!({
+            "iss": base,
+            "exp": now_secs() + 300,
+            "aud": "myrlet-mcp",
+            "sub": "alice",
+        }),
+    );
+    assert_eq!(
+        send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(&token),
+            Some(rpc(1, "ping", None))
+        )
+        .await
+        .status,
+        401
+    );
+    assert_eq!(
+        jwks_hits.load(Ordering::SeqCst),
+        0,
+        "a discovery issuer mismatch must not fetch JWKS"
+    );
+}
+
+#[tokio::test]
+async fn watch_attention_ends_promptly_when_the_hub_shuts_down() {
+    let hub = start_mcp(McpConfig {
+        enabled: true,
+        mode: McpMode::ReadOnly,
+        allow_admin_token: true,
+        oauth: None,
+    })
+    .await;
+    let request = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(ADMIN),
+        Some(rpc(
+            1,
+            "tools/call",
+            Some(json!({
+                "name": "myrlet_watch_attention",
+                "arguments": {"timeout_seconds": 60},
+            })),
+        )),
+    );
+    let shutdown = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        hub.state().begin_shutdown();
+    };
+    let (reply, ()) = tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::join!(request, shutdown)
+    })
+    .await
+    .expect("watch_attention must return instead of waiting out its timeout");
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(reply.body["result"]["isError"], true);
+    let text = reply.body["result"]["content"][0]["text"]
+        .as_str()
+        .expect("tool result text");
+    assert!(text.contains("shutting down"), "{text}");
+}
+
+#[tokio::test]
+async fn oauth_concurrent_invalid_tokens_reuse_a_newer_cached_jwks() {
+    let old_idp = mock_idp().await;
+    let new_idp = mock_idp().await;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let second_started = Arc::new(tokio::sync::Notify::new());
+    let release_second = Arc::new(tokio::sync::Notify::new());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let app = Router::new()
+        .route(
+            "/.well-known/openid-configuration",
+            get({
+                let base = base.clone();
+                move || {
+                    let base = base.clone();
+                    async move {
+                        Json(json!({
+                            "issuer": base,
+                            "jwks_uri": format!("{base}/jwks.json"),
+                        }))
+                    }
+                }
+            }),
+        )
+        .route(
+            "/jwks.json",
+            get({
+                let old_jwks = old_idp.jwks.clone();
+                let new_jwks = new_idp.jwks.clone();
+                let calls = Arc::clone(&calls);
+                let second_started = Arc::clone(&second_started);
+                let release_second = Arc::clone(&release_second);
+                move || {
+                    let old_jwks = old_jwks.clone();
+                    let new_jwks = new_jwks.clone();
+                    let calls = Arc::clone(&calls);
+                    let second_started = Arc::clone(&second_started);
+                    let release_second = Arc::clone(&release_second);
+                    async move {
+                        let call = calls.fetch_add(1, Ordering::SeqCst);
+                        if call == 0 {
+                            Json(old_jwks)
+                        } else {
+                            if call == 1 {
+                                second_started.notify_one();
+                                release_second.notified().await;
+                            }
+                            Json(new_jwks)
+                        }
+                    }
+                }
+            }),
+        );
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let hub = start_mcp(oauth_config(&base, None, vec!["alice"], vec![])).await;
+    let header = json!({"alg": "ES256", "kid": "test-key", "typ": "JWT"});
+    let claims = || {
+        json!({
+            "iss": base.clone(),
+            "exp": now_secs() + 300,
+            "aud": "myrlet-mcp",
+            "sub": "alice",
+        })
+    };
+    let old_token = sign(&old_idp, header.clone(), claims());
+    let new_token = sign(&new_idp, header, claims());
+
+    assert_eq!(
+        send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(&old_token),
+            Some(rpc(1, "ping", None))
+        )
+        .await
+        .status,
+        200
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+
+    let (reply_a, reply_b) = tokio::time::timeout(Duration::from_secs(5), async {
+        let request_a = send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(&new_token),
+            Some(rpc(2, "ping", None)),
+        );
+        let control = async {
+            second_started.notified().await;
+            let request_b = send(
+                &hub,
+                "POST",
+                "/mcp",
+                Some(&new_token),
+                Some(rpc(3, "ping", None)),
+            );
+            let release = async {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                release_second.notify_one();
+            };
+            let (reply_b, ()) = tokio::join!(request_b, release);
+            reply_b
+        };
+        tokio::join!(request_a, control)
+    })
+    .await
+    .expect("concurrent refresh completes");
+    assert_eq!(reply_a.status, 200, "{}", reply_a.body);
+    assert_eq!(reply_b.status, 200, "{}", reply_b.body);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2,
+        "both requests share one outbound JWKS refresh"
     );
 }

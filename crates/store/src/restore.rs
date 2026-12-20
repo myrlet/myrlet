@@ -221,7 +221,8 @@ fn open_target_chain(target: &Path) -> Result<(DirHandle, DirHandle, fs::Metadat
         })?;
         let metadata = next.metadata()?;
         if index == last_index {
-            if metadata.permissions().mode() & 0o077 != 0 {
+            let mode = metadata.permissions().mode();
+            if mode & 0o077 != 0 || mode & 0o700 != 0o700 {
                 return Err(RestoreError::InvalidTarget(
                     "the target directory must be private (mode 0700)".into(),
                 ));

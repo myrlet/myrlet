@@ -25,9 +25,15 @@ impl TargetLock {
                 "target hub.lock is not a regular file".into(),
             ));
         }
-        if metadata.permissions().mode() & 0o077 != 0 {
+        let mode = metadata.permissions().mode();
+        if mode & 0o077 != 0 {
             return Err(RestoreError::Lock(
                 "target hub.lock is accessible by group or others".into(),
+            ));
+        }
+        if mode & 0o600 != 0o600 {
+            return Err(RestoreError::Lock(
+                "target hub.lock must be readable and writable by its owner".into(),
             ));
         }
         if metadata.nlink() != 1 {

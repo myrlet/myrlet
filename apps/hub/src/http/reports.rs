@@ -137,6 +137,7 @@ pub(crate) async fn record_progress_op(
 
 /// Shared ordered lifecycle mutation used by HTTP and Remote MCP.
 pub(crate) async fn report_lifecycle_op(
+    store: Arc<HubStore>,
     state: &HubState,
     worker_id: WorkerId,
     task_id: protocol::TaskId,
@@ -144,8 +145,7 @@ pub(crate) async fn report_lifecycle_op(
     now_ms: i64,
 ) -> Result<(LifecycleReceipt, Vec<HubEventEnvelope>), ApiError> {
     let finish = matches!(request.event, LifecycleEvent::Finish);
-    let (receipt, events) = state
-        .store
+    let (receipt, events) = store
         .report_lifecycle(worker_id.clone(), task_id, request, now_ms)
         .await?;
     if finish && !receipt.duplicate {
@@ -245,11 +245,12 @@ pub async fn report_lifecycle(
         state,
         headers,
         body,
-        move |_store, worker_id, request: protocol::LifecycleReport, now_ms| {
+        move |store, worker_id, request: protocol::LifecycleReport, now_ms| {
             let lifecycle_state = lifecycle_state.clone();
             async move {
                 let task_id = ids::task_id(task_id)?;
-                report_lifecycle_op(&lifecycle_state, worker_id, task_id, request, now_ms).await
+                report_lifecycle_op(store, &lifecycle_state, worker_id, task_id, request, now_ms)
+                    .await
             }
         },
     )

@@ -278,12 +278,17 @@ pub fn validate_claims(
             .iter()
             .any(|allowed| allowed == subject)
     });
-    let allowed_email = email.as_deref().is_some_and(|email| {
-        config
-            .allowed_emails
-            .iter()
-            .any(|allowed| allowed.eq_ignore_ascii_case(email))
-    });
+    let email_verified = claims
+        .get("email_verified")
+        .and_then(Value::as_bool)
+        .is_some_and(|verified| verified);
+    let allowed_email = email_verified
+        && email.as_deref().is_some_and(|email| {
+            config
+                .allowed_emails
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(email))
+        });
     if !allowed_subject && !allowed_email {
         return Err("token subject is not allowlisted".to_owned());
     }
@@ -337,9 +342,27 @@ mod tests {
             "exp": 2_000,
             "aud": "myrlet-mcp",
             "sub": "someone",
-            "email": "BOB@example.test"
+            "email": "BOB@example.test",
+            "email_verified": true
         });
         assert!(validate_claims(&by_email, &config, 1_000).is_ok());
+        let unverified_email = json!({
+            "iss": "https://id.example.test",
+            "exp": 2_000,
+            "aud": "myrlet-mcp",
+            "sub": "someone",
+            "email": "BOB@example.test"
+        });
+        assert!(validate_claims(&unverified_email, &config, 1_000).is_err());
+        let explicitly_unverified = json!({
+            "iss": "https://id.example.test",
+            "exp": 2_000,
+            "aud": "myrlet-mcp",
+            "sub": "someone",
+            "email": "BOB@example.test",
+            "email_verified": false
+        });
+        assert!(validate_claims(&explicitly_unverified, &config, 1_000).is_err());
         let empty = McpOAuthConfig {
             allowed_subjects: Vec::new(),
             allowed_emails: Vec::new(),

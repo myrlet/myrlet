@@ -100,32 +100,51 @@ pub(crate) async fn probe(
 }
 
 /// Parse one IMF-fixdate `Date` response header (`Sun, 06 Nov 1994 08:49:37 GMT`) into
-/// Unix milliseconds. Returns `None` for any other shape.
+/// Unix milliseconds. Returns `None` for any other shape, invalid weekday, or unsafe year.
 pub(crate) fn parse_http_date_ms(raw: &str) -> Option<i64> {
-    let (_, rest) = raw.trim().split_once(", ")?;
-    let mut parts = rest.split_ascii_whitespace();
-    let day: i64 = parts.next()?.parse().ok()?;
-    let month = match parts.next()? {
-        "Jan" => 1,
-        "Feb" => 2,
-        "Mar" => 3,
-        "Apr" => 4,
-        "May" => 5,
-        "Jun" => 6,
-        "Jul" => 7,
-        "Aug" => 8,
-        "Sep" => 9,
-        "Oct" => 10,
-        "Nov" => 11,
-        "Dec" => 12,
+    const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    let (weekday, rest) = raw.trim().split_once(", ")?;
+    let weekday_index = WEEKDAYS.iter().position(|name| *name == weekday)? as i64;
+    let rest = rest.as_bytes();
+    if rest.len() != 24 {
+        return None;
+    }
+    let day = parse_fixed_digits(&rest[0..2], 2)?;
+    if rest[2] != b' ' {
+        return None;
+    }
+    let month = match &rest[3..6] {
+        b"Jan" => 1,
+        b"Feb" => 2,
+        b"Mar" => 3,
+        b"Apr" => 4,
+        b"May" => 5,
+        b"Jun" => 6,
+        b"Jul" => 7,
+        b"Aug" => 8,
+        b"Sep" => 9,
+        b"Oct" => 10,
+        b"Nov" => 11,
+        b"Dec" => 12,
         _ => return None,
     };
-    let year: i64 = parts.next()?.parse().ok()?;
-    let mut time = parts.next()?.split(':');
-    let hour: i64 = time.next()?.parse().ok()?;
-    let minute: i64 = time.next()?.parse().ok()?;
-    let second: i64 = time.next()?.parse().ok()?;
-    if time.next().is_some() || parts.next()? != "GMT" || parts.next().is_some() {
+    if rest[6] != b' ' {
+        return None;
+    }
+    let year = parse_fixed_digits(&rest[7..11], 4)?;
+    if !(1970..=9999).contains(&year) || rest[11] != b' ' {
+        return None;
+    }
+    let hour = parse_fixed_digits(&rest[12..14], 2)?;
+    if rest[14] != b':' {
+        return None;
+    }
+    let minute = parse_fixed_digits(&rest[15..17], 2)?;
+    if rest[17] != b':' {
+        return None;
+    }
+    let second = parse_fixed_digits(&rest[18..20], 2)?;
+    if &rest[20..24] != b" GMT".as_slice() {
         return None;
     }
     let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
@@ -139,25 +158,54 @@ pub(crate) fn parse_http_date_ms(raw: &str) -> Option<i64> {
     if !(1..=days_in_month).contains(&day) || hour > 23 || minute > 59 || second > 59 {
         return None;
     }
-    let seconds = days_since_epoch(year, month, day)
+    let days = days_since_epoch(year, month, day)?;
+    // Unix epoch 1970-01-01 was Thursday (index 3 when Monday is 0).
+    if (3 + days).rem_euclid(7) != weekday_index {
+        return None;
+    }
+    let seconds = days
         .checked_mul(86_400)?
         .checked_add(hour * 3_600 + minute * 60 + second)?;
     seconds.checked_mul(1_000)
 }
 
+fn parse_fixed_digits(raw: &[u8], digits: usize) -> Option<i64> {
+    if raw.len() != digits {
+        return None;
+    }
+    let mut value = 0i64;
+    for &byte in raw {
+        if !byte.is_ascii_digit() {
+            return None;
+        }
+        value = value.checked_mul(10)?.checked_add(i64::from(byte - b'0'))?;
+    }
+    Some(value)
+}
+
 /// Days from the Unix epoch to one proleptic Gregorian civil date.
-fn days_since_epoch(year: i64, month: i64, day: i64) -> i64 {
-    let adjusted_year = if month <= 2 { year - 1 } else { year };
+fn days_since_epoch(year: i64, month: i64, day: i64) -> Option<i64> {
+    let adjusted_year = if month <= 2 {
+        year.checked_sub(1)?
+    } else {
+        year
+    };
     let era = if adjusted_year >= 0 {
         adjusted_year
     } else {
-        adjusted_year - 399
+        adjusted_year.checked_sub(399)?
     } / 400;
-    let year_of_era = adjusted_year - era * 400;
+    let year_of_era = adjusted_year.checked_sub(era.checked_mul(400)?)?;
     let month_prime = (month + 9) % 12;
     let day_of_year = (153 * month_prime + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
+    let day_of_era = year_of_era
+        .checked_mul(365)?
+        .checked_add(year_of_era / 4)?
+        .checked_sub(year_of_era / 100)?
+        .checked_add(day_of_year)?;
+    era.checked_mul(146_097)?
+        .checked_add(day_of_era)?
+        .checked_sub(719_468)
 }
 
 pub(crate) async fn http_error(response: reqwest::Response) -> ClientError {
@@ -248,6 +296,17 @@ mod tests {
             "Sat, 19 Dec 2026 24:00:00 GMT",
             "Sat, 19 Dec 2026 14:28 GMT",
             "19 Dec 2026 14:28:17 GMT",
+            "Fri, 19 Dec 2026 14:28:17 GMT",
+            "sat, 19 Dec 2026 14:28:17 GMT",
+            "Sat, 9 Dec 2026 14:28:17 GMT",
+            "Sat, 19 Dec 2026 4:28:17 GMT",
+            "Sat, 19 Dec 20260 14:28:17 GMT",
+            "Sat, 19 Dec 1969 00:00:00 GMT",
+            "Sat, 19 Dec 999999999999999999999 14:28:17 GMT",
+            "Sat, 19 Dec 2026 14:28:17 GMT extra",
+            "Thu,  01 Jan 1970 00:00:00 GMT",
+            "Thu, 01 Jan 1970 00:00:00  GMT",
+            "Thu, 01 Jan 1970 00:00:00\tGMT",
         ] {
             assert_eq!(parse_http_date_ms(invalid), None, "{invalid:?}");
         }

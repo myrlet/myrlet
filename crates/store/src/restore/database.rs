@@ -11,34 +11,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use super::fsops::{DirHandle, TempDirHandle};
 use super::RestoreError;
-
-const REQUIRED_TABLES: &[&str] = &[
-    "admin_credentials",
-    "capabilities",
-    "document_revisions",
-    "documents",
-    "enrollment_codes",
-    "hub_settings",
-    "idempotency_keys",
-    "inbox_answers",
-    "messages",
-    "prompts",
-    "roles",
-    "schedule_occurrences",
-    "schedules",
-    "space_worker_grants",
-    "spaces",
-    "task_activity",
-    "task_archives",
-    "task_artifacts",
-    "task_claims",
-    "task_dependencies",
-    "task_links",
-    "task_rounds",
-    "tasks",
-    "web_admin_sessions",
-    "workers",
-];
+use crate::schema::REQUIRED_TABLES;
 
 pub(super) fn verify_staged_database(staging: &DirHandle) -> Result<(), RestoreError> {
     let (base_dir, base_path) = open_verify_base()?;

@@ -7,6 +7,37 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use protocol::DEFAULT_HUB_PROMPT;
 
+/// Required tables of a recognized Myrlet Hub database. This fingerprint gates persistent
+/// WAL conversion for existing databases and restore's database verification; an unsupported
+/// or foreign database is left untouched.
+pub(crate) const REQUIRED_TABLES: &[&str] = &[
+    "admin_credentials",
+    "capabilities",
+    "document_revisions",
+    "documents",
+    "enrollment_codes",
+    "hub_settings",
+    "idempotency_keys",
+    "inbox_answers",
+    "messages",
+    "prompts",
+    "roles",
+    "schedule_occurrences",
+    "schedules",
+    "space_worker_grants",
+    "spaces",
+    "task_activity",
+    "task_archives",
+    "task_artifacts",
+    "task_claims",
+    "task_dependencies",
+    "task_links",
+    "task_rounds",
+    "tasks",
+    "web_admin_sessions",
+    "workers",
+];
+
 /// Apply the connection pragmas, create the current schema on an empty database, or migrate
 /// the immediately preceding shapes in place.
 ///
@@ -24,8 +55,8 @@ use protocol::DEFAULT_HUB_PROMPT;
 /// migration rolls back and leaves the old database untouched. Any other non-empty database
 /// is opened as-is: no schema is created, migrated, or validated, so an incompatible
 /// pre-release or foreign database fails at first use and must be exported and recreated by
-/// the operator. Persistent journal mode
-/// is not changed on such a database, so a foreign file is not rewritten.
+/// the operator. An existing recognized Myrlet database is switched to WAL journal mode;
+/// a foreign file is not rewritten.
 pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqlite::Error> {
     let empty: bool = conn.query_row(
         "SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)",
@@ -54,6 +85,9 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
             && table_exists(conn, "document_search")?
         {
             recover_pending_search_rebuild(conn)?;
+        }
+        if is_myrlet_database(conn)? {
+            apply(conn, "PRAGMA journal_mode = WAL")?;
         }
         return Ok(());
     }
@@ -810,6 +844,17 @@ fn migrate_search_index(conn: &Connection) -> Result<(), rusqlite::Error> {
     tx.commit()
 }
 
+/// Whether an existing database carries the full Myrlet table fingerprint. A foreign or
+/// unsupported database is left untouched, including its journal mode.
+fn is_myrlet_database(conn: &Connection) -> Result<bool, rusqlite::Error> {
+    for table in REQUIRED_TABLES {
+        if !table_exists(conn, table)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn table_exists(conn: &Connection, name: &str) -> Result<bool, rusqlite::Error> {
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1)",
@@ -1294,6 +1339,62 @@ mod tests {
             before,
             "opening a foreign database neither rewrites it nor changes its journal mode"
         );
+    }
+
+    #[test]
+    fn foreign_database_with_tasks_and_spaces_tables_is_opened_as_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hub.sqlite");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE tasks(item TEXT); INSERT INTO tasks VALUES ('foreign-task'); \
+             CREATE TABLE spaces(room TEXT); INSERT INTO spaces VALUES ('foreign-space');",
+        )
+        .unwrap();
+        let before = std::fs::read(&path).unwrap();
+        initialize(&conn, true).unwrap();
+        let mode: String = conn
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode.to_ascii_lowercase(), "delete");
+        let task: String = conn
+            .query_row("SELECT item FROM tasks", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(task, "foreign-task");
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before,
+            "a foreign database with common tasks/spaces names must stay byte-identical"
+        );
+    }
+
+    #[test]
+    fn an_existing_myrlet_database_switches_to_wal_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hub.sqlite");
+        {
+            let conn = Connection::open(&path).unwrap();
+            initialize(&conn, true).unwrap();
+            // A restored or VACUUM INTO copy can reopen in rollback-journal mode.
+            let mode: String = conn
+                .query_row("PRAGMA journal_mode = DELETE", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(mode.to_ascii_lowercase(), "delete");
+        }
+        let conn = Connection::open(&path).unwrap();
+        initialize(&conn, false).unwrap();
+        let mode: String = conn
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode.to_ascii_lowercase(), "wal");
+        let general: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM spaces WHERE id = 'general'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(general, 1);
     }
 
     #[test]

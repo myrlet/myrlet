@@ -504,6 +504,23 @@ async fn tool_metrics_require_a_settled_round() {
     assert_eq!(detail.1["toolDurationMs"], 1);
     assert_eq!(detail.1["toolCallCount"], 1);
     assert_eq!(detail.1["toolErrorCount"], 0);
+
+    let out_of_range = json!({
+        "observedAtMs": 2_000,
+        "toolDurationMs": 1,
+        "toolCallCount": u64::MAX,
+        "toolErrorCount": 0
+    });
+    let (status, body) = hub
+        .post_worker(
+            &format!("/v1/worker/tasks/{task_id}/rounds/1/result"),
+            &credential,
+            &connection,
+            &out_of_range.to_string(),
+        )
+        .await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["error"], "InvalidInput");
 }
 
 /// Rounds follow the Space read boundary: the claiming Worker reads its own Task's Rounds,
