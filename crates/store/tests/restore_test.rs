@@ -645,3 +645,42 @@ async fn root_restore_rejects_untrusted_ancestor_ownership_and_sticky_owner() {
     );
     assert!(!target.join("hub.sqlite").exists());
 }
+
+#[tokio::test]
+async fn target_directory_without_owner_write_access_is_rejected() {
+    let root = tempfile::tempdir().unwrap();
+    let hub_dir = sample_hub(root.path()).await;
+    let backup = root.path().join("hub-backup.tar.gz");
+    create_backup(&hub_dir, &backup, T0).unwrap();
+    let target = new_target(root.path(), "unwritable-target");
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let error = restore_backup(&backup, &target, false).unwrap_err();
+    assert!(matches!(error, RestoreError::InvalidTarget(_)), "{error:?}");
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_only_lock(&target);
+}
+
+#[tokio::test]
+async fn root_restore_rejects_a_read_only_target_lock() {
+    // SAFETY: geteuid takes no arguments and only reads the current process credential.
+    if unsafe { libc::geteuid() } != 0 {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let hub_dir = sample_hub(root.path()).await;
+    let backup = root.path().join("hub-backup.tar.gz");
+    create_backup(&hub_dir, &backup, T0).unwrap();
+    let target = new_target(root.path(), "readonly-lock-target");
+    write_private_file_atomic(&target.join("hub.lock"), b"old lock\n").unwrap();
+    std::fs::set_permissions(
+        target.join("hub.lock"),
+        std::fs::Permissions::from_mode(0o400),
+    )
+    .unwrap();
+    let error = restore_backup(&backup, &target, false).unwrap_err();
+    assert!(matches!(error, RestoreError::Lock(_)), "{error:?}");
+    assert_eq!(
+        std::fs::read(target.join("hub.lock")).unwrap(),
+        b"old lock\n"
+    );
+}

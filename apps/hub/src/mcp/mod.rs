@@ -22,7 +22,7 @@ use crate::error::ApiError;
 use crate::state::HubState;
 
 /// The authenticated Remote MCP caller identity.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) enum McpCaller {
     AdminBearer,
     OAuth(jwt::AuthenticatedSubject),
@@ -30,6 +30,20 @@ pub(crate) enum McpCaller {
         worker_id: protocol::WorkerId,
         credential: String,
     },
+}
+
+impl std::fmt::Debug for McpCaller {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AdminBearer => formatter.write_str("AdminBearer"),
+            Self::OAuth(subject) => formatter.debug_tuple("OAuth").field(subject).finish(),
+            Self::Worker { worker_id, .. } => formatter
+                .debug_struct("Worker")
+                .field("worker_id", worker_id)
+                .field("credential", &"[REDACTED]")
+                .finish(),
+        }
+    }
 }
 
 impl McpCaller {
@@ -270,5 +284,23 @@ async fn tool_call(
             error_response(id, -32602, format!("Unknown tool: {name}"))
         }
         Err(tools::CallError::Failed(message)) => success_response(id, tool_result(message, true)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::McpCaller;
+    use protocol::WorkerId;
+
+    #[test]
+    fn worker_caller_debug_redacts_credential() {
+        let caller = McpCaller::Worker {
+            worker_id: WorkerId::new("0000000000000000").unwrap(),
+            credential: "secret-bearer-token".to_owned(),
+        };
+        let rendered = format!("{caller:?}");
+        assert!(!rendered.contains("secret-bearer-token"), "{rendered}");
+        assert!(rendered.contains("[REDACTED]"), "{rendered}");
+        assert!(rendered.contains("0000000000000000"), "{rendered}");
     }
 }

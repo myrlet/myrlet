@@ -11,6 +11,7 @@ use super::jwt::{self, AuthenticatedSubject, Jwk, VerifyOutcome};
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 const JWKS_TTL: Duration = Duration::from_secs(300);
+const INVALID_REFRESH_COOLDOWN: Duration = Duration::from_secs(30);
 const MAX_DISCOVERY_BODY_BYTES: usize = 256 * 1024;
 const MAX_JWKS_BODY_BYTES: usize = 1024 * 1024;
 
@@ -26,6 +27,7 @@ pub struct OAuthVerifier {
     client: reqwest::Client,
     cache: Mutex<Option<CachedJwks>>,
     refresh: Mutex<()>,
+    invalid_refresh: Mutex<Option<Instant>>,
 }
 
 impl OAuthVerifier {
@@ -39,6 +41,7 @@ impl OAuthVerifier {
             client,
             cache: Mutex::new(None),
             refresh: Mutex::new(()),
+            invalid_refresh: Mutex::new(None),
         }
     }
 
@@ -50,7 +53,9 @@ impl OAuthVerifier {
         if outcome != VerifyOutcome::Valid {
             // A missing key id can mean a rotated JWKS; retry once after a bounded refresh.
             if cached.fetched_at.elapsed() >= Duration::from_secs(1) {
-                let refreshed = self.refresh_keys(cached.fetched_at).await?;
+                let Some(refreshed) = self.refresh_after_invalid(cached.fetched_at).await? else {
+                    return Err("token signature verification failed".to_owned());
+                };
                 if jwt::verify_signature(&parsed, &refreshed.keys) != VerifyOutcome::Valid {
                     return Err("token signature verification failed".to_owned());
                 }
@@ -74,14 +79,23 @@ impl OAuthVerifier {
         self.fetch_and_cache().await
     }
 
-    async fn refresh_keys(&self, previous: Instant) -> Result<CachedJwks, String> {
+    /// Refresh keys at most once per cooldown when unauthenticated invalid-signature traffic
+    /// asks for a retry. Returns `None` while the cooldown is active.
+    async fn refresh_after_invalid(&self, previous: Instant) -> Result<Option<CachedJwks>, String> {
         let _guard = self.refresh.lock().await;
+        {
+            let mut last = self.invalid_refresh.lock().await;
+            if matches!(*last, Some(at) if at.elapsed() < INVALID_REFRESH_COOLDOWN) {
+                return Ok(None);
+            }
+            *last = Some(Instant::now());
+        }
         if let Some(cached) = self.cache.lock().await.as_ref() {
             if cached.fetched_at > previous && cached.fetched_at.elapsed() < JWKS_TTL {
-                return Ok(cached.clone());
+                return Ok(Some(cached.clone()));
             }
         }
-        self.fetch_locked().await
+        self.fetch_locked().await.map(Some)
     }
 
     async fn fetch_and_cache(&self) -> Result<CachedJwks, String> {
@@ -120,6 +134,13 @@ impl OAuthVerifier {
         let document = self
             .fetch_json("OIDC discovery", &discovery_url, MAX_DISCOVERY_BODY_BYTES)
             .await?;
+        let issuer = document
+            .get("issuer")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "OIDC discovery has no issuer".to_owned())?;
+        if issuer != self.config.issuer {
+            return Err("OIDC discovery issuer does not match configured issuer".to_owned());
+        }
         let jwks_uri = document
             .get("jwks_uri")
             .and_then(Value::as_str)

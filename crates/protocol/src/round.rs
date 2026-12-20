@@ -155,19 +155,25 @@ pub struct RoundResultReport {
 }
 
 impl RoundResultReport {
-    /// Validate the optional tool-metric triple: all three fields are present together, and
-    /// an error count cannot exceed the call count.
+    /// Validate the optional tool-metric triple: all three fields are present together, an
+    /// error count cannot exceed the call count, and each value fits the persisted integer.
     pub fn tool_metrics(&self) -> Result<Option<(u64, u64, u64)>, &'static str> {
+        const MAX_STORABLE: u64 = i64::MAX as u64;
         match (
             self.tool_duration_ms,
             self.tool_call_count,
             self.tool_error_count,
         ) {
             (None, None, None) => Ok(None),
-            (Some(duration), Some(calls), Some(errors)) if errors <= calls => {
-                Ok(Some((duration, calls, errors)))
+            (Some(_), Some(calls), Some(errors)) if errors > calls => {
+                Err("toolErrorCount must not exceed toolCallCount")
             }
-            (Some(_), Some(_), Some(_)) => Err("toolErrorCount must not exceed toolCallCount"),
+            (Some(duration), Some(calls), Some(errors))
+                if duration > MAX_STORABLE || calls > MAX_STORABLE || errors > MAX_STORABLE =>
+            {
+                Err("tool metrics exceed the storable integer range")
+            }
+            (Some(duration), Some(calls), Some(errors)) => Ok(Some((duration, calls, errors))),
             _ => Err("tool metrics require duration, call count, and error count together"),
         }
     }
@@ -345,11 +351,28 @@ mod tests {
         };
         assert_eq!(absent.tool_metrics(), Ok(None));
 
+        let max_storable = i64::MAX as u64;
+        let boundary = RoundResultReport {
+            observed_at_ms: 10,
+            text: None,
+            usage: None,
+            tool_duration_ms: Some(max_storable),
+            tool_call_count: Some(max_storable),
+            tool_error_count: Some(0),
+        };
+        assert_eq!(
+            boundary.tool_metrics(),
+            Ok(Some((max_storable, max_storable, 0)))
+        );
+
         for (duration, calls, errors) in [
             (Some(1), Some(1), None),
             (Some(1), None, Some(0)),
             (None, Some(1), Some(0)),
             (Some(1), Some(1), Some(2)),
+            (Some(max_storable + 1), Some(0), Some(0)),
+            (Some(0), Some(max_storable + 1), Some(0)),
+            (Some(0), Some(u64::MAX), Some(u64::MAX)),
         ] {
             let invalid = RoundResultReport {
                 observed_at_ms: 10,

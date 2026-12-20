@@ -20,15 +20,27 @@ pub(super) async fn watch_attention(
 ) -> Result<String, String> {
     let (space, timeout) = args?.into_parts()?;
     let deadline = Instant::now() + Duration::from_secs(timeout);
+    let mut shutdown = state.shutdown_signal();
     let mut watcher = AttentionWatcher::baseline(state, space).await?;
     loop {
+        if state.is_shutting_down() {
+            return Err("the Hub is shutting down".to_owned());
+        }
         if let Some(decision) = watcher.poll(state).await? {
             return text(&decision);
         }
         if Instant::now() >= deadline {
             return text(&WatchDecision::timeout(Vec::new()));
         }
-        tokio::time::sleep_until((Instant::now() + Duration::from_secs(1)).min(deadline)).await;
+        let next = (Instant::now() + Duration::from_secs(1)).min(deadline);
+        tokio::select! {
+            _ = tokio::time::sleep_until(next) => {}
+            changed = shutdown.changed() => {
+                if changed.is_err() || *shutdown.borrow() {
+                    return Err("the Hub is shutting down".to_owned());
+                }
+            }
+        }
     }
 }
 
