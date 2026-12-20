@@ -17,7 +17,7 @@ myrlet --json show worker:<worker-id>
 
 ### 运行本地诊断
 
-`myrlet doctor` 对 CLI 环境、所选凭据的身份与权限层级、Hub `/v1/health` 连通性与延迟、相对 Hub 响应 `Date` 头的时钟偏差、本地 `worker/worker.yaml` 与各 Executor 可执行性（若存在）以及 `MYRLET_HOME` 各受管路径的所有权与权限做一次只读体检。它绝不打印凭据或令牌。
+`myrlet doctor` 对 CLI 环境、所选凭据的身份与权限层级、Hub `/v1/health` 连通性与延迟、相对 Hub 响应 `Date` 头的时钟偏差、本地 `worker/worker.yaml` 与各 Executor 可执行性（若存在）、`MYRLET_HOME` 各受管路径的所有权与权限、本地 Hub/Worker 数据占用（存在时包含 `hub.sqlite` 与 WAL 大小；WAL 超过 64 MiB 或可用磁盘空间极低时告警），以及有界的未认证 Remote MCP OAuth 可达性探测（`404` 视为未启用并跳过；否则校验 `authorization_servers` 与 issuer 的 OIDC discovery 是否提供 `jwks_uri`）做一次只读体检。它绝不打印凭据或令牌。
 
 ```bash
 myrlet doctor

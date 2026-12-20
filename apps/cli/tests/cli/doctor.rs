@@ -21,10 +21,30 @@ enum StatsReply {
 }
 
 #[derive(Clone)]
+enum OAuthMetadataReply {
+    Disabled,
+    Status(u16),
+    Raw { status: u16, body: String },
+    Healthy,
+    UnreachableIssuer,
+}
+
+#[derive(Clone)]
+enum DiscoveryReply {
+    Healthy,
+    Status(u16),
+    Raw { status: u16, body: String },
+    MissingJwksUri,
+    InvalidJwksUri,
+}
+
+#[derive(Clone)]
 struct StubConfig {
     health_status: u16,
     date: Option<String>,
     stats_reply: StatsReply,
+    oauth: OAuthMetadataReply,
+    discovery: DiscoveryReply,
 }
 
 impl StubConfig {
@@ -33,7 +53,19 @@ impl StubConfig {
             health_status: 200,
             date,
             stats_reply,
+            oauth: OAuthMetadataReply::Disabled,
+            discovery: DiscoveryReply::Healthy,
         }
+    }
+
+    fn with_oauth(mut self, oauth: OAuthMetadataReply) -> Self {
+        self.oauth = oauth;
+        self
+    }
+
+    fn with_discovery(mut self, discovery: DiscoveryReply) -> Self {
+        self.discovery = discovery;
+        self
     }
 }
 
@@ -74,21 +106,31 @@ impl Seen {
 struct Stub {
     config: StubConfig,
     seen: Seen,
+    base_url: String,
+    unreachable_issuer: String,
 }
 
 async fn start_stub(config: StubConfig) -> (String, Seen) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let base_url = format!("http://{address}");
     let stub = Stub {
         config,
         seen: Seen::default(),
+        base_url: base_url.clone(),
+        unreachable_issuer: "http://127.0.0.1:1".to_string(),
     };
     let app = Router::new()
         .route("/v1/health", get(health))
         .route("/v1/stats", get(stats))
+        .route(
+            "/.well-known/oauth-protected-resource",
+            get(protected_resource),
+        )
+        .route("/idp/.well-known/openid-configuration", get(oidc_discovery))
         .with_state(stub.clone());
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    (format!("http://{address}"), stub.seen)
+    (base_url, stub.seen)
 }
 
 /// A bare HTTP server that answers `/v1/health` without a `Date` header, which axum's
@@ -99,12 +141,23 @@ async fn start_bare_health() -> String {
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
             let mut request = [0u8; 1024];
-            let _ = stream.read(&mut request).await;
-            let body = r#"{"status":"ok"}"#;
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
+            let read = stream.read(&mut request).await.unwrap_or(0);
+            let head = std::str::from_utf8(&request[..read]).unwrap_or("");
+            let path = head
+                .lines()
+                .next()
+                .and_then(|line| line.split_whitespace().nth(1))
+                .unwrap_or("");
+            let response = if path == "/v1/health" {
+                let body = r#"{"status":"ok"}"#;
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+            } else {
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    .to_string()
+            };
             let _ = stream.write_all(response.as_bytes()).await;
         }
     });
@@ -171,6 +224,70 @@ async fn stats(State(stub): State<Stub>, headers: HeaderMap) -> Response {
     }
 }
 
+fn raw_json_response(status: u16, body: &str) -> Response {
+    let mut response = body.to_string().into_response();
+    *response.status_mut() = StatusCode::from_u16(status).unwrap();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    response
+}
+
+async fn protected_resource(State(stub): State<Stub>, headers: HeaderMap) -> Response {
+    stub.seen
+        .record("/.well-known/oauth-protected-resource", &headers);
+    match &stub.config.oauth {
+        OAuthMetadataReply::Disabled => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "NotFound", "message": "not found" })),
+        )
+            .into_response(),
+        OAuthMetadataReply::Status(status) => (
+            StatusCode::from_u16(*status).unwrap(),
+            Json(json!({ "error": "Unavailable", "message": "metadata unavailable" })),
+        )
+            .into_response(),
+        OAuthMetadataReply::Raw { status, body } => raw_json_response(*status, body),
+        OAuthMetadataReply::Healthy => Json(json!({
+            "resource": stub.base_url,
+            "authorization_servers": [format!("{}/idp", stub.base_url)],
+            "bearer_methods_supported": ["header"],
+        }))
+        .into_response(),
+        OAuthMetadataReply::UnreachableIssuer => Json(json!({
+            "authorization_servers": [stub.unreachable_issuer],
+        }))
+        .into_response(),
+    }
+}
+
+async fn oidc_discovery(State(stub): State<Stub>, headers: HeaderMap) -> Response {
+    stub.seen
+        .record("/idp/.well-known/openid-configuration", &headers);
+    match &stub.config.discovery {
+        DiscoveryReply::Healthy => Json(json!({
+            "issuer": format!("{}/idp", stub.base_url),
+            "jwks_uri": format!("{}/idp/jwks.json", stub.base_url),
+        }))
+        .into_response(),
+        DiscoveryReply::Status(status) => (
+            StatusCode::from_u16(*status).unwrap(),
+            Json(json!({ "error": "Unavailable", "message": "discovery unavailable" })),
+        )
+            .into_response(),
+        DiscoveryReply::Raw { status, body } => raw_json_response(*status, body),
+        DiscoveryReply::MissingJwksUri => Json(json!({
+            "issuer": format!("{}/idp", stub.base_url),
+        }))
+        .into_response(),
+        DiscoveryReply::InvalidJwksUri => Json(json!({
+            "jwks_uri": "not-a-url",
+        }))
+        .into_response(),
+    }
+}
+
 struct TestHome {
     _dir: tempfile::TempDir,
     home: MyrletHome,
@@ -212,6 +329,35 @@ impl TestHome {
         let path = bin_dir.join(name);
         std::fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        path
+    }
+
+    fn data_file(&self, relative: &str, bytes: &[u8]) -> PathBuf {
+        let path = self.path().join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    fn hub_database(&self, bytes: &[u8]) -> PathBuf {
+        let hub_dir = self.path().join("hub");
+        ensure_private_dir(&hub_dir).unwrap();
+        let path = self.home.hub_database();
+        std::fs::write(&path, bytes).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        path
+    }
+
+    fn sparse_wal(&self, len: u64) -> PathBuf {
+        let path = self.path().join("hub/hub.sqlite-wal");
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        file.set_len(len).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         path
     }
 
@@ -325,11 +471,27 @@ async fn doctor_json_reports_every_check_and_never_echoes_secrets() {
         .collect();
     assert_eq!(
         ids,
-        ["auth", "hub", "clock", "worker-config", "home-permissions"]
+        [
+            "auth",
+            "hub",
+            "clock",
+            "worker-config",
+            "home-permissions",
+            "local-data",
+            "remote-mcp-oauth",
+        ]
     );
-    for entry in report["checks"].as_array().unwrap() {
-        assert_eq!(entry["status"], "ok", "{entry}");
+    for check_id in ["auth", "hub", "clock", "worker-config", "home-permissions"] {
+        assert_eq!(check(&report, check_id)["status"], "ok", "{check_id}");
     }
+    assert_eq!(check(&report, "local-data")["status"], "skipped");
+    let remote_mcp = check(&report, "remote-mcp-oauth");
+    assert_eq!(remote_mcp["status"], "skipped", "{remote_mcp}");
+    assert_eq!(remote_mcp["detail"], "Remote MCP disabled");
+    assert_eq!(
+        remote_mcp["data"]["protectedResourceStatus"], 404,
+        "{remote_mcp}"
+    );
 
     let auth = check(&report, "auth");
     assert_eq!(auth["data"]["source"], "worker/credentials.json");
@@ -417,7 +579,15 @@ async fn doctor_human_output_is_a_compact_checklist_without_secrets() {
         );
     }
     assert!(
-        out.contains("Status: ok (5 ok, 0 warn, 0 fail, 0 skipped)"),
+        out.contains("[SKIP] local-data"),
+        "local-data should skip cleanly without data: {out}"
+    );
+    assert!(
+        out.contains("[SKIP] remote-mcp-oauth") && out.contains("Remote MCP disabled"),
+        "{out}"
+    );
+    assert!(
+        out.contains("Status: ok (5 ok, 0 warn, 0 fail, 2 skipped)"),
         "{out}"
     );
     assert_no_secret(&[&out, &err], &["worker-bearer-secret"]);
@@ -861,6 +1031,8 @@ async fn doctor_without_home_or_credentials_still_reports_hub_and_skips_local_ch
     assert_eq!(auth["data"]["source"], "none");
     assert_eq!(check(&report, "worker-config")["status"], "skipped");
     assert_eq!(check(&report, "home-permissions")["status"], "skipped");
+    assert_eq!(check(&report, "local-data")["status"], "skipped");
+    assert_eq!(check(&report, "remote-mcp-oauth")["status"], "skipped");
     assert!(seen.stats_authorizations().is_empty());
 
     // A malformed Hub URL fails the Hub and auth checks without aborting local checks.
@@ -878,6 +1050,288 @@ async fn doctor_without_home_or_credentials_still_reports_hub_and_skips_local_ch
     assert_eq!(check(&report, "hub")["status"], "fail");
     assert_eq!(check(&report, "clock")["status"], "skipped");
     assert_eq!(check(&report, "auth")["status"], "fail");
+    assert_eq!(check(&report, "remote-mcp-oauth")["status"], "skipped");
     assert!(report.get("hubUrl").is_none(), "{report}");
     assert_eq!(check(&report, "home-permissions")["status"], "ok");
+}
+
+#[tokio::test]
+async fn doctor_reports_local_data_and_warns_on_large_sqlite_wal() {
+    let (url, _) = start_stub(StubConfig::healthy(
+        Some(http_date_now()),
+        StatsReply::Forbidden,
+    ))
+    .await;
+    let home = TestHome::new();
+    home.worker_credential("worker-local-secret", &url);
+    home.data_file("worker/tasks/0000000000000000/events.jsonl", b"0123456789");
+
+    // Worker data is reported even when no local Hub database exists.
+    let (code, out, err) = run_with_home(&["--json", "doctor"], &url, None, home.path()).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let report = parse_json(&out);
+    assert_eq!(report["ok"], true, "{report}");
+    assert_eq!(report["status"], "ok", "{report}");
+    let local = check(&report, "local-data");
+    assert_eq!(local["status"], "ok", "{local}");
+    assert_eq!(local["data"]["path"], home.path().display().to_string());
+    assert_eq!(local["data"]["workerDataBytes"], 10);
+    assert!(local["data"].get("hubDataBytes").is_none(), "{local}");
+    assert_eq!(local["data"]["dataBytes"], 10);
+    assert!(local["data"].get("databaseBytes").is_none(), "{local}");
+    assert!(local["data"].get("walBytes").is_none(), "{local}");
+    assert!(local["data"].get("walThresholdBytes").is_none(), "{local}");
+    let free = local["data"]["freeDiskBytes"].as_u64().unwrap();
+    let total = local["data"]["totalDiskBytes"].as_u64().unwrap();
+    assert!(free <= total, "{local}");
+    let detail = local["detail"].as_str().unwrap();
+    assert!(detail.contains("no local Hub database"), "{local}");
+    assert!(detail.contains("SQLite/WAL size was skipped"), "{local}");
+
+    // An oversized WAL warns without making the overall doctor report unhealthy.
+    let database = home.hub_database(b"SQLite format 3\0test");
+    let database_bytes = std::fs::metadata(&database).unwrap().len();
+    let wal_bytes = 64 * 1024 * 1024 + 1;
+    let wal = home.sparse_wal(wal_bytes);
+    assert_eq!(std::fs::metadata(&wal).unwrap().len(), wal_bytes);
+
+    let (code, out, err) = run_with_home(&["--json", "doctor"], &url, None, home.path()).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let report = parse_json(&out);
+    assert_eq!(report["ok"], true, "{report}");
+    assert_eq!(report["status"], "warn", "{report}");
+    let local = check(&report, "local-data");
+    assert_eq!(local["status"], "warn", "{local}");
+    assert_eq!(local["data"]["databaseBytes"], database_bytes);
+    assert_eq!(local["data"]["walBytes"], wal_bytes);
+    assert_eq!(local["data"]["walThresholdBytes"], 64 * 1024 * 1024);
+    assert!(
+        local["data"]["hubDataBytes"].as_u64().unwrap() >= database_bytes + wal_bytes,
+        "{local}"
+    );
+    assert!(
+        local["data"]["dataBytes"].as_u64().unwrap() >= database_bytes + wal_bytes + 10,
+        "{local}"
+    );
+    let detail = local["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("SQLite WAL exceeds 64 MiB threshold"),
+        "{local}"
+    );
+    assert!(detail.contains("hub.sqlite is"), "{local}");
+    assert_no_secret(&[&out, &err], &["worker-local-secret"]);
+
+    let (code, out, err) = run_with_home(&["doctor"], &url, None, home.path()).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert!(out.contains("[WARN] local-data"), "{out}");
+    assert!(out.contains("SQLite WAL exceeds 64 MiB threshold"), "{out}");
+    assert_no_secret(&[&out, &err], &["worker-local-secret"]);
+}
+
+#[tokio::test]
+async fn doctor_reports_remote_mcp_disabled_and_healthy_in_text_and_json() {
+    // A 404 means Remote MCP is disabled and is reported as a clean skip.
+    let (url, seen) = start_stub(StubConfig::healthy(
+        Some(http_date_now()),
+        StatsReply::Forbidden,
+    ))
+    .await;
+    let home = TestHome::new();
+    home.worker_credential("worker-mcp-secret", &url);
+    let (code, out, err) = run_with_home(&["--json", "doctor"], &url, None, home.path()).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let report = parse_json(&out);
+    let remote = check(&report, "remote-mcp-oauth");
+    assert_eq!(remote["status"], "skipped", "{remote}");
+    assert_eq!(remote["detail"], "Remote MCP disabled");
+    assert_eq!(remote["data"]["protectedResourceStatus"], 404);
+    assert!(remote["data"].get("issuer").is_none(), "{remote}");
+    assert!(remote["data"].get("jwksUri").is_none(), "{remote}");
+
+    let (code, out, err) = run_with_home(&["doctor"], &url, None, home.path()).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert!(
+        out.contains("[SKIP] remote-mcp-oauth") && out.contains("Remote MCP disabled"),
+        "{out}"
+    );
+    assert_no_secret(&[&out, &err], &["worker-mcp-secret"]);
+    let metadata_requests: Vec<_> = seen
+        .requests()
+        .into_iter()
+        .filter(|request| request.path == "/.well-known/oauth-protected-resource")
+        .collect();
+    assert_eq!(metadata_requests.len(), 2, "{metadata_requests:?}");
+    assert!(metadata_requests
+        .iter()
+        .all(|request| request.authorization.is_none()));
+
+    // Healthy metadata advertises an issuer whose OIDC discovery supplies jwks_uri.
+    let (healthy_url, healthy_seen) = start_stub(
+        StubConfig::healthy(Some(http_date_now()), StatsReply::Forbidden)
+            .with_oauth(OAuthMetadataReply::Healthy),
+    )
+    .await;
+    let healthy_home = TestHome::new();
+    healthy_home.worker_credential("worker-healthy-mcp-secret", &healthy_url);
+    let (code, out, err) = run_with_home(
+        &["--json", "doctor"],
+        &healthy_url,
+        None,
+        healthy_home.path(),
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let report = parse_json(&out);
+    assert_eq!(report["ok"], true, "{report}");
+    assert_eq!(report["status"], "ok", "{report}");
+    let remote = check(&report, "remote-mcp-oauth");
+    assert_eq!(remote["status"], "ok", "{remote}");
+    assert_eq!(remote["data"]["protectedResourceStatus"], 200);
+    assert_eq!(remote["data"]["issuer"], format!("{healthy_url}/idp"));
+    assert_eq!(remote["data"]["discoveryStatus"], 200);
+    assert_eq!(
+        remote["data"]["jwksUri"],
+        format!("{healthy_url}/idp/jwks.json")
+    );
+    assert!(
+        remote["detail"].as_str().unwrap().contains("jwks_uri"),
+        "{remote}"
+    );
+
+    let (code, out, err) =
+        run_with_home(&["doctor"], &healthy_url, None, healthy_home.path()).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert!(out.contains("[OK] remote-mcp-oauth"), "{out}");
+    assert_no_secret(&[&out, &err], &["worker-healthy-mcp-secret"]);
+    let requests = healthy_seen.requests();
+    for path in [
+        "/.well-known/oauth-protected-resource",
+        "/idp/.well-known/openid-configuration",
+    ] {
+        let matching: Vec<_> = requests
+            .iter()
+            .filter(|request| request.path == path)
+            .collect();
+        assert_eq!(matching.len(), 2, "{path}: {requests:?}");
+        assert!(matching
+            .iter()
+            .all(|request| request.authorization.is_none()));
+    }
+}
+
+#[tokio::test]
+async fn doctor_fails_remote_mcp_oauth_for_misconfigured_or_unreachable_discovery() {
+    let cases = vec![
+        (
+            "metadata status",
+            OAuthMetadataReply::Status(503),
+            DiscoveryReply::Healthy,
+            "metadata returned HTTP 503",
+        ),
+        (
+            "metadata invalid JSON",
+            OAuthMetadataReply::Raw {
+                status: 200,
+                body: "not json".to_string(),
+            },
+            DiscoveryReply::Healthy,
+            "not valid JSON",
+        ),
+        (
+            "missing authorization_servers",
+            OAuthMetadataReply::Raw {
+                status: 200,
+                body: "{}".to_string(),
+            },
+            DiscoveryReply::Healthy,
+            "authorization_servers is missing",
+        ),
+        (
+            "empty authorization_servers",
+            OAuthMetadataReply::Raw {
+                status: 200,
+                body: r#"{"authorization_servers":[]}"#.to_string(),
+            },
+            DiscoveryReply::Healthy,
+            "non-empty array",
+        ),
+        (
+            "invalid issuer",
+            OAuthMetadataReply::Raw {
+                status: 200,
+                body: r#"{"authorization_servers":["ftp://id.example.test"]}"#.to_string(),
+            },
+            DiscoveryReply::Healthy,
+            "invalid HTTP(S) URL",
+        ),
+        (
+            "unreachable issuer",
+            OAuthMetadataReply::UnreachableIssuer,
+            DiscoveryReply::Healthy,
+            "issuer discovery failed",
+        ),
+        (
+            "discovery status",
+            OAuthMetadataReply::Healthy,
+            DiscoveryReply::Status(503),
+            "issuer discovery returned HTTP 503",
+        ),
+        (
+            "discovery invalid JSON",
+            OAuthMetadataReply::Healthy,
+            DiscoveryReply::Raw {
+                status: 200,
+                body: "not json".to_string(),
+            },
+            "not valid JSON",
+        ),
+        (
+            "missing jwks_uri",
+            OAuthMetadataReply::Healthy,
+            DiscoveryReply::MissingJwksUri,
+            "jwks_uri is missing",
+        ),
+        (
+            "invalid jwks_uri",
+            OAuthMetadataReply::Healthy,
+            DiscoveryReply::InvalidJwksUri,
+            "jwks_uri is not an absolute HTTP(S) URL",
+        ),
+    ];
+
+    for (name, oauth, discovery, expected) in cases {
+        let (url, _) = start_stub(
+            StubConfig::healthy(Some(http_date_now()), StatsReply::Forbidden)
+                .with_oauth(oauth)
+                .with_discovery(discovery),
+        )
+        .await;
+        let home = TestHome::new();
+        home.worker_credential("worker-oauth-failure-secret", &url);
+        let (code, out, err) = run_with_home(&["--json", "doctor"], &url, None, home.path()).await;
+        assert_eq!(code, ExitCode::SUCCESS, "{name}: {err}");
+        let report = parse_json(&out);
+        assert_eq!(report["ok"], false, "{name}: {report}");
+        let remote = check(&report, "remote-mcp-oauth");
+        assert_eq!(remote["status"], "fail", "{name}: {remote}");
+        assert!(
+            remote["detail"].as_str().unwrap().contains(expected),
+            "{name}: {remote}"
+        );
+        assert_no_secret(&[&out, &err], &["worker-oauth-failure-secret"]);
+    }
+
+    let (url, _) = start_stub(
+        StubConfig::healthy(Some(http_date_now()), StatsReply::Forbidden)
+            .with_oauth(OAuthMetadataReply::Healthy)
+            .with_discovery(DiscoveryReply::MissingJwksUri),
+    )
+    .await;
+    let home = TestHome::new();
+    home.worker_credential("worker-oauth-text-secret", &url);
+    let (code, out, err) = run_with_home(&["doctor"], &url, None, home.path()).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert!(out.contains("[FAIL] remote-mcp-oauth"), "{out}");
+    assert!(out.contains("jwks_uri is missing"), "{out}");
+    assert_no_secret(&[&out, &err], &["worker-oauth-text-secret"]);
 }

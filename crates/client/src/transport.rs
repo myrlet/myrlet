@@ -15,6 +15,16 @@ pub const CONNECT_TIMEOUT: Duration = http_transport::CONNECT_TIMEOUT;
 /// no total bound, but its handshake and streamed download reads are bounded by this value.
 pub(crate) const REQUEST_TIMEOUT: Duration = http_transport::REQUEST_TIMEOUT;
 
+/// Maximum JSON document read by one unauthenticated public probe.
+const PUBLIC_PROBE_BODY_LIMIT: usize = 64 * 1024;
+
+/// One unauthenticated GET observation that preserves non-2xx status codes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicProbe {
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
 /// Build a verifying `reqwest` client under the shared transport policy.
 pub(crate) fn client(ca_file: Option<&std::path::Path>) -> Result<reqwest::Client, ClientError> {
     http_transport::build_http_client(ca_file, None)
@@ -97,6 +107,27 @@ pub(crate) async fn probe(
         server_time_ms,
         body,
     })
+}
+
+/// Send one unauthenticated GET, preserving its status and a bounded 2xx body.
+pub(crate) async fn public_probe(
+    http: &reqwest::Client,
+    url: &str,
+    timeout: Duration,
+) -> Result<PublicProbe, ClientError> {
+    let response = http_transport::send_with_total_timeout(http.get(url), timeout)
+        .await
+        .map_err(map_error)?;
+    let status = response.status().as_u16();
+    let body = if (200..300).contains(&status) {
+        http_transport::read_limited(response, PUBLIC_PROBE_BODY_LIMIT)
+            .await
+            .map_err(map_error)?
+            .to_vec()
+    } else {
+        Vec::new()
+    };
+    Ok(PublicProbe { status, body })
 }
 
 /// Parse one IMF-fixdate `Date` response header (`Sun, 06 Nov 1994 08:49:37 GMT`) into
