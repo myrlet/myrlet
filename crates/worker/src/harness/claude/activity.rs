@@ -10,10 +10,11 @@
 //! is the last complete `result.result` field. An error `result` emits an error item.
 //!
 //! `control_request` and `control_response` are protocol exchanges, and
-//! `system/session_state_changed` is a connection-state notice: none produce Activity and none
-//! are counted as `unknown`. Replayed `user` records (`--replay-user-messages`) echo what the
-//! Worker sent: the first is the startup prompt, which is excluded from Activity, while later
-//! ones are genuine input and each becomes one `user` message.
+//! `system/session_state_changed` and `system/vcs_state_changed` are connection/repository
+//! metadata notices: none produce Activity and none are counted as `unknown`. Replayed `user`
+//! records (`--replay-user-messages`) echo what the Worker sent: the first is the startup
+//! prompt, which is excluded from Activity, while later ones are genuine input and each becomes
+//! one `user` message.
 //!
 //! Only top-level and previously unseen nested events are projected. Non-redacted `thinking`
 //! text is bounded Activity data; signatures, redacted/encrypted blocks, file contents and
@@ -56,6 +57,7 @@ const IGNORED_SYSTEM: &[&str] = &[
     "hook_response",
     "status",
     "session_state_changed",
+    "vcs_state_changed",
     "api_retry",
     "compact_boundary",
     "commands_changed",
@@ -79,10 +81,6 @@ const IGNORED_SYSTEM: &[&str] = &[
     "task_summary",
     "turn_duration",
 ];
-
-/// Claude sometimes emits very large thinking blocks. Keep the live Activity projection
-/// bounded; the exact stdout remains in the raw archive.
-const THINKING_TEXT_LIMIT: usize = 64 * 1024;
 
 #[derive(Default)]
 pub struct ClaudeParser {
@@ -275,7 +273,7 @@ impl ClaudeParser {
                     // opaque signature.
                     let text = string_field(block, "thinking")
                         .filter(|text| !text.trim().is_empty())
-                        .map(|text| bounded(text.to_owned(), THINKING_TEXT_LIMIT));
+                        .map(str::to_owned);
                     let display =
                         first_string(block, &["displaySummary", "display_summary", "summary"])
                             .filter(|text| !text.trim().is_empty())

@@ -150,7 +150,7 @@ impl PiParser {
         let Some(obj) = value.as_object() else {
             return;
         };
-        let timestamp = Self::native_timestamp_ms(obj);
+        let timestamp = Self::event_timestamp_ms(obj);
         let before = out.len();
         match string_field(obj, "type") {
             Some("session") => {
@@ -258,6 +258,28 @@ impl PiParser {
         ["timestamp", "timestampMs", "startedAtMs"]
             .iter()
             .find_map(|key| crate::activity::time::field_ms(obj, key))
+    }
+
+    /// The native source time of a Pi record, including the nested message timestamps that
+    /// `turn_end` and `agent_end` snapshots carry for their lifecycle boundaries.
+    fn event_timestamp_ms(obj: &Map<String, Value>) -> Option<i64> {
+        Self::native_timestamp_ms(obj)
+            .or_else(|| {
+                obj.get("message")
+                    .and_then(Value::as_object)
+                    .and_then(Self::native_timestamp_ms)
+            })
+            .or_else(|| {
+                obj.get("messages")
+                    .and_then(Value::as_array)
+                    .and_then(|messages| {
+                        messages
+                            .iter()
+                            .rev()
+                            .filter_map(Value::as_object)
+                            .find_map(Self::native_timestamp_ms)
+                    })
+            })
     }
 
     fn start_session(&mut self, out: &mut Vec<ActivityEvent>) {

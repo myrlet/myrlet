@@ -326,7 +326,11 @@ pub(crate) fn message_event(
     event
 }
 
-pub(crate) fn reasoning_event(key: Option<String>, data: protocol::ReasoningData) -> ActivityEvent {
+pub(crate) fn reasoning_event(
+    key: Option<String>,
+    mut data: protocol::ReasoningData,
+) -> ActivityEvent {
+    data.bound_text();
     let mut event = ActivityEvent::new(protocol::ActivityData::Reasoning(data));
     event.key = key;
     event

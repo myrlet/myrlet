@@ -34,6 +34,19 @@ pub const MAX_TOOL_OUTPUT_PREVIEW_BYTES: usize = 4 * 1024;
 /// placeholder when non-output fields alone exceed it).
 pub const MAX_TOOL_CALL_PAYLOAD_BYTES: usize = 8 * 1024;
 
+/// Upper bound on a `reasoning` text preview (`ReasoningData::text`), in UTF-8 bytes.
+///
+/// Activity is a timeline preview; exact emitted reasoning remains in the raw Task archive.
+/// Oversized text keeps a UTF-8-safe head and tail around an explicit truncation marker.
+pub const MAX_REASONING_TEXT_BYTES: usize = 8 * 1024;
+
+/// Maximum serialized `payload_json` bytes for one persisted `reasoning` Activity item.
+///
+/// JSON escaping can make an 8 KiB raw preview larger on disk, so the Hub guardrail enforces
+/// this whole-row byte budget and shrinks the text (or stores the canonical `omitted`
+/// placeholder when non-text fields alone exceed it).
+pub const MAX_REASONING_PAYLOAD_BYTES: usize = 8 * 1024;
+
 /// One Activity timeline item. `seq` is assigned in order of first observation.
 ///
 /// The request path identifies the Task. `seq` and `kind` are always present; `data` is the
@@ -247,6 +260,62 @@ pub struct ReasoningData {
     pub duration_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimated_tokens: Option<u64>,
+}
+
+impl ReasoningData {
+    /// Bound `text` to [`MAX_REASONING_TEXT_BYTES`] with a UTF-8-safe head and tail.
+    ///
+    /// Text within the limit is untouched. Oversized text keeps roughly half the budget at
+    /// each end around an explicit truncation marker. This is idempotent for an already-bounded
+    /// preview.
+    pub fn bound_text(&mut self) {
+        let Some(text) = self.text.as_ref() else {
+            return;
+        };
+        if text.len() <= MAX_REASONING_TEXT_BYTES {
+            return;
+        }
+        self.text = Some(truncate_head_tail(text, MAX_REASONING_TEXT_BYTES));
+    }
+
+    /// Re-fit `text` to at most `raw_budget` UTF-8 bytes while preserving the original text's
+    /// head and tail and a single truncation marker.
+    ///
+    /// Returns `false` when the budget cannot even hold the explicit marker. An already
+    /// bounded preview is split back into its retained head and tail before re-rendering, so
+    /// repeated guardrail passes never double-mark.
+    pub fn fit_text(&mut self, raw_budget: usize) -> bool {
+        let Some(current) = self.text.as_ref() else {
+            return true;
+        };
+        if current.len() <= raw_budget {
+            return true;
+        }
+        let (head_source, tail_source, original_len) = self.fit_sources(current);
+        let Some(preview) =
+            render_output_preview(head_source, tail_source, original_len, raw_budget)
+        else {
+            return false;
+        };
+        self.text = Some(preview);
+        true
+    }
+
+    /// Smallest raw preview budget that can hold the explicit truncation marker for the
+    /// current text. Budgets below this return `false` from [`Self::fit_text`]; the Hub
+    /// searches only the feasible range above it.
+    pub fn minimum_text_budget(&self) -> Option<usize> {
+        let current = self.text.as_ref()?;
+        let (_, _, original_len) = self.fit_sources(current);
+        Some(format!("\n... [truncated {original_len} bytes] ...\n").len())
+    }
+
+    fn fit_sources<'a>(&'a self, current: &'a str) -> (&'a str, &'a str, u64) {
+        match split_output_preview(current, None) {
+            Some((head, tail, original)) => (head, tail, original),
+            None => (current, current, current.len() as u64),
+        }
+    }
 }
 
 /// Normalized category of a `toolCall`, independent of the Harness's native tool name.

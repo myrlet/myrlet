@@ -3,8 +3,8 @@
 //! `POST /v1/worker/tasks/{taskId}/activity` upserts every item by `(task_id, seq)`, so a
 //! replay is never duplicated and an item first uploaded `running` is replaced when it ends.
 //! The Hub stores the canonical wire JSON and never interprets any Harness format; it only
-//! applies canonical persistence guardrails (bounded tool output previews and omission of
-//! plain per-step Turn lifecycle markers).
+//! applies canonical persistence guardrails (bounded tool output and reasoning text previews
+//! and omission of plain per-step Turn lifecycle markers).
 //! The first successful insert assigns the Hub receipt time; later updates, retries and
 //! replays preserve it, and historical rows with no receipt stay unknown. The run record
 //! merges field by field on the Task's claim row. Activity is Task-scoped: its optional
@@ -15,7 +15,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use protocol::{
     ActivityData, ActivityItem, ActivityPage, ActivityUploadReceipt, ActivityUploadRequest,
-    HubEventEnvelope, OmittedData, RunRecord, TaskId, WorkerId, MAX_TOOL_CALL_PAYLOAD_BYTES,
+    HubEventEnvelope, OmittedData, RunRecord, TaskId, WorkerId, MAX_REASONING_PAYLOAD_BYTES,
+    MAX_TOOL_CALL_PAYLOAD_BYTES,
 };
 
 use crate::error::StoreError;
@@ -43,20 +44,25 @@ fn payload_json(item: &ActivityItem) -> Result<String, StoreError> {
     // Persistence guardrail: an older or buggy Worker may upload an unbounded tool output.
     // Bound the preview before serializing so one row cannot exceed its stored size budget.
     let mut bounded = item.clone();
-    if let ActivityData::ToolCall(data) = &mut bounded.data {
-        data.bound_output_preview();
+    match &mut bounded.data {
+        ActivityData::ToolCall(data) => data.bound_output_preview(),
+        ActivityData::Reasoning(data) => data.bound_text(),
+        _ => {}
     }
     let payload = serialize_item(&bounded)?;
-    if payload.len() <= MAX_TOOL_CALL_PAYLOAD_BYTES
-        || !matches!(bounded.data, ActivityData::ToolCall(_))
-    {
-        return Ok(payload);
+    match &bounded.data {
+        ActivityData::ToolCall(_) if payload.len() > MAX_TOOL_CALL_PAYLOAD_BYTES => {
+            let original_output_bytes = match &bounded.data {
+                ActivityData::ToolCall(data) => data.original_output_bytes(),
+                _ => None,
+            };
+            fit_tool_call_payload(bounded, original_payload_bytes, original_output_bytes)
+        }
+        ActivityData::Reasoning(_) if payload.len() > MAX_REASONING_PAYLOAD_BYTES => {
+            fit_reasoning_payload(bounded, original_payload_bytes)
+        }
+        _ => Ok(payload),
     }
-    let original_output_bytes = match &bounded.data {
-        ActivityData::ToolCall(data) => data.original_output_bytes(),
-        _ => None,
-    };
-    fit_tool_call_payload(bounded, original_payload_bytes, original_output_bytes)
 }
 
 /// Enforce [`MAX_TOOL_CALL_PAYLOAD_BYTES`] on the complete serialized `toolCall` item.
@@ -118,21 +124,7 @@ fn fit_tool_call_payload(
         return Ok(payload);
     }
 
-    // Non-output fields alone exceed the budget: use the canonical omitted placeholder while
-    // preserving the immutable provenance needed for attribution checks.
-    let mut omitted = ActivityItem {
-        seq: item.seq,
-        data: ActivityData::Omitted(OmittedData {
-            omitted_bytes: original_payload_bytes,
-        }),
-        round_number: item.round_number,
-        source_type: item.source_type,
-        source_subtype: item.source_subtype,
-        source_id: item.source_id,
-        parent_seq: item.parent_seq,
-        timestamp_ms: item.timestamp_ms,
-        received_at_ms: None,
-    };
+    let mut omitted = omitted_placeholder(&item, original_payload_bytes);
     let mut payload = serialize_item(&omitted)?;
     if payload.len() > MAX_TOOL_CALL_PAYLOAD_BYTES {
         omitted.source_type = None;
@@ -142,6 +134,90 @@ fn fit_tool_call_payload(
         payload = serialize_item(&omitted)?;
     }
     Ok(payload)
+}
+
+/// Enforce [`MAX_REASONING_PAYLOAD_BYTES`] on the complete serialized `reasoning` item.
+///
+/// JSON escaping can expand a valid 8 KiB raw preview beyond 8 KiB. Re-shrink the text
+/// (preserving its true omitted count and a single marker) until the serialized row fits.
+/// When only text-cleared or no text fits, keep the item with `text` cleared. When non-text
+/// fields alone exceed the budget, store the canonical `omitted` placeholder with the original
+/// encoded byte count.
+fn fit_reasoning_payload(
+    item: ActivityItem,
+    original_payload_bytes: u64,
+) -> Result<String, StoreError> {
+    let (min_raw, max_raw) = match &item.data {
+        ActivityData::Reasoning(data) => (
+            data.minimum_text_budget().unwrap_or(0),
+            data.text.as_ref().map_or(0, String::len),
+        ),
+        _ => (0, 0),
+    };
+    let mut low = min_raw;
+    let mut high = max_raw;
+    let mut best: Option<ActivityItem> = None;
+    while low <= high {
+        let mid = low + (high - low) / 2;
+        let mut candidate = item.clone();
+        let fits = match &mut candidate.data {
+            ActivityData::Reasoning(data) => {
+                data.fit_text(mid)
+                    && serialize_item(&candidate)?.len() <= MAX_REASONING_PAYLOAD_BYTES
+            }
+            _ => false,
+        };
+        if fits {
+            best = Some(candidate);
+            low = mid.saturating_add(1);
+        } else if mid == 0 {
+            break;
+        } else {
+            high = mid - 1;
+        }
+    }
+    if let Some(best) = best {
+        return serialize_item(&best);
+    }
+
+    // No text preview fits; keep the reasoning item with its text cleared if the rest fits.
+    let mut no_text = item.clone();
+    if let ActivityData::Reasoning(data) = &mut no_text.data {
+        data.text = None;
+    }
+    let payload = serialize_item(&no_text)?;
+    if payload.len() <= MAX_REASONING_PAYLOAD_BYTES {
+        return Ok(payload);
+    }
+
+    // Non-text fields alone exceed the budget: use the canonical omitted placeholder while
+    // preserving the immutable provenance needed for attribution checks.
+    let mut omitted = omitted_placeholder(&item, original_payload_bytes);
+    let mut payload = serialize_item(&omitted)?;
+    if payload.len() > MAX_REASONING_PAYLOAD_BYTES {
+        omitted.source_type = None;
+        omitted.source_subtype = None;
+        omitted.source_id = None;
+        omitted.parent_seq = None;
+        payload = serialize_item(&omitted)?;
+    }
+    Ok(payload)
+}
+
+fn omitted_placeholder(item: &ActivityItem, original_payload_bytes: u64) -> ActivityItem {
+    ActivityItem {
+        seq: item.seq,
+        data: ActivityData::Omitted(OmittedData {
+            omitted_bytes: original_payload_bytes,
+        }),
+        round_number: item.round_number,
+        source_type: item.source_type.clone(),
+        source_subtype: item.source_subtype.clone(),
+        source_id: item.source_id.clone(),
+        parent_seq: item.parent_seq,
+        timestamp_ms: item.timestamp_ms,
+        received_at_ms: None,
+    }
 }
 
 /// Reject a repeated `(task_id, seq)` whose stored optional Round attribution differs from
