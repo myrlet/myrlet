@@ -284,6 +284,69 @@ fn collect_refs(value: &Value, refs: &mut Vec<String>) {
 }
 
 #[test]
+fn manual_operation_contracts_match_claim_and_error_semantics() {
+    let document = parse_generated();
+    let claim = &document["paths"]["/v1/worker/claim"]["post"];
+
+    let request = &claim["requestBody"]["content"]["application/json"]["schema"];
+    let variants = request["oneOf"]
+        .as_array()
+        .expect("claim request must be a oneOf");
+    let refs: Vec<_> = variants
+        .iter()
+        .map(|branch| branch["$ref"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        refs,
+        vec![
+            "#/components/schemas/ClaimTaskRequest",
+            "#/components/schemas/ClaimNextRequest",
+        ]
+    );
+
+    let response = &claim["responses"]["200"]["content"]["application/json"]["schema"];
+    let branches = response["oneOf"]
+        .as_array()
+        .expect("claim response must be a oneOf");
+    assert_eq!(
+        branches[0]["$ref"],
+        "#/components/schemas/ClaimTaskResponse"
+    );
+    assert_eq!(branches[1]["required"], serde_json::json!(["claimed"]));
+    assert_eq!(branches[1]["properties"]["claimed"]["type"], "null");
+    assert_eq!(branches[1]["additionalProperties"], false);
+    let claim_next_response = &document["paths"]["/v1/worker/claim-next"]["post"]["responses"]
+        ["200"]["content"]["application/json"]["schema"];
+    assert_eq!(claim_next_response, response);
+
+    let claim_task = &document["components"]["schemas"]["ClaimTaskRequest"];
+    assert_eq!(claim_task["required"], serde_json::json!(["taskId"]));
+    assert_eq!(claim_task["additionalProperties"], false);
+    assert!(claim_task["properties"].get("capabilities").is_some());
+    let claim_next = &document["components"]["schemas"]["ClaimNextRequest"];
+    assert_eq!(claim_next["additionalProperties"], false);
+
+    for (path, method) in [("/v1/inbox", "post"), ("/v1/prompts/{id}", "put")] {
+        let responses = &document["paths"][path][method]["responses"];
+        assert!(
+            responses.get("404").is_some(),
+            "{method} {path} must document 404"
+        );
+    }
+
+    let lifecycle = document["paths"]["/v1/worker/tasks/{task_id}/lifecycle"]["post"]
+        ["description"]
+        .as_str()
+        .unwrap();
+    assert!(lifecycle.contains("409 StaleObservation"));
+    assert!(lifecycle.contains("409 InvalidTransition"));
+    let update_worker = document["paths"]["/v1/workers/{id}"]["patch"]["description"]
+        .as_str()
+        .unwrap();
+    assert!(update_worker.contains("draining"));
+}
+
+#[test]
 fn checked_in_spec_matches_the_generator() {
     let generated = generate();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/api/openapi.yaml");

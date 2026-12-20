@@ -1,8 +1,8 @@
 //! Per-Space Worker grants: the Hub authorization boundary for Space access.
 //!
 //! `general` grants `collaborate` to every approved Worker without a stored row. Every
-//! other Space is restricted until an Admin writes an explicit grant with an ordered level
-//! (`read`, `execute`, `collaborate`). A grant is not Worker affinity and does not alter
+//! other Space is restricted until an Admin writes an explicit grant with one of the two
+//! levels (`read`, `collaborate`). A grant is not Worker affinity and does not alter
 //! Task ownership or execution; it only controls Space discovery, reads, claims, and live
 //! cross-Task collaboration. Every change emits `space.changed` so catalogs refresh.
 

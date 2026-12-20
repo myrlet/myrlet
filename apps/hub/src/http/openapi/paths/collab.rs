@@ -66,12 +66,12 @@ pub(super) fn operations() -> Vec<(&'static str, &'static str, Node)> {
             "POST",
             op("createInboxMessage", "Inbox", "Create an Inbox notice or decision request")
                 .description(
-                    "Create one Inbox notice or decision request as the authenticated Worker whose committed claim owns `taskId` (`Idempotency-Key` required). The Hub records `senderWorkerId` from the credential and rejects caller-supplied identity fields.",
+                    "Create one Inbox notice or decision request as the authenticated Worker whose committed claim owns `taskId` (`Idempotency-Key` required). The Hub records `senderWorkerId` from the credential and rejects caller-supplied identity fields; a taskId not claimed by the authenticated Worker returns `404 NotFound`.",
                 )
                 .idempotency()
                 .json_body("CreateMessageRequest")
                 .created("InboxMessage")
-                .errors(&[400, 401, 403, 408, 409, 413, 500, 503]),
+                .errors(&[400, 401, 403, 404, 408, 409, 413, 500, 503]),
         ),
         route(
             "/v1/inbox/summary",
@@ -361,7 +361,7 @@ pub(super) fn operations() -> Vec<(&'static str, &'static str, Node)> {
             "PUT",
             op("putPrompt", "Prompts", "Create or replace a Prompt")
                 .description(
-                    "Admin-only. Create or replace one scoped Prompt or named key with `{ text }`. Reserved or malformed IDs are `400 InvalidInput`.",
+                    "Admin-only. Create or replace one scoped Prompt or named key with `{ text }`. Reserved or malformed IDs are `400 InvalidInput`; a `space:` or `worker:` scope whose Space or Worker does not exist returns `404 NotFound`.",
                 )
                 .path(
                     "id",
@@ -370,7 +370,7 @@ pub(super) fn operations() -> Vec<(&'static str, &'static str, Node)> {
                 )
                 .json_body("PutPromptRequest")
                 .ok("Prompt")
-                .errors(&[400, 401, 403, 408, 413, 500, 503]),
+                .errors(&[400, 401, 403, 404, 408, 413, 500, 503]),
         ),
         route(
             "/v1/prompts/:id",

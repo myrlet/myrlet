@@ -157,10 +157,11 @@ Owner and Admin may read all Task records and their full supported coordination/
 ## Worker and Agent Observability
 
 Owner and Admin may read Worker status, scheduling inventory (including the self-reported
-display-only `osFamily`), the latest accepted resource-metric sample with its freshness, bounded
-metric history, the server-assigned `permissionTier`, and the Hub-stored `draining` switch
-(observational information, not a credential). Metric reads are served from Hub storage and never
-contact the Worker. The current protocol defines no separate Agent or Session runtime-state frame or
+display-only `osFamily`), the latest accepted in-memory resource-metric sample per connection
+with its freshness, the server-assigned `permissionTier`, and the Hub-stored `draining` switch
+(observational information, not a credential). There is no persistent metric history or history
+route: each sample is connection-scoped process memory, a Hub restart returns freshness to
+`neverReported` until the next heartbeat, and metric reads never contact the Worker. The current protocol defines no separate Agent or Session runtime-state frame or
 read field, so no such observations are exposed; richer Agent telemetry requires its own approved
 contract and would remain Worker-owned telemetry granting no control over the Agent process. Harness
 Sessions stay Harness-private and are never read or restored across Tasks by Myrlet. Worker-tier

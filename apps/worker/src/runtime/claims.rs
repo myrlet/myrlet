@@ -57,6 +57,7 @@ impl RuntimeCore {
             task_id: wakeup.task_id,
             slot_id,
             executor_kind: None,
+            capabilities: Vec::new(),
         }));
         self.retry_pending_claim().await
     }

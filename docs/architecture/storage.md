@@ -12,7 +12,7 @@ This document owns the data-root layout, locks, SQLite tables, `hub.yaml`, `work
 MYRLET_HOME/
 ├── credentials.json       # Admin CLI credential (0600; trusted operator only)
 ├── hub/
-│   ├── hub.yaml             # optional Hub configuration (bindAddr, uiEnabled, shutdownTimeoutMs, archiveRetentionDays)
+│   ├── hub.yaml             # optional Hub configuration (bindAddr, uiEnabled, shutdownTimeoutMs, archiveRetentionDays, webhooks, mcp)
 │   ├── hub.lock             # exclusive single-instance lock (0600)
 │   ├── admin.sock           # Hub-local Admin control socket (0600)
 │   ├── hub.sqlite           # single SQLite database (0600)
@@ -37,7 +37,7 @@ Hub Artifact, Archive, and Worker staging directories are created with mode `070
 
 - Harness binaries, Harness configs, Provider Credentials, Sessions, and Workspaces live **outside** `MYRLET_HOME` and are owned by the Harness/operator. The Myrlet Worker identity remains in `worker/credentials.json`.
 - Default logs write to `stdout`/`stderr` for external supervisors (`systemd`, `launchd`, Docker).
-- Hub configuration is YAML at `hub/hub.yaml` and accepts only `bindAddr`, `uiEnabled`, `shutdownTimeoutMs`, and optional `archiveRetentionDays`; every other bound is a fixed constant. Configuration lives only in YAML; environment variables never override it. See [`hub.yaml`](#hubyaml).
+- Hub configuration is YAML at `hub/hub.yaml` and accepts only `bindAddr`, `uiEnabled`, `shutdownTimeoutMs`, optional `archiveRetentionDays`, the optional `webhooks` list, and the optional `mcp` block; every other bound is a fixed constant. Configuration lives only in YAML; environment variables never override it. See [`hub.yaml`](#hubyaml) and the owning [Hub Outbound Webhooks](webhooks.md) and [Hub API — Remote MCP](hub-api.md#remote-mcp) sections.
 
 ## Single-Instance Locks
 

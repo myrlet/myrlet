@@ -68,7 +68,7 @@ pub(super) struct ReportProgressArgs {
     #[serde(alias = "roundNumber")]
     round_number: Option<u32>,
     #[serde(alias = "steps")]
-    progress: Option<Vec<ProgressStep>>,
+    progress: Vec<ProgressStep>,
     observed_at_ms: Option<i64>,
 }
 

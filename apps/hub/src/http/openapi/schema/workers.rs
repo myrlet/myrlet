@@ -2,7 +2,7 @@
 
 use super::super::yaml::Node;
 use super::{
-    all_of, array_of, boolean_schema, describe, int64, json_value, named, nullable_boolean,
+    all_of, array_of, boolean_schema, closed, describe, int64, json_value, named, nullable_boolean,
     nullable_number, nullable_ref, nullable_string, nullable_uint64, object, ref_, string_schema,
     uint32, uint64, with_minimum, Schema,
 };
@@ -432,25 +432,26 @@ fn claim_context_snapshot() -> Node {
 }
 
 fn claim_task_request() -> Node {
-    object(
-        &["taskId", "slotId"],
+    closed(object(
+        &["taskId"],
         &[
             ("taskId", ref_("TaskId")),
             ("slotId", ref_("SlotId")),
             ("executorKind", nullable_ref("ExecutorKind")),
+            ("capabilities", array_of(ref_("CapabilityName"))),
         ],
-    )
+    ))
 }
 
 fn claim_next_request() -> Node {
-    object(
+    closed(object(
         &[],
         &[
             ("slotId", nullable_ref("SlotId")),
             ("executorKind", nullable_ref("ExecutorKind")),
             ("capabilities", array_of(ref_("CapabilityName"))),
         ],
-    )
+    ))
 }
 
 fn claim_task_response() -> Node {

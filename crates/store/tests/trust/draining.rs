@@ -208,6 +208,7 @@ async fn a_draining_worker_claims_no_new_task_and_resumes_immediately() {
         task_id: resumed.id.clone(),
         slot_id: "slot-2".into(),
         executor_kind: None,
+        capabilities: Vec::new(),
     };
     let (committed, _) = store
         .claim_task(worker(), resumed_claim, T0)

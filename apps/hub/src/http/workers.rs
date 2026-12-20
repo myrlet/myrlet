@@ -226,14 +226,10 @@ async fn claim_handler(
                 task_id: task_id.clone(),
                 slot_id,
                 executor_kind: request.executor_kind,
+                capabilities: request.capabilities,
             };
             match store
-                .claim_task_with_capabilities(
-                    worker_id.clone(),
-                    claim,
-                    request.capabilities,
-                    now_ms,
-                )
+                .claim_task_with_capabilities(worker_id.clone(), claim, now_ms)
                 .await
             {
                 Ok((response, event)) => {

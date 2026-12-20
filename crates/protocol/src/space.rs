@@ -13,8 +13,8 @@ pub const MAX_SPACE_NAME_CHARS: usize = 128;
 
 /// Ordered per-Space Worker access level (`spaces.md#worker-space-grants`).
 ///
-/// `read` discovers and reads Tasks; `execute` also claims and runs queued Tasks;
-/// `collaborate` also Appends to and Closes another live Task in the same Space.
+/// `read` discovers and reads Tasks; `collaborate` also claims and runs queued Tasks and
+/// Appends to, Interrupts, or Closes another live Task in the same Space.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpaceAccessLevel {

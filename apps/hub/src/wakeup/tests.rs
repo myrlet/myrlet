@@ -498,6 +498,7 @@ async fn claim_on(state: &HubState, worker: &WorkerId, task: &TaskId, slot: &str
                 task_id: task.clone(),
                 slot_id: slot.into(),
                 executor_kind: None,
+                capabilities: Vec::new(),
             },
             0,
         )

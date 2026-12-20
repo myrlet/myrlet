@@ -148,6 +148,7 @@ async fn concurrent_superseded_session_cannot_heartbeat_or_report_cancellation()
                 task_id: task.id.clone(),
                 slot_id: SlotId::new("slot-1"),
                 executor_kind: None,
+                capabilities: Vec::new(),
             },
             now_ms(),
         )

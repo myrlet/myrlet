@@ -21,11 +21,10 @@ Each Space has a persistent per-Worker access grant with ordered levels:
 | Level | Authority in the Space |
 | --- | --- |
 | `read` | Discover Tasks and read their full records, including Rounds, Activity, Result, and Artifacts and the raw archive. |
-
 | `collaborate` | `read`, plus claim and run `queued` Tasks in the Space and live Append/Interrupt/Close control of another live Task in the same Space through the existing live control route. Close stays graceful and never finishes the Task. |
 
 - `general` grants `collaborate` to every approved, unrevoked Worker; no explicit row is needed and its grant cannot be overridden or revoked through the API.
-- Every other Space is restricted by default. An Admin writes one explicit grant row keyed by `(spaceId, workerId)` with one of the three levels. Raising or lowering the level replaces the row; revoking deletes it.
+- Every other Space is restricted by default. An Admin writes one explicit grant row keyed by `(spaceId, workerId)` with one of the two levels. Raising or lowering the level replaces the row; revoking deletes it.
 - Access is evaluated server-side from current stored Worker trust and grant state. A revoked Worker has no access. A pending Worker has no implicit `general` access but may hold an explicit grant; the ordinary approval gate still prevents it from claiming.
 - A grant is a Hub authorization fact, not Worker affinity, a routing preference, or a claim about external VM/container/OS isolation. It does not change Task ownership, Task-management authority, or Owner/Admin global privileges.
 - A dependency, parent/child relationship, related-Task summary, or Task ID never grants Space access. Worker-scoped reads and live control check the target Task's own Space grant.

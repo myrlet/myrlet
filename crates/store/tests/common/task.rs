@@ -33,6 +33,7 @@ pub fn claim_slot(task_id: &TaskId, slot_id: &str) -> ClaimTaskRequest {
         task_id: task_id.clone(),
         slot_id: slot_id.into(),
         executor_kind: None,
+        capabilities: Vec::new(),
     }
 }
 

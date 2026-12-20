@@ -88,7 +88,11 @@ pub fn claim_task(
     request: &ClaimTaskRequest,
     now_ms: i64,
 ) -> Result<(ClaimTaskResponse, Option<HubEventEnvelope>), StoreError> {
-    claim_with_inventory(conn, worker_id, request, None, now_ms)
+    if request.capabilities.is_empty() {
+        claim_with_inventory(conn, worker_id, request, None, now_ms)
+    } else {
+        claim_task_with_capabilities(conn, worker_id, request, now_ms)
+    }
 }
 
 /// Claim one Task with an optional claim-time inventory override (used by pull Workers that
@@ -272,14 +276,13 @@ pub fn claim_task_with_capabilities(
     conn: &mut Connection,
     worker_id: &WorkerId,
     request: &ClaimTaskRequest,
-    capabilities: &[String],
     now_ms: i64,
 ) -> Result<(ClaimTaskResponse, Option<HubEventEnvelope>), StoreError> {
     let worker = crate::access::require_active_worker(conn, worker_id)?;
     let inventory = effective_inventory(
         worker.inventory()?,
         &request.slot_id,
-        capabilities,
+        &request.capabilities,
         request.executor_kind,
         true,
     )?;
@@ -336,6 +339,7 @@ pub fn claim_next(
             task_id,
             slot_id,
             executor_kind: request.executor_kind,
+            capabilities: Vec::new(),
         };
         return claim_with_inventory(conn, worker_id, &replay, Some(&inventory), now_ms).map(Some);
     }
@@ -345,6 +349,7 @@ pub fn claim_next(
             task_id,
             slot_id: slot_id.clone(),
             executor_kind: request.executor_kind,
+            capabilities: Vec::new(),
         };
         match claim_with_inventory(conn, worker_id, &candidate, Some(&inventory), now_ms) {
             Ok(result) => return Ok(Some(result)),

@@ -174,10 +174,11 @@ pub(super) async fn claim(
                 task_id,
                 slot_id,
                 executor_kind: args.executor_kind,
+                capabilities: args.capabilities,
             };
             Some(
                 reporter
-                    .claim_direct(&request, &args.capabilities)
+                    .claim_direct(&request)
                     .await
                     .map_err(report_error)?,
             )
@@ -326,7 +327,7 @@ pub(super) async fn report_progress_steps(
     env: &Env<'_>,
     task_id: &TaskId,
     round_number: Option<u32>,
-    steps: Option<Vec<ProgressStep>>,
+    steps: Vec<ProgressStep>,
     observed_at_ms: Option<i64>,
 ) -> Result<ProgressReceipt, CliError> {
     let (home, endpoint) = setup(env)?;
@@ -343,32 +344,7 @@ pub(super) async fn report_progress_steps(
                 )
             })?,
     };
-    let document = match steps {
-        Some(steps) => ProgressFileDocument { progress: steps },
-        None => {
-            let path = record.round_progress_path(round);
-            match read_local_progress(&path) {
-                LocalProgress::Report(snapshot) => {
-                    return send_progress(
-                        &store,
-                        &endpoint.reporter(),
-                        task_id,
-                        round,
-                        snapshot,
-                        observed_at_ms,
-                    )
-                    .await
-                }
-                LocalProgress::Absent => {
-                    return Err(CliError::Runtime(format!(
-                        "no progress argument and no progress file at {}",
-                        path.display()
-                    )))
-                }
-                LocalProgress::Invalid(error) => return Err(CliError::Runtime(error.to_string())),
-            }
-        }
-    };
+    let document = ProgressFileDocument { progress: steps };
     let snapshot =
         ProgressSnapshot::of(&document).map_err(|error| CliError::Usage(error.to_string()))?;
     send_progress(
