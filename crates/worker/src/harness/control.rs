@@ -60,6 +60,9 @@ pub enum Opened {
     Failed {
         diagnostic: String,
         terminated: bool,
+        /// The open itself was rejected/unanswered/undelivered or timed out, independent of
+        /// the Runner's natural-exit classification.
+        start_failure: bool,
     },
 }
 

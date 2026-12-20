@@ -175,10 +175,17 @@ impl RuntimeCore {
                     AdapterError::Start {
                         reason,
                         exit_success,
+                        start_failure,
                         ..
                     } => {
-                        self.record_started_end(&task_id, message, reason, exit_success)
-                            .await;
+                        self.record_started_end(
+                            &task_id,
+                            message,
+                            reason,
+                            exit_success,
+                            start_failure,
+                        )
+                        .await;
                     }
                 }
             }

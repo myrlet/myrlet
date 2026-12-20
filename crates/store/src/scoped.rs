@@ -94,12 +94,16 @@ pub(crate) fn can_read_task(
     task_id: &TaskId,
 ) -> Result<bool, StoreError> {
     // A revoked or unknown Worker has no read visibility, even through a retained claim.
-    match crate::access::require_active_worker(conn, worker_id) {
-        Ok(_) => {}
+    let worker = match crate::access::require_active_worker(conn, worker_id) {
+        Ok(worker) => worker,
         Err(StoreError::Unauthorized) => return Ok(false),
         Err(error) => return Err(error),
-    }
-    if worker_claimed(conn, worker_id, task_id)? {
+    };
+    // A pending re-pairing cannot inherit claim-based read authority from the previous
+    // trust decision; ordinary Space grants still apply if an Admin explicitly adds one.
+    if worker.approval == protocol::WorkerApprovalStatus::Approved
+        && worker_claimed(conn, worker_id, task_id)?
+    {
         return Ok(true);
     }
     let row = match load_task(conn, task_id) {

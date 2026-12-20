@@ -30,9 +30,13 @@ pub struct OAuthVerifier {
 
 impl OAuthVerifier {
     pub fn new(config: McpOAuthConfig) -> Self {
+        // Shared transport policy: verified TLS roots, no environment proxy, and redirects
+        // are never followed, so a discovery/JWKS answer cannot bounce the Hub elsewhere.
+        let client = http_transport::build_http_client(None, Some(FETCH_TIMEOUT))
+            .expect("the shared HTTP transport client policy builds");
         Self {
             config,
-            client: reqwest::Client::new(),
+            client,
             cache: Mutex::new(None),
             refresh: Mutex::new(()),
         }
@@ -136,6 +140,9 @@ impl OAuthVerifier {
             .send()
             .await
             .map_err(|_| format!("{label} request failed"))?;
+        if response.status().is_redirection() {
+            return Err(format!("{label} redirect refused"));
+        }
         if !response.status().is_success() {
             return Err(format!("{label} returned HTTP {}", response.status()));
         }

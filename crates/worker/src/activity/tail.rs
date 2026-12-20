@@ -574,6 +574,13 @@ impl ActivityTailer {
                 if let Some(open) = self.open.get(key) {
                     fill_restored_tool_duration(&open.item, &mut event);
                     merge_missing_payload(&open.item.data, &mut event.data);
+                    // A completion after restart keeps the logical item's first observed
+                    // display timestamp; duration above still uses the completion timestamp.
+                    if matches!(event.data, protocol::ActivityData::ToolCall(_))
+                        && event.status == Some(ActivityStatus::Completed)
+                    {
+                        event.timestamp_ms = open.item.timestamp_ms.or(event.timestamp_ms);
+                    }
                 }
             }
             let identity = match &event.key {

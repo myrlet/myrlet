@@ -1,6 +1,6 @@
 //! Recheck Worker revocation, coordination tier, and Task claimant inside Store writes.
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use subtle::ConstantTimeEq;
 
 use protocol::{PermissionTier, TaskId, WorkerId};
@@ -35,7 +35,12 @@ pub fn require_claimant(
     worker_id: &WorkerId,
     task_id: &TaskId,
 ) -> Result<(), StoreError> {
-    require_active_worker(conn, worker_id)?;
+    let worker = require_active_worker(conn, worker_id)?;
+    // A re-paired identity starts a fresh pending trust decision: its old claims grant no
+    // authority until an Admin approves the Worker again.
+    if worker.approval != protocol::WorkerApprovalStatus::Approved {
+        return Err(StoreError::Unauthorized);
+    }
     if !crate::scoped::worker_claimed(conn, worker_id, task_id)? {
         return Err(StoreError::Unauthorized);
     }
@@ -56,12 +61,44 @@ pub struct WorkerProof {
     digest: String,
 }
 
-impl Coordinator {
-    pub fn worker(worker_id: WorkerId, bearer: &str) -> Self {
-        Self::Worker(WorkerProof {
+impl WorkerProof {
+    /// Build the constant-time credential proof retained from the authenticated bearer.
+    pub fn new(worker_id: WorkerId, bearer: &str) -> Self {
+        Self {
             worker_id,
             digest: protocol::sha256_hex(bearer.as_bytes()),
-        })
+        }
+    }
+
+    /// Recheck the presented bearer against the current stored verifier and revocation.
+    pub(crate) fn verify(&self, conn: &Connection) -> Result<WorkerRow, StoreError> {
+        let worker = load_worker(conn, &self.worker_id).map_err(|error| match error {
+            StoreError::NotFound => StoreError::Unauthorized,
+            other => other,
+        })?;
+        if worker.revoked {
+            return Err(StoreError::Unauthorized);
+        }
+        let stored: String = conn.query_row(
+            "SELECT token_sha256 FROM workers WHERE worker_id=?1",
+            [self.worker_id.as_str()],
+            |row| row.get(0),
+        )?;
+        if !bool::from(stored.as_bytes().ct_eq(self.digest.as_bytes())) {
+            return Err(StoreError::Unauthorized);
+        }
+        Ok(worker)
+    }
+}
+
+/// Recheck a Worker bearer proof for a direct-HTTP/Remote-MCP mutation boundary.
+pub fn verify_worker_proof(conn: &Connection, proof: &WorkerProof) -> Result<(), StoreError> {
+    proof.verify(conn).map(|_| ())
+}
+
+impl Coordinator {
+    pub fn worker(worker_id: WorkerId, bearer: &str) -> Self {
+        Self::Worker(WorkerProof::new(worker_id, bearer))
     }
 
     /// The Worker identity of a Worker principal, or `None` for Admin.
@@ -101,21 +138,8 @@ impl Coordinator {
         let Self::Worker(proof) = self else {
             return Ok(None);
         };
-        let (digest, tier): (String, String) = conn
-            .query_row(
-                "SELECT token_sha256,permission_tier FROM workers WHERE worker_id=?1 AND revoked=0",
-                [proof.worker_id.as_str()],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?
-            .ok_or(StoreError::Unauthorized)?;
-        if !bool::from(digest.as_bytes().ct_eq(proof.digest.as_bytes())) {
-            return Err(StoreError::Unauthorized);
-        }
-        Ok(Some((
-            &proof.worker_id,
-            crate::workers::parse_permission_tier(&tier)?,
-        )))
+        let worker = proof.verify(conn)?;
+        Ok(Some((&proof.worker_id, worker.permission_tier)))
     }
 }
 

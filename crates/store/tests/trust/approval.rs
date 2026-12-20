@@ -147,3 +147,120 @@ async fn rotation_preserves_approval_and_inventory() {
     assert_eq!(row.approval, WorkerApprovalStatus::Approved);
     assert_eq!(row.inventory.unwrap().slots, 1);
 }
+
+#[tokio::test]
+async fn a_repaired_pending_worker_cannot_use_old_claim_authority_until_approved() {
+    let store = HubStore::open_in_memory().unwrap();
+    list_capability(&store, "shell").await;
+    let (worker_id, _credential) = pair(&store).await;
+    connect(&store, inventory(&["shell"])).await;
+    approve(&store).await;
+    let (record, _, _) = store
+        .create_task(
+            "claimed".into(),
+            definition("shell"),
+            store::access::Coordinator::Admin,
+            T0,
+        )
+        .await
+        .unwrap();
+    store
+        .claim_task(worker(), claim(&record.id), T0)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(
+            worker(),
+            record.id.clone(),
+            protocol::LifecycleReport {
+                seq: 1,
+                observed_at_ms: T0,
+                event: protocol::LifecycleEvent::Begin {
+                    round_number: 1,
+                    request_id: None,
+                },
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+
+    store.revoke_worker(worker(), T0 + 1).await.unwrap();
+    let (repaired, new_credential) = pair(&store).await;
+    assert_eq!(repaired, worker_id);
+    assert_eq!(repaired, worker());
+    let row = store
+        .get_worker(worker(), HashSet::new(), Default::default())
+        .await
+        .unwrap();
+    assert_eq!(row.approval, WorkerApprovalStatus::Pending);
+
+    // The fresh pending pairing inherits neither claim read visibility nor write authority.
+    assert!(
+        store
+            .worker_task_read(worker(), record.id.clone())
+            .await
+            .unwrap()
+            .is_none(),
+        "a pending re-pair must not read the old claimed Task"
+    );
+    let progress: protocol::ProgressReportRequest = serde_json::from_value(serde_json::json!({
+        "observedAtMs": 2,
+        "roundNumber": 1,
+        "progress": [{ "index": 1, "title": "step", "status": "running", "estimateMin": 1 }],
+    }))
+    .unwrap();
+    let denied = store
+        .record_progress(worker(), record.id.clone(), progress.clone(), T0 + 2)
+        .await;
+    assert!(
+        matches!(denied, Err(StoreError::Unauthorized)),
+        "{denied:?}"
+    );
+    let denied = store
+        .report_lifecycle(
+            worker(),
+            record.id.clone(),
+            protocol::LifecycleReport {
+                seq: 2,
+                observed_at_ms: T0 + 2,
+                event: protocol::LifecycleEvent::Finish,
+            },
+            T0 + 2,
+        )
+        .await;
+    assert!(
+        matches!(denied, Err(StoreError::Unauthorized)),
+        "{denied:?}"
+    );
+    let denied = store.worker_result(worker(), record.id.clone()).await;
+    assert!(
+        matches!(denied, Err(StoreError::Unauthorized)),
+        "{denied:?}"
+    );
+    let denied = store.require_upload(worker(), record.id.clone()).await;
+    assert!(
+        matches!(denied, Err(StoreError::Unauthorized)),
+        "{denied:?}"
+    );
+
+    // Admin approval restores the same Worker ID's claim authority for the new credential.
+    store.approve_worker(worker(), T0 + 3).await.unwrap();
+    assert!(store
+        .worker_task_read(worker(), record.id.clone())
+        .await
+        .unwrap()
+        .is_some());
+    store
+        .record_progress(worker(), record.id.clone(), progress, T0 + 4)
+        .await
+        .expect("approved claim can report progress");
+    assert_eq!(
+        store
+            .authenticate_worker(new_credential)
+            .await
+            .unwrap()
+            .worker_id,
+        worker()
+    );
+}

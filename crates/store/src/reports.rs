@@ -29,8 +29,12 @@ pub fn record_cancellation_report(
     now_ms: i64,
 ) -> Result<(bool, Option<HubEventEnvelope>), StoreError> {
     let tx = conn.transaction()?;
-    // A revoked credential cannot answer even a cancellation it once owned.
-    crate::access::require_active_worker(&tx, worker_id)?;
+    // A revoked credential cannot answer even a cancellation it once owned, and a fresh
+    // pending re-pairing does not inherit that old claim authority.
+    let worker = crate::access::require_active_worker(&tx, worker_id)?;
+    if worker.approval != protocol::WorkerApprovalStatus::Approved {
+        return Err(StoreError::Unauthorized);
+    }
     let task = match load_task(&tx, &payload.task_id) {
         Ok(task) => task,
         // A missing Task is simply not recorded, but a corrupt or failing read must

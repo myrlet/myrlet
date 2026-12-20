@@ -249,8 +249,10 @@ impl RuntimeCore {
         message: String,
         reason: protocol::RoundEndReason,
         exit_success: Option<bool>,
+        start_failure: bool,
     ) {
-        let failed = reason == protocol::RoundEndReason::Terminated && exit_success == Some(false);
+        let failed = start_failure
+            || (reason == protocol::RoundEndReason::Terminated && exit_success == Some(false));
         self.record_start_outcome(task_id, message, failed).await;
     }
 

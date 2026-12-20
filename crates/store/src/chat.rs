@@ -72,6 +72,11 @@ fn authorize_sender(
         if row.space_id != *space_id {
             return Err(StoreError::NotFound);
         }
+        let approved = crate::access::require_active_worker(conn, worker_id)?.approval
+            == protocol::WorkerApprovalStatus::Approved;
+        if !approved {
+            return Err(StoreError::NotFound);
+        }
         let active_claim: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM task_claims \
              WHERE task_id = ?1 AND worker_id = ?2 AND released_at_ms IS NULL)",

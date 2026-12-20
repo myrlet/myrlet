@@ -224,10 +224,12 @@ impl Codec {
                         }
                     }
                 }
-                if let Some(usage) = claude_usage(record) {
+                let result = claude_result_text(record);
+                let usage = claude_usage(record);
+                if result.is_some() || usage.is_some() {
                     decoded.events.push(Native::Note {
-                        text: None,
-                        usage: Some(usage),
+                        text: result,
+                        usage,
                     });
                 }
                 let interrupted = text(record, "terminal_reason")
@@ -245,12 +247,8 @@ impl Codec {
             // An assistant record is the first real execution evidence when the Harness
             // produces output before any other native boundary; it opens the Round.
             Some("assistant") => {
-                if let Some(text) = assistant_text(record) {
-                    decoded.events.push(Native::Note {
-                        text: Some(text),
-                        usage: None,
-                    });
-                }
+                // Assistant blocks are Activity, not the Round Result; the final native
+                // `result.result` carried by the turn-ending result record owns that value.
                 decoded.events.push(Native::Observed);
             }
             Some("user") => {
@@ -354,20 +352,12 @@ impl Codec {
     }
 }
 
-fn assistant_text(record: &Value) -> Option<String> {
-    let blocks = record.get("message")?.get("content")?.as_array()?;
-    let mut text = String::new();
-    for block in blocks {
-        if block.get("type").and_then(Value::as_str) == Some("text") {
-            if let Some(part) = block.get("text").and_then(Value::as_str) {
-                if !text.is_empty() {
-                    text.push('\n');
-                }
-                text.push_str(part);
-            }
-        }
-    }
-    (!text.trim().is_empty()).then_some(text)
+fn claude_result_text(record: &Value) -> Option<String> {
+    record
+        .get("result")
+        .and_then(Value::as_str)
+        .filter(|text| !text.trim().is_empty())
+        .map(str::to_owned)
 }
 
 fn claude_usage(record: &Value) -> Option<protocol::Usage> {

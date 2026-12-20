@@ -32,6 +32,12 @@ pub enum OpenFailure {
 }
 
 impl OpenFailure {
+    /// Rejected/unanswered/undelivered opens are explicit abnormal launch failures; only an
+    /// exited process preserves the Runner's natural-exit classification.
+    pub fn is_start_failure(&self) -> bool {
+        !matches!(self, Self::Exited)
+    }
+
     pub fn diagnostic(&self) -> String {
         match self {
             Self::Rejected(message) if message.contains("active writer") => {

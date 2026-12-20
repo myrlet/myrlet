@@ -9,6 +9,7 @@ use protocol::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
+use store::access::WorkerProof;
 use store::StoreError;
 
 use super::{api, text, CallError};
@@ -30,7 +31,7 @@ fn publish(state: &HubState, events: Vec<protocol::HubEventEnvelope>) {
 pub(crate) async fn call(
     state: &HubState,
     worker_id: &WorkerId,
-    _credential: &str,
+    credential: &str,
     name: &str,
     arguments: Option<Value>,
 ) -> Result<String, CallError> {
@@ -49,6 +50,11 @@ pub(crate) async fn call(
         return Err(CallError::Failed(
             "a live Worker WSS connection is active; Worker-execution MCP tools are available only in direct-HTTP mode without a live connection".to_owned(),
         ));
+    }
+    let proof = WorkerProof::new(worker_id.clone(), credential);
+    if let Err(error) = state.store.verify_worker_credential(proof).await {
+        drop(fence);
+        return Err(CallError::Failed(store_error(error)));
     }
     let result = match name {
         "myrlet_claim_task" => claim_task(state, worker_id, parse(arguments)).await,
@@ -124,21 +130,30 @@ async fn claim_task(
     let Some(response) = claimed else {
         return text(&Option::<ClaimTaskResponse>::None);
     };
-    let now = now_ms();
-    let report = LifecycleReport {
-        seq: 1,
-        observed_at_ms: now,
-        event: LifecycleEvent::Begin {
-            round_number: 1,
-            request_id: None,
-        },
-    };
-    let (_, events) = state
+    // Only a fresh claim opens Round 1. A replayed claim that already advanced through
+    // Begin must return the committed response without submitting a duplicate report.
+    let lifecycle = state
         .store
-        .report_lifecycle(worker_id.clone(), response.task_id.clone(), report, now)
+        .claim_lifecycle_state(worker_id.clone(), response.task_id.clone())
         .await
         .map_err(store_error)?;
-    publish(state, events);
+    if lifecycle.seq == 0 {
+        let now = now_ms();
+        let report = LifecycleReport {
+            seq: 1,
+            observed_at_ms: now,
+            event: LifecycleEvent::Begin {
+                round_number: 1,
+                request_id: None,
+            },
+        };
+        let (_, events) = state
+            .store
+            .report_lifecycle(worker_id.clone(), response.task_id.clone(), report, now)
+            .await
+            .map_err(store_error)?;
+        publish(state, events);
+    }
     crate::wakeup::request_wakeup(state);
     text(&response)
 }
@@ -314,6 +329,64 @@ async fn settle_task(
         .claim_lifecycle_state(worker_id.clone(), args.task_id.clone())
         .await
         .map_err(store_error)?;
+    let duplicate_receipts = |seqs: Vec<u64>| -> Vec<LifecycleReceipt> {
+        seqs.into_iter()
+            .map(|seq| LifecycleReceipt {
+                task_id: args.task_id.clone(),
+                seq,
+                duplicate: true,
+            })
+            .collect()
+    };
+    // A retry after a lost ACK must recover the already-settled state without applying the
+    // lifecycle events a second time.
+    match args.outcome.as_str() {
+        "idle"
+            if lifecycle.open_round.is_none()
+                && lifecycle.seq > 0
+                && lifecycle.latest_round_reason == Some(protocol::RoundEndReason::Idle)
+                && matches!(
+                    lifecycle.task_status,
+                    Some(protocol::TaskStatus::Idle | protocol::TaskStatus::Closing)
+                ) =>
+        {
+            let receipts = duplicate_receipts(vec![lifecycle.seq]);
+            return text(&json!({
+                "taskId": args.task_id,
+                "outcome": args.outcome,
+                "receipts": receipts,
+            }));
+        }
+        "finished"
+            if !lifecycle.active
+                && lifecycle.seq > 0
+                && lifecycle.task_status == Some(protocol::TaskStatus::Finished) =>
+        {
+            let settled_with_round = lifecycle.latest_round_ended_at_ms.is_some()
+                && lifecycle.latest_round_ended_at_ms == lifecycle.released_at_ms;
+            let count = if settled_with_round { 2 } else { 1 };
+            let start = lifecycle.seq.saturating_sub(count - 1);
+            let receipts = duplicate_receipts((start..=lifecycle.seq).collect());
+            return text(&json!({
+                "taskId": args.task_id,
+                "outcome": args.outcome,
+                "receipts": receipts,
+            }));
+        }
+        "failed"
+            if !lifecycle.active
+                && lifecycle.seq >= 2
+                && lifecycle.task_status == Some(protocol::TaskStatus::Failed) =>
+        {
+            let receipts = duplicate_receipts(vec![lifecycle.seq - 1, lifecycle.seq]);
+            return text(&json!({
+                "taskId": args.task_id,
+                "outcome": args.outcome,
+                "receipts": receipts,
+            }));
+        }
+        _ => {}
+    }
     if !lifecycle.active {
         return Err("the claim is not active".to_owned());
     }
@@ -338,19 +411,24 @@ async fn settle_task(
             events_to_send.push(LifecycleEvent::Finish);
         }
         "failed" => {
-            if let Some(round) = open_round {
+            if open_round.is_none() && lifecycle.task_status == Some(protocol::TaskStatus::Failed) {
+                // The terminating transition committed before its ACK was lost; only Finish
+                // remains to release the claim.
+                events_to_send.push(LifecycleEvent::Finish);
+            } else if let Some(round) = open_round {
                 events_to_send.push(LifecycleEvent::Settle {
                     round_number: round,
                     reason: protocol::RoundEndReason::Terminated,
                 });
+                events_to_send.push(LifecycleEvent::Finish);
             } else {
                 events_to_send.push(LifecycleEvent::Terminated {
                     diagnostic: args
                         .diagnostic
                         .unwrap_or_else(|| "pull Worker reported failure".to_owned()),
                 });
+                events_to_send.push(LifecycleEvent::Finish);
             }
-            events_to_send.push(LifecycleEvent::Finish);
         }
         _ => return Err("outcome must be idle, finished, or failed".to_owned()),
     }

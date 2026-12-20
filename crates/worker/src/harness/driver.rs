@@ -102,10 +102,12 @@ pub(crate) async fn run(
     )
     .await
     {
+        let start_failure = failure.is_start_failure();
         let terminated = open::end_unopened(&mut driver, &failure).await;
         let _ = opened.send(Opened::Failed {
             diagnostic: failure.diagnostic(),
             terminated,
+            start_failure,
         });
         return;
     }

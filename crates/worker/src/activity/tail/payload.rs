@@ -45,6 +45,14 @@ pub(super) fn merge_missing_payload(previous: &ActivityData, current: &mut Activ
             if placeholder_tool_name(&current.name) {
                 current.name = previous.name.clone();
             }
+            if current.category.is_none()
+                || (current.category == Some(protocol::ToolCallCategory::Other)
+                    && previous
+                        .category
+                        .is_some_and(|category| category != protocol::ToolCallCategory::Other))
+            {
+                current.category = previous.category;
+            }
             if current.input.is_none() {
                 current.input = previous.input.clone();
             }
@@ -85,7 +93,10 @@ pub(super) fn merge_missing_payload(previous: &ActivityData, current: &mut Activ
 }
 
 fn placeholder_tool_name(name: &str) -> bool {
-    matches!(name, "" | "unknown" | "mcp_tool_call" | "web_search")
+    matches!(
+        name,
+        "" | "unknown" | "tool" | "mcp_tool_call" | "web_search"
+    )
 }
 
 /// The explicit, diagnosable item replacing a stream record larger than the read chunk.

@@ -28,7 +28,7 @@ use crate::task_store::TaskPaths;
 /// The driver publishes its first Round transition through the lifecycle channel before it
 /// reports the open outcome, so a slow durable checkpoint delays this reply but never loses
 /// the transition.
-const OPEN_REPLY_MARGIN: Duration = Duration::from_secs(60);
+const OPEN_REPLY_MARGIN: Duration = Duration::from_secs(150);
 
 /// Thin native Adapter over one Harness family; process lifecycle and cancel come from
 /// [`ProcessRunner`], native control from one driver per execution.
@@ -63,12 +63,14 @@ impl HarnessCliAdapter {
         diagnostic: impl Into<String>,
         reason: protocol::RoundEndReason,
         exit_success: Option<bool>,
+        start_failure: bool,
     ) -> AdapterError {
         AdapterError::Start {
             executor: self.kind.program().to_owned(),
             diagnostic: diagnostic.into(),
             reason,
             exit_success,
+            start_failure,
         }
     }
 }
@@ -112,6 +114,7 @@ impl ExecutorAdapter for HarnessCliAdapter {
                 "the native control pipe was not created",
                 protocol::RoundEndReason::Cancelled,
                 None,
+                true,
             ));
         };
         let (opened, driver) = self.sessions.start(NativeLaunch {
@@ -136,18 +139,28 @@ impl ExecutorAdapter for HarnessCliAdapter {
         match opened {
             Ok(Ok(Opened::Failed {
                 diagnostic,
-                terminated: true,
-            })) => {
-                // The process was spawned and has already ended. The Runner watcher is the
-                // authority for the end reason and natural-exit status; consume its event
-                // here instead of forwarding a second, unclassified exit callback.
+                terminated,
+                start_failure,
+            })) if terminated || start_failure => {
+                // The process was spawned and has already ended, or the Session open itself
+                // was explicitly refused/unanswered/undelivered. The Runner watcher is the
+                // authority for natural-exit reason/status when it is available.
                 let ended = tokio::time::timeout(Duration::from_secs(5), exit_rx.recv()).await;
                 let _ = driver.await;
                 match ended {
-                    Ok(Some(ended)) => {
-                        Err(self.start_error(diagnostic, ended.reason, ended.exit_success))
-                    }
-                    // Unknown classification stays unknown; never invent an abnormal end.
+                    Ok(Some(ended)) => Err(self.start_error(
+                        diagnostic,
+                        ended.reason,
+                        ended.exit_success,
+                        start_failure,
+                    )),
+                    // Unknown classification stays unknown; never invent a nonzero exit.
+                    _ if start_failure => Err(self.start_error(
+                        diagnostic,
+                        protocol::RoundEndReason::Cancelled,
+                        None,
+                        true,
+                    )),
                     _ => {
                         tokio::spawn(async move {
                             if let Some(ended) = exit_rx.recv().await {
@@ -158,8 +171,35 @@ impl ExecutorAdapter for HarnessCliAdapter {
                     }
                 }
             }
-            // Unconfirmed termination or an ordinary open converge through the ordinary end.
-            _ => {
+            Ok(Err(_)) => {
+                // The driver exited without reporting an open outcome; converge through the
+                // ordinary unconfirmed-end path instead of fabricating a classification.
+                tokio::spawn(async move {
+                    if let Some(ended) = exit_rx.recv().await {
+                        let _ = driver.await;
+                        let _ = on_exit.send(ended).await;
+                    }
+                });
+                Ok(execution_ref)
+            }
+            Err(_) => {
+                // The open exceeded the whole cumulative handshake budget. Cancel it and
+                // classify the launch as an explicit start failure rather than falling into
+                // the generic Ok + on_exit path.
+                let _ = self.runner.cancel(&execution_ref).await;
+                let _ = driver.await;
+                Err(self.start_error(
+                    format!(
+                        "native Session open did not complete within {} s",
+                        OPEN_REPLY_MARGIN.as_secs()
+                    ),
+                    protocol::RoundEndReason::Cancelled,
+                    None,
+                    true,
+                ))
+            }
+            // An ordinary confirmed open converges through the normal exit callback.
+            Ok(Ok(Opened::Ready)) | Ok(Ok(Opened::Failed { .. })) => {
                 tokio::spawn(async move {
                     if let Some(ended) = exit_rx.recv().await {
                         let _ = driver.await;

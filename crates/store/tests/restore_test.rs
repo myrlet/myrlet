@@ -604,3 +604,44 @@ fn write_raw_entries(path: &std::path::Path, entries: &[(&str, &[u8])]) {
     let encoder = builder.into_inner().unwrap();
     encoder.finish().unwrap();
 }
+
+#[tokio::test]
+async fn root_restore_rejects_untrusted_ancestor_ownership_and_sticky_owner() {
+    // SAFETY: geteuid takes no arguments and only reads the current process credential.
+    if unsafe { libc::geteuid() } != 0 {
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let hub_dir = sample_hub(root.path()).await;
+    let backup = root.path().join("hub-backup.tar.gz");
+    create_backup(&hub_dir, &backup, T0).unwrap();
+    let untrusted_uid = 65_534;
+
+    // A 0700 ancestor owned by an unprivileged user can redirect where root installs data.
+    let user_ancestor = root.path().join("user-ancestor");
+    ensure_private_dir(&user_ancestor).unwrap();
+    std::os::unix::fs::chown(&user_ancestor, Some(untrusted_uid), Some(untrusted_uid)).unwrap();
+    let target = user_ancestor.join("hub");
+    ensure_private_dir(&target).unwrap();
+    let error = restore_backup(&backup, &target, false).unwrap_err();
+    assert!(
+        matches!(error, RestoreError::InvalidTarget(_)),
+        "non-root-owned ancestor must be refused: {error:?}"
+    );
+    assert!(!target.join("hub.sqlite").exists());
+
+    // A sticky ancestor owned by an unprivileged user lets that owner displace entries.
+    let sticky_ancestor = root.path().join("sticky-ancestor");
+    ensure_private_dir(&sticky_ancestor).unwrap();
+    std::fs::set_permissions(&sticky_ancestor, std::fs::Permissions::from_mode(0o1777)).unwrap();
+    std::os::unix::fs::chown(&sticky_ancestor, Some(untrusted_uid), Some(untrusted_uid)).unwrap();
+    let target = sticky_ancestor.join("hub");
+    ensure_private_dir(&target).unwrap();
+    let error = restore_backup(&backup, &target, false).unwrap_err();
+    assert!(
+        matches!(error, RestoreError::InvalidTarget(_)),
+        "non-root-owned sticky ancestor must be refused: {error:?}"
+    );
+    assert!(!target.join("hub.sqlite").exists());
+}

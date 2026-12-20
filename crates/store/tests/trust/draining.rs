@@ -266,3 +266,188 @@ async fn repairing_a_revoked_worker_resets_draining() {
         "a fresh pairing starts non-draining"
     );
 }
+
+#[tokio::test]
+async fn draining_replays_an_owned_claim_explicitly_and_through_claim_next() {
+    use protocol::{ClaimNextRequest, TaskStatus};
+    let store = HubStore::open_in_memory().unwrap();
+    list_capability(&store, "shell").await;
+    let (worker_id, _credential) = pair(&store).await;
+    connect(&store, inventory(&["shell"])).await;
+    approve(&store).await;
+
+    let (task, _, _) = store
+        .create_task(
+            "active".into(),
+            definition("shell"),
+            store::access::Coordinator::Admin,
+            T0,
+        )
+        .await
+        .unwrap();
+    let request = claim(&task.id);
+    let (first, _) = store
+        .claim_task(worker(), request.clone(), T0)
+        .await
+        .expect("initial claim");
+    store
+        .update_worker_attributes(worker(), set_draining(true), T0 + 1)
+        .await
+        .unwrap();
+
+    let (replayed, event) = store
+        .claim_task(worker(), request.clone(), T0 + 2)
+        .await
+        .expect("explicit claim replay succeeds while draining");
+    assert_eq!(replayed.task_id, first.task_id);
+    assert!(event.is_none());
+
+    let next = ClaimNextRequest {
+        slot_id: Some("slot-1".into()),
+        executor_kind: None,
+        capabilities: Vec::new(),
+    };
+    let (replayed_next, event) = store
+        .claim_next(worker(), next.clone(), T0 + 3)
+        .await
+        .expect("claim-next replay succeeds while draining")
+        .expect("owned claim is replayed");
+    assert_eq!(replayed_next.task_id, first.task_id);
+    assert!(event.is_none());
+
+    // A different queued Task is still refused for fresh admission while draining.
+    let (queued, _, _) = store
+        .create_task(
+            "queued".into(),
+            definition("shell"),
+            store::access::Coordinator::Admin,
+            T0,
+        )
+        .await
+        .unwrap();
+    let refused = store.claim_task(worker(), claim(&queued.id), T0 + 4).await;
+    assert!(
+        matches!(refused, Err(store::StoreError::InvalidTransition)),
+        "{refused:?}"
+    );
+    let _ = worker_id;
+
+    // Finish releases the claim and the Slot; the Task completes normally.
+    store
+        .report_lifecycle(
+            worker(),
+            first.task_id.clone(),
+            protocol::LifecycleReport {
+                seq: 1,
+                observed_at_ms: T0 + 5,
+                event: protocol::LifecycleEvent::Finish,
+            },
+            T0 + 5,
+        )
+        .await
+        .unwrap();
+    let detail = store.get_task(first.task_id).await.unwrap();
+    assert_eq!(
+        detail.state,
+        protocol::TaskState::Execution(TaskStatus::Finished)
+    );
+    assert_eq!(detail.claim_released_at_ms, Some(T0 + 5));
+}
+
+#[tokio::test]
+async fn claim_next_recovers_a_retained_terminal_claim_until_finish_releases_the_slot() {
+    use protocol::{CancelTaskRequest, ClaimNextRequest, TaskStatus};
+    let store = HubStore::open_in_memory().unwrap();
+    list_capability(&store, "shell").await;
+    pair(&store).await;
+    connect(&store, inventory(&["shell"])).await;
+    approve(&store).await;
+
+    let (task, _, _) = store
+        .create_task(
+            "cancelled-while-claimed".into(),
+            definition("shell"),
+            store::access::Coordinator::Admin,
+            T0,
+        )
+        .await
+        .unwrap();
+    let next = ClaimNextRequest {
+        slot_id: Some("slot-1".into()),
+        executor_kind: None,
+        capabilities: Vec::new(),
+    };
+    let (claimed, _) = store
+        .claim_next(worker(), next.clone(), T0)
+        .await
+        .unwrap()
+        .expect("initial claim-next");
+    assert_eq!(claimed.task_id, task.id);
+
+    store
+        .cancel_task(
+            "cancel-retained".into(),
+            task.id.clone(),
+            CancelTaskRequest { reason: None },
+            store::access::Coordinator::Admin,
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_task(task.id.clone()).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Cancelled)
+    );
+
+    // The lost claim-next acknowledgement is recoverable by both routes while the claim is
+    // retained, even though the Task is terminal.
+    let (replayed, _) = store
+        .claim_next(worker(), next, T0 + 2)
+        .await
+        .unwrap()
+        .expect("retained terminal claim is replayed");
+    assert_eq!(replayed.task_id, task.id);
+    let (replayed_explicit, _) = store
+        .claim_task(worker(), claim(&task.id), T0 + 3)
+        .await
+        .expect("explicit replay recovers the retained terminal claim");
+    assert_eq!(replayed_explicit.task_id, task.id);
+
+    // Confirmed Finish releases the retained claim and frees the Slot.
+    store
+        .report_lifecycle(
+            worker(),
+            task.id.clone(),
+            protocol::LifecycleReport {
+                seq: 1,
+                observed_at_ms: T0 + 4,
+                event: protocol::LifecycleEvent::Finish,
+            },
+            T0 + 4,
+        )
+        .await
+        .unwrap();
+    let (replacement, _, _) = store
+        .create_task(
+            "replacement".into(),
+            definition("shell"),
+            store::access::Coordinator::Admin,
+            T0,
+        )
+        .await
+        .unwrap();
+    let (new_claim, _) = store
+        .claim_next(
+            worker(),
+            protocol::ClaimNextRequest {
+                slot_id: Some("slot-1".into()),
+                executor_kind: None,
+                capabilities: Vec::new(),
+            },
+            T0 + 5,
+        )
+        .await
+        .unwrap()
+        .expect("released Slot accepts the next Task");
+    assert_eq!(new_claim.task_id, replacement.id);
+}

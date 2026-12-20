@@ -45,6 +45,11 @@ pub async fn post_mcp(State(state): State<HubState>, headers: HeaderMap, body: B
         Ok(message) => message,
         Err(error) => return error.into_response(),
     };
+    if let Some(proof) = caller.worker_proof() {
+        if let Err(error) = state.store.verify_worker_credential(proof).await {
+            return unauthorized(&state, ApiError::from(error));
+        }
+    }
     tracing::debug!(caller = %caller.label(), "remote MCP request");
     match crate::mcp::handle_message(&state, &caller, state.config.mcp.mode, message).await {
         crate::mcp::MessageOutcome::Accepted => StatusCode::ACCEPTED.into_response(),

@@ -791,3 +791,118 @@ async fn full_mode_end_to_end_with_oauth_and_docs_and_chat() {
         chat.body
     );
 }
+
+#[tokio::test]
+async fn oauth_discovery_and_jwks_refuse_redirects_and_do_not_follow_them() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let idp = mock_idp().await;
+    let good = token(&idp, "alice", None);
+
+    let target_hits = Arc::new(AtomicUsize::new(0));
+    let target_app = Router::new().route(
+        "/jwks.json",
+        get({
+            let hits = Arc::clone(&target_hits);
+            move || {
+                let hits = Arc::clone(&hits);
+                async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    Json(json!({"keys": []}))
+                }
+            }
+        }),
+    );
+    let target_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target_address = target_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(target_listener, target_app).await.unwrap();
+    });
+    let target_url = format!("http://{target_address}/jwks.json");
+
+    let jwks_target = target_url.clone();
+    let discovery_target = target_url.clone();
+    let redirect_app = Router::new()
+        .route(
+            "/jwks.json",
+            get(move || {
+                let target = jwks_target.clone();
+                async move {
+                    (
+                        axum::http::StatusCode::FOUND,
+                        [(axum::http::header::LOCATION, target)],
+                    )
+                }
+            }),
+        )
+        .route(
+            "/.well-known/openid-configuration",
+            get(move || {
+                let target = discovery_target.clone();
+                async move {
+                    (
+                        axum::http::StatusCode::FOUND,
+                        [(axum::http::header::LOCATION, target)],
+                    )
+                }
+            }),
+        );
+    let redirect_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let redirect_address = redirect_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(redirect_listener, redirect_app).await.unwrap();
+    });
+    let redirect_base = format!("http://{redirect_address}");
+
+    // A configured direct jwksUrl that redirects must fail closed without following it.
+    let direct = start_mcp(oauth_config(
+        &idp.base,
+        Some(format!("{redirect_base}/jwks.json")),
+        vec!["alice"],
+        vec![],
+    ))
+    .await;
+    assert_eq!(
+        send(
+            &direct,
+            "POST",
+            "/mcp",
+            Some(&good),
+            Some(rpc(1, "ping", None))
+        )
+        .await
+        .status,
+        401
+    );
+
+    // Discovery itself may not redirect to the target either.
+    let discovered = start_mcp(oauth_config(&redirect_base, None, vec!["alice"], vec![])).await;
+    let redirected_token = sign(
+        &idp,
+        json!({"alg": "ES256", "kid": "test-key", "typ": "JWT"}),
+        json!({
+            "iss": redirect_base,
+            "exp": now_secs() + 300,
+            "aud": "myrlet-mcp",
+            "sub": "alice",
+        }),
+    );
+    assert_eq!(
+        send(
+            &discovered,
+            "POST",
+            "/mcp",
+            Some(&redirected_token),
+            Some(rpc(1, "ping", None))
+        )
+        .await
+        .status,
+        401
+    );
+    assert_eq!(
+        target_hits.load(Ordering::SeqCst),
+        0,
+        "the redirect target must never be requested"
+    );
+}

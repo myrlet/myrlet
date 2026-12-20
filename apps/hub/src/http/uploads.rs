@@ -99,7 +99,8 @@ async fn receive(
     upload: Upload,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let worker = auth.worker_id;
+    let worker = auth.worker_id.clone();
+    let proof = auth.proof.clone();
     state
         .store
         .require_upload(worker.clone(), task.clone())
@@ -205,6 +206,7 @@ async fn receive(
             drop(staged);
             let store = state.store.clone();
             let claimant = worker.clone();
+            let presented = auth.presented.clone();
             let (response, event) = match upload {
                 Upload::Archive(meta) => {
                     let verified = tokio::task::spawn_blocking(move || {
@@ -212,11 +214,17 @@ async fn receive(
                     })
                     .await
                     .map_err(|_| ApiError::internal())??;
-                    fenced_write(&state, &worker, auth.presented.as_deref(), || async move {
-                        let (receipt, event) = store
-                            .publish_archive(claimant, task, verified, now_ms())
-                            .await?;
-                        Ok((Json(receipt).into_response(), event))
+                    fenced_write(&state, &worker, presented.as_deref(), || {
+                        let store = store.clone();
+                        let claimant = claimant.clone();
+                        let proof = proof.clone();
+                        async move {
+                            store.verify_worker_credential(proof).await?;
+                            let (receipt, event) = store
+                                .publish_archive(claimant, task, verified, now_ms())
+                                .await?;
+                            Ok((Json(receipt).into_response(), event))
+                        }
                     })
                     .await?
                 }
@@ -225,11 +233,24 @@ async fn receive(
                         tokio::task::spawn_blocking(move || VerifiedArtifact::verify(path, meta))
                             .await
                             .map_err(|_| ApiError::internal())??;
-                    fenced_write(&state, &worker, auth.presented.as_deref(), || async move {
-                        let (receipt, event) = store
-                            .publish_artifact(artifact_root, claimant, task, id, verified, now_ms())
-                            .await?;
-                        Ok((Json(receipt).into_response(), event))
+                    fenced_write(&state, &worker, presented.as_deref(), || {
+                        let store = store.clone();
+                        let claimant = claimant.clone();
+                        let proof = proof.clone();
+                        async move {
+                            store.verify_worker_credential(proof).await?;
+                            let (receipt, event) = store
+                                .publish_artifact(
+                                    artifact_root,
+                                    claimant,
+                                    task,
+                                    id,
+                                    verified,
+                                    now_ms(),
+                                )
+                                .await?;
+                            Ok((Json(receipt).into_response(), event))
+                        }
                     })
                     .await?
                 }

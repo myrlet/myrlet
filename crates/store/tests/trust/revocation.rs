@@ -419,3 +419,33 @@ async fn missing_tasks_and_foreign_claims_are_indistinguishable_for_reports() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_rotated_worker_proof_is_rejected_at_the_execution_write_boundary() {
+    let store = HubStore::open_in_memory().unwrap();
+    set_policy(&store, false).await;
+    list_capability(&store, "shell").await;
+    let (worker_id, credential) = pair(&store).await;
+    connect(&store, inventory(&["shell"])).await;
+    approve(&store).await;
+
+    let proof = store::access::WorkerProof::new(worker_id.clone(), &credential);
+    store
+        .verify_worker_credential(proof.clone())
+        .await
+        .expect("the current credential proof verifies");
+    let (rotated, _) = store
+        .rotate_worker_credential(worker_id.clone(), T0 + 1)
+        .await
+        .unwrap();
+    let denied = store.verify_worker_credential(proof).await;
+    assert!(
+        matches!(denied, Err(StoreError::Unauthorized)),
+        "{denied:?}"
+    );
+    let current = store::access::WorkerProof::new(worker_id, &rotated.credential);
+    store
+        .verify_worker_credential(current)
+        .await
+        .expect("the rotated credential verifies");
+}

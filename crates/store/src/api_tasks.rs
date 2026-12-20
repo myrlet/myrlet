@@ -206,6 +206,9 @@ store_facade! {
     }
 
     // Raw Harness stdout archive reporting and reads.
+    verify_worker_credential(proof: crate::access::WorkerProof) -> () {
+        crate::access::verify_worker_proof(conn, &proof)
+    }
     require_upload(worker_id:WorkerId,task_id:TaskId) -> () {
         crate::access::require_upload(conn,&worker_id,&task_id)
     }

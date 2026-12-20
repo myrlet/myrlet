@@ -723,3 +723,17 @@ async fn prune_vacuum_keeps_search_aligned_and_excludes_inbox_only() {
     assert_eq!(docs.results.len(), 1);
     assert_eq!(docs.results[0].id, "hub:memory");
 }
+
+#[tokio::test]
+async fn embedded_nul_in_a_search_term_is_rejected_as_invalid_input() {
+    let store = HubStore::open_in_memory().unwrap();
+    let error = store
+        .search(
+            Coordinator::Admin,
+            search_request("a\0b", Some(SearchKind::Task)),
+        )
+        .await
+        .expect_err("NUL must not reach the FTS5 parser");
+    assert!(matches!(error, StoreError::InvalidInput(_)), "{error:?}");
+    assert!(error.to_string().contains("NUL"), "{error}");
+}
