@@ -32,7 +32,7 @@ myrlet --json trigger '<task-id>' --idempotency-key release-A
 
 ## 使用独立 Schedule 安排工作
 
-Schedule 是独立记录，不是草稿或 Task。任何 Owner 层级 Worker 或 Admin 都可以创建、列出、读取、编辑、暂停、恢复和删除它们；Task 的 owner 分配不是授权边界。到期的 Schedule 会在单个事务中根据其 Task Definition 模板创建普通 Task（不设 Task owner），并记录 occurrence 身份，使重启或重复扫描不会为同一个 occurrence 创建第二个 Task。重复 Schedule 会推进到触发时间之后的第一个完整间隔；一次性 Schedule 在触发后清除其触发时间。
+Schedule 是独立记录，不是草稿或 Task。任何 Owner 层级 Worker 或 Admin 都可以创建、列出、读取、编辑、暂停、恢复和删除它们；Task 的 owner 分配不是授权边界。到期的 Schedule 会在单个事务中根据其 Task Definition 模板创建普通 Task（不设 Task owner），并记录 occurrence 身份，使重启或重复扫描不会为同一个 occurrence 创建第二个 Task。重复 Schedule 会推进到触发时间之后的第一个完整间隔；一次性 Schedule 在触发后清除其触发时间。Web UI 只对独立 Schedule 提供只读监控；创建、编辑、暂停/恢复和删除请通过 CLI 或 Owner Agent 完成。
 
 ```bash
 # 从五分钟后开始，然后每 24 小时重复。
@@ -431,6 +431,7 @@ GitHub 仍是 pull request 与 review 证据的权威；把链接作为普通的
 | `idle` | 实时执行已结算且没有打开的 Round；claim 与 Slot 仍然保留。 |
 | `closing` | 已接受关闭；已接受的工作正在排空，不再接受新输入。 |
 | `finished` | 在确认 Finish 后处理结束。**不是**成功或失败判定。 |
+| `failed` | 通过有序生命周期路径记录的已观测异常终止（`terminated`）；立即成为终态，不证明远程进程或副作用已停止。 |
 | `cancelled` | 立即成为终态；不证明远程进程已停止，也不证明 Slot 已释放。 |
 
 `starting`、`running`、`idle` 和 `closing` 是已领取状态，不能与连接性混为一谈。协调组（`kind: "coordination"`）则显示由子任务派生的 `pending`、`active` 或 `finished`，因此先读 `kind` 再读 `status`。

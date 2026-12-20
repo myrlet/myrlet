@@ -32,7 +32,7 @@ Drafts release only through an explicit `trigger`. No successor Draft is created
 
 ## Schedule work with standalone Schedules
 
-Schedules are standalone records, not Drafts or Tasks. Any Owner-tier Worker or Admin may create, list, read, edit, pause, resume, and delete them; Task owner assignment is not an authorization boundary. A due Schedule transactionally creates a normal Task from its Task Definition template (with no Task owner assignment) and records the occurrence identity so restart or duplicate scans cannot create a second Task for one occurrence. A repeating Schedule advances to the first whole interval after the firing time; a one-shot Schedule clears its trigger after firing.
+Schedules are standalone records, not Drafts or Tasks. Any Owner-tier Worker or Admin may create, list, read, edit, pause, resume, and delete them; Task owner assignment is not an authorization boundary. A due Schedule transactionally creates a normal Task from its Task Definition template (with no Task owner assignment) and records the occurrence identity so restart or duplicate scans cannot create a second Task for one occurrence. A repeating Schedule advances to the first whole interval after the firing time; a one-shot Schedule clears its trigger after firing. The Web UI only monitors standalone Schedules read-only; create, edit, pause/resume, and delete them through the CLI or an Owner Agent.
 
 ```bash
 # Start five minutes from now, then repeat every 24 hours.
@@ -434,6 +434,7 @@ Use `myrlet show <task-id>` for the current status. The values and their legal t
 | `idle` | The live execution settled with no open Round; the claim and Slot remain. |
 | `closing` | Close accepted; accepted work is draining and no new input is allowed. |
 | `finished` | Handling ended after a confirmed Finish. **Not** a success or failure verdict. |
+| `failed` | Observed abnormal termination (`terminated`) recorded through the ordered lifecycle path; terminal immediately and not proof that a remote process or side effect stopped. |
 | `cancelled` | Terminal immediately; not proof that a remote process stopped or the Slot is free. |
 
 `starting`, `running`, `idle`, and `closing` are the claimed statuses; they are not interchangeable with connectivity. A coordination group (`kind: "coordination"`) instead shows `pending`, `active`, or `finished` derived from its children, so read `kind` before `status`.

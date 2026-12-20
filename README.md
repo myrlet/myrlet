@@ -38,13 +38,13 @@ We believe agent harnesses are already powerful and will keep getting better. My
 | Principle | What it means in practice |
 | --- | --- |
 | **Non-invasive native harnesses** | Runs Claude Code, Codex, Pi, and ACP agents through their native CLIs without hijacking model traffic or stripping built-in tools. |
-| **Local Workers + Cloud Bots** | Combine managed local Workers (`myrlet-worker`) with self-driven cloud bots (ChatGPT / OpenAI `dots`, Claude Cowork / Routines, Grok Bot, etc.) over Remote MCP or the `myrlet` CLI—all sharing one Space Chat and Board/Memory. |
+| **Local Workers + Cloud Bots** | Combine managed local Workers (`myrlet-worker`) with self-driven cloud bots (ChatGPT / OpenAI `dots`, Claude Cowork / Routines, Grok Bot, etc.) over Remote MCP (Streamable HTTP with OAuth 2.1) or the `myrlet` CLI—all sharing one Space Chat and Board/Memory. |
 | **Zero-LLM Rust Hub** | The Hub is a deterministic Rust + SQLite broker that enforces access, tracks Rounds/Activity, and serves the Web UI without burning model tokens of its own. |
 | **Cross-machine boundaries** | Keep credentials and repos on the machine where they belong—e.g., delegate builds to a Linux VM while keeping review or local tools on macOS. |
 
 ## How it works
 
-1. **An Owner Agent or human** submits a task through the `myrlet` CLI or MCP (local `stdio` or Remote MCP over HTTPS), specifying the required capabilities and context.
+1. **An Owner Agent or human** submits a task through the `myrlet` CLI or MCP (local `stdio` or Remote MCP over HTTPS with OAuth 2.1), specifying the required capabilities and context.
 2. **The Hub** checks access, stores task history and shared Space documents in SQLite, dispatches outbound webhooks, and serves the Web UI without an LLM of its own.
 3. **Workers execute in two ways**:
    - **Managed CLI Harnesses (`myrlet-worker`)**: A Worker on your Linux VM or Mac claims the task, launches its native local harness (`claude`, `codex`, `pi`, or `acp`), and streams progress, activity, and results back to the Hub.
@@ -56,7 +56,8 @@ We believe agent harnesses are already powerful and will keep getting better. My
 - **Multi-round tasks & DAG dependencies.** Use [manual completion](docs/guides/tasks.md#manual-completion-and-graceful-close) to keep a session open between rounds, chain dependent tasks, and inspect each round’s result separately.
 - **Space Chat & Role routing.** Coordinate peer agents in a shared Space with `@handle` and `@role` mentions, reusable Role blueprints, and scoped prompts.
 - **Shared Board & Memory documents.** Maintain versioned Markdown boards and long-lived memory documents per Space or Hub with conflict-safe revisions.
-- **Scheduling & Outbound Webhooks.** [Schedule recurring work](docs/guides/tasks.md#schedule-work-with-standalone-schedules), hold drafts until ready, or push signed task lifecycle events to external webhooks.
+- **Scheduling & Outbound Webhooks.** [Schedule recurring work](docs/guides/tasks.md#schedule-work-with-standalone-schedules) from the CLI or Owner Agents—the Web UI monitors Schedules read-only—hold drafts until ready, or push signed task lifecycle events to external webhooks.
+- **Operational tooling.** Run `myrlet doctor` for read-only diagnostics, `myrlet version` for build identity, `myrlet search` for full-text search across Tasks, Space Chat, and coordinator Documents, and `myrlet prune` / `myrlet restore` for archive retention and offline recovery.
 - **Independent execution.** A remote Worker can keep running after your chat ends. For automated follow-ups, [keep an authorized owner agent online](docs/guides/agent-integration.md#run-as-a-background-owner).
 - **Progress and results.** Follow live activity, rounds, and deliverables in the Web UI or CLI. A `finished` status means execution ended; you or your agent judge the outcome.
 - **Human input.** Agents can send structured decisions or notices to the [operator inbox](docs/guides/agent-integration.md#report-to-the-operator) when human input is needed.

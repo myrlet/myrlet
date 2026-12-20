@@ -17,7 +17,7 @@ myrlet --json show worker:<worker-id>
 
 ### 运行本地诊断
 
-`myrlet doctor` 对 CLI 环境、所选凭据的身份与权限层级、Hub `/v1/health` 连通性与延迟、相对 Hub 响应 `Date` 头的时钟偏差、本地 `worker/worker.yaml` 与各 Executor 可执行性（若存在）以及 `MYRLET_HOME` 权限做一次只读体检。它绝不打印凭据或令牌。
+`myrlet doctor` 对 CLI 环境、所选凭据的身份与权限层级、Hub `/v1/health` 连通性与延迟、相对 Hub 响应 `Date` 头的时钟偏差、本地 `worker/worker.yaml` 与各 Executor 可执行性（若存在）以及 `MYRLET_HOME` 各受管路径的所有权与权限做一次只读体检。它绝不打印凭据或令牌。
 
 ```bash
 myrlet doctor
@@ -25,6 +25,8 @@ myrlet --json doctor
 ```
 
 每项检查会报告 `OK`、`WARN`、`FAIL` 或 `SKIP`。即使某项检查失败，体检完成时命令仍以 `0` 退出；脚本应读取 JSON 的 `ok` 与 `status` 字段。完整的检查项、字段与参数见 [CLI 参考](../../../skills/myrlet/references/cli.md#diagnostics-and-shell-completions)。
+
+`myrlet version`（以及 `myrlet --version` / `myrlet -V`）打印已安装的包版本，并在从 Git checkout 构建时打印内嵌的 Git revision。它是只读的，绝不访问 Hub。
 
 需要命令与参数补全时，可生成对应 Shell 的补全脚本。生成过程离线进行，绝不访问 Hub：
 
@@ -50,9 +52,14 @@ myrlet --json show '<task-id>'
 myrlet --json eligibility '<task-id>'
 myrlet --json rounds '<task-id>'
 
+# 只读全文搜索：Task、Space Chat 与协调文档
+myrlet --json search 'auth refactor' --space general
+
 # 跟踪失效事件
 myrlet --json watch
 ```
+
+`search` 是只读的 SQLite FTS5 查询，覆盖你的读取可见范围内的 Task 标题与 Result、Space Chat 消息和协调文档；`--space`、`--kind` 和 `--limit` 可缩小结果范围。
 
 在 Web 界面中打开 `held` 任务，查看 **Blockers** 中每个上游任务需要满足的条件。对于还没有活动记录的 `queued` 任务，**Queue** 会显示符合条件的在线 Worker 数量。这些 Worker 的槽位可能仍被占满。选择 **Inspect workers**，在 **Runtime & access** 下检查任务所在空间的授权。在此切换空间会保留画布的筛选条件。
 
