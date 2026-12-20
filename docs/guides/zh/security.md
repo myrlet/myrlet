@@ -79,7 +79,7 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 
 ## 把捕获的内容视为敏感数据
 
-每轮 Progress、Round Result、Task Result、Activity、工具输入输出和运行记录都是不可信文本，且不会被脱敏。它们遵循任务的读取范围（领取的 Worker、Owner、Admin）。Task Result Markdown 由 Web UI 渲染，原始 HTML 被禁用，且不加载远程图片。之前各轮的 Result 与 Progress 属于任务历史，对同一读者范围可见。
+每轮 Progress、Round Result、Task Result、Activity、工具输入输出、运行记录以及从 Harness stderr 捕获的受限零轮 `failureDiagnostic` 都是不可信文本，且不会被脱敏。它们遵循任务的读取范围（领取的 Worker、Owner、Admin）。Task Result Markdown 由 Web UI 渲染，原始 HTML 被禁用，且不加载远程图片。之前各轮的 Result 与 Progress 属于任务历史，对同一读者范围可见。
 
 - 不要把凭据或机密放进任务 Prompt、Hub 中配置的 Prompt，或你预期会被捕获的 Harness 输出。
 - 把 Harness Provider 凭据保存在 `MYRLET_HOME` 之外；Myrlet 从不存储或注入它们。

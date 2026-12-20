@@ -36,33 +36,34 @@ const GENERIC_TITLES = /^(?:PR|MR|issue|commit|link|file|document)$/i;
 
 function classifyParsed(url: URL): Pick<ClassifiedLink, "kind" | "shortLabel" | "fullLabel" | "key"> {
   const host = url.hostname.toLowerCase();
-  const codeHost = host === "github.com" || host === "gitlab.com";
+  const github = host === "github.com";
+  const codeHost = github || host === "gitlab.com";
   const path = url.pathname;
-  if (codeHost) {
-    const match = path.match(/^\/([^/]+\/[^/]+)\/(?:-\/)?(pull|merge_requests|issues)\/(\d+)(?:\/|$)/);
-    if (match) {
-      const [, repo, operation, number] = match;
-      if (operation === "issues") {
-        return {
-          kind: host === "github.com" ? "github_issue" : "issue",
-          shortLabel: `Issue #${number}`,
-          fullLabel: `${repo} #${number}`,
-          key: null,
-        };
-      }
-      const merge = operation === "merge_requests";
+  /* Recognize repository paths on arbitrary hosts (GitHub Enterprise, self-hosted
+     GitLab, Gitea/Forgejo) so self-hosted links keep their semantic kind. */
+  const match = path.match(/^\/([^/]+\/[^/]+)\/(?:-\/)?(pull|pulls|merge_requests|issues)\/(\d+)(?:\/|$)/);
+  if (match) {
+    const [, repo, operation, number] = match;
+    if (operation === "issues") {
       return {
-        kind: host === "github.com" ? "github_pr" : "pull_request",
-        shortLabel: merge ? `MR !${number}` : `PR #${number}`,
-        fullLabel: merge ? `${repo} !${number}` : `${repo} #${number}`,
-        key: `${repo}/${operation}/${number}`.toLowerCase(),
+        kind: github ? "github_issue" : "issue",
+        shortLabel: `Issue #${number}`,
+        fullLabel: `${repo} #${number}`,
+        key: null,
       };
     }
-    const commit = path.match(/\/commit\/([0-9a-f]{7,64})\/?$/i);
-    if (commit) {
-      const short = commit[1].slice(0, 12);
-      return { kind: "commit", shortLabel: short, fullLabel: short, key: null };
-    }
+    const merge = operation === "merge_requests";
+    return {
+      kind: github ? "github_pr" : "pull_request",
+      shortLabel: merge ? `MR !${number}` : `PR #${number}`,
+      fullLabel: merge ? `${repo} !${number}` : `${repo} #${number}`,
+      key: `${repo}/${operation}/${number}`.toLowerCase(),
+    };
+  }
+  const commit = path.match(/\/commit\/([0-9a-f]{7,64})\/?$/i);
+  if (commit) {
+    const short = commit[1].slice(0, 12);
+    return { kind: "commit", shortLabel: short, fullLabel: short, key: null };
   }
   if (/\.(?:md|pdf|docx?|odt)\/?$/i.test(path) || host === "docs.google.com") {
     const part = path.split("/").filter(Boolean).pop() ?? host;
@@ -116,9 +117,13 @@ export function linkTitle(link: ClassifiedLink): string {
   const clean = (link.title ?? "").trim().replace(/\s+/g, " ");
   if (clean && clean !== link.url && !GENERIC_TITLES.test(clean)) return clean;
   const url = new URL(link.url);
-  const match = url.pathname.match(/\/(pull|merge_requests|issues)\/(\d+)\/?$/);
+  const match = url.pathname.match(/\/(?:-\/)?(pull|pulls|merge_requests|issues)\/(\d+)\/?$/);
   if (match) {
-    return match[1] === "issues" ? `Issue #${match[2]}` : match[1] === "pull" ? `PR #${match[2]}` : `MR !${match[2]}`;
+    return match[1] === "issues"
+      ? `Issue #${match[2]}`
+      : match[1] === "pull" || match[1] === "pulls"
+        ? `PR #${match[2]}`
+        : `MR !${match[2]}`;
   }
   const part = url.pathname.split("/").filter(Boolean).pop();
   if (link.kind === "commit") return (part ?? url.hostname).slice(0, 12);
@@ -140,11 +145,17 @@ export function linkKindLabel(link: ClassifiedLink): string {
   }
 }
 
-/** Repository display path for a recognized code host, else the hostname. */
+/** Repository display path for a recognized repository link, else the hostname. */
 export function linkRepoLabel(link: ClassifiedLink): string {
   const url = new URL(link.url);
-  const isRepo = /^(?:github\.com|gitlab\.com)$/i.test(url.hostname);
-  return isRepo ? url.pathname.split("/").slice(1, 3).join("/") : url.hostname;
+  const codeHost = /^(?:github\.com|gitlab\.com)$/i.test(url.hostname);
+  const repoLink = link.kind === "github_pr" || link.kind === "github_issue"
+    || link.kind === "pull_request" || link.kind === "issue" || link.kind === "commit";
+  if (codeHost || repoLink) {
+    const repo = url.pathname.split("/").filter(Boolean).slice(0, 2).join("/");
+    if (repo) return repo;
+  }
+  return url.hostname;
 }
 
 

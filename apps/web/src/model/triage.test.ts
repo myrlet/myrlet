@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { emptyRoundStats, makeDeliverable, makeSnapshot, makeTaskRecord, makeWorker } from "../test/fixtures";
 import { buildTaskRelationIndex } from "./taskRelations";
 import { selectTaskPresentation } from "./taskPresentation";
-import { cardFacts, classifyLink, outputsOf, tokenCount } from "./triage";
+import { cardFacts, classifyLink, linkRepoLabel, linkTitle, outputsOf, tokenCount } from "./triage";
 
 it("derives Round step facts and downstream titles from one index", () => {
   const active = makeTaskRecord("active", {
@@ -48,15 +48,17 @@ it("keeps assignment distinct from preferences and ignores offline inventory", (
   });
   expect(selectTaskPresentation({ ...task, claimedWorkerId: "first" }, { workers }).worker.kind).toBe("assigned");
 });
-it("classifies links by actual hostname, strips markup, and keeps missing usage absent", () => {
+it("classifies standard code-host links, strips markup, and keeps missing usage absent", () => {
   const link = { id: "l", title: null, url: "https://github.com/org/repo/pull/42" };
   expect(classifyLink(link)).toMatchObject({ kind: "github_pr", shortLabel: "PR #42", fullLabel: "org/repo #42" });
   expect(classifyLink({ ...link, url: "https://github.com/org/repo/issues/2" })).toMatchObject({
     kind: "github_issue",
     shortLabel: "Issue #2",
   });
-  expect(classifyLink({ ...link, url: "https://fakegithub.com/org/repo/pull/42" })?.kind).toBe("external");
+  expect(classifyLink({ ...link, url: "https://example.com/org/repo/wiki/42" })?.kind).toBe("external");
   expect(classifyLink({ ...link, url: "javascript:alert(1)" })).toBeNull();
+  expect(classifyLink({ ...link, url: "javascript://git.example.com/org/repo/pull/42" })).toBeNull();
+  expect(classifyLink({ ...link, url: "ftp://git.example.com/org/repo/pull/42" })).toBeNull();
   expect(classifyLink({ ...link, url: "https://gitlab.com/org/repo/-/merge_requests/7" })).toMatchObject({
     kind: "pull_request",
     shortLabel: "MR !7",
@@ -70,6 +72,38 @@ it("classifies links by actual hostname, strips markup, and keeps missing usage 
   // A Task with no Result has no excerpt; there is no separate Summary fallback.
   expect(cardFacts(makeTaskRecord("test", { deliverable: { ...deliverable, result: null } })).resultExcerpt).toBe("");
   expect(tokenCount(null)).toBeNull();
+});
+
+it("classifies self-hosted GitHub Enterprise, GitLab, and Gitea repository paths", () => {
+  const link = { id: "l", title: null, url: "" };
+  const pr = classifyLink({ ...link, url: "https://git.example.com/org/repo/pull/42" });
+  expect(pr).toMatchObject({
+    kind: "pull_request",
+    shortLabel: "PR #42",
+    fullLabel: "org/repo #42",
+    key: "org/repo/pull/42",
+  });
+  expect(linkTitle(pr!)).toBe("PR #42");
+  expect(linkRepoLabel(pr!)).toBe("org/repo");
+  expect(classifyLink({ ...link, url: "https://codeberg.example/org/repo/pulls/9" })).toMatchObject({
+    kind: "pull_request",
+    shortLabel: "PR #9",
+    fullLabel: "org/repo #9",
+  });
+  expect(classifyLink({ ...link, url: "https://git.example.com/org/repo/issues/7" })).toMatchObject({
+    kind: "issue",
+    shortLabel: "Issue #7",
+    fullLabel: "org/repo #7",
+  });
+  expect(classifyLink({ ...link, url: "https://gitlab.example.com/org/repo/-/merge_requests/5" })).toMatchObject({
+    kind: "pull_request",
+    shortLabel: "MR !5",
+    fullLabel: "org/repo !5",
+  });
+  expect(classifyLink({ ...link, url: "https://git.example.com/org/repo/commit/abcdef1234567890" })).toMatchObject({
+    kind: "commit",
+    shortLabel: "abcdef123456",
+  });
 });
 
 it("uses registered links alone even when the report links another PR", () => {

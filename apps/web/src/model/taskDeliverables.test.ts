@@ -88,6 +88,25 @@ describe("task deliverables", () => {
     expect(items.every((item) => !isRelated(item))).toBe(true);
   });
 
+  it("classifies self-hosted repository links as pull requests, issues, and commits", () => {
+    const task = makeTaskRecord("self-hosted", {
+      status: "finished",
+      task: {
+        ...makeTaskRecord("template").task,
+        externalReferences: [
+          "https://git.example.com/acme/repo/pull/42",
+          "https://git.example.com/acme/repo/issues/7",
+          "https://git.example.com/acme/repo/commit/abcdef1234567890",
+        ],
+      },
+    });
+    expect(taskDeliverables(task).map((item) => [item.kind, item.title])).toEqual([
+      ["pullRequest", "PR #42"],
+      ["issue", "Issue #7"],
+      ["commit", "abcdef123456"],
+    ]);
+  });
+
   it("accepts a stored JSON reference object as a related resource", () => {
     const task = makeTaskRecord("json-reference", {
       task: {

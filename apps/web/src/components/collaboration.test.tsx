@@ -219,6 +219,28 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
       "myrlet update schedule:sched-1 --schedule-enabled false\nmyrlet delete schedule:sched-1",
     );
   });
+
+  it("shows a complete create command in the empty Schedules state", async () => {
+    const client = {
+      listSchedules: vi.fn().mockResolvedValue({ schedules: [] }),
+    } as unknown as HubClient;
+    const copy = vi.fn();
+
+    const view = render(
+      <SchedulesModal
+        clientRef={{ current: client }}
+        onClose={vi.fn()}
+        onCopyText={copy}
+      />,
+    );
+
+    await waitFor(() => expect(view.getByText(/No standalone Schedules configured/)).toBeTruthy());
+    const command = 'myrlet create schedule --name "Nightly audit" --file task.json --next-trigger-at-ms "<ms>"';
+    expect(view.getByText(command)).toBeTruthy();
+    expect(view.queryByText(/--idempotency-key <key>/)).toBeNull();
+    fireEvent.click(view.getByRole("button", { name: "Copy Schedule command" }));
+    expect(copy).toHaveBeenCalledWith("Schedule command", command);
+  });
 });
 
 it("shows unavailable 404 surfaces without local stand-ins or write controls", async () => {

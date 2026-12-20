@@ -89,7 +89,7 @@ myrlet --json show '<task-id>'
 
 只要还有可协调的工作且用户没有要求停止，Owner 就保持自己的当前回合打开。用中间消息报告进展；不要把 watch 丢到后台就发送最终回复，因为后台命令的输出或退出不能保证已结束的 Agent 回合会自动恢复。先处理已就绪的工作，再在当前回合用下面的有界定向等待阻塞等待。每次等待返回后读取权威状态、处理已就绪事项，然后继续等待；Owner 自己的回合与 Worker Task 的 Round 相互独立。
 
-用 `myrlet --json watch` 订阅更新。它在每次连接建立时打印一份新的 Snapshot，然后输出携带 `eventSeq` 与 `epochId` 的变更提示。每次连接后都要重新读取关注的任务。连接中断后，CLI 会从最后观察到的事件位置续传，不会重复投递；若游标已超出环形缓冲或 Hub 重启，会收到明确的 `resyncRequired` 事件并打印新的 Snapshot 供全量对账。无人值守 Owner 可能重启时，把自己记录中的最后 `eventSeq`/`epochId` 保存下来，并用 `--after-event <seq>` 重放仍在窗口内的遗漏提示。
+用 `myrlet --json watch` 订阅更新。它在每次连接建立时打印一份新的 Snapshot，然后输出携带 `eventSeq` 与 `epochId` 的变更提示。每次连接后都要重新读取关注的任务。连接中断后，CLI 会从最后观察到的事件位置续传，不会重复投递；若游标已超出环形缓冲或 Hub 重启，会收到明确的 `resyncRequired` 事件并打印新的 Snapshot 供全量对账。无人值守 Owner 可能重启时，把自己记录中的最后 `eventSeq`/`epochId` 保存下来，并用 `--after-event <seq>` 重放仍在窗口内的遗漏提示。新进程只会把该序列传给 `--after-event`；如果 Hub 自该游标以来可能重启过，旧 epoch 无法校验，新 epoch 中较早的事件可能被跳过，因此应重新读取完整当前状态进行对账，而不是假定重放已覆盖缺口。
 
 对已知的一批任务，用 `myrlet --json watch '<task-a>' '<task-b>' --timeout 600` 等待。任一命名任务进入终态 `finished`、`failed` 或 `cancelled`（协调任务为派生的 `finished`）时，它打印一个决策对象并以 `0` 退出，未确认的 ID 留在 `remaining`。到达截止时间则以 `8` 退出并输出 `outcome: "timeout"`。具体模式见 [CLI 参考 — Watch](../../../skills/myrlet/references/cli.md#watch)。
 
