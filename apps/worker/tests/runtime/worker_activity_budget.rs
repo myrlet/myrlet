@@ -613,22 +613,22 @@ async fn a_final_assistant_output_and_run_record_are_uploaded_before_finish() {
     hub.send_frame(support::wakeup_frame("E5ECBYVY3873H38W"));
     let reports = collect_until_finish(&mut hub).await;
 
-    // The Round's canonical output is its last complete assistant message, published on the
-    // settle lifecycle report rather than as a separate Summary upload.
+    // Activity keeps its last complete assistant message, while the Round Result is the
+    // Claude result.result field reported independently of Activity.
     let output = settle_output(&reports).expect("the settling Round carries its final output");
     assert!(
         matches!(
             &output.data,
             protocol::ActivityData::Message(data) if data.text == "final answer"
         ),
-        "the real final assistant output is canonical: {output:?}"
+        "the real final assistant output is canonical Activity: {output:?}"
     );
     assert!(
         reports.iter().any(|report| matches!(
             report,
-            support::Report::RoundResult { text: Some(text), .. } if text == "final answer"
+            support::Report::RoundResult { text: Some(text), .. } if text == "native summary"
         )),
-        "the Round Result is reported independently of Activity"
+        "the Round Result uses result.result and is reported independently of Activity"
     );
     let final_upload = reports
         .iter()
@@ -799,16 +799,16 @@ async fn a_recovered_task_reports_its_observed_run_window_not_the_upload_time() 
     );
 }
 
-/// A native `result` far larger than the Hub's request bound cannot become a fabricated
-/// Summary. The Round's real assistant output stays canonical, every request stays within the
-/// bound, and Finish still converges.
+/// A native `result` far larger than the Hub's request bound is bounded on the Round Result
+/// path and never becomes a fabricated Summary. The Round's real assistant output stays
+/// canonical in Activity, every request stays within the bound, and Finish still converges.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_oversized_native_result_does_not_replace_the_assistant_output() {
     let mut hub = support::start_with_claude_executor().await;
     let (_directory, home) = temp_home();
     let huge = "s".repeat(3 * 1024 * 1024);
-    // The 3 MiB native `result` exceeds the Hub request bound, but it is not a deliverable:
-    // the Round's canonical output remains the real assistant message.
+    // The 3 MiB native `result` is bounded by the Round Result path rather than uploaded
+    // whole; the assistant message remains canonical in Activity.
     let body = format!(
         "printf '%s\\n' '{}' '{}'",
         message_line("kept message"),
