@@ -369,3 +369,27 @@ fn check_executables_rejects_missing_directories_and_non_executable_files() {
         Err(ConfigError::ExecutableNotFile { .. })
     ));
 }
+
+#[test]
+fn relative_executor_paths_with_separators_are_rejected_but_bare_names_stay_path_resolved() {
+    let mut config = config();
+    config.executors[0].path = Some("./agent".into());
+    assert!(matches!(
+        config.validate(),
+        Err(ConfigError::RelativeExecutorPath { .. })
+    ));
+    assert!(matches!(
+        config.check_executables(),
+        Err(ConfigError::RelativeExecutorPath { .. })
+    ));
+    config.executors[0].path = Some("subdir/agent".into());
+    assert!(matches!(
+        config.validate(),
+        Err(ConfigError::RelativeExecutorPath { .. })
+    ));
+    // A bare executable name is still allowed and resolved on PATH at preflight.
+    config.executors[0].path = Some("claude".into());
+    assert!(config.validate().is_ok());
+    config.executors[0].path = Some("/usr/bin/claude".into());
+    assert!(config.validate().is_ok());
+}

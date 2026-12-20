@@ -108,7 +108,7 @@ fn claim_with_inventory(
     let worker = crate::access::require_active_worker(&tx, worker_id)?;
     // Refuse an unapproved Worker before loading the Task so a pending Worker cannot probe
     // Task existence through a different error for an existing Task.
-    if !worker.may_claim() {
+    if worker.approval != protocol::WorkerApprovalStatus::Approved {
         return Err(StoreError::InvalidTransition);
     }
     let row = load_task(&tx, &request.task_id)?;
@@ -119,14 +119,12 @@ fn claim_with_inventory(
         return Err(StoreError::NotFound);
     }
     if let Some(claim) = &row.claim {
-        // A lost claim acknowledgement is recovered by replaying the same claim: the
-        // owning Worker gets its committed Task and byte-identical context back. An active
-        // retained claim only replays while the Task is still in its claimed lifecycle;
-        // once cancelled or finished, a repeat is no longer the same claim.
-        let replay = claim.is_active()
-            && claim.worker_id == *worker_id
-            && claim.slot_id == request.slot_id
-            && row.status.is_some_and(|status| status.is_claimed());
+        // A lost claim acknowledgement is recovered by replaying the same unreleased claim
+        // to its owning Worker and Slot, regardless of later Task status changes (including
+        // cancellation or terminal failure) until Finish releases it. Another Worker or Slot
+        // still sees AlreadyClaimed.
+        let replay =
+            claim.is_active() && claim.worker_id == *worker_id && claim.slot_id == request.slot_id;
         if replay {
             let task = row.claim_definition(&tx)?;
             let context = load_claimed_context(&tx, &request.task_id)?;
@@ -142,6 +140,10 @@ fn claim_with_inventory(
             ));
         }
         return Err(StoreError::AlreadyClaimed);
+    }
+    // Draining refuses only new Tasks; an already committed claim was replayed above.
+    if !worker.may_claim() {
+        return Err(StoreError::InvalidTransition);
     }
     // Execution requires the Space `collaborate` grant even when capabilities match. A
     // claim replay above stays recoverable after a grant is revoked so the claim is never
@@ -162,7 +164,12 @@ fn claim_with_inventory(
     let inventory = match inventory_override {
         Some(inventory) => inventory,
         None => {
-            stored_inventory = worker.inventory()?.ok_or(StoreError::InvalidTransition)?;
+            let mut inventory = worker.inventory()?.ok_or(StoreError::InvalidTransition)?;
+            if !request.capabilities.is_empty() {
+                validate_claim_capabilities(&request.capabilities)?;
+                inventory.capabilities = request.capabilities.clone();
+            }
+            stored_inventory = inventory;
             &stored_inventory
         }
     };
@@ -289,16 +296,15 @@ pub fn claim_task_with_capabilities(
     claim_with_inventory(conn, worker_id, request, Some(&inventory), now_ms)
 }
 
-fn active_claim_task_id(
+fn owned_claim_task_id(
     conn: &Connection,
     worker_id: &WorkerId,
     slot_id: &SlotId,
 ) -> Result<Option<protocol::TaskId>, StoreError> {
     let raw: Option<String> = conn
         .query_row(
-            "SELECT c.task_id FROM task_claims c JOIN tasks t ON t.id = c.task_id \
+            "SELECT c.task_id FROM task_claims c \
              WHERE c.worker_id = ?1 AND c.slot_id = ?2 AND c.released_at_ms IS NULL \
-             AND t.status IN ('starting', 'running', 'idle', 'closing') \
              ORDER BY c.claimed_at_ms ASC LIMIT 1",
             params![worker_id.as_str(), slot_id.as_str()],
             |row| row.get(0),
@@ -320,10 +326,21 @@ pub fn claim_next(
     now_ms: i64,
 ) -> Result<Option<(ClaimTaskResponse, Option<HubEventEnvelope>)>, StoreError> {
     let worker = crate::access::require_active_worker(conn, worker_id)?;
-    if !worker.may_claim() {
+    if worker.approval != protocol::WorkerApprovalStatus::Approved {
         return Err(StoreError::InvalidTransition);
     }
     let slot_id = request.slot_id.clone().unwrap_or_else(default_pull_slot);
+    // A committed claim occupying this Slot is replayed even while draining, before
+    // inventory/slot revalidation or after the Task became terminal, until Finish releases it.
+    if let Some(task_id) = owned_claim_task_id(conn, worker_id, &slot_id)? {
+        let replay = ClaimTaskRequest {
+            task_id,
+            slot_id,
+            executor_kind: request.executor_kind,
+            capabilities: request.capabilities.clone(),
+        };
+        return claim_with_inventory(conn, worker_id, &replay, None, now_ms).map(Some);
+    }
     let inventory = effective_inventory(
         worker.inventory()?,
         &slot_id,
@@ -334,14 +351,8 @@ pub fn claim_next(
     if !slot_in_range(&slot_id, &inventory) {
         return Err(StoreError::InvalidTransition);
     }
-    if let Some(task_id) = active_claim_task_id(conn, worker_id, &slot_id)? {
-        let replay = ClaimTaskRequest {
-            task_id,
-            slot_id,
-            executor_kind: request.executor_kind,
-            capabilities: Vec::new(),
-        };
-        return claim_with_inventory(conn, worker_id, &replay, Some(&inventory), now_ms).map(Some);
+    if !worker.may_claim() {
+        return Err(StoreError::InvalidTransition);
     }
     let candidates = crate::reads::claimable_for_worker(conn, worker_id, Some(&inventory), 256)?;
     for task_id in candidates {
@@ -349,7 +360,7 @@ pub fn claim_next(
             task_id,
             slot_id: slot_id.clone(),
             executor_kind: request.executor_kind,
-            capabilities: Vec::new(),
+            capabilities: request.capabilities.clone(),
         };
         match claim_with_inventory(conn, worker_id, &candidate, Some(&inventory), now_ms) {
             Ok(result) => return Ok(Some(result)),

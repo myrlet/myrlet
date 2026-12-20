@@ -18,6 +18,7 @@ use axum::Json;
 use protocol::{HubEventEnvelope, LinkRegistrationRequest, WorkerId};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+use store::access::WorkerProof;
 use store::HubStore;
 
 use crate::auth;
@@ -34,6 +35,8 @@ pub(super) struct Authorized {
     /// The presented current-connection token, or `None` in direct pull-Worker HTTP mode
     /// when the Worker has no live WSS connection.
     pub(super) presented: Option<String>,
+    /// Constant-time proof of the presented Worker bearer, rechecked inside the fence.
+    pub(super) proof: WorkerProof,
 }
 
 /// Verify the Worker credential and reject a token that is already superseded. The request
@@ -44,6 +47,8 @@ pub(super) async fn authorized_write(
     headers: &HeaderMap,
 ) -> Result<Authorized, ApiError> {
     let worker = auth::require_worker(state, headers).await?;
+    let bearer = auth::extract_bearer(headers).ok_or_else(ApiError::unauthorized)?;
+    let proof = WorkerProof::new(worker.worker_id.clone(), bearer);
     match state.current_connection(&worker.worker_id) {
         Some(current) => {
             let presented = connection_id(headers)?;
@@ -53,6 +58,7 @@ pub(super) async fn authorized_write(
             Ok(Authorized {
                 worker_id: worker.worker_id,
                 presented: Some(presented),
+                proof,
             })
         }
         None => {
@@ -65,6 +71,7 @@ pub(super) async fn authorized_write(
             Ok(Authorized {
                 worker_id: worker.worker_id,
                 presented: None,
+                proof,
             })
         }
     }
@@ -92,10 +99,15 @@ where
         let request: Req = read_bounded_json(body, MAX_BODY_BYTES).await?;
         let worker_id = authorized.worker_id;
         let presented = authorized.presented;
+        let proof = authorized.proof;
         let (output, events) = fenced_write(&state, &worker_id, presented.as_deref(), || {
             let store = state.store.clone();
             let worker_id = worker_id.clone();
-            async move { op(store, worker_id, request, now_ms()).await }
+            let proof = proof.clone();
+            async move {
+                store.verify_worker_credential(proof).await?;
+                op(store, worker_id, request, now_ms()).await
+            }
         })
         .await?;
         state.publish_events(events);
@@ -329,7 +341,11 @@ where
             || {
                 let store = state.store.clone();
                 let worker_id = authorized.worker_id.clone();
-                async move { op(store, worker_id, now_ms()).await }
+                let proof = authorized.proof.clone();
+                async move {
+                    store.verify_worker_credential(proof).await?;
+                    op(store, worker_id, now_ms()).await
+                }
             },
         )
         .await?;

@@ -24,6 +24,10 @@ pub struct ClaimLifecycleState {
     pub seq: u64,
     pub active: bool,
     pub open_round: Option<u32>,
+    pub task_status: Option<TaskStatus>,
+    pub latest_round_reason: Option<RoundEndReason>,
+    pub latest_round_ended_at_ms: Option<i64>,
+    pub released_at_ms: Option<i64>,
 }
 
 /// Read the claim's next lifecycle sequence and open Round for a pull Worker tool.
@@ -36,10 +40,26 @@ pub fn claim_lifecycle_state(
     let task = load_task(conn, task_id)?;
     let claim = task.claim.as_ref().ok_or(StoreError::InvalidTransition)?;
     let open_round = crate::rounds::open_round(conn, task_id)?.map(|round| round.number);
+    let latest_round: Option<(Option<String>, Option<i64>)> = conn
+        .query_row(
+            "SELECT reason, ended_at_ms FROM task_rounds WHERE task_id = ?1 \
+             ORDER BY number DESC LIMIT 1",
+            params![task_id.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let (latest_round_reason, latest_round_ended_at_ms) = match latest_round {
+        Some((reason, ended)) => (reason.as_deref().and_then(RoundEndReason::parse), ended),
+        None => (None, None),
+    };
     Ok(ClaimLifecycleState {
         seq: claim.lifecycle_seq,
         active: claim.is_active(),
         open_round,
+        task_status: task.status,
+        latest_round_reason,
+        latest_round_ended_at_ms,
+        released_at_ms: claim.released_at_ms,
     })
 }
 

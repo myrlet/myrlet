@@ -7,7 +7,7 @@
 //! explicitly foreground task lifecycle records are excluded from Activity, and
 //! `system/code_change_published` is a standalone notification. Each `result` closes one turn
 //! (so a multi-turn process has several). Its `result` text is not Activity: the Round Result
-//! is the real observed assistant message. An error `result` emits an error item.
+//! is the last complete `result.result` field. An error `result` emits an error item.
 //!
 //! `control_request` and `control_response` are protocol exchanges, and
 //! `system/session_state_changed` is a connection-state notice: none produce Activity and none
@@ -274,10 +274,15 @@ impl ClaudeParser {
                     // distinct from the provider's optional display summary, and never read the
                     // opaque signature.
                     let text = string_field(block, "thinking")
-                        .filter(|text| !text.is_empty())
+                        .filter(|text| !text.trim().is_empty())
                         .map(|text| bounded(text.to_owned(), THINKING_TEXT_LIMIT));
                     let display =
-                        first_string(block, &["displaySummary", "display_summary", "summary"]);
+                        first_string(block, &["displaySummary", "display_summary", "summary"])
+                            .filter(|text| !text.trim().is_empty())
+                            .map(|text| bounded(text, 4096));
+                    if text.is_none() && display.is_none() {
+                        continue;
+                    }
                     let duration = first_u64(block, &["durationMs", "duration_ms"]);
                     let estimated = first_u64(block, &["estimatedTokens", "estimated_tokens"]);
                     let mut event = reasoning_event(
@@ -285,7 +290,7 @@ impl ClaudeParser {
                         p::ReasoningData {
                             status: ActivityStatus::Completed,
                             text,
-                            display_summary: display.map(|text| bounded(text, 4096)),
+                            display_summary: display,
                             duration_ms: duration,
                             estimated_tokens: estimated,
                         },

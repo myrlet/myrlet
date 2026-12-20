@@ -208,6 +208,7 @@ async fn search_validates_queries_and_conceals_unreadable_spaces() {
         "/v1/search",
         "/v1/search?q=",
         "/v1/search?q=%20%20",
+        "/v1/search?q=a%00b",
         "/v1/search?q=nebula&unknown=1",
         "/v1/search?q=nebula&kind=user",
         "/v1/search?q=nebula&limit=0",

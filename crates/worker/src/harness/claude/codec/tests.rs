@@ -369,16 +369,28 @@ fn claude_pre_snapshot_agent_fallback_ignores_generic_notifications() {
 #[test]
 fn result_without_terminal_reason_settles_as_an_ordinary_result() {
     let mut codec = Codec::default();
-    for raw in [
-        r#"{"type":"result","subtype":"success","is_error":false,"result":""}"#,
-        r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"because"}"#,
-    ] {
-        assert_eq!(
-            decode(&mut codec, raw).events,
-            vec![Native::Settled { interrupted: false }],
-            "{raw}"
-        );
-    }
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":""}"#
+        )
+        .events,
+        vec![Native::Settled { interrupted: false }]
+    );
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"because"}"#
+        )
+        .events,
+        vec![
+            Native::Note {
+                text: Some("because".to_owned()),
+                usage: None,
+            },
+            Native::Settled { interrupted: false },
+        ]
+    );
 }
 
 #[test]
@@ -394,6 +406,66 @@ fn empty_batched_task_notification_results_do_not_end_the_turn() {
         decode(
             &mut codec,
             r#"{"type":"result","subtype":"success","origin":{"kind":"task-notification"},"num_turns":1,"result":"done"}"#
+        )
+        .events,
+        vec![
+            Native::Note {
+                text: Some("done".to_owned()),
+                usage: None,
+            },
+            Native::Settled { interrupted: false },
+        ]
+    );
+}
+
+#[test]
+fn result_result_owns_the_round_result_instead_of_assistant_text() {
+    let mut codec = Codec::default();
+    let draft = decode(
+        &mut codec,
+        r#"{"type":"assistant","message":{"content":[{"type":"text","text":"draft"}]}}"#,
+    );
+    assert_eq!(
+        draft.events,
+        vec![Native::Observed],
+        "assistant text is Activity, not the Round Result"
+    );
+    let final_result = decode(
+        &mut codec,
+        r#"{"type":"result","subtype":"success","is_error":false,"result":"final answer"}"#,
+    );
+    assert_eq!(
+        final_result.events,
+        vec![
+            Native::Note {
+                text: Some("final answer".to_owned()),
+                usage: None,
+            },
+            Native::Settled { interrupted: false },
+        ]
+    );
+
+    // A result-only stream still supplies the Round Result; blank results are absent.
+    let mut codec = Codec::default();
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"result","subtype":"success","result":"only result"}"#
+        )
+        .events,
+        vec![
+            Native::Note {
+                text: Some("only result".to_owned()),
+                usage: None,
+            },
+            Native::Settled { interrupted: false },
+        ]
+    );
+    let mut codec = Codec::default();
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"result","subtype":"success","result":"   "}"#
         )
         .events,
         vec![Native::Settled { interrupted: false }]

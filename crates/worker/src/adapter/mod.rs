@@ -172,6 +172,10 @@ pub enum AdapterError {
         diagnostic: String,
         reason: RoundEndReason,
         exit_success: Option<bool>,
+        /// The Session open itself failed (rejected, unanswered, undelivered, or timed out)
+        /// rather than the process ending naturally; finalization must report a zero-round
+        /// terminated failure even when the Runner classified cancellation.
+        start_failure: bool,
     },
 }
 

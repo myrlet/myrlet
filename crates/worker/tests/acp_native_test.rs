@@ -882,4 +882,14 @@ async fn acp_rejects_an_unsupported_initialize_protocol_version() {
     };
     let error = submitted.expect_err("unsupported protocolVersion refuses the launch");
     assert!(error.to_string().contains("protocolVersion"), "{error}");
+    assert!(
+        matches!(
+            error,
+            AdapterError::Start {
+                start_failure: true,
+                ..
+            }
+        ),
+        "an explicit open rejection carries the start-failure classification: {error:?}"
+    );
 }

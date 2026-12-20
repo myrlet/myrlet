@@ -159,20 +159,17 @@ impl RuntimeCore {
             tokio::spawn(async move {
                 // The native control pipe died with the previous Worker process and can never
                 // be recovered, so the execution is ended now; held messages are lost.
-                match &adapter {
-                    Some(adapter) => {
-                        let state = adapter.cancel(&execution_ref).await;
-                        tracing::info!(
-                            task = %record.task_id,
-                            ?state,
-                            "ended a re-adopted interactive execution whose control channel was lost"
-                        );
-                    }
-                    None => tracing::warn!(
-                        task = %record.task_id,
-                        "no adapter can end a re-adopted interactive execution"
-                    ),
-                }
+                let state = match &adapter {
+                    Some(adapter) => adapter.cancel(&execution_ref).await,
+                    // Proven-identity foreign cancellation is config-independent; a removed
+                    // Executor or renamed ACP alias must not strand a live process group.
+                    None => execution::ProcessRunner::new().cancel(&execution_ref).await,
+                };
+                tracing::info!(
+                    task = %record.task_id,
+                    ?state,
+                    "handled a re-adopted interactive execution whose control channel was lost"
+                );
             });
         }
         // The one Slot probe owns disappearance detection for adopted groups too.

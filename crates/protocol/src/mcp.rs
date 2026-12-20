@@ -548,6 +548,41 @@ mod tests {
     }
 
     #[test]
+    fn report_progress_requires_progress_in_the_shared_schema() {
+        let tool = mcp_tools()
+            .iter()
+            .find(|tool| tool["name"] == "myrlet_report_progress")
+            .expect("report_progress tool");
+        assert_eq!(
+            tool["inputSchema"]["required"],
+            serde_json::json!(["task_id", "progress"])
+        );
+    }
+
+    #[test]
+    fn read_only_mode_matches_the_documented_admin_catalog() {
+        let names: Vec<_> = mcp_tools_for_mode(McpMode::ReadOnly)
+            .into_iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                "myrlet_list_tasks",
+                "myrlet_show_task",
+                "myrlet_chat_list",
+                "myrlet_list_messages",
+                "myrlet_show_doc",
+                "myrlet_search",
+                "myrlet_watch_attention",
+                "myrlet_stats",
+                "myrlet_list_workers",
+                "myrlet_list_roles",
+            ]
+        );
+    }
+
+    #[test]
     fn caller_visibility_splits_worker_and_admin_catalogs() {
         let admin: Vec<_> = mcp_tools_for_caller(McpMode::Full, false)
             .into_iter()

@@ -205,6 +205,7 @@ impl ExecutorAdapter for SlowFailedHarness {
             diagnostic: "native session did not open".to_owned(),
             reason: protocol::RoundEndReason::Terminated,
             exit_success: Some(false),
+            start_failure: false,
         })
     }
 
@@ -1509,4 +1510,299 @@ async fn codex_and_acp_handshake_timeout_finishes_without_terminated() {
         )
         .await;
     }
+}
+
+/// An explicit native Session-open rejection (unsupported ACP protocolVersion) is a
+/// zero-round `terminated` launch failure, not a normal `Finish` that would mark it finished.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rejected_native_session_open_reports_terminated_without_activity() {
+    const TASK: &str = "Z7Y6X5W4V3T2S1R9";
+    let mut hub =
+        support::start_with_claim_fixture(ExecutorKind::Acp, support::ClaimFixture::default())
+            .await;
+    let (directory, home) = temp_home();
+    let program = directory.path().join("rejecting-acp");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\n\
+IFS= read -r line || true\n\
+printf '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":2}}\\n'\n\
+sleep 5\n",
+    )
+    .expect("write rejecting ACP");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    let yaml = format!(
+        "hub: {}\nslots: 1\nexecutors:\n  - kind: acp\n    path: {}\n",
+        hub.url,
+        program.display()
+    );
+    write_config(&home, &yaml);
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.complete_handshake().await;
+    hub.send_frame(support::wakeup_frame(TASK));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+    let mut diagnostic = None;
+    let mut finished = false;
+    let mut saw_round = false;
+    while tokio::time::Instant::now() < deadline && !finished {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, hub.next_report()).await {
+            Ok(Report::Lifecycle {
+                task_id,
+                event:
+                    protocol::LifecycleEvent::Terminated {
+                        diagnostic: reported,
+                    },
+                ..
+            }) if task_id == TASK => diagnostic = Some(reported),
+            Ok(Report::Lifecycle {
+                task_id,
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            }) if task_id == TASK => finished = true,
+            Ok(Report::Lifecycle { task_id, event, .. }) if task_id == TASK => {
+                if matches!(
+                    event,
+                    protocol::LifecycleEvent::Begin { .. }
+                        | protocol::LifecycleEvent::Settle { .. }
+                ) {
+                    saw_round = true;
+                }
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    assert!(finished, "the rejected open converges through Finish");
+    assert!(!saw_round, "a zero-round open failure opens no Round");
+    let diagnostic = diagnostic.expect("a zero-round terminated report precedes Finish");
+    assert!(
+        diagnostic.contains("protocolVersion"),
+        "diagnostic names the rejection: {diagnostic}"
+    );
+    assert!(!hub.saw_activity(), "a failed open uploads no Activity");
+    assert!(
+        eventually(
+            || support::occupied_slots(&home).is_empty(),
+            Duration::from_secs(5)
+        )
+        .await,
+        "the failed Slot is released"
+    );
+    support::stop_worker(worker, shutdown).await;
+}
+
+/// Restart recovery still ends a proven live interactive execution when its named ACP
+/// Executor alias was removed/renamed from worker.yaml before the restart.
+#[tokio::test(flavor = "multi_thread")]
+async fn restart_recovery_ends_a_live_execution_with_a_missing_executor_alias() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
+
+    let mut command = std::process::Command::new("sleep");
+    command.arg("60");
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = command
+        .spawn()
+        .expect("spawn a process that outlives recovery");
+    let pgid = child.id();
+    let _reaper = tokio::spawn(async move {
+        loop {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    let identity = execution::ProcessIdentity::capture(pgid).expect("capture identity");
+    let tasks_dir = home.worker_tasks_dir();
+    ensure_private_dir(&tasks_dir).expect("tasks dir");
+    let task_id = TaskId::new("M1N2B3V4C5X6Z7A8").unwrap();
+    let task_dir = tasks_dir.join(task_id.as_str());
+    ensure_private_dir(&task_dir).expect("task dir");
+    let mut record = LocalTaskRecord::new(
+        task_id.clone(),
+        SlotId::new("slot-1"),
+        ExecutorKind::Acp,
+        task_dir,
+    );
+    record.executor_name = Some("dsh".into());
+    record.execution_ref = Some(protocol::ExecutionRef::new(identity.encode()));
+    TaskStore::open(tasks_dir)
+        .expect("store")
+        .register_if_absent(record)
+        .expect("seed record");
+
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    hub.complete_handshake().await;
+
+    let finish = wait_for_report(
+        &mut hub,
+        Duration::from_secs(12),
+        |report| matches!(report, Report::Lifecycle { event: protocol::LifecycleEvent::Finish, task_id, .. } if *task_id == "M1N2B3V4C5X6Z7A8"),
+    )
+    .await;
+    assert!(
+        finish.is_some(),
+        "recovery must end the live execution even when its Executor alias is gone"
+    );
+    assert!(
+        eventually(
+            || !support::process_alive(i32::try_from(pgid).unwrap()),
+            Duration::from_secs(5)
+        )
+        .await,
+        "the re-adopted process group is terminated"
+    );
+    assert!(
+        eventually(
+            || support::occupied_slots(&home).is_empty(),
+            Duration::from_secs(5)
+        )
+        .await,
+        "the recovered Slot is freed after Finish"
+    );
+    support::stop_worker(worker, shutdown).await;
+}
+
+/// An adapter standing in for a rejected native Session open whose cancellation could not be
+/// confirmed. It falls back to tracking the execution and holds the exit callback; the Worker
+/// must keep the Slot occupied with no Finish until the watcher proves the group gone.
+struct UnconfirmedOpenHarness {
+    execution_ref: ExecutionRef,
+    exits: std::sync::Mutex<Option<Sender<HandlingEnded>>>,
+}
+
+impl UnconfirmedOpenHarness {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            execution_ref: ExecutionRef::new("exec_unconfirmed_open"),
+            exits: std::sync::Mutex::new(None),
+        })
+    }
+
+    async fn finish(&self, task_id: TaskId) {
+        let sender = self
+            .exits
+            .lock()
+            .unwrap()
+            .take()
+            .expect("submission stored the exit channel");
+        sender
+            .send(HandlingEnded {
+                reason: protocol::RoundEndReason::Terminated,
+                exit_success: Some(false),
+                task_id,
+                execution_ref: self.execution_ref.clone(),
+            })
+            .await
+            .expect("end of handling sent");
+    }
+}
+
+#[async_trait]
+impl ExecutorAdapter for UnconfirmedOpenHarness {
+    async fn submit(
+        &self,
+        _req: SubmitRequest,
+        on_exit: Sender<HandlingEnded>,
+    ) -> Result<ExecutionRef, AdapterError> {
+        *self.exits.lock().unwrap() = Some(on_exit);
+        Ok(self.execution_ref.clone())
+    }
+
+    async fn cancel(&self, _execution_ref: &ExecutionRef) -> CancelState {
+        CancelState::Uncertain
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unconfirmed_open_failure_keeps_the_slot_without_finish_until_observed_gone() {
+    const TASK: &str = "K7M8N9P2Q3R4S5T6";
+    let mut hub = support::start_with_claude_executor().await;
+    let adapter = UnconfirmedOpenHarness::new();
+    let running = support::boot_with_adapter(
+        &hub,
+        &support::claude_yaml(&hub.url, 1, "/bin/true"),
+        ExecutorKind::Claude,
+        adapter.clone(),
+    );
+    hub.complete_handshake().await;
+    hub.send_frame(support::wakeup_frame(TASK));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+    assert!(
+        eventually(
+            || support::stored_record(&running.home, TASK)
+                .is_some_and(|record| record.execution_ref.is_some()),
+            Duration::from_secs(5),
+        )
+        .await,
+        "the execution reference is recorded while the open outcome is unconfirmed"
+    );
+
+    // No Finish may be fabricated while the group has not been proven gone.
+    let finish = wait_for_report(&mut hub, Duration::from_secs(2), |report| {
+        matches!(
+            report,
+            Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            }
+        )
+    })
+    .await;
+    assert!(
+        finish.is_none(),
+        "an unconfirmed open failure must not report Finish"
+    );
+    assert_eq!(
+        support::occupied_slots(&running.home),
+        vec![SlotId::new("slot-1")],
+        "the Slot stays occupied while termination is unconfirmed"
+    );
+
+    adapter.finish(TaskId::new(TASK).unwrap()).await;
+    let finish = wait_for_report(&mut hub, Duration::from_secs(8), |report| {
+        matches!(
+            report,
+            Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                task_id,
+                ..
+            } if task_id == TASK
+        )
+    })
+    .await;
+    assert!(
+        finish.is_some(),
+        "the observed end converges through Finish"
+    );
+    assert!(
+        eventually(
+            || support::occupied_slots(&running.home).is_empty(),
+            Duration::from_secs(5)
+        )
+        .await,
+        "the Slot is released once the group is observed gone"
+    );
+    running.stop().await;
 }

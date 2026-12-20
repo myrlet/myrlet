@@ -38,6 +38,9 @@ fn match_expression(raw: &str) -> Result<String, StoreError> {
             trimmed.len()
         )));
     }
+    if trimmed.contains('\0') {
+        return Err(StoreError::invalid("search query must not contain NUL"));
+    }
     let terms = trimmed
         .split_whitespace()
         .map(|token| format!("\"{}\"", token.replace('"', "\"\"")))
@@ -64,9 +67,11 @@ fn push_worker_visibility(
     let Some(worker_id) = worker else {
         return Ok(());
     };
-    let approved = i64::from(crate::grants::is_approved(conn, worker_id)?);
+    let approved_flag = crate::grants::is_approved(conn, worker_id)?;
+    let approved = i64::from(approved_flag);
     let readable = crate::grants::readable_clause(space_expr);
     sql.push_str(" AND (");
+    let claim_clause = claim_clause.filter(|_| approved_flag);
     if let Some(claim_clause) = claim_clause {
         sql.push_str(claim_clause);
         sql.push_str(" OR ");

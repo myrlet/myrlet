@@ -144,6 +144,14 @@ impl RuntimeCore {
             .get(&record.task_id)
             .and_then(|entry| entry.adapter())
             .or_else(|| self.adapter_for_key(&record.executor_key()))
+            .or_else(|| {
+                // Cancel for a recovered/existing execution only needs the process-group
+                // path; it must work even when the configured Executor/alias was removed.
+                record.execution_ref.as_ref().map(|_| {
+                    Arc::new(execution::ProcessAdapter::new(None, Vec::new()))
+                        as Arc<dyn ExecutorAdapter>
+                })
+            })
     }
 
     /// Wait for owned executions to end, then cancel what still runs, all inside one absolute

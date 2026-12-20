@@ -46,6 +46,20 @@ impl McpCaller {
     fn is_worker(&self) -> bool {
         matches!(self, Self::Worker { .. })
     }
+
+    /// Credential proof for a Worker bearer, or `None` for Admin/OAuth callers.
+    pub(crate) fn worker_proof(&self) -> Option<store::access::WorkerProof> {
+        match self {
+            Self::Worker {
+                worker_id,
+                credential,
+            } => Some(store::access::WorkerProof::new(
+                worker_id.clone(),
+                credential,
+            )),
+            Self::AdminBearer | Self::OAuth(_) => None,
+        }
+    }
 }
 
 /// Authenticate one Remote MCP bearer token. Only the Authorization header is accepted:

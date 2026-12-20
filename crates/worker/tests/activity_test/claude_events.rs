@@ -732,3 +732,35 @@ fn legacy_task_events_without_flags_and_missing_ids_stay_honest() {
         .iter()
         .any(|event| matches!(event.data, p::ActivityData::Unknown(_))));
 }
+
+#[test]
+fn empty_and_blank_thinking_blocks_emit_no_reasoning_row() {
+    let stream = [
+        json!({"type":"assistant","message":{"content":[{"type":"thinking","thinking":""}]},"uuid":"u1"}),
+        json!({"type":"assistant","message":{"content":[{"type":"thinking","summary":"   "}]},"uuid":"u2"}),
+        json!({"type":"assistant","message":{"content":[{"type":"thinking","thinking":"  ","summary":null}]},"uuid":"u3"}),
+        json!({"type":"assistant","message":{"content":[{"type":"thinking","thinking":"real","summary":"  "}]},"uuid":"u4"}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Claude, &stream);
+    let reasoning: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.data {
+            p::ActivityData::Reasoning(data) => Some(data),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        reasoning.len(),
+        1,
+        "only the nonblank thinking block is kept"
+    );
+    assert_eq!(reasoning[0].text.as_deref(), Some("real"));
+    assert_eq!(
+        reasoning[0].display_summary, None,
+        "a whitespace-only summary is filtered"
+    );
+}

@@ -226,6 +226,9 @@ fn open_target_chain(target: &Path) -> Result<(DirHandle, DirHandle, fs::Metadat
                     "the target directory must be private (mode 0700)".into(),
                 ));
             }
+            // The target owner is honored only when the ancestor chain was trusted above;
+            // this keeps the documented service-owned target flow while rejecting a target
+            // reached through an unprivileged user's directory.
             return Ok((next, current, metadata));
         }
         validate_ancestor(&metadata, target)?;
@@ -241,8 +244,26 @@ fn validate_ancestor(metadata: &fs::Metadata, target: &Path) -> Result<(), Resto
             target.display()
         )));
     }
+    // SAFETY: geteuid takes no arguments and only reads the current process credential.
+    let euid = unsafe { libc::geteuid() };
+    let owner = metadata.uid();
+    if owner != 0 && owner != euid {
+        return Err(RestoreError::InvalidTarget(format!(
+            "an ancestor of {} is owned by an untrusted user",
+            target.display()
+        )));
+    }
     let mode = metadata.permissions().mode();
-    if mode & 0o022 != 0 && mode & 0o1000 == 0 {
+    let sticky = mode & 0o1000 != 0;
+    if sticky && owner != 0 {
+        return Err(RestoreError::InvalidTarget(format!(
+            "a sticky ancestor of {} must be owned by root",
+            target.display()
+        )));
+    }
+    // A root-owned sticky shared ancestor such as /tmp is trusted; any other ancestor that
+    // group or other users can write is not.
+    if mode & 0o022 != 0 && !sticky {
         return Err(RestoreError::InvalidTarget(format!(
             "an ancestor of {} is writable by non-owner users",
             target.display()

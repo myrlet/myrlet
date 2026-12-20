@@ -1933,3 +1933,110 @@ fn acp_checkpoint_restore_suppresses_session_load_replay() {
         Some(protocol::RunEndOutcome::Completed)
     );
 }
+
+#[test]
+fn restored_tool_completions_preserve_category_name_and_start_timestamp() {
+    for kind in [HarnessKind::Claude, HarnessKind::Pi, HarnessKind::Acp] {
+        let temp = tempfile::tempdir().unwrap();
+        let events = temp.path().join("events.jsonl");
+        match kind {
+            HarnessKind::Claude => {
+                append(
+                    &events,
+                    &json!({
+                        "type":"assistant",
+                        "timestamp":"2026-12-17T10:00:01.000Z",
+                        "message":{"content":[{"type":"tool_use","id":"t1","name":"Bash",
+                            "input":{"command":"sleep 5"}}]}
+                    }),
+                );
+            }
+            HarnessKind::Pi => {
+                append(
+                    &events,
+                    &json!({"type":"tool_execution_start","timestampMs":1000,
+                        "toolCallId":"t1","toolName":"bash","args":{"command":"sleep 5"}}),
+                );
+            }
+            HarnessKind::Acp => {
+                append(
+                    &events,
+                    &json!({"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}),
+                );
+                append(
+                    &events,
+                    &json!({"jsonrpc":"2.0","timestampMs":1000,
+                        "method":"session/update","params":{"sessionId":"s1",
+                            "update":{"sessionUpdate":"tool_call","toolCallId":"t1",
+                                "title":"Bash","kind":"execute","status":"in_progress",
+                                "rawInput":{"command":"sleep 5"}}}}),
+                );
+            }
+            HarnessKind::Codex => unreachable!(),
+        }
+
+        let mut tailer = test_tailer(kind, ActivityCheckpoint::fresh());
+        let first = tailer.poll(&events);
+        let opened = tool_item(&first.items);
+        let expected_name = opened_name(opened);
+        let checkpoint = tailer.checkpoint();
+        assert_eq!(checkpoint.pending.len(), 1, "{kind:?}");
+
+        let mut restored = test_tailer(kind, checkpoint);
+        assert!(restored.poll(&events).items.is_empty(), "{kind:?}");
+
+        match kind {
+            HarnessKind::Claude => append(
+                &events,
+                &json!({
+                    "type":"user",
+                    "timestamp":"2026-12-17T10:00:03.000Z",
+                    "message":{"content":[{"type":"tool_result","tool_use_id":"t1",
+                        "content":"done","is_error":false}]}
+                }),
+            ),
+            HarnessKind::Pi => append(
+                &events,
+                &json!({"type":"tool_execution_end","timestampMs":3000,
+                    "toolCallId":"t1",
+                    "result":{"content":[{"type":"text","text":"done"}]},
+                    "isError":false}),
+            ),
+            HarnessKind::Acp => append(
+                &events,
+                &json!({"jsonrpc":"2.0","timestampMs":3000,
+                    "method":"session/update","params":{"sessionId":"s1",
+                        "update":{"sessionUpdate":"tool_call_update","toolCallId":"t1",
+                            "status":"completed","rawOutput":"done"}}}),
+            ),
+            HarnessKind::Codex => unreachable!(),
+        }
+        let completed = restored.poll(&events);
+        let item = tool_item(&completed.items);
+        let ActivityData::ToolCall(data) = &item.data else {
+            panic!("expected tool call");
+        };
+        assert_eq!(data.name, expected_name, "{kind:?}: name restored");
+        assert_eq!(
+            data.category,
+            Some(protocol::ToolCallCategory::Shell),
+            "{kind:?}: category restored"
+        );
+        let expected_timestamp = match kind {
+            HarnessKind::Claude => Some(1_797_501_601_000),
+            HarnessKind::Pi | HarnessKind::Acp => Some(1000),
+            HarnessKind::Codex => unreachable!(),
+        };
+        assert_eq!(
+            item.timestamp_ms, expected_timestamp,
+            "{kind:?}: first-observation timestamp restored"
+        );
+    }
+}
+
+fn opened_name(item: &ActivityItem) -> String {
+    match &item.data {
+        ActivityData::ToolCall(data) => data.name.clone(),
+        _ => panic!("expected tool call"),
+    }
+}

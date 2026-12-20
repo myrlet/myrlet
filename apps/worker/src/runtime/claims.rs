@@ -240,17 +240,20 @@ impl RuntimeCore {
         self.record_start_outcome(task_id, message, true).await;
     }
 
-    /// Persist the end of a spawned process that failed during native Session open. Only an
-    /// authoritative abnormal natural exit (`terminated` with unsuccessful status) becomes a
-    /// zero-round `terminated`; clean exits and timeouts finish through the ordinary path.
+    /// Persist the end of a spawned process that failed during native Session open. An
+    /// explicit rejected/unanswered/undelivered open (`start_failure`) or an authoritative
+    /// abnormal natural exit (`terminated` with unsuccessful status) becomes a zero-round
+    /// `terminated`; clean exits and whole-execution timeouts keep the ordinary path.
     pub(super) async fn record_started_end(
         &self,
         task_id: &TaskId,
         message: String,
         reason: protocol::RoundEndReason,
         exit_success: Option<bool>,
+        start_failure: bool,
     ) {
-        let failed = reason == protocol::RoundEndReason::Terminated && exit_success == Some(false);
+        let failed = start_failure
+            || (reason == protocol::RoundEndReason::Terminated && exit_success == Some(false));
         self.record_start_outcome(task_id, message, failed).await;
     }
 

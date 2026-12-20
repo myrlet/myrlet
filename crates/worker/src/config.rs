@@ -125,6 +125,7 @@ impl ExecutorConfig {
         let label = self.label();
         let configured = self.path.clone();
         let program = configured.clone().unwrap_or_else(|| self.default_program());
+        validate_executor_program(&label, &program)?;
         let direct = program.is_absolute() || program.components().count() > 1;
         let candidates: Vec<PathBuf> = if direct {
             vec![program.clone()]
@@ -191,6 +192,16 @@ impl ExecutorConfig {
 pub struct ExecutorKey {
     pub kind: ExecutorKind,
     pub name: Option<String>,
+}
+
+fn validate_executor_program(executor: &str, program: &Path) -> Result<(), ConfigError> {
+    if program.is_relative() && program.components().count() > 1 {
+        return Err(ConfigError::RelativeExecutorPath {
+            executor: executor.to_owned(),
+            path: program.to_path_buf(),
+        });
+    }
+    Ok(())
 }
 
 fn resolve_on_path(program: &Path) -> Vec<PathBuf> {
@@ -309,6 +320,9 @@ impl WorkerConfig {
                 return Err(ConfigError::EmptyPath {
                     kind: executor.kind.as_str(),
                 });
+            }
+            if let Some(path) = executor.path.as_deref() {
+                validate_executor_program(&executor.label(), path)?;
             }
             let mut models = HashSet::with_capacity(executor.models.len());
             for model in &executor.models {
@@ -498,6 +512,8 @@ pub enum ConfigError {
     UnexpectedArgs { kind: &'static str },
     #[error("executor kind {kind:?} has an empty path")]
     EmptyPath { kind: &'static str },
+    #[error("executor {executor} path {path:?} must be absolute or a bare executable name resolved on PATH")]
+    RelativeExecutorPath { executor: String, path: PathBuf },
     #[error("executor kind {kind:?} declares an empty model name")]
     EmptyModelName { kind: &'static str },
     #[error("executor kind {kind:?} declares the model {model:?} more than once")]
