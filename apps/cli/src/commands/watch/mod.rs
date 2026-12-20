@@ -43,6 +43,18 @@ pub(super) fn is_not_found(error: &ClientError) -> bool {
     matches!(error, ClientError::Http { status: 404, .. })
 }
 
+/// Surface a permanently failed resumed stream once without echoing credentials or payloads.
+fn emit_resume_diagnostic<W: Write + ?Sized>(resume: &mut resume::ResumeDriver, stderr: &mut W) {
+    if let Some(diagnostic) = resume.take_diagnostic() {
+        let _ = writeln!(
+            stderr,
+            "warning: {}",
+            output::sanitize_terminal(&diagnostic)
+        );
+        let _ = stderr.flush();
+    }
+}
+
 /// Sleep for the wait delay, but never past the whole-command deadline.
 pub(super) async fn pause(deadline: Option<Instant>, delay: Duration) -> Result<(), CliError> {
     let Some(deadline) = deadline else {
@@ -200,11 +212,12 @@ impl Target {
     }
 }
 
-pub(super) async fn watch<W: Write>(
+pub(super) async fn watch<W: Write, E: Write>(
     client: &NativeClient,
     request: Request,
     json: bool,
     stdout: &mut W,
+    stderr: &mut E,
 ) -> Result<(), CliError> {
     if request.targets.is_empty() {
         if request.until_attention {
@@ -215,6 +228,7 @@ pub(super) async fn watch<W: Write>(
                 request.timeout_seconds,
                 json,
                 stdout,
+                stderr,
             )
             .await;
         }
@@ -227,6 +241,7 @@ pub(super) async fn watch<W: Write>(
                 request.timeout_seconds,
                 json,
                 stdout,
+                stderr,
             )
             .await;
         }
@@ -248,6 +263,7 @@ pub(super) async fn watch<W: Write>(
                 request.timeout_seconds,
                 json,
                 stdout,
+                stderr,
             )
             .await;
         }

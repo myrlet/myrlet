@@ -193,17 +193,18 @@ pub async fn execute_with_stdin<W: Write, E: Write>(
         }) => bundle::dry_run(file, variables, json, stdout),
         operation => {
             let client = authorize(env, operation.requires_admin()).await?;
-            run_hub(&client, operation, json, stdout).await
+            run_hub(&client, operation, json, stdout, stderr).await
         }
     }
 }
 
 /// Dispatch a Hub-backed operation over an authorized client.
-async fn run_hub<W: Write>(
+async fn run_hub<W: Write, E: Write>(
     client: &Client,
     command: Command,
     json: bool,
     stdout: &mut W,
+    stderr: &mut E,
 ) -> Result<(), CliError> {
     match command {
         Command::List(ListCommand::Tasks {
@@ -424,6 +425,7 @@ async fn run_hub<W: Write>(
                 },
                 json,
                 stdout,
+                stderr,
             )
             .await
         }

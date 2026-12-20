@@ -283,6 +283,43 @@ fn pi_non_empty_thinking_summary_is_preserved_without_raw_reasoning() {
 }
 
 #[test]
+fn pi_streamed_thinking_summary_completes_when_the_final_snapshot_omits_it() {
+    let stream = [
+        json!({"type":"message_start","message":{"role":"assistant","content":[],"timestamp":5_000}}),
+        json!({"type":"message_update","message":{"role":"assistant","content":[
+            {"type":"thinking","thinking":"secret raw reasoning","summary":"Plan the change","durationMs":840}
+        ]}}),
+        json!({"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"stop","timestamp":5_000}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Pi, &stream);
+    let reasoning: Vec<_> = events
+        .iter()
+        .filter(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
+        .collect();
+    assert_eq!(
+        reasoning.len(),
+        2,
+        "running then completed, never duplicated"
+    );
+    assert_eq!(reasoning[0].status, Some(p::ActivityStatus::Running));
+    assert_eq!(reasoning[1].status, Some(p::ActivityStatus::Completed));
+    assert_eq!(reasoning[0].key, reasoning[1].key);
+    assert_eq!(reasoning[1].timestamp_ms, Some(5_000));
+    match &reasoning[1].data {
+        p::ActivityData::Reasoning(data) => {
+            assert_eq!(data.status, p::ActivityStatus::Completed);
+            assert_eq!(data.display_summary.as_deref(), Some("Plan the change"));
+            assert_eq!(data.duration_ms, Some(840));
+        }
+        _ => unreachable!(),
+    }
+}
+
+#[test]
 fn pi_completion_only_observation_is_still_visible_with_its_native_name() {
     let stream = [
         json!({"type":"tool_execution_end","toolCallId":"b1","toolName":"bash",

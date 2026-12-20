@@ -197,17 +197,13 @@ pub(super) async fn claim(
     record.claim_context_snapshot = Some(response.context.clone());
     record.task_definition = Some(response.task.clone());
     record.started_at_ms = Some(protocol::now_ms());
-    let inserted = store
+    store
         .register_if_absent(record)
         .map_err(|error| CliError::Runtime(error.to_string()))?;
-    if inserted {
-        begin_round(&store, &reporter, &response.task_id).await?;
-    } else {
-        // A previous claim may have persisted the local record and Round 1 but failed
-        // before the Hub acknowledged Begin. Replaying the claim must drain that pending
-        // lifecycle head before reporting success so progress/finish remain usable.
-        flush_lifecycle(&store, &reporter, &response.task_id).await?;
-    }
+    // A previous claim may have persisted the local record before Round 1 or the Hub
+    // Begin acknowledgement; replaying the claim must idempotently open Round 1 and
+    // drain any pending lifecycle before reporting success.
+    begin_round(&store, &reporter, &response.task_id).await?;
     let _ = task_dir_text;
     Ok(Some(response))
 }

@@ -398,6 +398,91 @@ async fn direct_http_cli_claim_retry_flushes_a_failed_begin() {
     let _ = &mut hub_guard;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn direct_http_cli_claim_retry_reopens_a_missing_local_round() {
+    let (hub_bin, worker_bin, cli_bin) = binaries();
+    let directory = tempfile::tempdir().expect("temp dir");
+    let hub_home = directory.path().join("hub-home");
+    let worker_home = directory.path().join("worker-home");
+    protocol::ensure_private_dir(&hub_home).expect("hub home");
+    protocol::ensure_private_dir(&worker_home).expect("worker home");
+    let (mut hub_guard, hub_url) = start_hub(&hub_bin, &hub_home).await;
+    let proxy_url = start_failing_lifecycle_proxy(&hub_url).await;
+    let admin = cli(&cli_bin, &hub_home, &hub_url);
+    register_capability(&admin, "shell");
+
+    let worker_cli = cli(&cli_bin, &worker_home, &proxy_url);
+    enroll_and_pair(&worker_cli, &worker_bin, &worker_home, &proxy_url);
+    admin.run(&[
+        "--json",
+        "approve",
+        &format!("worker:{}", worker_id(&worker_home)),
+    ]);
+    let task = create_task(
+        &admin,
+        "pull-retry-missing-round",
+        "Pull retry Round",
+        "shell",
+    );
+
+    let failed = pull_cli_output(
+        &cli_bin,
+        &worker_home,
+        &proxy_url,
+        &["--json", "claim", &task, "--capability", "shell"],
+    );
+    assert!(
+        !failed.status.success(),
+        "the injected Begin failure exits nonzero"
+    );
+    assert_eq!(show_status(&show(&admin, &task)), "starting");
+
+    // Simulate a crash after `register_if_absent` persisted task.json but before Round 1
+    // or its pending Begin was recorded. The retry must reopen Round 1 and reach the Hub.
+    let task_dir = worker_home.join("worker/tasks").join(&task);
+    let record_path = task_dir.join("task.json");
+    let mut record: Value =
+        serde_json::from_str(&std::fs::read_to_string(&record_path).expect("task record"))
+            .expect("task record json");
+    record["rounds"] = json!([]);
+    record["lifecycle"] = json!({"nextSeq": 1, "pending": []});
+    priv_file(&record_path, &record.to_string());
+
+    let retried = pull_cli(
+        &cli_bin,
+        &worker_home,
+        &proxy_url,
+        &["--json", "claim", &task, "--capability", "shell"],
+    );
+    assert_eq!(retried["taskId"], task.as_str());
+    assert_eq!(show_status(&show(&admin, &task)), "running");
+
+    let persisted: Value =
+        serde_json::from_str(&std::fs::read_to_string(&record_path).expect("task record"))
+            .expect("task record json");
+    assert_eq!(
+        persisted["rounds"].as_array().expect("rounds").len(),
+        1,
+        "the retry reopens Round 1 locally"
+    );
+    priv_file(
+        &task_dir.join("rounds/1/progress.json"),
+        &json!({
+            "progress": [{"index": 1, "title": "Work", "status": "done", "estimateMin": 5}]
+        })
+        .to_string(),
+    );
+    let reported = pull_cli(
+        &cli_bin,
+        &worker_home,
+        &proxy_url,
+        &["--json", "progress", &task],
+    );
+    assert_eq!(reported["operation"], "progress");
+    assert_eq!(reported["hubConfirmed"], true);
+    let _ = &mut hub_guard;
+}
+
 struct McpSession {
     child: tokio::process::Child,
     stdin: tokio::process::ChildStdin,

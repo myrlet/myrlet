@@ -5,11 +5,10 @@
 //! classified and its authoritative check has completed. Events whose checks are still
 //! unresolved stay at the front and are retried instead of being skipped.
 
-use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use client::Client;
+use client::{Client, ClientError};
 use protocol::{
     HubStreamEvent, InboxCursor, InboxMessage, TaskId, TaskReadResponse, TaskState, TaskStatus,
     WorkerApprovalStatus, WorkerId, EVENT_RESYNC_REQUIRED, MAX_INBOX_LIMIT,
@@ -20,7 +19,8 @@ use tokio::time::Instant;
 
 use super::{runtime, Backoff, TARGET_POLL_INTERVAL};
 use crate::output::{
-    WatchDecision, WatchInboxMessage, WatchTerminal, WatchWorkerEvent, WatchWorkerEventKind,
+    WatchCondition, WatchDecision, WatchInboxMessage, WatchTerminal, WatchWorkerEvent,
+    WatchWorkerEventKind,
 };
 use crate::CliError;
 
@@ -28,6 +28,58 @@ use crate::CliError;
 pub(super) enum ResumeMessage {
     Event(HubStreamEvent),
     Resync(HubStreamEvent),
+}
+
+/// Which resumed stream frames can wake a wait. Everything else is acknowledged in
+/// sequence without interrupting the ordinary polling cadence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ResumeInterest {
+    Settled,
+    Any,
+    Attention,
+}
+
+impl ResumeInterest {
+    fn accepts(self, event: &HubStreamEvent) -> bool {
+        match self {
+            Self::Settled => is_settlement(event),
+            Self::Any => is_settlement(event) || event.kind == "inbox.changed",
+            Self::Attention => {
+                is_failed_entry(event)
+                    || event.kind == "inbox.changed"
+                    || is_worker_offline(event)
+                    || is_worker_pending(event)
+            }
+        }
+    }
+}
+
+/// Whether one stream frame is a Round-settlement invalidation.
+pub(super) fn is_settlement(event: &HubStreamEvent) -> bool {
+    event.kind == "task.lifecycle"
+        && event
+            .payload
+            .get("kind")
+            .and_then(serde_json::Value::as_str)
+            == Some("settle")
+}
+
+fn is_worker_offline(event: &HubStreamEvent) -> bool {
+    event.kind == "worker.presence"
+        && event
+            .payload
+            .get("online")
+            .and_then(serde_json::Value::as_bool)
+            == Some(false)
+}
+
+fn is_worker_pending(event: &HubStreamEvent) -> bool {
+    event.kind == "worker.paired"
+        && event
+            .payload
+            .get("approval")
+            .and_then(serde_json::Value::as_str)
+            == Some("pending")
 }
 
 struct ResumeState {
@@ -41,20 +93,25 @@ struct ResumeState {
     resync_required: bool,
     /// Latest resync marker received by the pump, even before it is consumed.
     received_resync: Option<(u64, String)>,
+    /// Safe diagnostic recorded when the pump cannot resume this stream again.
+    permanent_error: Option<String>,
 }
 
 /// Background event-stream reader with separate transport and decision cursors.
 pub(super) struct EventResume {
     rx: mpsc::Receiver<ResumeMessage>,
-    pending: VecDeque<ResumeMessage>,
+    /// At most one relevant frame pulled from the bounded channel but not yet resolved.
+    pending: Option<HubStreamEvent>,
     state: Arc<Mutex<ResumeState>>,
+    interest: ResumeInterest,
     task: JoinHandle<()>,
     closed: bool,
+    resync_acknowledged: bool,
 }
 
 impl EventResume {
     /// Open a resumable subscription starting after `after_event`.
-    pub(super) fn spawn(client: Client, after_event: u64) -> Self {
+    pub(super) fn spawn(client: Client, after_event: u64, interest: ResumeInterest) -> Self {
         let state = Arc::new(Mutex::new(ResumeState {
             transport_after: after_event,
             transport_epoch: None,
@@ -62,32 +119,59 @@ impl EventResume {
             decision_epoch: None,
             resync_required: false,
             received_resync: None,
+            permanent_error: None,
         }));
         let (tx, rx) = mpsc::channel(256);
         let task = tokio::spawn(pump(client, tx, state.clone()));
         Self {
             rx,
-            pending: VecDeque::new(),
+            pending: None,
             state,
+            interest,
             task,
             closed: false,
+            resync_acknowledged: false,
         }
     }
 
-    /// Next queued or immediately available message, if any.
-    fn try_recv(&mut self) -> Option<ResumeMessage> {
-        if let Some(message) = self.pending.pop_front() {
-            return Some(message);
+    /// Next relevant event, auto-acknowledging position-only and uninteresting frames in order.
+    fn try_recv(&mut self) -> Option<HubStreamEvent> {
+        if let Some(event) = self.pending.take() {
+            return Some(event);
         }
         if self.closed {
             return None;
         }
-        match self.rx.try_recv() {
-            Ok(message) => Some(message),
-            Err(mpsc::error::TryRecvError::Empty) => None,
-            Err(mpsc::error::TryRecvError::Disconnected) => {
-                self.closed = true;
+        loop {
+            match self.rx.try_recv() {
+                Ok(message) => {
+                    if let Some(event) = self.classify(message) {
+                        return Some(event);
+                    }
+                }
+                Err(mpsc::error::TryRecvError::Empty) => return None,
+                Err(mpsc::error::TryRecvError::Disconnected) => {
+                    self.closed = true;
+                    return None;
+                }
+            }
+        }
+    }
+
+    /// Classify one received message; return only frames that should wake the wait.
+    fn classify(&mut self, message: ResumeMessage) -> Option<HubStreamEvent> {
+        match message {
+            ResumeMessage::Resync(event) => {
+                self.acknowledge(&event);
                 None
+            }
+            ResumeMessage::Event(event) => {
+                if self.interest.accepts(&event) {
+                    Some(event)
+                } else {
+                    self.acknowledge(&event);
+                    None
+                }
             }
         }
     }
@@ -98,9 +182,44 @@ impl EventResume {
         if event.kind == EVENT_RESYNC_REQUIRED {
             state.resync_required = true;
             state.received_resync = None;
+            self.resync_acknowledged = true;
         }
         state.decision_after = event.event_seq;
         state.decision_epoch = Some(event.epoch_id.clone());
+    }
+
+    fn take_resync_acknowledged(&mut self) -> bool {
+        std::mem::take(&mut self.resync_acknowledged)
+    }
+
+    /// Consume leading `resyncRequired` frames during final decoration, stopping before any
+    /// ordinary frame so a later independent event stays for the next wait.
+    ///
+    /// Returns whether a leading resync was acknowledged and whether an ordinary or already
+    /// buffered event stopped the walk before the pump position was consulted.
+    fn finalize_leading_resync(&mut self) -> (bool, bool) {
+        if self.pending.is_some() {
+            return (false, true);
+        }
+        if self.closed {
+            return (false, false);
+        }
+        let mut saw_ordinary = false;
+        loop {
+            match self.rx.try_recv() {
+                Ok(ResumeMessage::Resync(event)) => self.acknowledge(&event),
+                Ok(ResumeMessage::Event(_)) => {
+                    saw_ordinary = true;
+                    break;
+                }
+                Err(mpsc::error::TryRecvError::Empty) => break,
+                Err(mpsc::error::TryRecvError::Disconnected) => {
+                    self.closed = true;
+                    break;
+                }
+            }
+        }
+        (self.take_resync_acknowledged(), saw_ordinary)
     }
 
     fn decision_position(&self) -> (u64, Option<String>) {
@@ -117,6 +236,16 @@ impl EventResume {
         )
     }
 
+    fn received_position(&self) -> (u64, Option<String>) {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        (state.transport_after, state.transport_epoch.clone())
+    }
+
+    fn take_diagnostic(&mut self) -> Option<String> {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state.permanent_error.take()
+    }
+
     /// Absorb a pump-recorded resync marker when the message channel has not yielded it yet.
     fn absorb_received_resync(&mut self) -> bool {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
@@ -130,24 +259,48 @@ impl EventResume {
     }
 
     /// Sleep for `delay` or until the next stream message arrives, whichever comes first.
+    ///
+    /// Irrelevant and resync frames are acknowledged in order without ending the delay early,
+    /// and a pending relevant frame keeps the bounded channel full behind it.
     async fn pause(&mut self, deadline: Option<Instant>, delay: Duration) -> Result<(), CliError> {
-        if self.closed {
-            return super::pause(deadline, delay).await;
+        if self.pending.is_some() {
+            return Ok(());
         }
         let wake_at = (Instant::now() + delay).min(deadline.unwrap_or(Instant::now() + delay));
-        tokio::select! {
-            message = self.rx.recv() => {
-                match message {
-                    Some(message) => self.pending.push_back(message),
-                    None => self.closed = true,
-                }
-                Ok(())
-            }
-            _ = tokio::time::sleep_until(wake_at) => {
-                if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+        loop {
+            if self.closed {
+                tokio::time::sleep_until(wake_at).await;
+                return if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
                     Err(CliError::Timeout)
                 } else {
                     Ok(())
+                };
+            }
+            if Instant::now() >= wake_at {
+                return if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                    Err(CliError::Timeout)
+                } else {
+                    Ok(())
+                };
+            }
+            tokio::select! {
+                message = self.rx.recv() => {
+                    match message {
+                        Some(message) => {
+                            if let Some(event) = self.classify(message) {
+                                self.pending = Some(event);
+                                return Ok(());
+                            }
+                        }
+                        None => self.closed = true,
+                    }
+                }
+                _ = tokio::time::sleep_until(wake_at) => {
+                    return if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                        Err(CliError::Timeout)
+                    } else {
+                        Ok(())
+                    };
                 }
             }
         }
@@ -170,9 +323,13 @@ pub(super) struct ResumeDriver {
 }
 
 impl ResumeDriver {
-    pub(super) fn spawn(client: &Client, after_event: Option<u64>) -> Self {
+    pub(super) fn spawn(
+        client: &Client,
+        after_event: Option<u64>,
+        interest: ResumeInterest,
+    ) -> Self {
         Self {
-            resume: after_event.map(|seq| EventResume::spawn(client.clone(), seq)),
+            resume: after_event.map(|seq| EventResume::spawn(client.clone(), seq, interest)),
             pending: None,
             held: None,
         }
@@ -207,19 +364,15 @@ impl ResumeDriver {
             return Some(event.clone());
         }
         let resume = self.resume.as_mut()?;
-        loop {
-            let message = resume.try_recv()?;
-            match message {
-                ResumeMessage::Resync(event) => {
-                    self.held = None;
-                    resume.acknowledge(&event);
-                }
-                ResumeMessage::Event(event) => {
-                    self.pending = Some(event.clone());
-                    return Some(event);
-                }
-            }
+        let event = resume.try_recv();
+        if resume.take_resync_acknowledged() {
+            self.held = None;
         }
+        if let Some(event) = event {
+            self.pending = Some(event.clone());
+            return Some(event);
+        }
+        None
     }
 
     /// The front event is fully handled; advance the safe decision cursor past it.
@@ -231,13 +384,33 @@ impl ResumeDriver {
         }
     }
 
+    /// Transport position the pump has already read, used to recognize frames covered by a scan.
+    pub(super) fn received_position(&self) -> (u64, Option<String>) {
+        self.resume
+            .as_ref()
+            .map(EventResume::received_position)
+            .unwrap_or((0, None))
+    }
+
+    /// One-shot safe diagnostic for a permanently failed stream pump.
+    pub(super) fn take_diagnostic(&mut self) -> Option<String> {
+        self.resume.as_mut().and_then(EventResume::take_diagnostic)
+    }
+
     pub(super) async fn pause(
         &mut self,
         deadline: Option<Instant>,
         delay: Duration,
     ) -> Result<(), CliError> {
         match self.resume.as_mut() {
-            Some(resume) => resume.pause(deadline, delay).await,
+            Some(resume) if self.pending.is_none() => {
+                let result = resume.pause(deadline, delay).await;
+                if resume.take_resync_acknowledged() {
+                    self.held = None;
+                }
+                result
+            }
+            Some(_) => super::pause(deadline, delay).await,
             None => super::pause(deadline, delay).await,
         }
     }
@@ -245,15 +418,18 @@ impl ResumeDriver {
     /// Consume any leading position-only resync marker before final decoration, without
     /// advancing past an unresolved ordinary frame held at the front.
     fn finalize_cursor(&mut self) {
-        if self.pending.is_none() {
-            let _ = self.front_event();
+        if self.pending.is_some() {
+            return;
         }
-        if self.pending.is_none() {
-            if let Some(resume) = self.resume.as_mut() {
-                if resume.absorb_received_resync() {
-                    self.held = None;
-                }
-            }
+        let Some(resume) = self.resume.as_mut() else {
+            return;
+        };
+        let (resync_acknowledged, saw_ordinary) = resume.finalize_leading_resync();
+        if resync_acknowledged {
+            self.held = None;
+        }
+        if self.pending.is_none() && !saw_ordinary && resume.absorb_received_resync() {
+            self.held = None;
         }
     }
 
@@ -302,7 +478,10 @@ async fn pump(client: Client, tx: mpsc::Sender<ResumeMessage>, state: Arc<Mutex<
                 tokio::time::sleep(backoff.take()).await;
                 continue;
             }
-            Err(_) => return,
+            Err(error) => {
+                stop_permanently(&state, &error);
+                return;
+            }
         };
         let mut delivered = false;
         loop {
@@ -329,7 +508,10 @@ async fn pump(client: Client, tx: mpsc::Sender<ResumeMessage>, state: Arc<Mutex<
                     delivered = true;
                 }
                 Some(Err(error)) if error.is_retryable() => break,
-                Some(Err(_)) => return,
+                Some(Err(error)) => {
+                    stop_permanently(&state, &error);
+                    return;
+                }
                 None => break,
             }
         }
@@ -338,6 +520,24 @@ async fn pump(client: Client, tx: mpsc::Sender<ResumeMessage>, state: Arc<Mutex<
         }
         tokio::time::sleep(backoff.take()).await;
     }
+}
+
+/// Record why replay is no longer available without echoing Hub payloads or credentials.
+fn stop_permanently(state: &Arc<Mutex<ResumeState>>, error: &ClientError) {
+    let reason = match error {
+        ClientError::Http { status, .. } => {
+            format!("event resume stream is unavailable (HTTP {status})")
+        }
+        ClientError::Unauthorized(_) => "event resume stream authorization was rejected".to_owned(),
+        ClientError::Decode(_) => "event resume stream could not be decoded".to_owned(),
+        ClientError::StreamOverflow => "event resume stream exceeded its frame bound".to_owned(),
+        _ => "event resume stream is unavailable".to_owned(),
+    };
+    let mut state = state.lock().unwrap_or_else(|error| error.into_inner());
+    state.resync_required = true;
+    state.permanent_error.get_or_insert_with(|| {
+        format!("{reason}; continuing authoritative polling and full reconciliation is required")
+    });
 }
 
 /// Result of one authoritative check; transient failure leaves the event unresolved.
@@ -393,7 +593,8 @@ pub(super) async fn failed_task(
     }
     match tokio::time::timeout_at(end, client.get_task(task_id)).await {
         Ok(Ok(TaskReadResponse::Full { task, .. }))
-            if matches!(task.state, TaskState::Execution(TaskStatus::Failed)) =>
+            if task.archived_at_ms.is_none()
+                && matches!(task.state, TaskState::Execution(TaskStatus::Failed)) =>
         {
             Ok(Check::Resolved(Some(WatchTerminal::task(
                 task.id.to_string(),
@@ -421,7 +622,8 @@ pub(super) async fn settled_task(
     }
     match tokio::time::timeout_at(end, client.get_task(task_id)).await {
         Ok(Ok(TaskReadResponse::Full { task, .. }))
-            if task.rounds.settled > 0
+            if task.archived_at_ms.is_none()
+                && task.rounds.settled > 0
                 && task
                     .rounds
                     .settled_received_at_ms
@@ -578,19 +780,111 @@ impl ResumeInboxScan {
     }
 }
 
+/// In-progress Inbox resume scan paired with the transport position observed when it began.
+pub(super) struct ActiveInboxScan {
+    scan: ResumeInboxScan,
+    since_ms: i64,
+    uses_boundary: bool,
+    read_through: (u64, Option<String>),
+}
+
+impl ActiveInboxScan {
+    pub(super) fn new(
+        since_ms: i64,
+        boundary: Option<InboxCursor>,
+        read_through: (u64, Option<String>),
+    ) -> Self {
+        let uses_boundary = boundary.is_some();
+        Self {
+            scan: ResumeInboxScan::new(since_ms, boundary),
+            since_ms,
+            uses_boundary,
+            read_through,
+        }
+    }
+
+    pub(super) fn messages(&self) -> &[InboxMessage] {
+        self.scan.messages()
+    }
+
+    pub(super) async fn next_step(
+        &mut self,
+        client: &Client,
+        deadline: Option<Instant>,
+    ) -> Result<InboxScanStep, CliError> {
+        self.scan.next_step(client, deadline).await
+    }
+
+    /// Coverage proven by a completed walk; incomplete scans never produce coverage.
+    pub(super) fn coverage(&self) -> CompletedInboxScan {
+        CompletedInboxScan {
+            since_ms: self.since_ms,
+            uses_boundary: self.uses_boundary,
+            read_through_seq: self.read_through.0,
+            read_through_epoch: self.read_through.1.clone(),
+        }
+    }
+}
+
+/// Range already walked by a completed Inbox scan during this decision.
+///
+/// A later consecutive `inbox.changed` frame is covered only when it was already read by
+/// the pump before the scan started (so its change preceded the first page request), shares
+/// the scan's epoch, and falls inside the scanned timestamp range (or the scan used an
+/// explicit Inbox cursor, which covers every timestamp).
+#[derive(Clone, Debug)]
+pub(super) struct CompletedInboxScan {
+    since_ms: i64,
+    uses_boundary: bool,
+    read_through_seq: u64,
+    read_through_epoch: Option<String>,
+}
+
+impl CompletedInboxScan {
+    pub(super) fn covers(&self, event: &HubStreamEvent) -> bool {
+        (self.uses_boundary || event.created_at_ms >= self.since_ms)
+            && self.read_through_epoch.as_deref() == Some(event.epoch_id.as_str())
+            && event.event_seq <= self.read_through_seq
+    }
+}
+
 fn inbox_is_newer(message: &InboxMessage, cursor: &InboxCursor) -> bool {
     (message.created_at_ms, message.id.as_str()) > (cursor.created_at_ms, cursor.id.as_str())
 }
 
 /// Newest Inbox cursor among matched messages.
-pub(super) fn newest_inbox_cursor(messages: &[InboxMessage]) -> Option<String> {
-    messages.first().map(|message| {
-        InboxCursor {
+pub(super) fn newest_inbox_message_cursor(messages: &[InboxMessage]) -> Option<InboxCursor> {
+    messages
+        .iter()
+        .max_by(|left, right| {
+            (left.created_at_ms, left.id.as_str()).cmp(&(right.created_at_ms, right.id.as_str()))
+        })
+        .map(|message| InboxCursor {
             created_at_ms: message.created_at_ms,
             id: message.id.clone(),
-        }
-        .encode()
-    })
+        })
+}
+
+/// Encoded newest Inbox cursor among matched messages.
+pub(super) fn newest_inbox_cursor(messages: &[InboxMessage]) -> Option<String> {
+    newest_inbox_message_cursor(messages).map(|cursor| cursor.encode())
+}
+
+/// Add a confirmed Round match unless the same `(Task, Round)` is already present.
+pub(super) fn push_unique_round(terminals: &mut Vec<WatchTerminal>, terminal: WatchTerminal) {
+    let duplicate = terminals.iter().any(|existing| {
+        existing.id == terminal.id
+            && matches!(
+                (&existing.condition, &terminal.condition),
+                (
+                    WatchCondition::Round { round: left },
+                    WatchCondition::Round { round: right }
+                ) if left == right
+            )
+    });
+    if !duplicate {
+        terminals.push(terminal);
+    }
 }
 
 /// Convert matched Inbox messages into the compact decision shape.

@@ -143,6 +143,7 @@ impl PiParser {
             message.blocks[index] = BlockState::Thinking {
                 display: None,
                 duration_ms: None,
+                completed: false,
             };
         }
     }
@@ -256,6 +257,7 @@ impl PiParser {
                         message.blocks[index] = BlockState::Thinking {
                             display: None,
                             duration_ms: None,
+                            completed: false,
                         };
                     } else if role == p::MessageRole::Assistant {
                         message.blocks[index] = BlockState::Text {
@@ -349,40 +351,42 @@ impl PiParser {
                 if role != p::MessageRole::Assistant {
                     return;
                 }
-                let display =
+                let incoming_display =
                     first_string(block, &["summary", "displaySummary", "display_summary"])
                         .filter(|text| !text.trim().is_empty());
-                let duration = first_u64(block, &["durationMs", "duration_ms"]);
+                let incoming_duration = first_u64(block, &["durationMs", "duration_ms"]);
                 let key = format!("pi-think:{msg_key}:{index}");
-                let (display, duration) = {
+                let (completed, display, duration) = {
                     let message = self.message.as_mut().expect("message");
                     if !matches!(message.blocks[index], BlockState::Thinking { .. }) {
                         message.blocks[index] = BlockState::Thinking {
                             display: None,
                             duration_ms: None,
+                            completed: false,
                         };
                     }
                     if let BlockState::Thinking {
                         display: current_display,
                         duration_ms,
-                        ..
+                        completed,
                     } = &mut message.blocks[index]
                     {
-                        if display.is_some() {
-                            *current_display = display;
+                        if let Some(display) = incoming_display {
+                            *current_display = Some(display);
                         }
-                        if duration.is_some() {
-                            *duration_ms = duration;
+                        if let Some(duration) = incoming_duration {
+                            *duration_ms = Some(duration);
                         }
-                        (current_display.clone(), *duration_ms)
+                        *completed = *completed || final_block;
+                        (*completed, current_display.clone(), *duration_ms)
                     } else {
-                        (None, None)
+                        (false, None, None)
                     }
                 };
                 let Some(display) = display.filter(|text| !text.trim().is_empty()) else {
                     return;
                 };
-                let status = if final_block {
+                let status = if completed {
                     ActivityStatus::Completed
                 } else {
                     ActivityStatus::Running
@@ -477,14 +481,15 @@ impl PiParser {
                     }
                 }
             }
-            self.complete_open_text_blocks(out);
+            self.complete_open_blocks(out);
         }
         self.message = None;
     }
 
-    /// A final message snapshot without a block for an already streamed text block still ends
-    /// that block; keep its observed display text and close it instead of leaving it running.
-    fn complete_open_text_blocks(&mut self, out: &mut Vec<ActivityEvent>) {
+    /// A final message snapshot without a block for an already streamed text or thinking
+    /// block still ends that block; keep its observed display text and close it instead of
+    /// leaving it running.
+    fn complete_open_blocks(&mut self, out: &mut Vec<ActivityEvent>) {
         let Some((msg_key, role, suppressed, tool_result, timestamp_ms)) =
             self.message.as_ref().map(|message| {
                 (
@@ -501,30 +506,88 @@ impl PiParser {
         if suppressed || tool_result {
             return;
         }
+        enum Completion {
+            Text {
+                index: usize,
+                text: String,
+            },
+            Thinking {
+                index: usize,
+                display: String,
+                duration_ms: Option<u64>,
+            },
+        }
         let mut completions = Vec::new();
         {
             let Some(message) = self.message.as_mut() else {
                 return;
             };
             for (index, block) in message.blocks.iter_mut().enumerate() {
-                if let BlockState::Text { text, completed } = block {
-                    if !*completed && has_display_text(text) {
-                        *completed = true;
-                        completions.push((index, text.clone()));
+                match block {
+                    BlockState::Text { text, completed } => {
+                        if !*completed && has_display_text(text) {
+                            *completed = true;
+                            completions.push(Completion::Text {
+                                index,
+                                text: text.clone(),
+                            });
+                        }
                     }
+                    BlockState::Thinking {
+                        display,
+                        duration_ms,
+                        completed,
+                    } => {
+                        if !*completed {
+                            *completed = true;
+                            if let Some(display) =
+                                display.as_ref().filter(|text| !text.trim().is_empty())
+                            {
+                                completions.push(Completion::Thinking {
+                                    index,
+                                    display: display.clone(),
+                                    duration_ms: *duration_ms,
+                                });
+                            }
+                        }
+                    }
+                    BlockState::ToolCall | BlockState::Other => {}
                 }
             }
         }
-        for (index, text) in completions {
-            let key = format!("pi-msg:{msg_key}:{index}");
-            emit_text_block(
-                key,
-                role,
-                text,
-                ActivityStatus::Completed,
-                timestamp_ms,
-                out,
-            );
+        for completion in completions {
+            match completion {
+                Completion::Text { index, text } => {
+                    let key = format!("pi-msg:{msg_key}:{index}");
+                    emit_text_block(
+                        key,
+                        role,
+                        text,
+                        ActivityStatus::Completed,
+                        timestamp_ms,
+                        out,
+                    );
+                }
+                Completion::Thinking {
+                    index,
+                    display,
+                    duration_ms,
+                } => {
+                    let key = format!("pi-think:{msg_key}:{index}");
+                    let mut event = reasoning_event(
+                        Some(key),
+                        p::ReasoningData {
+                            status: ActivityStatus::Completed,
+                            text: None,
+                            display_summary: Some(display),
+                            duration_ms,
+                            estimated_tokens: None,
+                        },
+                    );
+                    event.timestamp_ms = timestamp_ms;
+                    out.push(event);
+                }
+            }
         }
     }
 }

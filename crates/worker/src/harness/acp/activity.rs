@@ -528,8 +528,11 @@ impl AcpParser {
         let tool_kind = string_field(update, "kind");
         let title = string_field(update, "title");
         let name = title.or(tool_kind).map(str::to_owned);
-        let derived_category = tool_kind
-            .and_then(category::from_acp_kind)
+        let native_category = tool_kind.and_then(category::from_acp_kind);
+        let has_native_kind =
+            native_category.is_some_and(|category| category != p::ToolCallCategory::Other);
+        let derived_category = native_category
+            .filter(|category| *category != p::ToolCallCategory::Other)
             .or_else(|| classification_name(update, title).map(category::from_name));
         let input = update
             .get("rawInput")
@@ -544,7 +547,7 @@ impl AcpParser {
                 status: status.unwrap_or(ActivityStatus::Running),
                 output: output.clone(),
                 is_error,
-                started_ms: (kind == "tool_call" && status != Some(ActivityStatus::Completed))
+                started_ms: (status != Some(ActivityStatus::Completed))
                     .then_some(timestamp)
                     .flatten(),
             });
@@ -552,9 +555,7 @@ impl AcpParser {
             state.name = name;
         }
         if let Some(category) = derived_category {
-            if category != p::ToolCallCategory::Other
-                || state.category == p::ToolCallCategory::Other
-            {
+            if has_native_kind || state.category == p::ToolCallCategory::Other {
                 state.category = category;
             }
         }

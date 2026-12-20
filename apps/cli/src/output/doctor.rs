@@ -61,7 +61,9 @@ impl DoctorReport {
     pub fn new(hub_url: Option<String>, checks: Vec<DoctorCheck>) -> Self {
         let status = checks
             .iter()
-            .fold(CheckStatus::Ok, |status, check| status.worst(check.status));
+            .map(|check| check.status)
+            .reduce(CheckStatus::worst)
+            .unwrap_or(CheckStatus::Skipped);
         Self {
             ok: status != CheckStatus::Fail,
             status,
@@ -303,4 +305,27 @@ pub fn render<W: Write>(out: &mut W, report: &DoctorReport, json: bool) -> io::R
         counts.2,
         counts.3
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CheckStatus, DoctorCheck, DoctorReport, HubCheck};
+
+    #[test]
+    fn an_all_skipped_report_is_skipped_not_ok() {
+        let report = DoctorReport::new(
+            None,
+            vec![DoctorCheck::hub(
+                CheckStatus::Skipped,
+                "not run",
+                HubCheck { latency_ms: None },
+            )],
+        );
+        assert_eq!(report.status, CheckStatus::Skipped);
+        assert!(report.ok);
+
+        let empty = DoctorReport::new(None, Vec::new());
+        assert_eq!(empty.status, CheckStatus::Skipped);
+        assert!(empty.ok);
+    }
 }
