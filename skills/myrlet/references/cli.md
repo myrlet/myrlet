@@ -10,7 +10,7 @@ This is the authoritative reference for exact CLI syntax and behavior. The [Myrl
 myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 ```
 
-- Every command is **one English word**. `list <kind>`, `create task`, `create message`, `check config`, `import worker`, `chat post`, `chat list`, and `webhook test` take a literal second word. There are no other subcommands and no hyphenated command names.
+- Every command is **one English word**. `list <kind>`, `create task`, `create message`, `check config`, `import worker`, `chat post`, `chat list`, and `webhook test` take a literal second word. There are no other subcommands and no hyphenated command names; the only hyphenated literal name is the `webhook-deliveries` kind after `list`.
 - A **target** names what the command acts on. A bare target is a Task ID. Other resources use a typed locator:
 
 | Locator | Resource |
@@ -28,7 +28,7 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 | `webtoken` | The shared randomly generated Web Admin Token. |
 | `password` | The shared operator-chosen Web login passphrase. |
 
-- `list` takes a plural kind: `tasks`, `messages`, `workers`, `spaces`, `prompts`, `roles`, `capabilities`, `schedules`, or `credentials`; `chat` takes the literal subcommands `post` and `list`.
+- `list` takes a plural kind: `tasks`, `messages`, `workers`, `spaces`, `prompts`, `roles`, `capabilities`, `schedules`, `credentials`, or `webhook-deliveries`; `chat` takes the literal subcommands `post` and `list`.
 - `check` takes the literal target `config`. `import` takes the optional literal target `worker`; without it, `import --file <bundle>` imports a Task Bundle.
 - `--json` may appear anywhere a flag is accepted. Results write to `stdout`; diagnostics write to `stderr`. Under `--json`, most commands write a single result object to `stdout` and, on failure, a structured error object as the final `stderr` line. One command-specific shape is intentional: `watch` streams one JSON object per line on `stdout`. `--help` (or `-h`) prints the command list, or one command's usage and flags when it follows that command.
 - `--local` selects Hub Local Root for the commands marked **Local Root**. It connects only to `$MYRLET_HOME/hub/admin.sock`, ignores `MYRLET_HUB_URL` and `MYRLET_ADMIN_TOKEN`, and never falls back to HTTP; the Hub accepts it only from the OS administrator. `--local` on any other command is a usage error.
@@ -127,7 +127,7 @@ Reserved or malformed IDs such as `prompt:space` or `prompt:space:` are usage er
 
 | Command | Credential | Purpose |
 | --- | --- | --- |
-| `myrlet mcp` | Worker, Owner, or Admin (per tool) | Run a built-in stdio MCP JSON-RPC 2.0 server for MCP clients. It reuses the shared `client` crate and existing Hub authorization to expose `myrlet_list_tasks`, `myrlet_show_task`, `myrlet_submit_task`, `myrlet_append_task`, `myrlet_close_task`, `myrlet_cancel_task`, `myrlet_retry_task`, `myrlet_chat_post`, `myrlet_chat_list`, `myrlet_list_messages`, `myrlet_answer_message`, `myrlet_show_doc`, `myrlet_update_doc`, `myrlet_watch_attention`, `myrlet_stats`, `myrlet_list_workers`, `myrlet_list_roles`, `myrlet_search`, plus the Worker-execution tools `myrlet_claim_task`, `myrlet_report_progress`, `myrlet_report_result`, `myrlet_register_link`, and `myrlet_settle_task` (which require `worker/credentials.json` and direct Hub HTTP). Standard input carries newline-delimited JSON-RPC requests; standard output carries only protocol frames and diagnostics go to standard error. Tool failures return MCP `isError: true` results; unknown tools are JSON-RPC Invalid Params errors. Tool schemas and annotations are shared with the opt-in Hub Remote MCP endpoint (`POST /mcp`), where Worker-execution tools are visible only to Worker credentials and the Admin/OAuth catalog only to Admin/OAuth callers. No new permission tier or credential type is added |
+| `myrlet mcp` | Worker, Owner, or Admin (per tool) | Run a built-in stdio MCP JSON-RPC 2.0 server for MCP clients. It reuses the shared `client` crate and existing Hub authorization to expose `myrlet_list_tasks`, `myrlet_show_task`, `myrlet_submit_task`, `myrlet_append_task`, `myrlet_close_task`, `myrlet_cancel_task`, `myrlet_retry_task`, `myrlet_chat_post`, `myrlet_chat_list`, `myrlet_list_messages`, `myrlet_answer_message`, `myrlet_show_doc`, `myrlet_update_doc`, `myrlet_watch_attention`, `myrlet_stats`, `myrlet_list_workers`, `myrlet_list_roles`, `myrlet_search`, plus the Worker-execution tools `myrlet_claim_task`, `myrlet_report_progress`, `myrlet_report_result`, `myrlet_register_link`, and `myrlet_settle_task` (which require `worker/credentials.json` and direct Hub HTTP). Standard input carries newline-delimited JSON-RPC requests; standard output carries only protocol frames and diagnostics go to standard error. Tool failures return MCP `isError: true` results; unknown tools are JSON-RPC Invalid Params errors. Tool schemas and annotations are shared with the opt-in Hub Remote MCP endpoint (`POST /mcp`), where Worker-execution tools are visible only to Worker credentials and the Admin/OAuth catalog only to Admin/OAuth callers; `myrlet_report_progress` requires an inline `progress` step array on both transports. No new permission tier or credential type is added |
 
 ## Task coordination
 

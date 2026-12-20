@@ -89,7 +89,7 @@ myrlet --json show '<task-id>'
 
 为新请求使用新的幂等键。用相同键重复完全相同的请求会返回原始回执；不同调用者复用该键会执行自己的操作。任务写操作打印回执（`id`、`status`、`ownerWorkerId`），而不是任务本身；用 `show` 读取当前状态。
 
-就绪任务中，优先级更高的会先被唤醒和领取；同一优先级保持先进先出的到达顺序。优先级绝不凌驾于依赖就绪之上：`held` 任务无论优先级如何都不可领取，已领取的任务也不会被抢占。没有优先级老化或防饿死保证。`list tasks` 与 `show` 会展示优先级；参见[任务优先级](../../architecture/task-model.md#task-priority)。
+唤醒扫描和领取候选会按 `high`、`normal`、`low` 的顺序访问就绪任务，同一优先级内保持先进先出的到达顺序。一次 claim 仍只针对一个指定任务提交：优先级绝不抢占，多个 Worker 或显式 claim 可能竞争，因此不能保证较低优先级任务始终未被领取。优先级绝不凌驾于依赖就绪之上：`held` 任务无论优先级如何都不可领取。没有优先级老化或防饿死保证。`list tasks` 与 `show` 会展示优先级；参见[任务优先级](../../architecture/task-model.md#task-priority)。
 
 ## 跨 Round 继续同一份工作
 
@@ -290,7 +290,7 @@ myrlet --json append '<task-id>' --message 'Address the review findings.' --afte
 - `rejected` 表示输入未被接受或保留用于执行，但不能证明没有任何内容到达 Harness：原生 Steer 可能在 Worker 拒绝前已经发出（例如 `noActiveTurn`）。`unsupported` 和 `unavailable` 保证没有向原生 Harness 发送任何内容（例如不支持的 Harness 版本或 Worker 离线）；原生 Steer 被拒会报告为 `rejected`（`nativeRejected`）。没有投递模式字段，也没有模式选择。
 - `uncertain` 表示在超时或断开前无法确认投递或消费，Myrlet 绝不会自动重试。用相同的 `--request-id` 重复命令，以便 Worker 返回任何已记录的答案，而不会把消息应用两次。CLI 只会对已证实的未投递结果（`controlBusy`、`workerOffline`、HTTP 503）在较短的有界窗口内以相同的 request ID 和请求体重试。
 
-`pause <task-id>` 发送 `interrupt`：在支持时停止当前原生轮次，以 `interrupted` 结算该 Round，只有观测到原生中断证据（对 Claude Code 还包括已撤回排队输入的成功中断回执）并完成持久结算后才回答 `accepted`，并保留 claim、Slot 与会话使任务保持实时 `idle`；已经空闲的任务是幂等成功。暂停/中断与 Close 沿用各自独立的控制契约，不会因 Round 结算门禁而变成进程排空屏障。缺少所需能力的旧版 Claude Code 会返回 `unsupported`。使用 `append` 恢复。没有持久化的 paused 状态。
+`pause <task-id>` 发送 `interrupt`：在支持时停止当前原生轮次，以 `interrupted` 结算该 Round，只有观测到原生中断证据（对 Claude Code 还包括已撤回排队输入的成功中断回执）并完成持久结算后才回答 `accepted`，并保留 claim、Slot 与会话使任务保持实时 `idle`；已经空闲的任务是幂等成功。暂停/中断与 Close 沿用各自独立的控制契约，不会因 Round 结算门禁而变成进程排空屏障。缺少所需能力的旧版 Claude Code 会返回 `unsupported`。使用 `append` 恢复。没有持久化的 paused 状态。如果整体方向正确，只是要补充约束、缩减范围或增加一轮审查/修复，请使用 `append`。在已按 `interrupted` 结算的空闲 auto 任务上，被拒绝或已处理的 append 会让任务保持实时 idle，直到显式 Append、Close、Cancel 或终止条件发生。长时间运行的任务如果走错了方向，立即 `cancel` 它，用 `show` 与 `activity` 检查已捕获的 Round、结果和 Activity，然后用 `--source-task-id` 提交一个干净的后继 Task。新的 Harness-backed Task 总是启动全新 Session；append 绝不恢复另一个任务的 Session。词汇与规则由 [Worker 协议 — 实时 Harness 控制](../../architecture/worker-protocol.md#live-harness-control)和 [Harness 集成 — 交互式执行](../../architecture/harness-integration.md#interactive-execution)定义。
 
 ### 手动结束与优雅关闭
 

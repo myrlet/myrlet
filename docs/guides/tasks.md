@@ -89,7 +89,7 @@ Common submission options:
 
 Use a fresh idempotency key for a new request. Repeating the exact request with the same key returns the original receipt; a different caller reusing that key performs its own operation. Task writes print a receipt (`id`, `status`, `ownerWorkerId`), not the Task; read the current state with `show`.
 
-A higher-priority ready Task is hinted and claimed before lower-priority ones, and Tasks of the same priority keep FIFO arrival order. Priority never overrides dependency readiness: a `held` Task stays unclaimable regardless of priority, and an already-claimed Task is never preempted. There is no priority aging or starvation guarantee. `list tasks` and `show` display the priority; see [Task Priority](../architecture/task-model.md#task-priority).
+Wakeup scans and claim candidates visit ready `high`, then `normal`, then `low` Tasks, and keep FIFO arrival order within one priority. A claim still commits only for one named Task: priority never preempts, and multiple Workers or explicit claims can race so a lower-priority Task is not guaranteed to remain unclaimed. Priority never overrides dependency readiness: a `held` Task stays unclaimable regardless of priority. There is no priority aging or starvation guarantee. `list tasks` and `show` display the priority; see [Task Priority](../architecture/task-model.md#task-priority).
 
 ## Continue work across Rounds
 

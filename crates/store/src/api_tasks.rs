@@ -170,11 +170,10 @@ store_facade! {
     claim_task_with_capabilities(
         worker_id: WorkerId,
         request: ClaimTaskRequest,
-        capabilities: Vec<String>,
         now_ms: i64,
     ) -> (ClaimTaskResponse, Option<HubEventEnvelope>)
     {
-        claim::claim_task_with_capabilities(conn, &worker_id, &request, &capabilities, now_ms)
+        claim::claim_task_with_capabilities(conn, &worker_id, &request, now_ms)
     }
     claim_next(worker_id: WorkerId, request: ClaimNextRequest, now_ms: i64)
         -> Option<(ClaimTaskResponse, Option<HubEventEnvelope>)>

@@ -239,6 +239,7 @@ mod tests {
             task_id: TaskId::new(task).unwrap(),
             slot_id: SlotId::new("slot-1"),
             executor_kind: None,
+            capabilities: Vec::new(),
         })
     }
 

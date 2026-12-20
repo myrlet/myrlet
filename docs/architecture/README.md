@@ -43,9 +43,9 @@ document catalog.
 | Task lifecycle, legal transitions, Rounds, Idle | [Task model — Lifecycle](task-model.md#lifecycle) and [Task model — Rounds](task-model.md#rounds) |
 | Task Bundle import, copy/retry, coordination-only parents | [Task model](task-model.md) |
 | Space model, per-Space Worker grants (`read`/`collaborate`), Task `spaceId`, catalog CRUD, delete protection | [Spaces](spaces.md) |
-| Roles (static Task blueprints), readable Task handles (target) | [Collaboration — Roles and Readable Handles](collaboration.md#roles-and-readable-handles) |
-| Space Chat, unified `messages` table, `@mention` routing to Tasks and Inbox, low-noise `@owner` coordination (target) | [Collaboration — Space Chat and Unified `messages`](collaboration.md#space-chat-and-unified-messages) |
-| Coordinator-only `Hub Memory`, `Space Memory`, and `Space Board` with optimistic locking and 5-revision history (target) | [Collaboration — Coordinator-Only Memory and Space Board](collaboration.md#coordinator-only-memory-and-space-board) |
+| Roles (static Task blueprints), readable Task handles | [Collaboration — Roles and Readable Handles](collaboration.md#roles-and-readable-handles) |
+| Space Chat, unified `messages` table, `@mention` routing to Tasks and Inbox, low-noise `@owner` coordination | [Collaboration — Space Chat and Unified `messages`](collaboration.md#space-chat-and-unified-messages) |
+| Coordinator-only `Hub Memory`, `Space Memory`, and `Space Board` with optimistic locking and 5-revision history | [Collaboration — Coordinator-Only Memory and Space Board](collaboration.md#coordinator-only-memory-and-space-board) |
 | Scoped Hub/Space/Worker Prompts, Prompt storage and management, claim snapshot and budget, the `myrlet context` reply and its bounds | [Scoped Prompts and Context](context.md) |
 | Startup prompt composition and prompt visibility | [Harness integration — Startup prompt](harness-integration.md#startup-prompt) |
 | Principals, permission tiers, authentication rules | [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers) |
@@ -86,7 +86,7 @@ document catalog.
 | Global Snapshot shape | [Hub API — Global Snapshot](hub-api.md#global-snapshot) |
 | Ingress bounds and shutdown behavior | [Hub API — Ingress bounds and shutdown](hub-api.md#ingress-bounds-and-shutdown) |
 | `MYRLET_HOME` layout, locks, SQLite tables, Artifact filesystem layout, per-Task directory, `hub.yaml`, `worker.yaml`, environment variables, fixed constants, overridable defaults | [Storage, configuration, and runtime state](storage.md) |
-| Worker metric history table, raw retention, cadence and freshness bounds | [Storage, configuration, and runtime state](storage.md) |
+| Latest in-memory Worker metric sample per connection with fixed cadence/freshness bounds (no history) | [Hub API — Worker resource metrics](hub-api.md#worker-resource-metrics) |
 | Crates, binaries, client surfaces | [Platform](platform.md) |
 
 ## Distinct Identity Boundaries
@@ -114,9 +114,9 @@ Myrlet has two principal kinds — a Worker principal with a server-controlled `
 - **Idle** — the durable `idle` status outside any Round after the latest Round has settled, where the claim, Slot and usable native control are retained. It is not suspension, requeue, Session restoration or resource release, and it does not claim that ordinary Harness or host background processes have stopped. An explicit Interrupt can return a Task to Idle while its native execution and Session remain live; its `interrupted` Round does not satisfy an Idle dependency.
 - **Draft** — a Task in the `draft` status. It captures a reusable manual definition; an explicit trigger releases it under the same ID, and no successor Task is created. Automatic release is a standalone Schedule, not a Task or Draft.
 - **Worker** — one enrolled machine with a stable `workerId`; every Agent and Harness inside it shares that Worker's identity and tier. Its optional display `name` is a Hub-stored attribute set by Admin, never part of `worker.yaml`.
-- **Role** — *(target, #389)* a static, named Task blueprint bundling a [Named Prompt](context.md#scoped-prompts) reference, routing/execution defaults, and Space/tags for one-command Task instantiation; never a replica controller.
-- **Space Chat** — *(target, #386)* the Space-scoped linear message timeline over the unified `messages` table, routing explicit `@task:<id>` / `@role:<name>` / `@<handle>` mentions through `append` and `@owner` / `@admin` mentions into the shared Inbox, with no `@all` broadcast.
-- **Coordinator Documents** — *(target, #391)* three fixed, coordinator-only Markdown slots (`hub:memory`, `space:<id>:board`, `space:<id>:memory`) with optimistic locking (`expectedRevision`) and 5-revision rollback history.
+- **Role** — a static, named Task blueprint bundling a [Named Prompt](context.md#scoped-prompts) reference, priority/routing/execution defaults, and Space/tags for one-command Task instantiation; never a replica controller. Shipped from [#389](https://github.com/myrlet/myrlet/issues/389).
+- **Space Chat** — the Space-scoped linear message timeline over the unified `messages` table, routing explicit `@task:<id>` / `@role:<name>` / `@<handle>` mentions through `append` (including waking a live Task or starting its next Round from idle) and `@owner` / `@admin` mentions into the shared Inbox, with no `@all` broadcast. Shipped from [#386](https://github.com/myrlet/myrlet/issues/386).
+- **Coordinator Documents** — three fixed, coordinator-only Markdown slots (`hub:memory`, `space:<id>:board`, `space:<id>:memory`) with optimistic locking (`expectedRevision`) and 5-revision rollback history. Shipped from [#391](https://github.com/myrlet/myrlet/issues/391).
 - **Slot** — one of a Worker's `slot-1`…`slot-N` execution/concurrency units, where N is the Worker's `slots` count; not a separate Worker or OS sandbox.
 - **Executor** — one of the Worker's ordered, configured Harness adapters, identified by kind (`claude`, `codex`, `pi`, `acp`, `process`) and, for a named `acp` instance, its alias; the first configured Executor is the default.
 - **Harness** — the external execution runtime (Claude Code, Codex, Pi, or an ACP-compatible agent) that owns its own installation, config, credentials, Sessions, and Workspaces. The plain Process executor is not a supported production Harness: it captures no Activity and has no session.
@@ -161,7 +161,7 @@ To prevent over-engineering in `0.1.0`, the following are explicitly **excluded*
 - Arbitrary configurable RBAC, custom permission scopes, multi-tenant isolation, explicit Task Assignment records / grant tokens, and per-Agent credentials. Myrlet uses only fixed `worker` / `owner` / `admin` tiers and Task owner assignment as coordination metadata.
 - Multi-stage credential issuance, Device Authorization, per-Task or per-claim approval, approval workflows, Hub self-service configuration history or rollback, deterministic credential seed derivation, and proxy `X-Forwarded-For` rate limiters.
 - Priority scheduling beyond the fixed `high`/`normal`/`low` claim order (no weighted scores, aging, preemption, or deadlines), priority validation ceremony, per-user mailboxes, and notification delivery.
-- General cron expressions, calendar/event triggers, shell cron, PR watchers, automatic Dev/QA loops, Hub-managed Role replica pools / reconcilers, or abstract Task entities. Myrlet exposes only the fixed standalone Schedule model with one-shot or whole-interval repeats (static submit-time [Roles](collaboration.md#roles-and-readable-handles) are a target blueprint convenience, not an abstract runtime entity).
+- General cron expressions, calendar/event triggers, shell cron, PR watchers, automatic Dev/QA loops, Hub-managed Role replica pools / reconcilers, or abstract Task entities. Myrlet exposes only the fixed standalone Schedule model with one-shot or whole-interval repeats (static submit-time [Roles](collaboration.md#roles-and-readable-handles) are a blueprint convenience, not an abstract runtime entity).
 - `GET /v1/work`, `GET /v1/history`, `POST /v1/matches/preview`, `POST /v1/task-bundles/preview`, Queue Intent stale reauthorization, and SHA-256 view-fingerprint / signed pagination cursors.
 - A general `dispatch` operation, Hub-side offer/accept/release handoff states, refusal codes, candidate polling loops, hidden scheduling scores, automatic fallback, and capability relaxation.
 - Result revision counters, Result history, multi-writer conflict resolution, content CAS, and separate "missing" vs "clear" business states.

@@ -96,16 +96,12 @@ async fn claim_task(
                 task_id,
                 slot_id: slot_id.unwrap_or_else(|| SlotId::new("slot-1")),
                 executor_kind: args.executor_kind,
+                capabilities: args.capabilities,
             };
             Some(
                 state
                     .store
-                    .claim_task_with_capabilities(
-                        worker_id.clone(),
-                        request,
-                        args.capabilities,
-                        now,
-                    )
+                    .claim_task_with_capabilities(worker_id.clone(), request, now)
                     .await
                     .map_err(store_error)?
                     .0,
@@ -167,7 +163,7 @@ struct ReportProgressArgs {
     #[serde(alias = "roundNumber")]
     round_number: Option<u32>,
     #[serde(alias = "steps")]
-    progress: Option<Vec<ProgressStep>>,
+    progress: Vec<ProgressStep>,
     observed_at_ms: Option<i64>,
 }
 
@@ -177,16 +173,15 @@ async fn report_progress(
     args: Result<ReportProgressArgs, String>,
 ) -> Result<String, String> {
     let args = args?;
-    let Some(progress) = args.progress else {
-        return Err("progress steps are required for remote MCP".to_owned());
-    };
     let round_number = match args.round_number {
         Some(round) => round,
         None => open_round(state, worker_id, &args.task_id)
             .await?
             .ok_or_else(|| "no open Round; claim the Task first".to_owned())?,
     };
-    let document = ProgressFileDocument { progress };
+    let document = ProgressFileDocument {
+        progress: args.progress,
+    };
     document
         .validate_steps()
         .map_err(|error| error.to_string())?;

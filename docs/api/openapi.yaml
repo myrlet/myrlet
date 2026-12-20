@@ -820,7 +820,7 @@ paths:
       tags:
         - "Inbox"
       summary: "Create an Inbox notice or decision request"
-      description: "Create one Inbox notice or decision request as the authenticated Worker whose committed claim owns `taskId` (`Idempotency-Key` required). The Hub records `senderWorkerId` from the credential and rejects caller-supplied identity fields."
+      description: "Create one Inbox notice or decision request as the authenticated Worker whose committed claim owns `taskId` (`Idempotency-Key` required). The Hub records `senderWorkerId` from the credential and rejects caller-supplied identity fields; a taskId not claimed by the authenticated Worker returns `404 NotFound`."
       operationId: "createInboxMessage"
       security:
         -
@@ -856,6 +856,8 @@ paths:
           "$ref": "#/components/responses/Unauthorized"
         "403":
           "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
         "408":
           "$ref": "#/components/responses/RequestTimeout"
         "409":
@@ -1148,7 +1150,7 @@ paths:
       tags:
         - "Prompts"
       summary: "Create or replace a Prompt"
-      description: "Admin-only. Create or replace one scoped Prompt or named key with `{ text }`. Reserved or malformed IDs are `400 InvalidInput`."
+      description: "Admin-only. Create or replace one scoped Prompt or named key with `{ text }`. Reserved or malformed IDs are `400 InvalidInput`; a `space:` or `worker:` scope whose Space or Worker does not exist returns `404 NotFound`."
       operationId: "putPrompt"
       security:
         -
@@ -1182,6 +1184,8 @@ paths:
           "$ref": "#/components/responses/Unauthorized"
         "403":
           "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
         "408":
           "$ref": "#/components/responses/RequestTimeout"
         "413":
@@ -3362,18 +3366,33 @@ paths:
             minLength: 1
             maxLength: 200
       requestBody:
+        description: "Explicit claim (`ClaimTaskRequest`) when `taskId` is present; otherwise claim-next (`ClaimNextRequest`)."
         required: true
         content:
           "application/json":
             schema:
-              "$ref": "#/components/schemas/ClaimTaskRequest"
+              oneOf:
+                -
+                  "$ref": "#/components/schemas/ClaimTaskRequest"
+                -
+                  "$ref": "#/components/schemas/ClaimNextRequest"
       responses:
         "200":
-          description: "The request succeeded."
+          description: "The claimed Task and Context, or `{ \"claimed\": null }` when no eligible Task is available."
           content:
             "application/json":
               schema:
-                "$ref": "#/components/schemas/ClaimTaskResponse"
+                oneOf:
+                  -
+                    "$ref": "#/components/schemas/ClaimTaskResponse"
+                  -
+                    type: "object"
+                    required:
+                      - "claimed"
+                    properties:
+                      claimed:
+                        type: "null"
+                    additionalProperties: false
         "400":
           "$ref": "#/components/responses/BadRequest"
         "401":
@@ -3423,7 +3442,17 @@ paths:
           content:
             "application/json":
               schema:
-                description: "Any JSON value."
+                oneOf:
+                  -
+                    "$ref": "#/components/schemas/ClaimTaskResponse"
+                  -
+                    type: "object"
+                    required:
+                      - "claimed"
+                    properties:
+                      claimed:
+                        type: "null"
+                    additionalProperties: false
         "400":
           "$ref": "#/components/responses/BadRequest"
         "401":
@@ -3902,7 +3931,7 @@ paths:
       tags:
         - "Worker"
       summary: "Report one ordered lifecycle event"
-      description: "Authenticated claiming Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Submit one ordered `LifecycleReport` (`seq` starts at 1) for a Task claimed by this Worker; a stale, gapped, or conflicting sequence returns `409 InvalidTransition`, and a duplicate returns a receipt with `duplicate: true`."
+      description: "Authenticated claiming Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Submit one ordered `LifecycleReport` (`seq` starts at 1) for a Task claimed by this Worker. An exact duplicate of the last committed report with the same digest returns a receipt with `duplicate: true`; an older or conflicting sequence returns `409 StaleObservation`, while a skipped or gapped sequence returns `409 InvalidTransition`."
       operationId: "reportLifecycle"
       security:
         -
@@ -4246,7 +4275,7 @@ paths:
       tags:
         - "Workers"
       summary: "Update Worker attributes"
-      description: "Admin-only. Update any present `permissionTier` (`worker` or `owner`) or display `name` and return the stored values. The `admin` tier cannot be assigned to a Worker."
+      description: "Admin-only. Update any present `permissionTier` (`worker` or `owner`), display `name`, or `draining` boolean and return the stored values including `draining`. Draining affects only new claim admission and wakeup hints; existing claims keep reporting, live control, and settlement normally. The `admin` tier cannot be assigned to a Worker."
       operationId: "updateWorker"
       security:
         -
@@ -4933,11 +4962,11 @@ components:
           type: "array"
           items:
             "$ref": "#/components/schemas/CapabilityName"
+      additionalProperties: false
     ClaimTaskRequest:
       type: "object"
       required:
         - "taskId"
-        - "slotId"
       properties:
         taskId:
           "$ref": "#/components/schemas/TaskId"
@@ -4949,6 +4978,11 @@ components:
               "$ref": "#/components/schemas/ExecutorKind"
             -
               type: "null"
+        capabilities:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/CapabilityName"
+      additionalProperties: false
     ClaimTaskResponse:
       type: "object"
       required:

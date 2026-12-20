@@ -419,7 +419,7 @@ const TOOLS_JSON: &str = r#"[
   },
   {
     "name": "myrlet_report_progress",
-    "description": "Report the latest Round-local Progress snapshot for a Task claimed by the authenticated Worker.",
+    "description": "Report the latest Round-local Progress snapshot for a Task claimed by the authenticated Worker. The inline progress step array is required on both MCP transports; use the CLI myrlet progress command to sync rounds/<n>/progress.json.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -444,7 +444,7 @@ const TOOLS_JSON: &str = r#"[
         },
         "observed_at_ms": {"type": "integer", "minimum": 0}
       },
-      "required": ["task_id"],
+      "required": ["task_id", "progress"],
       "additionalProperties": false
     },
     "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}
@@ -573,5 +573,24 @@ mod tests {
         assert!(!mcp_tools_for_caller(McpMode::LightActions, true)
             .iter()
             .any(|tool| tool["name"] == "myrlet_claim_task"));
+    }
+
+    #[test]
+    fn report_progress_requires_inline_progress() {
+        let tool = mcp_tools()
+            .iter()
+            .find(|tool| tool["name"] == "myrlet_report_progress")
+            .expect("report_progress tool");
+        let required: Vec<_> = tool["inputSchema"]["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect();
+        assert_eq!(required, vec!["task_id", "progress"]);
+        assert!(tool["description"]
+            .as_str()
+            .unwrap()
+            .contains("inline progress step array is required"));
     }
 }

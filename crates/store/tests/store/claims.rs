@@ -257,6 +257,7 @@ async fn claim_requires_slot_range_and_a_configured_executor_kind() {
         task_id: record.id.clone(),
         slot_id: SLOT.into(),
         executor_kind: Some(protocol::ExecutorKind::Codex),
+        capabilities: Vec::new(),
     };
     let refused = store.claim_task(worker(), absent, T0).await;
     assert!(matches!(refused, Err(StoreError::InvalidTransition)));

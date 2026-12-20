@@ -94,7 +94,7 @@ sudo env MYRLET_HOME="$HUB_HOME" \
 printf '%s\n' '<secret>' | "$REPO/target/release/myrlet" login --credential-id '<credential-id>'
 ```
 
-每台 CLI 设备都以同样方式获得可独立吊销的凭据；secret 始终从标准输入读取，绝不作为命令参数。`myrlet login` 会写入 `$MYRLET_HOME/credentials.json`（`0600`）；如果 `sudo` 无法执行仓库路径，请把二进制复制到 root 可读的目录并使用该路径。Web UI 是任务监控器加操作者控制台（Worker、capability、作用域 Prompt、Security & Trust 和 Admin CLI 凭据签发）；Task 提交与协调仍在 `myrlet` 中完成。Hub 只保留独立的 HttpOnly 浏览器会话 cookie；凭据绝不由浏览器存储。
+每台 CLI 设备都以同样方式获得可独立吊销的凭据；secret 始终从标准输入读取，绝不作为命令参数。`myrlet login` 会写入 `$MYRLET_HOME/credentials.json`（`0600`）；如果 `sudo` 无法执行仓库路径，请把二进制复制到 root 可读的目录并使用该路径。Web UI 是任务与 Schedule 监控器加操作者控制台（Space Chat、Inbox、协调文档、已发布的 Role、Worker、Space 与授权、capability、作用域 Prompt、Security & Trust 和 Admin CLI 凭据签发）。Task 提交、工作流编排、独立 Schedule 编排以及直接实时 Harness 控制仍在 `myrlet` 中完成；Space Chat 可以把 Admin 对 `@task`、`@role` 或 `@handle` 的显式提及经由普通 Task `append` 路径路由，以唤醒活动任务。Hub 只保留独立的 HttpOnly 浏览器会话 cookie；凭据绝不由浏览器存储。
 
 ## 4. 配对并启动 Worker（终端 2 和 4）
 

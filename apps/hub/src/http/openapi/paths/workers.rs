@@ -1,7 +1,9 @@
 //! Worker pairing, connection, claims, reporting, deliverables, fleet administration,
 //! enrollment codes, and Hub trust settings.
 
-use super::super::schema::{ref_, string_schema, uint64, with_minimum};
+use super::super::schema::{
+    closed, null_type, object, one_of, ref_, string_schema, uint64, with_minimum,
+};
 use super::{op, route};
 use crate::http::openapi::yaml::Node;
 
@@ -64,8 +66,14 @@ pub(super) fn operations() -> Vec<(&'static str, &'static str, Node)> {
                 )
                 .bearer()
                 .connection_id()
-                .json_body("ClaimTaskRequest")
-                .ok("ClaimTaskResponse")
+                .json_body_node(
+                    "Explicit claim (`ClaimTaskRequest`) when `taskId` is present; otherwise claim-next (`ClaimNextRequest`).",
+                    one_of(vec![ref_("ClaimTaskRequest"), ref_("ClaimNextRequest")]),
+                )
+                .ok_json_node(
+                    "The claimed Task and Context, or `{ \"claimed\": null }` when no eligible Task is available.",
+                    claim_response_schema(),
+                )
                 .errors(&[400, 401, 403, 404, 408, 409, 413, 500, 503]),
         ),
         route(
@@ -80,7 +88,7 @@ pub(super) fn operations() -> Vec<(&'static str, &'static str, Node)> {
                 .json_body("ClaimNextRequest")
                 .ok_json_node(
                     "The claimed Task and Context, or `{ \"claimed\": null }` when no eligible Task is available.",
-                    super::super::schema::json_value(),
+                    claim_response_schema(),
                 )
                 .errors(&[400, 401, 403, 404, 408, 409, 413, 500, 503]),
         ),
@@ -103,7 +111,7 @@ pub(super) fn operations() -> Vec<(&'static str, &'static str, Node)> {
             "POST",
             op("reportLifecycle", "Worker", "Report one ordered lifecycle event")
                 .description(
-                    "Authenticated claiming Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Submit one ordered `LifecycleReport` (`seq` starts at 1) for a Task claimed by this Worker; a stale, gapped, or conflicting sequence returns `409 InvalidTransition`, and a duplicate returns a receipt with `duplicate: true`.",
+                    "Authenticated claiming Worker credential, plus `Myrlet-Connection-Id` when the Worker has a live WSS connection. Submit one ordered `LifecycleReport` (`seq` starts at 1) for a Task claimed by this Worker. An exact duplicate of the last committed report with the same digest returns a receipt with `duplicate: true`; an older or conflicting sequence returns `409 StaleObservation`, while a skipped or gapped sequence returns `409 InvalidTransition`.",
                 )
                 .bearer()
                 .connection_id()
@@ -308,7 +316,7 @@ pub(super) fn operations() -> Vec<(&'static str, &'static str, Node)> {
             "PATCH",
             op("updateWorker", "Workers", "Update Worker attributes")
                 .description(
-                    "Admin-only. Update any present `permissionTier` (`worker` or `owner`) or display `name` and return the stored values. The `admin` tier cannot be assigned to a Worker.",
+                    "Admin-only. Update any present `permissionTier` (`worker` or `owner`), display `name`, or `draining` boolean and return the stored values including `draining`. Draining affects only new claim admission and wakeup hints; existing claims keep reporting, live control, and settlement normally. The `admin` tier cannot be assigned to a Worker.",
                 )
                 .path("id", "Canonical Worker identifier.", ref_("WorkerId"))
                 .json_body("WorkerUpdateRequest")
@@ -378,4 +386,11 @@ pub(super) fn operations() -> Vec<(&'static str, &'static str, Node)> {
             .errors(&[400, 401, 403, 408, 413, 500, 503]),
         ),
     ]
+}
+
+fn claim_response_schema() -> Node {
+    one_of(vec![
+        ref_("ClaimTaskResponse"),
+        closed(object(&["claimed"], &[("claimed", null_type())])),
+    ])
 }

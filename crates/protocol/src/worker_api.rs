@@ -16,10 +16,19 @@ use crate::task::{BlockingDependency, TaskDefinition};
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ClaimTaskRequest {
     pub task_id: TaskId,
+    /// Optional Slot; omitted defaults to `slot-1`.
+    #[serde(default = "default_slot_id")]
     pub slot_id: SlotId,
     /// Optional Executor kind; omitted, the Hub resolves the Task preference then the
     /// Worker's first configured kind.
     pub executor_kind: Option<ExecutorKind>,
+    /// Optional claim-time capabilities for a pull Worker; omitted means no override.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
+}
+
+fn default_slot_id() -> SlotId {
+    "slot-1".into()
 }
 
 /// `POST /v1/worker/claim-next` request (also used when `POST /v1/worker/claim` omits
@@ -143,6 +152,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(request.executor_kind, Some(ExecutorKind::Codex));
+        assert!(request.capabilities.is_empty());
+        let defaulted: ClaimTaskRequest =
+            serde_json::from_str(r#"{"taskId":"ABCDEFGHJKMNPQRS","capabilities":["shell"]}"#)
+                .unwrap();
+        assert_eq!(defaulted.slot_id, "slot-1".into());
+        assert_eq!(defaulted.capabilities, vec!["shell".to_owned()]);
         assert!(serde_json::from_str::<ClaimTaskRequest>(
             r#"{"taskId":"t","slotId":"slot-1","unknownField":true}"#
         )

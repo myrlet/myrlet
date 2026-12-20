@@ -1,12 +1,12 @@
 # Space Collaboration, Roles, and Coordinator Documents
 
-> **Status: Target architecture contract (approved directions awaiting implementation).**
+> **Status: Shipped architecture contract.**
 >
-> This chapter owns the normative target design for three closely related Space-level capabilities tracked in [#389](https://github.com/myrlet/myrlet/issues/389) (Roles & handles), [#386](https://github.com/myrlet/myrlet/issues/386) (Space Chat & unified `messages`), and [#391](https://github.com/myrlet/myrlet/issues/391) (Coordinator-only Hub Memory, Space Memory, and Space Board). Commands, routes, and tables defined here take effect only as their corresponding implementation PRs land; current shipped behavior remains governed by [Hub API](hub-api.md) and the [CLI reference](../../skills/myrlet/references/cli.md).
+> This chapter owns the normative design for three closely related Space-level capabilities: [#389](https://github.com/myrlet/myrlet/issues/389) (Roles & handles), [#386](https://github.com/myrlet/myrlet/issues/386) (Space Chat & unified `messages`), and [#391](https://github.com/myrlet/myrlet/issues/391) (Coordinator-only Hub Memory, Space Memory, and Space Board). Their commands, routes, and tables are the current shipped contract; [Hub API](hub-api.md) and the [CLI reference](../../skills/myrlet/references/cli.md) remain the wire and command references.
 
 ## Roles and Readable Handles
 
-Track: [#389](https://github.com/myrlet/myrlet/issues/389).
+Implemented: [#389](https://github.com/myrlet/myrlet/issues/389).
 
 ### Meaning of Role
 
@@ -40,7 +40,7 @@ A **Role** is a static, Hub-stored Task creation template that bundles reusable 
 
 ## Space Chat and Unified `messages`
 
-Track: [#386](https://github.com/myrlet/myrlet/issues/386).
+Implemented: [#386](https://github.com/myrlet/myrlet/issues/386).
 
 ### Single Source of Truth (Zero Dual-Write)
 
@@ -69,7 +69,7 @@ Mention parsing is deterministic over `@task:<id>`, `@role:<name>`, `@<handle>`,
 2. **Task target (`@task:<id>`, `@role:<name>`, or `@<handle>`):** Resolves the target Task within the same Space.
    - `@task:<id>` names one Task; `@<handle>` names the Space's non-terminal Task with that handle. `@role:<name>` resolves to the Space's live Task belonging to that Role — only `running` and `idle` Tasks qualify, and when several qualify the most recently updated live Task wins (ties: newest `created_at_ms`, then highest `taskId`). With no qualifying live Task, the receipt is `rejected`.
    - If a resolved Task is `finished`, `failed`, or `cancelled`, records `skipped_finished` without failing the post.
-   - If the target is live (`starting`, `running`, `idle`, `closing`), applies a lightweight anti-ping-pong rate guard and forwards through the existing `control_relay` `append` path with deterministic `requestId = chat_<msg_id>_<target_id>` and a Hub-verified provenance header (`[from task:<id> (@<handle>)]`).
+   - If the target is live (`starting`, `running`, `idle`, `closing`), applies a lightweight anti-ping-pong rate guard and forwards through the existing `control_relay` `append` path — waking the live Task and starting its next Round when it is idle — with deterministic `requestId = chat_<msg_id>_<target_id>` and a Hub-verified provenance header (`[from task:<id> (@<handle>)]`).
 3. **`@owner` / `@admin` (Inbox projection):** Sets `in_inbox = 1` on the same row. Preserves [#326](https://github.com/myrlet/myrlet/issues/326) (no automatic Owner process wake-up) and [#353](https://github.com/myrlet/myrlet/issues/353) (no threaded Inbox chat; optional one-shot decision/answer).
 
 ### Guardrails and Owner Context Reduction
@@ -80,7 +80,7 @@ Mention parsing is deterministic over `@task:<id>`, `@role:<name>`, `@<handle>`,
 
 ## Coordinator-Only Memory and Space Board
 
-Track: [#391](https://github.com/myrlet/myrlet/issues/391).
+Implemented: [#391](https://github.com/myrlet/myrlet/issues/391).
 
 ### Three Fixed Markdown Slots
 

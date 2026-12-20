@@ -501,6 +501,112 @@ async function markdownFiles(dir, files = []) {
   return files;
 }
 
+test('paired English and Chinese guides keep matching structural blocks', async () => {
+  const guides = path.join(repoRoot, 'docs/guides');
+  const english = (await readdir(guides, { withFileTypes: true }))
+    .filter(
+      (entry) =>
+        entry.isFile() &&
+        entry.name.endsWith('.md') &&
+        entry.name !== 'worker-harness-execution.md'
+    )
+    .map((entry) => entry.name)
+    .sort();
+  assert.ok(english.length >= 9, 'expected paired guides in docs/guides');
+
+  function structure(markdown) {
+    const headings = [];
+    let fences = 0;
+    let links = 0;
+    let paragraphs = 0;
+    let paragraphLines = 0;
+    let inFence = false;
+    for (const line of markdown.replace(/\r\n/g, '\n').split('\n')) {
+      if (/^```/.test(line)) {
+        if (paragraphLines > 0) {
+          paragraphs += 1;
+          paragraphLines = 0;
+        }
+        fences += 1;
+        inFence = !inFence;
+        continue;
+      }
+      if (inFence) continue;
+      const trimmed = line.trim();
+      if (!trimmed) {
+        if (paragraphLines > 0) {
+          paragraphs += 1;
+          paragraphLines = 0;
+        }
+        continue;
+      }
+      const inlineStripped = line.replace(/`[^`\n]*`/g, '');
+      links += (inlineStripped.match(/\[[^\]]*\]\([^)]*\)/g) || []).length;
+      const heading = trimmed.match(/^(#{1,6})\s+/);
+      if (heading) headings.push(heading[1].length);
+      if (/^(#{1,6}\s|[-*]\s|\d+\.\s|\|)/.test(trimmed)) {
+        if (paragraphLines > 0) {
+          paragraphs += 1;
+          paragraphLines = 0;
+        }
+      } else {
+        paragraphLines += 1;
+      }
+    }
+    if (paragraphLines > 0) paragraphs += 1;
+    return { headings, fences, links, paragraphs };
+  }
+
+  for (const name of english) {
+    const en = await readFile(path.join(guides, name), 'utf8');
+    const zh = await readFile(path.join(guides, 'zh', name), 'utf8');
+    assert.deepEqual(
+      structure(zh),
+      structure(en),
+      `docs/guides/zh/${name}: structural parity drifted from docs/guides/${name}`
+    );
+  }
+});
+
+test('the MCP tool catalog matches architecture and Owner guides', async () => {
+  const protocol = await readFile(path.join(repoRoot, 'crates/protocol/src/mcp.rs'), 'utf8');
+  const match = protocol.match(/const TOOLS_JSON: &str = r#"([\s\S]*?)"#;/);
+  assert.ok(match, 'could not parse TOOLS_JSON from crates/protocol/src/mcp.rs');
+  const tools = JSON.parse(match[1]);
+  const names = tools.map((tool) => tool.name);
+  const readOnly = tools
+    .filter((tool) => tool.annotations?.readOnlyHint === true)
+    .map((tool) => tool.name)
+    .sort();
+
+  const hubApi = await readFile(path.join(repoRoot, 'docs/architecture/hub-api.md'), 'utf8');
+  const readOnlyLine = hubApi
+    .split('\n')
+    .find((line) => line.includes('`read_only` (default) exposes only'));
+  assert.ok(readOnlyLine, 'hub-api.md is missing the read_only tool list');
+  const documentedReadOnly = [...readOnlyLine.matchAll(/`(myrlet_[a-z_]+)`/g)]
+    .map((entry) => entry[1])
+    .sort();
+  assert.deepEqual(
+    documentedReadOnly,
+    readOnly,
+    'hub-api.md read_only tool list drifted from the shared MCP catalog'
+  );
+
+  for (const relative of [
+    'docs/guides/agent-integration.md',
+    'docs/guides/zh/agent-integration.md',
+    'skills/myrlet/references/cli.md',
+  ]) {
+    const text = await readFile(path.join(repoRoot, relative), 'utf8');
+    const missing = names.filter((name) => !text.includes(name));
+    assert.deepEqual(missing, [], `${relative}: missing MCP tools ${missing.join(', ')}`);
+  }
+
+  const platform = await readFile(path.join(repoRoot, 'docs/architecture/platform.md'), 'utf8');
+  assert.match(platform, /myrlet_search/, 'platform.md must name the shipped search MCP tool');
+});
+
 test('every repository Markdown link resolves to an existing file and anchor', async () => {
   const errors = [];
   for (const file of await markdownFiles(repoRoot)) {

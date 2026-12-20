@@ -378,16 +378,9 @@ impl HubReporter {
     pub async fn claim_direct(
         &self,
         request: &ClaimTaskRequest,
-        capabilities: &[String],
     ) -> Result<ClaimTaskResponse, ReportError> {
         let url = format!("{}/v1/worker/claim", self.base_url());
-        let body = serde_json::json!({
-            "taskId": request.task_id,
-            "slotId": request.slot_id,
-            "executorKind": request.executor_kind,
-            "capabilities": capabilities,
-        });
-        let response = self.http.post(url).bearer_auth(&self.bearer).json(&body);
+        let response = self.http.post(url).bearer_auth(&self.bearer).json(request);
         let (status, bytes) = receive(response).await?;
         if status.is_success() {
             return serde_json::from_slice(&bytes)

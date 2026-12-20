@@ -158,6 +158,19 @@ async function markdownFiles(dir) {
   return files.sort();
 }
 
+test('the CLI reference grammar documents the webhook-deliveries list kind', () => {
+  assert.match(
+    referenceSource,
+    /`list` takes a plural kind:[^\n]*`webhook-deliveries`/,
+    'the list kind enumeration must include webhook-deliveries'
+  );
+  assert.match(
+    referenceSource,
+    /only hyphenated literal name is the `webhook-deliveries` kind after `list`/,
+    'the grammar must distinguish the literal hyphenated kind from command names'
+  );
+});
+
 test('every myrlet example in the guides and Skill uses one flat command word', async () => {
   const allowed = referenceCommandWords(referenceSource);
   const errors = [];

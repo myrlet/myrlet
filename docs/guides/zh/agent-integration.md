@@ -79,7 +79,7 @@ myrlet --json submit \
 myrlet --json show '<task-id>'
 ```
 
-对于任务树，传入 `--parent-task-id` 和同级 `--depends-on`（Finish 满足）或 `--depends-on-idle`（持久 idle Round 或 Finish 满足）引用，或导入最多 100 个任务且带本地 `clientRef` 引用的 bundle。就绪、`held`/`queued` 和 `blockedBy` 由 [任务模型 — 提交与就绪](../../architecture/task-model.md#submission-and-readiness)定义。
+对于任务树，传入 `--parent-task-id` 和同级 `--depends-on`（Finish 满足）或 `--depends-on-idle`（持久 idle Round 或 Finish 满足）引用，或导入最多 100 个任务的 bundle，带本地 `clientRef` 或 `@handle` 引用以及可选 YAML 模板、`--var` 与 `--dry-run`（参见 [CLI 参考](../../../skills/myrlet/references/cli.md#task-coordination)）。就绪、`held`/`queued` 和 `blockedBy` 由 [任务模型 — 提交与就绪](../../architecture/task-model.md#submission-and-readiness)定义；Bundle 规则由 [任务模型 — Task Bundle 导入](../../architecture/task-model.md#task-bundle-import)定义。
 
 ### 3. 诊断被阻塞的工作
 
@@ -242,13 +242,13 @@ myrlet --json close <修复 ID> 和 myrlet --json close <评审 ID>，继续等�
 - **把超时作为轻量兜底，避免全量刷屏**：有界等待超时且无新 Inbox 消息时，仅按需检查单个活动状态（例如 `myrlet --json list tasks --status running`、`--status idle`，或对活跃任务定向 `myrlet --json show <task-id>`），不要反复拉取几十条历史 `finished` 任务。
 - **要求 `auto` 任务对部分完成/环境受阻显式上报**：`finished` 只表示执行结束，不代表外部验收全部通过。在任务或 Space Prompt 中约定：只要遇到环境或登录阻断导致核心验收未完成，即使 `completionPolicy` 为 `auto`，也必须发 `[blocked]` 或 `[partial]` 到 Inbox，方便 Owner 及时介入。
 - **按波次重置长 Owner 会话**：一个协调批次全部排空、只剩空闲常驻审查任务时，整理简洁交接并开启新的 Owner 会话，避免长上下文漂移。
-- **规划中的 Space 协作架构**：静态 **Role**（岗位模板）与可读 `@handle`、**Space Chat**（日常同行交接留在群聊、仅 `@owner` 进入 Inbox）以及协调层专属 **`Hub Memory` / `Space Memory` / `Space Board`** 的目标契约见 [Space 协作、Role 与协调文档](../../architecture/collaboration.md)。
+- **Space 协作已实现**：可复用的静态 **Role**（岗位模板）与可读 Task `@handle`、**Space Chat**（日常同行交接留在群聊、仅在提及 `@owner` 时进入共享 Inbox；显式 `@task`/`@role`/`@handle` 提及通过 Task `append` 唤醒活动任务），以及协调层专属的 **`Hub Memory` / `Space Memory` / `Space Board`**，其契约见 [Space 协作、Role 与协调文档](../../architecture/collaboration.md)。
 
 ## MCP 客户端
 
 支持 MCP 的客户端可以直接启动 `myrlet mcp` 作为 stdio MCP Server，无需通过 bash 拼接 CLI。它通过标准输入/输出交换按行分隔的 JSON-RPC 2.0 消息；标准输出只承载 MCP 协议帧，诊断写入标准错误。每次工具调用都沿用与 CLI 相同的 `MYRLET_HUB_URL`、凭据选择和服务端授权，因此现有的 Worker/Owner/Admin 权限边界不变；Worker 启动的进程设置 `MYRLET_CREDENTIAL_MODE=worker` 时，仍只能使用绑定的 Worker 凭据。不要把 token 写入命令行或客户端 JSON；使用 `MYRLET_HOME`（Worker 凭据或已保存的 Admin 凭据）或客户端继承的环境变量。
 
-服务暴露 `myrlet_list_tasks`、`myrlet_show_task`、`myrlet_submit_task`（支持 `role`、`handle`、`depends_on`、`depends_on_idle`）、`myrlet_append_task`、`myrlet_close_task`、`myrlet_cancel_task`、`myrlet_retry_task`、`myrlet_chat_post`、`myrlet_chat_list`、`myrlet_list_messages`、`myrlet_answer_message`、`myrlet_show_doc`、`myrlet_update_doc`（带 `expected_revision`）、`myrlet_watch_attention`（`space_id` 与 `timeout_seconds`，默认 300）、`myrlet_stats`、`myrlet_list_workers` 和 `myrlet_list_roles`。参数名按 `tools/list` 的 schema 使用 `snake_case`。成功结果在文本内容中返回紧凑 JSON；Hub 或参数错误返回 `isError: true` 的错误文本，未知工具返回 JSON-RPC `-32602` 错误。`myrlet_watch_attention` 捕获到已确认的高信噪比信号时返回 `outcome: "attention"`；截止时没有信号则返回 `outcome: "timeout"`。工具调用与标准输入读取并发执行，长等待期间仍可响应 `ping`、其他请求和 `notifications/cancelled`。在 Worker Harness 内启动时，请在客户端环境中同时保留 `MYRLET_HOME` 与 `MYRLET_CREDENTIAL_MODE=worker`，避免共享 HOME 时错误选中 Admin 凭据而不是绑定的 Worker 凭据。
+服务暴露 `myrlet_list_tasks`、`myrlet_show_task`、`myrlet_submit_task`（支持 `role`、`handle`、`depends_on`、`depends_on_idle`）、`myrlet_append_task`、`myrlet_close_task`、`myrlet_cancel_task`、`myrlet_retry_task`、`myrlet_chat_post`、`myrlet_chat_list`、`myrlet_list_messages`、`myrlet_answer_message`、`myrlet_show_doc`、`myrlet_update_doc`（带 `expected_revision`）、`myrlet_watch_attention`（`space_id` 与 `timeout_seconds`，默认 300）、`myrlet_stats`、`myrlet_list_workers`、`myrlet_list_roles` 和 `myrlet_search`（`query`，可选 `space_id`、`kind`、`limit`），以及 Worker 执行工具 `myrlet_claim_task`、`myrlet_report_progress`、`myrlet_report_result`、`myrlet_register_link` 和 `myrlet_settle_task`（需要 Worker 凭据与直连 Hub HTTP）。参数名按 `tools/list` 的 schema 使用 `snake_case`。成功结果在文本内容中返回紧凑 JSON；Hub 或参数错误返回 `isError: true` 的错误文本，未知工具返回 JSON-RPC `-32602` 错误。`myrlet_watch_attention` 捕获到已确认的高信噪比信号时返回 `outcome: "attention"`；截止时没有信号则返回 `outcome: "timeout"`。工具调用与标准输入读取并发执行，长等待期间仍可响应 `ping`、其他请求和 `notifications/cancelled`。在 Worker Harness 内启动时，请在客户端环境中同时保留 `MYRLET_HOME` 与 `MYRLET_CREDENTIAL_MODE=worker`，避免共享 HOME 时错误选中 Admin 凭据而不是绑定的 Worker 凭据。
 
 Claude Code（`.mcp.json`）：
 
@@ -362,7 +362,7 @@ myrlet --json finish <task-id>                  # 或：fail --diagnostic "..." 
 
 不带 Task ID 的 `claim` 会原子领取匹配该 Worker 能力与 Space 授权的最高优先级可领取队列 Task（`POST /v1/worker/claim-next`）；若 Worker 尚未上报 inventory，可传入 `--capability`（以及可选 `--slot` / `--executor`）。它打印 Task 与 claim 捕获的 Context，并立即开启 Round 1。当 `worker/control.sock` 不存在时，`progress`、`result`、`attach`、`link` 会回退为使用 Worker 凭据直接调用现有 Worker HTTP 路由；由 Worker 管理的 Harness 运行仍使用本地 socket。`settle --idle`、`finish`、`fail` 直接提交有序生命周期报告。
 
-同一生命周期也作为 MCP 工具暴露在 `myrlet mcp` 与可选的 Hub Remote MCP 端点中：`myrlet_claim_task`、`myrlet_report_progress`、`myrlet_report_result`、`myrlet_register_link` 和 `myrlet_settle_task`（`outcome: "idle" | "finished" | "failed"`）。在 Hub `/mcp` 中，这些工具仅对已认证的 Worker 凭据可见，并仍遵守 `mcp.mode`（`light_actions` 暴露 progress/result/link，`full` 再暴露 claim/settle）；Admin 与 OAuth 调用方看不到 Worker 执行工具，Worker 凭据也看不到 Admin/OAuth 工具目录。Progress 步骤使用规范 `progress.json` 字段名（`index`、`title`、`status`、`estimateMin`，可选 `detail`/`startedAtMs`/`endedAtMs`）。
+同一生命周期也作为 MCP 工具暴露在 `myrlet mcp` 与可选的 Hub Remote MCP 端点中：`myrlet_claim_task`、`myrlet_report_progress`、`myrlet_report_result`、`myrlet_register_link` 和 `myrlet_settle_task`（`outcome: "idle" | "finished" | "failed"`）。在 Hub `/mcp` 中，这些工具仅对已认证的 Worker 凭据可见，并仍遵守 `mcp.mode`（`light_actions` 暴露 progress/result/link，`full` 再暴露 claim/settle）；Admin 与 OAuth 调用方看不到 Worker 执行工具，Worker 凭据也看不到 Admin/OAuth 工具目录。`myrlet_report_progress` 在两种 MCP 传输中都要求内联的 `progress` 步骤数组；同步本地 `progress.json` 请使用 CLI 的 `myrlet progress` 命令。Progress 步骤使用规范 `progress.json` 字段名（`index`、`title`、`status`、`estimateMin`，可选 `detail`/`startedAtMs`/`endedAtMs`）。
 
 ## 最小操作规则
 

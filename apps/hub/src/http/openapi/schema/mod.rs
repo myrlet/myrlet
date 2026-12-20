@@ -7,7 +7,7 @@ pub mod tasks;
 pub mod webhooks;
 pub mod workers;
 
-use super::yaml::{int, map, map_owned, seq, string, Node};
+use super::yaml::{boolean, int, map, map_owned, seq, string, Node};
 
 /// One named component schema.
 pub type Schema = (String, Node);
@@ -221,6 +221,18 @@ pub fn tagged_union(property: &str, variants: &[(&str, &str)]) -> Node {
             ]),
         ),
     ])
+}
+
+/// Append `additionalProperties: false` to a generated object schema.
+pub fn closed(node: Node) -> Node {
+    match node {
+        Node::Map(mut entries) => {
+            entries.retain(|(key, _)| key != "additionalProperties");
+            entries.push(("additionalProperties".to_owned(), boolean(false)));
+            Node::Map(entries)
+        }
+        other => other,
+    }
 }
 
 pub fn describe(node: Node, description: &str) -> Node {

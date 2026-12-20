@@ -99,6 +99,8 @@ Web UI 由 Hub 从同一来源提供，带有严格的 CSP，并使用共享 Web
 - 不要把凭据复制到截图、共享浏览器配置文件或工单系统中。V1 没有每浏览器身份：使用共享凭据登录的每个浏览器都拥有完整 Admin 权限。
 - passphrase 绝不以明文保存，也绝不作为命令参数接受。在终端提示中两次输入；不一致或缺少终端都不会改变任何东西。
 
+完整的凭据、cookie 与升级规则由[授权 — 单一 Web 登录凭据](../../architecture/authorization.md#single-web-login-credential)定义。
+
 ## 检查信任门禁与 capability
 
 - 保持 `requireWorkerApproval` 启用，除非你有意信任自动登记。只批准你认识的 Worker。

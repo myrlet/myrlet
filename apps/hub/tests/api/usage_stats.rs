@@ -47,6 +47,7 @@ async fn claim(store: &HubStore, worker: &WorkerId, task_id: &TaskId, slot: &str
                 task_id: task_id.clone(),
                 slot_id: slot.into(),
                 executor_kind: None,
+                capabilities: Vec::new(),
             },
             now_ms,
         )
