@@ -181,6 +181,11 @@ async fn mcp_initialize_lists_tools_and_reports_protocol_and_hub_errors() {
     assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
     assert_eq!(init["result"]["serverInfo"]["name"], "myrlet");
     assert!(init["result"]["capabilities"]["tools"].is_object());
+    let instructions = init["result"]["instructions"]
+        .as_str()
+        .expect("initialize instructions string");
+    assert!(instructions.contains("doc:space:<space>:memory"));
+    assert!(instructions.contains("doc:space:<space>:board"));
 
     // The initialized notification emitted no response; ping answers with its own id.
     let pong = mcp.request(json!("ping-2"), "ping", None).await;
