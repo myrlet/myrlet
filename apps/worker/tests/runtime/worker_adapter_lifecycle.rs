@@ -1683,3 +1683,126 @@ async fn restart_recovery_ends_a_live_execution_with_a_missing_executor_alias() 
     );
     support::stop_worker(worker, shutdown).await;
 }
+
+/// An adapter standing in for a rejected native Session open whose cancellation could not be
+/// confirmed. It falls back to tracking the execution and holds the exit callback; the Worker
+/// must keep the Slot occupied with no Finish until the watcher proves the group gone.
+struct UnconfirmedOpenHarness {
+    execution_ref: ExecutionRef,
+    exits: std::sync::Mutex<Option<Sender<HandlingEnded>>>,
+}
+
+impl UnconfirmedOpenHarness {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            execution_ref: ExecutionRef::new("exec_unconfirmed_open"),
+            exits: std::sync::Mutex::new(None),
+        })
+    }
+
+    async fn finish(&self, task_id: TaskId) {
+        let sender = self
+            .exits
+            .lock()
+            .unwrap()
+            .take()
+            .expect("submission stored the exit channel");
+        sender
+            .send(HandlingEnded {
+                reason: protocol::RoundEndReason::Terminated,
+                exit_success: Some(false),
+                task_id,
+                execution_ref: self.execution_ref.clone(),
+            })
+            .await
+            .expect("end of handling sent");
+    }
+}
+
+#[async_trait]
+impl ExecutorAdapter for UnconfirmedOpenHarness {
+    async fn submit(
+        &self,
+        _req: SubmitRequest,
+        on_exit: Sender<HandlingEnded>,
+    ) -> Result<ExecutionRef, AdapterError> {
+        *self.exits.lock().unwrap() = Some(on_exit);
+        Ok(self.execution_ref.clone())
+    }
+
+    async fn cancel(&self, _execution_ref: &ExecutionRef) -> CancelState {
+        CancelState::Uncertain
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unconfirmed_open_failure_keeps_the_slot_without_finish_until_observed_gone() {
+    const TASK: &str = "K7M8N9P2Q3R4S5T6";
+    let mut hub = support::start_with_claude_executor().await;
+    let adapter = UnconfirmedOpenHarness::new();
+    let running = support::boot_with_adapter(
+        &hub,
+        &support::claude_yaml(&hub.url, 1, "/bin/true"),
+        ExecutorKind::Claude,
+        adapter.clone(),
+    );
+    hub.complete_handshake().await;
+    hub.send_frame(support::wakeup_frame(TASK));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+    assert!(
+        eventually(
+            || support::stored_record(&running.home, TASK)
+                .is_some_and(|record| record.execution_ref.is_some()),
+            Duration::from_secs(5),
+        )
+        .await,
+        "the execution reference is recorded while the open outcome is unconfirmed"
+    );
+
+    // No Finish may be fabricated while the group has not been proven gone.
+    let finish = wait_for_report(&mut hub, Duration::from_secs(2), |report| {
+        matches!(
+            report,
+            Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            }
+        )
+    })
+    .await;
+    assert!(
+        finish.is_none(),
+        "an unconfirmed open failure must not report Finish"
+    );
+    assert_eq!(
+        support::occupied_slots(&running.home),
+        vec![SlotId::new("slot-1")],
+        "the Slot stays occupied while termination is unconfirmed"
+    );
+
+    adapter.finish(TaskId::new(TASK).unwrap()).await;
+    let finish = wait_for_report(&mut hub, Duration::from_secs(8), |report| {
+        matches!(
+            report,
+            Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                task_id,
+                ..
+            } if task_id == TASK
+        )
+    })
+    .await;
+    assert!(
+        finish.is_some(),
+        "the observed end converges through Finish"
+    );
+    assert!(
+        eventually(
+            || support::occupied_slots(&running.home).is_empty(),
+            Duration::from_secs(5)
+        )
+        .await,
+        "the Slot is released once the group is observed gone"
+    );
+    running.stop().await;
+}

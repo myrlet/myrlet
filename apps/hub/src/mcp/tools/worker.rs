@@ -137,7 +137,7 @@ async fn claim_task(
         .claim_lifecycle_state(worker_id.clone(), response.task_id.clone())
         .await
         .map_err(store_error)?;
-    if lifecycle.seq == 0 {
+    if lifecycle.seq == 0 && lifecycle.task_status == Some(protocol::TaskStatus::Starting) {
         let now = now_ms();
         let report = LifecycleReport {
             seq: 1,
