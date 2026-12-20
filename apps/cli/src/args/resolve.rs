@@ -4,7 +4,8 @@ use super::Target;
 use super::{
     resource, task, usage, AnswerCommand, AuthCommand, ChatCommand, ChatListCommand,
     ChatPostCommand, ChatVerb, CheckTarget, CliError, Command, DownloadCommand, ExportCommand,
-    ExportFormat, ImportWorker, ListCommand, LocalTarget, TaskKey, TasksCommand, Verb, WebhookVerb,
+    ExportFormat, ImportWorker, ListCommand, LocalTarget, OwnerVerb, TaskKey, TasksCommand, Verb,
+    WebhookVerb,
 };
 use protocol::{LocalCommand, TaskId};
 
@@ -41,6 +42,9 @@ impl Verb {
                 revisions,
                 revision,
             } => resource::show(target, round, grants, revisions, revision).map(Command::Show),
+            Self::Owner {
+                command: OwnerVerb::Brief,
+            } => Ok(Command::OwnerBrief),
             Self::Download {
                 task_id,
                 artifact_id,

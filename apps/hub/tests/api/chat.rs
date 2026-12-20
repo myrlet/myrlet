@@ -431,7 +431,10 @@ async fn mentions_skip_terminal_targets_project_inbox_and_legacy_inbox_stays_pri
     assert_eq!(chat.1["messages"].as_array().unwrap().len(), 1);
     assert_eq!(chat.1["messages"][0]["inInbox"], true);
 
-    // Admin and standalone Owner posts mentioning @owner never create Inbox entries.
+    // Admin and standalone Owner posts mentioning @owner stay out of the Inbox and record
+    // a global Owner attention signal rather than a rejected delivery; the committed
+    // mention publishes the existing inbox.changed attention/SSE hint.
+    let mut events = open_events(&hub, ADMIN).await;
     let admin_post = hub
         .request(
             "POST",
@@ -444,9 +447,15 @@ async fn mentions_skip_terminal_targets_project_inbox_and_legacy_inbox_stays_pri
     assert_eq!(admin_post.0, 201, "{}", admin_post.1);
     assert_eq!(admin_post.1["senderKind"], "admin");
     assert_eq!(admin_post.1["inInbox"], false);
-    assert_eq!(admin_post.1["deliveries"][0]["outcome"], "rejected");
+    assert_eq!(admin_post.1["deliveries"][0]["outcome"], "attention");
     assert!(admin_post.1.get("taskId").is_none());
     assert!(admin_post.1.get("senderWorkerId").is_none());
+    let event = events
+        .next(Duration::from_secs(2))
+        .await
+        .expect("owner attention event")
+        .expect("event frame");
+    assert_eq!(event["kind"], "inbox.changed");
 
     hub.set_tier(&worker_id, "owner").await;
     let owner_post = hub
@@ -462,6 +471,18 @@ async fn mentions_skip_terminal_targets_project_inbox_and_legacy_inbox_stays_pri
     assert_eq!(owner_post.1["senderKind"], "owner");
     assert_eq!(owner_post.1["senderWorkerId"], worker_id);
     assert_eq!(owner_post.1["inInbox"], false);
+    assert_eq!(owner_post.1["deliveries"][0]["outcome"], "attention");
+    let event = loop {
+        let event = events
+            .next(Duration::from_secs(2))
+            .await
+            .expect("owner attention event")
+            .expect("event frame");
+        if event["kind"] == "inbox.changed" {
+            break event;
+        }
+    };
+    assert_eq!(event["kind"], "inbox.changed");
 
     // Legacy POST /v1/inbox writes the unified row with in_inbox=1 and inbox_only
     // visibility, so it remains readable in Inbox and hidden from Space Chat.

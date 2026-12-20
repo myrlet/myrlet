@@ -60,6 +60,8 @@ pub enum MessageDeliveryOutcome {
     Appended,
     SkippedFinished,
     Inbox,
+    /// Global Owner attention signal from a standalone Owner/Admin `@owner`/`@admin` post.
+    Attention,
     RateLimited,
     Rejected,
 }
@@ -69,6 +71,7 @@ wire_tokens! {
         Appended => "appended",
         SkippedFinished => "skipped_finished",
         Inbox => "inbox",
+        Attention => "attention",
         RateLimited => "rate_limited",
         Rejected => "rejected",
     }

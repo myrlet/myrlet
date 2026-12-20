@@ -34,6 +34,7 @@ fn label(command: &Command) -> &'static str {
         Command::Answer(_) => "answer",
         Command::Chat(ChatCommand::Post(_)) => "chat post",
         Command::Chat(ChatCommand::List(_)) => "chat list",
+        Command::OwnerBrief => "owner brief",
         Command::WebhookTest { .. } => "webhook test",
         Command::List(ListCommand::Workers) => "list workers",
         Command::List(ListCommand::Spaces) => "list spaces",
@@ -164,6 +165,8 @@ fn every_command_parses_to_its_operation() {
             &["chat", "list", "--space", "general", "--limit", "10"],
             "chat list",
         ),
+        (&["owner", "brief"], "owner brief"),
+        (&["--json", "owner", "brief"], "owner brief"),
         (&["list", "messages", "--limit", "10"], "list messages"),
         (
             &["list", "messages", "--summary", "--limit", "10"],

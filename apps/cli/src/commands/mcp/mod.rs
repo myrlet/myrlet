@@ -354,7 +354,7 @@ fn action_for_message<E: Write>(message: Value, stderr: &mut E) -> Action {
 fn initialize(params: Option<&Value>) -> Result<Value, (i64, String)> {
     initialize_result(
         "myrlet",
-        "Use myrlet_* tools to coordinate Tasks, Space Chat, the Inbox, coordinator Documents, attention waits, stats, Workers, and Roles. They reuse the myrlet CLI's Hub URL, credential selection, and server-side authorization. Before submitting tasks or coordinating in a Space, read doc:space:<space>:memory (standing operating contract) and doc:space:<space>:board (live state).",
+        "Use myrlet_* tools to coordinate Tasks, Space Chat, the Inbox, coordinator Documents, attention waits, stats, Workers, and Roles; call myrlet_owner_brief for one compact cross-Space Owner snapshot. They reuse the myrlet CLI's Hub URL, credential selection, and server-side authorization. Before submitting tasks or coordinating in a Space, read doc:space:<space>:memory (standing operating contract) and doc:space:<space>:board (live state).",
         params,
     )
 }

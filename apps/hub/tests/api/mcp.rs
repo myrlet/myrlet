@@ -1205,3 +1205,180 @@ async fn oauth_concurrent_invalid_tokens_reuse_a_newer_cached_jwks() {
         "both requests share one outbound JWKS refresh"
     );
 }
+
+#[tokio::test]
+async fn owner_brief_tool_is_available_in_every_mode_and_returns_the_cross_space_snapshot() {
+    for mode in [McpMode::ReadOnly, McpMode::LightActions, McpMode::Full] {
+        let idp = mock_idp().await;
+        let hub = start_mcp_with_idp(&idp, mode).await;
+        let bearer = token(&idp, "alice", None);
+
+        let space = hub
+            .post_admin(
+                "/v1/spaces",
+                None,
+                Some(&json!({"id": "ops", "name": "Operations"}).to_string()),
+            )
+            .await;
+        assert_eq!(space.0, 201, "{}", space.1);
+        let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
+        let task_id = hub
+            .claim_one(&mut socket, &credential, &connection, "brief-task")
+            .await;
+        let chat = hub
+            .request(
+                "POST",
+                "/v1/spaces/general/messages",
+                Some(&credential),
+                Some("brief-chat"),
+                Some(&json!({"markdown": "need @owner", "fromTaskId": task_id}).to_string()),
+            )
+            .await;
+        assert_eq!(chat.0, 201, "{}", chat.1);
+        let decision = hub
+            .request(
+                "POST",
+                "/v1/inbox",
+                Some(&credential),
+                Some("brief-inbox"),
+                Some(
+                    &json!({
+                        "markdown": "Ship now?",
+                        "taskId": task_id,
+                        "decision": {"choices": [{"id": "go", "label": "Go"}]}
+                    })
+                    .to_string(),
+                ),
+            )
+            .await;
+        assert_eq!(decision.0, 201, "{}", decision.1);
+        let board = hub
+            .request(
+                "PUT",
+                "/v1/documents/space:ops:board",
+                Some(ADMIN),
+                None,
+                Some(&json!({"markdown": "# Board", "expectedRevision": 0}).to_string()),
+            )
+            .await;
+        assert_eq!(board.0, 200, "{}", board.1);
+
+        let listed = send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(&bearer),
+            Some(rpc(1, "tools/list", None)),
+        )
+        .await;
+        assert_eq!(listed.status, 200, "{}", listed.body);
+        assert!(
+            tool_names(&listed.body).contains(&"myrlet_owner_brief".to_owned()),
+            "mode {} must expose myrlet_owner_brief",
+            mode.as_str()
+        );
+
+        let called = send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(&bearer),
+            Some(rpc(
+                2,
+                "tools/call",
+                Some(json!({"name": "myrlet_owner_brief", "arguments": {}})),
+            )),
+        )
+        .await;
+        assert_eq!(called.status, 200, "{}", called.body);
+        assert!(
+            called.body["result"].get("isError").is_none(),
+            "{}",
+            called.body
+        );
+        let brief: Value = serde_json::from_str(
+            called.body["result"]["content"][0]["text"]
+                .as_str()
+                .expect("brief JSON text"),
+        )
+        .unwrap();
+        assert!(brief["generatedAtMs"].as_i64().is_some());
+        assert_eq!(brief["tasksTruncated"], false);
+        let workers = &brief["workers"]["online"];
+        let worker = workers
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|worker| worker["workerId"] == json!(worker_id))
+            .expect("online worker in brief");
+        assert_eq!(worker["slots"], 1);
+        assert_eq!(worker["activeTasks"], 1);
+        assert_eq!(worker["availableSlots"], 0);
+
+        let spaces = brief["spaces"].as_array().unwrap();
+        let ops = spaces
+            .iter()
+            .find(|space| space["id"] == "ops")
+            .expect("ops space in brief");
+        assert_eq!(ops["documents"]["board"]["id"], "space:ops:board");
+        assert_eq!(ops["documents"]["board"]["revision"], 1);
+        assert!(ops["documents"]["board"]["updatedAtMs"].as_i64().is_some());
+        assert_eq!(ops["documents"]["memory"]["id"], "space:ops:memory");
+        assert_eq!(ops["documents"]["memory"]["revision"], 0);
+        assert!(ops["documents"]["memory"]["updatedAtMs"].is_null());
+
+        let decisions = brief["pendingInboxDecisions"].as_array().unwrap();
+        let pending = decisions
+            .iter()
+            .find(|decision| decision["taskId"] == json!(task_id))
+            .expect("pending inbox decision in brief");
+        assert_eq!(pending["spaceId"], "general");
+        assert_eq!(pending["choices"][0]["id"], "go");
+        assert_eq!(pending["markdown"], "Ship now?");
+
+        let mentions = brief["recentOwnerMentions"].as_array().unwrap();
+        assert!(mentions.iter().any(|mention| {
+            mention["spaceId"] == "general"
+                && mention["mentions"] == json!(["owner"])
+                && mention["markdown"] == "need @owner"
+        }));
+    }
+}
+
+#[tokio::test]
+async fn owner_brief_is_hidden_from_worker_bearers_on_remote_mcp() {
+    let hub = start_mcp(McpConfig {
+        enabled: true,
+        mode: McpMode::Full,
+        allow_admin_token: false,
+        oauth: None,
+    })
+    .await;
+    let (worker_id, credential) = hub.pair().await;
+    hub.approve(&worker_id).await;
+
+    let listed = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&credential),
+        Some(rpc(1, "tools/list", None)),
+    )
+    .await;
+    assert_eq!(listed.status, 200, "{}", listed.body);
+    assert!(!tool_names(&listed.body).contains(&"myrlet_owner_brief".to_owned()));
+    let called = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&credential),
+        Some(rpc(
+            2,
+            "tools/call",
+            Some(json!({"name": "myrlet_owner_brief", "arguments": {}})),
+        )),
+    )
+    .await;
+    assert_eq!(called.status, 200, "{}", called.body);
+    assert_eq!(called.body["error"]["code"], -32602);
+}

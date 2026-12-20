@@ -233,6 +233,7 @@ async fn mcp_initialize_lists_tools_and_reports_protocol_and_hub_errors() {
         "myrlet_stats",
         "myrlet_list_workers",
         "myrlet_list_roles",
+        "myrlet_owner_brief",
         "myrlet_search",
         "myrlet_claim_task",
         "myrlet_report_progress",
@@ -596,6 +597,16 @@ async fn mcp_tools_call_the_hub_client_with_existing_auth_and_core_surfaces() {
     assert_eq!(roles["roles"][0]["name"], "reviewer");
     let request = hub.all().pop().unwrap();
     assert_eq!(request.path, "/v1/roles");
+
+    let brief = assert_tool_ok(&mcp.call(json!(29), "myrlet_owner_brief", json!({})).await);
+    assert_eq!(brief["generatedAtMs"], 100);
+    assert_eq!(brief["spaces"][0]["id"], "general");
+    assert_eq!(brief["spaces"][0]["documents"]["memory"]["revision"], 2);
+    assert_eq!(brief["recentOwnerMentions"][0]["mentions"][0], "owner");
+    assert!(hub
+        .all()
+        .iter()
+        .any(|request| request.path == "/v1/documents/space:general:memory"));
 
     let rejected_control = mcp
         .call(

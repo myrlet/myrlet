@@ -46,6 +46,8 @@ pub(crate) struct Hub {
     pub(crate) log: Arc<Mutex<Vec<Recorded>>>,
     /// Structured `input` the stub reports on every full Task read.
     pub(crate) task_input: Arc<Mutex<Option<Value>>>,
+    /// Global Snapshot returned by `GET /v1/snapshot` when set; otherwise the static fixture.
+    pub(crate) snapshot: Arc<Mutex<Option<Value>>>,
     pub(crate) submit_reply: Arc<Mutex<SubmitReply>>,
     pub(crate) cancel_reply: Arc<Mutex<CancelReply>>,
     /// Per-Task status this stub reports; absent IDs keep the default `R1DX502S605EFK24` record.
@@ -323,6 +325,7 @@ pub(crate) fn router(hub: Hub) -> Router {
     let task_read_artifact = Arc::clone(&hub.artifact);
     let download_artifact = Arc::clone(&hub.artifact);
     let snapshot_failures = Arc::clone(&hub.snapshot_failures);
+    let snapshot = Arc::clone(&hub.snapshot);
     let rejected_request_ids = Arc::clone(&hub.rejected_request_ids);
     let released_claims = Arc::clone(&hub.released_claims);
     let control_failures = Arc::clone(&hub.control_failures);
@@ -369,11 +372,15 @@ pub(crate) fn router(hub: Hub) -> Router {
             "/v1/snapshot",
             get(move || {
                 let snapshot_failures = Arc::clone(&snapshot_failures);
+                let snapshot = Arc::clone(&snapshot);
                 async move {
                     let mut remaining = snapshot_failures.lock().unwrap();
                     if *remaining > 0 {
                         *remaining -= 1;
                         return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                    }
+                    if let Some(value) = snapshot.lock().unwrap().clone() {
+                        return Json(value).into_response();
                     }
                     Json(snapshot_value()).into_response()
                 }

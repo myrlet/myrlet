@@ -139,8 +139,8 @@ async fn deliver_mention(
     }
 }
 
-/// Notify the high-signal webhooks for one freshly committed Inbox-visible Space Chat
-/// message: a Task sender's `@owner`/`@admin` mention also raises `chat.owner_mentioned`.
+/// Notify high-signal webhooks for one freshly committed Space Chat message whose
+/// `@owner`/`@admin` mention also raises `chat.owner_mentioned`.
 fn notify_space_message_created(state: &HubState, message: &SpaceMessage) {
     let data = serde_json::json!({
         "messageId": message.id,
@@ -150,9 +150,11 @@ fn notify_space_message_created(state: &HubState, message: &SpaceMessage) {
         "taskId": message.task_id,
         "intent": if message.decision.is_some() { "decision" } else { "notice" },
     });
-    state.notify_webhook(WebhookEvent::InboxMessageCreated, data.clone());
-    if message.decision.is_some() {
-        state.notify_webhook(WebhookEvent::InboxDecisionCreated, data.clone());
+    if message.in_inbox {
+        state.notify_webhook(WebhookEvent::InboxMessageCreated, data.clone());
+        if message.decision.is_some() {
+            state.notify_webhook(WebhookEvent::InboxDecisionCreated, data.clone());
+        }
     }
     if message
         .mentions

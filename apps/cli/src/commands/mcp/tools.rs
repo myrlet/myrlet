@@ -53,6 +53,7 @@ pub(super) async fn call(
         McpTool::Stats => observe::stats(env, parse_arguments(arguments)).await,
         McpTool::ListWorkers => observe::list_workers(env, parse_arguments(arguments)).await,
         McpTool::ListRoles => observe::list_roles(env, parse_arguments(arguments)).await,
+        McpTool::OwnerBrief => observe::owner_brief(env, parse_arguments(arguments)).await,
         McpTool::Search => search_tool(env, parse_arguments(arguments)).await,
         McpTool::ClaimTask => worker::claim_task(env, arguments).await,
         McpTool::ReportProgress => worker::report_progress(env, arguments).await,

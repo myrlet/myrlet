@@ -13,6 +13,7 @@ mod documents;
 mod error;
 mod inbox;
 mod ops;
+mod owner;
 mod roles;
 mod search;
 mod spaces;

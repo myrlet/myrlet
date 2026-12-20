@@ -75,6 +75,7 @@ pub enum McpTool {
     Stats,
     ListWorkers,
     ListRoles,
+    OwnerBrief,
     ClaimTask,
     ReportProgress,
     ReportResult,
@@ -102,6 +103,7 @@ impl McpTool {
         Self::Stats,
         Self::ListWorkers,
         Self::ListRoles,
+        Self::OwnerBrief,
         Self::ClaimTask,
         Self::ReportProgress,
         Self::ReportResult,
@@ -129,6 +131,7 @@ impl McpTool {
             "myrlet_stats" => Self::Stats,
             "myrlet_list_workers" => Self::ListWorkers,
             "myrlet_list_roles" => Self::ListRoles,
+            "myrlet_owner_brief" => Self::OwnerBrief,
             "myrlet_claim_task" => Self::ClaimTask,
             "myrlet_report_progress" => Self::ReportProgress,
             "myrlet_report_result" => Self::ReportResult,
@@ -158,6 +161,7 @@ impl McpTool {
             Self::Stats => "myrlet_stats",
             Self::ListWorkers => "myrlet_list_workers",
             Self::ListRoles => "myrlet_list_roles",
+            Self::OwnerBrief => "myrlet_owner_brief",
             Self::ClaimTask => "myrlet_claim_task",
             Self::ReportProgress => "myrlet_report_progress",
             Self::ReportResult => "myrlet_report_result",
@@ -177,6 +181,7 @@ impl McpTool {
             | Self::Stats
             | Self::ListWorkers
             | Self::ListRoles
+            | Self::OwnerBrief
             | Self::Search => McpMode::ReadOnly,
             Self::AnswerMessage
             | Self::AppendTask
@@ -528,6 +533,12 @@ const TOOLS_JSON: &str = r#"[
     "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}
   },
   {
+    "name": "myrlet_owner_brief",
+    "description": "Return one compact cross-Space operational brief for an Owner or Admin: online/offline Workers with slot usage, operational Tasks grouped by Space, pending unanswered Inbox decisions, recent @owner/@admin Space Chat messages, and doc:space:<id>:memory and doc:space:<id>:board pointers.",
+    "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+    "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}
+  },
+  {
     "name": "myrlet_claim_task",
     "description": "Claim the next highest-priority eligible queued Task or one explicit Task as the authenticated Worker, optionally reporting the opening Round.",
     "inputSchema": {
@@ -716,6 +727,7 @@ mod tests {
                 "myrlet_stats",
                 "myrlet_list_workers",
                 "myrlet_list_roles",
+                "myrlet_owner_brief",
             ]
         );
     }

@@ -43,3 +43,12 @@ pub(super) async fn list_roles(
     let client = connect(env).await?;
     text(&hub(client.list_roles().await)?)
 }
+
+pub(super) async fn owner_brief(
+    env: &Env<'_>,
+    args: Result<EmptyArgs, String>,
+) -> Result<String, String> {
+    let _ = args?;
+    let client = connect(env).await?;
+    text(&hub(client.owner_brief().await)?)
+}

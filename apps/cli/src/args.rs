@@ -332,6 +332,19 @@ enum Verb {
         #[command(subcommand)]
         command: ChatVerb,
     },
+    /// Owner coordination primitives
+    ///
+    /// `owner brief` prints one compact cross-Space operational snapshot for an Owner
+    /// Agent: connected and offline Workers with slot usage, operational Tasks grouped by
+    /// Space, pending unanswered Inbox decisions, recent `@owner`/`@admin` Space Chat
+    /// messages, and pointers to each Space's `doc:space:<id>:memory` and
+    /// `doc:space:<id>:board`.
+    ///
+    /// Credential: Owner or Admin.
+    Owner {
+        #[command(subcommand)]
+        command: OwnerVerb,
+    },
     /// Test outbound webhook connectivity
     ///
     /// webhook test <id> sends one signed `webhook.test` event to the configured webhook
@@ -843,6 +856,14 @@ enum ChatVerb {
         #[arg(long, value_name = "CURSOR")]
         before: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum OwnerVerb {
+    /// Print one compact cross-Space operational brief
+    ///
+    /// Credential: Owner or Admin.
+    Brief,
 }
 
 #[derive(Subcommand)]

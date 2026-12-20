@@ -68,6 +68,7 @@
         "backup-and-recovery.md",
         "security.md",
         "agent-integration.md",
+        "owner-quickstart.md",
         "worker-harness-execution.md"
       ],
       "groups": [
@@ -86,7 +87,7 @@
         },
         {
           "title": "Agent Guides",
-          "files": ["agent-integration.md", "worker-harness-execution.md"]
+          "files": ["agent-integration.md", "owner-quickstart.md", "worker-harness-execution.md"]
         }
       ]
     },
@@ -105,7 +106,8 @@
         "operations.md",
         "backup-and-recovery.md",
         "security.md",
-        "agent-integration.md"
+        "agent-integration.md",
+        "owner-quickstart.md"
       ],
       "groups": [
         {
@@ -123,7 +125,7 @@
         },
         {
           "title": "Agent 指南",
-          "files": ["agent-integration.md"],
+          "files": ["agent-integration.md", "owner-quickstart.md"],
           "links": [
             {
               "title": "Worker Harness 执行（英文）",

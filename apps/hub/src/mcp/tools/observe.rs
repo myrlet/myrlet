@@ -4,14 +4,15 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use protocol::{
-    is_inbox_attention, mentions_owner_or_admin, EmptyArgs, InboxCursor, InboxMessage,
-    SnapshotWorker, SpaceId, SpaceMessage, TaskId, TaskState, TaskStatus, WatchAttentionArgs,
-    WatchChatMention, WatchDecision, WatchInboxMessage, WatchTerminal, WatchWorkerTracker,
-    WorkerListResponse,
+    build_owner_brief, is_inbox_attention, mentions_owner_or_admin, Document, DocumentSlot,
+    EmptyArgs, InboxCursor, InboxMessage, SnapshotWorker, SpaceId, SpaceMessage, TaskId, TaskState,
+    TaskStatus, WatchAttentionArgs, WatchChatMention, WatchDecision, WatchInboxMessage,
+    WatchTerminal, WatchWorkerTracker, WorkerListResponse, MAX_INBOX_LIMIT,
+    MAX_SPACE_MESSAGE_LIMIT,
 };
 use tokio::time::Instant;
 
-use super::{store, text};
+use super::{api, store, text};
 use crate::state::{now_ms, HubState};
 
 pub(super) async fn watch_attention(
@@ -262,4 +263,77 @@ pub(super) async fn list_roles(
     let _ = args?;
     let roles = store(state.store.list_roles().await)?;
     text(&roles)
+}
+
+pub(super) async fn owner_brief(
+    state: &HubState,
+    args: Result<EmptyArgs, String>,
+) -> Result<String, String> {
+    let _ = args?;
+    let snapshot = crate::http::events::snapshot_read(state)
+        .await
+        .map_err(api)?;
+    let spaces = store(state.store.list_spaces().await)?;
+
+    let mut inbox_messages = Vec::new();
+    let mut inbox_cursor: Option<InboxCursor> = None;
+    loop {
+        let page = store(
+            state
+                .store
+                .inbox_list(super::coordinator(), MAX_INBOX_LIMIT, inbox_cursor)
+                .await,
+        )?;
+        let next_cursor = page
+            .next_cursor
+            .as_deref()
+            .map(|cursor| {
+                InboxCursor::decode(cursor)
+                    .ok_or_else(|| "the Hub returned a malformed Inbox cursor".to_owned())
+            })
+            .transpose()?;
+        inbox_messages.extend(page.messages);
+        match next_cursor {
+            Some(cursor) => inbox_cursor = Some(cursor),
+            None => break,
+        }
+    }
+
+    let mut documents: Vec<Document> = Vec::with_capacity(spaces.spaces.len() * 2);
+    let mut space_messages: Vec<SpaceMessage> = Vec::new();
+    for space in &spaces.spaces {
+        for slot in [
+            DocumentSlot::SpaceMemory(space.id.clone()),
+            DocumentSlot::SpaceBoard(space.id.clone()),
+        ] {
+            documents.push(store(
+                state
+                    .store
+                    .get_document(slot.id(), super::coordinator())
+                    .await,
+            )?);
+        }
+        let page = store(
+            state
+                .store
+                .space_message_list(
+                    super::coordinator(),
+                    space.id.clone(),
+                    MAX_SPACE_MESSAGE_LIMIT,
+                    None,
+                )
+                .await,
+        )?;
+        space_messages.extend(page.messages);
+    }
+
+    let brief = build_owner_brief(
+        snapshot.generated_at_ms,
+        &snapshot,
+        &spaces.spaces,
+        &documents,
+        &space_messages,
+        &inbox_messages,
+    );
+    text(&brief)
 }

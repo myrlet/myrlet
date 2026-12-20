@@ -134,7 +134,7 @@ fn resolve_mention(
             outcome: if sender_is_task {
                 MessageDeliveryOutcome::Inbox
             } else {
-                MessageDeliveryOutcome::Rejected
+                MessageDeliveryOutcome::Attention
             },
         }),
         MentionTarget::Task(task_id) => {
@@ -327,6 +327,10 @@ pub(crate) fn record(
             now_ms,
         ],
     )?;
+    let owner_attention = plan
+        .mentions
+        .iter()
+        .any(|mention| mention == "owner" || mention == "admin");
     let message = SpaceMessage {
         id: message_id,
         space_id: plan.space_id,
@@ -351,7 +355,7 @@ pub(crate) fn record(
         now_ms,
     )?;
     tx.commit()?;
-    let event = plan.in_inbox.then(|| crate::inbox::changed_event(now_ms));
+    let event = (plan.in_inbox || owner_attention).then(|| crate::inbox::changed_event(now_ms));
     Ok((message, event, false))
 }
 

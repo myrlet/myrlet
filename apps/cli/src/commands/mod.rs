@@ -28,6 +28,7 @@ mod export;
 mod inbox;
 mod local;
 mod mcp;
+mod owner;
 mod password;
 mod prompts;
 mod pull;
@@ -245,6 +246,7 @@ async fn run_hub<W: Write, E: Write>(
             }
         }
         Command::Chat(command) => chat::execute(client, command, json, stdout).await,
+        Command::OwnerBrief => owner::brief(client, json, stdout).await,
         Command::WebhookTest { id } => webhooks::test(client, id, json, stdout).await,
         Command::Answer(AnswerCommand {
             id,

@@ -281,7 +281,7 @@ async fn task_owner_or_decision_mentions_project_to_inbox_while_admin_and_owner_
             plan.resolutions,
             vec![MentionResolution::Immediate {
                 target: "owner".into(),
-                outcome: MessageDeliveryOutcome::Rejected,
+                outcome: MessageDeliveryOutcome::Attention,
             }]
         );
         let message = record(
@@ -291,7 +291,7 @@ async fn task_owner_or_decision_mentions_project_to_inbox_while_admin_and_owner_
             plan,
             vec![protocol::MessageDelivery {
                 target: "owner".into(),
-                outcome: MessageDeliveryOutcome::Rejected,
+                outcome: MessageDeliveryOutcome::Attention,
                 request_id: None,
             }],
             T0 + 3,
