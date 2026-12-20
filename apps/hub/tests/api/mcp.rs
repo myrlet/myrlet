@@ -299,6 +299,11 @@ async fn oauth_jwt_validation_against_mock_jwks() {
         initialize.body["result"]["serverInfo"]["name"],
         "myrlet-hub"
     );
+    let instructions = initialize.body["result"]["instructions"]
+        .as_str()
+        .expect("initialize instructions string");
+    assert!(instructions.contains("doc:space:<space>:memory"));
+    assert!(instructions.contains("doc:space:<space>:board"));
 
     let notification = send(
         &hub,

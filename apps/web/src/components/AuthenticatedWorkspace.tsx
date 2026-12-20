@@ -380,10 +380,9 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           {surface === "schedules" ? (
             <SchedulesModal
               clientRef={hub.clientRef}
-              spaces={spaces}
-              canManage={canWrite}
               returnFocusRef={settingsTriggerRef}
               onClose={closeSurface}
+              onCopyText={copyText}
             />
           ) : null}
 

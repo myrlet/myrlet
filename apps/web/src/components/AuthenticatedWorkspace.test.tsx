@@ -744,20 +744,70 @@ it("keeps Topology interactive across drawer switches and locates an active hand
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-it("shows a dismissible digest after 30 minutes and keeps only the visit timestamp", () => {
-  const time = Date.now();
-  const key = "myrlet.lastVisitedAt";
-  localStorage.setItem(key, String(time - 3600000));
+it("shows a dismissible in-memory digest after 30 minutes away without persisting visit state", () => {
+  vi.useFakeTimers();
+  const start = 1_700_000_000_000;
+  vi.setSystemTime(start);
+  let hidden = false;
+  const hiddenSpy = vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+  const setItem = vi.spyOn(Storage.prototype, "setItem");
   try {
-    const completed = { ...ENDED, finishedAtMs: time - 2000, createdAtMs: time - 3000 };
+    const completed = { ...ENDED, finishedAtMs: start + 1000, createdAtMs: start };
     render(<Harness calls={[]} tasks={[completed]} adminAuthorization="denied" />);
     expect(screen.queryByRole("navigation", { name: "Needs attention" })).toBeNull();
+    expect(screen.queryByText(/While you were away/)).toBeNull();
+
+    hidden = true;
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    act(() => {
+      vi.setSystemTime(start + 3600000);
+    });
+    hidden = false;
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
     fireEvent.click(screen.getByRole("button", { name: /While you were away.*1 finished/ }));
     expect(screen.getByText(/Finished · Ended visible/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Dismiss digest" }));
     expect(screen.queryByText(/While you were away/)).toBeNull();
-    expect(Number(localStorage.getItem(key))).toBeGreaterThanOrEqual(time);
+    expect(setItem).not.toHaveBeenCalled();
+    expect(localStorage.getItem("myrlet.lastVisitedAt")).toBeNull();
   } finally {
-    localStorage.removeItem(key);
+    hiddenSpy.mockRestore();
+    setItem.mockRestore();
+    vi.useRealTimers();
   }
+});
+
+describe("AuthenticatedWorkspace Schedules boundary", () => {
+  it("keeps Schedules monitoring read-only for a confirmed Admin and points authoring to CLI/Owner Agent", async () => {
+    const client = new HubClient({ baseUrl: "" });
+    const listSchedules = vi.spyOn(client, "listSchedules").mockResolvedValue({
+      schedules: [{
+        id: "sched-ui",
+        name: "Nightly audit",
+        enabled: true,
+        nextTriggerAtMs: 1_700_003_600_000,
+        repeatEverySeconds: 86400,
+        createdByWorkerId: null,
+        createdAtMs: 1_700_000_000_000,
+        updatedAtMs: 1_700_000_000_000,
+        definition: { title: "Audit", prompt: "Check logs", spaceId: "general" },
+      }],
+    });
+    render(<Harness calls={[]} client={client} adminAuthorization="confirmed" />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings and theme" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Schedules" }));
+    expect((await screen.findAllByText("Nightly audit")).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Read-only monitoring/)).toBeTruthy();
+    expect(document.querySelector("select")).toBeNull();
+    expect(screen.queryByRole("button", { name: /New Schedule|Create Schedule|Pause|Resume|Delete/ })).toBeNull();
+    expect(document.body.textContent).toContain("myrlet update schedule:sched-ui --schedule-enabled false");
+    expect(document.body.textContent).toContain("myrlet delete schedule:sched-ui");
+    expect(listSchedules).toHaveBeenCalled();
+  });
 });

@@ -50,4 +50,19 @@ describe("CapabilitiesPanel authorization", () => {
     });
     expect(caps.remove).toHaveBeenCalledWith("xcode");
   });
+
+  it("cancels remove confirmation on Escape and restores focus to the Remove trigger", () => {
+    const caps = state();
+    render(<CapabilitiesPanel open onClose={vi.fn()} capabilities={caps} canManage />);
+    const trigger = screen.getByRole("button", { name: "Remove capability xcode" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.keyDown(cancel, { key: "Escape" });
+    expect(screen.queryByRole("group", { name: "Confirm remove xcode" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Capabilities" })).toBeTruthy();
+    expect(document.activeElement).toBe(trigger);
+    expect(caps.remove).not.toHaveBeenCalled();
+  });
 });

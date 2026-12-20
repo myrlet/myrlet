@@ -73,4 +73,20 @@ describe("AdminAccessPanel", () => {
       expect(hub.revokeAdminCredential).toHaveBeenCalledWith("adm_1"),
     );
   });
+
+  it("cancels inline revoke confirmation on Escape and restores focus", async () => {
+    const hub = client();
+    render(<AdminAccessPanel open onClose={() => {}} client={hub as never} />);
+    await screen.findByText("adm_1");
+    const trigger = screen.getByRole("button", { name: /^revoke$/i });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.keyDown(cancel, { key: "Escape" });
+    expect(screen.queryByRole("group", { name: /Confirm revoke/ })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Admin access" })).toBeTruthy();
+    expect(document.activeElement).toBe(trigger);
+    expect(hub.revokeAdminCredential).not.toHaveBeenCalled();
+  });
 });

@@ -18,6 +18,7 @@ import type {
 } from "../api/types";
 import { formatTimestamp } from "../format";
 import { Dialog } from "../shared/ui/Dialog";
+import { useInlineConfirmation } from "../shared/ui/useInlineConfirmation";
 
 export interface AdminAccessPanelProps {
   readonly revision?: number;
@@ -52,7 +53,14 @@ export function AdminAccessPanel({
   const [state, setState] = useState<AccessState>(EMPTY);
   const [issued, setIssued] = useState<IssueAdminCredentialResponse | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
+  const {
+    value: confirmRevokeId,
+    cancelRef: cancelRevokeRef,
+    open: openRevokeConfirm,
+    cancel: cancelRevokeConfirm,
+    close: closeRevokeConfirm,
+    onKeyDown: revokeConfirmKeyDown,
+  } = useInlineConfirmation<string>(busy !== null);
 
   const inFlight = useRef<{ client: HubClient; again: boolean } | null>(null);
   const load = useCallback(async () => {
@@ -86,12 +94,12 @@ export function AdminAccessPanel({
 
   useEffect(() => {
     if (open) {
-      setConfirmRevokeId(null);
+      closeRevokeConfirm();
       setIssued(null);
       void load();
     }
     return () => { inFlight.current = null; };
-  }, [open, load]);
+  }, [closeRevokeConfirm, open, load]);
 
   const lastRevision = useRef(revision);
   useEffect(() => {
@@ -127,7 +135,7 @@ export function AdminAccessPanel({
       return;
     }
     setBusy(credentialId);
-    setConfirmRevokeId(null);
+    closeRevokeConfirm();
     try {
       await client.revokeAdminCredential(credentialId);
       await load();
@@ -229,12 +237,27 @@ export function AdminAccessPanel({
                       issued {formatTimestamp(credential.createdAtMs)}
                     </span>
                   </div>
+                  <button
+                    type="button"
+                    className="button button-ghost"
+                    style={confirmRevokeId === credential.credentialId ? { display: "none" } : undefined}
+                    onClick={(event) => openRevokeConfirm(credential.credentialId, event.currentTarget)}
+                    disabled={busy === credential.credentialId}
+                  >
+                    Revoke
+                  </button>
                   {confirmRevokeId === credential.credentialId ? (
-                    <div className="capability-row-confirm" role="group" aria-label={`Confirm revoke ${credential.credentialId}`}>
+                    <div
+                      className="capability-row-confirm"
+                      role="group"
+                      aria-label={`Confirm revoke ${credential.credentialId}`}
+                      onKeyDown={revokeConfirmKeyDown}
+                    >
                       <button
+                        ref={cancelRevokeRef}
                         type="button"
                         className="button button-sm"
-                        onClick={() => setConfirmRevokeId(null)}
+                        onClick={cancelRevokeConfirm}
                         disabled={busy === credential.credentialId}
                       >
                         Cancel
@@ -248,16 +271,7 @@ export function AdminAccessPanel({
                         Confirm revoke
                       </button>
                     </div>
-                  ) : (
-                    <button
-                      type="button"
-                      className="button button-ghost"
-                      onClick={() => setConfirmRevokeId(credential.credentialId)}
-                      disabled={busy === credential.credentialId}
-                    >
-                      Revoke
-                    </button>
-                  )}
+                  ) : null}
                 </li>
               ))}
             </ul>

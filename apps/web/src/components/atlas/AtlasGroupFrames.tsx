@@ -1,4 +1,5 @@
 /** Lightweight chain headers. A terminal status describes an endpoint, not a verdict. */
+import { memo } from "react";
 import { ChevronRight, Layers } from "lucide-react";
 
 import { useDispatchFacts } from "../../state/DispatchContext";
@@ -36,7 +37,7 @@ export interface AtlasGroupFramesProps {
   readonly onToggleCollapse: (group: SpatialGroup) => void;
 }
 
-export function AtlasGroupFrames({
+function AtlasGroupFramesView({
   groups,
   standaloneZone = null,
   filteredOutIds,
@@ -125,3 +126,5 @@ export function AtlasGroupFrames({
     </>
   );
 }
+
+export const AtlasGroupFrames = memo(AtlasGroupFramesView);

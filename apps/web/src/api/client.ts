@@ -16,9 +16,7 @@ import type {
   CreateCapabilityResponse,
   CreateEnrollmentCodeRequest,
   CreateEnrollmentCodeResponse,
-  CreateScheduleRequest,
   CreateSpaceRequest,
-  DeleteScheduleResponse,
   DeleteSpaceGrantResponse,
   DeleteSpaceResponse,
   DocumentRecord,
@@ -40,7 +38,6 @@ import type {
   RoundDetail,
   RoundPage,
   ScheduleListResponse,
-  ScheduleRecord,
   SecurityTrustSettings,
   Space,
   SpaceGrant,
@@ -55,7 +52,6 @@ import type {
   TaskTreeDirection,
   TaskTreeResponse,
   UpdatePromptRequest,
-  UpdateScheduleRequest,
   UpdateSecurityTrustRequest,
   UpdateSpaceRequest,
   WorkerDetail,
@@ -549,48 +545,9 @@ export class HubClient {
 
   /* ----------------------------- Schedules ----------------------------- */
 
-  /** List all standalone Schedules (Owner/Admin). */
+  /** Read standalone Schedules for monitoring (Owner/Admin). */
   async listSchedules(signal?: AbortSignal): Promise<ScheduleListResponse> {
     return this.request<ScheduleListResponse>("GET", "/v1/schedules", { signal });
-  }
-
-  /** Create a standalone Schedule (`Idempotency-Key` required). */
-  async createSchedule(
-    request: CreateScheduleRequest,
-    idempotencyKey: string,
-    signal?: AbortSignal,
-  ): Promise<ScheduleRecord> {
-    return this.request<ScheduleRecord>("POST", "/v1/schedules", {
-      body: request,
-      idempotencyKey,
-      signal,
-    });
-  }
-
-  /** Update a standalone Schedule (`Idempotency-Key` required). */
-  async updateSchedule(
-    id: string,
-    request: UpdateScheduleRequest,
-    idempotencyKey: string,
-    signal?: AbortSignal,
-  ): Promise<ScheduleRecord> {
-    return this.request<ScheduleRecord>("PATCH", `/v1/schedules/${encodeURIComponent(id)}`, {
-      body: request,
-      idempotencyKey,
-      signal,
-    });
-  }
-
-  /** Delete a standalone Schedule (`Idempotency-Key` required). */
-  async deleteSchedule(
-    id: string,
-    idempotencyKey: string,
-    signal?: AbortSignal,
-  ): Promise<DeleteScheduleResponse> {
-    return this.request<DeleteScheduleResponse>("DELETE", `/v1/schedules/${encodeURIComponent(id)}`, {
-      idempotencyKey,
-      signal,
-    });
   }
 
   /* -------------------------------- SSE -------------------------------- */
