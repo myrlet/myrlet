@@ -119,8 +119,11 @@ handle each event and wait again in the same turn.
 Keep the goal, permitted actions, deadline, Task IDs and request IDs in your own session.
 On startup and after reconnect, refresh `list workers`, `show` for tracked Tasks, and any
 unhandled Rounds or Inbox messages you are authorized to read. Global `myrlet --json watch`
-prints a fresh Snapshot on each connection. Use event lines as hints to read again. Missed
-events are never replayed.
+prints a fresh Snapshot on each connection. Use event lines as hints to read again. Reconnects
+resume from the last observed event without duplicates; `--after-event <seq>` replays retained
+missed events, while `resyncRequired` means the gap exceeded the replay ring or the Hub
+restarted. A fresh invocation with only `--after-event` cannot verify an old epoch after a Hub
+restart, so reconcile full current state instead of assuming replay covered the gap.
 
 ```bash
 myrlet --json watch '<task-a>' '<task-b>' --timeout 600   # until any is terminal
@@ -263,7 +266,8 @@ Every execution-local command names its real Task ID and uses only `MYRLET_HOME`
 Hub token. Start with one `context` read. The effective Hub Prompt asks for an initial truthful
 Progress snapshot and an update whenever a step or estimate changes; a short Round may have one
 step. When a later Round message changes the goal, scope, rules, or output format, follow it and
-say in the Result which earlier instruction it replaced.
+say in your reply or Progress detail which earlier instruction it replaced, without altering a
+Task-prescribed Result format.
 
 ```bash
 myrlet context '<task-id>'                          # the mandatory one-call Context read

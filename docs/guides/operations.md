@@ -17,7 +17,7 @@ A pending Worker can be healthy and connected while claiming nothing. A disconne
 
 ### Run local diagnostics
 
-`myrlet doctor` runs a read-only checkup of the CLI environment, the selected credential's identity and permission tier, Hub `/v1/health` reachability and latency, clock skew against the Hub response `Date` header, local `worker/worker.yaml` validity and Executor executability when present, and `MYRLET_HOME` permissions. It never prints a credential or token.
+`myrlet doctor` runs a read-only checkup of the CLI environment, the selected credential's identity and permission tier, Hub `/v1/health` reachability and latency, clock skew against the Hub response `Date` header, local `worker/worker.yaml` validity and Executor executability when present, and `MYRLET_HOME` ownership and permissions across managed paths. It never prints a credential or token.
 
 ```bash
 myrlet doctor
@@ -25,6 +25,8 @@ myrlet --json doctor
 ```
 
 Each check reports `OK`, `WARN`, `FAIL`, or `SKIP`. The command exits `0` when the checkup completes even if a check fails; scripts should inspect the JSON `ok` and `status` fields. Exact check ids, fields, and flags are in the [CLI reference](../../skills/myrlet/references/cli.md#diagnostics-and-shell-completions).
+
+`myrlet version` (also `myrlet --version` / `myrlet -V`) prints the installed package version and, when built from a Git checkout, the embedded Git revision. It is read-only and never contacts the Hub.
 
 Generate a completion script for your shell when you want tab completion for commands and flags. Generation is offline and never contacts the Hub:
 
@@ -50,9 +52,14 @@ myrlet --json show '<task-id>'
 myrlet --json eligibility '<task-id>'
 myrlet --json rounds '<task-id>'
 
+# Read-only full-text search across Tasks, Space Chat, and coordinator Documents
+myrlet --json search 'auth refactor' --space general
+
 # Follow invalidations
 myrlet --json watch
 ```
+
+`search` is a read-only SQLite FTS5 query over Task titles and Results, Space Chat messages, and Coordinator Documents within your read visibility; `--space`, `--kind`, and `--limit` narrow the results.
 
 In the Web UI, open a held Task and check **Blockers** for the condition each upstream Task must meet. For a queued Task with no Activity, open **Queue** to check how many online Workers qualify. They may still have all Slots occupied. Choose **Inspect workers** to check the Task’s Space under **Runtime & access**. Changing the Space there leaves the canvas filter in place.
 

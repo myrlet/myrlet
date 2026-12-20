@@ -152,7 +152,7 @@ The optional `mcp` block adds no HTTP surface while `enabled` is absent or `fals
 
 - `enabled` — boolean, default `false`. When false, `POST /mcp`, `GET /mcp`, `DELETE /mcp`, and `GET /.well-known/oauth-protected-resource` return `404 NotFound`.
 - `mode` — `read_only` (default), `light_actions`, or `full`; controls which shared tools `tools/list` exposes and `tools/call` accepts.
-- `allowAdminToken` — boolean, default `false`. When true, an existing per-device Admin CLI bearer is accepted on `POST /mcp`; it defaults to false when OAuth is configured.
+- `allowAdminToken` — boolean, default `false`. When true, an existing per-device Admin CLI bearer is accepted on `POST /mcp`.
 - `oauth` — optional OAuth 2.1 Resource Server settings: required `issuer` and `publicResourceUrl`, optional `audience` and `jwksUrl`, and optional `allowedSubjects` / `allowedEmails` string lists. URLs are absolute `http(s)` URLs. `audience` is optional, but configure it whenever the issuer is shared with other resources so tokens minted for another resource are rejected. When `jwksUrl` is absent, the Hub discovers `jwks_uri` from `<issuer>/.well-known/openid-configuration`. Empty allowlists are accepted at startup but fail closed (every token is rejected). Nothing in this block is persisted in SQLite; discovered JWKS keys are cached only in process memory.
 
 ## `worker.yaml`
@@ -326,6 +326,7 @@ These values are defaults that an operator may override; every other bound is fi
 | Hub shutdown timeout | 30 s | `shutdownTimeoutMs` in `hub.yaml` | In-flight drain on `SIGTERM` / `SIGINT`. |
 | Hub archive retention | unlimited (no pruning) | `archiveRetentionDays` in `hub.yaml` | Delete confirmed archive file bytes this many days after `confirmed_at_ms` and stamp `pruned_at_ms`; metadata remains. Must be a positive number of days. |
 | Outbound webhooks | none | `webhooks` in `hub.yaml` | Static high-signal event subscriptions; see [Hub Outbound Webhooks](webhooks.md). |
+| Remote MCP | disabled (`mode: read_only`, `allowAdminToken: false`) | `mcp` in `hub.yaml` | Opt-in `POST /mcp` and OAuth protected-resource metadata; see [Hub API — Remote MCP](hub-api.md#remote-mcp). |
 | Worker shutdown timeout | 30 s | `shutdownTimeoutMs` in `worker.yaml` | Drain of active work on `SIGTERM` / `SIGINT`. |
 | Worker Hub URL | required | `hub` in `worker.yaml` | Hub base URL the Worker connects to. |
 | Worker Hub CA bundle | Mozilla roots only | `hubCaFile` in `worker.yaml` | Extra trust anchors added to the Mozilla roots for mandatory `wss://` TLS verification. |

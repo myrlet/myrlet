@@ -607,6 +607,72 @@ test('the MCP tool catalog matches architecture and Owner guides', async () => {
   assert.match(platform, /myrlet_search/, 'platform.md must name the shipped search MCP tool');
 });
 
+test('removed OpenAPI spec references do not remain in documentation or the landing page', async () => {
+  const files = [...(await markdownFiles(repoRoot)), path.join(repoRoot, 'site/index.html')];
+  const errors = [];
+  for (const file of files) {
+    const text = await readFile(file, 'utf8');
+    if (/openapi(?:\.ya?ml)?|docs\/api\/openapi/i.test(text)) {
+      errors.push(path.relative(repoRoot, file));
+    }
+  }
+  assert.deepEqual(errors, [], `stale OpenAPI references: ${errors.join(', ')}`);
+});
+
+test('MCP initialize guidance to read Space memory and board is documented', async () => {
+  for (const source of [
+    'apps/hub/src/mcp/mod.rs',
+    'apps/cli/src/commands/mcp/mod.rs',
+  ]) {
+    const code = await readFile(path.join(repoRoot, source), 'utf8');
+    assert.match(code, /doc:space:<space>:memory/, `${source} lost memory guidance`);
+    assert.match(code, /doc:space:<space>:board/, `${source} lost board guidance`);
+  }
+  for (const doc of [
+    'docs/architecture/hub-api.md',
+    'docs/architecture/platform.md',
+    'docs/guides/agent-integration.md',
+    'docs/guides/zh/agent-integration.md',
+    'skills/myrlet/references/cli.md',
+  ]) {
+    const text = await readFile(path.join(repoRoot, doc), 'utf8');
+    assert.match(text, /initialize/i, `${doc}: missing initialize guidance`);
+    assert.match(text, /doc:space:<space>:memory/, `${doc}: missing Space memory guidance`);
+    assert.match(text, /doc:space:<space>:board/, `${doc}: missing Space board guidance`);
+  }
+});
+
+test('owner guides and landing page cover read-only Schedules and CLI maintenance commands', async () => {
+  const tasks = await readFile(path.join(repoRoot, 'docs/guides/tasks.md'), 'utf8');
+  const zhTasks = await readFile(path.join(repoRoot, 'docs/guides/zh/tasks.md'), 'utf8');
+  assert.match(tasks, /Web UI only monitors standalone Schedules read-only/);
+  assert.match(zhTasks, /Web UI 只对独立 Schedule 提供只读监控/);
+  assert.match(tasks, /\| `failed` \|/);
+  assert.match(zhTasks, /\| `failed` \|/);
+
+  for (const file of ['docs/guides/operations.md', 'docs/guides/zh/operations.md']) {
+    const text = await readFile(path.join(repoRoot, file), 'utf8');
+    for (const term of ['doctor', 'version', 'search']) {
+      assert.ok(text.includes(term), `${file}: missing ${term}`);
+    }
+  }
+  for (const file of ['docs/guides/backup-and-recovery.md', 'docs/guides/zh/backup-and-recovery.md']) {
+    const text = await readFile(path.join(repoRoot, file), 'utf8');
+    assert.match(text, /prune/);
+    assert.match(text, /restore/);
+  }
+
+  const readme = await readFile(path.join(repoRoot, 'README.md'), 'utf8');
+  const landing = await readFile(path.join(repoRoot, 'site/index.html'), 'utf8');
+  for (const term of ['OAuth 2.1', 'doctor', 'version', 'search', 'prune', 'restore']) {
+    assert.ok(readme.includes(term), `README.md: missing ${term}`);
+    assert.ok(landing.includes(term), `site/index.html: missing ${term}`);
+  }
+  assert.match(readme, /Web UI monitors Schedules read-only/);
+  assert.match(landing, /Space Memory and Board/);
+  assert.match(landing, /Task and Schedule monitor/);
+});
+
 test('every repository Markdown link resolves to an existing file and anchor', async () => {
   const errors = [];
   for (const file of await markdownFiles(repoRoot)) {
