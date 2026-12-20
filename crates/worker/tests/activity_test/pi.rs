@@ -689,6 +689,72 @@ fn pi_native_message_timestamps_map_to_activity_and_missing_times_stay_absent() 
 }
 
 #[test]
+fn pi_lifecycle_boundaries_carry_native_event_timestamps() {
+    let stream = [
+        json!({"type":"agent_start","timestamp":1_000}),
+        json!({"type":"turn_start"}),
+        json!({"type":"message_start","message":{"role":"assistant","content":[],"timestamp":2_000}}),
+        json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"oops"}],"stopReason":"error","timestamp":2_000}}),
+        json!({"type":"turn_end","message":{"role":"assistant","content":[],"stopReason":"error","timestamp":2_500}}),
+        json!({"type":"agent_end","messages":[
+            {"role":"assistant","content":[],"timestamp":3_000},
+            {"role":"assistant","content":[],"timestamp":3_500}
+        ]}),
+        json!({"type":"agent_settled","aborted":false,"timestampMs":4_000}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Pi, &stream);
+    let lifecycle = |scope, phase| {
+        events
+            .iter()
+            .find(|event| {
+                matches!(
+                    &event.data,
+                    p::ActivityData::Lifecycle(data)
+                        if data.scope == scope && data.phase == phase
+                )
+            })
+            .expect("lifecycle event")
+            .timestamp_ms
+    };
+    assert_eq!(
+        lifecycle(p::LifecycleScope::Agent, p::LifecyclePhase::Start),
+        Some(1_000),
+        "top-level native timestamp is preserved"
+    );
+    assert_eq!(
+        lifecycle(p::LifecycleScope::Turn, p::LifecyclePhase::End),
+        Some(2_500),
+        "turn_end uses its nested message timestamp"
+    );
+    assert_eq!(
+        lifecycle(p::LifecycleScope::Agent, p::LifecyclePhase::End),
+        Some(3_500),
+        "agent_end uses the last timestamped native message snapshot"
+    );
+    assert_eq!(
+        lifecycle(p::LifecycleScope::Agent, p::LifecyclePhase::Settled),
+        Some(4_000),
+        "top-level timestampMs on agent_settled is preserved"
+    );
+
+    let untimed = [
+        json!({"type":"agent_start"}),
+        json!({"type":"agent_end","messages":[]}),
+        json!({"type":"agent_settled","aborted":false}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Pi, &untimed);
+    assert!(events.iter().all(|event| event.timestamp_ms.is_none()));
+}
+
+#[test]
 fn pi_completion_only_without_duration_does_not_fabricate_zero() {
     let stream = [
         json!({"type":"tool_execution_end","toolCallId":"b1","toolName":"bash",

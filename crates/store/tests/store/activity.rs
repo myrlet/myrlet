@@ -764,6 +764,148 @@ async fn activity_receipt_survives_reopen_and_historical_unknown_receipts_stay_u
 }
 
 #[tokio::test]
+async fn oversized_reasoning_text_is_bounded_before_payload_json_persistence() {
+    let home = tempfile::tempdir().unwrap();
+    let database = home.path().join("hub/hub.sqlite");
+    let store = HubStore::open(&database).unwrap();
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("bounded-reasoning"), "bounded-reasoning").await;
+
+    let oversized = format!("HEAD{}TAIL", "x".repeat(20 * 1024));
+    let mut item = ActivityItem::new(
+        0,
+        ActivityData::Reasoning(ReasoningData {
+            status: ActivityStatus::Completed,
+            text: Some(oversized.clone()),
+            display_summary: Some("plan".into()),
+            duration_ms: Some(12),
+            estimated_tokens: Some(40),
+        }),
+    );
+    item.round_number = Some(1);
+    let receipt = store
+        .record_activity(
+            worker(),
+            record.id.clone(),
+            activity(vec![item.clone()]),
+            T0,
+        )
+        .await
+        .unwrap();
+    assert!(receipt.0.changed);
+    assert_eq!(receipt.0.stored, 1);
+
+    let (length, payload) = persisted_payload(&database, record.id.as_str(), 0);
+    assert!(
+        length <= 8 * 1024,
+        "persisted reasoning payload is {length} bytes"
+    );
+    let stored: ActivityItem = serde_json::from_str(&payload).unwrap();
+    assert_eq!(stored.round_number, Some(1));
+    let ActivityData::Reasoning(data) = &stored.data else {
+        panic!("stored reasoning item");
+    };
+    let preview = data.text.as_deref().expect("bounded reasoning text");
+    assert!(preview.len() <= protocol::MAX_REASONING_TEXT_BYTES);
+    assert!(preview.starts_with("HEAD"));
+    assert!(preview.ends_with("TAIL"));
+    assert_eq!(
+        preview.matches("\n... [truncated ").count(),
+        1,
+        "{preview:?}"
+    );
+    assert_eq!(data.display_summary.as_deref(), Some("plan"));
+
+    // The read path returns the same bounded item, and replaying the raw oversized item is a
+    // no-op rather than re-marking or rewriting the row.
+    let page = store
+        .task_activity(record.id.clone(), None, 10)
+        .await
+        .unwrap();
+    let ActivityData::Reasoning(page_data) = &page.items[0].data else {
+        panic!("read reasoning item");
+    };
+    assert_eq!(page_data.text, data.text);
+    let replay = store
+        .record_activity(worker(), record.id.clone(), activity(vec![item]), T0 + 1)
+        .await
+        .unwrap();
+    assert!(!replay.0.changed, "bounded replay is a no-op");
+
+    // Multi-byte text remains valid UTF-8 and JSON escaping still respects the 8 KiB bound.
+    let multibyte = format!("HEAD{}TAIL", "汉字🙂\u{1b}".repeat(2_500));
+    let multibyte_item = ActivityItem::new(
+        1,
+        ActivityData::Reasoning(ReasoningData {
+            status: ActivityStatus::Completed,
+            text: Some(multibyte),
+            display_summary: None,
+            duration_ms: None,
+            estimated_tokens: None,
+        }),
+    );
+    store
+        .record_activity(
+            worker(),
+            record.id.clone(),
+            activity(vec![multibyte_item]),
+            T0 + 2,
+        )
+        .await
+        .unwrap();
+    let (length, payload) = persisted_payload(&database, record.id.as_str(), 1);
+    assert!(
+        length <= 8 * 1024,
+        "escaped multibyte payload is {length} bytes"
+    );
+    let stored: ActivityItem = serde_json::from_str(&payload).unwrap();
+    let ActivityData::Reasoning(data) = &stored.data else {
+        panic!("stored multibyte reasoning item");
+    };
+    let preview = data.text.as_deref().expect("multibyte preview");
+    assert!(preview.len() <= protocol::MAX_REASONING_TEXT_BYTES);
+    assert!(preview.starts_with("HEAD"));
+    assert!(preview.ends_with("TAIL"));
+    assert_eq!(
+        preview.matches("\n... [truncated ").count(),
+        1,
+        "{preview:?}"
+    );
+
+    // Non-text fields alone can exceed the budget: store the canonical omitted placeholder
+    // while preserving the immutable Round attribution and original encoded size.
+    let mut over = ActivityItem::new(
+        2,
+        ActivityData::Reasoning(ReasoningData {
+            status: ActivityStatus::Completed,
+            text: Some("short".into()),
+            display_summary: Some("S".repeat(12 * 1024)),
+            duration_ms: None,
+            estimated_tokens: None,
+        }),
+    );
+    over.round_number = Some(2);
+    let original_payload_bytes = serde_json::to_string(&over).unwrap().len() as u64;
+    store
+        .record_activity(worker(), record.id.clone(), activity(vec![over]), T0 + 3)
+        .await
+        .unwrap();
+    let (length, payload) = persisted_payload(&database, record.id.as_str(), 2);
+    assert!(
+        length <= 8 * 1024,
+        "omitted reasoning payload is {length} bytes"
+    );
+    let stored: ActivityItem = serde_json::from_str(&payload).unwrap();
+    assert_eq!(
+        stored.data,
+        ActivityData::Omitted(protocol::OmittedData {
+            omitted_bytes: original_payload_bytes,
+        })
+    );
+    assert_eq!(stored.round_number, Some(2));
+}
+
+#[tokio::test]
 async fn oversized_tool_output_is_bounded_before_payload_json_persistence() {
     let home = tempfile::tempdir().unwrap();
     let database = home.path().join("hub/hub.sqlite");

@@ -571,6 +571,81 @@ fn tool_output_preview_bounds_a_100kb_output() {
 }
 
 #[test]
+fn reasoning_text_preview_is_utf8_safe_head_and_tail_bounded() {
+    let mut small = ReasoningData {
+        status: ActivityStatus::Completed,
+        text: Some("short reasoning".into()),
+        display_summary: None,
+        duration_ms: None,
+        estimated_tokens: None,
+    };
+    small.bound_text();
+    assert_eq!(small.text.as_deref(), Some("short reasoning"));
+
+    for (label, original) in [
+        (
+            "ascii",
+            format!("HEAD{}TAIL", "x".repeat(MAX_REASONING_TEXT_BYTES + 2048)),
+        ),
+        ("multibyte", format!("HEAD{}TAIL", "汉字🙂".repeat(2_000))),
+    ] {
+        let original_len = original.len() as u64;
+        let mut data = ReasoningData {
+            status: ActivityStatus::Completed,
+            text: Some(original),
+            display_summary: None,
+            duration_ms: None,
+            estimated_tokens: None,
+        };
+        data.bound_text();
+        let preview = data.text.as_deref().expect("bounded reasoning text");
+        assert!(
+            preview.len() <= MAX_REASONING_TEXT_BYTES,
+            "{label}: {} bytes",
+            preview.len()
+        );
+        assert!(preview.starts_with("HEAD"), "{label}: {preview:?}");
+        assert!(preview.ends_with("TAIL"), "{label}: {preview:?}");
+        let marker_at = preview
+            .find("\n... [truncated ")
+            .unwrap_or_else(|| panic!("{label}: missing marker in {preview:?}"));
+        let marker = "\n... [truncated ";
+        let suffix = " bytes] ...\n";
+        let after = &preview[marker_at + marker.len()..];
+        let count_end = after
+            .find(suffix)
+            .unwrap_or_else(|| panic!("{label}: malformed marker in {preview:?}"));
+        let omitted: u64 = after[..count_end].parse().expect("omitted byte count");
+        let tail_start = marker_at + marker.len() + count_end + suffix.len();
+        let retained = (marker_at + (preview.len() - tail_start)) as u64;
+        assert_eq!(
+            omitted,
+            original_len - retained,
+            "{label}: omitted bytes must match dropped source"
+        );
+        assert_eq!(
+            preview.matches("\n... [truncated ").count(),
+            1,
+            "{label}: one marker only"
+        );
+
+        let once = data.clone();
+        data.bound_text();
+        assert_eq!(data, once, "{label}: bounding is idempotent");
+
+        assert!(data.fit_text(256), "{label}: refit to a smaller budget");
+        let fitted = data.text.as_deref().expect("fitted reasoning text");
+        assert!(fitted.len() <= 256, "{label}: {}", fitted.len());
+        assert!(fitted.starts_with("HEAD"), "{label}: {fitted:?}");
+        assert!(fitted.ends_with("TAIL"), "{label}: {fitted:?}");
+        assert_eq!(fitted.matches("\n... [truncated ").count(), 1);
+        let once = data.clone();
+        assert!(data.fit_text(256));
+        assert_eq!(data, once);
+    }
+}
+
+#[test]
 fn plain_per_step_lifecycle_boundaries_are_distinguished_from_substantive_ones() {
     let lifecycle = |scope, phase, stop_reason: Option<&str>, aborted, will_retry| LifecycleData {
         scope,

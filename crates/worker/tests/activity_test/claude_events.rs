@@ -143,37 +143,38 @@ fn claude_projects_non_redacted_thinking_text_and_ignores_redacted_blocks() {
 
 #[test]
 fn claude_thinking_text_is_bounded_with_an_explicit_truncation_marker() {
-    const LIMIT: usize = 64 * 1024;
-    let oversized = format!("{}{}", "x".repeat(LIMIT), "overflow");
-    let stream = json!({"type":"assistant","message":{"content":[{
-        "type":"thinking","thinking":oversized
-    }]},"uuid":"u1"})
-    .to_string();
-    let (events, _) = parse(execution::HarnessKind::Claude, &stream);
-    let reasoning = events
-        .into_iter()
-        .find(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
-        .expect("a reasoning item");
-    match &reasoning.data {
-        p::ActivityData::Reasoning(data) => {
-            let text = data.text.as_deref().expect("bounded thinking text");
-            assert!(
-                text.len() <= LIMIT,
-                "the stored field respects the 64 KiB bound"
-            );
-            let marker_start = text.rfind("…[truncated ").expect("an explicit marker");
-            let kept = &text[..marker_start];
-            assert!(
-                kept.chars().all(|character| character == 'x'),
-                "keeps a prefix of the emitted text"
-            );
-            let omitted = oversized.len() - kept.len();
-            assert!(
-                text.ends_with(&format!("…[truncated {omitted} bytes]")),
-                "{text:?}"
-            );
+    const LIMIT: usize = 8 * 1024;
+    assert_eq!(LIMIT, p::MAX_REASONING_TEXT_BYTES);
+    for (label, oversized) in [
+        ("ascii", format!("HEAD{}TAIL", "x".repeat(LIMIT + 4096))),
+        ("multibyte", format!("HEAD{}TAIL", "汉字🙂".repeat(2_000))),
+    ] {
+        let stream = json!({"type":"assistant","message":{"content":[{
+            "type":"thinking","thinking":oversized
+        }]},"uuid":"u1"})
+        .to_string();
+        let (events, _) = parse(execution::HarnessKind::Claude, &stream);
+        let reasoning = events
+            .into_iter()
+            .find(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
+            .expect("a reasoning item");
+        match &reasoning.data {
+            p::ActivityData::Reasoning(data) => {
+                let text = data.text.as_deref().expect("bounded thinking text");
+                assert!(
+                    text.len() <= LIMIT,
+                    "{label}: the stored field respects the 8 KiB bound"
+                );
+                assert!(text.starts_with("HEAD"), "{label}: {text:?}");
+                assert!(text.ends_with("TAIL"), "{label}: {text:?}");
+                assert_eq!(
+                    text.matches("\n... [truncated ").count(),
+                    1,
+                    "{label}: one explicit marker"
+                );
+            }
+            _ => unreachable!(),
         }
-        _ => unreachable!(),
     }
 }
 
@@ -338,6 +339,25 @@ fn claude_control_exchanges_never_become_activity() {
     let (events, facts) = parse(execution::HarnessKind::Claude, &stream);
     super::shared::assert_no_control_activity(&events);
     assert!(events.is_empty(), "no Activity from protocol records");
+    assert_eq!(facts, execution::RunFacts::default());
+}
+
+#[test]
+fn claude_vcs_state_changed_is_ignored_as_metadata() {
+    let stream = [
+        json!({"type": "system", "subtype": "vcs_state_changed", "state": "clean",
+               "branch": "feature"}),
+        json!({"type": "system", "subtype": "vcs_state_changed", "state": "dirty"}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, facts) = parse(execution::HarnessKind::Claude, &stream);
+    assert!(
+        events.is_empty(),
+        "vcs_state_changed must not produce Activity: {events:?}"
+    );
     assert_eq!(facts, execution::RunFacts::default());
 }
 
