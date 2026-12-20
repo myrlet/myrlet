@@ -224,7 +224,7 @@ fn initialize(params: Option<&Value>) -> Result<Value, (i64, String)> {
         "protocolVersion": protocol_version,
         "capabilities": { "tools": { "listChanged": false } },
         "serverInfo": { "name": "myrlet-hub", "version": env!("CARGO_PKG_VERSION") },
-        "instructions": "Use myrlet_* tools to coordinate Tasks, Space Chat, the Inbox, coordinator Documents, attention waits, stats, Workers, and Roles. The Hub executes these tools in-process under the configured mcp.mode."
+        "instructions": "Use myrlet_* tools to coordinate Tasks, Space Chat, the Inbox, coordinator Documents, attention waits, stats, Workers, and Roles. The Hub executes these tools in-process under the configured mcp.mode. Before submitting tasks or coordinating in a Space, read doc:space:<space>:memory (standing operating contract) and doc:space:<space>:board (live state)."
     }))
 }
 
