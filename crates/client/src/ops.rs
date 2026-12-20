@@ -14,7 +14,7 @@ use tokio::io::AsyncWriteExt;
 
 use crate::error::ClientError;
 use crate::stream::EventStream;
-use crate::transport;
+use crate::transport::{self, PublicProbe};
 use crate::wire::encode_json;
 
 /// Authenticated Hub client. `Debug` never reveals the bearer credential.
@@ -77,6 +77,19 @@ impl Client {
             latency_ms: probe.latency_ms,
             server_time_ms: probe.server_time_ms,
         })
+    }
+
+    /// Unauthenticated GET probe for one path appended to the validated base URL.
+    ///
+    /// `timeout` bounds the whole request and any successful response body, which is
+    /// capped at 64 KiB. No bearer credential is attached.
+    pub async fn public_probe(
+        &self,
+        path: &str,
+        timeout: std::time::Duration,
+    ) -> Result<PublicProbe, ClientError> {
+        let url = format!("{}{path}", self.base_url);
+        transport::public_probe(&self.http, &url, timeout).await
     }
 
     /// Consistent cluster read (`GET /v1/snapshot`).
@@ -498,10 +511,34 @@ fn encode_query_value(value: &str) -> String {
     url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
 }
 
+/// Require an absolute `http(s)` URL with no credentials, query, or fragment; trim a trailing `/`.
+pub fn normalize_http_url(raw: &str) -> Result<String, ClientError> {
+    normalize_http_url_with(raw, "expected an absolute HTTP(S) URL")
+}
+
+/// Validate an absolute `http(s)` URL with a host and no embedded credentials.
+pub fn validate_http_url(raw: &str) -> Result<String, ClientError> {
+    let parsed = url::Url::parse(raw.trim())
+        .map_err(|_| ClientError::InvalidUrl("expected an absolute HTTP(S) URL".to_string()))?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err(ClientError::InvalidUrl(
+            "expected an absolute HTTP(S) URL".to_string(),
+        ));
+    }
+    Ok(parsed.to_string())
+}
+
 /// Require an absolute `http(s)` Hub URL with no query or fragment; trailing `/` is trimmed.
 fn normalize_base_url(raw: &str) -> Result<String, ClientError> {
-    let parsed = url::Url::parse(raw)
-        .map_err(|_| ClientError::InvalidUrl("expected an HTTP(S) Hub URL".into()))?;
+    normalize_http_url_with(raw, "expected an HTTP(S) Hub URL")
+}
+
+fn normalize_http_url_with(raw: &str, message: &str) -> Result<String, ClientError> {
+    let parsed = url::Url::parse(raw).map_err(|_| ClientError::InvalidUrl(message.to_string()))?;
     let absolute = matches!(parsed.scheme(), "http" | "https") && parsed.host().is_some();
     if !absolute
         || !parsed.username().is_empty()
@@ -509,9 +546,7 @@ fn normalize_base_url(raw: &str) -> Result<String, ClientError> {
         || parsed.query().is_some()
         || parsed.fragment().is_some()
     {
-        return Err(ClientError::InvalidUrl(
-            "expected an HTTP(S) Hub URL".into(),
-        ));
+        return Err(ClientError::InvalidUrl(message.to_string()));
     }
     Ok(parsed.as_str().trim_end_matches('/').to_string())
 }

@@ -2,17 +2,20 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use client::{Client, ClientError};
+use client::{normalize_http_url, validate_http_url, Client, ClientError};
 use execution::WorkerConfig;
 use protocol::{load_worker_credentials, MyrletHome};
+use serde_json::Value;
 
 use super::credential::{CredentialMode, SelectedCredential};
 use super::Env;
 use crate::output::doctor::{
     AuthCheck, CheckStatus, ClockCheck, DoctorCheck, DoctorReport, ExecutorCheck,
-    HomePermissionsCheck, HubCheck, PathCheck, WorkerConfigCheck,
+    HomePermissionsCheck, HubCheck, LocalDataCheck, PathCheck, RemoteMcpOAuthCheck,
+    WorkerConfigCheck,
 };
 use crate::CliError;
 
@@ -22,14 +25,26 @@ use crate::CliError;
 /// second-boundary quantization and network latency.
 const CLOCK_SKEW_TOLERANCE_MS: i64 = 60_000;
 
+/// Warn when `hub.sqlite-wal` grows beyond this size.
+const SQLITE_WAL_WARN_BYTES: u64 = 64 * 1024 * 1024;
+/// Warn when the filesystem holding `MYRLET_HOME` has less than this much free space.
+const LOW_DISK_FREE_BYTES: u64 = 512 * 1024 * 1024;
+/// Also warn when less than this percentage of the filesystem remains available.
+const LOW_DISK_FREE_PERCENT: u64 = 5;
+
+const REMOTE_MCP_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+const MCP_PROTECTED_RESOURCE_PATH: &str = "/.well-known/oauth-protected-resource";
+const OIDC_DISCOVERY_PATH: &str = "/.well-known/openid-configuration";
+
 pub(super) async fn execute<W: Write>(
     env: &Env<'_>,
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
     let (hub_url, hub_check, clock_check) = hub_checks(env).await;
+    let remote_mcp_check = remote_mcp_oauth_check(env).await;
     let auth_check = auth_check(env).await;
-    let (home_check, worker_config_check) = local_checks(env);
+    let (home_check, worker_config_check, local_data_check) = local_checks(env);
     let report = DoctorReport::new(
         hub_url,
         vec![
@@ -38,6 +53,8 @@ pub(super) async fn execute<W: Write>(
             clock_check,
             worker_config_check,
             home_check,
+            local_data_check,
+            remote_mcp_check,
         ],
     );
     crate::output::doctor::render(stdout, &report, json)
@@ -171,6 +188,207 @@ fn clock_check(
             tolerance_ms: Some(CLOCK_SKEW_TOLERANCE_MS),
         },
     )
+}
+
+/// Probe the Hub's RFC 9728 metadata and the issuer's OIDC discovery document with short,
+/// bounded unauthenticated requests.
+async fn remote_mcp_oauth_check(env: &Env<'_>) -> DoctorCheck {
+    let origin = match super::credential::configured_origin(env.hub_url) {
+        Ok(origin) => origin,
+        Err(error) => {
+            return DoctorCheck::remote_mcp_oauth(
+                CheckStatus::Skipped,
+                format!("Remote MCP OAuth probe skipped: {}", cli_message(error)),
+                empty_remote_mcp_data(),
+            );
+        }
+    };
+    let ca_file = env.hub_ca_file.map(Path::new);
+    let client = match Client::new_with_ca(&origin, "", ca_file) {
+        Ok(client) => client,
+        Err(error) => {
+            return DoctorCheck::remote_mcp_oauth(
+                CheckStatus::Fail,
+                format!(
+                    "could not prepare Remote MCP OAuth probe: {}",
+                    super::client_error_message(&error)
+                ),
+                empty_remote_mcp_data(),
+            );
+        }
+    };
+    let probe = match client
+        .public_probe(MCP_PROTECTED_RESOURCE_PATH, REMOTE_MCP_PROBE_TIMEOUT)
+        .await
+    {
+        Ok(probe) => probe,
+        Err(error) => {
+            return DoctorCheck::remote_mcp_oauth(
+                CheckStatus::Fail,
+                format!(
+                    "Remote MCP OAuth metadata probe failed: {}",
+                    super::client_error_message(&error)
+                ),
+                empty_remote_mcp_data(),
+            );
+        }
+    };
+    if probe.status == 404 {
+        return DoctorCheck::remote_mcp_oauth(
+            CheckStatus::Skipped,
+            "Remote MCP disabled",
+            RemoteMcpOAuthCheck {
+                protected_resource_status: Some(probe.status),
+                issuer: None,
+                discovery_status: None,
+                jwks_uri: None,
+            },
+        );
+    }
+    if probe.status != 200 {
+        return DoctorCheck::remote_mcp_oauth(
+            CheckStatus::Fail,
+            format!("Remote MCP OAuth metadata returned HTTP {}", probe.status),
+            RemoteMcpOAuthCheck {
+                protected_resource_status: Some(probe.status),
+                issuer: None,
+                discovery_status: None,
+                jwks_uri: None,
+            },
+        );
+    }
+    let issuer = match authorization_server(&probe.body) {
+        Ok(issuer) => issuer,
+        Err(reason) => {
+            return DoctorCheck::remote_mcp_oauth(
+                CheckStatus::Fail,
+                format!("Remote MCP OAuth metadata is invalid: {reason}"),
+                RemoteMcpOAuthCheck {
+                    protected_resource_status: Some(probe.status),
+                    issuer: None,
+                    discovery_status: None,
+                    jwks_uri: None,
+                },
+            );
+        }
+    };
+    let issuer_client = match Client::new_with_ca(&issuer, "", ca_file) {
+        Ok(client) => client,
+        Err(_) => {
+            return DoctorCheck::remote_mcp_oauth(
+                CheckStatus::Fail,
+                "Remote MCP OAuth metadata is invalid: authorization_servers contains an invalid HTTP(S) URL",
+                RemoteMcpOAuthCheck {
+                    protected_resource_status: Some(probe.status),
+                    issuer: Some(issuer),
+                    discovery_status: None,
+                    jwks_uri: None,
+                },
+            );
+        }
+    };
+    let discovery = match issuer_client
+        .public_probe(OIDC_DISCOVERY_PATH, REMOTE_MCP_PROBE_TIMEOUT)
+        .await
+    {
+        Ok(discovery) => discovery,
+        Err(error) => {
+            return DoctorCheck::remote_mcp_oauth(
+                CheckStatus::Fail,
+                format!(
+                    "Remote MCP OAuth issuer discovery failed: {}",
+                    super::client_error_message(&error)
+                ),
+                RemoteMcpOAuthCheck {
+                    protected_resource_status: Some(probe.status),
+                    issuer: Some(issuer),
+                    discovery_status: None,
+                    jwks_uri: None,
+                },
+            );
+        }
+    };
+    if discovery.status != 200 {
+        return DoctorCheck::remote_mcp_oauth(
+            CheckStatus::Fail,
+            format!(
+                "Remote MCP OAuth issuer discovery returned HTTP {}",
+                discovery.status
+            ),
+            RemoteMcpOAuthCheck {
+                protected_resource_status: Some(probe.status),
+                issuer: Some(issuer),
+                discovery_status: Some(discovery.status),
+                jwks_uri: None,
+            },
+        );
+    }
+    let jwks_uri = match oidc_jwks_uri(&discovery.body) {
+        Ok(jwks_uri) => jwks_uri,
+        Err(reason) => {
+            return DoctorCheck::remote_mcp_oauth(
+                CheckStatus::Fail,
+                format!("Remote MCP OAuth issuer discovery is invalid: {reason}"),
+                RemoteMcpOAuthCheck {
+                    protected_resource_status: Some(probe.status),
+                    issuer: Some(issuer),
+                    discovery_status: Some(discovery.status),
+                    jwks_uri: None,
+                },
+            );
+        }
+    };
+    DoctorCheck::remote_mcp_oauth(
+        CheckStatus::Ok,
+        "Remote MCP OAuth metadata is reachable and OIDC discovery provides jwks_uri",
+        RemoteMcpOAuthCheck {
+            protected_resource_status: Some(probe.status),
+            issuer: Some(issuer),
+            discovery_status: Some(discovery.status),
+            jwks_uri: Some(jwks_uri),
+        },
+    )
+}
+
+fn empty_remote_mcp_data() -> RemoteMcpOAuthCheck {
+    RemoteMcpOAuthCheck {
+        protected_resource_status: None,
+        issuer: None,
+        discovery_status: None,
+        jwks_uri: None,
+    }
+}
+
+fn authorization_server(body: &[u8]) -> Result<String, &'static str> {
+    let document: Value = serde_json::from_slice(body)
+        .map_err(|_| "the protected-resource document is not valid JSON")?;
+    let servers = document
+        .get("authorization_servers")
+        .ok_or("authorization_servers is missing")?
+        .as_array()
+        .filter(|servers| !servers.is_empty())
+        .ok_or("authorization_servers must be a non-empty array")?;
+    let mut first = None;
+    for server in servers {
+        let raw = server
+            .as_str()
+            .ok_or("authorization_servers must contain only URL strings")?;
+        let normalized = normalize_http_url(raw)
+            .map_err(|_| "authorization_servers contains an invalid HTTP(S) URL")?;
+        first.get_or_insert(normalized);
+    }
+    first.ok_or("authorization_servers must be a non-empty array")
+}
+
+fn oidc_jwks_uri(body: &[u8]) -> Result<String, &'static str> {
+    let document: Value = serde_json::from_slice(body)
+        .map_err(|_| "the OIDC discovery document is not valid JSON")?;
+    let raw = document
+        .get("jwks_uri")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or("jwks_uri is missing")?;
+    validate_http_url(raw).map_err(|_| "jwks_uri is not an absolute HTTP(S) URL")
 }
 
 /// Validate the selected credential with one read-only owner-gated Hub request.
@@ -366,7 +584,7 @@ fn credential_source_hint(env: &Env<'_>, mode: CredentialMode) -> String {
     "none".to_string()
 }
 
-fn local_checks(env: &Env<'_>) -> (DoctorCheck, DoctorCheck) {
+fn local_checks(env: &Env<'_>) -> (DoctorCheck, DoctorCheck, DoctorCheck) {
     let Some(raw_home) = env.home else {
         return (
             DoctorCheck::home_permissions(
@@ -385,6 +603,11 @@ fn local_checks(env: &Env<'_>) -> (DoctorCheck, DoctorCheck) {
                     path: None,
                     executors: Vec::new(),
                 },
+            ),
+            DoctorCheck::local_data(
+                CheckStatus::Skipped,
+                "MYRLET_HOME is not set",
+                empty_local_data(),
             ),
         );
     };
@@ -410,10 +633,19 @@ fn local_checks(env: &Env<'_>) -> (DoctorCheck, DoctorCheck) {
                         executors: Vec::new(),
                     },
                 ),
+                DoctorCheck::local_data(
+                    CheckStatus::Skipped,
+                    format!("MYRLET_HOME is invalid: {message}"),
+                    empty_local_data(),
+                ),
             );
         }
     };
-    (inspect_home(&home), inspect_worker_config(&home))
+    (
+        inspect_home(&home),
+        inspect_worker_config(&home),
+        inspect_local_data(&home),
+    )
 }
 
 fn inspect_home(home: &MyrletHome) -> DoctorCheck {
@@ -449,6 +681,291 @@ fn inspect_home(home: &MyrletHome) -> DoctorCheck {
             entries,
         },
     )
+}
+
+fn inspect_local_data(home: &MyrletHome) -> DoctorCheck {
+    let home_path = home.root().display().to_string();
+    let hub_dir = home
+        .hub_database()
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| home.root().join("hub"));
+    let hub_data = match directory_size(&hub_dir) {
+        Ok(size) => size,
+        Err(reason) => return failed_local_data(home_path, reason),
+    };
+    let worker_data = match directory_size(&home.worker_tasks_dir()) {
+        Ok(size) => size,
+        Err(reason) => return failed_local_data(home_path, reason),
+    };
+    let database_path = home.hub_database();
+    let database_bytes = match file_size_if_present(&database_path) {
+        Ok(size) => size,
+        Err(reason) => return failed_local_data(home_path, reason),
+    };
+    let wal_bytes = if database_bytes.is_some() {
+        match file_size_if_present(&sidecar_path(&database_path, "-wal")) {
+            Ok(size) => Some(size.unwrap_or(0)),
+            Err(reason) => return failed_local_data(home_path, reason),
+        }
+    } else {
+        None
+    };
+    let data_bytes = hub_data
+        .unwrap_or(0)
+        .saturating_add(worker_data.unwrap_or(0));
+    if database_bytes.is_none() && data_bytes == 0 {
+        return DoctorCheck::local_data(
+            CheckStatus::Skipped,
+            "no local Hub database or Worker task data under MYRLET_HOME",
+            LocalDataCheck {
+                path: Some(home_path),
+                hub_data_bytes: hub_data,
+                worker_data_bytes: worker_data,
+                data_bytes: None,
+                database_bytes: None,
+                wal_bytes: None,
+                wal_threshold_bytes: None,
+                free_disk_bytes: None,
+                total_disk_bytes: None,
+            },
+        );
+    }
+
+    let (total_disk_bytes, free_disk_bytes) = disk_capacity(home.root());
+    let mut issues = Vec::new();
+    if wal_bytes.is_some_and(wal_exceeds_threshold) {
+        issues.push(format!(
+            "SQLite WAL exceeds {} threshold",
+            format_bytes(SQLITE_WAL_WARN_BYTES)
+        ));
+    }
+    if disk_is_critically_low(free_disk_bytes, total_disk_bytes) {
+        issues.push("free disk space is critically low".to_string());
+    }
+    let status = if issues.is_empty() {
+        CheckStatus::Ok
+    } else {
+        CheckStatus::Warn
+    };
+
+    let mut breakdown = Vec::new();
+    if let Some(bytes) = hub_data {
+        breakdown.push(format!("Hub {}", format_bytes(bytes)));
+    }
+    if let Some(bytes) = worker_data {
+        breakdown.push(format!("Worker {}", format_bytes(bytes)));
+    }
+    let breakdown = if breakdown.is_empty() {
+        "no local data directories".to_string()
+    } else {
+        breakdown.join(", ")
+    };
+    let mut detail = format!("local data uses {} ({breakdown})", format_bytes(data_bytes));
+    match database_bytes {
+        Some(database_bytes) => detail.push_str(&format!(
+            "; hub.sqlite is {}, WAL is {}",
+            format_bytes(database_bytes),
+            format_bytes(wal_bytes.unwrap_or(0))
+        )),
+        None => detail.push_str("; no local Hub database, so SQLite/WAL size was skipped"),
+    }
+    if let Some(free) = free_disk_bytes {
+        match total_disk_bytes {
+            Some(total) => detail.push_str(&format!(
+                "; disk free is {} of {}",
+                format_bytes(free),
+                format_bytes(total)
+            )),
+            None => detail.push_str(&format!("; disk free is {}", format_bytes(free))),
+        }
+    }
+    if !issues.is_empty() {
+        detail.push_str(&format!("; {}", issues.join("; ")));
+    }
+
+    DoctorCheck::local_data(
+        status,
+        detail,
+        LocalDataCheck {
+            path: Some(home_path),
+            hub_data_bytes: hub_data,
+            worker_data_bytes: worker_data,
+            data_bytes: Some(data_bytes),
+            database_bytes,
+            wal_bytes,
+            wal_threshold_bytes: database_bytes.map(|_| SQLITE_WAL_WARN_BYTES),
+            free_disk_bytes,
+            total_disk_bytes,
+        },
+    )
+}
+
+fn empty_local_data() -> LocalDataCheck {
+    LocalDataCheck {
+        path: None,
+        hub_data_bytes: None,
+        worker_data_bytes: None,
+        data_bytes: None,
+        database_bytes: None,
+        wal_bytes: None,
+        wal_threshold_bytes: None,
+        free_disk_bytes: None,
+        total_disk_bytes: None,
+    }
+}
+
+fn failed_local_data(home_path: String, detail: String) -> DoctorCheck {
+    DoctorCheck::local_data(
+        CheckStatus::Fail,
+        detail,
+        LocalDataCheck {
+            path: Some(home_path),
+            ..empty_local_data()
+        },
+    )
+}
+
+fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+fn directory_size(path: &Path) -> Result<Option<u64>, String> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("could not inspect {}: {error}", path.display())),
+    };
+    if metadata.file_type().is_symlink() {
+        return Err(format!("refusing to traverse symlink {}", path.display()));
+    }
+    if metadata.is_file() {
+        return Ok(Some(metadata.len()));
+    }
+    if !metadata.is_dir() {
+        return Ok(Some(0));
+    }
+
+    let mut total = 0u64;
+    let mut pending = vec![path.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let entries = fs::read_dir(&dir)
+            .map_err(|error| format!("could not read {}: {error}", dir.display()))?;
+        for entry in entries {
+            let entry =
+                entry.map_err(|error| format!("could not read {}: {error}", dir.display()))?;
+            let child = entry.path();
+            let metadata = fs::symlink_metadata(&child)
+                .map_err(|error| format!("could not inspect {}: {error}", child.display()))?;
+            if metadata.file_type().is_symlink() {
+                return Err(format!("refusing to traverse symlink {}", child.display()));
+            }
+            if metadata.is_dir() {
+                pending.push(child);
+            } else if metadata.is_file() {
+                total = total.saturating_add(metadata.len());
+            }
+        }
+    }
+    Ok(Some(total))
+}
+
+fn file_size_if_present(path: &Path) -> Result<Option<u64>, String> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            Err(format!("refusing to inspect symlink {}", path.display()))
+        }
+        Ok(metadata) if metadata.is_file() => Ok(Some(metadata.len())),
+        Ok(_) => Err(format!("{} is not a regular file", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("could not inspect {}: {error}", path.display())),
+    }
+}
+
+fn wal_exceeds_threshold(wal_bytes: u64) -> bool {
+    wal_bytes > SQLITE_WAL_WARN_BYTES
+}
+
+fn disk_is_critically_low(free_bytes: Option<u64>, total_bytes: Option<u64>) -> bool {
+    let Some(free_bytes) = free_bytes else {
+        return false;
+    };
+    if free_bytes < LOW_DISK_FREE_BYTES {
+        return true;
+    }
+    total_bytes.is_some_and(|total_bytes| {
+        total_bytes > 0
+            && free_bytes.saturating_mul(100) < total_bytes.saturating_mul(LOW_DISK_FREE_PERCENT)
+    })
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const UNITS: [(&str, u64); 4] = [
+        ("TiB", 1 << 40),
+        ("GiB", 1 << 30),
+        ("MiB", 1 << 20),
+        ("KiB", 1 << 10),
+    ];
+    for (unit, size) in UNITS {
+        if bytes >= size {
+            let value = bytes as f64 / size as f64;
+            return if value >= 10.0 {
+                format!("{value:.0} {unit}")
+            } else {
+                format!("{value:.1} {unit}")
+            };
+        }
+    }
+    format!("{bytes} B")
+}
+
+#[cfg(target_os = "linux")]
+fn disk_capacity(path: &Path) -> (Option<u64>, Option<u64>) {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
+        return (None, None);
+    };
+    // SAFETY: `statvfs` initializes the structure on success; the pointer is valid for the call.
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `path` is NUL-terminated and `stat` is valid for writes during the call.
+    if unsafe { libc::statvfs(path.as_ptr(), &mut stat) } != 0 {
+        return (None, None);
+    }
+    let block_size = stat.f_frsize as u64;
+    (
+        (stat.f_blocks as u64).checked_mul(block_size),
+        (stat.f_bavail as u64).checked_mul(block_size),
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn disk_capacity(path: &Path) -> (Option<u64>, Option<u64>) {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
+        return (None, None);
+    };
+    // SAFETY: the struct holds only integers and byte arrays, so all-zero bytes are valid.
+    let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `path` is NUL-terminated and `stat` is valid for writes during the call.
+    if unsafe { libc::statfs(path.as_ptr(), &mut stat) } != 0 {
+        return (None, None);
+    }
+    let block_size = u64::from(stat.f_bsize);
+    (
+        stat.f_blocks.checked_mul(block_size),
+        stat.f_bavail.checked_mul(block_size),
+    )
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn disk_capacity(_path: &Path) -> (Option<u64>, Option<u64>) {
+    (None, None)
 }
 
 /// Inspect an optional managed path, omitting only a genuinely absent file. Any other
@@ -715,11 +1232,110 @@ fn cli_message(error: CliError) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::owner_matches;
+    use super::{
+        authorization_server, directory_size, format_bytes, oidc_jwks_uri, owner_matches,
+        wal_exceeds_threshold, LOW_DISK_FREE_BYTES, SQLITE_WAL_WARN_BYTES,
+    };
 
     #[test]
     fn owner_mismatch_is_detected() {
         assert!(owner_matches(1000, 1000));
         assert!(!owner_matches(0, 1000));
+    }
+
+    #[test]
+    fn wal_and_free_disk_thresholds_use_exact_boundaries() {
+        assert!(!wal_exceeds_threshold(SQLITE_WAL_WARN_BYTES));
+        assert!(wal_exceeds_threshold(SQLITE_WAL_WARN_BYTES + 1));
+
+        assert!(super::disk_is_critically_low(
+            Some(LOW_DISK_FREE_BYTES - 1),
+            Some(LOW_DISK_FREE_BYTES * 20)
+        ));
+        assert!(!super::disk_is_critically_low(
+            Some(LOW_DISK_FREE_BYTES),
+            Some(LOW_DISK_FREE_BYTES * 20)
+        ));
+        assert!(super::disk_is_critically_low(
+            Some(LOW_DISK_FREE_BYTES * 2),
+            Some(LOW_DISK_FREE_BYTES * 100)
+        ));
+        assert!(!super::disk_is_critically_low(
+            Some(LOW_DISK_FREE_BYTES * 5),
+            Some(LOW_DISK_FREE_BYTES * 100)
+        ));
+        assert!(!super::disk_is_critically_low(None, Some(10_000)));
+    }
+
+    #[test]
+    fn byte_sizes_are_compact_and_readable() {
+        assert_eq!(format_bytes(0), "0 B");
+        assert_eq!(format_bytes(1023), "1023 B");
+        assert_eq!(format_bytes(1024), "1.0 KiB");
+        assert_eq!(format_bytes(64 * 1024 * 1024), "64 MiB");
+        assert_eq!(format_bytes(512 * 1024 * 1024), "512 MiB");
+    }
+
+    #[test]
+    fn protected_resource_metadata_must_name_valid_authorization_servers() {
+        assert_eq!(
+            authorization_server(
+                br#"{"authorization_servers":["https://id.example.test/tenant/","https://backup.example.test"]}"#
+            ),
+            Ok("https://id.example.test/tenant".to_string())
+        );
+        for invalid in [
+            b"not json".as_slice(),
+            br#"{}"#.as_slice(),
+            br#"{"authorization_servers":[]}"#.as_slice(),
+            br#"{"authorization_servers":"https://id.example.test"}"#.as_slice(),
+            br#"{"authorization_servers":[42]}"#.as_slice(),
+            br#"{"authorization_servers":["ftp://id.example.test"]}"#.as_slice(),
+            br#"{"authorization_servers":["https://user:pass@id.example.test"]}"#.as_slice(),
+            br#"{"authorization_servers":["https://id.example.test?token=secret"]}"#.as_slice(),
+        ] {
+            assert!(authorization_server(invalid).is_err(), "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn oidc_discovery_requires_a_valid_jwks_uri() {
+        assert_eq!(
+            oidc_jwks_uri(br#"{"issuer":"https://id.example.test","jwks_uri":"https://id.example.test/keys.json"}"#),
+            Ok("https://id.example.test/keys.json".to_string())
+        );
+        assert_eq!(
+            oidc_jwks_uri(br#"{"jwks_uri":"https://id.example.test/keys.json?version=1"}"#),
+            Ok("https://id.example.test/keys.json?version=1".to_string())
+        );
+        for invalid in [
+            b"not json".as_slice(),
+            br#"{}"#.as_slice(),
+            br#"{"jwks_uri":""}"#.as_slice(),
+            br#"{"jwks_uri":42}"#.as_slice(),
+            br#"{"jwks_uri":"/keys.json"}"#.as_slice(),
+            br#"{"jwks_uri":"ftp://id.example.test/keys.json"}"#.as_slice(),
+        ] {
+            assert!(oidc_jwks_uri(invalid).is_err(), "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn directory_size_sums_nested_files_without_following_symlinks() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(directory.path().join("nested")).unwrap();
+        std::fs::write(directory.path().join("one.bin"), [1, 2, 3]).unwrap();
+        std::fs::write(directory.path().join("nested/two.bin"), [4, 5]).unwrap();
+        assert_eq!(directory_size(directory.path()).unwrap(), Some(5));
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(
+                directory.path().join("one.bin"),
+                directory.path().join("link.bin"),
+            )
+            .unwrap();
+            assert!(directory_size(directory.path()).is_err());
+        }
     }
 }

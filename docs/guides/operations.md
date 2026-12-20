@@ -17,7 +17,7 @@ A pending Worker can be healthy and connected while claiming nothing. A disconne
 
 ### Run local diagnostics
 
-`myrlet doctor` runs a read-only checkup of the CLI environment, the selected credential's identity and permission tier, Hub `/v1/health` reachability and latency, clock skew against the Hub response `Date` header, local `worker/worker.yaml` validity and Executor executability when present, and `MYRLET_HOME` ownership and permissions across managed paths. It never prints a credential or token.
+`myrlet doctor` runs a read-only checkup of the CLI environment, the selected credential's identity and permission tier, Hub `/v1/health` reachability and latency, clock skew against the Hub response `Date` header, local `worker/worker.yaml` validity and Executor executability when present, `MYRLET_HOME` ownership and permissions across managed paths, local Hub/Worker data usage (including `hub.sqlite` and WAL size when present, with warnings for a WAL above 64 MiB or critically low free disk), and a bounded unauthenticated Remote MCP OAuth reachability probe (`404` is skipped as disabled; otherwise the check validates `authorization_servers` and issuer OIDC discovery for `jwks_uri`). It never prints a credential or token.
 
 ```bash
 myrlet doctor

@@ -138,6 +138,32 @@ impl DoctorCheck {
             data: Some(DoctorDetails::HomePermissions(data)),
         }
     }
+
+    pub fn local_data(
+        status: CheckStatus,
+        detail: impl Into<String>,
+        data: LocalDataCheck,
+    ) -> Self {
+        Self {
+            id: "local-data",
+            status,
+            detail: detail.into(),
+            data: Some(DoctorDetails::LocalData(data)),
+        }
+    }
+
+    pub fn remote_mcp_oauth(
+        status: CheckStatus,
+        detail: impl Into<String>,
+        data: RemoteMcpOAuthCheck,
+    ) -> Self {
+        Self {
+            id: "remote-mcp-oauth",
+            status,
+            detail: detail.into(),
+            data: Some(DoctorDetails::RemoteMcpOAuth(data)),
+        }
+    }
 }
 
 /// Check-specific structured data.
@@ -149,6 +175,8 @@ pub enum DoctorDetails {
     Clock(ClockCheck),
     WorkerConfig(WorkerConfigCheck),
     HomePermissions(HomePermissionsCheck),
+    LocalData(LocalDataCheck),
+    RemoteMcpOAuth(RemoteMcpOAuthCheck),
 }
 
 #[derive(Debug, Serialize)]
@@ -226,6 +254,42 @@ pub struct PathCheck {
     pub status: CheckStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalDataCheck {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hub_data_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worker_data_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub database_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wal_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wal_threshold_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub free_disk_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_disk_bytes: Option<u64>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteMcpOAuthCheck {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub protected_resource_status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issuer: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub discovery_status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jwks_uri: Option<String>,
 }
 
 /// Render the report as one JSON object or a compact human checklist.
