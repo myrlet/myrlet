@@ -70,6 +70,34 @@ pub fn read_result(path: &Path) -> LocalResult {
     }
 }
 
+/// Text represented by a local Result reading, or `None` when no content is present.
+pub fn local_result_text(local: &LocalResult) -> Option<&str> {
+    match local {
+        LocalResult::Content(text) => Some(text),
+        _ => None,
+    }
+}
+
+/// Advisory Markdown feedback: never fatal, never blocks sync or Finish.
+pub fn check_markdown(local: &LocalResult) -> Vec<String> {
+    match local {
+        LocalResult::Unreadable => {
+            vec!["the result file could not be read safely; the Hub copy is preserved".into()]
+        }
+        LocalResult::Absent | LocalResult::Empty => Vec::new(),
+        LocalResult::Content(text) => {
+            let mut warnings = Vec::new();
+            if !text.starts_with('#') {
+                warnings.push("the result does not start with a Markdown heading".into());
+            }
+            if text.lines().count() > 5_000 {
+                warnings.push("the result is unusually long (over 5000 lines)".into());
+            }
+            warnings
+        }
+    }
+}
+
 /// Failure to establish the local Result value.
 #[derive(Debug, thiserror::Error)]
 pub enum LocalResultError {
@@ -99,6 +127,30 @@ fn classify_snapshot(
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn result_check_warns_on_plain_or_oversized_markdown_only_when_present() {
+        assert!(local_result_text(&LocalResult::Absent).is_none());
+        assert!(check_markdown(&LocalResult::Empty).is_empty());
+        assert_eq!(
+            check_markdown(&LocalResult::Content("plain result".into())),
+            vec!["the result does not start with a Markdown heading".to_owned()]
+        );
+        assert!(check_markdown(&LocalResult::Content("# Heading\nbody".into())).is_empty());
+        let long = format!("# Heading\n{}", "line\n".repeat(5_001));
+        assert_eq!(
+            check_markdown(&LocalResult::Content(long)),
+            vec!["the result is unusually long (over 5000 lines)".to_owned()]
+        );
+        assert_eq!(
+            check_markdown(&LocalResult::Unreadable),
+            vec!["the result file could not be read safely; the Hub copy is preserved".to_owned()]
+        );
+        assert_eq!(
+            local_result_text(&LocalResult::Content("text".into())),
+            Some("text")
+        );
+    }
 
     #[test]
     fn result_read_refuses_a_file_still_being_written() {

@@ -39,7 +39,9 @@ pub use deliverable::stage_artifact;
 pub use harness::{launch_args, launch_args_with, HarnessKind, RoundFacts, RoundSignal};
 pub use process_group::{group_alive, probe_identity, Probe, ProcessIdentity, CANCEL_ACK_BOUND};
 pub use progress_watch::{read_local_progress, LocalProgress, ProgressSnapshot};
-pub use result_watch::{read_result, LocalResult, LocalResultError};
+pub use result_watch::{
+    check_markdown, local_result_text, read_result, LocalResult, LocalResultError,
+};
 pub use task_store::{
     CancelReport, LifecycleQueue, LocalRound, LocalTaskRecord, PendingArtifact, PendingLink,
     PendingProgress, PendingResult, RoundProgress, StoreError, TaskStore, RECORD_VERSION,
