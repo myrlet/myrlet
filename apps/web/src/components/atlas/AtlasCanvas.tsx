@@ -13,7 +13,7 @@ import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode, RefOb
 import { AtlasCardLayer } from "./AtlasCardLayer";
 import { AtlasEdgeLayer } from "./AtlasEdges";
 import type { AtlasCardMetrics } from "./atlasProjection";
-import type { AtlasDensity, AtlasLod } from "./atlasViewport";
+import type { AtlasDensity } from "./atlasViewport";
 import { NODE_HEIGHT } from "../workAtlasLayout";
 import type { AtlasEdge, AtlasLayout, AtlasPosition, AtlasSubgraph, AtlasView } from "../workAtlasLayout";
 import type { WorkerRecord } from "../../api/types";
@@ -23,7 +23,6 @@ interface AtlasFrame {
   readonly view: AtlasView;
   readonly panning: boolean;
   readonly animating?: boolean;
-  readonly lod?: AtlasLod;
 }
 
 /** Everything computed from Tasks, Workers, and persisted offsets. */
@@ -92,7 +91,7 @@ export function AtlasCanvas({
   children,
   compactContent,
 }: AtlasCanvasProps) {
-  const { view, panning, animating = false, lod = "standard" } = frame;
+  const { view, panning, animating = false } = frame;
   const compact = compactContent !== undefined;
   const summaryOnly = view.scale < 0.75;
   // Restoring focus after a modal should restore emphasis without replaying
@@ -111,7 +110,6 @@ export function AtlasCanvas({
       className={compact ? "atlas-stage atlas-stage-compact" : "atlas-stage"}
       aria-label={compact ? "Task relationships" : "Dependency graph canvas"}
       data-panning={compact ? undefined : panning}
-      data-lod={lod}
       data-tiled={!!cardMetrics || undefined}
       data-low-zoom={summaryOnly || undefined}
       data-dense={view.scale < 0.62 || undefined}

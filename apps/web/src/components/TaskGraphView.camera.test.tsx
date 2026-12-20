@@ -1,0 +1,128 @@
+/**
+ * Camera gestures update only the world transform. Pan and zoom inside one
+ * density band must not rebuild card or edge layer rendering.
+ */
+
+import { act, cleanup, render } from "@testing-library/react";
+import type { MutableRefObject } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { SnapshotTaskSummary } from "../api/types";
+import { makeSnapshot } from "../test/fixtures";
+import { useWorkspaceStore } from "../state/useWorkspaceStore";
+import type { TaskGraphControls } from "./TaskGraphView";
+
+const layerRenders = vi.hoisted(() => ({ cards: 0, edges: 0 }));
+
+vi.mock("./atlas/AtlasCardLayer", async () => {
+  const actual = await vi.importActual<typeof import("./atlas/AtlasCardLayer")>(
+    "./atlas/AtlasCardLayer",
+  );
+  const React = await import("react");
+  const Tracked = React.memo(function TrackedCardLayer(
+    props: Parameters<typeof actual.AtlasCardLayerView>[0],
+  ) {
+    layerRenders.cards += 1;
+    return React.createElement(actual.AtlasCardLayerView, props);
+  });
+  return { ...actual, AtlasCardLayer: Tracked };
+});
+
+vi.mock("./atlas/AtlasEdges", async () => {
+  const actual = await vi.importActual<typeof import("./atlas/AtlasEdges")>(
+    "./atlas/AtlasEdges",
+  );
+  const React = await import("react");
+  const Tracked = React.memo(function TrackedEdgeLayer(
+    props: Parameters<typeof actual.AtlasEdgeLayerView>[0],
+  ) {
+    layerRenders.edges += 1;
+    return React.createElement(actual.AtlasEdgeLayerView, props);
+  });
+  return { ...actual, AtlasEdgeLayer: Tracked };
+});
+
+import { TaskGraphView } from "./TaskGraphView";
+
+afterEach(() => {
+  cleanup();
+  useWorkspaceStore.getState().resetWorkspaceUi();
+});
+
+const NOOP = (): void => undefined;
+
+async function settle(milliseconds: number): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, milliseconds));
+  });
+}
+
+function stageSize(stage: HTMLElement): void {
+  Object.defineProperty(stage, "clientWidth", { configurable: true, value: 1200 });
+  Object.defineProperty(stage, "clientHeight", { configurable: true, value: 800 });
+}
+
+function wheel(stage: HTMLElement, init: WheelEventInit): void {
+  act(() => {
+    stage.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ...init }));
+  });
+}
+
+function transformOf(container: HTMLElement): string {
+  return container.querySelector<HTMLElement>(".atlas-world")?.style.transform ?? "";
+}
+
+describe("TaskGraphView camera rendering", () => {
+  it("keeps card and edge layers stable across pan and zoom at 50 tasks", async () => {
+    const tasks: SnapshotTaskSummary[] = [
+      makeSnapshot("task-root", { title: "Root", status: "running", createdAtMs: 1 }),
+      makeSnapshot("task-child", {
+        title: "Child",
+        status: "queued",
+        parentTaskId: "task-root",
+        rootTaskId: "task-root",
+        depth: 1,
+        createdAtMs: 2,
+      }),
+      ...Array.from({ length: 48 }, (_, index) =>
+        makeSnapshot(`task-${index}`, { title: `Task ${index}`, status: "queued", createdAtMs: index + 3 }),
+      ),
+    ];
+    const controls: MutableRefObject<TaskGraphControls | null> = { current: null };
+    const view = render(
+      <TaskGraphView
+        tasks={tasks}
+        allTasks={tasks}
+        filterActive={false}
+        workers={[]}
+        activeStatusLabel={null}
+        scopeKey="camera-performance"
+        onClearFilter={NOOP}
+        onSelectTask={NOOP}
+        onClearSelection={NOOP}
+        controlsRef={controls}
+      />,
+    );
+    const stage = view.container.querySelector<HTMLElement>(".atlas-stage")!;
+    stageSize(stage);
+    await settle(30);
+    act(() => controls.current?.resetZoom());
+    await settle(220);
+    expect(view.container.querySelectorAll(".atlas-node")).toHaveLength(50);
+    expect(view.container.querySelectorAll(".atlas-edge")).toHaveLength(1);
+
+    const before = transformOf(view.container);
+    layerRenders.cards = 0;
+    layerRenders.edges = 0;
+
+    // Wheel pan, horizontal pan, and zoom changes that stay within the 55–115% band.
+    wheel(stage, { deltaY: 6 });
+    wheel(stage, { deltaX: -4, deltaY: 3 });
+    wheel(stage, { deltaY: 1, ctrlKey: true });
+    wheel(stage, { deltaY: -1, ctrlKey: true });
+
+    expect(transformOf(view.container)).not.toBe(before);
+    expect(layerRenders.cards).toBe(0);
+    expect(layerRenders.edges).toBe(0);
+  });
+});

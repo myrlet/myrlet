@@ -76,31 +76,6 @@ export interface AtlasViewportSize {
 
 export type AtlasDensity = "compact" | "regular" | "detail" | "expanded";
 
-/** Macro-only lightweight LOD tier for Atlas Task cards (fixed geometry per status). */
-export type AtlasLod = "macro" | "standard";
-
-export const LOD_MACRO_ENTER = 0.48;
-export const LOD_MACRO_EXIT = 0.54;
-
-/**
- * Resolve the discrete Macro-only LOD from viewport scale with hysteresis so
- * zooming near the 48%–54% boundary never flickers:
- * - Enter `macro` when `scale < 0.48`
- * - Return to `standard` when `scale > 0.54`
- */
-export function resolveAtlasLod(
-  scale: number,
-  prevLod: AtlasLod = "standard",
-): AtlasLod {
-  if (scale < LOD_MACRO_ENTER) {
-    return "macro";
-  }
-  if (prevLod === "macro") {
-    return scale > LOD_MACRO_EXIT ? "standard" : "macro";
-  }
-  return "standard";
-}
-
 const clampScale = (scale: number, currentScale: number): number => {
   /* A Fit that had to go below the manual floor must stay zoomable: otherwise
      the next `−` would clamp upward and appear to zoom in. */
@@ -308,7 +283,7 @@ export function clampViewToBounds(
 }
 
 export const densityFor = (scale: number): AtlasDensity =>
-  scale < COMPACT_SCALE ? "compact" : scale < 1.08 ? "regular" : scale <= 1.15 ? "detail" : "expanded";
+  scale < COMPACT_SCALE ? "compact" : scale <= 1.15 ? "regular" : "expanded";
 
 /** Drags settle on the shared grid, measured from the card's base position. */
 export function settleOffset(base: AtlasPosition, offset: AtlasPosition): AtlasPosition {

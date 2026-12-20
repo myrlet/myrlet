@@ -19,6 +19,7 @@ import type { Capability } from "../api/types";
 import { formatRelativeTime, formatTimestamp } from "../format";
 import type { CapabilitiesState } from "../state/useCapabilities";
 import { Dialog } from "../shared/ui/Dialog";
+import { useInlineConfirmation } from "../shared/ui/useInlineConfirmation";
 
 export interface CapabilitiesPanelProps {
   readonly open: boolean;
@@ -256,7 +257,15 @@ function CapabilityRow({
   readonly canRemove: boolean;
   readonly onRemove: () => void;
 }) {
-  const [confirming, setConfirming] = useState(false);
+  const {
+    value: pendingRemove,
+    cancelRef: cancelRemoveRef,
+    open: openRemoveConfirm,
+    cancel: cancelRemoveConfirm,
+    close: closeRemoveConfirm,
+    onKeyDown: removeConfirmKeyDown,
+  } = useInlineConfirmation<true>(busy);
+  const confirming = pendingRemove !== null;
 
   return (
     <li className="capability-row" data-capability={capability.name}>
@@ -270,17 +279,32 @@ function CapabilityRow({
           Added {formatRelativeTime(capability.createdAtMs)}
         </span>
       </div>
+      {canRemove ? (
+        <button
+          type="button"
+          className="button button-sm button-danger"
+          aria-label={`Remove capability ${capability.name}`}
+          aria-busy={busy ? "true" : undefined}
+          disabled={busy}
+          style={confirming ? { display: "none" } : undefined}
+          onClick={(event) => openRemoveConfirm(true, event.currentTarget)}
+        >
+          {busy ? "Removing…" : "Remove"}
+        </button>
+      ) : null}
       {confirming && canRemove ? (
         <div
           className="capability-row-confirm"
           role="group"
           aria-label={`Confirm remove ${capability.name}`}
+          onKeyDown={removeConfirmKeyDown}
         >
           <button
+            ref={cancelRemoveRef}
             type="button"
             className="button button-sm"
             disabled={busy}
-            onClick={() => setConfirming(false)}
+            onClick={cancelRemoveConfirm}
           >
             Cancel
           </button>
@@ -291,26 +315,14 @@ function CapabilityRow({
             aria-busy={busy ? "true" : undefined}
             disabled={busy}
             onClick={() => {
-              setConfirming(false);
+              closeRemoveConfirm();
               onRemove();
             }}
           >
             {busy ? "Removing…" : "Confirm remove"}
           </button>
         </div>
-      ) : (
-        <button
-          type="button"
-          className="button button-sm button-danger"
-          aria-label={`Remove capability ${capability.name}`}
-          aria-busy={busy ? "true" : undefined}
-          disabled={busy}
-          hidden={!canRemove}
-          onClick={() => setConfirming(true)}
-        >
-          {busy ? "Removing…" : "Remove"}
-        </button>
-      )}
+      ) : null}
     </li>
   );
 }

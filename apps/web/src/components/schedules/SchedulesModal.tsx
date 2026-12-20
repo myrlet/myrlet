@@ -1,35 +1,27 @@
 /**
- * Standalone Schedules management modal (`GET/POST/PATCH/DELETE /v1/schedules`).
+ * Standalone Schedules read-only monitor (`GET /v1/schedules`).
  *
- * Schedules are standalone records that create ordinary Tasks when due.
- * Pause/resume, creation, and deletion all send caller-scoped Idempotency-Keys.
+ * Schedules create ordinary Tasks when due. Creation, pause/resume, retiming,
+ * and deletion remain on the CLI and Owner Agents under the Web UI's
+ * Observe + Light Actions boundary.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { CalendarClock, Pause, Play, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { CalendarClock, Copy, RefreshCw, X } from "lucide-react";
 
 import type { HubClient } from "../../api/client";
-import type { CreateScheduleRequest, RoleRecord, ScheduleRecord } from "../../api/types";
+import type { ScheduleRecord } from "../../api/types";
 import { describeHubError } from "../../api/errors";
 import { HubApiError, isAbortError } from "../../api/http";
 import { formatCompactDateTime } from "../../format";
-import type { TaskSpaceSummary } from "../../model/taskSpaces";
 import { Dialog } from "../../shared/ui/Dialog";
 
 export interface SchedulesModalProps {
   readonly clientRef: RefObject<HubClient | null>;
-  readonly spaces: readonly TaskSpaceSummary[];
-  readonly canManage: boolean;
   readonly returnFocusRef?: RefObject<HTMLButtonElement | null>;
   readonly onClose: () => void;
-}
-
-function newIdempotencyKey(prefix: string): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return `${prefix}-${crypto.randomUUID()}`;
-  }
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  readonly onCopyText: (label: string, text: string) => void;
 }
 
 function formatRepeat(seconds: number | null): string {
@@ -42,28 +34,14 @@ function formatRepeat(seconds: number | null): string {
 
 export function SchedulesModal({
   clientRef,
-  spaces,
-  canManage,
   returnFocusRef,
   onClose,
+  onCopyText,
 }: SchedulesModalProps) {
   const [schedules, setSchedules] = useState<ScheduleRecord[]>([]);
-  const [roles, setRoles] = useState<RoleRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-
-  const [creating, setCreating] = useState(false);
-  const [name, setName] = useState("");
-  const [spaceId, setSpaceId] = useState(spaces[0]?.id ?? "general");
-  const [roleName, setRoleName] = useState("");
-  const [title, setTitle] = useState("");
-  const [prompt, setPrompt] = useState("");
-  const [nextRunLocal, setNextRunLocal] = useState("");
-  const [repeatMinutes, setRepeatMinutes] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const closeRef = useRef<HTMLButtonElement | null>(null);
 
@@ -76,13 +54,9 @@ export function SchedulesModal({
     setLoading(true);
     setError(null);
     try {
-      const [schedRes, rolesRes] = await Promise.all([
-        client.listSchedules(signal),
-        client.listRoles(signal).catch(() => ({ roles: [] })),
-      ]);
+      const schedRes = await client.listSchedules(signal);
       if (signal?.aborted) return;
       setSchedules(schedRes.schedules);
-      setRoles(rolesRes.roles);
       setSelectedId((prev) =>
         prev && schedRes.schedules.some((s) => s.id === prev) ? prev : schedRes.schedules[0]?.id ?? null,
       );
@@ -90,7 +64,6 @@ export function SchedulesModal({
       if (isAbortError(err)) return;
       if (err instanceof HubApiError && err.status === 404) {
         setSchedules([]);
-        setCreating(false);
         setError("Schedules are unavailable on this Hub.");
       } else setError(describeHubError(err, "Failed to load Schedules."));
     } finally {
@@ -105,99 +78,12 @@ export function SchedulesModal({
   }, [loadAll]);
 
   const selected = useMemo(
-    () => (creating ? null : schedules.find((s) => s.id === selectedId) ?? null),
-    [creating, schedules, selectedId],
+    () => schedules.find((s) => s.id === selectedId) ?? null,
+    [schedules, selectedId],
   );
-
-  const handleToggleEnabled = async (schedule: ScheduleRecord) => {
-    const client = clientRef.current;
-    if (!client || busy) return;
-    setBusy(true);
-    setActionError(null);
-    try {
-      const updated = await client.updateSchedule(
-        schedule.id,
-        { enabled: !schedule.enabled },
-        newIdempotencyKey("web-sched-toggle"),
-      );
-      setSchedules((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-    } catch (err: unknown) {
-      setActionError(describeHubError(err, "Failed to update Schedule."));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleDelete = async (id: string) => {
-    const client = clientRef.current;
-    if (!client || busy) return;
-    setBusy(true);
-    setActionError(null);
-    try {
-      await client.deleteSchedule(id, newIdempotencyKey("web-sched-del"));
-      setSchedules((prev) => {
-        const next = prev.filter((s) => s.id !== id);
-        setSelectedId(next[0]?.id ?? null);
-        return next;
-      });
-      setConfirmDelete(false);
-    } catch (err: unknown) {
-      setActionError(describeHubError(err, "Failed to delete Schedule."));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleCreate = async () => {
-    const client = clientRef.current;
-    if (!client || busy) return;
-    if (!name.trim() || !title.trim() || !prompt.trim()) {
-      setActionError("Name, Task title, and Task prompt are required.");
-      return;
-    }
-    const nextTriggerAtMs = nextRunLocal ? new Date(nextRunLocal).getTime() : Date.now() + 3_600_000;
-    if (!Number.isFinite(nextTriggerAtMs)) {
-      setActionError("Invalid next trigger date/time.");
-      return;
-    }
-    let repeatEverySeconds: number | null = null;
-    if (repeatMinutes.trim() !== "") {
-      const mins = Number(repeatMinutes);
-      if (!Number.isFinite(mins) || mins < 1) {
-        setActionError("Repeat interval must be at least 1 minute.");
-        return;
-      }
-      repeatEverySeconds = Math.round(mins * 60);
-    }
-    const req: CreateScheduleRequest = {
-      name: name.trim(),
-      nextTriggerAtMs,
-      repeatEverySeconds,
-      enabled: true,
-      definition: {
-        title: title.trim(),
-        prompt: prompt.trim(),
-        spaceId: spaceId || undefined,
-        role: roleName || undefined,
-      },
-    };
-    setBusy(true);
-    setActionError(null);
-    try {
-      const created = await client.createSchedule(req, newIdempotencyKey("web-sched-new"));
-      setSchedules((prev) => [created, ...prev]);
-      setSelectedId(created.id);
-      setCreating(false);
-      setName("");
-      setTitle("");
-      setPrompt("");
-      setRepeatMinutes("");
-    } catch (err: unknown) {
-      setActionError(describeHubError(err, "Failed to create Schedule."));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const cliCommands = selected
+    ? `myrlet update schedule:${selected.id} --schedule-enabled ${selected.enabled ? "false" : "true"}\nmyrlet delete schedule:${selected.id}`
+    : `myrlet create schedule --name "Nightly audit" --file task.json --idempotency-key <key>`;
 
   return (
     <Dialog
@@ -213,26 +99,11 @@ export function SchedulesModal({
           <div className="prompts-modal-title-group">
             <h2 className="prompts-modal-title">Schedules</h2>
             <p className="prompts-modal-sub">
-              Standalone schedules that create ordinary Tasks when due.
+              Read-only monitoring · Create, pause, resume, or delete standalone Schedules with the CLI or an Owner Agent.
             </p>
           </div>
         </div>
         <div className="prompts-modal-header-actions">
-          {canManage && !error && !loading && (
-            <button
-              type="button"
-              className="button button-sm button-primary"
-              onClick={() => {
-                setCreating(true);
-                setConfirmDelete(false);
-                setActionError(null);
-              }}
-              disabled={busy}
-            >
-              <Plus size={13} aria-hidden="true" />
-              <span>New Schedule</span>
-            </button>
-          )}
           <button
             type="button"
             className="icon-button"
@@ -273,22 +144,17 @@ export function SchedulesModal({
               <p>No standalone Schedules configured.</p>
             </div>
           ) : (
-            <ul className="roles-list" role="listbox" aria-label="Configured Schedules">
+            <ul className="roles-list" aria-label="Configured Schedules">
               {schedules.map((s) => {
-                const active = !creating && s.id === selectedId;
+                const active = s.id === selectedId;
                 return (
                   <li key={s.id}>
                     <button
                       type="button"
                       className="roles-list-item"
                       data-active={active || undefined}
-                      aria-selected={active}
-                      onClick={() => {
-                        setCreating(false);
-                        setConfirmDelete(false);
-                        setActionError(null);
-                        setSelectedId(s.id);
-                      }}
+                      aria-pressed={active}
+                      onClick={() => setSelectedId(s.id)}
                     >
                       <span className="roles-list-name">{s.name}</span>
                       <span className="roles-list-meta">
@@ -306,141 +172,13 @@ export function SchedulesModal({
         </aside>
 
         <section className="prompts-preview-pane roles-detail-pane">
-          {actionError && (
-            <div className="alert alert-error hub-surface-alert" role="alert">
-              <span>{actionError}</span>
-            </div>
-          )}
-
-          {creating ? (
-            <form
-              className="roles-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handleCreate();
-              }}
-            >
-              <div className="roles-form-header">
-                <h3>Create Schedule</h3>
-                <div className="roles-form-actions">
-                  <button type="button" className="button button-sm button-ghost" onClick={() => setCreating(false)} disabled={busy}>
-                    Cancel
-                  </button>
-                  <button type="submit" className="button button-sm button-primary" disabled={busy}>
-                    {busy ? "Creating…" : "Create Schedule"}
-                  </button>
-                </div>
-              </div>
-
-              <div className="roles-form-grid">
-                <label className="roles-field">
-                  <span>Schedule name</span>
-                  <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Nightly health check" required />
-                </label>
-
-                <label className="roles-field">
-                  <span>Space</span>
-                  <select className="input" value={spaceId} onChange={(e) => setSpaceId(e.target.value)}>
-                    {spaces.map((s) => (
-                      <option key={s.id} value={s.id}>{s.name} ({s.id})</option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="roles-field">
-                  <span>Role blueprint (optional)</span>
-                  <select className="input" value={roleName} onChange={(e) => setRoleName(e.target.value)}>
-                    <option value="">None</option>
-                    {roles.map((r) => (
-                      <option key={r.name} value={r.name}>{r.name}</option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="roles-field">
-                  <span>Repeat every (minutes, optional)</span>
-                  <input
-                    type="number"
-                    min={1}
-                    className="input mono"
-                    value={repeatMinutes}
-                    onChange={(e) => setRepeatMinutes(e.target.value)}
-                    placeholder="Leave blank for one-shot"
-                  />
-                </label>
-
-                <label className="roles-field roles-field-full">
-                  <span>Next trigger time (optional, defaults to +1h)</span>
-                  <input
-                    type="datetime-local"
-                    className="input mono"
-                    value={nextRunLocal}
-                    onChange={(e) => setNextRunLocal(e.target.value)}
-                  />
-                </label>
-
-                <label className="roles-field roles-field-full">
-                  <span>Task title</span>
-                  <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Run daily audit" required />
-                </label>
-
-                <label className="roles-field roles-field-full">
-                  <span>Task prompt</span>
-                  <textarea
-                    className="docs-textarea mono"
-                    style={{ minHeight: 120 }}
-                    value={prompt}
-                    onChange={(e) => setPrompt(e.target.value)}
-                    placeholder="Instructions for each scheduled Task…"
-                    required
-                  />
-                </label>
-              </div>
-            </form>
-          ) : selected ? (
+          {selected ? (
             <div className="roles-detail">
               <div className="roles-detail-head">
                 <div>
                   <h3 className="roles-detail-title">{selected.name}</h3>
                   <p className="roles-detail-desc mono">{selected.id}</p>
                 </div>
-                {canManage && !error && !loading && (
-                  <div className="roles-detail-actions">
-                    <button
-                      type="button"
-                      className="button button-sm"
-                      disabled={busy}
-                      onClick={() => void handleToggleEnabled(selected)}
-                    >
-                      {selected.enabled ? <Pause size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
-                      <span>{selected.enabled ? "Pause" : "Resume"}</span>
-                    </button>
-                    {confirmDelete ? (
-                      <span className="roles-confirm-delete">
-                        <button
-                          type="button"
-                          className="button button-sm button-danger"
-                          disabled={busy}
-                          onClick={() => void handleDelete(selected.id)}
-                        >
-                          Confirm delete
-                        </button>
-                        <button type="button" className="button button-sm button-ghost" onClick={() => setConfirmDelete(false)}>
-                          Cancel
-                        </button>
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        className="button button-sm button-ghost"
-                        aria-label={`Delete schedule ${selected.name}`}
-                        onClick={() => setConfirmDelete(true)}
-                      >
-                        <Trash2 size={14} aria-hidden="true" />
-                      </button>
-                    )}
-                  </div>
-                )}
               </div>
 
               <dl className="roles-spec-grid">
@@ -470,10 +208,43 @@ export function SchedulesModal({
                   {selected.definition.prompt}
                 </pre>
               </div>
+
+              <div className="roles-cli-box">
+                <span className="roles-cli-label">Manage with CLI or Owner Agent</span>
+                <div className="roles-cli-row">
+                  <pre style={{ margin: 0, whiteSpace: "pre-wrap", fontSize: 12, fontFamily: "var(--font-mono)" }}>
+                    {cliCommands}
+                  </pre>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label="Copy Schedule commands"
+                    onClick={() => onCopyText("Schedule commands", cliCommands)}
+                  >
+                    <Copy size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
             </div>
           ) : (
             <div className="hub-empty-hint">
-              Select a Schedule or create a new one.
+              <p>Select a Schedule to inspect it, or create one with the CLI or an Owner Agent:</p>
+              <div className="roles-cli-box">
+                <span className="roles-cli-label">Create with CLI or Owner Agent</span>
+                <div className="roles-cli-row">
+                  <pre style={{ margin: 0, whiteSpace: "pre-wrap", fontSize: 12, fontFamily: "var(--font-mono)" }}>
+                    {cliCommands}
+                  </pre>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label="Copy Schedule command"
+                    onClick={() => onCopyText("Schedule command", cliCommands)}
+                  >
+                    <Copy size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </section>

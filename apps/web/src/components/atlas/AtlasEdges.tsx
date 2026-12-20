@@ -10,7 +10,7 @@
  *   standalone tasks).
  */
 
-import { useState } from "react";
+import { memo, useState } from "react";
 import { TrailAnt } from "../TrailAnt";
 
 import { executionStatusOf, isTaskTerminal } from "../../model/taskState";
@@ -60,7 +60,7 @@ interface AtlasEdgeLayerProps {
   readonly traceFrom?: string | null;
 }
 
-export function AtlasEdgeLayer({ width, height, edges, subgraph, traceFrom }: AtlasEdgeLayerProps) {
+export function AtlasEdgeLayerView({ width, height, edges, subgraph, traceFrom }: AtlasEdgeLayerProps) {
   const [hoveredEdgeKey, setHoveredEdgeKey] = useState<string | null>(null);
   // Paint each shared port once. Give the inspected path priority so a quiet
   // sibling cannot cover its arrow, even when their last segments coincide.
@@ -207,3 +207,5 @@ export function AtlasEdgeLayer({ width, height, edges, subgraph, traceFrom }: At
     </svg>
   );
 }
+
+export const AtlasEdgeLayer = memo(AtlasEdgeLayerView);
