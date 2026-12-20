@@ -1083,3 +1083,125 @@ async fn watch_attention_ends_promptly_when_the_hub_shuts_down() {
         .expect("tool result text");
     assert!(text.contains("shutting down"), "{text}");
 }
+
+#[tokio::test]
+async fn oauth_concurrent_invalid_tokens_reuse_a_newer_cached_jwks() {
+    let old_idp = mock_idp().await;
+    let new_idp = mock_idp().await;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let second_started = Arc::new(tokio::sync::Notify::new());
+    let release_second = Arc::new(tokio::sync::Notify::new());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let app = Router::new()
+        .route(
+            "/.well-known/openid-configuration",
+            get({
+                let base = base.clone();
+                move || {
+                    let base = base.clone();
+                    async move {
+                        Json(json!({
+                            "issuer": base,
+                            "jwks_uri": format!("{base}/jwks.json"),
+                        }))
+                    }
+                }
+            }),
+        )
+        .route(
+            "/jwks.json",
+            get({
+                let old_jwks = old_idp.jwks.clone();
+                let new_jwks = new_idp.jwks.clone();
+                let calls = Arc::clone(&calls);
+                let second_started = Arc::clone(&second_started);
+                let release_second = Arc::clone(&release_second);
+                move || {
+                    let old_jwks = old_jwks.clone();
+                    let new_jwks = new_jwks.clone();
+                    let calls = Arc::clone(&calls);
+                    let second_started = Arc::clone(&second_started);
+                    let release_second = Arc::clone(&release_second);
+                    async move {
+                        let call = calls.fetch_add(1, Ordering::SeqCst);
+                        if call == 0 {
+                            Json(old_jwks)
+                        } else {
+                            if call == 1 {
+                                second_started.notify_one();
+                                release_second.notified().await;
+                            }
+                            Json(new_jwks)
+                        }
+                    }
+                }
+            }),
+        );
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let hub = start_mcp(oauth_config(&base, None, vec!["alice"], vec![])).await;
+    let header = json!({"alg": "ES256", "kid": "test-key", "typ": "JWT"});
+    let claims = || {
+        json!({
+            "iss": base.clone(),
+            "exp": now_secs() + 300,
+            "aud": "myrlet-mcp",
+            "sub": "alice",
+        })
+    };
+    let old_token = sign(&old_idp, header.clone(), claims());
+    let new_token = sign(&new_idp, header, claims());
+
+    assert_eq!(
+        send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(&old_token),
+            Some(rpc(1, "ping", None))
+        )
+        .await
+        .status,
+        200
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+
+    let (reply_a, reply_b) = tokio::time::timeout(Duration::from_secs(5), async {
+        let request_a = send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(&new_token),
+            Some(rpc(2, "ping", None)),
+        );
+        let control = async {
+            second_started.notified().await;
+            let request_b = send(
+                &hub,
+                "POST",
+                "/mcp",
+                Some(&new_token),
+                Some(rpc(3, "ping", None)),
+            );
+            let release = async {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                release_second.notify_one();
+            };
+            let (reply_b, ()) = tokio::join!(request_b, release);
+            reply_b
+        };
+        tokio::join!(request_a, control)
+    })
+    .await
+    .expect("concurrent refresh completes");
+    assert_eq!(reply_a.status, 200, "{}", reply_a.body);
+    assert_eq!(reply_b.status, 200, "{}", reply_b.body);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2,
+        "both requests share one outbound JWKS refresh"
+    );
+}

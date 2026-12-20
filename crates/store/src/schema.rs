@@ -7,6 +7,37 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use protocol::DEFAULT_HUB_PROMPT;
 
+/// Required tables of a recognized Myrlet Hub database. This fingerprint gates persistent
+/// WAL conversion for existing databases and restore's database verification; an unsupported
+/// or foreign database is left untouched.
+pub(crate) const REQUIRED_TABLES: &[&str] = &[
+    "admin_credentials",
+    "capabilities",
+    "document_revisions",
+    "documents",
+    "enrollment_codes",
+    "hub_settings",
+    "idempotency_keys",
+    "inbox_answers",
+    "messages",
+    "prompts",
+    "roles",
+    "schedule_occurrences",
+    "schedules",
+    "space_worker_grants",
+    "spaces",
+    "task_activity",
+    "task_archives",
+    "task_artifacts",
+    "task_claims",
+    "task_dependencies",
+    "task_links",
+    "task_rounds",
+    "tasks",
+    "web_admin_sessions",
+    "workers",
+];
+
 /// Apply the connection pragmas, create the current schema on an empty database, or migrate
 /// the immediately preceding shapes in place.
 ///
@@ -813,10 +844,15 @@ fn migrate_search_index(conn: &Connection) -> Result<(), rusqlite::Error> {
     tx.commit()
 }
 
-/// Whether an existing database carries the core Myrlet tables. A foreign database is left
-/// untouched, including its journal mode.
+/// Whether an existing database carries the full Myrlet table fingerprint. A foreign or
+/// unsupported database is left untouched, including its journal mode.
 fn is_myrlet_database(conn: &Connection) -> Result<bool, rusqlite::Error> {
-    Ok(table_exists(conn, "tasks")? && table_exists(conn, "spaces")?)
+    for table in REQUIRED_TABLES {
+        if !table_exists(conn, table)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn table_exists(conn: &Connection, name: &str) -> Result<bool, rusqlite::Error> {
@@ -1302,6 +1338,33 @@ mod tests {
             std::fs::read(&path).unwrap(),
             before,
             "opening a foreign database neither rewrites it nor changes its journal mode"
+        );
+    }
+
+    #[test]
+    fn foreign_database_with_tasks_and_spaces_tables_is_opened_as_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hub.sqlite");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE tasks(item TEXT); INSERT INTO tasks VALUES ('foreign-task'); \
+             CREATE TABLE spaces(room TEXT); INSERT INTO spaces VALUES ('foreign-space');",
+        )
+        .unwrap();
+        let before = std::fs::read(&path).unwrap();
+        initialize(&conn, true).unwrap();
+        let mode: String = conn
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode.to_ascii_lowercase(), "delete");
+        let task: String = conn
+            .query_row("SELECT item FROM tasks", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(task, "foreign-task");
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before,
+            "a foreign database with common tasks/spaces names must stay byte-identical"
         );
     }
 

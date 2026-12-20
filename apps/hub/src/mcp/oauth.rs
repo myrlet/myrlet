@@ -83,17 +83,17 @@ impl OAuthVerifier {
     /// asks for a retry. Returns `None` while the cooldown is active.
     async fn refresh_after_invalid(&self, previous: Instant) -> Result<Option<CachedJwks>, String> {
         let _guard = self.refresh.lock().await;
+        if let Some(cached) = self.cache.lock().await.as_ref() {
+            if cached.fetched_at > previous && cached.fetched_at.elapsed() < JWKS_TTL {
+                return Ok(Some(cached.clone()));
+            }
+        }
         {
             let mut last = self.invalid_refresh.lock().await;
             if matches!(*last, Some(at) if at.elapsed() < INVALID_REFRESH_COOLDOWN) {
                 return Ok(None);
             }
             *last = Some(Instant::now());
-        }
-        if let Some(cached) = self.cache.lock().await.as_ref() {
-            if cached.fetched_at > previous && cached.fetched_at.elapsed() < JWKS_TTL {
-                return Ok(Some(cached.clone()));
-            }
         }
         self.fetch_locked().await.map(Some)
     }
