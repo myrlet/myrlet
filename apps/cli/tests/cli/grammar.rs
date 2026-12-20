@@ -34,7 +34,7 @@ fn label(command: &Command) -> &'static str {
         Command::Answer(_) => "answer",
         Command::Chat(ChatCommand::Post(_)) => "chat post",
         Command::Chat(ChatCommand::List(_)) => "chat list",
-        Command::OwnerBrief => "owner brief",
+        Command::OwnerBrief { .. } => "owner brief",
         Command::WebhookTest { .. } => "webhook test",
         Command::List(ListCommand::Workers) => "list workers",
         Command::List(ListCommand::Spaces) => "list spaces",

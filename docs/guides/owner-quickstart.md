@@ -1,6 +1,6 @@
 # Owner Quickstart: One Short Prompt in Any Harness
 
-This guide shows how a Harness-agnostic Owner Agent uses `myrlet owner brief` with each Space's `doc:space:<id>:memory` and `doc:space:<id>:board` to coordinate across Spaces from Claude Code, Codex, Pi, ACP, or a ChatGPT Web Remote MCP client. Use an Owner-tier Worker credential or an Admin token; exact syntax lives in the [CLI reference](../../skills/myrlet/references/cli.md), permissions in [Authorization](../architecture/authorization.md), and wire behavior in [Hub API](../architecture/hub-api.md).
+This guide shows how a Harness-agnostic Owner Agent uses `myrlet owner brief` with each Space's `doc:space:<id>:memory` and `doc:space:<id>:board` to coordinate across Spaces from Claude Code, Codex, Pi, ACP, or a ChatGPT Web Remote MCP client. Use an Owner-tier Worker credential for the CLI or stdio MCP, and an Admin token or OAuth-authenticated Admin session for Remote MCP; exact syntax lives in the [CLI reference](../../skills/myrlet/references/cli.md), permissions in [Authorization](../architecture/authorization.md), and wire behavior in [Hub API](../architecture/hub-api.md).
 
 ## Read the brief
 
@@ -19,7 +19,7 @@ myrlet show doc:space:<id>:memory
 myrlet show doc:space:<id>:board
 ```
 
-The same operations are available through stdio and Remote MCP as `myrlet_owner_brief`, `myrlet_show_doc`, `myrlet_update_doc`, `myrlet_answer_message`, and `myrlet_watch_attention`. `myrlet_owner_brief` is read-only and exposed in every Remote MCP mode (`read_only`, `light_actions`, and `full`) to Owner-tier or Admin principals; Worker bearers see only Worker-execution tools.
+The same operations are available through stdio and Remote MCP as `myrlet_owner_brief`, `myrlet_show_doc`, `myrlet_update_doc`, `myrlet_answer_message`, and `myrlet_watch_attention`. On Remote MCP, `myrlet_owner_brief` is read-only and exposed in every mode (`read_only`, `light_actions`, and `full`) to Admin/OAuth callers only; a Worker bearer, including an Owner-tier Worker credential, sees only Worker-execution tools there and must use the CLI or stdio MCP for the full Owner brief.
 
 ## 30-line Owner prompt
 
@@ -63,6 +63,7 @@ Report verified outcomes and decisions; never claim unverified success.
 - Answer each pending decision from the brief with `myrlet answer message:<id> --choice-id <id>` or `--text <text>`, then inspect `appendResult`; a recorded answer never proves the Task acted on it.
 - Update a Space Board or Memory only when durable shared state changes, using the revision returned by the brief as `--expected-revision`.
 - Use `myrlet --json watch --until attention --space <space-id> --timeout 300` to block on high-signal Owner events without waking for routine peer handoffs.
+- Pending Inbox scanning is bounded; if `pendingInboxDecisionsTruncated` is true, continue older rows with `myrlet owner brief --inbox-cursor <pendingInboxDecisionsNextCursor>` or MCP `inbox_cursor` instead of assuming the list is complete.
 - For broader context, read the [Owner Agent Guide](agent-integration.md) and exact command syntax in the [CLI reference](../../skills/myrlet/references/cli.md).
 
 ## Verify

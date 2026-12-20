@@ -246,7 +246,9 @@ async fn run_hub<W: Write, E: Write>(
             }
         }
         Command::Chat(command) => chat::execute(client, command, json, stdout).await,
-        Command::OwnerBrief => owner::brief(client, json, stdout).await,
+        Command::OwnerBrief { inbox_cursor } => {
+            owner::brief(client, inbox_cursor.as_deref(), json, stdout).await
+        }
         Command::WebhookTest { id } => webhooks::test(client, id, json, stdout).await,
         Command::Answer(AnswerCommand {
             id,

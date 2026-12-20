@@ -12,7 +12,7 @@ use crate::attention::mentions_owner_or_admin;
 use crate::chat::{MessageSenderKind, SpaceMessage};
 use crate::document::{Document, DocumentSlot};
 use crate::id::{SlotId, SpaceId, TaskId, WorkerId};
-use crate::inbox::{InboxChoice, InboxMessage};
+use crate::inbox::{InboxChoice, InboxCursor, InboxMessage};
 use crate::snapshot::{GlobalSnapshot, SnapshotTaskSummary};
 use crate::space::Space;
 use crate::task::{TaskState, TaskStatus};
@@ -20,6 +20,16 @@ use crate::trust::{PermissionTier, WorkerApprovalStatus};
 
 /// Maximum recent `@owner`/`@admin` Space Chat messages carried by one brief.
 pub const OWNER_BRIEF_RECENT_MENTION_LIMIT: usize = 20;
+/// Maximum pending unanswered Inbox decisions returned by one brief.
+pub const OWNER_BRIEF_PENDING_DECISION_LIMIT: usize = 20;
+/// Approximate byte budget for pending unanswered Inbox decisions returned by one brief.
+pub const OWNER_BRIEF_PENDING_DECISION_BYTE_LIMIT: usize = 64 * 1024;
+/// Maximum Inbox pages scanned by one brief before reporting truncation.
+pub const OWNER_BRIEF_INBOX_PAGE_LIMIT: usize = 10;
+/// Maximum Inbox records inspected by one brief before reporting truncation.
+pub const OWNER_BRIEF_INBOX_RECORD_LIMIT: usize = 500;
+/// Wall-clock budget between Inbox page reads before returning a truncated brief.
+pub const OWNER_BRIEF_INBOX_TIME_BUDGET_MS: u64 = 10_000;
 
 /// One compact, cross-Space operational snapshot for an Owner Agent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +42,10 @@ pub struct OwnerBrief {
     pub workers: OwnerBriefWorkers,
     pub spaces: Vec<OwnerBriefSpace>,
     pub pending_inbox_decisions: Vec<OwnerBriefInboxDecision>,
+    /// Whether older Inbox history or pending decisions were omitted by the scan bounds.
+    pub pending_inbox_decisions_truncated: bool,
+    /// Opaque Inbox cursor to pass as `inboxCursor`/`--inbox-cursor` to continue scanning.
+    pub pending_inbox_decisions_next_cursor: Option<String>,
     pub recent_owner_mentions: Vec<OwnerBriefOwnerMention>,
 }
 
@@ -139,6 +153,170 @@ pub struct OwnerBriefOwnerMention {
     pub created_at_ms: i64,
 }
 
+/// Progress of reading bounded newest-first Inbox pages for pending decisions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnerBriefInboxStep {
+    /// More Inbox pages remain inside the scan budget.
+    Continue,
+    /// The newest-first Inbox scan is complete and not truncated.
+    Done,
+    /// A scan bound or repeated cursor stopped the scan early.
+    Truncated,
+}
+
+/// Bounded accumulator for pending unanswered Inbox decisions over newest-first pages.
+///
+/// Non-pending inbox rows are discarded as each page is consumed. Every scan is bounded
+/// by page count, inspected records, returned decisions, approximate bytes, and the
+/// caller's elapsed-time check; a truncated scan exposes the cursor needed to continue
+/// from the last inspected Inbox row.
+#[derive(Debug, Default)]
+pub struct OwnerBriefInboxScan {
+    pending: Vec<InboxMessage>,
+    pending_bytes: usize,
+    scanned_records: usize,
+    pages_scanned: usize,
+    truncated: bool,
+    next_cursor: Option<String>,
+}
+
+impl OwnerBriefInboxScan {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Stop before reading another page and mark the result truncated at `next_cursor`.
+    pub fn stop_with_cursor(&mut self, next_cursor: Option<String>) {
+        self.truncated = true;
+        self.next_cursor = next_cursor;
+    }
+
+    /// Consume one newest-first Inbox page. `requested_cursor` is the cursor this page was
+    /// requested with (or `None` for the newest page); `page_next_cursor` is the Hub's
+    /// continuation for older rows.
+    pub fn ingest_page(
+        &mut self,
+        requested_cursor: Option<&str>,
+        messages: Vec<InboxMessage>,
+        page_next_cursor: Option<String>,
+    ) -> OwnerBriefInboxStep {
+        if self.pages_scanned >= OWNER_BRIEF_INBOX_PAGE_LIMIT
+            || self.scanned_records >= OWNER_BRIEF_INBOX_RECORD_LIMIT
+        {
+            self.truncated = true;
+            self.next_cursor = requested_cursor.map(str::to_owned);
+            return OwnerBriefInboxStep::Truncated;
+        }
+        self.pages_scanned += 1;
+        let mut last_inspected: Option<InboxCursor> = None;
+        let mut stopped = false;
+        for message in messages {
+            if self.pending.len() >= OWNER_BRIEF_PENDING_DECISION_LIMIT
+                || self.pending_bytes >= OWNER_BRIEF_PENDING_DECISION_BYTE_LIMIT
+                || self.scanned_records >= OWNER_BRIEF_INBOX_RECORD_LIMIT
+            {
+                self.truncated = true;
+                self.next_cursor = last_inspected
+                    .as_ref()
+                    .map(InboxCursor::encode)
+                    .or_else(|| requested_cursor.map(str::to_owned));
+                stopped = true;
+                break;
+            }
+            let cursor = InboxCursor {
+                created_at_ms: message.created_at_ms,
+                id: message.id.clone(),
+            };
+            if message.is_decision_pending() {
+                let bytes = pending_decision_bytes(&message);
+                if !self.pending.is_empty()
+                    && self.pending_bytes.saturating_add(bytes)
+                        > OWNER_BRIEF_PENDING_DECISION_BYTE_LIMIT
+                {
+                    self.truncated = true;
+                    self.next_cursor = last_inspected
+                        .as_ref()
+                        .map(InboxCursor::encode)
+                        .or_else(|| requested_cursor.map(str::to_owned));
+                    stopped = true;
+                    break;
+                }
+                self.pending_bytes = self.pending_bytes.saturating_add(bytes);
+                self.pending.push(message);
+            }
+            last_inspected = Some(cursor);
+            self.scanned_records = self.scanned_records.saturating_add(1);
+        }
+        if stopped {
+            return OwnerBriefInboxStep::Truncated;
+        }
+        if self.pending.len() >= OWNER_BRIEF_PENDING_DECISION_LIMIT
+            || self.pending_bytes >= OWNER_BRIEF_PENDING_DECISION_BYTE_LIMIT
+            || self.scanned_records >= OWNER_BRIEF_INBOX_RECORD_LIMIT
+        {
+            if page_next_cursor.is_some() {
+                self.truncated = true;
+                self.next_cursor = last_inspected
+                    .as_ref()
+                    .map(InboxCursor::encode)
+                    .or(page_next_cursor);
+                return OwnerBriefInboxStep::Truncated;
+            }
+            return OwnerBriefInboxStep::Done;
+        }
+        if self.pages_scanned >= OWNER_BRIEF_INBOX_PAGE_LIMIT && page_next_cursor.is_some() {
+            self.truncated = true;
+            self.next_cursor = last_inspected
+                .as_ref()
+                .map(InboxCursor::encode)
+                .or(page_next_cursor);
+            return OwnerBriefInboxStep::Truncated;
+        }
+        let Some(next) = page_next_cursor else {
+            return OwnerBriefInboxStep::Done;
+        };
+        if requested_cursor == Some(next.as_str()) {
+            self.truncated = true;
+            self.next_cursor = None;
+            return OwnerBriefInboxStep::Truncated;
+        }
+        OwnerBriefInboxStep::Continue
+    }
+
+    /// Finish scanning and return the bounded pending-Inbox input.
+    pub fn finish(self) -> OwnerBriefPendingInbox {
+        OwnerBriefPendingInbox {
+            messages: self.pending,
+            truncated: self.truncated,
+            next_cursor: self.next_cursor,
+        }
+    }
+}
+
+/// Bounded pending-Inbox input for building one Owner brief.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OwnerBriefPendingInbox {
+    pub messages: Vec<InboxMessage>,
+    pub truncated: bool,
+    pub next_cursor: Option<String>,
+}
+
+fn pending_decision_bytes(message: &InboxMessage) -> usize {
+    let choices: usize = message.decision.as_ref().map_or(0, |decision| {
+        decision
+            .choices
+            .iter()
+            .map(|choice| choice.id.len().saturating_add(choice.label.len()))
+            .sum()
+    });
+    message
+        .id
+        .len()
+        .saturating_add(message.markdown.len())
+        .saturating_add(choices)
+        .saturating_add(64)
+}
+
 /// Project one Owner brief from read-model values already loaded by the caller.
 pub fn build_owner_brief(
     generated_at_ms: i64,
@@ -146,7 +324,7 @@ pub fn build_owner_brief(
     spaces: &[Space],
     documents: &[Document],
     space_messages: &[SpaceMessage],
-    inbox_messages: &[InboxMessage],
+    pending_inbox: OwnerBriefPendingInbox,
 ) -> OwnerBrief {
     let mut workers = OwnerBriefWorkers::default();
     for worker in &snapshot.workers {
@@ -227,7 +405,10 @@ pub fn build_owner_brief(
         })
         .collect();
 
-    let mut pending_inbox_decisions: Vec<OwnerBriefInboxDecision> = inbox_messages
+    let pending_inbox_decisions_truncated = pending_inbox.truncated;
+    let pending_inbox_decisions_next_cursor = pending_inbox.next_cursor;
+    let mut pending_inbox_decisions: Vec<OwnerBriefInboxDecision> = pending_inbox
+        .messages
         .iter()
         .filter(|message| message.is_decision_pending())
         .map(|message| OwnerBriefInboxDecision {
@@ -280,6 +461,8 @@ pub fn build_owner_brief(
         workers,
         spaces,
         pending_inbox_decisions,
+        pending_inbox_decisions_truncated,
+        pending_inbox_decisions_next_cursor,
         recent_owner_mentions,
     }
 }
@@ -537,7 +720,18 @@ mod tests {
             ),
         ];
 
-        let brief = build_owner_brief(123, &snapshot, &spaces, &documents, &messages, &inbox);
+        let brief = build_owner_brief(
+            123,
+            &snapshot,
+            &spaces,
+            &documents,
+            &messages,
+            OwnerBriefPendingInbox {
+                messages: inbox,
+                truncated: false,
+                next_cursor: None,
+            },
+        );
         assert_eq!(brief.generated_at_ms, 123);
         assert!(brief.tasks_truncated);
         assert_eq!(brief.total_tasks, 9);
@@ -607,7 +801,7 @@ mod tests {
             }],
             &[],
             &messages,
-            &[],
+            OwnerBriefPendingInbox::default(),
         );
         assert_eq!(
             brief.recent_owner_mentions.len(),
@@ -620,6 +814,8 @@ mod tests {
             "tasksTruncated",
             "totalTasks",
             "pendingInboxDecisions",
+            "pendingInboxDecisionsTruncated",
+            "pendingInboxDecisionsNextCursor",
             "recentOwnerMentions",
         ] {
             assert!(value.get(key).is_some(), "missing {key}");
@@ -628,5 +824,150 @@ mod tests {
             value["spaces"][0]["documents"]["board"]["id"],
             "space:general:board"
         );
+    }
+    fn pending_decision(id: &str, created_at_ms: i64, markdown: &str) -> InboxMessage {
+        let mut message = decision_message(id, "0000000000000011", created_at_ms, true);
+        message.markdown = markdown.to_owned();
+        message
+    }
+
+    #[test]
+    fn inbox_scan_filters_pending_bounds_decisions_and_exposes_continuation() {
+        let page_one: Vec<InboxMessage> = (0..10)
+            .map(|index| {
+                pending_decision(
+                    &format!("msg_{:032x}", 1000 + index),
+                    200 - index,
+                    "decision",
+                )
+            })
+            .chain(std::iter::once(decision_message(
+                &format!("msg_{:032x}", 1099),
+                "0000000000000011",
+                190,
+                false,
+            )))
+            .collect();
+        let page_two: Vec<InboxMessage> = (10..20)
+            .map(|index| {
+                pending_decision(
+                    &format!("msg_{:032x}", 1000 + index),
+                    200 - index as i64,
+                    "decision",
+                )
+            })
+            .collect();
+
+        let mut scan = OwnerBriefInboxScan::new();
+        assert_eq!(
+            scan.ingest_page(None, page_one, Some("cursor-after-page-one".into())),
+            OwnerBriefInboxStep::Continue
+        );
+        assert_eq!(
+            scan.ingest_page(
+                Some("cursor-after-page-one"),
+                page_two,
+                Some("cursor-after-page-two".into())
+            ),
+            OwnerBriefInboxStep::Truncated
+        );
+        let finished = scan.finish();
+        let pending = finished.messages;
+        let truncated = finished.truncated;
+        let next_cursor = finished.next_cursor;
+        assert_eq!(pending.len(), OWNER_BRIEF_PENDING_DECISION_LIMIT);
+        assert!(truncated);
+        let cursor = InboxCursor::decode(next_cursor.as_deref().expect("continuation cursor"))
+            .expect("valid cursor");
+        assert_eq!(cursor.id, format!("msg_{:032x}", 1019));
+        assert_eq!(cursor.created_at_ms, 181);
+
+        let remaining: Vec<InboxMessage> = (20..25)
+            .map(|index| {
+                pending_decision(
+                    &format!("msg_{:032x}", 1000 + index),
+                    200 - index as i64,
+                    "decision",
+                )
+            })
+            .collect();
+        let mut resumed = OwnerBriefInboxScan::new();
+        assert_eq!(
+            resumed.ingest_page(Some(&cursor.encode()), remaining, None),
+            OwnerBriefInboxStep::Done
+        );
+        let finished = resumed.finish();
+        let pending = finished.messages;
+        let truncated = finished.truncated;
+        let next_cursor = finished.next_cursor;
+        assert_eq!(pending.len(), 5);
+        assert!(!truncated);
+        assert_eq!(next_cursor, None);
+    }
+
+    #[test]
+    fn inbox_scan_page_budget_and_repeated_cursor_terminate() {
+        let mut scan = OwnerBriefInboxScan::new();
+        for page in 0..OWNER_BRIEF_INBOX_PAGE_LIMIT {
+            let id = format!("msg_{:032x}", 3000 + page);
+            let outcome = scan.ingest_page(
+                Some(&format!("cursor-{page}")),
+                vec![decision_message(
+                    &id,
+                    "0000000000000011",
+                    page as i64,
+                    false,
+                )],
+                Some(format!("cursor-{}", page + 1)),
+            );
+            if page + 1 == OWNER_BRIEF_INBOX_PAGE_LIMIT {
+                assert_eq!(outcome, OwnerBriefInboxStep::Truncated);
+            } else {
+                assert_eq!(outcome, OwnerBriefInboxStep::Continue);
+            }
+        }
+        let finished = scan.finish();
+        let pending = finished.messages;
+        let truncated = finished.truncated;
+        let next_cursor = finished.next_cursor;
+        assert!(pending.is_empty());
+        assert!(truncated);
+        assert!(next_cursor.is_some());
+
+        let mut repeated = OwnerBriefInboxScan::new();
+        assert_eq!(
+            repeated.ingest_page(Some("cursor-x"), Vec::new(), Some("cursor-x".into())),
+            OwnerBriefInboxStep::Truncated
+        );
+        let finished = repeated.finish();
+        let truncated = finished.truncated;
+        let next_cursor = finished.next_cursor;
+        assert!(truncated);
+        assert_eq!(next_cursor, None);
+    }
+
+    #[test]
+    fn inbox_scan_byte_budget_stops_before_the_next_pending_decision() {
+        let first_id = format!("msg_{:032x}", 4000);
+        let first = pending_decision(
+            &first_id,
+            100,
+            &"a".repeat(OWNER_BRIEF_PENDING_DECISION_BYTE_LIMIT - 512),
+        );
+        let second = pending_decision(&format!("msg_{:032x}", 4001), 99, &"b".repeat(1_000));
+        let mut scan = OwnerBriefInboxScan::new();
+        assert_eq!(
+            scan.ingest_page(None, vec![first, second], None),
+            OwnerBriefInboxStep::Truncated
+        );
+        let finished = scan.finish();
+        let pending = finished.messages;
+        let truncated = finished.truncated;
+        let next_cursor = finished.next_cursor;
+        assert_eq!(pending.len(), 1);
+        assert!(truncated);
+        let cursor = InboxCursor::decode(next_cursor.as_deref().expect("continuation cursor"))
+            .expect("valid cursor");
+        assert_eq!(cursor.id, first_id);
     }
 }

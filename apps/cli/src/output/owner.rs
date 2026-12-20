@@ -147,11 +147,27 @@ pub fn owner_brief<W: Write>(out: &mut W, brief: &OwnerBrief) -> io::Result<()> 
     }
 
     if brief.pending_inbox_decisions.is_empty() {
-        writeln!(out, "PendingInboxDecisions: none")?;
+        if brief.pending_inbox_decisions_truncated {
+            writeln!(
+                out,
+                "PendingInboxDecisions: none (truncated; nextCursor={})",
+                optional(brief.pending_inbox_decisions_next_cursor.as_ref())
+            )?;
+        } else {
+            writeln!(out, "PendingInboxDecisions: none")?;
+        }
     } else {
+        let truncation = if brief.pending_inbox_decisions_truncated {
+            format!(
+                " (truncated; nextCursor={})",
+                optional(brief.pending_inbox_decisions_next_cursor.as_ref())
+            )
+        } else {
+            String::new()
+        };
         writeln!(
             out,
-            "PendingInboxDecisions: {}",
+            "PendingInboxDecisions: {}{truncation}",
             brief.pending_inbox_decisions.len()
         )?;
         for decision in &brief.pending_inbox_decisions {

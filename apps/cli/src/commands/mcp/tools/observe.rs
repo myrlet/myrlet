@@ -1,7 +1,7 @@
 //! Attention watch, stats, Worker, and Role observation tools.
 
 use crate::commands::Env;
-use protocol::{EmptyArgs, WatchAttentionArgs};
+use protocol::{EmptyArgs, OwnerBriefArgs, WatchAttentionArgs};
 
 use super::{cli_message, connect, hub, text};
 
@@ -46,9 +46,9 @@ pub(super) async fn list_roles(
 
 pub(super) async fn owner_brief(
     env: &Env<'_>,
-    args: Result<EmptyArgs, String>,
+    args: Result<OwnerBriefArgs, String>,
 ) -> Result<String, String> {
-    let _ = args?;
+    let cursor = args?.into_cursor()?.map(|cursor| cursor.encode());
     let client = connect(env).await?;
-    text(&hub(client.owner_brief().await)?)
+    text(&hub(client.owner_brief(cursor.as_deref()).await)?)
 }

@@ -1,6 +1,6 @@
 # Owner 快速开始：在任意 Harness 中使用一段简短提示词
 
-本指南说明 Harness 无关的 Owner Agent 如何结合 `myrlet owner brief` 与各 Space 的 `doc:space:<id>:memory`、`doc:space:<id>:board`，在 Claude Code、Codex、Pi、ACP 或 ChatGPT Web Remote MCP 客户端中完成跨 Space 协调。请使用 Owner 层级 Worker 凭据或 Admin token；精确语法见 [CLI 参考](../../../skills/myrlet/references/cli.md)，权限见[授权](../../architecture/authorization.md)，线上行为见 [Hub API](../../architecture/hub-api.md)。
+本指南说明 Harness 无关的 Owner Agent 如何结合 `myrlet owner brief` 与各 Space 的 `doc:space:<id>:memory`、`doc:space:<id>:board`，在 Claude Code、Codex、Pi、ACP 或 ChatGPT Web Remote MCP 客户端中完成跨 Space 协调。CLI 或 stdio MCP 请使用 Owner 层级 Worker 凭据，Remote MCP 请使用 Admin token 或经 OAuth 认证的 Admin 会话；精确语法见 [CLI 参考](../../../skills/myrlet/references/cli.md)，权限见[授权](../../architecture/authorization.md)，线上行为见 [Hub API](../../architecture/hub-api.md)。
 
 ## 读取简报
 
@@ -19,7 +19,7 @@ myrlet show doc:space:<id>:memory
 myrlet show doc:space:<id>:board
 ```
 
-相同操作也以 `myrlet_owner_brief`、`myrlet_show_doc`、`myrlet_update_doc`、`myrlet_answer_message` 和 `myrlet_watch_attention` 暴露于 stdio 与 Remote MCP。`myrlet_owner_brief` 为只读工具，在 Remote MCP 的所有模式（`read_only`、`light_actions`、`full`）中对 Owner 层级或 Admin 主体开放；Worker bearer 只能看到 Worker 执行工具。
+相同操作也以 `myrlet_owner_brief`、`myrlet_show_doc`、`myrlet_update_doc`、`myrlet_answer_message` 和 `myrlet_watch_attention` 暴露于 stdio 与 Remote MCP。在 Remote MCP 上，`myrlet_owner_brief` 为只读工具，在所有模式（`read_only`、`light_actions`、`full`）中仅对 Admin/OAuth 调用方开放；Worker bearer（包括 Owner 层级 Worker 凭据）在那里只能看到 Worker 执行工具，需通过 CLI 或 stdio MCP 获取完整 Owner 简报。
 
 ## 30 行 Owner 提示词
 
@@ -63,6 +63,7 @@ myrlet show doc:space:<id>:board
 - 对简报中的每个待处理决定，使用 `myrlet answer message:<id> --choice-id <id>` 或 `--text <text>` 回答，然后检查 `appendResult`；记录回答从不证明 Task 已执行它。
 - 仅在持久共享状态变化时更新 Space Board 或 Memory，并使用简报返回的 revision 作为 `--expected-revision`。
 - 使用 `myrlet --json watch --until attention --space <space-id> --timeout 300` 阻塞等待高信噪比 Owner 事件，不为日常同行交接唤醒。
+- 待处理 Inbox 的扫描是有界的；若 `pendingInboxDecisionsTruncated` 为 true，请用 `myrlet owner brief --inbox-cursor <pendingInboxDecisionsNextCursor>` 或 MCP `inbox_cursor` 继续读取更早的记录，不要假定列表已完整。
 - 需要更完整的背景时，阅读 [Owner Agent 指南](agent-integration.md) 与 [CLI 参考](../../../skills/myrlet/references/cli.md) 中的精确命令语法。
 
 ## 验证

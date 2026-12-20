@@ -139,6 +139,8 @@ async fn owner_brief_composes_existing_read_routes_in_json_and_human_modes() {
 
     let decisions = brief["pendingInboxDecisions"].as_array().unwrap();
     assert_eq!(decisions.len(), 1);
+    assert_eq!(brief["pendingInboxDecisionsTruncated"], false);
+    assert!(brief["pendingInboxDecisionsNextCursor"].is_null());
     assert_eq!(decisions[0]["id"], "msg_0123456789abcdef0123456789abcdef");
     assert_eq!(decisions[0]["spaceId"], "general");
     assert_eq!(decisions[0]["choices"][0]["id"], "go");
@@ -190,6 +192,72 @@ async fn owner_brief_composes_existing_read_routes_in_json_and_human_modes() {
 }
 
 #[tokio::test]
+async fn owner_brief_bounds_multipage_inbox_history_and_continues_with_cursor() {
+    let hub = Hub::default();
+    *hub.inbox_page_size.lock().unwrap() = Some(2);
+    let messages: Vec<Value> = (0..25)
+        .map(|index| {
+            let mut message = inbox_message(
+                &format!("msg_{:032x}", 1000 + index),
+                1000 - index as i64,
+                &format!("decision {index}"),
+            );
+            message["taskId"] = json!(TASK_ID);
+            message["decision"] = json!({"choices": [{"id": "go", "label": "Go"}]});
+            message
+        })
+        .collect();
+    *hub.inbox_messages.lock().unwrap() = messages;
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(&["--json", "owner", "brief"], &url).await;
+    assert_eq!(err, "");
+    let brief: Value = serde_json::from_str(&out).unwrap();
+    let decisions = brief["pendingInboxDecisions"].as_array().unwrap();
+    assert_eq!(decisions.len(), 20);
+    assert_eq!(brief["pendingInboxDecisionsTruncated"], true);
+    let cursor = brief["pendingInboxDecisionsNextCursor"]
+        .as_str()
+        .expect("continuation cursor");
+    assert_eq!(
+        protocol::InboxCursor::decode(cursor).unwrap().id,
+        format!("msg_{:032x}", 1019)
+    );
+    let first_inbox_requests = hub
+        .all()
+        .iter()
+        .filter(|request| request.path.starts_with("/v1/inbox"))
+        .count();
+    assert_eq!(
+        first_inbox_requests, 10,
+        "one brief scans at most the bounded ten Inbox pages"
+    );
+
+    let (out, err) = ok(
+        &["--json", "owner", "brief", "--inbox-cursor", cursor],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let rest: Value = serde_json::from_str(&out).unwrap();
+    let decisions = rest["pendingInboxDecisions"].as_array().unwrap();
+    assert_eq!(decisions.len(), 5);
+    assert_eq!(decisions[0]["id"], format!("msg_{:032x}", 1020));
+    assert_eq!(decisions[4]["id"], format!("msg_{:032x}", 1024));
+    assert_eq!(rest["pendingInboxDecisionsTruncated"], false);
+    assert!(rest["pendingInboxDecisionsNextCursor"].is_null());
+    let total_inbox_requests = hub
+        .all()
+        .iter()
+        .filter(|request| request.path.starts_with("/v1/inbox"))
+        .count();
+    assert_eq!(
+        total_inbox_requests, 13,
+        "continuation scans only the remaining bounded pages"
+    );
+}
+
+#[tokio::test]
 async fn owner_brief_grammar_rejects_missing_or_extra_words() {
     let hub = Hub::default();
     let url = start(hub).await;
@@ -197,6 +265,7 @@ async fn owner_brief_grammar_rejects_missing_or_extra_words() {
         vec!["owner"],
         vec!["owner", "brief", "extra"],
         vec!["owner", "unknown"],
+        vec!["owner", "brief", "--inbox-cursor", "not-a-cursor"],
     ] {
         let (code, out, err) = ok_err(&argv, &url).await;
         assert_eq!(code, ExitCode::from(2u8), "{argv:?}: {err}");

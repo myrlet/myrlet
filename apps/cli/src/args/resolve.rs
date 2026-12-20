@@ -43,8 +43,8 @@ impl Verb {
                 revision,
             } => resource::show(target, round, grants, revisions, revision).map(Command::Show),
             Self::Owner {
-                command: OwnerVerb::Brief,
-            } => Ok(Command::OwnerBrief),
+                command: OwnerVerb::Brief { inbox_cursor },
+            } => Ok(Command::OwnerBrief { inbox_cursor }),
             Self::Download {
                 task_id,
                 artifact_id,

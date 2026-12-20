@@ -84,7 +84,10 @@ pub enum Command {
     Answer(AnswerCommand),
     Chat(ChatCommand),
     /// Print one compact cross-Space operational brief for Owner Agents.
-    OwnerBrief,
+    OwnerBrief {
+        /// Opaque Inbox cursor to continue scanning older Inbox decisions.
+        inbox_cursor: Option<String>,
+    },
     /// Send one explicit `webhook.test` event to a configured outbound webhook.
     WebhookTest {
         id: String,
@@ -170,7 +173,7 @@ impl Command {
             }
             Self::Answer(_) => false,
             Self::Chat(_) => false,
-            Self::OwnerBrief => false,
+            Self::OwnerBrief { .. } => false,
             Self::Delete(DeleteCommand::Schedule { .. }) => false,
             Self::Update(_) | Self::Delete(_) => true,
             Self::Tasks(_) => false,

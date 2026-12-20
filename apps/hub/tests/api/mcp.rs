@@ -1382,3 +1382,117 @@ async fn owner_brief_is_hidden_from_worker_bearers_on_remote_mcp() {
     assert_eq!(called.status, 200, "{}", called.body);
     assert_eq!(called.body["error"]["code"], -32602);
 }
+
+#[tokio::test]
+async fn owner_brief_tool_bounds_inbox_pending_decisions_and_continues_with_cursor() {
+    let idp = mock_idp().await;
+    let hub = start_mcp_with_idp(&idp, McpMode::ReadOnly).await;
+    let bearer = token(&idp, "alice", None);
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "brief-inbox-pages")
+        .await;
+    for index in 0..25 {
+        let created = hub
+            .request(
+                "POST",
+                "/v1/inbox",
+                Some(&credential),
+                Some(&format!("brief-inbox-{index}")),
+                Some(
+                    &json!({
+                        "markdown": format!("Decision {index}"),
+                        "taskId": task_id,
+                        "decision": {"choices": [{"id": "go", "label": "Go"}]}
+                    })
+                    .to_string(),
+                ),
+            )
+            .await;
+        assert_eq!(created.0, 201, "{}", created.1);
+    }
+
+    let first = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&bearer),
+        Some(rpc(
+            1,
+            "tools/call",
+            Some(json!({"name": "myrlet_owner_brief", "arguments": {}})),
+        )),
+    )
+    .await;
+    assert_eq!(first.status, 200, "{}", first.body);
+    assert!(
+        first.body["result"].get("isError").is_none(),
+        "{}",
+        first.body
+    );
+    let brief: Value = serde_json::from_str(
+        first.body["result"]["content"][0]["text"]
+            .as_str()
+            .expect("brief JSON text"),
+    )
+    .unwrap();
+    assert_eq!(brief["pendingInboxDecisions"].as_array().unwrap().len(), 20);
+    assert_eq!(brief["pendingInboxDecisionsTruncated"], true);
+    let cursor = brief["pendingInboxDecisionsNextCursor"]
+        .as_str()
+        .expect("continuation cursor")
+        .to_owned();
+
+    let second = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&bearer),
+        Some(rpc(
+            2,
+            "tools/call",
+            Some(json!({
+                "name": "myrlet_owner_brief",
+                "arguments": {"inbox_cursor": cursor}
+            })),
+        )),
+    )
+    .await;
+    assert_eq!(second.status, 200, "{}", second.body);
+    assert!(
+        second.body["result"].get("isError").is_none(),
+        "{}",
+        second.body
+    );
+    let rest: Value = serde_json::from_str(
+        second.body["result"]["content"][0]["text"]
+            .as_str()
+            .expect("continued brief JSON text"),
+    )
+    .unwrap();
+    assert_eq!(rest["pendingInboxDecisions"].as_array().unwrap().len(), 5);
+    assert_eq!(rest["pendingInboxDecisionsTruncated"], false);
+    assert!(rest["pendingInboxDecisionsNextCursor"].is_null());
+
+    let invalid = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&bearer),
+        Some(rpc(
+            3,
+            "tools/call",
+            Some(json!({
+                "name": "myrlet_owner_brief",
+                "arguments": {"inbox_cursor": "not-a-cursor"}
+            })),
+        )),
+    )
+    .await;
+    assert_eq!(invalid.status, 200, "{}", invalid.body);
+    assert_eq!(invalid.body["result"]["isError"], true);
+    assert!(invalid.body["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("inbox_cursor"));
+}
