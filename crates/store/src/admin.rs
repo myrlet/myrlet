@@ -18,8 +18,8 @@ pub const EVENT_ADMIN_WEB_TOKEN_CHANGED: &str = "admin.web_token_changed";
 const CREDENTIAL_BYTES: usize = protocol::ADMIN_CREDENTIAL_BYTES;
 
 pub use auth::{
-    authenticate_admin_bearer, authenticate_web_session, has_remote_admin, web_credential_verifier,
-    AuthenticatedAdmin,
+    authenticate_admin_bearer, authenticate_web_session, credential_exists, has_remote_admin,
+    web_credential_verifier, AuthenticatedAdmin,
 };
 pub use credentials::{
     create_web_admin_session, delete_web_admin_session, issue_admin_credential,

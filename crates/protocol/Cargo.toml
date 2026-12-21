@@ -6,6 +6,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+base64.workspace = true
+hmac.workspace = true
 libc.workspace = true
 pbkdf2.workspace = true
 rand.workspace = true

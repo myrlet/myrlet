@@ -47,6 +47,21 @@ impl McpOAuthConfig {
     pub fn has_allowlist(&self) -> bool {
         !self.allowed_subjects.is_empty() || !self.allowed_emails.is_empty()
     }
+
+    /// Recheck one stable OAuth principal identity against the current allowlist.
+    pub fn allows_principal(&self, principal_id: &str) -> bool {
+        if let Some(subject) = principal_id.strip_prefix("sub:") {
+            self.allowed_subjects
+                .iter()
+                .any(|allowed| allowed == subject)
+        } else if let Some(email) = principal_id.strip_prefix("email:") {
+            self.allowed_emails
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(email))
+        } else {
+            false
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]

@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::chat::{MessageSenderKind, SpaceMessage};
 use crate::id::{SpaceId, TaskId, WorkerId};
-use crate::inbox::InboxMessage;
+use crate::inbox::{InboxDecision, InboxMessage};
 use crate::snapshot::SnapshotWorker;
 use crate::task::{TaskState, TaskStatus};
 use crate::trust::WorkerApprovalStatus;
@@ -349,15 +349,40 @@ impl WatchDecision {
 /// Whether an Inbox message is an Owner attention signal: a new unread message or a
 /// pending decision request.
 pub fn is_inbox_attention(message: &InboxMessage) -> bool {
-    message.read_at_ms.is_none() || message.is_decision_pending()
+    is_inbox_attention_state(
+        message.read_at_ms,
+        message.decision.as_ref(),
+        message.answer.is_some(),
+        message.withdrawn_at_ms,
+    )
+}
+
+/// The shared Inbox-attention predicate over one unified message row's stored facts.
+///
+/// Space Chat messages that enter the Inbox and Inbox-only messages both read the same
+/// unread/pending-decision rule through this function.
+pub fn is_inbox_attention_state(
+    read_at_ms: Option<i64>,
+    decision: Option<&InboxDecision>,
+    answered: bool,
+    withdrawn_at_ms: Option<i64>,
+) -> bool {
+    read_at_ms.is_none() || (decision.is_some() && !answered && withdrawn_at_ms.is_none())
+}
+
+/// Whether explicit mention targets include `@owner` or `@admin`.
+///
+/// Shared by the Store Chat preflight, which builds the Inbox flag from parsed
+/// [`crate::chat::MentionTarget`]s, and by occurrence emission over stored message rows.
+pub fn mentions_include_owner_or_admin(mentions: &[String]) -> bool {
+    mentions
+        .iter()
+        .any(|target| target == "owner" || target == "admin")
 }
 
 /// Whether a Space Chat message explicitly mentions `@owner` or `@admin`.
 pub fn mentions_owner_or_admin(message: &SpaceMessage) -> bool {
-    message
-        .mentions
-        .iter()
-        .any(|target| target == "owner" || target == "admin")
+    mentions_include_owner_or_admin(&message.mentions)
 }
 
 /// Snapshot of one Worker's connectivity and approval state used for attention diffs.

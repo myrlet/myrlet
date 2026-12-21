@@ -102,6 +102,8 @@ pub struct HubState {
     pub config: HubConfig,
     /// Cached OIDC discovery/JWKS verifier when Remote MCP OAuth is configured.
     pub(crate) mcp_oauth: Option<Arc<crate::mcp::oauth::OAuthVerifier>>,
+    /// Remote MCP Events verification cache and durable delivery runtime.
+    pub(crate) mcp_events: Arc<crate::mcp::events::McpEvents>,
     /// Signals for the wakeup loop, which owns all scheduling state; never persisted.
     pub(crate) wakeup_signals: Arc<Mutex<WakeupSignals>>,
     /// Coalesced wakeup signal; a burst of commands leaves at most one pending scan.
@@ -137,6 +139,7 @@ impl HubState {
             .oauth
             .clone()
             .map(|oauth| Arc::new(crate::mcp::oauth::OAuthVerifier::new(oauth)));
+        let mcp_events = Arc::new(crate::mcp::events::McpEvents::new());
         Self {
             store,
             public_origin: format!("http://{}", config.bind_addr),
@@ -152,6 +155,7 @@ impl HubState {
             shutdown: watch::Sender::new(false),
             config,
             mcp_oauth,
+            mcp_events,
             wakeup_signals: Arc::default(),
             wakeup_notify: Arc::new(Notify::new()),
             control: Arc::new(ControlRelay::new(std::time::Duration::from_millis(

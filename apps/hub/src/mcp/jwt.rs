@@ -222,6 +222,7 @@ pub fn verify_signature(jwt: &ParsedJwt, keys: &[Jwk]) -> VerifyOutcome {
 pub struct AuthenticatedSubject {
     pub subject: Option<String>,
     pub email: Option<String>,
+    pub principal_id: String,
 }
 
 /// Validate issuer, time bounds, audience, and the fail-closed allowlist.
@@ -292,7 +293,19 @@ pub fn validate_claims(
     if !allowed_subject && !allowed_email {
         return Err("token subject is not allowlisted".to_owned());
     }
-    Ok(AuthenticatedSubject { subject, email })
+    let principal_id = if allowed_subject {
+        format!("sub:{}", subject.as_deref().unwrap_or_default())
+    } else {
+        format!(
+            "email:{}",
+            email.as_deref().unwrap_or_default().to_ascii_lowercase()
+        )
+    };
+    Ok(AuthenticatedSubject {
+        subject,
+        email,
+        principal_id,
+    })
 }
 
 #[cfg(test)]

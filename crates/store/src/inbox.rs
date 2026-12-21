@@ -227,6 +227,10 @@ pub(crate) fn create_message(
             now_ms
         ],
     )?;
+    if protocol::is_inbox_attention(&message) {
+        let occurrence = protocol::EventOccurrence::inbox_attention(&message, space_id, now_ms);
+        crate::mcp_events::emit_occurrence(&tx, &occurrence)?;
+    }
     record_idempotency(
         &tx,
         scope,

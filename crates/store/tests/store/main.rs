@@ -10,6 +10,7 @@ mod drafts;
 mod events;
 mod graph;
 mod lifecycle;
+mod mcp_events;
 mod reports;
 mod result;
 mod roles;

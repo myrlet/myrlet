@@ -97,3 +97,12 @@ pub fn has_remote_admin(conn: &Connection) -> Result<bool, StoreError> {
     }
     Ok(web_credential_verifier(conn)?.is_some())
 }
+
+/// Whether one per-device Admin CLI credential currently exists.
+pub fn credential_exists(conn: &Connection, credential_id: &str) -> Result<bool, StoreError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM admin_credentials WHERE credential_id = ?1)",
+        [credential_id],
+        |row| row.get(0),
+    )?)
+}

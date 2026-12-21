@@ -66,6 +66,9 @@ pub mod inbox;
 pub mod inbox_api;
 pub mod inventory;
 pub mod lifecycle;
+pub mod mcp_events;
+mod mcp_events_api;
+mod mcp_events_crypto;
 pub mod messages;
 pub mod metrics;
 pub mod progress;
@@ -101,6 +104,7 @@ pub use archive::{ArchiveDownload, ArchiveFile};
 pub use deliverable::ArtifactDownload;
 pub use enrollment::AuthenticatedWorker;
 pub use error::StoreError;
+pub use mcp_events::{ClaimedDelivery, DeliveryOutcome, NewSubscription, StoredSubscription};
 
 use blocking::BlockingSqlite;
 
@@ -138,6 +142,8 @@ pub struct HubStore {
     hub_dir: Option<PathBuf>,
     /// Keeps the private temp root alive for in-memory test stores.
     _archives_temp: Option<tempfile::TempDir>,
+    /// Local AES-GCM keyring encrypting MCP Events signing secrets at rest.
+    mcp_event_keyring: mcp_events_crypto::EventSecretKeyring,
 }
 
 impl HubStore {
@@ -157,11 +163,13 @@ impl HubStore {
         let archives_root = parent.join("archives");
         archive::migrate_legacy_blobs(&mut connection, &archives_root)?;
         archive::cleanup_partials(&archives_root);
+        let mcp_event_keyring = mcp_events_crypto::EventSecretKeyring::load_or_create(parent)?;
         Ok(Self {
             db: BlockingSqlite::new(connection),
             archives_root,
             hub_dir: Some(parent.to_path_buf()),
             _archives_temp: None,
+            mcp_event_keyring,
         })
     }
 
@@ -177,6 +185,7 @@ impl HubStore {
             archives_root,
             hub_dir: None,
             _archives_temp: Some(temp),
+            mcp_event_keyring: mcp_events_crypto::EventSecretKeyring::ephemeral(),
         })
     }
 

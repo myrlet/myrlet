@@ -195,6 +195,14 @@ pub fn redeem_pairing_code(
         "DELETE FROM space_worker_grants WHERE worker_id = ?1",
         params![worker_id.as_str()],
     )?;
+    if approval == WorkerApprovalStatus::Pending {
+        let occurrence = protocol::EventOccurrence::worker_pending_approval(
+            worker_id.clone(),
+            &matched_hash,
+            now_ms,
+        );
+        crate::mcp_events::emit_occurrence(&tx, &occurrence)?;
+    }
     let event = invalidation(
         EVENT_WORKER_PAIRED,
         serde_json::json!({

@@ -6,14 +6,15 @@
 //! directly against the Hub's store and service helpers, restricted by `mcp.mode`.
 
 pub(crate) mod config;
+pub(crate) mod events;
 mod jwt;
 pub(crate) mod oauth;
 mod tools;
 
 use axum::http::HeaderMap;
 use protocol::{
-    error_response, initialize_result, message_id, success_response, tool_call_parameters,
-    tool_result, McpMode,
+    error_response, initialize_result_with_events, message_id, success_response,
+    tool_call_parameters, tool_result, McpMode,
 };
 use serde_json::{json, Value};
 
@@ -24,7 +25,9 @@ use crate::state::HubState;
 /// The authenticated Remote MCP caller identity.
 #[derive(Clone)]
 pub(crate) enum McpCaller {
-    AdminBearer,
+    AdminBearer {
+        credential_id: String,
+    },
     OAuth(jwt::AuthenticatedSubject),
     Worker {
         worker_id: protocol::WorkerId,
@@ -35,7 +38,7 @@ pub(crate) enum McpCaller {
 impl std::fmt::Debug for McpCaller {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::AdminBearer => formatter.write_str("AdminBearer"),
+            Self::AdminBearer { .. } => formatter.write_str("AdminBearer"),
             Self::OAuth(subject) => formatter.debug_tuple("OAuth").field(subject).finish(),
             Self::Worker { worker_id, .. } => formatter
                 .debug_struct("Worker")
@@ -50,7 +53,7 @@ impl McpCaller {
     /// Stable non-secret label for diagnostics.
     pub(crate) fn label(&self) -> String {
         match self {
-            Self::AdminBearer => "admin".to_owned(),
+            Self::AdminBearer { .. } => "admin".to_owned(),
             Self::OAuth(subject) => subject
                 .subject
                 .clone()
@@ -74,7 +77,7 @@ impl McpCaller {
                 worker_id.clone(),
                 credential,
             )),
-            Self::AdminBearer | Self::OAuth(_) => None,
+            Self::AdminBearer { .. } | Self::OAuth(_) => None,
         }
     }
 }
@@ -95,7 +98,10 @@ pub(crate) async fn authenticate(
             .authenticate_admin_bearer(token.to_string())
             .await
         {
-            Ok(Some(_)) => return Ok(McpCaller::AdminBearer),
+            Ok(Some(admin)) => {
+                let credential_id = admin.credential_id.ok_or_else(ApiError::unauthorized)?;
+                return Ok(McpCaller::AdminBearer { credential_id });
+            }
             Ok(None) | Err(store::StoreError::Unauthorized) => {}
             Err(error) => return Err(ApiError::from(error)),
         }
@@ -216,7 +222,7 @@ async fn handle_single(
         return None;
     };
     match method {
-        "initialize" => match initialize(params) {
+        "initialize" => match initialize(params, !caller.is_worker()) {
             Ok(result) => Some(success_response(id, result)),
             Err((code, message)) => Some(error_response(id, code, message)),
         },
@@ -226,15 +232,19 @@ async fn handle_single(
             json!({ "tools": protocol::mcp_tools_for_caller(mode, caller.is_worker()) }),
         )),
         "tools/call" => Some(tool_call(state, caller, mode, id, params).await),
+        "events/list" | "events/subscribe" | "events/unsubscribe" => {
+            Some(events::handle(state, caller, id, method, params).await)
+        }
         _ => Some(error_response(id, -32601, "Method not found")),
     }
 }
 
-fn initialize(params: Option<&Value>) -> Result<Value, (i64, String)> {
-    initialize_result(
+fn initialize(params: Option<&Value>, advertise_events: bool) -> Result<Value, (i64, String)> {
+    initialize_result_with_events(
         "myrlet-hub",
         "Use myrlet_* tools to coordinate Tasks, Space Chat, the Inbox, coordinator Documents, attention waits, stats, Workers, and Roles; call myrlet_owner_brief for one compact cross-Space Owner snapshot. The Hub executes these tools in-process under the configured mcp.mode. Before submitting tasks or coordinating in a Space, read doc:space:<space>:memory (standing operating contract) and doc:space:<space>:board (live state).",
         params,
+        advertise_events,
     )
 }
 
@@ -276,7 +286,9 @@ async fn tool_call(
             worker_id,
             credential,
         } => tools::worker::call(state, worker_id, credential, &name, arguments).await,
-        McpCaller::AdminBearer | McpCaller::OAuth(_) => tools::call(state, &name, arguments).await,
+        McpCaller::AdminBearer { .. } | McpCaller::OAuth(_) => {
+            tools::call(state, &name, arguments).await
+        }
     };
     match result {
         Ok(text) => success_response(id, tool_result(text, false)),
