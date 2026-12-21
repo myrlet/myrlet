@@ -43,7 +43,7 @@
   align-items: flex-start;
   gap: var(--space-3);
   flex: none;
-  padding: var(--space-4) 18px 14px;
+  padding: var(--space-4) var(--surface-inline-inset);
   border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -76,7 +76,7 @@
   gap: 14px;
   flex: 1 1 auto;
   min-height: 0;
-  padding: var(--space-4) 18px;
+  padding: var(--space-4) var(--surface-inline-inset);
   overflow: auto;
 }
 
@@ -86,7 +86,7 @@
   justify-content: flex-end;
   gap: var(--space-2);
   flex: none;
-  padding: var(--space-3) 18px;
+  padding: var(--space-3) var(--surface-inline-inset);
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-surface);
 }
@@ -207,7 +207,7 @@
   height: 176px;
   overflow-y: auto;
   margin: 0;
-  padding: var(--space-4) 14px;
+  padding: 0;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
 }
@@ -265,8 +265,9 @@
 .capability-row-created {
   overflow-wrap: anywhere;
   color: var(--text-secondary);
-  font-size: var(--text-2xs);
+  font-size: var(--type-meta);
 }
+.capability-row-confirm { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 
 /* Top-level render boundary: a calm panel, never a blank page. */
 .error-boundary {
@@ -291,7 +292,19 @@
 
 @container modal (max-width: 390px) {
   .dialog-header { padding: var(--space-3); gap: var(--space-2); }
-  .dialog-body { padding: var(--space-3); }
+  .dialog-body, .dialog-footer { padding: var(--space-3); }
   .capability-row { flex-wrap: wrap; gap: var(--space-2); }
   .capability-row-body { flex-basis: 100%; }
+  .space-rename-form { flex-wrap: wrap; }
+  .space-rename-form .input { flex-basis: 100%; }
+  .capability-list-head { flex-wrap: wrap; }
 }
+
+.webhook-body { overflow-wrap: anywhere; font-size: var(--type-body); line-height: 1.5; }
+.webhook-body h3, .webhook-body label { font-weight: 600; font-size: var(--type-body); }
+.webhook-test { display: flex; align-items: center; gap: var(--space-2); margin-block: var(--space-2); }
+.webhook-test input { flex: 1; min-width: 0; }
+.webhook-body article { padding-block: var(--space-2); border-top: 1px solid var(--border-subtle); }
+.webhook-body article div, .webhook-body time { color: var(--text-secondary); font-size: var(--type-fact); font-variant-numeric: tabular-nums; }
+.webhook-body time { float: right; margin-inline-start: var(--space-2); }
+.webhook-body [role="alert"], .webhook-outcome[data-failed] { color: var(--status-cancelled-fg); }

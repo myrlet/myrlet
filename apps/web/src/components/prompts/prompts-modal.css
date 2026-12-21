@@ -17,7 +17,7 @@
   justify-content: space-between;
   gap: var(--space-3);
   height: 48px;
-  padding: 0 var(--space-3) 0 18px;
+  padding-inline: var(--surface-inline-inset);
   border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -246,7 +246,7 @@
   padding: 0 6px;
   border: 1px solid var(--border-subtle);
   border-radius: 999px;
-  background: var(--bg-elevated);
+  background: var(--bg-raised);
   color: var(--text-secondary);
   font-size: var(--text-sm);
   font-weight: 500;
@@ -402,7 +402,7 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
-  padding: 18px 22px var(--space-6);
+  padding: var(--space-4) var(--space-5) var(--space-6);
 }
 
 .prompts-preview-content .result-markdown > :first-child {
@@ -494,7 +494,7 @@
 @media (max-width: 560px) {
   .prompts-modal-header { padding-inline: var(--space-3); gap: var(--space-1); height: 60px; }
   .prompts-modal-title-group { flex-wrap: wrap; gap: 0 var(--space-2); }
-  .prompts-modal-order { flex-basis: 100%; margin: 0; font-size: var(--text-2xs); }
+  .prompts-modal-order { flex-basis: 100%; margin: 0; font-size: var(--type-meta); }
   .prompts-preview-head { flex-wrap: wrap; padding: var(--space-3); gap: var(--space-2); }
   .prompts-preview-content, .prompts-editor, .prompts-scope-note { padding: var(--space-3); }
   .prompts-preview-tools { flex-wrap: wrap; gap: var(--space-1); }

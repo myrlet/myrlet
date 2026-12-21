@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useMemo } from "react";
 import type { ReactNode, RefCallback } from "react";
 import type { HubClient } from "../api/client";
 import type { InboxTaskSummary, SnapshotTaskSummary, TaskRecord, WorkerRecord } from "../api/types";
@@ -8,6 +8,7 @@ import { selectTaskPresentation } from "../model/taskPresentation";
 import { useCardFactReads, type CardInvalidationRef } from "./useCardFactReads";
 import type { CardFactsMap, CardRoundsMap } from "./cardFactReads";
 import type { TaskTreeSource } from "../model/taskIndex";
+import { TaskClockProvider, useTaskClock } from "./TaskClockContext";
 
 const EMPTY_INBOX_SUMMARY: ReadonlyMap<string, InboxTaskSummary> = new Map();
 const NO_RECORDS: readonly TaskRecord[] = [];
@@ -15,7 +16,6 @@ const NO_RECORDS: readonly TaskRecord[] = [];
 const Facts = createContext<{
   graph?: TaskRelationIndex;
   observeCard?: RefCallback<HTMLElement>;
-  nowMs?: number;
   workers: readonly WorkerRecord[];
   workerById: ReadonlyMap<string, WorkerRecord>;
   factsById: CardFactsMap;
@@ -33,12 +33,14 @@ export const useTaskCardFacts = () => useContext(Facts);
 
 export function useTaskPresentation(task: TaskTreeSource, worker?: WorkerRecord) {
   const context = useTaskCardFacts();
+  const nowMs = useTaskClock();
   return selectTaskPresentation(
     task,
     context.workers.length || !worker
       ? context
       : {
-          ...context,
+      ...context,
+      nowMs,
           workers: [worker],
           workerById: new Map([[worker.workerId, worker]]),
         },
@@ -74,14 +76,9 @@ export function TaskCardFactsProvider({
 }) {
   const { factsById, roundsById, observeCard } = useCardFactReads(client, tasks, readingId, selected, tree, invalidateCardsRef, chatSpace);
   const workerById = useMemo(() => new Map(workers.map((worker) => [worker.workerId, worker])), [workers]);
-  const [nowMs, setNowMs] = useState(Date.now);
-  useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 5000);
-    return () => window.clearInterval(timer);
-  }, []);
   const context = useMemo(
-    () => ({ graph, nowMs, workers, workerById, factsById, roundsById, observeCard, inboxSummaryByTask, onOpenInboxForTask }),
-    [graph, nowMs, workers, workerById, factsById, roundsById, observeCard, inboxSummaryByTask, onOpenInboxForTask],
+    () => ({ graph, workers, workerById, factsById, roundsById, observeCard, inboxSummaryByTask, onOpenInboxForTask }),
+    [graph, workers, workerById, factsById, roundsById, observeCard, inboxSummaryByTask, onOpenInboxForTask],
   );
-  return <Facts.Provider value={context}>{children}</Facts.Provider>;
+  return <TaskClockProvider><Facts.Provider value={context}>{children}</Facts.Provider></TaskClockProvider>;
 }

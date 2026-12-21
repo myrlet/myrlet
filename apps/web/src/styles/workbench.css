@@ -44,7 +44,7 @@
   align-items: center;
   height: 44px;
   flex: none;
-  padding: 0 16px;
+  padding: 0 var(--surface-inline-inset);
   border-bottom: 1px solid var(--border-default);
 }
 .bench-nav,
@@ -92,6 +92,7 @@
 .bench-close {
   justify-self: end;
 }
+.bench-current-task { display: none; }
 .bench-stepper {
   border-left: 1px solid var(--border-default);
   padding-left: 12px;
@@ -102,12 +103,13 @@
 }
 .bench-modes {
   position: relative;
-  gap: 22px;
+  gap: var(--space-5);
   align-self: stretch;
 }
 .bench-modes button {
   border-radius: 0;
-  padding: 0 1px;
+  padding: 0;
+  font-size: var(--type-body);
   font-weight: 500;
   height: 100%;
   border-bottom: none;
@@ -220,7 +222,7 @@
   width: 100%;
   max-width: 768px;
   margin-inline: auto;
-  padding: 24px 32px;
+  padding: var(--space-6) 32px;
 }
 .bench-outputs {
   display: grid;
@@ -382,7 +384,7 @@
     padding-inline: 8px;
   }
   .bench-column {
-    padding: 18px;
+    padding: var(--space-4);
   }
   .bench-split {
     grid-template-columns: 248px minmax(0, 1fr);
@@ -458,7 +460,7 @@
 }
 .context-row > :first-child,
 .context-values dt { flex: none; color: var(--text-muted); }
-.context-row .bench-copy, .context-values .bench-copy { padding-inline: 0; max-width: 100%; }
+.context-row .bench-copy, .context-values .bench-copy { padding-inline: var(--space-1); max-width: 100%; }
 .context-values .bench-copy svg { flex: none; }
 .context-values dd { margin: 0; min-width: 0; overflow-wrap: anywhere; text-align: end; }
 .context-values { margin: 0; font-variant-numeric: tabular-nums; }
@@ -543,6 +545,7 @@
   border-radius: 50%;
   background: var(--text-muted);
 }
+.bench-facts button.hub-pill { min-height: var(--space-6); }
 .context-id { margin-left: auto; padding-inline: 0; color: var(--text-muted); font-size: var(--type-meta); }
 .context-times {
   display: grid;
@@ -677,7 +680,7 @@
 }
 @keyframes bench-wait { from { opacity: 0; } }
 .bench-bar:has(.bench-modes) { border-color: var(--border-subtle); }
-.bench-modes button { font-size: var(--type-body); position: relative; transition: var(--transition-colors); }
+.bench-modes button { position: relative; transition: var(--transition-colors); }
 .bench-modes button .tabular { font-size: var(--type-meta); font-weight: 400; }
 .bench-modes button[aria-selected="true"] { font-weight: 550; }
 .bench-reader:not([aria-label="Activity"]) .bench-column { max-width: 784px; }
@@ -745,6 +748,30 @@
   .bench-context { padding: var(--space-4); }
 }
 @media (max-width: 760px) {
+  .task-workbench .bench-bar { grid-template-columns: minmax(0, 1fr) auto; }
+  .task-workbench .bench-nav { gap: var(--space-1); }
+  .task-workbench .bench-stepper { flex: none; padding: 0; border: 0; }
+  .task-workbench .bench-actions { grid-row: 1; }
+  .bench-current-task + .bench-modes { grid-row: 3; }
+  .bench-current-task {
+    grid-area: 2 / 1 / 3 / -1;
+    display: flex;
+    align-items: flex-start;
+    padding-inline: var(--space-1);
+    gap: var(--space-1);
+    min-width: 0;
+    font-size: var(--type-fact);
+    font-weight: 550;
+    line-height: 1.3;
+  }
+  .bench-current-task svg { flex: none; margin-top: 1px; color: var(--text-secondary); }
+  .bench-current-task span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
   .bench-modes { max-width: 100%; gap: var(--space-2); }
   .bench-bar .bench-modes button { font-size: var(--type-fact); padding: 0; gap: var(--space-1); }
   .bench-reader :is(.round-result, .bench-result, .task-instructions) .result-markdown { font-size: 14px; }
@@ -753,6 +780,9 @@
 @media (max-width: 420px) {
   .bench-modes { gap: var(--space-1); width: 100%; justify-content: space-between; }
   .bench-modes .tabular { display: none; }
+}
+@media (max-width: 760px) and (max-height: 500px) {
+  .bench-current-task span { -webkit-line-clamp: 1; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .bench-split :is(.round-detail, .task-instructions, .bench-outputs) {
@@ -806,8 +836,7 @@
 
 /* Task detail is a document sheet, not a dialog containing little cards. */
 .task-sheet { border: 0 !important; border-radius: 0 !important; background: var(--bg-surface); box-shadow: -18px 0 36px -28px rgb(0 0 0 / 30%); }
-.task-sheet > header { border-bottom: 1px solid var(--border-subtle); padding-inline: var(--space-4); }
-.task-sheet > div { padding-inline: clamp(16px, 4vw, 44px); }
+.task-sheet > header { border-bottom: 1px solid var(--border-subtle); }
 .task-sheet .detail-section, .task-sheet .context-section { border: 0; border-top: 1px solid var(--border-subtle); border-radius: 0; background: transparent; padding-block: var(--space-4); }
 .usage-composition { margin-block: var(--space-2) var(--space-4); }
 .usage-bar { height: 4px; border-radius: 0; }

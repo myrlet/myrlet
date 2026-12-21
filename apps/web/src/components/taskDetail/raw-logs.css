@@ -10,8 +10,8 @@
   display: flex;
   align-items: stretch;
   flex-flow: column nowrap;
-  gap: 6px;
-  padding-block: 6px 10px;
+  gap: var(--space-1);
+  padding-block: var(--space-1) var(--space-2);
   border: 0;
 }
 .bench .log-stream .activity-controls-unified[hidden] { display: none; }
@@ -81,7 +81,7 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  height: 18px;
+  height: var(--space-6);
   cursor: crosshair;
   touch-action: none;
   user-select: none;
@@ -96,7 +96,7 @@
 .spark-window {
   position: absolute;
   min-width: var(--space-1);
-  bottom: -3px;
+  bottom: 0;
   height: 2px;
   background: var(--text-secondary);
   border-radius: var(--radius-pill);
@@ -137,6 +137,7 @@
 }
 .log-stream .activity-list {
   isolation: isolate;
+  --activity-inline-inset: var(--space-3);
   padding: 0;
   margin: 0;
   list-style: none;
@@ -149,7 +150,7 @@
   align-items: center;
   gap: var(--space-2);
   min-height: 38px;
-  padding: 4px 8px;
+  padding: 4px var(--activity-inline-inset);
   border-bottom: 1px solid var(--border-subtle);
   color: var(--text-muted);
   font: 500 var(--type-fact)/1.4 var(--font-sans);
@@ -182,7 +183,7 @@
   display: flex;
   align-items: center;
   height: 16px;
-  padding-inline: 8px;
+  padding-inline: var(--activity-inline-inset);
   gap: 4px;
   color: var(--text-muted);
   cursor: pointer;
@@ -209,8 +210,8 @@
   min-height: 36px;
   border: none;
   background: transparent;
-  border-radius: var(--radius-md);
-  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 6px var(--activity-inline-inset, var(--space-3));
   text-align: left;
   font: var(--type-body)/1.5 var(--font-sans);
   transition: background-color var(--duration-fast) var(--ease-out);
@@ -300,7 +301,7 @@
   color: var(--text-primary);
   font-weight: 500;
   min-height: 42px;
-  margin-block: 4px;
+  margin-block: 0;
   background-color: color-mix(in srgb, var(--accent) 4%, transparent);
 }
 .log-stream .activity-row > button.log-line:is(:hover, [aria-expanded="true"]) {
@@ -314,7 +315,7 @@
   color: var(--status-queued-fg);
 }
 .log-stream [data-error] > .log-line {
-  background-color: color-mix(in srgb, var(--status-cancelled-bg) 55%, transparent);
+  box-shadow: inset 2px 0 var(--status-cancelled-fg);
 }
 .log-summary {
   flex: 1;
@@ -339,10 +340,10 @@
   gap: 6px;
 }
 .log-stream .activity-row-body {
-  margin: 4px 0 12px 7px;
+  margin: var(--space-1) 0 var(--space-3) var(--activity-inline-inset);
   border: 0;
   border-left: 2px solid var(--border-strong);
-  padding: 2px 12px;
+  padding: var(--space-1) var(--space-3);
   overflow-wrap: anywhere;
   gap: 6px;
   font: 12px/1.6 var(--font-mono);
@@ -396,6 +397,32 @@
   cursor: pointer;
 }
 .tool-batch { font-variant-numeric: tabular-nums; }
+.log-stream .tool-batch .log-summary {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  max-width: none;
+  font-family: var(--font-sans);
+}
+.batch-count { flex: none; font-weight: 500; }
+@container reader (min-width: 501px) { .batch-count { min-width: 16ch; } }
+.log-controls .jump-errors { display: inline-flex; align-items: center; gap: var(--space-1); }
+.batch-preview { overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono); color: var(--text-primary); }
+.log-stream [data-status="running"]:not([data-error]) > .log-line {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 var(--accent);
+  color: var(--text-primary);
+}
+.log-stream [data-kind="output"] > .log-line { color: var(--text-primary); font-weight: 550; }
+@container reader (max-width: 500px) {
+  .log-stream .tool-batch .log-summary:has(.batch-preview) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .tool-batch .batch-count { font-size: var(--type-meta); }
+  .tool-batch .tool-batch-end { display: none; }
+}
 .tool-batch-end { flex: none; color: var(--text-muted); font-size: var(--type-meta); white-space: nowrap; }
 @container reader (max-width: 360px) { .tool-batch-end { display: none; } }
 .activity-disclosure summary {
@@ -456,26 +483,15 @@
   .log-filters { width: 100%; gap: var(--space-1); padding-inline-end: 1px; justify-content: space-between; }
   .bench .log-controls .activity-count { display: inline; font: 400 var(--type-meta) var(--font-sans); }
   .log-controls .activity-toolbar-utilities { gap: var(--space-1); }
-  /* Keep the search and its close target still as results gain or lose actions. */
-  .bench .log-stream .activity-controls-unified:has(.activity-search-full) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 90px;
-    align-items: center;
-    gap: var(--space-1);
-  }
-  .activity-controls-unified:has(.activity-search-full) .log-controls { display: contents; }
-  .activity-controls-unified:has(.activity-search-full) .log-filters { grid-area: 1 / 1 / 2 / -1; }
-  .activity-controls-unified:has(.activity-search-full) .activity-toolbar-utilities { grid-area: 2 / 2; }
-  .activity-controls-unified .activity-search-full { grid-area: 2 / 1; margin: 0; }
-  .activity-controls-unified .activity-spark { grid-column: 1 / -1; }
+  /* Search gets its own line: a matching error adds a jump action to the toolbar. */
   .activity-controls-unified:has(.activity-search-full) .inspector-timing { display: none; }
   .bench .activity-controls-unified:has(.activity-search-full) .activity-count { display: none; }
   .log-filters .activity-search-total { display: inline; color: var(--text-muted); }
 }
 @container reader (max-width:500px) {
+  .log-stream .activity-list { --activity-inline-inset: var(--space-2); }
   .log-line {
     gap: 6px;
-    padding-inline: 2px;
     font-size: var(--type-fact);
   }
   .log-tool {
@@ -489,8 +505,7 @@
     font-size: 10px;
   }
   .log-stream .activity-row-body {
-    margin-left: 2px;
-    padding-inline: 8px;
+    padding-inline: var(--space-2);
   }
 }
 @container reader (max-width:360px) {
@@ -515,15 +530,28 @@
 }
 
 /* Activity rows share one baseline and reveal evidence inline. */
-.log-line { border-radius: 0; margin-block: 0; min-height: 36px; padding-inline: 0; border-bottom: 1px solid var(--border-subtle); background: transparent; }
+.log-line:focus-visible { outline-offset: -2px; }
 .log-stream .activity-row > button.log-line:is(:hover, [aria-expanded="true"]) { background: var(--bg-hover); }
-.log-stream [data-error] > .log-line { background: transparent; box-shadow: inset 2px 0 var(--status-cancelled-fg); }
 .activity-duration-badge { border-radius: 0; }
 
 .inspector-timing {
-  grid-column: 1 / -1; min-width: 0; padding-block: 6px 10px; border-bottom: 1px solid var(--border-subtle);
+  grid-column: 1 / -1; min-width: 0; border-bottom: 1px solid var(--border-subtle);
   font-size: var(--type-fact); font-variant-numeric: tabular-nums; color: var(--text-secondary);
 }
+.timing-toggle {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: var(--control-default);
+  gap: var(--space-2);
+  font-weight: 550;
+  color: var(--text-primary);
+  text-align: start;
+}
+.timing-toggle:hover { color: var(--accent); }
+.timing-toggle[aria-expanded="true"] > svg:last-child { transform: rotate(90deg); }
+.timing-summary { color: var(--text-secondary); font-size: var(--type-meta); font-weight: 400; margin-inline-start: auto; }
+.timing-details { padding-block: var(--space-1) var(--space-3); }
 .inspector-time, .operator-caption { display: flex; align-items: baseline; gap: 4px 16px; }
 .inspector-time { flex-wrap: wrap; }
 .inspector-time span, .operator-caption > :first-child { white-space: nowrap; }

@@ -7,7 +7,7 @@
  * - Never invent percentages when capacity is `null` or `<= 0`.
  */
 
-import type { DiskMetrics, MetricScope } from "../api/types";
+import type { DiskMetrics, MetricScope, WorkerMetricSample } from "../api/types";
 
 const BINARY_UNITS = ["B", "KiB", "MiB", "GiB", "TiB"] as const;
 
@@ -95,4 +95,14 @@ export function diskWarning(disk: DiskMetrics) {
   if (used == null || !disk.totalBytes || disk.totalBytes < 0) return;
   const ratio = used / disk.totalBytes;
   return ratio > .8 ? "critical" : ratio > .65 ? "warning" : undefined;
+}
+
+/** All capacity bars show use. Available disk space is a separate quantity. */
+export function workerUsage({ cpu, memory, disk }: WorkerMetricSample) {
+  return [
+    { label: "CPU", percent: ratioPercent(cpu.usageCores, cpu.capacityCores), amount: formatCores(cpu.usageCores) },
+    { label: "RAM", percent: ratioPercent(memory.usedBytes, memory.capacityBytes), amount: formatBytes(memory.usedBytes) },
+    { label: "Disk", percent: ratioPercent(diskUsedBytes(disk), disk.totalBytes),
+      amount: disk.availableBytes == null ? "—" : `${formatBytes(disk.availableBytes)} free`, level: diskWarning(disk) },
+  ];
 }

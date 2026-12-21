@@ -272,6 +272,10 @@ export interface RoundStats {
 
 /** One Round identity and outcome in the ascending Task Round history. */
 export interface RoundSummary {
+  /** Completed tool calls observed for this Round. Missing telemetry differs from zero. */
+  toolDurationMs?: number;
+  toolCallCount?: number;
+  toolErrorCount?: number;
   number: number;
   taskId: TaskId;
   startedAtMs: number;
@@ -371,6 +375,7 @@ export interface ReasoningData {
  * native display text; its vocabulary differs per Harness and never selects a renderer.
  */
 export interface ToolCallData {
+  category?: "shell" | "read" | "edit" | "write" | "mcp" | "other" | null;
   status: ActivityStatus;
   durationMs?: number | null;
   isError?: boolean | null;
@@ -1030,6 +1035,29 @@ export interface RoleRecord {
 
 export interface RoleListResponse {
   roles: RoleRecord[];
+}
+
+/** Bounded search snippets contain plain text and paired <mark> delimiters. */
+export interface SearchResult {
+  kind: "task" | "message" | "doc";
+  id: string;
+  spaceId: string | null;
+  snippet: string;
+  timestampMs: number;
+}
+
+export interface WebhookTestResponse {
+  webhookId: string;
+  eventId: string;
+  statusCode: number | null;
+  latencyMs: number;
+  error: string | null;
+}
+
+export interface WebhookDeliveryReceipt extends WebhookTestResponse {
+  eventType: string;
+  attempts: number;
+  timestampMs: number;
 }
 
 /* --------------------------------------------------------------------- */

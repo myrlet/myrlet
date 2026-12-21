@@ -38,7 +38,10 @@ import type {
   RoundDetail,
   RoundPage,
   ScheduleListResponse,
+  SearchResult,
   SecurityTrustSettings,
+  WebhookDeliveryReceipt,
+  WebhookTestResponse,
   Space,
   SpaceGrant,
   SpaceGrantList,
@@ -92,6 +95,25 @@ export class HubClient {
 
   constructor(options: HubClientOptions) {
     this.baseUrl = normalizeBaseUrl(options.baseUrl);
+  }
+
+  search(q: string, signal?: AbortSignal, kind?: SearchResult["kind"]): Promise<{ results: SearchResult[] }> {
+    return this.request("GET", "/v1/search", { query: { q, kind, limit: 20 }, signal });
+  }
+
+  listWebhookDeliveries(signal?: AbortSignal): Promise<{ deliveries: WebhookDeliveryReceipt[] }> {
+    return this.request("GET", "/v1/webhook-deliveries", { signal });
+  }
+
+  testWebhook(id: string, signal?: AbortSignal): Promise<WebhookTestResponse> {
+    return this.request("POST", `/v1/webhooks/${encodeURIComponent(id)}/test`, { signal });
+  }
+
+  async remoteMcpStatus(signal: AbortSignal) {
+    const response = await this.send("GET", "/mcp", { signal });
+    if (response.status === 405 && response.headers.get("Allow") === "POST") return "Enabled";
+    if (response.status === 404 && (await response.json()).error === "NotFound") return "Disabled";
+    return "Unknown";
   }
 
   listInbox(cursor: string | null, signal?: AbortSignal, limit?: number): Promise<InboxPage> {

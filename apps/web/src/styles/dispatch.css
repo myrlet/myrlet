@@ -10,10 +10,11 @@
 .fleet-water i { margin-top: var(--space-1); background: var(--border-subtle); }
 .fleet-water b { background: currentColor; }
 .fleet-water [data-low], .triage-focus[data-waiting], .review-label[data-cap], .activity-age[data-tone="stalled?"] { color: var(--atlas-queued-amber); }
-.slot-timeline { flex: none; padding: 0 var(--space-4); max-height: 42%; overflow: auto; font-size: var(--type-fact); color: var(--text-secondary); border-bottom: 1px solid var(--border-subtle); }
+.slot-timeline { flex: none; padding: 0 var(--lane-inset); max-height: 42%; overflow: auto; font-size: var(--type-fact); color: var(--text-secondary); border-bottom: 1px solid var(--border-subtle); }
 .timeline-tools, .signal-strip { display: flex; gap: var(--space-2); align-items: center; min-height: 30px; }
-.timeline-tools { flex-wrap: wrap; position: sticky; top: 0; background: var(--bg-canvas); z-index: 3; }
+.timeline-tools { flex-wrap: wrap; min-height: var(--surface-row-height); position: sticky; top: 0; background: var(--bg-canvas); z-index: 3; }
 .timeline-tools button, .signal-strip button, .digest-body button, .jump-errors { display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-2); color: inherit; background: transparent; border: none; border-radius: var(--radius-md); font: inherit; cursor: pointer; }
+.timeline-tools button { min-height: var(--control-compact); }
 .timeline-tools button:hover, .signal-strip button:hover, .digest-body button:enabled:hover { background: var(--bg-hover); }
 .timeline-key { margin-left: auto; }
 .timeline-plot { position: relative; --lane-name: clamp(104px, 13%, 184px); }
@@ -66,7 +67,6 @@
 .slot-tip { display: grid; max-width: min(36ch, 80vw); gap: 3px; font-variant-numeric: tabular-nums; white-space: normal; overflow-wrap: anywhere; }
 .slot-tip > :last-child { color: var(--accent); }
 @media (max-width: 640px) {
-  .slot-timeline { padding-inline: var(--space-2); }
   .timeline-tools { gap: 2px; font-size: var(--type-meta); }
   .timeline-tools button { padding-inline: 6px; }
   .timeline-key { gap: 4px; }
@@ -123,8 +123,14 @@
 .activity-age { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Reserve the full reference pair before secondary metadata, including long handles. */
 .triage-footer:has(.card-reference[data-long]) :is(.review-label,.unlock-weight,.atlas-outcome-time,.triage-downstream) { display: none; }
-.atlas-node:has(.card-reference[data-long]) :is(.triage-title,.atlas-outcome-title .triage-title) { -webkit-line-clamp: 1; }
-.triage-footer .triage-swap:last-child { flex: 0 1 auto; max-width: 55%; min-width: 48px; }
+.atlas-stage:not([data-tiled]) .atlas-node .triage-handle {
+  color: var(--text-secondary);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.triage-footer .triage-swap:last-child { flex: none; max-width: 55%; min-width: 48px; }
 .retry-link, .triage .card-usage, .card-runtime { position: relative; pointer-events: auto; }
 .retry-link { min-width: 58px; }
 .triage-rounds[data-heavy]::after, .activity-age[data-tone="active"]::before { content: ""; display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--atlas-queued-amber); }
@@ -138,8 +144,8 @@
 }
 .token-tip { width: 210px; font-variant-numeric: tabular-nums; white-space: normal; }
 .round-row { position: relative; }
-.round-comparison { display: grid; position: absolute; bottom: 1px; inset-inline: var(--space-2); height: 4px; pointer-events: none; overflow: hidden; }
-.round-comparison i, .round-comparison b { height: 2px; border-radius: 2px; background: var(--status-running-fg); }
+.round-comparison { display: grid; position: absolute; bottom: 1px; inset-inline: var(--space-2); height: 3px; pointer-events: none; overflow: hidden; }
+.round-comparison i, .round-comparison b { height: 1px; background: var(--status-running-fg); }
 .round-comparison b { background: var(--usage-output); }
 .log-controls .jump-errors { color: var(--status-cancelled-fg); white-space: nowrap; }
 .log-controls { flex-wrap: wrap; }
@@ -187,6 +193,8 @@
   display: inline-block; margin-inline-end: .5em; font-size: .84em; font-weight: 600;
   letter-spacing: normal; white-space: nowrap; color: var(--text-secondary);
 }
+.triage-head .task-priority { font-size: .92em; font-weight: 500; margin: 0; }
+.triage-head:has(.inbox-decision-pill, .inbox-unread-pill) .task-priority { display: none; }
 .task-priority[data-priority="high"] { color: var(--status-queued-fg); }
 .triage-footer:has(.unlock-weight):has(.card-prs) {
   & .card-prs svg { display: none; }
@@ -208,7 +216,7 @@
 .atlas-node[data-status="running"], .atlas-node[data-outcome="failed"], .atlas-node[data-outcome="blocked"] {
   --frame: var(--status-running-fg);
   border-color: color-mix(in srgb, var(--frame) 72%, var(--card-line));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--frame) 12%, transparent), 0 5px 16px color-mix(in srgb, var(--frame) 13%, transparent), var(--workspace-elevation);
+  box-shadow: var(--shadow-card);
 }
 .atlas-node[data-outcome="failed"] { --frame: var(--status-cancelled-fg); }
 .atlas-node[data-outcome="blocked"] { --frame: var(--status-queued-fg); }
@@ -238,9 +246,18 @@
 .atlas-stage[data-low-zoom] .atlas-node .triage-footer:has(.review-label) .triage-swap:last-child { flex: 0 1 auto; }
 .atlas-stage[data-dense] .atlas-node .triage-footer:has(.review-label) .triage-swap:last-child { min-width: 0; flex: none; }
 .atlas-stage[data-dense] .atlas-node .triage-footer:has(.review-label) .triage-actions { max-width: none; }
-.atlas-cluster-left .atlas-cluster-row { border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--bg-surface) 82%, transparent); backdrop-filter: blur(14px); box-shadow: 0 8px 24px -20px rgb(0 0 0 / 35%); }
+.atlas-cluster-left .atlas-cluster-row { border: 1px solid var(--border-subtle); background: var(--bg-surface); box-shadow: var(--shadow-card); }
 .atlas-cluster-left .atlas-pill-btn[aria-pressed="true"] { color: var(--accent); background: var(--bg-selected); }
 .atlas-group-frame[data-ended][data-collapsed="true"] { border-bottom: 1px solid var(--border-subtle); }
+.atlas-group-frame[data-ended][data-collapsed="true"] .atlas-group-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--text-secondary);
+}
 .atlas-group-frame[data-ended][data-collapsed="true"] .atlas-group-head:hover { background: var(--bg-hover); }
-.atlas-group-frame[data-ended][data-collapsed="true"] .atlas-group-head .atlas-rollup { margin-left: 18px; }
+.atlas-group-frame[data-ended][data-collapsed="true"] .atlas-group-head .atlas-rollup {
+  grid-column: 2; margin: 0; gap: var(--space-2); font-size: var(--type-fact); color: var(--text-muted);
+}
 .list-step-bar-done b { background: var(--status-idle-fg); }

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { MessageSquare, RefreshCw, Send } from "lucide-react";
+import { ChevronDown, MessageSquare, RefreshCw, Send } from "lucide-react";
 import type { HubClient } from "../../api/client";
 import type { SpaceMessage, WorkerRecord } from "../../api/types";
 import { describeHubError } from "../../api/errors";
@@ -17,6 +17,7 @@ import { chatHeader } from "../../model/chatHeader";
 interface Props {
   clientRef: RefObject<HubClient | null>;
   spaceId?: string;
+  focusMessageId?: string;
   workers: readonly WorkerRecord[];
   canPost: boolean;
   feed: ReturnType<typeof useSpaceFeed>;
@@ -27,15 +28,17 @@ interface Props {
   onClose: () => void;
 }
 
-export function SpaceChatWorkbench({ clientRef, spaceId, workers, canPost, feed, fallbackRef, onCopyText, onOpenTask, onOpenInbox, onClose }: Props) {
+export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers, canPost, feed, fallbackRef, onCopyText, onOpenTask, onOpenInbox, onClose }: Props) {
   const { tasks } = useDispatchFacts();
+  const taskById = useMemo(() => new Map(tasks.map(task => [task.id, task])), [tasks]);
+  const workerById = useMemo(() => new Map(workers.map(worker => [worker.workerId, worker])), [workers]);
   const selected = useWorkspaceStore(state => state.locatedTaskId);
   const [filter, setFilter] = useState("All");
   const messages = useMemo(() => feed.messages.map(msg => {
-    const task = tasks.find(t => t.id === msg.taskId && t.spaceId === msg.spaceId);
+    const task = msg.taskId ? taskById.get(msg.taskId) : undefined;
     const deliveries = msg.deliveries.map(d => ({ ...d, ...chatTarget(msg, d.target, tasks) }));
     return { msg, task, deliveries, header: chatHeader(msg.markdown) };
-  }), [feed.messages, tasks]);
+  }), [feed.messages, taskById, tasks]);
   const routes = new Map<string, { from: string; to: string; id: string; pr?: string; status?: string }>();
   for (let n = messages.length - 1; n >= 0 && routes.size < 3; n--) {
     const { task, deliveries, header } = messages[n];
@@ -53,18 +56,54 @@ export function SpaceChatWorkbench({ clientRef, spaceId, workers, canPost, feed,
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
+  const [routesExpanded, setRoutesExpanded] = useState(false);
   const composer = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
+  const follow = useRef(!focusMessageId);
+  const match = useRef<HTMLElement>(null);
+  const [located, setLocated] = useState(!focusMessageId);
+  const pages = useRef(new Set<string>());
+  useLayoutEffect(() => {
+    if (located || !feed.ready || feed.error) return;
+    if (match.current) {
+      follow.current = false;
+      // The finder releases its modal focus scope after the drawer mounts.
+      const frame = requestAnimationFrame(() => {
+        match.current?.focus({ preventScroll: true });
+        match.current?.scrollIntoView?.({ block: "center" });
+        setLocated(true);
+      });
+      return () => cancelAnimationFrame(frame);
+    } else if (!feed.busy && feed.cursor && pages.current.size < 3 && !pages.current.has(feed.cursor)) {
+      // Use only Hub continuations. Leave deeper history to explicit paging.
+      pages.current.add(feed.cursor);
+      void feed.load(feed.cursor);
+    }
+  }, [located, feed.ready, feed.busy, feed.messages, feed.cursor, feed.error, feed.load]);
+  const tail = useRef<string | undefined>(undefined);
+  const [pending, setPending] = useState(0);
   const sendingKey = useRef<{ text: string; key: string } | null>(null);
-  const targets = tasks.filter(t => t.spaceId === spaceId && t.kind === "execution" && !isTaskTerminal(t));
+  const targets = useMemo(
+    () => tasks.filter(t => t.spaceId === spaceId && t.kind === "execution" && !isTaskTerminal(t)),
+    [spaceId, tasks],
+  );
   const names = new Set(draft.match(mentions));
   const guard = names.has("@all") ? "@all is disabled. Mention specific Tasks." : names.size > 5 ? "Mention at most 5 targets." : "";
   useLayoutEffect(() => {
     const node = log.current;
     if (!node) return;
+    const nextTail = feed.messages.at(-1)?.id;
+    const previousTail = tail.current;
+    const advanced = !!nextTail && !!previousTail && nextTail !== previousTail;
+    if (advanced && !follow.current) {
+      const previousIndex = feed.messages.findIndex(message => message.id === previousTail);
+      const arrived = previousIndex >= 0 ? feed.messages.length - previousIndex - 1 : 1;
+      setPending(count => count + Math.max(1, arrived));
+    }
+    tail.current = nextTail;
     const scroll = () => { if (follow.current) node.scrollTop = node.scrollHeight; };
     scroll();
+    if (follow.current) setPending(0);
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(scroll);
     observer.observe(node.firstElementChild!);
@@ -80,6 +119,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, workers, canPost, feed,
     try {
       const message = await client.postSpaceMessage(spaceId, { markdown: text }, sendingKey.current.key);
       follow.current = true;
+      setPending(0);
       feed.merge([message]);
       sendingKey.current = null;
       setDraft("");
@@ -105,23 +145,40 @@ export function SpaceChatWorkbench({ clientRef, spaceId, workers, canPost, feed,
     header={<h2><MessageSquare size={16} />Space Chat <small className="truncate">{spaceId}</small></h2>}
     actions={<button className="icon-button" aria-label="Refresh Space Chat" disabled={feed.busy || !spaceId} onClick={() => void feed.load()}><RefreshCw size={14} /></button>}>
     {feed.error && <p role="status" className="hub-empty-hint">{feed.error}</p>}
-    {!!routes.size && <nav className="chat-routes" aria-label="Recent handoffs">
-      {[...routes].map(([key, route]) => <button key={key} data-status={route.status} onClick={() => onOpenTask(route.id)} aria-pressed={route.id === selected}>
-        <span>{route.from}</span> → <strong>{route.to}</strong>{route.pr && <small>PR #{route.pr}</small>}
-      </button>)}
-    </nav>}
+    {!located && feed.ready && !feed.error && <p role="status" className="hub-empty-hint">
+      {feed.busy ? "Finding message…" : feed.cursor ? "Message outside loaded history. Load older messages to continue." : "Message no longer available."}
+    </p>}
+    {!!routes.size && <>
+      <div className="chat-routes-summary">
+        <button type="button" aria-expanded={routesExpanded} onClick={() => setRoutesExpanded(open => !open)}>
+          <span>Recent handoffs</span>
+          <span className="chat-route-count">{routes.size}</span>
+          <ChevronDown size={13} aria-hidden />
+        </button>
+      </div>
+      {routesExpanded && <nav className="chat-routes" aria-label="Recent handoffs">
+        {[...routes].map(([key, route]) => <button key={key} data-status={route.status} onClick={() => onOpenTask(route.id)} aria-pressed={route.id === selected}>
+          <span>{route.from}</span> → <strong>{route.to}</strong>{route.pr && <small>PR #{route.pr}</small>}
+        </button>)}
+      </nav>}
+    </>}
     {!!messages.length && <div className="chat-filters" role="group" aria-label="Filter messages">
       {["All", "Handoffs", "Selected task"].map(name => <button key={name} aria-pressed={filter === name}
-        disabled={name === "Selected task" && !selected} onClick={() => { follow.current = true; setFilter(name); }}>{name}</button>)}
+        disabled={name === "Selected task" && !selected} onClick={() => { setLocated(true); follow.current = true; setFilter(name); }}>{name}</button>)}
     </div>}
     <div className="chat-feed" role="log" aria-label={`Messages in ${spaceId ?? "Space"}`} ref={log}
-      onScroll={e => { const n = e.currentTarget; follow.current = n.scrollHeight - n.scrollTop - n.clientHeight < 48; }}>
+      onScroll={e => {
+        const n = e.currentTarget;
+        const atEnd = n.scrollHeight - n.scrollTop - n.clientHeight < 48;
+        follow.current = atEnd;
+        if (atEnd) setPending(0);
+      }}>
       <div>
         {feed.cursor && <button className="button button-sm" disabled={feed.busy} onClick={() => { follow.current = false; void feed.load(feed.cursor); }}>Load older messages</button>}
         {!feed.error && !feed.messages.length && <p className="hub-empty-hint">{!spaceId ? "Choose a Space." : !feed.ready ? "Loading Space Chat…" : "No messages in this Space yet."}</p>}
         {!!messages.length && !visible.length && <p className="hub-empty-hint">No matching messages on loaded pages.</p>}
         {visible.map(({ msg, task, header, deliveries }) => {
-          const worker = workers.find(w => w.workerId === msg.senderWorkerId);
+          const worker = msg.senderWorkerId ? workerById.get(msg.senderWorkerId) : undefined;
           const sender = msg.senderKind === "admin" ? "Admin" : msg.senderKind === "owner" ? (worker ? `Owner · ${workerLabel(worker)}` : "Owner") : chatTaskName(task);
           const decision = !msg.decision ? "In Inbox" : msg.answer ? "Decision answered" : msg.withdrawnAtMs ? "Decision withdrawn" : "Review decision";
           const { body, status, label, href, pr, sha } = header;
@@ -129,7 +186,8 @@ export function SpaceChatWorkbench({ clientRef, spaceId, workers, canPost, feed,
           const destination = recipient?.task;
           const prose = destination && recipient && body.startsWith(`@${recipient.target} `) ? body.slice(recipient.target.length + 2) : body;
           const timestamp = formatCompactDateTime(msg.createdAtMs);
-          return <article key={msg.id} className="chat-message" data-status={status ?? undefined}>
+          return <article key={msg.id} className="chat-message" data-status={status ?? undefined}
+            ref={msg.id === focusMessageId ? match : undefined} tabIndex={msg.id === focusMessageId ? -1 : undefined}>
             <header className="chat-msg-header">
               {task && !isTaskTerminal(task)
                 ? <button className="chat-link chat-sender truncate" title={`${sender} · ${task.title}`} onClick={() => onOpenTask(task.id)}>{sender}</button>
@@ -150,6 +208,12 @@ export function SpaceChatWorkbench({ clientRef, spaceId, workers, canPost, feed,
           </article>;
         })}
       </div>
+      {pending > 0 && <button type="button" className="chat-latest" onClick={() => {
+        const node = log.current;
+        follow.current = true;
+        setPending(0);
+        if (node) node.scrollTop = node.scrollHeight;
+      }}>{pending} new {pending === 1 ? "message" : "messages"} · Jump to latest</button>}
     </div>
     {canPost && feed.ready && !feed.unavailable ? <form className="chat-composer" onSubmit={e => { e.preventDefault(); void send(); }}>
       <div className="chat-targets">{targets.filter(t => t.handle).map(t => <button type="button" key={t.id} className="chat-link" disabled={sending}

@@ -63,6 +63,16 @@ function visibleFacts(container: HTMLElement): readonly string[] {
 }
 
 describe("Atlas Task card information allocation", () => {
+  it.each(["finished", "idle"] as const)("explains a held task's %s condition without displacing the title", condition => {
+    const task = makeSnapshot("held", { status: "held", title: "Verify changes", priority: "high",
+      blockedBy: [{ taskId: "build", condition, status: "running" }] });
+    const view = renderCard(task);
+    expect(textOf(view.container, ".triage-title")).toBe("Verify changes");
+    expect(textOf(view.container, ".triage-head")).toContain("High");
+    expect(textOf(view.container, ".triage-blockers")).toContain(condition === "finished"
+      ? "Waiting for completion" : "Waiting for idle or completion");
+  });
+
   it("keeps priority visible on held Tasks without repeating the routing capability", () => {
     const task = makeTaskRecord("held", { status: "held", task: {
       handle: "dev-438", priority: "high", routing: { requiredCapabilities: ["engineering"] },
@@ -601,7 +611,8 @@ describe("Atlas Task card information allocation", () => {
       blockedBy: [{ taskId: "dep-alpha-001", status: "running", condition: "finished" as const }],
     });
     const view3 = renderCard(heldBlocked);
-    expect(view3.container.querySelector(".triage-body")?.textContent).toContain("Blocked by");
+    expect(view3.container.querySelector(".triage-body")?.textContent).toContain("Waiting for completion");
+    expect(view3.container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("Blocked by");
     view3.unmount();
 
     const cancelledWithSteps = makeSnapshot("task-micro-cancelled", {

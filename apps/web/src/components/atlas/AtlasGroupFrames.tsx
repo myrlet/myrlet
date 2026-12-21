@@ -3,7 +3,7 @@ import { memo } from "react";
 import { ChevronRight, Layers } from "lucide-react";
 
 import { useDispatchFacts } from "../../state/DispatchContext";
-import { useTaskCardFacts } from "../../state/TaskCardFacts";
+import { useTaskClock } from "../../state/TaskClockContext";
 import { age, liveActiveMs } from "../../model/dispatch";
 import type { TaskStatus } from "../../api/types";
 import type { SpatialGroup, StandaloneZone } from "../spatialLayout";
@@ -44,7 +44,7 @@ function AtlasGroupFramesView({
   onToggleCollapse,
 }: AtlasGroupFramesProps) {
   const { prs, observations } = useDispatchFacts();
-  const now = useTaskCardFacts().nowMs ?? Date.now();
+  const now = useTaskClock();
   return (
     <>
       {groups.map((group) => {
@@ -114,7 +114,7 @@ function AtlasGroupFramesView({
               <span>Independent tasks</span>
             </span>
             <span className="atlas-group-count tabular">
-              {standaloneZone.count} {standaloneZone.count === 1 ? "task" : "tasks"}
+              {standaloneZone.count}
             </span>
             <span className="header-spacer" />
             <span className="atlas-group-summary tabular">

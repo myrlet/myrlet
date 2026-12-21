@@ -27,6 +27,7 @@ export function SpaceAccess({ worker, access }: { worker: WorkerRecord; access: 
   const { spaces, space, onChange, grants, onSetGrant } = access;
   const level = spaceAccess(worker, space.id, grants.value);
   const implicit = space.id === "general";
+  const general = !implicit && spaces.find(item => item.id === "general");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -101,6 +102,9 @@ export function SpaceAccess({ worker, access }: { worker: WorkerRecord; access: 
           ? <button className="bench-copy" type="button" onClick={grants.retry}>Retry</button>
           : <span role="status">Checking…</span>}
       </div>
+      {general && <div className="worker-grant text-muted" title="Default Space access">
+        <span className="truncate">{general.name} · Default</span><span>{spaceAccess(worker, general.id)}</span>
+      </div>}
       {error && <p className="worker-section-note settings-hint-error" role="alert">{error}</p>}
       {level && <p className="worker-section-note">
         {level === "Revoked" ? "This Worker can no longer access the Hub."

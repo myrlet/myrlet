@@ -71,6 +71,7 @@ describe("Floating workbench", () => {
     fireEvent.keyDown(dialog, { key: "j" });
     expect(screen.getByText("No deliverables yet.")).toBeTruthy();
     expect(screen.getByText("2 / 2")).toBeTruthy();
+    expect(dialog.querySelector(".bench-current-task")?.textContent).toBe("Finished · Task two");
     expect(screen.queryByRole("tab", {name:"JSON"})).toBeNull();
     fireEvent.click(screen.getByRole("button", {name:"Task actions"}));
     fireEvent.click(screen.getByRole("menuitem", {name:"Inspect raw JSON"}));
@@ -399,4 +400,9 @@ it("offers a reported result before the prompt on a quiet live task", async () =
   expect(screen.queryByText("Initial request")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "View deliverables" }));
   expect(await screen.findByRole("heading", { name: "Findings" })).toBeTruthy();
+});
+
+it("shows non-default claim priority in the Task context", () => {
+  const dialog = open(makeTaskRecord("urgent", { task: { priority: "high" } }));
+  expect(dialog.querySelector(".bench-context .task-priority")?.textContent).toBe("↑ High");
 });

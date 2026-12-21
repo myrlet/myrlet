@@ -387,3 +387,19 @@ it("highlights a reported source without selecting it and clears it for unattrib
   expect(view.container.querySelector("[data-highlighted]")).toBeNull();
   expect(select).not.toHaveBeenCalled();
 });
+
+it.each([
+  [{ toolDurationMs: 0, toolCallCount: 0, toolErrorCount: 0 }, "0 calls · 0ms · 0 errors"],
+  [{ toolDurationMs: 62000, toolCallCount: 5, toolErrorCount: 1 }, "5 calls · 1m 2s · 1 error"],
+  [{ toolDurationMs: 95 }, "95ms"],
+  [{}, null],
+] as const)("shows observed tool metrics without guessing missing values %j", async (metrics, text) => {
+  const hub = client();
+  vi.mocked(hub.getTaskRound).mockResolvedValueOnce({
+    ...summary(2, 82000, "idle"), ...metrics, result: null, progress: null,
+  });
+  render(<History task={task()} clientRef={{ current: hub }} />);
+  await screen.findByText("Duration");
+  if (text) expect(screen.getByText(text)).toBeTruthy();
+  else expect(screen.queryByText("Tools")).toBeNull();
+});

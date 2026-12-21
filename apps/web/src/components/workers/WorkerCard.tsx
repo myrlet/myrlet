@@ -1,5 +1,4 @@
-import { diskWarning, formatBytes, formatCores } from "../../model/workerMetrics";
-import { resourceLevels } from "../../model/dispatch";
+import { workerUsage } from "../../model/workerMetrics";
 import { WorkerMark } from "./WorkerMark";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { workerLabel, isWorkerOnline } from "../../model/workerPresence";
@@ -24,14 +23,12 @@ export function WorkerRow({
   onSelect: (id: string) => void;
 }) {
   const name = workerLabel(worker);
-  const levels = resourceLevels(worker);
-  const latest = worker.metrics?.latest;
-  const measured = latest && { CPU: formatCores(latest.cpu.usageCores), RAM: formatBytes(latest.memory.usedBytes), disk: formatBytes(latest.disk.availableBytes) };
+  const latest = isWorkerOnline(worker) ? worker.metrics.latest : null;
   return (
     <button
       type="button"
       role="option"
-      className="fleet-row grid w-full gap-2 rounded-control text-left text-secondary"
+      className="fleet-row rounded-control text-left text-secondary"
       aria-selected={selected}
       data-worker-id={worker.workerId}
       tabIndex={tabIndex}
@@ -43,19 +40,19 @@ export function WorkerRow({
           {name}
         </strong>
         <WorkerStatusBadge online={worker.online} revoked={worker.revoked} approval={worker.approval} />
+        {worker.draining && <span className="worker-draining-tag">Draining</span>}
       </span>
       <span className="fleet-capacity tabular">
         {worker.activeTasks}/{worker.inventory?.slots ?? "—"} slots{!isWorkerOnline(worker) && " · last reported"}
         <SlotBar worker={worker} assignments={assignments} />
       </span>
       {latest && <span className="fleet-water" title={`Worker metrics · ${worker.metrics.freshness}`}>
-        {(["CPU", "RAM", "disk"] as const).map(k => {
-          const n = levels[k];
-          return <span key={k} data-level={k === "disk" ? diskWarning(latest.disk) : undefined}>
-            {k === "disk" ? "Disk free" : k} {n == null ? measured?.[k] : `${Math.round(n)}%`}
-            {n != null && <i><b style={{ width: `${n}%` }} /></i>}
-          </span>;
-        })}
+        {workerUsage(latest).map(({ label, amount, percent, level }) => (
+          <span key={label} data-level={level} title={amount}>
+            {label} {percent == null ? amount : `${percent}%`}
+            {percent != null && <i><b style={{ width: `${percent}%` }} /></i>}
+          </span>
+        ))}
         {worker.metrics.freshness !== "fresh" && <small>Stale</small>}
       </span>}
       <span className="fleet-backends">

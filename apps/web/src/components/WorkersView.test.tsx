@@ -58,6 +58,17 @@ function Harness({ initial }: { readonly initial: readonly WorkerRecord[] }) {
   );
 }
 
+it("shows draining independently of online status and updates the detail when switching workers", async () => {
+  render(<Harness initial={[{ ...ALPHA, draining: true }, BRAVO]} />);
+  const alpha = screen.getByRole("option", { name: /Alpha/ });
+  expect(within(alpha).getByText("Draining")).toBeTruthy();
+  expect(within(alpha).getByText("Online")).toBeTruthy();
+  expect(within(screen.getByRole("main")).getByText("Draining")).toBeTruthy();
+  fireEvent.click(screen.getByRole("option", { name: /Bravo/ }));
+  await waitFor(() => expect(within(screen.getByRole("main")).queryByText("Draining")).toBeNull());
+  expect(within(alpha).getByText("Draining")).toBeTruthy();
+});
+
 describe("WorkersView one-time credential", () => {
   it("keeps the rotated credential visible under an Online filter and erases it on reselect", async () => {
     const { container } = render(<Harness initial={[ALPHA, BRAVO]} />);

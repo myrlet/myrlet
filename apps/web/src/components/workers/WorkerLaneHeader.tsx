@@ -1,8 +1,9 @@
 import { WorkerMark } from "./WorkerMark";
 import { Tooltip } from "../../shared/ui/Tooltip";
-import { ArrowUpRight, Cpu, HardDrive, MemoryStick } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
-import { formatBytes, formatCores, metricScopeLabel, ratioPercent } from "../../model/workerMetrics";
+import { formatCompactDateTime, formatTimestamp } from "../../format";
+import { metricScopeLabel, workerUsage } from "../../model/workerMetrics";
 import { isWorkerOnline, isWorkerSchedulable, workerLabel } from "../../model/workerPresence";
 import { workerOsFamily } from "../../model/workerInventory";
 import { HarnessGlyph, harnessName } from "./WorkerInventory";
@@ -43,16 +44,14 @@ export function WorkerLaneHeader({ worker, claims, onSelect }: {
     return count ? [{ status, label: `${count} ${status}` }] : [];
   });
   const statusSummary = statuses.map((item) => item.label).join(" · ");
-  const percent = latest && ratioPercent(latest.cpu.usageCores, latest.cpu.capacityCores);
-  const cpu = percent != null ? `${percent}%` : latest?.cpu.usageCores != null ? formatCores(latest.cpu.usageCores) : null;
-  const metrics = [
-    cpu != null && `CPU ${cpu}`,
-    latest?.memory.usedBytes != null && `Mem ${formatBytes(latest.memory.usedBytes)}`,
-    latest?.disk.availableBytes != null && `Disk ${formatBytes(latest.disk.availableBytes)} free`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const ariaParts = [occupancy, freeLabel, statusSummary, metrics].filter(Boolean).join(" · ");
+  const readings = latest ? workerUsage(latest) : [];
+  const measured = readings.some(reading => reading.amount !== "—");
+  const sampled = latest && formatCompactDateTime(latest.sampledAtMs, "second");
+  const stale = latest && worker.metrics.freshness === "stale";
+  const description = [occupancy, freeLabel, worker.draining && "Draining", statusSummary,
+    latest && metricScopeLabel(latest.scope), stale && "Stale", sampled && `Sampled ${sampled}`,
+    readings.map(r => `${r.label} ${r.percent == null ? r.amount : `${r.percent}% used · ${r.amount}`}`).join(" · "),
+  ].filter(Boolean).join(" · ");
 
   return (
     <Tooltip label={`Inspect ${workerLabel(worker)}`}>
@@ -60,7 +59,7 @@ export function WorkerLaneHeader({ worker, claims, onSelect }: {
         type="button"
         className="worker-lane-header"
         aria-label={`Inspect Worker ${workerLabel(worker)}`}
-        aria-description={ariaParts}
+        aria-description={description}
         onClick={onSelect}
       >
         <span className="lane-identity">
@@ -72,6 +71,7 @@ export function WorkerLaneHeader({ worker, claims, onSelect }: {
           <span className="mono lane-worker-id" title={`Worker ID · ${worker.workerId}`}>
             {shortWorkerId(worker.workerId)}
           </span>
+          {worker.draining && <span className="worker-draining-tag">Draining</span>}
           <span className="visually-hidden">Inspect</span>
           <ArrowUpRight className="lane-inspect-icon" size={13} aria-hidden />
         </span>
@@ -97,7 +97,7 @@ export function WorkerLaneHeader({ worker, claims, onSelect }: {
               ))}
             </span>
           )}
-          {schedulable && free !== null && free > 0 && backends.length > 0 && (
+          {schedulable && !worker.draining && free !== null && free > 0 && backends.length > 0 && (
             <span className="lane-ready-harnesses" aria-label="Ready harnesses">
               {backends.map((kind) => (
                 <span
@@ -114,16 +114,25 @@ export function WorkerLaneHeader({ worker, claims, onSelect }: {
           )}
         </span>
 
-        <span className="lane-telemetry-group">
-          <span className="lane-telemetry tabular" title={metrics || undefined}>
-            {online && !metrics && (latest ? "No usage reported" : "No sample yet")}
-            {cpu != null && <span><Cpu size={13} aria-hidden />{cpu}</span>}
-            {latest?.memory.usedBytes != null && <span><MemoryStick size={13} aria-hidden />{formatBytes(latest.memory.usedBytes)}</span>}
-            {latest?.disk.availableBytes != null && <span><HardDrive size={13} aria-hidden />{formatBytes(latest.disk.availableBytes)} free</span>}
-          </span>
-          {latest && worker.metrics.freshness === "stale" && <span className="lane-stale">Stale</span>}
-          {latest && <span className="lane-scope">{metricScopeLabel(latest.scope)}</span>}
-        </span>
+        {online && <span className="lane-telemetry-group" data-stale={stale || undefined}>
+          {latest && <span className="lane-sample tabular">
+            <span>{metricScopeLabel(latest.scope)}</span>
+            {stale && <span className="lane-stale">Stale</span>}
+            <time title={`Sampled ${formatTimestamp(latest.sampledAtMs)}`}>Sampled {sampled}</time>
+          </span>}
+          {measured ? <span className="lane-telemetry tabular">
+            {readings.map(({ label, amount, percent, level }) => (
+              <span key={label} className="lane-resource" data-level={level}>
+                <span className="lane-metric-label">{label}</span>
+                <strong>{percent == null ? amount : `${percent}%`}</strong>
+                {percent != null && <>
+                  <span className="lane-amount">{amount}</span>
+                  <span className="lane-meter" aria-hidden><i style={{ width: `${percent}%` }} /></span>
+                </>}
+              </span>
+            ))}
+          </span> : <span>{latest ? "No usage reported" : "No sample yet"}</span>}
+        </span>}
       </button>
     </Tooltip>
   );

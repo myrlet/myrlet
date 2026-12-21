@@ -7,7 +7,7 @@ import { Dialog } from "../shared/ui/Dialog";
 
 const SHORTCUTS = [
   ["Workspace", [
-    ["⌘K / Ctrl+K", "Toggle task finder"],
+    ["⌘K / Ctrl+K", "Toggle Hub search"],
     ["Esc", "Close overlay or clear selection"],
     ["?", "Show shortcuts"],
   ]],
@@ -17,8 +17,8 @@ const SHORTCUTS = [
     ["0", "Reset zoom to 100%"],
   ]],
   ["Finder & History", [
-    ["↑ / ↓", "Select a task"],
-    ["Enter", "Open task"],
+    ["↑ / ↓", "Select a result"],
+    ["Enter", "Open result"],
     ["Shift+Enter", "Locate from finder"],
   ]],
   ["Workbench", [

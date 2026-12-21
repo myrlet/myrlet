@@ -39,6 +39,8 @@
   --space-4: 16px;
   --space-5: 20px;
   --space-6: 24px;
+  --surface-inline-inset: var(--space-4);
+  --surface-row-height: 36px;
 
   /* Concentric radii -------------------------------------------------- */
   --radius-xs: 3px;
@@ -53,8 +55,8 @@
   --duration-base: 180ms;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-drawer: cubic-bezier(0.22, 1, 0.36, 1);
-  /* Short direct interactions settle just past their destination. */
-  --ease-settle: cubic-bezier(0.22, 1.18, 0.4, 1);
+  /* Short direct interactions decelerate cleanly without overshoot. */
+  --ease-settle: cubic-bezier(0.16, 1, 0.3, 1);
   --transition-colors: background-color 120ms var(--ease-out),
     border-color 120ms var(--ease-out), color 120ms var(--ease-out);
   --transition-control: background-color 120ms var(--ease-out),
@@ -189,7 +191,7 @@
 
     --border-subtle: #232936; --border-default: #2c3443; --border-strong: #3c4658;
 
-    --text-primary: #edf0f5; --text-secondary: #98a2b3; --text-muted: #828c9d;
+    --text-primary: #edf0f5; --text-secondary: #98a2b3; --text-muted: #929daf;
 
     --accent: #72adff; --accent-hover: #98c6ff; --accent-fg: #0b0d11; --accent-soft: #142743;
     --control-primary-bg: #edf0f5; --control-primary-bg-hover: #ffffff;
@@ -243,7 +245,7 @@
 
   --border-subtle: #232936; --border-default: #2c3443; --border-strong: #3c4658;
 
-  --text-primary: #edf0f5; --text-secondary: #98a2b3; --text-muted: #828c9d;
+  --text-primary: #edf0f5; --text-secondary: #98a2b3; --text-muted: #929daf;
 
   --accent: #72adff; --accent-hover: #98c6ff; --accent-fg: #0b0d11; --accent-soft: #142743;
   --control-primary-bg: #edf0f5; --control-primary-bg-hover: #ffffff; --control-primary-fg: #0b0d11;

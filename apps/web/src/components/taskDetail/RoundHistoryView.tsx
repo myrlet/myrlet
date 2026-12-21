@@ -5,7 +5,7 @@ import type { RoundSummary, TaskRecord } from "../../api/types";
 import { formatCompactDateTime, formatDuration, formatTimestamp } from "../../format";
 import { roundOutcomeLabel } from "../../model/taskRounds";
 import { RoundUsage } from "./TokenUsage";
-import { useTaskCardFacts } from "../../state/TaskCardFacts";
+import { useTaskClock } from "../../state/TaskClockContext";
 import type { ActivityHint } from "../../state/useTaskActivity";
 import type { useRoundDetail } from "../../state/useRoundHistory";
 import { DetailSection } from "./DetailSection";
@@ -33,7 +33,7 @@ function RoundDetailView({
   readonly available: boolean;
 }) {
   const steps = useRef<HTMLDivElement>(null);
-  const { nowMs = Date.now() } = useTaskCardFacts();
+  const nowMs = useTaskClock();
   const { detail, error } = read;
   if (error !== null) {
     return (
@@ -108,6 +108,18 @@ function RoundDetailView({
             <dt className="visually-hidden">Usage</dt>
             <RoundUsage usage={detail.usage} />
           </div>
+          {(detail.toolCallCount != null || detail.toolDurationMs != null || detail.toolErrorCount != null) && (
+            <div className="round-tools">
+              <dt>Tools</dt>
+              <dd className="tabular" title="Completed calls · summed tool time capped at Round duration · reported errors">
+                {[
+                  detail.toolCallCount != null && `${detail.toolCallCount} ${detail.toolCallCount === 1 ? "call" : "calls"}`,
+                  detail.toolDurationMs != null && (detail.toolDurationMs < 1000 ? `${detail.toolDurationMs}ms` : formatDuration(0, detail.toolDurationMs)),
+                  detail.toolErrorCount != null && `${detail.toolErrorCount} ${detail.toolErrorCount === 1 ? "error" : "errors"}`,
+                ].filter(Boolean).join(" · ")}
+              </dd>
+            </div>
+          )}
         </dl>
       </DetailSection>
       {!resultFirst && plan}

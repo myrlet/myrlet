@@ -1,6 +1,6 @@
 import { InspectorTiming } from "./InspectorTiming";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownToLine, ArrowUpToLine, Activity, ChevronsDownUp, ChevronsUpDown, ChevronRight, Search, X } from "lucide-react";
+import { ArrowDownToLine, ArrowUpToLine, Activity, ChevronsDownUp, ChevronsUpDown, ChevronRight, CircleAlert, File, Search, Terminal, X } from "lucide-react";
 
 import type { ActivityItem, RoundSummary, TaskRecord } from "../../api/types";
 import { isTaskTerminal } from "../../model/taskState";
@@ -18,6 +18,8 @@ import { ActivitySpark } from "./ActivitySpark";
 import {
   ACTIVITY_FILTERS,
   activityDisplayTime,
+  batchPreview,
+  toolCategory,
   isMessagePlaceholder,
   isMetadataOnlyReasoning,
   matchesFilter,
@@ -26,14 +28,18 @@ import {
   reportedError,
 } from "./activityFacts";
 
-function ToolGroupSummary({ items, name }: { items: ActivityItem[]; name: "read" | "bash" }) {
+function ToolGroupSummary({ items, name }: { items: ActivityItem[]; name: "read" | "shell" }) {
   const first = items[0], last = items[items.length - 1];
   const start = activityDisplayTime(first), end = activityDisplayTime(last);
+  const summary = batchPreview(items, name);
   const showEnd = start && end && end.ms - start.ms >= 1000;
   return <summary className="log-line tool-batch">
     <ActivityStamp timestampMs={first.timestampMs} receivedAtMs={first.receivedAtMs} seq={first.seq} round={first.roundNumber} />
-    <ActivityIcon kind="toolCall" label={name === "read" ? "Read" : "Bash"} />
-    <span className="log-summary">{name === "read" ? `Read ${items.length} files` : `Ran ${items.length} commands`}</span>
+    <ActivityIcon kind="toolCall" label={name === "read" ? "Read" : "Shell"} glyph={name === "read" ? File : Terminal} />
+    <span className="log-summary">
+      <span className="batch-count">{name === "read" ? `Read ${items.length} files` : `Ran ${items.length} commands`}</span>
+      {summary && <span className="batch-preview" title={summary}>{summary}</span>}
+    </span>
     {showEnd && <span className="tool-batch-end">to <ActivityTime ms={end.ms} timeSource={end.source} /></span>}
     <ChevronRight size={13} className="log-chevron" aria-hidden />
   </summary>;
@@ -327,9 +333,9 @@ function ActivityTimeline({
       if (!trimmedQuery && !sourceChanged && previous && previous.kind === "toolCall" && item.kind === "toolCall" &&
           previous.data.name.toLowerCase() === item.data.name.toLowerCase() && previous.parentSeq === item.parentSeq &&
           !reportedError(previous) && !reportedError(item) && previous.data.status === "completed" && item.data.status === "completed") {
-        const name = item.data.name.toLowerCase();
+        const name = toolCategory(item.data);
         const last = out.at(-1);
-        if ((name === "read" || name === "bash") && last) {
+        if ((name === "read" || name === "shell") && toolCategory(previous.data) === name && last) {
           // Keep an extended exploration legible without expanding hundreds of tool rows.
           if (filter === "key" && last.kind === name && last.items.length >= 20) {
             out.push({ kind: "single", item });
@@ -443,7 +449,7 @@ function ActivityTimeline({
                 setLocated(seq);
                 pauseFollow();
                 requestAnimationFrame(() => revealRow(seq)?.scrollIntoView?.({ block: "center" }));
-              }}>● {matches.errors.length}</button>}
+              }}><CircleAlert size={14} aria-hidden /> {matches.errors.length}</button>}
             {!searchOpen && (
               <button
                 ref={searchTriggerRef}
@@ -615,7 +621,7 @@ function ActivityTimeline({
                           aria-label={`Round ${entry.items[0].roundNumber} · Turn end and start · #${entry.items[0].seq}–${entry.items[1].seq}`}>
                           <ChevronRight size={12} className="log-chevron" aria-hidden />
                         </summary>
-                      ) : entry.kind === "read" || entry.kind === "bash" ? (
+                      ) : entry.kind === "read" || entry.kind === "shell" ? (
                         <ToolGroupSummary items={entry.items} name={entry.kind} />
                       ) : <summary className="log-line">
                         <ActivityStamp

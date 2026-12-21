@@ -5,7 +5,7 @@ import { AlertTriangle, Check, ChevronRight, Circle, LoaderCircle, Minus } from 
 
 import type { ProgressStep, StepStatus, TaskStatus } from "../../api/types";
 import { formatCount, formatDuration, formatRoundCounts, formatTimestamp } from "../../format";
-import { useTaskCardFacts } from "../../state/TaskCardFacts";
+import { useTaskClock } from "../../state/TaskClockContext";
 import { DetailSection } from "./DetailSection";
 import { hasStepEstimate, reportedStepDurationMs, stepPace, stepReport } from "./planSegments";
 
@@ -63,9 +63,9 @@ function stepDuration(
 }
 
 function StepCells({ step, historical }: { readonly step: ProgressStep; readonly historical: boolean }) {
-  const { nowMs } = useTaskCardFacts();
+  const nowMs = useTaskClock();
   const hasEstimate = hasStepEstimate(step);
-  const pace = stepPace(step, nowMs ?? Date.now());
+  const pace = stepPace(step, nowMs);
   const elapsed = !historical && step.status === "running" && hasEstimate ? pace.elapsedMin : null;
   const actual = stepDuration(step);
   const startedClock =

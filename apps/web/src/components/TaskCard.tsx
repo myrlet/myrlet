@@ -310,6 +310,7 @@ function TriageBody({ model: m, density, suppressResult }: { model: TaskPresenta
   }
   if (status === "held" && signal.tone === "blocked") {
     const { blockers } = m;
+    const single = blockers.length === 1 ? blockers[0] : null;
     if (expanded && m.blockerDetail && !forecast?.unlock) {
       return <BlockingTask task={blockers[0]} detail={m.blockerDetail} nowMs={m.nowMs} />;
     }
@@ -317,12 +318,16 @@ function TriageBody({ model: m, density, suppressResult }: { model: TaskPresenta
       <div className="triage-plan triage-blockers" title={signal.ariaText}>
         <div className="triage-line">
           <Lock size={12} aria-hidden />
-          <span className="truncate">{forecast?.unlock ? `${forecast.hops > 1 ? `${forecast.hops} hops · ` : "Unlocks "}~${minutes(forecast.unlock)}` : blockers.length === 1 ? "Blocked by 1 task" : signal.text}</span>
+          <span className="truncate">{single ? (single.condition === "finished"
+            ? "Waiting for completion" : "Waiting for idle or completion") : signal.text}</span>
+          {!!forecast?.unlock && <span className="card-eta" title="Estimated time to unblock">
+            {forecast.hops > 1 && `${forecast.hops} hops · `}~{minutes(forecast.unlock)}
+          </span>}
         </div>
         {blockers.slice(0, expanded ? 4 : 2).map(task => (
           <div className="triage-line" key={task.id} title={`${task.title} · Requires ${DEPENDENCY_LABELS[task.condition].toLowerCase()}`}>
-            <span className="truncate">{task.title}</span>
-            {expanded && <span className="triage-condition">{DEPENDENCY_LABELS[task.condition]}</span>}
+            <span className={single && !expanded ? "line-clamp-2 wrap-anywhere font-medium" : "truncate"}>{task.title}</span>
+            {!single && <span className="triage-condition">{DEPENDENCY_LABELS[task.condition]}</span>}
             {expanded && !!task.rounds?.knownSteps && (
               <span className="triage-blocker-progress tabular" title="Reported steps across rounds">
                 {formatRoundStepCounts(task.rounds)}
@@ -439,8 +444,9 @@ export const TaskCard = memo(function TaskCard({
       data-arrival={pulses.has(m.id) || undefined}
     >
       <div className="triage-head">
-        <RoundNumber model={m} />
         <TaskCardStatus state={m} stale={m.signal.tone === "stale"} />
+        <RoundNumber model={m} />
+        <PriorityMark priority={m.priority} />
         {pendingDecisions > 0 && (
           openInbox ? (
             <button
@@ -495,7 +501,7 @@ export const TaskCard = memo(function TaskCard({
         </span>
       </div>
       <div className="triage-title" title={m.title}>
-        <PriorityMark priority={m.priority} />{m.title}
+        {m.title}
       </div>
       <div className="triage-body">
         {showHistory && !summaryOnly && (m.cancelReason || m.promptExcerpt) && (

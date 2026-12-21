@@ -38,7 +38,7 @@ import { useAtlasViewport, useStageSize } from "./atlas/useAtlasViewport";
 import { useRelationFocus } from "./atlas/useRelationFocus";
 import { useSpatialModel } from "./atlas/useSpatialModel";
 import { canvasSelection, useWorkspaceStore } from "../state/useWorkspaceStore";
-import type { SpatialGroup } from "./spatialLayout";
+import { placementPriority, type SpatialGroup } from "./spatialLayout";
 import { toggleIn } from "../shared/toggleIn";
 import { useDispatchFacts } from "../state/DispatchContext";
 import { dependencyPeersOf } from "../model/taskDependencyHighlight";
@@ -157,7 +157,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
      of moving them. */
   const zeroMatch = filterActive && tasks.length === 0;
   const layoutTasks = zeroMatch ? NO_TASKS : allTasks;
-  const { spatial, positions, edges, workerById } = useSpatialModel(
+  const { spatial, positions, edges, workerById, priorities } = useSpatialModel(
     layoutTasks,
     workers,
     offsets,
@@ -193,6 +193,21 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     return { minX, minY, width: maxX - minX, height: maxY - minY };
   }, [dynamicFrames, positions, spatial.metrics]);
 
+  // Keep the highest-priority visible match in frame when the atlas is too
+  // large to read at Fit. Tiles already size their cards to the viewport.
+  const focusPosition = useMemo(() => {
+    if (tiled) return;
+    let best = Infinity;
+    let focus;
+    for (const task of tasks) {
+      const priority = placementPriority(task);
+      if (priority >= best || !positions.has(task.id)) continue;
+      best = priority;
+      focus = positions.get(task.id);
+      if (best === 0) break;
+    }
+    return focus;
+  }, [tasks, positions, tiled]);
   const matchingIds = useMemo(() => new Set(tasks.map((task) => task.id)), [tasks]);
   const filteredOutIds = useMemo(
     () => filterActive
@@ -237,6 +252,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     metrics,
     stageRef,
     bounds,
+    focusPosition,
     layoutReady: layoutSize !== null,
     anchors: spatial.groups.map((group) => ({ rootId: group.rootId, x: group.x, y: group.y })),
     positions,
@@ -485,7 +501,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     ...spatial.groups.filter(group => !group.ended).flatMap(group => group.tasks),
     ...spatial.standalone,
     ...spatial.groups.filter(group => group.ended).flatMap(group => group.tasks),
-  ] : [], [narrow, spatial]);
+  ].sort((a, b) => priorities.get(a.id)! - priorities.get(b.id)!) : [], [narrow, spatial, priorities]);
   const onSelectTask = useCallback((id: string) => {
     if (narrow) {
       selectTask(id, compactTasks.filter(t => !filteredOutIds?.has(t.id)).map(t => t.id));

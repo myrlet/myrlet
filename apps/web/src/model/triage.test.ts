@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { emptyRoundStats, makeDeliverable, makeSnapshot, makeTaskRecord, makeWorker } from "../test/fixtures";
 import { buildTaskRelationIndex } from "./taskRelations";
 import { selectTaskPresentation } from "./taskPresentation";
-import { cardFacts, classifyLink, linkRepoLabel, linkTitle, outputsOf, tokenCount } from "./triage";
+import { cardFacts, classifyLink, inboxSemantic, linkRepoLabel, linkTitle, outputsOf, tokenCount } from "./triage";
 
 it("derives Round step facts and downstream titles from one index", () => {
   const active = makeTaskRecord("active", {
@@ -121,4 +121,10 @@ it("turns Markdown tables into readable card text while preserving issue numbers
   expect(resultPreview).toContain("#433 · Approved");
   expect(resultPreview).toContain("#417 still pending");
   expect(resultPreview).not.toMatch(/---|\||`|##/);
+});
+
+it("only treats semantic inbox markers at the message prefix as status", () => {
+  expect(inboxSemantic("[merged] shipped").semantic).toBe("merged");
+  expect(inboxSemantic("Please inspect [failed] in the log").semantic).toBeNull();
+  expect(inboxSemantic("```text\n[decision]\n```").semantic).toBeNull();
 });

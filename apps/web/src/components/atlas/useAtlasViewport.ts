@@ -35,6 +35,7 @@ interface UseAtlasViewportArgs {
   readonly layoutReady: boolean;
   readonly stageRef: RefObject<HTMLElement | null>;
   readonly bounds: AtlasFramingBounds | null;
+  readonly focusPosition?: AtlasPosition;
   readonly anchors: readonly AtlasTreeAnchor[];
   readonly metrics: AtlasCardMetrics;
   readonly positions: ReadonlyMap<string, AtlasPosition>;
@@ -97,6 +98,7 @@ export function useAtlasViewport({
   layoutReady,
   stageRef,
   bounds,
+  focusPosition,
   anchors,
   metrics,
   positions,
@@ -109,8 +111,8 @@ export function useAtlasViewport({
   /** Stage size the last automatic frame was computed for. */
   const framedSizeRef = useRef<AtlasViewportSize | null>(null);
   const framedTileCount = useRef(0);
-  /** Set once a gesture owns the camera, so a resize cannot take it back. */
-  const gestureCameraRef = useRef(false);
+  // A stage resize preserves the operator’s choice of framing.
+  const framing = useRef<"initial" | "fit" | "manual">("initial");
   const scopeKeyRef = useRef(scopeKey);
   const viewRef = useRef(view);
   viewRef.current = view;
@@ -155,7 +157,7 @@ export function useAtlasViewport({
   const setView = useCallback<Dispatch<SetStateAction<AtlasView>>>(
     (update) => {
       cancelCameraAnimation();
-      gestureCameraRef.current = true;
+      framing.current = "manual";
       setViewState(previous => {
         const next = typeof update === "function" ? update(previous) : update;
         return bounds && viewport.width && viewport.height ? clampViewToBounds(next, bounds, viewport) : next;
@@ -172,7 +174,7 @@ export function useAtlasViewport({
     if (width <= 0 || height <= 0) return;
     /* Fit re-establishes the automatic frame, so later stage resizes keep
        following instead of freezing the board at this width. */
-    gestureCameraRef.current = false;
+    framing.current = "fit";
     framedSizeRef.current = { width, height };
     if (animate) animateCamera();
     else cancelCameraAnimation();
@@ -190,7 +192,7 @@ export function useAtlasViewport({
     // meaningless camera that is still in effect when the Board is shown.
     if (width <= 0 || height <= 0) return;
     animateCamera();
-    gestureCameraRef.current = true;
+    framing.current = "manual";
     setViewState((previous) =>
       centerOnWorldPoint(
         previous,
@@ -212,7 +214,7 @@ export function useAtlasViewport({
         height: element.clientHeight,
       });
       animateCamera();
-      gestureCameraRef.current = true;
+      framing.current = "manual";
       setViewState((previous) =>
         scaleAroundPoint(previous, anchor.x, anchor.y, resolve(previous.scale)),
       );
@@ -235,7 +237,7 @@ export function useAtlasViewport({
       const height = element.clientHeight;
       if (width <= 0 || height <= 0) return;
       animateCamera();
-      gestureCameraRef.current = true;
+      framing.current = "manual";
       setViewState((previous) => {
         const scale = targetScale ?? previous.scale;
         return {
@@ -259,7 +261,7 @@ export function useAtlasViewport({
       return;
     }
     scopeKeyRef.current = scopeKey;
-    gestureCameraRef.current = false;
+    framing.current = "initial";
     const element = stageRef.current;
     const width = element?.clientWidth ?? 0;
     const height = element?.clientHeight ?? 0;
@@ -268,8 +270,8 @@ export function useAtlasViewport({
       return;
     }
     framedSizeRef.current = { width, height };
-    setViewState(initialAtlasView(width, height, bounds, anchors, positions));
-  }, [anchors, bounds, positions, scopeKey, stageRef, layoutReady]);
+    setViewState(initialAtlasView(width, height, bounds, anchors, positions, focusPosition));
+  }, [anchors, bounds, focusPosition, positions, scopeKey, stageRef, layoutReady]);
   useEffect(() => {
     const element = stageRef.current;
     if (!element) return;
@@ -310,14 +312,16 @@ export function useAtlasViewport({
     // A manual camera stays owned by the operator until the next Fit.
     const countChanged = !!metrics.widths && framedTileCount.current !== positions.size;
     framedTileCount.current = positions.size;
-    if (previous?.width === width && previous.height === height && (!countChanged || gestureCameraRef.current)) return;
+    if (previous?.width === width && previous.height === height && (!countChanged || framing.current === "manual")) return;
     framedSizeRef.current = { width, height };
-    if (previous && gestureCameraRef.current) {
+    if (previous && framing.current === "manual") {
       setViewState(view => clampViewToBounds(view, bounds, { width, height }, ATLAS_EDGE_CLEARANCE));
+    } else if (framing.current === "fit") {
+      setViewState(fitWholeAtlas(width, height, bounds));
     } else {
-      setViewState(initialAtlasView(width, height, bounds, anchors, positions));
+      setViewState(initialAtlasView(width, height, bounds, anchors, positions, focusPosition));
     }
-  }, [anchors, bounds, metrics, positions, layoutReady, stageRef, viewport]);
+  }, [anchors, bounds, focusPosition, metrics, positions, layoutReady, stageRef, viewport]);
 
   const zoomPercent = Math.round(view.scale * 100);
 

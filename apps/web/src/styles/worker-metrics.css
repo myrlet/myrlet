@@ -37,8 +37,8 @@
 
 .resource-reading { padding-block: 6px; }
 .metrics-sparkline { grid-column: 1 / -1; width: 100%; height: 20px; stroke: var(--level-color, var(--status-running-fg)); stroke-width: 1.4; fill: none; }
-:is(.resource-reading,.fleet-water span)[data-level="warning"] { --level-color: var(--status-queued-fg); }
-:is(.resource-reading,.fleet-water span)[data-level="critical"] { --level-color: var(--status-cancelled-fg); }
+:is(.resource-reading, .fleet-water span, .lane-resource)[data-level="warning"] { --level-color: var(--status-queued-fg); }
+:is(.resource-reading, .fleet-water span, .lane-resource)[data-level="critical"] { --level-color: var(--status-cancelled-fg); }
 .resource-reading[data-level] h4, .fleet-water [data-level] { color: var(--level-color); }
 .resource-reading[data-level] .worker-metric-bar-fill { background: var(--level-color); }
 .worker-metric-bar { border-radius: 0; }

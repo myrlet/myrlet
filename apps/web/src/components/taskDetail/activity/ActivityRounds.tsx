@@ -16,7 +16,7 @@ interface Section {
 
 export type TimelineEntry =
   | { readonly kind: "single"; readonly item: ActivityItem }
-  | { readonly kind: "reasoningGroup" | "turnBoundary" | "read" | "bash"; readonly items: ActivityItem[] };
+  | { readonly kind: "reasoningGroup" | "turnBoundary" | "read" | "shell"; readonly items: ActivityItem[] };
 
 /** Split only adjacent sources. A late event stays in sequence, even if its Round appeared earlier. */
 function sectionsOf(entries: readonly TimelineEntry[]) {

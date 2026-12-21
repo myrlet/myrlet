@@ -8,10 +8,11 @@ export interface ReadingSession {
   readonly stack: readonly string[];
 }
 
-type Overlay = "inbox" | "chat" | "documents" | "roles" | "schedules" | "list" | "prompts" | "capabilities" | "spaces" | "adminAccess" | "shortcuts";
+type Overlay = "inbox" | "chat" | "documents" | "roles" | "schedules" | "list" | "prompts" | "capabilities" | "spaces" | "adminAccess" | "webhooks" | "shortcuts";
 type Surface =
   | { kind: "inbox"; taskId?: string; messageId?: string }
-  | { kind: Exclude<Overlay, "inbox"> }
+  | { kind: "chat" | "documents"; source?: { id: string; spaceId: string | null; term: string } }
+  | { kind: Exclude<Overlay, "inbox" | "chat" | "documents"> }
   | { kind: "task"; reading: ReadingSession }
   | { kind: "workers"; workerId: string | null; spaceId?: string };
 
@@ -28,6 +29,7 @@ interface WorkspaceState {
   locateTask: (id: string) => void;
   openWorkersWorkbench: (workerId?: string, spaceId?: string) => void;
   openInbox: (taskId?: string, messageId?: string) => void;
+  openSource: (kind: "chat" | "documents", id: string, spaceId: string | null, term: string) => void;
   openOverlay: (kind: Overlay) => void;
   closeSurface: () => void;
   resetWorkspaceUi: () => void;
@@ -48,13 +50,18 @@ export const useWorkspaceStore = create<WorkspaceState>()((set) => ({
       isolated: false,
       surface: state.surface?.kind === "list" ? null : state.surface,
     })),
-  locateTask: (locatedTaskId) => set(state => state.surface?.kind === "chat"
-    ? { locatedTaskId, isolated: false } : { ...initial, locatedTaskId }),
+  locateTask: (locatedTaskId) => set(state => ({
+    surface: state.surface?.kind === "chat" ? state.surface : null,
+    layoutMode: state.layoutMode,
+    locatedTaskId,
+    isolated: false,
+  })),
   openTaskWorkbench: (reading) => set({ surface: { kind: "task", reading }, locatedTaskId: null }),
   clearSelection: () => set({ surface: null, locatedTaskId: null, isolated: false }),
   openWorkersWorkbench: (workerId, spaceId) =>
     set({ surface: { kind: "workers", workerId: workerId ?? null, spaceId }, locatedTaskId: null, isolated: false }),
   openInbox: (taskId, messageId) => set({ surface: { kind: "inbox", taskId, messageId } }),
+  openSource: (kind, id, spaceId, term) => set({ surface: { kind, source: { id, spaceId, term } } }),
   openOverlay: (kind) => set({ surface: kind === "inbox" ? { kind: "inbox" } : { kind } }),
   closeSurface: () => set({ surface: null }),
   resetWorkspaceUi: () => set(initial),

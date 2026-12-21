@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 import { DispatchProvider } from "../state/DispatchContext";
 import { useSpaceFeed } from "../state/useSpaceFeed";
@@ -11,27 +11,29 @@ import type { WorkspaceHub } from "../state/workspaceHub";
 import { useWorkspaceModel } from "../state/useWorkspaceModel";
 import { useWorkspaceShortcuts } from "../state/useWorkspaceShortcuts";
 import { useWorkspaceNavigation } from "../state/useWorkspaceNavigation";
-import { AdminAccessPanel } from "./AdminAccessPanel";
-import { CapabilitiesPanel } from "./CapabilitiesPanel";
-import { SpacesPanel } from "./SpacesPanel";
 import { useInbox } from "../state/useInbox";
 import { InboxWorkbench } from "./InboxWorkbench";
 import { TaskWorkbench } from "./TaskWorkbench";
-import { PromptsModal } from "./prompts/PromptsModal";
-import { RolesModal } from "./roles/RolesModal";
-import { SchedulesModal } from "./schedules/SchedulesModal";
-import { DocumentsModal } from "./documents/DocumentsModal";
+import { WorkersWorkbench } from "./WorkersWorkbench";
 import { SpaceChatWorkbench } from "./chat/SpaceChatWorkbench";
+import { DocumentsModal } from "./documents/DocumentsModal";
 import { ShortcutsModal } from "./ShortcutsModal";
 
 import type { TaskGraphControls } from "./TaskGraphView";
 import { useWorkspaceStore } from "../state/useWorkspaceStore";
 import type { WorkspaceProjection } from "../model/workspaceMode";
-import { WorkersWorkbench } from "./WorkersWorkbench";
 import { switchCanvasLayout } from "./workspace/switchCanvasLayout";
 import { useWorkerCommandNotices } from "./useWorkerCommandNotices";
 import { WorkspaceChrome } from "./workspace/WorkspaceChrome";
 import { WorkspaceViewStack } from "./workspace/WorkspaceViewStack";
+
+const WebhooksPanel = lazy(() => import("./WebhooksPanel").then(module => ({ default: module.WebhooksPanel })));
+const AdminAccessPanel = lazy(() => import("./AdminAccessPanel").then(module => ({ default: module.AdminAccessPanel })));
+const CapabilitiesPanel = lazy(() => import("./CapabilitiesPanel").then(module => ({ default: module.CapabilitiesPanel })));
+const SpacesPanel = lazy(() => import("./SpacesPanel").then(module => ({ default: module.SpacesPanel })));
+const PromptsModal = lazy(() => import("./prompts/PromptsModal").then(module => ({ default: module.PromptsModal })));
+const RolesModal = lazy(() => import("./roles/RolesModal").then(module => ({ default: module.RolesModal })));
+const SchedulesModal = lazy(() => import("./schedules/SchedulesModal").then(module => ({ default: module.SchedulesModal })));
 
 interface AuthenticatedWorkspaceProps {
   readonly hub: WorkspaceHub;
@@ -94,11 +96,11 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const openOverlay = useWorkspaceStore((s) => s.openOverlay);
   const closeSurface = useWorkspaceStore((s) => s.closeSurface);
   useEffect(() => {
-    if (!inboxEnabled && inboxOpen) {
+    if (!inboxEnabled && (inboxOpen || surface === "webhooks")) {
       closeSurface();
       if (fromInbox) void hub.selectTask(null);
     }
-  }, [inboxEnabled, inboxOpen, fromInbox, closeSurface, hub.selectTask]);
+  }, [inboxEnabled, inboxOpen, fromInbox, closeSurface, hub.selectTask, surface]);
   const reset = useWorkspaceStore((s) => s.resetWorkspaceUi);
   useEffect(() => reset, [reset]);
   const workspaceRef = useRef<HTMLDivElement>(null);
@@ -140,7 +142,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const activeSpace = tasks.find(t => t.kind === "execution" && t.status === "running")?.spaceId
     ?? tasks.find(t => t.kind === "execution" && !["finished", "cancelled", "draft"].includes(t.status))?.spaceId;
   const [scope, setScope] = useState<string>();
-  const drawerSpace = currentSpace || (scope && spaces.some(s => s.id === scope) ? scope : activeSpace || spaces[0]?.id);
+  const source = useWorkspaceStore(s => s.surface?.kind === "chat" || s.surface?.kind === "documents" ? s.surface.source : undefined);
+  const drawerSpace = source?.spaceId ?? (currentSpace || (scope && spaces.some(s => s.id === scope) ? scope : activeSpace || spaces[0]?.id));
   const scopeOpen = chatOpen || surface === "documents";
   // Pin the default while the reader is open. A Task finishing must not switch a document mid-edit.
   useEffect(() => {
@@ -263,6 +266,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       <ActivityUiCacheProvider>
         <div className="workspace-root" data-hub-offline={hub.connection !== "connected" ? "true" : undefined}>
           <WorkspaceChrome
+            client={hub.clientRef.current}
+            canInspectWebhooks={hub.adminAuthorization === "confirmed" && !!hub.clientRef.current}
             connection={hub.connection}
             workers={workers}
             theme={theme}
@@ -292,10 +297,11 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             onClearIsolation={() => atlasRef.current?.isolateSelected()}
             spaces={spaces}
             currentSpace={currentSpace}
+            scopedTasks={model.scopedTasks}
             totalTaskCount={allTasksCount}
             matchingCount={projection === "workers" ? undefined : model.visibleTasks.length}
             tasksTruncated={hub.snapshot?.tasksTruncated}
-            onSelectSpace={changeSpace}
+            onSelectSpace={space => { if (source) closeSurface(); changeSpace(space); }}
             spacesError={hub.spacesError}
             onSelectProjection={selectProjection}
           />
@@ -326,16 +332,17 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               atlasRef={atlasRef}
               listTriggerRef={listTriggerRef}
               relationTasks={tasks}
+              searchSession={hub}
             />
             {!fromWorkers && !fromInbox && taskPanel}
             {chatOpen && (
               <SpaceChatWorkbench key={drawerSpace} clientRef={hub.clientRef} spaceId={drawerSpace}
-                workers={workers} canPost={canWrite} feed={feed}
+                focusMessageId={source?.id} workers={workers} canPost={canWrite} feed={feed}
                 fallbackRef={chatTriggerRef} onOpenTask={locate} onCopyText={copyText}
                 onOpenInbox={inboxEnabled ? id => openInbox(undefined, id) : undefined} onClose={closeSurface} />
             )}
             {surface === "documents" && (
-              <DocumentsModal key={drawerSpace} clientRef={hub.clientRef} spaceId={drawerSpace} workers={workers}
+              <DocumentsModal initialId={source?.id} searchTerm={source?.term} key={drawerSpace} clientRef={hub.clientRef} spaceId={drawerSpace} workers={workers}
                 canManage={canWrite} returnFocusRef={docsTriggerRef} onClose={closeSurface} onCopyText={copyText} />
             )}
             {inboxEnabled && inboxOpen && (
@@ -357,60 +364,84 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           </div>
           {workersPanel}
           {surface === "prompts" ? (
-            <PromptsModal
-              refreshRevision={hub.refreshRevision}
-              clientRef={hub.clientRef}
-              spaces={spaces}
-              workers={workers}
-              returnFocusRef={settingsTriggerRef}
-              onClose={closeSurface}
-              onCopyText={copyText}
-            />
+            <Suspense fallback={<div className="workspace-root workspace-loading" role="status">Loading Prompts…</div>}>
+              <PromptsModal
+                refreshRevision={hub.refreshRevision}
+                clientRef={hub.clientRef}
+                spaces={spaces}
+                workers={workers}
+                returnFocusRef={settingsTriggerRef}
+                onClose={closeSurface}
+                onCopyText={copyText}
+              />
+            </Suspense>
           ) : null}
 
           {surface === "roles" ? (
-            <RolesModal
-              clientRef={hub.clientRef}
-              returnFocusRef={settingsTriggerRef}
-              onClose={closeSurface}
-              onCopyText={copyText}
-            />
+            <Suspense fallback={<div className="workspace-root workspace-loading" role="status">Loading Roles…</div>}>
+              <RolesModal
+                clientRef={hub.clientRef}
+                returnFocusRef={settingsTriggerRef}
+                onClose={closeSurface}
+                onCopyText={copyText}
+              />
+            </Suspense>
           ) : null}
 
           {surface === "schedules" ? (
-            <SchedulesModal
-              clientRef={hub.clientRef}
-              returnFocusRef={settingsTriggerRef}
-              onClose={closeSurface}
-              onCopyText={copyText}
-            />
+            <Suspense fallback={<div className="workspace-root workspace-loading" role="status">Loading Schedules…</div>}>
+              <SchedulesModal
+                clientRef={hub.clientRef}
+                returnFocusRef={settingsTriggerRef}
+                onClose={closeSurface}
+                onCopyText={copyText}
+              />
+            </Suspense>
           ) : null}
 
-          <CapabilitiesPanel
-            open={surface === "capabilities"}
-            onClose={closeSurface}
-            capabilities={hub.capabilities}
-            canManage={hub.adminAuthorization === "confirmed"}
-            returnFocusRef={settingsTriggerRef}
-          />
+          {surface === "capabilities" && (
+            <Suspense fallback={<div className="workspace-root workspace-loading" role="status">Loading Capabilities…</div>}>
+              <CapabilitiesPanel
+                open
+                onClose={closeSurface}
+                capabilities={hub.capabilities}
+                canManage={hub.adminAuthorization === "confirmed"}
+                returnFocusRef={settingsTriggerRef}
+              />
+            </Suspense>
+          )}
 
-          <SpacesPanel
-            revision={hub.spaceRevision}
-            open={surface === "spaces"}
-            onClose={closeSurface}
-            client={hub.clientRef.current}
-            canManage={hub.adminAuthorization === "confirmed"}
-            onMutated={() => void hub.refreshSnapshot()}
-            returnFocusRef={settingsTriggerRef}
-          />
+          {surface === "spaces" && (
+            <Suspense fallback={<div className="workspace-root workspace-loading" role="status">Loading Spaces…</div>}>
+              <SpacesPanel
+                revision={hub.spaceRevision}
+                open
+                onClose={closeSurface}
+                client={hub.clientRef.current}
+                canManage={hub.adminAuthorization === "confirmed"}
+                onMutated={() => void hub.refreshSnapshot()}
+                returnFocusRef={settingsTriggerRef}
+              />
+            </Suspense>
+          )}
 
-          <AdminAccessPanel
-            revision={hub.accessRevision}
-            open={surface === "adminAccess"}
-            onClose={closeSurface}
-            client={hub.clientRef.current}
-            returnFocusRef={settingsTriggerRef}
-          />
+          {surface === "webhooks" && hub.adminAuthorization === "confirmed" && hub.clientRef.current && (
+            <Suspense fallback={<div className="workspace-root workspace-loading" role="status">Loading Webhooks…</div>}>
+              <WebhooksPanel client={hub.clientRef.current} failSession={hub.failSession} canTest={canWrite}
+                onClose={closeSurface} returnFocusRef={settingsTriggerRef} />
+            </Suspense>
+          )}
+          {surface === "adminAccess" && (
+            <Suspense fallback={<div className="workspace-root workspace-loading" role="status">Loading Admin access…</div>}>
+              <AdminAccessPanel
+                revision={hub.accessRevision}
+                open
+                onClose={closeSurface}
+                client={hub.clientRef.current}
+                returnFocusRef={settingsTriggerRef}
+              />
+            </Suspense>
+          )}
 
           <ShortcutsModal
             open={surface === "shortcuts"}

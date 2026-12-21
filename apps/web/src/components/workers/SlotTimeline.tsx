@@ -5,6 +5,7 @@ import { concurrency } from "../../model/concurrency";
 import { chatHeader } from "../../model/chatHeader";
 import { useDispatchFacts } from "../../state/DispatchContext";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
+import { useTaskClock } from "../../state/TaskClockContext";
 import { compareSlotOrder } from "../../model/taskRouting";
 import { workerLabel } from "../../model/workerPresence";
 import { Tooltip } from "../../shared/ui/Tooltip";
@@ -45,7 +46,8 @@ export function SlotTimeline({ tasks }: { tasks: readonly SnapshotTaskSummary[] 
   const axis = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const { observations, hours, setHours, inspect, byId, messages = [] } = useDispatchFacts();
-  const { factsById, workerById, workers = [], nowMs: now = Date.now() } = useTaskCardFacts();
+  const { factsById, workerById, workers = [] } = useTaskCardFacts();
+  const now = useTaskClock();
   const cutoff = now - hours * 3600000;
   const lanes = new Map<string, { key: string; id: string; name: string; slotId: string; intervals: Interval[] }>();
   if (hours) for (const t of tasks) {

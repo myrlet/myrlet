@@ -9,10 +9,11 @@ const claims = tasks.map(([worker, slot]) => makeSnapshot(`${worker}-${slot}`, {
   claimedWorkerId: worker, slotId: `slot-${slot}`,
 }));
 vi.mock("../../state/TaskCardFacts", () => ({
-  useTaskCardFacts: () => ({ nowMs: 100, factsById: new Map(), workerById: new Map([
+  useTaskCardFacts: () => ({ factsById: new Map(), workerById: new Map([
     ["a", makeWorker("a", { name: "mac-mini" })], ["z", makeWorker("z", { name: "dev" })],
   ]) }),
 }));
+vi.mock("../../state/TaskClockContext", () => ({ useTaskClock: () => 100 }));
 vi.mock("../../state/DispatchContext", () => ({
   useDispatchFacts: () => ({ hours: 2, byId: new Map(), observations: new Map(claims.map(({ id }) =>
     [id, { rounds: [{ number: 1, startedAtMs: 1, endedAtMs: 80 }] }])) }),

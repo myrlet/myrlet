@@ -214,8 +214,15 @@ describe("ByWorkerCanvas", () => {
     render(<ByWorkerCanvas tasks={[]} workers={[worker]} selectedTaskId={null} onSelectTask={() => undefined} />);
 
     expect(screen.getByText("Container")).toBeTruthy();
-    const metrics = screen.getByTitle("CPU 25% · Mem 2 GiB · Disk 25 GiB free");
-    expect(Array.from(metrics.children, child => child.textContent)).toEqual(["25%", "2 GiB", "25 GiB free"]);
+    const header = screen.getByRole("button", { name: "Inspect Worker metrics-box" });
+    expect(header.getAttribute("aria-description")).toContain("CPU 25% used · 2c");
+    expect(within(header).getByText(/^Sampled /)).toBeTruthy();
+    const readings = Array.from(header.querySelectorAll(".lane-resource"), metric => [
+      metric.querySelector(".lane-metric-label")?.textContent,
+      metric.querySelector("strong")?.textContent,
+      metric.querySelector(".lane-amount")?.textContent,
+    ]);
+    expect(readings).toEqual([["CPU", "25%", "2c"], ["RAM", "13%", "2 GiB"], ["Disk", "75%", "25 GiB free"]]);
     expect(screen.queryByText("Stale")).toBeNull();
   });
 
@@ -251,7 +258,8 @@ describe("ByWorkerCanvas", () => {
 
     expect(screen.getByText("Stale")).toBeTruthy();
     expect(screen.getByText("VM")).toBeTruthy();
-    expect(container.querySelector(".worker-lane-metric")).toBeNull();
+    expect(container.querySelector(".lane-resource")).toBeNull();
+    expect(screen.getByText("No usage reported")).toBeTruthy();
     expect(screen.queryByText(/^R /)).toBeNull();
     expect(screen.queryByText(/^W /)).toBeNull();
   });

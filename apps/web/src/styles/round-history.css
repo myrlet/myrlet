@@ -118,7 +118,7 @@
       grid-column: 1 / -1;
       grid-template-columns: subgrid;
     }
-    & .round-row { min-height: var(--control-compact); padding-block: var(--space-1); }
+    & .round-row { min-height: var(--control-default); padding-block: var(--space-1); }
     & .round-row-duration { grid-area: 1 / 2; text-align: end; }
     & .round-row[data-open] .round-row-duration { display: none; }
     & .round-row[data-open] .round-row-outcome { grid-area: 1 / 2; }
@@ -236,6 +236,7 @@
   .round-usage-key > span { display: grid; grid-template-columns: auto 1fr; }
   .round-usage-key strong { grid-column: 2; margin: 0; }
 }
+.round-detail-facts .round-tools { grid-column: 1 / -1; flex-basis: 100%; }
 .round-detail-facts dt { color: var(--text-muted); }
 .round-detail-summary .detail-section-head > .detail-section-title {
   flex-shrink: 1;
@@ -255,7 +256,7 @@
 /* A selected single row always carries the settled duration, even on phones. */
 .bench-split:has(.round-history-list[data-single] [aria-pressed="true"]:not([data-open])) {
   .round-detail-facts .round-duration { display: none; }
-  .round-detail-facts:not(:has(.round-usage)) { display: contents; }
+  .round-detail-facts:not(:has(.round-usage, .round-tools)) { display: contents; }
   .round-detail-facts:has(.round-usage-key) { grid-template-columns: 1fr; }
 }
 .round-result-empty { font-size: var(--type-fact); color: var(--text-muted); }
@@ -283,6 +284,7 @@
     overflow-x: auto;
     scrollbar-width: thin;
     scroll-snap-type: x proximity;
+    padding-bottom: var(--space-1);
   }
   .round-list li { display: flex; flex: 1 0 auto; scroll-snap-align: start; }
   .round-history-list:not([data-single]) :is(.round-row-time svg, .round-row-duration) { display: none; }
@@ -292,7 +294,7 @@
     align-items: end;
     justify-items: center;
     gap: 0;
-    padding-inline: var(--space-1);
+    padding: var(--space-2) var(--space-1);
     min-width: 58px;
   }
   .round-row-usage { margin-inline-start: 0; }
