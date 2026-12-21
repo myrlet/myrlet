@@ -16,7 +16,7 @@ needs it:
   applicable [Core Invariants](docs/architecture/README.md#core-invariants) and
   [Explicit Non-Goals](docs/architecture/README.md#explicit-non-goals-cut-from-baseline) sections.
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) for engineering conventions, review, or delivery.
-- Read the applicable [DESIGN.md](DESIGN.md) sections for graphical-interface work.
+- Read the applicable [docs/contributing/design.md](docs/contributing/design.md) sections for graphical-interface work.
 - Read [docs/README.md](docs/README.md) only for documentation governance or site changes.
 - Read [docs/contributing/verification.md](docs/contributing/verification.md) for the checks
   your change requires.
