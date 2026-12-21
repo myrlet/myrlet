@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { ArrowLeft, ArrowUpRight, ChevronDown, ListFilter, Mail, MailOpen } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, ChevronDown, Mail, MailOpen } from "lucide-react";
 import type { AnswerInboxRequest, InboxMessage, SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { formatCompactDateTime, formatTimestamp } from "../format";
-import { compactInboxPreview, inboxSemantic } from "../model/triage";
+import { compactInboxPreview, inboxSemantic, type InboxSemantic } from "../model/triage";
 import { workerOsFamily } from "../model/workerInventory";
 import { workerLabel } from "../model/workerPresence";
 import type { useInbox } from "../state/useInbox";
@@ -72,6 +72,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, foc
     withdrawMessage,
   } = inbox;
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [semanticFilter, setSemanticFilter] = useState<Exclude<InboxSemantic, null> | null>(null);
   const [taskFilter, setTaskFilter] = useState<string | null>(focusTaskId ?? null);
   const [selected, setSelected] = useState<string | null>(focusMessageId ?? null);
   useEffect(() => {
@@ -93,8 +94,16 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, foc
     let list = loaded;
     if (taskFilter) list = list.filter((message) => message.taskId === taskFilter);
     if (unreadOnly) list = list.filter((message) => message.readAtMs === null || message.id === selected);
+    if (semanticFilter) {
+      list = list.filter((message) => {
+        const semantic = inboxSemantic(message.markdown).semantic;
+        return semanticFilter === "decision"
+          ? decisionStateOf(message) === "pending" || semantic === "decision"
+          : semantic === semanticFilter;
+      });
+    }
     return [...list].sort((a, b) => Number(decisionStateOf(b) === "pending") - Number(decisionStateOf(a) === "pending"));
-  }, [loaded, taskFilter, unreadOnly, selected]);
+  }, [loaded, taskFilter, unreadOnly, semanticFilter, selected]);
   const current = messages.find(message => message.id === selected) ?? (selected && selected === focusMessageId ? undefined : messages[0]);
   const index = current ? messages.indexOf(current) : -1;
   // A confirmed unread marker can be beyond the current page. Only advance
@@ -116,6 +125,18 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, foc
     </>;
   }
   const previews = useMemo(() => messages.map(message => compactInboxPreview(message.markdown)), [messages]);
+  const triageSource = useMemo(
+    () => taskFilter ? loaded.filter(message => message.taskId === taskFilter) : loaded,
+    [loaded, taskFilter],
+  );
+  const triageCounts = useMemo(() => triageSource.reduce((counts, message) => {
+    if (message.readAtMs === null) counts.unread += 1;
+    if (decisionStateOf(message) === "pending" || inboxSemantic(message.markdown).semantic === "decision") counts.decision += 1;
+    const semantic = inboxSemantic(message.markdown).semantic;
+    if (semantic === "merged") counts.merged += 1;
+    if (semantic === "failed") counts.failed += 1;
+    return counts;
+  }, { unread: 0, decision: 0, merged: 0, failed: 0 }), [triageSource]);
   const semantic = current ? inboxSemantic(current.markdown) : { semantic: null, markdown: "" };
   const busy = marker !== null && !marker.error;
   const decisionBusy = decisionAction != null && !decisionAction.error;
@@ -178,6 +199,23 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, foc
     setSelected(id);
     setReading(true);
   }
+  function changeTriage(next: "all" | "unread" | "decision" | "merged" | "failed") {
+    paging.current = null;
+    const keep = next === "all"
+      ? true
+      : current && (next === "unread"
+        ? current.readAtMs === null
+        : next === "decision"
+          ? decisionStateOf(current) === "pending" || inboxSemantic(current.markdown).semantic === "decision"
+          : inboxSemantic(current.markdown).semantic === next);
+    if (!keep) {
+      setSelected(null);
+      setReading(false);
+      if (list.current) list.current.scrollTop = 0;
+    }
+    setUnreadOnly(next === "unread");
+    setSemanticFilter(next === "all" || next === "unread" ? null : next);
+  }
   useLayoutEffect(() => {
     const row = list.current?.querySelector<HTMLElement>('[aria-current="true"]');
     if (returning.current) {
@@ -203,17 +241,6 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, foc
         const next = messages[index + delta];
         if (next) select(next.id);
       }}
-      actions={loaded.length > 0 && <button type="button" ref={filter} className="inbox-filter" aria-pressed={unreadOnly}
-        title={unreadOnly ? "Show all messages" : "Show unread messages"} onClick={() => {
-          paging.current = null;
-          const keep = unreadOnly || unread;
-          if (!keep) {
-            setSelected(null);
-            setReading(false);
-            if (list.current) list.current.scrollTop = 0;
-          }
-          setUnreadOnly(!unreadOnly);
-        }}><ListFilter size={14} aria-hidden />Unread</button>}
       header={<div className="bench-nav">
         <button type="button" className="inbox-back" hidden={!reading} aria-label="Back to messages" onClick={event => {
           // Move focus inside the modal before hiding the compact back button.
@@ -239,6 +266,13 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, foc
     >
       {error === "refresh" && <div className="alert alert-error" role="alert">Could not refresh Inbox.
         <button type="button" className="bench-copy" disabled={loading} onClick={() => void load()}>Retry</button>
+      </div>}
+      {loaded.length > 0 && <div className="inbox-triage" role="group" aria-label="Inbox triage filters" title="Counts reflect loaded messages">
+        <button type="button" aria-label="All" aria-pressed={!unreadOnly && !semanticFilter} onClick={() => changeTriage("all")}>All <span aria-hidden>{triageSource.length}</span></button>
+        <button type="button" ref={filter} aria-label="Unread" aria-pressed={unreadOnly} onClick={() => changeTriage(unreadOnly ? "all" : "unread")}>Unread <span aria-hidden>{triageCounts.unread}</span></button>
+        {triageCounts.decision > 0 && <button type="button" aria-label="Decision" aria-pressed={semanticFilter === "decision"} onClick={() => changeTriage("decision")}>Decision <span aria-hidden>{triageCounts.decision}</span></button>}
+        {triageCounts.failed > 0 && <button type="button" aria-label="Failed" aria-pressed={semanticFilter === "failed"} onClick={() => changeTriage("failed")}>Failed <span aria-hidden>{triageCounts.failed}</span></button>}
+        {triageCounts.merged > 0 && <button type="button" aria-label="Merged" aria-pressed={semanticFilter === "merged"} onClick={() => changeTriage("merged")}>Merged <span aria-hidden>{triageCounts.merged}</span></button>}
       </div>}
       {!current ? (
         error !== "refresh" && <div className="inbox-empty" role="status">
@@ -268,16 +302,18 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, foc
             {messages.map((message, i) => {
               const title = taskTitle(message.taskId);
               const dState = decisionStateOf(message);
+              const state = inboxSemantic(message.markdown).semantic;
               return <button type="button" data-message="" key={message.id} aria-current={message.id === current.id || undefined}
                 tabIndex={message.id === current.id ? 0 : -1}
                 data-unread={message.readAtMs === null || undefined}
                 data-decision={dState ?? undefined}
-                data-semantic={inboxSemantic(message.markdown).semantic ?? undefined}
+                data-semantic={state ?? undefined}
                 onClick={() => select(message.id)}>
                 <span className="inbox-sender truncate" title={title}>{title}</span>
                 <time className="tabular" title={formatTimestamp(message.createdAtMs)}>{formatCompactDateTime(message.createdAtMs)}</time>
                 <span className="inbox-byline">
                   {attribution(message.senderWorkerId)}
+                  {!dState && state && <span className="inbox-state">{state[0].toUpperCase() + state.slice(1)}</span>}
                   {dState === "pending" && <span className="inbox-decision-pill" data-state="pending">Decision</span>}
                   {dState === "answered" && <span className="inbox-decision-pill" data-state="answered">Answered</span>}
                   {dState === "withdrawn" && <span className="inbox-decision-pill" data-state="withdrawn">Withdrawn</span>}
@@ -314,7 +350,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, foc
                   <div><dt>Shared status</dt><dd>{current.readAtMs === null ? "Unread" : `Read ${formatTimestamp(current.readAtMs)}`}</dd></div>
                 </dl>
               </Popover>
-              <button type="button" className="bench-copy" aria-disabled={readOnly || !connected || busy || undefined}
+              <button type="button" className="bench-copy" disabled={readOnly || !connected || busy}
                 aria-busy={busy && marker.id === current.id || undefined}
                 title="Changes the read status for all operators" onClick={() => {
                   if (!readOnly && connected && !busy) void toggleRead(current);

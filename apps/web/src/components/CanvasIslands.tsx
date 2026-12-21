@@ -10,7 +10,8 @@
  */
 
 import { DropdownMenu, MenuCheckbox, MenuItem, MenuRadio, MenuRadioGroup } from "../shared/ui/DropdownMenu";
-import { useRef, type RefObject } from "react";
+import type { HubClient } from "../api/client";
+import { useEffect, useState, useRef, type RefObject } from "react";
 import {
   BookOpen,
   BookText,
@@ -20,6 +21,7 @@ import {
   FolderKanban,
   Layers,
   KeyRound,
+  Webhook,
   Keyboard,
   MessageSquare,
   Monitor,
@@ -214,7 +216,21 @@ export function FilterPopover(props: FilterPopoverProps) {
   );
 }
 
+function HubEnvironment({ client }: { client: HubClient }) {
+  const [status, setStatus] = useState("Checking…");
+  useEffect(() => {
+    const controller = new AbortController();
+    client.remoteMcpStatus(controller.signal).then(value => {
+      if (!controller.signal.aborted) setStatus(value);
+    }).catch(() => { if (!controller.signal.aborted) setStatus("Unknown"); });
+    return () => controller.abort();
+  }, [client]);
+  return <div className="settings-environment" role="status">Remote MCP · {status}</div>;
+}
+
 export interface RightIslandProps {
+  readonly client?: HubClient | null;
+  readonly onOpenWebhooks?: () => void;
   readonly theme: Theme;
   readonly onChangeTheme: (theme: Theme) => void;
   readonly onDisconnect: () => void;
@@ -402,6 +418,11 @@ export function RightIsland(props: RightIslandProps) {
           <ChevronRight size={13} aria-hidden="true" />
         </MenuItem>
 
+        {props.onOpenWebhooks && <MenuItem className="settings-menu-item" onClick={props.onOpenWebhooks}>
+          <Webhook size={14} aria-hidden />
+          <span className="settings-menu-item-label">Webhooks &amp; deliveries</span>
+          <ChevronRight size={13} aria-hidden />
+        </MenuItem>}
         <div className="settings-divider" role="separator" />
 
         <MenuItem
@@ -425,6 +446,7 @@ export function RightIsland(props: RightIslandProps) {
           <Power size={14} strokeWidth={1.75} aria-hidden="true" />
           <span className="settings-menu-item-label">Disconnect</span>
         </MenuItem>
+        {props.client?.remoteMcpStatus && <HubEnvironment client={props.client} />}
       </DropdownMenu>
     </div>
   );

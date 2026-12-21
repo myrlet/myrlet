@@ -318,8 +318,10 @@ export function compactInboxPreview(markdown: string) {
 
 export type InboxSemantic = "merged" | "blocked" | "decision" | "failed" | null;
 export function inboxSemantic(markdown: string) {
-  const match = /^\s*\[([a-z-]+)\]\s*/i.exec(markdown);
-  const raw = match?.[1].toLowerCase();
-  const semantic: InboxSemantic = raw === "merged" || raw === "blocked" || raw === "decision" || raw === "failed" ? raw : null;
-  return { semantic, markdown: semantic ? markdown.slice(match![0].length) : markdown };
+  const match = /^(\s*(?:@[^\s]+\s+)?)(?:\[(merged|blocked|decision|failed)\]\s*)/i.exec(markdown);
+  const semantic = match?.[2].toLowerCase() as Exclude<InboxSemantic, null> | undefined;
+  return {
+    semantic: semantic ?? null,
+    markdown: semantic && match ? `${match[1]}${markdown.slice(match[0].length)}` : markdown,
+  };
 }

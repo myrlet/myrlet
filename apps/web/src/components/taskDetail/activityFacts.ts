@@ -12,6 +12,7 @@ import type {
   ActivityKind,
   ActivityStatus,
   ReasoningData,
+  ToolCallData,
 } from "../../api/types";
 import type { ActivityFilter } from "../../model/activityFilters";
 import { ACTIVITY_STATUS_LABELS } from "../../format";
@@ -87,17 +88,34 @@ export function reportedError(item: ActivityItem): boolean {
   return item.kind === "error" || isToolError(item) || isBackgroundTaskError(item);
 }
 
+/** Prefer the Hub category. Older records may carry just a native name. */
+export function toolCategory(data: ToolCallData) {
+  if (data.category != null) return data.category;
+  const name = data.name.trim().toLowerCase();
+  if (name === "bash") return "shell";
+  if (name === "read") return "read";
+  if (/^(?:multi[_-]?)?(?:edit|write|apply[_-]?patch|replace)(?:[_-]?file)?$/.test(name)) return "edit";
+  return null;
+}
+
 export function matchesFilter(item: ActivityItem, filter: ActivityFilter): boolean {
   switch (filter) {
     case "all":
       return true;
     case "errors":
       return reportedError(item);
-    case "key":
-      return item.kind === "message" || reportedError(item) || matchesFilter(item, "edits") ||
-        (item.kind === "toolCall" && /^(read|bash)$/i.test(item.data.name));
-    case "edits":
-      return item.kind === "toolCall" && /^(?:multi[_-]?)?(?:edit|write|apply[_-]?patch|replace)(?:[_-]?file)?$/i.test(item.data.name.trim());
+    case "key": {
+      if (reportedError(item) || item.kind === "message" || item.kind === "output" || item.kind === "notification") return true;
+      if (item.kind === "backgroundTask") return item.data.status !== "completed";
+      if (item.kind !== "toolCall") return false;
+      const category = toolCategory(item.data);
+      return item.data.status !== "completed" || category === "shell" || category === "read" || category === "edit" || category === "write";
+    }
+    case "edits": {
+      if (item.kind !== "toolCall") return false;
+      const category = toolCategory(item.data);
+      return category === "edit" || category === "write";
+    }
   }
 }
 
@@ -234,6 +252,32 @@ export function structuredInput(input: unknown): string | null {
   }
 }
 
+// Keep directory setup from obscuring the command. This is a display excerpt,
+// never an interpretation of which part of a compound command succeeded.
+function commandPreview(value: string) {
+  const command = value.trim().replace(/^(?:\/[^\s/]+)*\/(?:ba|z)?sh -l?c (['"])([\s\S]+)\1$/, "$2");
+  const body = command.replace(/^cd[ \t]+(?:"[^"\n]+"|'[^'\n]+'|[^\s;&|]+)[ \t]*(?:&&|;|\r?\n)\s*/, "");
+  return firstLine(body) ?? firstLine(command);
+}
+
+/** Report only observed names, in first-seen order. Never include shell arguments. */
+export function batchPreview(items: readonly ActivityItem[], kind: "read" | "shell") {
+  const names = new Set<string>();
+  for (const item of items) {
+    if (item.kind !== "toolCall") continue;
+    const input = item.data.input;
+    if (!input || typeof input !== "object") continue;
+    const fields = input as Record<string, unknown>;
+    const value = kind === "read" ? fields.file_path ?? fields.path : fields.command ?? fields.cmd;
+    if (typeof value !== "string") continue;
+    const name = kind === "read" ? firstLine(value)?.split(/[\\/]/).at(-1)
+      : commandPreview(value)?.match(/^(?:[\w.-]+\/|\/)*([\w.-]+)(?=\s|$|[;|&])/)?.[1];
+    if (name) names.add(name);
+    if (names.size === 4) break;
+  }
+  return [...names].slice(0, 3).join(" · ") + (names.size > 3 ? " …" : "");
+}
+
 /**
  * Tool input on one bounded line for collapsed previews and their tooltip; the expanded body
  * keeps the complete `structuredInput`.
@@ -247,10 +291,14 @@ function compactInput(input: unknown): string | null {
     for (const key of ["description", "command", "cmd", "file_path", "path", "pattern", "query", "url"]) {
       const value = fields[key];
       if (typeof value !== "string" || !value.trim()) continue;
-      const text = key === "command" || key === "cmd"
-        ? value.replace(/^(?:\/[^\s/]+)*\/(?:ba|z)?sh -l?c (['"])([\s\S]+)\1$/, "$2")
-        : value;
-      return preview(firstLine(text));
+      if (key === "command" || key === "cmd") return preview(commandPreview(value));
+      const line = firstLine(value);
+      if ((key === "path" || key === "file_path") && line && line.length > 44) {
+        const parts = line.split(/[\\/]/);
+        const file = parts.at(-1);
+        if (file && parts.length > 3) return preview(`${file} · …/${parts.slice(-3, -1).join("/")}/`);
+      }
+      return preview(line);
     }
   }
   try {

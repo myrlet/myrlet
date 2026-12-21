@@ -1,6 +1,9 @@
 import { isPlainKey } from "../shared/ui/isPlainKey";
 import { Activity, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Activity as ActivityIcon, ArrowDown, ArrowLeft, ArrowUp, History, Undo2 } from "lucide-react";
+import { sourceTitle } from "../model/taskRelations";
+import { taskStateMeta } from "../format";
+import { TaskStatusIcon } from "./StatusBadge";
 import { hasResult } from "../model/taskResult";
 import { isLiveState, isTaskTerminal } from "../model/taskState";
 import type { WorkspaceHub } from "../state/workspaceHub";
@@ -120,6 +123,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
   const hasOutput = task && (hasResult(task) || task.deliverable.artifacts.length > 0 || task.deliverable.links.length > 0);
   const cancelledWithoutOutput = task?.status === "cancelled" && !hasOutput;
   const total = reading?.order.length ?? 0;
+  const identity = task && !switching ? { title: sourceTitle(task), state: taskStateMeta(task) } : null;
   const selectedRound = choice?.round ?? task?.rounds.current ?? task?.rounds.observed ?? 0;
   const history = useTaskRoundHistory(task, clientRef);
   const roundRead = useRoundDetail({
@@ -260,6 +264,12 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
               </button>
             )}
           </div>
+          {identity && (
+            <span className="bench-current-task" aria-hidden="true" title={identity.title}>
+              <TaskStatusIcon status={identity.state.tone} size={14} />
+              <span>{identity.state.label} · {identity.title}</span>
+            </span>
+          )}
           {!coordination && <div
             className="bench-modes"
             role="tablist"

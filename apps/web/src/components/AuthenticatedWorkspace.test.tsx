@@ -269,7 +269,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
     expect(screen.getByRole("button", { name: /^History/ }).getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("Ended visible")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    fireEvent.click(screen.getByRole("button", { name: "Search Hub" }));
     const list = within(screen.getByRole("dialog", { name: "Task list" }));
     expect(list.getByText("Include archived (1)").getAttribute("aria-pressed")).toBe("true");
     expect(list.getByText("Archived")).toBeTruthy();
@@ -293,7 +293,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     render(<Harness calls={[]} />);
 
     const listGroup = screen.getByRole("group", { name: "Task list panel" });
-    const listBtn = within(listGroup).getByRole("button", { name: "List" });
+    const listBtn = within(listGroup).getByRole("button", { name: "Search Hub" });
     expect(listBtn.getAttribute("aria-pressed")).toBe("false");
 
     openFilters();
@@ -304,6 +304,52 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     expect(perspectiveButtons[1]?.getAttribute("aria-pressed")).toBe("false");
 
     expect(document.querySelector(".view-body")?.getAttribute("data-view")).toBe("board");
+  });
+
+  it("scopes execution statistics to the chosen Space and keeps capacity global", () => {
+    render(<Harness calls={[]} tasks={[TARGET, { ...ENDED, spaceId: "release" }]} />);
+    const statistics = () => {
+      fireEvent.click(screen.getByRole("button", { name: /Workspace statistics · 1\/2 slots/ }));
+      return within(screen.getByRole("dialog", { name: "Workspace statistics" }));
+    };
+    const all = statistics();
+    expect(all.getByRole("heading", { name: "All Tasks" })).toBeTruthy();
+    expect(all.getByText("Finished").textContent).toContain("1/2");
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: /Choose Space/ }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /release, 1 task/ }));
+    const scoped = statistics();
+    expect(scoped.getByRole("heading", { name: "release" })).toBeTruthy();
+    expect(scoped.getByText("Finished").textContent).toContain("1/1");
+  });
+
+  it("shares quick status selections and counts with Filter and clears them with Escape", () => {
+    const tasks = [TARGET, makeSnapshot("waiting", { status: "held" }), ENDED];
+    render(<Harness calls={[]} tasks={tasks} />);
+    const quick = within(screen.getByRole("group", { name: "Canvas filters" }));
+    const running = quick.getByRole("button", { name: "Running 1" });
+    const held = quick.getByRole("button", { name: "Held 1" });
+    expect(quick.getByRole("button", { name: "Idle 0" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(running);
+    expect(document.querySelector('[data-task-id="waiting"]')?.getAttribute("data-filtered")).toBe("out");
+    fireEvent.click(held);
+    expect(running.getAttribute("aria-pressed")).toBe("true");
+    expect(held.getAttribute("aria-pressed")).toBe("true");
+    const filters = within(openFilters());
+    fireEvent.click(filters.getByRole("button", { name: /Running/, pressed: true }));
+    expect(running.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(held.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("keeps a selected zero-count shortcut available when a live task ends", () => {
+    const view = render(<Harness calls={[]} tasks={[TARGET]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Running 1" }));
+    view.rerender(<Harness calls={[]} tasks={[ENDED]} />);
+    const empty = screen.getByRole("button", { name: "Running 0", pressed: true });
+    fireEvent.click(empty);
+    expect(empty.getAttribute("aria-pressed")).toBe("false");
   });
 
   it("hides the Filter popover in By Worker and states Hub, Worker, and slot facts", () => {
@@ -317,6 +363,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
 
     fireEvent.click(workers);
     expect(screen.queryByRole("button", { name: /^Filter Tasks$|^Filter, / })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Canvas filters" })).toBeNull();
   });
 
   it("explains an empty Active scope and returns directly to the finished Tasks in All", async () => {
@@ -355,7 +402,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
   it("uses the finder hotkey and displays both platform shortcuts without a command palette", () => {
     render(<Harness calls={[]} />);
 
-    expect(screen.queryByLabelText("Search tasks")).toBeNull();
+    expect(screen.getByRole("button", { name: "Search Hub" }).textContent).toMatch(/⌘K|Ctrl\+K/);
     expect(screen.queryByPlaceholderText(/search or jump/i)).toBeNull();
 
     fireEvent.keyDown(document, { key: "k", ctrlKey: true });
@@ -377,7 +424,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
 
 describe("AuthenticatedWorkspace finder keyboard flow", () => {
   function showList(): void {
-    fireEvent.click(within(screen.getByRole("group", { name: "Task list panel" })).getByRole("button", { name: "List" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Task list panel" })).getByRole("button", { name: "Search Hub" }));
   }
 
   it("finds a collapsed child and restores the collapsed outline after clearing search", () => {
@@ -411,7 +458,7 @@ describe("AuthenticatedWorkspace finder keyboard flow", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close workbench" }));
     await waitFor(() =>
       expect(document.activeElement).toBe(
-        within(screen.getByRole("group", { name: "Task list panel" })).getByRole("button", { name: "List" }),
+        within(screen.getByRole("group", { name: "Task list panel" })).getByRole("button", { name: "Search Hub" }),
       ),
     );
   });
@@ -559,7 +606,7 @@ describe("AuthenticatedWorkspace Worker administration", () => {
 
   function showList(): void {
     const viewSwitch = screen.getByRole("group", { name: "Task list panel" });
-    fireEvent.click(within(viewSwitch).getByRole("button", { name: "List" }));
+    fireEvent.click(within(viewSwitch).getByRole("button", { name: "Search Hub" }));
   }
 
   it("offers administrative actions only when Admin authority is confirmed", async () => {
@@ -810,4 +857,24 @@ describe("AuthenticatedWorkspace Schedules boundary", () => {
     expect(document.body.textContent).toContain("myrlet delete schedule:sched-ui");
     expect(listSchedules).toHaveBeenCalled();
   });
+});
+
+it("restricts delivery receipts to confirmed Admin sessions", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  vi.spyOn(client, "listInbox").mockResolvedValue({ messages: [], nextCursor: null });
+  vi.spyOn(client, "remoteMcpStatus").mockResolvedValue("Enabled");
+  const load = vi.spyOn(client, "listWebhookDeliveries").mockResolvedValue({ deliveries: [] });
+  const app = (adminAuthorization: "confirmed" | "denied") => (
+    <Harness calls={[]} client={client} tasks={[]} adminAuthorization={adminAuthorization} />
+  );
+  const view = render(app("denied"));
+  fireEvent.click(screen.getByRole("button", { name: "Settings and theme" }));
+  expect(await screen.findByText(/Remote MCP · Enabled/)).toBeTruthy();
+  expect(screen.queryByText("Webhooks & deliveries")).toBeNull();
+  expect(load).not.toHaveBeenCalled();
+  view.rerender(app("confirmed"));
+  fireEvent.click(await screen.findByText("Webhooks & deliveries"));
+  await screen.findByText("No recent delivery receipts.");
+  view.rerender(app("denied"));
+  expect(screen.queryByRole("dialog", { name: "Webhooks & deliveries" })).toBeNull();
 });

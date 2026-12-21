@@ -68,6 +68,7 @@ export default defineConfig(({ mode }) => {
       port: 5173,
       proxy: {
         "/v1": proxyConfig,
+        "^/mcp$": proxyConfig,
         "/health": proxyConfig,
       },
     },

@@ -184,6 +184,24 @@ describe("workflow, independent work and ended chains", () => {
     expect(nodes[1].x).toBeGreaterThan(nodes[0].x);
   });
 
+  it("uses a spare column beside a tall workflow on a laptop and packs ended chains below both", () => {
+    const board = [
+      ...tasks(4).map(t => makeSnapshot(t.id, { status: "finished" })),
+      makeSnapshot("build", { status: "running", dependencies: tasks(4).map(t => ({ taskId: t.id, condition: "finished" as const })) }),
+      makeSnapshot("review", { status: "held", dependencies: [{ taskId: "build", condition: "finished" }] }),
+      makeSnapshot("idle-a", { status: "idle" }), makeSnapshot("idle-b", { status: "idle" }),
+      ...[1, 2, 3, 4].flatMap(i => chain(`old-${i}`, 2, true)),
+    ];
+    const laptop = (width: number, height: number) => fitWholeAtlas(1366, 637, { minX: 0, minY: 0, width, height }).scale;
+    const layout = buildSpatialLayout(board, new Set(), 4, laptop);
+    const [workflow, ...ended] = layout.groups;
+    const grid = layout.standaloneZone!;
+    expect(grid.x).toBeGreaterThan(workflow.x + workflow.width);
+    expect(layout.positions.get("build")!.y).toBe(layout.positions.get("idle-a")!.y);
+    expect(ended.every(g => g.y >= Math.max(workflow.height, grid.y + grid.height))).toBe(true);
+    expect(laptop(layout.width, layout.height)).toBeGreaterThanOrEqual(.85);
+  });
+
   it("aligns independent work under the live chain and keeps the ended pair in the fourth column", () => {
     const independent = tasks(6).map((task, i) => makeSnapshot(task.id, { createdAtMs: i, status: i % 2 ? "running" : "idle" }));
     const board = [...chain("old", 2, true), ...independent, ...chain("live", 4, false)];
@@ -282,7 +300,7 @@ describe("initialAtlasView readable first frame", () => {
     expect(view.panX + bounds.width * view.scale).toBeLessThanOrEqual(1440);
   });
 
-  it("shows every bound even when the fit falls below the manual zoom floor", () => {
+  it("fits the full atlas without a focus target even below the manual zoom floor", () => {
     const tall = { minX: 0, minY: 0, width: 300, height: 4000 };
     const view = initialAtlasView(1440, 766, tall, noAnchors, positions);
     expect(view.scale).toBeLessThan(0.5);
@@ -294,20 +312,24 @@ describe("initialAtlasView readable first frame", () => {
     expect(MIN_SCALE).toBeGreaterThan(MIN_FIT_SCALE);
   });
 
-  it("agrees with Fit for every board that is not a narrow single-root frame", () => {
-    const view = initialAtlasView(1440, 766, bounds, noAnchors, positions);
+  it("agrees with Fit when the board fits at reading scale", () => {
+    const view = initialAtlasView(1440, 766, bounds, noAnchors, positions, positions.get("root"));
     const fit = fitWholeAtlas(1440, 766, bounds);
     expect(view.scale).toBeCloseTo(fit.scale, 5);
     expect(view.panX).toBeCloseTo(fit.panX, 5);
     expect(view.panY).toBeCloseTo(fit.panY, 5);
   });
 
-  it("keeps the whole board on screen after an expanded History shrinks the stage", () => {
-    const wide = { minX: 0, minY: 0, width: 1200, height: 900 };
-    const roomy = initialAtlasView(1200, 900, wide, noAnchors, positions);
-    const shorter = initialAtlasView(1200, 520, wide, noAnchors, positions);
-    expect(shorter.scale).toBeLessThan(roomy.scale);
-    expect(shorter.panY + wide.height * shorter.scale).toBeLessThanOrEqual(520);
+  it("frames a distant running task after History opens and leaves full overview to Fit", () => {
+    const large = { minX: -100, minY: -200, width: 3200, height: 2100 };
+    const focus = { x: 2700, y: 1600 };
+    const view = initialAtlasView(1366, 397, large, noAnchors, positions, focus);
+    expect(view.scale).toBe(.85);
+    expect(view.panX + focus.x * view.scale).toBeGreaterThan(0);
+    expect(view.panY + focus.y * view.scale).toBeGreaterThan(0);
+    expect(view.panX + (focus.x + NODE_WIDTH) * view.scale).toBeLessThan(1366);
+    expect(view.panY + (focus.y + NODE_HEIGHT) * view.scale).toBeLessThan(397 - 62);
+    expect(fitWholeAtlas(1366, 397, large).scale).toBeLessThan(view.scale);
   });
 });
 

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { CircleAlert, X } from "lucide-react";
 import { useDispatchFacts } from "../../state/DispatchContext";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
+import { useTaskClock } from "../../state/TaskClockContext";
 import { useWorkspaceStore } from "../../state/useWorkspaceStore";
 import type { useInbox } from "../../state/useInbox";
 import { resourceLevels, silence } from "../../model/dispatch";
@@ -65,7 +66,8 @@ function CatchUp() {
 
 export function DispatchNotices({ inbox, connected }: { inbox: ReturnType<typeof useInbox>; connected: boolean }) {
   const { tasks, estimates, observations, inspect, messages } = useDispatchFacts();
-  const { workers, factsById, nowMs = Date.now() } = useTaskCardFacts();
+  const { workers, factsById } = useTaskCardFacts();
+  const nowMs = useTaskClock();
   const { openInbox, openWorkersWorkbench, openOverlay } = useWorkspaceStore.getState();
   const decision = inbox.messages.find(m => m.decision && !m.answer && !m.withdrawnAtMs);
   const pending = Array.from(inbox.summaryByTask.values()).reduce((n,t) => n + t.pendingDecisionCount, 0) ||

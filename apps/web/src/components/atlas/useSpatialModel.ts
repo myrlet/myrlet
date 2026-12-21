@@ -19,6 +19,7 @@ import type { AtlasOffsets } from "./atlasOffsets";
 
 export interface SpatialModel {
   readonly spatial: SpatialLayout & { metrics?: AtlasCardMetrics };
+  readonly priorities: ReadonlyMap<string, number>;
   readonly positions: ReadonlyMap<string, AtlasPosition>;
   readonly edges: readonly AtlasEdge[];
   readonly workerById: ReadonlyMap<string, WorkerRecord>;
@@ -77,5 +78,5 @@ export function useSpatialModel(
     });
   }, [positions, spatial]);
 
-  return { spatial, positions, edges, workerById };
+  return { spatial, positions, edges, workerById, priorities };
 }

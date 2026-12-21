@@ -8,6 +8,7 @@ import { useTaskCardFacts } from "./TaskCardFacts";
 import { useObservations, type Observation } from "./useObservations";
 import { useReviewHistory, useVisit } from "./useVisit";
 import type { useSpaceFeed } from "./useSpaceFeed";
+import { useTaskClock } from "./TaskClockContext";
 
 const Dispatch = createContext<{
   tasks: readonly SnapshotTaskSummary[];
@@ -31,10 +32,11 @@ export function DispatchProvider({ client, connected, tasks, feed, inspect, chil
   client: HubClient | null; connected: boolean; tasks: readonly SnapshotTaskSummary[];
   feed: ReturnType<typeof useSpaceFeed>; inspect: (id: string) => void; children: ReactNode; byWorker: boolean;
 }) {
-  const { factsById, nowMs, workers } = useTaskCardFacts();
+  const { factsById, workers } = useTaskCardFacts();
+  const nowMs = useTaskClock();
   const [hours, setHours] = useState(0);
   const observations = useObservations(client, tasks, byWorker ? hours : 0, connected);
-  const forecast = useMemo(() => estimates(tasks, observations, nowMs ?? Date.now()), [tasks, observations, nowMs]);
+  const forecast = useMemo(() => estimates(tasks, observations, nowMs), [tasks, observations, nowMs]);
   const resolved = useMemo(() => tasks.map(t => {
     const facts = factsById.get(t.id);
     return !t.handle && facts?.handle && facts.updatedAtMs >= t.updatedAtMs ? { ...t, handle: facts.handle } : t;

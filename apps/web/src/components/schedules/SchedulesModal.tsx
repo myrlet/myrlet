@@ -88,7 +88,7 @@ export function SchedulesModal({
   return (
     <Dialog
       onClose={onClose}
-      className="prompts-modal roles-modal"
+      className={`prompts-modal roles-modal${!loading && !schedules.length ? " schedules-empty" : ""}`}
       label="Schedules"
       initialFocus={closeRef}
       returnFocus={returnFocusRef}
@@ -228,7 +228,7 @@ export function SchedulesModal({
             </div>
           ) : (
             <div className="hub-empty-hint">
-              <p>Select a Schedule to inspect it, or create one with the CLI or an Owner Agent:</p>
+              {!!schedules.length && <p>Select a Schedule to inspect it.</p>}
               <div className="roles-cli-box">
                 <span className="roles-cli-label">Create with CLI or Owner Agent</span>
                 <div className="roles-cli-row">

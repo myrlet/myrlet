@@ -1,3 +1,4 @@
+import { PriorityMark } from "../TaskCard";
 import { WorkerMark } from "../workers/WorkerMark";
 import { ModelGlyph } from "../workers/ModelGlyph";
 import { useMemo, useState, type ReactNode } from "react";
@@ -80,6 +81,7 @@ export function TaskContext({
         <h2>{m.title}</h2>
         <div className="bench-facts">
           <TaskStatusBadge state={m} />
+          <PriorityMark priority={m.priority} />
           {task.task.sourceTaskId && <button type="button" className="bench-copy" onClick={() => onSelect(task.task.sourceTaskId!)} title={task.task.sourceTaskId}>
             Retry of #{task.task.sourceTaskId.slice(-6)}
           </button>}

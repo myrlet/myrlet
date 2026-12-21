@@ -1,7 +1,9 @@
+import { ChartNoAxesColumn } from "lucide-react";
+import { Popover } from "../../shared/ui/Popover";
 import type { SnapshotTaskSummary } from "../../api/types";
 import { useDispatchFacts } from "../../state/DispatchContext";
 import { liveActiveMs, type Sample, type slotMix } from "../../model/dispatch";
-import { useTaskCardFacts } from "../../state/TaskCardFacts";
+import { useTaskClock } from "../../state/TaskClockContext";
 
 /** Time is summed per execution. Cancelled work has no reliable end in older snapshots. */
 export function scopeTelemetry(tasks: readonly SnapshotTaskSummary[], now: number, observations?: ReadonlyMap<string, Sample>) {
@@ -24,33 +26,68 @@ export function scopeTelemetry(tasks: readonly SnapshotTaskSummary[], now: numbe
   return { done, total, active: wall ? active / wall : null, cache: input ? read / input : null };
 }
 
-export function SlotTicks({ mix }: { mix: ReturnType<typeof slotMix> }) {
+function SlotTicks({ mix }: { mix: ReturnType<typeof slotMix> }) {
   if (!mix.slots) return null;
-  return <span className="telemetry-slot-grid" role="img" aria-label={mix.label} title={mix.label}>
+  return <span className="telemetry-slot-grid" data-grouped={mix.slots > 16 || undefined} aria-hidden="true">
     {(["running", "idle", "other", "free"] as const).map(state => mix[state] > 0 && (mix.slots <= 16
       ? Array.from({ length: mix[state] }, (_, i) => <i key={`${state}-${i}`} data-state={state} />)
       : <i key={state} data-state={state} style={{ flex: mix[state] }} />))}
   </span>;
 }
 
-export function TelemetryRibbon({ mix, tasks }: { mix: ReturnType<typeof slotMix>; tasks: readonly SnapshotTaskSummary[] }) {
-  const { done, total, active, cache } = scopeTelemetry(tasks, useTaskCardFacts().nowMs ?? Date.now(), useDispatchFacts().observations);
-  return <div className="telemetry-ribbon" aria-label="Dispatch telemetry">
-    <span className="telemetry-item" title={`All schedulable Workers · ${mix.label}`}>
-      {mix.slots ? `${mix.occupied}/${mix.slots} slots` : "Slots —"}<SlotTicks mix={mix} />
-    </span>
-    <span className="telemetry-item telemetry-time" title="Measured Round active time / total Task wall time in scope. Remaining time includes queue and idle waits.">
-      <span>Time split</span>
-      {active != null && <span className="telemetry-split" aria-hidden><i style={{ width: `${active * 100}%` }} /></span>}
-      {active == null ? "—" : `${Math.round(active * 100)}% active`}
-    </span>
-    <span className="telemetry-item telemetry-progress" title="Finished / loaded executions in scope, excluding drafts">
-      {total > 0 && <svg width="18" height="18" viewBox="0 0 18 18" className="telemetry-ring" aria-hidden>
-        <circle cx="9" cy="9" r="7" stroke="var(--border-default)" />
-        <circle cx="9" cy="9" r="7" pathLength="100" stroke="var(--status-online-fg)" strokeDasharray={`${100 * done / total} 100`} transform="rotate(-90 9 9)" />
-      </svg>}
-      {total ? `${done}/${total} done` : "No Tasks"}
-    </span>
-    {cache != null && <span className="telemetry-item" title="Cache reads / reported input, including cache writes">Cache {Math.round(cache * 100)}%</span>}
-  </div>;
+interface TelemetryProps {
+  readonly mix: ReturnType<typeof slotMix>;
+  readonly tasks: readonly SnapshotTaskSummary[];
+  readonly scope: string;
+  readonly stale: boolean;
+}
+
+export function TelemetryRibbon(props: TelemetryProps) {
+  const { mix, stale } = props;
+  const slots = mix.slots ? `${mix.occupied}/${mix.slots} slots` : "Slots —";
+  return (
+    <Popover label="Workspace statistics" className="telemetry-panel" trigger={
+      <button type="button" className="telemetry-trigger" title="Workspace statistics"
+        aria-label={`Workspace statistics · ${slots}${stale ? " · Last reported" : ""}`}>
+        <ChartNoAxesColumn size={16} aria-hidden />
+        <span>{slots}</span>
+      </button>
+    }>
+      <TelemetryDetails {...props} />
+    </Popover>
+  );
+}
+
+// Only compute time and usage totals while the operator is reading them.
+function TelemetryDetails({ mix, tasks, scope, stale }: TelemetryProps) {
+  const { done, total, active, cache } = scopeTelemetry(tasks, useTaskClock(), useDispatchFacts().observations);
+  return <>
+    {stale && <p className="telemetry-stale">Showing last reported data</p>}
+    <section>
+      <h2>All schedulable Workers</h2>
+      {mix.slots ? <>
+        <div className="telemetry-item">Slots occupied <SlotTicks mix={mix} /><strong>{mix.occupied}/{mix.slots}</strong></div>
+        <p>{mix.label}</p>
+      </> : <p>Slot capacity unavailable</p>}
+    </section>
+    <section>
+      <h2>{scope}</h2>
+      <div className="telemetry-item">Finished
+        {total > 0 && <svg width="16" height="16" viewBox="0 0 18 18" className="telemetry-ring" aria-hidden>
+          <circle cx="9" cy="9" r="7" stroke="var(--border-default)" />
+          <circle cx="9" cy="9" r="7" pathLength="100" stroke="var(--status-online-fg)" strokeDasharray={`${100 * done / total} 100`} transform="rotate(-90 9 9)" />
+        </svg>}
+        <strong>{total ? `${done}/${total}` : "—"}</strong>
+      </div>
+      <div className="telemetry-item" title="Measured Round active time divided by total Task wall time, including queue and idle waits">
+        Active time
+        {active != null && <span className="telemetry-split" aria-hidden><i style={{ width: `${active * 100}%` }} /></span>}
+        <strong>{active == null ? "—" : `${Math.round(active * 100)}%`}</strong>
+      </div>
+      <div className="telemetry-item" title="Cache reads divided by reported input, including cache writes">
+        Cache reads <strong>{cache == null ? "—" : `${Math.round(cache * 100)}%`}</strong>
+      </div>
+      <p>Loaded executions, excluding drafts</p>
+    </section>
+  </>;
 }

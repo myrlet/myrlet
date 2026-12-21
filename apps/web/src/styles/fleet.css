@@ -30,6 +30,7 @@
   background: var(--status-online-fg);
 }
 .worker-slots-view {
+  --lane-inset: max(var(--space-4), (100% - 1520px) / 2);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -99,18 +100,18 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 0 clamp(16px, 2.5vw, 28px) 24px;
+  padding: 0 var(--lane-inset) var(--space-6);
   scroll-padding-block: var(--space-4);
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
 }
 .worker-sections-inner {
+  container: lanes / inline-size;
   width: 100%;
   max-width: 1520px;
   margin-inline: auto;
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
 }
 .worker-staging-bar,
 .worker-section {
@@ -188,24 +189,21 @@
   opacity: 0.78;
 }
 .worker-lane-header {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(220px, 1.15fr) minmax(420px, 2fr);
   align-items: center;
-  gap: 8px 14px;
+  gap: var(--space-2) var(--space-4);
   width: 100%;
-  min-height: 50px;
-  padding: 10px 14px;
+  min-height: 44px;
+  padding: var(--space-3) 0;
   background: transparent;
   border: 0;
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: var(--type-fact);
   text-align: left;
   cursor: pointer;
   outline-offset: -2px;
   transition: var(--transition-control);
-}
-.worker-section:not([data-empty="true"]) > .worker-lane-header {
-  border-bottom: 1px solid var(--border-subtle);
 }
 .worker-lane-header:hover {
   background: var(--bg-hover);
@@ -219,10 +217,7 @@
 }
 .lane-identity,
 .lane-capacity-group,
-.lane-telemetry-group,
-.lane-telemetry,
-.lane-scope,
-.lane-telemetry > span {
+.lane-scope {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -231,11 +226,11 @@
 .lane-identity {
   gap: 7px;
   flex: 0 1 auto;
-  min-width: min(190px, 100%);
+  min-width: 0;
 }
 .lane-identity strong {
   color: var(--text-primary);
-  font-size: 14px;
+  font-size: var(--type-item-title);
   font-weight: 600;
 }
 .lane-worker-id {
@@ -249,7 +244,7 @@
 }
 .lane-capacity-group {
   flex-wrap: wrap;
-  gap: 6px 10px;
+  gap: var(--space-2);
 }
 .lane-capacity-group .fleet-slots {
   flex: none;
@@ -259,11 +254,6 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-}
-.lane-telemetry-group {
-  flex-wrap: wrap;
-  gap: 6px 10px;
-  margin-left: auto;
 }
 .lane-count,
 .lane-scope {
@@ -292,33 +282,46 @@
   color: var(--status-queued-fg);
   font-weight: 500;
 }
-.lane-telemetry { gap: 4px 12px; flex-wrap: wrap; color: var(--text-secondary); }
-.lane-telemetry > span { gap: var(--space-1); white-space: nowrap; justify-content: flex-end; }
-.lane-telemetry > span:nth-child(1) { min-width: 6ch; }
-.lane-telemetry > span:nth-child(2) { min-width: 9ch; }
-.lane-telemetry > span:nth-child(3) { min-width: 11ch; }
-.lane-telemetry svg { flex: none; color: var(--text-muted); }
+.lane-telemetry-group {
+  display: grid;
+  grid-template-columns: minmax(112px, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.lane-sample { display: flex; flex-wrap: wrap; gap: 0 var(--space-2); color: var(--text-secondary); }
+.lane-sample time { flex-basis: 100%; font-size: var(--type-meta); color: var(--text-muted); }
+.lane-telemetry { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); }
+.lane-resource {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-1);
+  font-size: var(--type-meta);
+}
+.lane-resource strong { color: var(--text-primary); text-align: end; font-weight: 600; font-size: var(--type-fact); }
+.lane-amount { grid-column: 1 / -1; color: var(--text-secondary); }
+.lane-meter { grid-column: 1 / -1; height: var(--space-1); overflow: hidden; border-radius: var(--radius-pill); background: var(--border-subtle); }
+.lane-meter i { display: block; height: 100%; background: var(--level-color, var(--accent)); }
+.lane-telemetry-group[data-stale] .lane-meter i { background: var(--text-muted); }
 .worker-section-body {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px 14px;
+  min-width: 0;
+  gap: var(--space-2);
+  padding-bottom: var(--space-4);
 }
 .worker-task-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
-  gap: 12px;
-  align-items: stretch;
-}
-/* A four-slot Worker fits in one row on a wide canvas, even with Timeline open. */
-.worker-section-body .worker-task-grid:has(> :nth-child(4)) {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: var(--space-3);
+  align-items: stretch;
 }
 .worker-task-grid .slot-task-card {
   --atlas-zoom: 1;
   --card-gap: var(--space-1);
   --card-copy: var(--type-fact);
-  --card-meta: var(--type-meta);
+  --card-meta: var(--type-fact);
   cursor: pointer;
   display: flex;
   min-width: 0;
@@ -450,18 +453,18 @@
 .fleet-rail header .fleet-filters button:hover { background: var(--bg-hover); }
 .fleet-rail header + .fleet-list { margin-top: var(--space-2); }
 .fleet-filters {
-  margin: 16px 0;
+  margin: var(--space-2) 0;
   gap: 2px;
-  flex-wrap: nowrap;
-  overflow-x: auto;
+  flex-wrap: wrap;
 }
 .fleet-filters button {
   flex: none;
   white-space: nowrap;
   background: transparent;
   border: 0;
-  padding: 5px 4px;
-  border-radius: 6px;
+  padding: var(--space-1);
+  min-height: var(--control-compact);
+  border-radius: var(--radius-md);
   color: var(--text-secondary);
   font-size: 11px;
   cursor: pointer;
@@ -478,8 +481,8 @@
 .fleet-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 9px;
-  padding: 14px 12px;
+  gap: var(--space-2);
+  padding: var(--space-3);
   width: 100%;
   border-radius: 8px;
   border: 1px solid transparent;
@@ -491,7 +494,7 @@
 }
 .fleet-row .fleet-backends { justify-content: flex-start; flex-wrap: wrap; }
 .fleet-row strong {
-  font-size: 13px;
+  font-size: var(--type-body);
   color: var(--text-primary);
 }
 .fleet-row:hover,
@@ -530,7 +533,7 @@
 }
 .fleet-main {
   container: fleet / inline-size;
-  padding: 22px clamp(18px, 3vw, 40px);
+  padding: var(--space-6) clamp(var(--space-5), 2.5vw, 32px);
 }
 .fleet-main .worker-detail {
   width: 100%;
@@ -560,6 +563,8 @@
 }
 .fleet-identity .worker-detail-actions { max-width: 100%; }
 @container fleet (max-width: 310px) {
+  .fleet-identity .worker-detail-actions { gap: var(--space-1); }
+  .worker-detail-actions .button-sm { padding-inline: 6px; }
   .worker-detail-actions .worker-edit-action { min-width: var(--control-default); padding-inline: var(--space-1); }
   .worker-detail-actions .worker-edit-action > span { display: none; }
 }
@@ -765,8 +770,19 @@
     scroll-snap-align: start;
   }
   .fleet-row:only-child { flex-basis: 100%; }
+  .fleet-list:has(.fleet-row:nth-child(3)) .fleet-row { flex-basis: max(50%, 156px); }
+  .fleet-list .fleet-row:focus-visible { outline-offset: -2px; }
+  .fleet-row > span:first-child { flex-wrap: wrap; justify-content: flex-start; }
+  .fleet-row > span:first-child strong { max-width: calc(100% - var(--space-6)); }
+  .fleet-row > span:first-child .status-badge { margin-inline-start: auto; }
+  .fleet-list { container: inventory / inline-size; position: relative; }
+  @container inventory (max-width: 320px) {
+    .fleet-row:not(:only-child) > span:first-child .status-badge { margin-inline: 0 auto; }
+    .fleet-row:not(:only-child) > span:first-child strong { flex: 1 0 calc(100% - var(--space-6)); }
+  }
   .fleet-row > span { gap: var(--space-1); }
   .fleet-row .fleet-backends { gap: var(--space-2); }
+  .fleet-rail .fleet-row .fleet-water { display: none; }
   .fleet-row .status-badge {
     flex: none;
   }
@@ -779,15 +795,9 @@
   .fleet-trigger > span {
     display: none;
   }
+  .worker-slots-view { --lane-inset: var(--space-3); }
   .worker-sections {
-    padding: var(--space-3) 12px 24px;
-  }
-  .lane-identity {
-    min-width: 0;
-  }
-  .lane-telemetry-group {
-    margin-left: 0;
-    width: 100%;
+    padding: var(--space-3) var(--lane-inset) var(--space-6);
   }
   .worker-staging-hint {
     display: none;
@@ -878,11 +888,50 @@
   min-width: 0;
 }
 
-/* Worker lanes use a hairline header and one row of task entities. */
-.worker-staging-bar, .worker-section { border: 0; border-top: 1px solid var(--border-subtle); border-radius: 0; background: transparent; }
-.worker-section-body { padding-inline: 0; background: transparent; }
-.worker-lane-header { padding: 8px 0; min-height: 40px; }
-.worker-sections-inner:has(.worker-staging-bar:not([data-open])) { gap: 0; }
+/* A busy lane can use the first card column for the Worker. Preserve a
+   full row for four or more slots, and a compact header for empty workers. */
+.worker-staging-bar, .worker-section {
+  border: 0;
+  border-bottom: 1px solid var(--border-default);
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+.worker-section:last-child { border-bottom: 0; }
+@container lanes (min-width: 1000px) {
+  .worker-section:has(.worker-task-grid):not(:has(.slot-task-card:nth-child(4))) {
+    display: grid;
+    grid-template-columns: 280px minmax(0, 1fr);
+    align-items: start;
+    gap: var(--space-6);
+    padding-block: var(--space-4);
+    & .worker-lane-header { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding-block: var(--space-1); }
+    & .worker-section-body { padding: 0; }
+    & .lane-telemetry-group { grid-template-columns: 1fr; gap: var(--space-2); }
+    & .lane-sample { align-items: baseline; }
+    & .lane-sample time { margin-left: auto; flex-basis: auto; }
+    & .lane-telemetry { grid-template-columns: 1fr; gap: var(--space-2); }
+    & .lane-resource { grid-template-columns: 38px minmax(0, 1fr) 4ch 112px; gap: var(--space-2); align-items: center; }
+    & .lane-resource strong { grid-column: 3; }
+    & .lane-resource strong:last-child { grid-column: 2 / -1; }
+    & .lane-meter { grid-area: 1 / 2; }
+    & .lane-amount { grid-column: 4; text-align: end; }
+  }
+}
+@container lanes (max-width: 929px) {
+  .worker-lane-header { grid-template-columns: minmax(0, 1fr) auto; }
+  .lane-telemetry-group { grid-column: 1 / -1; }
+  .lane-telemetry { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container lanes (max-width: 590px) {
+  .worker-lane-header { grid-template-columns: minmax(0, 1fr); }
+  .lane-telemetry-group { grid-template-columns: 1fr; gap: var(--space-1); }
+  .lane-sample { font-size: var(--type-meta); align-items: baseline; }
+  .lane-sample time { margin-left: auto; flex-basis: auto; }
+  .lane-telemetry { gap: var(--space-3); }
+  .lane-resource { grid-template-rows: auto auto var(--space-1); gap: 2px; }
+  .lane-resource strong:last-child { grid-area: 2 / 1 / 3 / -1; text-align: start; font-size: var(--type-meta); }
+}
 .worker-task-grid { padding-inline: 0; }
 
 /* Timeline owns the worker history summary. Keep the lane list as a quiet hairline navigation. */
@@ -890,9 +939,17 @@
 .worker-card .triage-note { display: none; }
 .worker-card .triage-title { max-width: 100%; }
 .worker-card .triage-footer { border-top: 1px solid var(--border-subtle); padding-top: 8px; }
-.worker-section-body { padding-block: 14px 0; }
-.worker-section { margin-bottom: 14px; border: 0; overflow: visible; }
-.worker-section:last-child { margin-bottom: 0; }
 .worker-staging-title .lane-count, .worker-lane-header :is(.lane-count, .lane-scope) { padding: 0; background: transparent; border: 0; }
-.worker-slots-view .slot-task-card:is([data-status="idle"], [data-status="held"], [data-status="queued"]) { background: transparent; box-shadow: none; }
+.worker-slots-view .slot-task-card:is([data-status="idle"], [data-status="held"], [data-status="queued"]) { background: var(--task-surface); box-shadow: none; }
 
+.worker-slots-view > .worker-cluster { border-bottom: 1px solid var(--border-subtle); background: transparent; }
+
+.worker-draining-tag {
+  color: var(--status-queued-fg);
+  font-size: var(--type-meta);
+  font-weight: 550;
+  white-space: nowrap;
+}
+.fleet-row > span:has(.worker-draining-tag) { flex-wrap: wrap; }
+.fleet-row .worker-draining-tag { margin-inline-start: auto; }
+.lane-identity:has(.worker-draining-tag) .lane-worker-id { display: none; }

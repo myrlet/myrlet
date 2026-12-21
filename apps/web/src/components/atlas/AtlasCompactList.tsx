@@ -12,7 +12,7 @@ import { WorkerMark } from "../workers/WorkerMark";
 import { GitFork, X } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { slotLabel } from "../../format";
+import { DEPENDENCY_LABELS, slotLabel } from "../../format";
 import type { SnapshotTaskSummary } from "../../api/types";
 import { ActivityPulse, RoundNumber, CardRuntime, CardPlan, PriorityMark, taskCardAriaParts } from "../TaskCard";
 import {
@@ -26,6 +26,7 @@ import { useDispatchFacts } from "../../state/DispatchContext";
 import { minutes, silence } from "../../model/dispatch";
 import { dependencyPeersOf } from "../../model/taskDependencyHighlight";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
+import { useTaskClock } from "../../state/TaskClockContext";
 import { TaskCardStatus } from "../StatusBadge";
 
 export interface AtlasCompactListProps {
@@ -58,10 +59,11 @@ function CompactRow({
   readonly onToggleRelations: (taskId: string, trigger: HTMLButtonElement) => void;
 }) {
   const context = useTaskCardFacts();
+  const nowMs = useTaskClock();
   const { estimates, observations, inspect, pulses } = useDispatchFacts();
   const forecast = estimates.get(task.id);
   const activity = task.workerOnline && task.status === "running"
-    ? silence(observations.get(task.id), context.nowMs ?? Date.now()) : undefined;
+    ? silence(observations.get(task.id), nowMs) : undefined;
   const presentation = selectTaskPresentation(task, context);
   const { title, worker, relativeTime, routingPending, stateFacts } = presentation;
   const finished = task.kind === "execution" && task.status === "finished";
@@ -91,7 +93,6 @@ function CompactRow({
         aria-label={[...taskCardAriaParts(presentation, { slotLabel: slot }), failed && "Failed run"].filter(Boolean).join(" — ")}
         onClick={() => onSelectTask(task.id)}
       >
-        <RoundNumber model={presentation} />
         {failed ? <strong className="task-card-status">Failed</strong>
           : <TaskCardStatus state={task} stale={presentation.signal.tone === "stale"} />}
         <span className="atlas-compact-title" title={title}>
@@ -100,10 +101,13 @@ function CompactRow({
         {!finished && <>
           {stateFacts ? <CardPlan model={presentation} slotShown={!!slot} /> : (
             <span className="atlas-compact-signal" title={presentation.signal.ariaText}>
-              {forecast?.unlock ? `${forecast.hops > 1 ? `${forecast.hops} hops · ` : "Unlocks "}~${minutes(forecast.unlock)}` : presentation.signal.text}
+              {presentation.signal.text}
+              {presentation.blockers.length === 1 && ` · Requires ${DEPENDENCY_LABELS[presentation.blockers[0].condition].toLowerCase()}`}
+              {forecast?.unlock ? ` · ~${minutes(forecast.unlock)}` : null}
             </span>
           )}
           <span className="atlas-compact-meta tabular">
+            <RoundNumber model={presentation} />
             <CardRuntime model={presentation} />
             {worker.kind === "assigned" && worker.workerId && <WorkerMark id={worker.workerId} label={worker.label} osFamily={worker.osFamily} />}
             {!routingPending && <span className="truncate">

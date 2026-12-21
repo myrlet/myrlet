@@ -8,6 +8,7 @@ import {
   activityPreview,
   activityTimeSourceLabel,
   backgroundFailureStatus,
+  batchPreview,
   isBackgroundTaskError,
   isMetadataOnlyReasoning,
   matchesSearch,
@@ -150,4 +151,14 @@ describe("activity time source preference", () => {
     expect(activityTimeSourceLabel("receipt")).toBe("Hub receipt time");
     expect(activityTimeSourceLabel(null)).toBe("Sequence order");
   });
+});
+
+
+it("shortens workspace paths in previews only and names the files in a batch", () => {
+  const path = "/work/long-task-directory/repo/apps/web/src/components/Header.tsx";
+  const read: ActivityItem = { seq: 1, kind: "toolCall", data: { name: "Read", status: "completed", input: { path } } };
+  expect(activityPreview(read)).toBe("Header.tsx · …/src/components/");
+  expect(matchesSearch(read, "long-task-directory")).toBe(true);
+  expect(batchPreview([read, { ...read, seq: 2, data: { ...read.data, input: { file_path: "src/styles.css" } } }], "read"))
+    .toBe("Header.tsx · styles.css");
 });

@@ -39,6 +39,33 @@ it("reads safe Markdown without changing the marker and only follows an explicit
   expect(screen.getByRole("button", { name: "Mark as unread" })).toBeTruthy();
 });
 
+it("removes the shared marker action from the keyboard path while disconnected", () => {
+  const { update } = open();
+  update([first, second], false);
+  expect((screen.getByRole("button", { name: "Mark as read" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("shows loaded triage counts and filters semantic Inbox messages", () => {
+  const { update } = open();
+  update([
+    { ...first, markdown: "[failed] Build failed on dev" },
+    { ...second, markdown: "[merged] PR #482 merged", readAtMs: null },
+  ]);
+  expect(screen.getByRole("button", { name: "Failed" }).textContent).toContain("1");
+  expect(screen.getByRole("button", { name: "Merged" }).textContent).toContain("1");
+  fireEvent.click(screen.getByRole("button", { name: "Failed" }));
+  const list = within(screen.getByRole("navigation", { name: "Messages" }));
+  expect(list.getAllByRole("button")).toHaveLength(1);
+  expect(list.getByRole("button", { name: /Release notes/ })).toBeTruthy();
+});
+
+it("recognizes status markers after an explicit sender mention", () => {
+  const { update } = open();
+  update([{ ...first, markdown: "@owner [merged] PR #482 merged" }]);
+  expect(screen.getByRole("button", { name: "Merged" }).textContent).toContain("1");
+  expect(screen.getByRole("region", { name: "Message content" }).textContent).toContain("@owner PR #482 merged");
+});
+
 it("retains the selected message, scroll and keyboard target through an insertion", async () => {
   const { update, toggleRead } = open();
   await screen.findByRole("heading", { name: "Handoff" });

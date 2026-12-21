@@ -1,0 +1,42 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { HubClient } from "../api/client";
+import { WebhooksPanel } from "./WebhooksPanel";
+
+afterEach(cleanup);
+
+it("reports an HTTP target failure even when the Hub accepted the test, then reads receipts again", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const receipt = { webhookId: "notify", eventId: "evt_1", latencyMs: 234, statusCode: 502, error: "non-2xx response" };
+  const load = vi.spyOn(client, "listWebhookDeliveries").mockResolvedValueOnce({ deliveries: [] })
+    .mockResolvedValue({ deliveries: [{ ...receipt, attempts: 1, timestampMs: 1000, eventType: "webhook.test" }] });
+  const send = vi.spyOn(client, "testWebhook").mockResolvedValue(receipt);
+  render(<WebhooksPanel client={client} canTest failSession={vi.fn()} onClose={vi.fn()} returnFocusRef={{ current: null }} />);
+  await screen.findByText("No recent delivery receipts.");
+  const input = screen.getByLabelText("Webhook ID");
+  const button = screen.getByRole("button", { name: "Send test" });
+  fireEvent.change(input, { target: { value: "bad/target" } });
+  expect(button.hasAttribute("disabled")).toBe(true);
+  fireEvent.change(input, { target: { value: "notify" } });
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(button.hasAttribute("disabled")).toBe(true);
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledWith("notify", expect.any(AbortSignal));
+  expect(await screen.findByText("webhook.test")).toBeTruthy();
+  expect(screen.getAllByText(/non-2xx response · HTTP 502/)).toHaveLength(2);
+  expect(screen.queryByText(/Delivered/)).toBeNull();
+});
+
+it("keeps delivery history read-only and distinguishes no response from HTTP zero", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  vi.spyOn(client, "listWebhookDeliveries").mockResolvedValue({ deliveries: [{
+    webhookId: "notify", eventId: "evt_2", latencyMs: 10000, statusCode: null, error: "timed out",
+    attempts: 4, timestampMs: 1000, eventType: "task.failed",
+  }] });
+  render(<WebhooksPanel client={client} canTest={false} failSession={vi.fn()} onClose={vi.fn()} returnFocusRef={{ current: null }} />);
+  expect(await screen.findByText(/timed out · No HTTP response/)).toBeTruthy();
+  expect(screen.queryByText("Send test")).toBeNull();
+});

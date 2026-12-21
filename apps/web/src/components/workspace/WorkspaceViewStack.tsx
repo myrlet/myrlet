@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 
+import type { SearchSession } from "../../state/useHubSearch";
 import type { useWorkspaceModel } from "../../state/useWorkspaceModel";
 import type { useWorkspaceNavigation } from "../../state/useWorkspaceNavigation";
 import { canvasSelection, useWorkspaceStore } from "../../state/useWorkspaceStore";
@@ -24,6 +25,7 @@ export function WorkspaceViewStack({
   atlasRef,
   listTriggerRef,
   relationTasks,
+  searchSession,
 }: {
   readonly model: ReturnType<typeof useWorkspaceModel>;
   readonly nav: ReturnType<typeof useWorkspaceNavigation>;
@@ -31,6 +33,7 @@ export function WorkspaceViewStack({
   readonly atlasRef: RefObject<TaskGraphControls | null>;
   readonly listTriggerRef?: RefObject<HTMLButtonElement | null>;
   /** Every loaded Task, so selection focus can follow global relations. */
+  readonly searchSession?: SearchSession;
   readonly relationTasks?: readonly SnapshotTaskSummary[];
 }) {
   const selectedTaskId = useWorkspaceStore(canvasSelection);
@@ -162,6 +165,7 @@ export function WorkspaceViewStack({
           </div>
           {!boardMode ? (
             <TaskListPanel
+              searchSession={searchSession}
               positionRef={finderPosition}
               rows={rows}
               getSearchRows={model.getSearchRows}

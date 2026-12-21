@@ -188,6 +188,27 @@ describe("TaskGraphView relation framing", () => {
     expect(card?.style.transform).toBe(placement);
   });
 
+  it("keeps the reading frame on short stages until Fit is explicitly requested", () => {
+    const controls: MutableRefObject<TaskGraphControls | null> = { current: null };
+    const board = Array.from({ length: 16 }, (_, i) => makeSnapshot(`task-${i}`, { status: "running" }));
+    const view = renderGraph(board, controls, { selectedTaskId: null });
+    const stage = view.container.querySelector<HTMLElement>(".atlas-stage")!;
+    stageSize(stage);
+    const resize = (height: number) => {
+      Object.defineProperty(stage, "clientHeight", { configurable: true, value: height });
+      act(() => { window.dispatchEvent(new Event("resize")); });
+    };
+    resize(560);
+    expect(controls.current!.getCamera().scale).toBe(.85);
+    resize(390);
+    expect(controls.current!.getCamera().scale).toBe(.85);
+    act(() => controls.current!.fit());
+    const overview = controls.current!.getCamera().scale;
+    expect(overview).toBeLessThan(.75);
+    resize(330);
+    expect(controls.current!.getCamera().scale).toBeLessThan(overview);
+  });
+
   it("does not replay relation framing after a user gesture and resize", async () => {
     const controlsRef: MutableRefObject<TaskGraphControls | null> = { current: null };
     const view = renderGraph(TASKS, controlsRef);
@@ -434,6 +455,15 @@ describe("TaskGraphView narrow stage", () => {
       .toEqual(["Running", "Queued", "Queued"]);
     expect(stage?.textContent).toContain("Linked A");
     expect(stage?.textContent).toContain("Independent C");
+  });
+
+  it("puts live and waiting work before completed upstream tasks on phones", () => {
+    const finished = makeSnapshot("done", { status: "finished" });
+    const running = makeSnapshot("running", { status: "running", dependencies: [{ taskId: "done", condition: "finished" }] });
+    const waiting = makeSnapshot("waiting", { status: "held", dependencies: [{ taskId: "running", condition: "idle" }] });
+    const view = renderNarrow([finished, running, waiting], 390, 844);
+    const order = Array.from(view.container.querySelectorAll<HTMLElement>(".atlas-compact-row"), row => row.dataset.taskId);
+    expect(order).toEqual(["running", "waiting", "done"]);
   });
 
   it("keeps finished references and the update time without duplicating telemetry on phones", async () => {

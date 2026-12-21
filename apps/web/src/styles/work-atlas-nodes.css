@@ -14,7 +14,7 @@
   padding: var(--space-3);
   border: 1px solid var(--workspace-card-line);
   background: var(--task-surface);
-  box-shadow: var(--workspace-elevation);
+  box-shadow: var(--shadow-card);
   border-radius: var(--radius-xl);
   color: var(--text-primary);
   text-align: left;
@@ -205,8 +205,8 @@
 .task-card-steps {
   display: flex;
   flex: 1;
-  height: 6px;
-  border-radius: 3px;
+  height: var(--space-1);
+  border-radius: var(--radius-pill);
   overflow: hidden;
   gap: 2px;
 }
@@ -271,6 +271,7 @@
   padding-top: 6px;
   white-space: nowrap;
   color: var(--text-muted);
+  font-size: var(--type-meta);
   font-variant-numeric: tabular-nums;
   gap: 4px;
 }
@@ -356,10 +357,10 @@
 }
 .atlas-node .triage-title {
   font-size: clamp(var(--type-item-title), calc(14px / var(--atlas-zoom, 1)), 22px);
-  line-height: 1.2;
+  line-height: 1.25;
 }
 .atlas-node .triage-excerpt, .atlas-node .triage-footer {
-  font-size: clamp(var(--type-fact), calc(11px / var(--atlas-zoom, 1)), 16px);
+  font-size: clamp(var(--type-meta), calc(11px / var(--atlas-zoom, 1)), 16px);
 }
 .atlas-node .triage-excerpt { line-height: 1.3; }
 .atlas-node .triage:is([data-status="finished"], [data-status="cancelled"]) .triage-body {
@@ -502,9 +503,9 @@
     grid-template-columns: subgrid;
     column-gap: inherit;
   }
-  & .triage-condition { color: var(--text-secondary); white-space: nowrap; }
   & .triage-line > :last-child { grid-column: -2; text-align: end; }
 }
+.triage-blockers .triage-condition, .triage-blockers .card-eta { white-space: nowrap; color: var(--text-secondary); }
 .triage-blocker-progress { justify-self: end; color: var(--text-muted); }
 .atlas-node[data-density="expanded"] .triage-line .triage-chip { min-width: 0; }
 .triage-metrics, .triage-agent { position: relative; }
@@ -548,8 +549,22 @@
   }
 }
 .atlas-node[data-density="regular"] {
-  --card-meta: clamp(11px, calc(11px / var(--atlas-zoom)), 15px);
-  --card-gap: 6px;
+  --card-meta: clamp(var(--type-fact), calc(11px / var(--atlas-zoom)), 15px);
+  --card-gap: var(--space-1);
+}
+.atlas-stage:not([data-low-zoom]) .atlas-node[data-density="regular"]:has(.triage-plan) {
+  padding-block: var(--space-3);
+  & .triage-title { margin-top: var(--space-1); }
+  & .triage-body { padding-top: var(--space-1); }
+  & .triage-progress { gap: var(--space-1); }
+}
+/* Keep progress and telemetry aligned across adjacent one- and two-line titles. */
+:is(.atlas-stage:not([data-low-zoom], [data-tiled]) .atlas-node[data-density="regular"], .worker-task-grid .slot-task-card) .triage[data-status="idle"] {
+  & .triage-title { min-height: 2lh; text-wrap: balance; }
+  & .card-reference { min-height: var(--space-6); }
+  & .triage-body { margin-top: var(--space-2); padding: 0; }
+  & .triage-metrics { margin-top: 0; padding-top: var(--space-2); }
+  & .triage-footer { margin-top: auto; padding-top: var(--space-1); min-height: var(--space-6); }
 }
 .atlas-node[data-density="regular"] .triage-metrics { margin-top: 0; }
 .atlas-node[data-density="regular"] .triage-metrics + .triage-footer {
@@ -881,15 +896,14 @@
 }
 .atlas-node .worker-mark::before { font-size: clamp(7px, calc(9px / var(--atlas-zoom)), 12px); }
 
-.atlas-node[data-status="held"], .atlas-node[data-status="queued"] { background: transparent; border-style: dashed; box-shadow: none; }
+.atlas-node[data-status="held"], .atlas-node[data-status="queued"] { background: var(--task-surface); border-style: dashed; box-shadow: none; }
 .atlas-node[data-status="finished"], .atlas-node[data-status="cancelled"] { opacity: .65; background: transparent; box-shadow: none; }
 .atlas-node[data-status="finished"]:hover, .atlas-node[data-status="cancelled"]:hover { opacity: 1; }
 
 .card-round-number { font-weight: 600; color: var(--text-secondary); }
 .triage-head .task-card-status .status-icon { display: none; }
 .triage-head .task-card-status::before { content: ""; width: 6px; height: 6px; background: currentColor; border-radius: 50%; }
-.atlas-compact-select > .card-round-number { grid-area: 1 / 1; align-self: start; }
-.atlas-compact-select:has(.card-round-number) .atlas-compact-title { margin-inline-start: 30px; }
+.atlas-compact-row:not([data-status="finished"]) .atlas-compact-title { -webkit-line-clamp: 3; }
 .triage-metrics > .activity-pulse, .activity-pulse {
   display: inline-flex; flex: none; align-items: end; gap: 2px; height: 16px; margin-inline-start: auto;
   color: color-mix(in srgb, var(--accent) 58%, var(--border-default));

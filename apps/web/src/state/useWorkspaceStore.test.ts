@@ -22,3 +22,9 @@ it("locating a task keeps the canvas interactive", () => {
   state().locateTask("target");
   expect(state()).toMatchObject({ surface: null, locatedTaskId: "target" });
 });
+
+it("locating a task preserves the selected canvas projection", () => {
+  state().setLayoutMode("workers");
+  state().locateTask("target");
+  expect(state()).toMatchObject({ layoutMode: "workers", surface: null, locatedTaskId: "target" });
+});

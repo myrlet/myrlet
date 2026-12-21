@@ -177,9 +177,9 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     expect(container.querySelector(".activity-count")?.textContent).toBe(`2/${allKinds.length}`);
     expect(container.querySelector(".activity-count")?.getAttribute("data-redundant")).toBe("true");
 
-    // Key milestones combine messages and reported errors.
+    // Keep notices and active background work alongside messages and errors.
     fireEvent.click(filters.getByRole("button", { name: "Key Milestones" }));
-    expect(shownSeqs()).toEqual(["0", "1", "2"]);
+    expect(shownSeqs()).toEqual(["0", "1", "2", "4", "6"]);
 
     // The compact toolbar always exposes the raw stream.
     const filterNames = within(screen.getByRole("group", { name: "Filter Activity" }))
@@ -1461,6 +1461,10 @@ it("locates a timed tool inside a collapsed batch, even when a different filter 
     data: { status: "completed", name: "Read", durationMs: 30 * seq, isError: seq === 3 } }));
   const view = render(<Timeline task={makeTaskRecord("calls", { activityCount: items.length })}
     activity={makeActivityState(items)} onCopyText={vi.fn()} />);
+  const timing = view.getByRole("button", { name: /Timing.*3 timed calls/ });
+  expect(timing.getAttribute("aria-expanded")).toBe("false");
+  expect(view.queryByRole("group", { name: "Tool durations" })).toBeNull();
+  fireEvent.click(timing);
   const bars = view.container.querySelectorAll(".operator-bars button");
   expect(bars).toHaveLength(3);
   expect(bars[2].hasAttribute("data-error")).toBe(true);
@@ -1471,4 +1475,39 @@ it("locates a timed tool inside a collapsed batch, even when a different filter 
     expect(row).toBeTruthy();
     expect(row?.closest("details")?.open).toBe(true);
   });
+});
+
+
+it("keeps outputs, nonterminal calls and normalized edits visible without hiding their original tool names", () => {
+  const items: ActivityItem[] = [
+    { seq: 1, kind: "toolCall", data: { name: "NativePatch", category: "edit", status: "completed", input: { path: "main.ts" } } },
+    { seq: 2, kind: "toolCall", data: { name: "Edit", category: "other", status: "completed" } },
+    { seq: 3, kind: "toolCall", data: { name: "Invoke", category: "mcp", status: "running" } },
+    { seq: 4, kind: "output", data: { text: "Published build" } },
+  ];
+  const view = render(<Timeline task={makeTaskRecord("report", { activityCount: items.length })}
+    activity={makeActivityState(items)} onCopyText={vi.fn()} />);
+  const rows = () => Array.from(view.container.querySelectorAll<HTMLElement>("li[data-seq]"), row => row.dataset.seq);
+  expect(rows()).toEqual(["1", "3", "4"]);
+  expect(view.getByText("Published build")).toBeTruthy();
+  fireEvent.click(view.getByRole("button", { name: "Edits 1" }));
+  expect(rows()).toEqual(["1"]);
+  expect(view.container.querySelector(".log-tool")?.textContent).toBe("NativePatch");
+  fireEvent.click(view.getByRole("button", { name: "All 4" }));
+  expect(rows()).toEqual(["1", "2", "3", "4"]);
+});
+
+it("previews reported command names and leaves corrected errors out of the batch", () => {
+  const items: ActivityItem[] = ["cd /work && git status", "git diff", "cd repo\ncargo check"].map((command, i) => ({
+    seq: i + 1, kind: "toolCall", data: { name: "commandExecution", category: "shell", status: "completed", input: { command } },
+  }));
+  const show = (events: ActivityItem[]) => <Timeline task={makeTaskRecord("batch", { activityCount: 3 })}
+    activity={makeActivityState(events)} onCopyText={vi.fn()} />;
+  const view = render(show(items));
+  expect(view.container.querySelector(".batch-preview")?.textContent).toBe("git · cargo");
+  fireEvent.click(view.getByText("Ran 3 commands"));
+  expect(view.container.querySelector(".activity-disclosure[open] .activity-children")?.textContent).toContain("cargo check");
+  view.rerender(show([items[0], { seq: 2, kind: "toolCall", data: { name: "commandExecution", status: "completed", isError: true } }, items[2]]));
+  expect(view.container.querySelector(".tool-batch")).toBeNull();
+  expect(view.container.querySelector('[data-seq="2"][data-error]')).toBeTruthy();
 });

@@ -1,3 +1,5 @@
+import { HubClient } from "../../api/client";
+import { useWorkspaceStore } from "../../state/useWorkspaceStore";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -123,4 +125,55 @@ it("finds a child by its reported Harness while keeping the worker and steps", (
   expect(item.textContent).toContain("2/5");
   expect(item.querySelector(".list-panel-slot-worker")?.textContent).toContain("local");
   expect(screen.getByRole("img", { name: "Harness · Codex" })).toBeTruthy();
+});
+
+it("finds a collapsed child by handle and restores the tree when the query clears", () => {
+  const parent = makeSnapshot("root");
+  const child = makeSnapshot("child", { parentTaskId: parent.id, rootTaskId: parent.id, handle: "review-a3" });
+  const tasks = [parent, child];
+  const inspect = vi.fn();
+  render(<TaskListPanel rows={buildTaskTreeRows(tasks, new Set())} getSearchRows={() => buildTaskTreeRows(tasks, new Set([parent.id]))}
+    workers={[]} selectedTaskId={null} allExpanded={false} hasTreeRows filterActive={false} onSelectTask={vi.fn()}
+    onOpenDetail={inspect} onToggleExpand={vi.fn()} onToggleExpandAll={vi.fn()} onClearFilters={vi.fn()} onClose={vi.fn()} />);
+  const input = screen.getByRole("combobox");
+  fireEvent.change(input, { target: { value: " @REVIEW-A3 " } });
+  expect(screen.getByText("@review-a3")).toBeTruthy();
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(inspect).toHaveBeenCalledWith("child", ["child"]);
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(screen.getByRole("treeitem").getAttribute("data-task-id")).toBe("root");
+});
+
+it("searches the Hub without stale hits, treats snippets as text and opens a task outside the loaded tree", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const inspect = vi.fn();
+  const hit = { kind: "task" as const, id: "remote", spaceId: "other", timestampMs: 123, snippet: "<img src=x> <mark>482</mark>" };
+  let finish!: (page: { results: typeof hit[] }) => void;
+  const search = vi.spyOn(client, "search").mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValue({ results: [hit, { ...hit, kind: "doc", id: "space:other:memory" }] });
+  render(<TaskListPanel rows={rows} workers={[]} selectedTaskId={null} allExpanded={false}
+    searchSession={{ clientRef: { current: client }, failSession: vi.fn() }}
+    hasTreeRows={false} filterActive={false} onSelectTask={vi.fn()} onOpenDetail={inspect}
+    onToggleExpand={vi.fn()} onToggleExpandAll={vi.fn()} onClearFilters={vi.fn()} onClose={vi.fn()} />);
+  const input = screen.getByRole("combobox");
+  fireEvent.change(input, { target: { value: "界".repeat(86) } });
+  expect(screen.getByText(/256 UTF-8 bytes/)).toBeTruthy();
+  expect(search).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "stale" } });
+  await waitFor(() => expect(search).toHaveBeenCalledTimes(1));
+  fireEvent.change(input, { target: { value: "482" } });
+  expect(search.mock.calls[0][1]?.aborted).toBe(true);
+  await screen.findByText("Across the Hub · 2 matches");
+  await act(async () => finish({ results: [{ ...hit, snippet: "old match" }] }));
+  expect(screen.queryByText("old match")).toBeNull();
+  expect(document.querySelectorAll(".finder-hit mark")).toHaveLength(2);
+  expect(document.querySelector(".finder-hit img")).toBeNull();
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(inspect).toHaveBeenCalledWith("remote", ["remote"]);
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(useWorkspaceStore.getState().surface).toEqual({ kind: "documents", source: { id: "space:other:memory", spaceId: "other", term: "482" } });
+  useWorkspaceStore.getState().resetWorkspaceUi();
+  fireEvent.click(screen.getByRole("button", { name: "Documents" }));
+  await waitFor(() => expect(search).toHaveBeenLastCalledWith("482", expect.any(AbortSignal), "doc"));
 });

@@ -7,6 +7,7 @@ import {
   MINIMAP_PADDING,
   MINIMAP_WIDTH,
   fitWholeAtlas,
+  initialAtlasView,
   minimapPointFor,
   minimapRectFor,
   minimapScaleFor,
@@ -67,6 +68,28 @@ describe("Atlas viewport anchor, dynamic Fit, and minimap sync", () => {
     const right = left + bounds.width * view.scale;
     expect(left).toBeGreaterThanOrEqual(ATLAS_EDGE_CLEARANCE - 0.001);
     expect(right).toBeLessThanOrEqual(760 - ATLAS_EDGE_CLEARANCE + 0.001);
+  });
+
+  it("keeps a sparse first frame near the top chrome instead of vertically floating it", () => {
+    const bounds = { minX: 0, minY: 0, width: 640, height: 260 };
+    const view = initialAtlasView(1440, 900, bounds, [], new Map());
+    expect(view.panY).toBe(20);
+    expect(view.scale).toBe(1);
+  });
+
+  it("frames a sparse graph with its real priority anchor without changing explicit Fit", () => {
+    const bounds = { minX: -96, minY: 42, width: 1040, height: 238 };
+    const focus = { x: 0, y: 88 };
+    const view = initialAtlasView(1440, 900, bounds, [], new Map([["active", focus]]), focus);
+    const top = view.panY + bounds.minY * view.scale;
+    expect(top).toBeGreaterThanOrEqual(ATLAS_EDGE_CLEARANCE);
+    expect(top).toBeLessThan(100);
+    expect(view.scale).toBeGreaterThan(1);
+    expect(view.scale).toBeLessThanOrEqual(1.15);
+    expect(view.panX + (bounds.minX + bounds.width / 2) * view.scale).toBeCloseTo(720);
+    const fit = fitWholeAtlas(1440, 900, bounds);
+    expect(fit.scale).toBe(1);
+    expect(fit.panY).toBeGreaterThan(view.panY);
   });
 
   it("fits above the open History dock and shares the measured safe area with the minimap at 115%", () => {

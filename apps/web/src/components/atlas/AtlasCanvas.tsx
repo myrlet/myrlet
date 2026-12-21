@@ -13,7 +13,7 @@ import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode, RefOb
 import { AtlasCardLayer } from "./AtlasCardLayer";
 import { AtlasEdgeLayer } from "./AtlasEdges";
 import type { AtlasCardMetrics } from "./atlasProjection";
-import type { AtlasDensity } from "./atlasViewport";
+import { SUMMARY_THRESHOLD, type AtlasDensity } from "./atlasViewport";
 import { NODE_HEIGHT } from "../workAtlasLayout";
 import type { AtlasEdge, AtlasLayout, AtlasPosition, AtlasSubgraph, AtlasView } from "../workAtlasLayout";
 import type { WorkerRecord } from "../../api/types";
@@ -93,7 +93,7 @@ export function AtlasCanvas({
 }: AtlasCanvasProps) {
   const { view, panning, animating = false } = frame;
   const compact = compactContent !== undefined;
-  const summaryOnly = view.scale < 0.75;
+  const summaryOnly = view.scale < SUMMARY_THRESHOLD;
   // Restoring focus after a modal should restore emphasis without replaying
   // the trail. Only a fresh pointer or keyboard inspection starts a new walk.
   const [traceEnabled, setTraceEnabled] = useState(true);

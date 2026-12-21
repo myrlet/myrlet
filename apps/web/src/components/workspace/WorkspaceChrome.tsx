@@ -1,14 +1,15 @@
 /** Workspace navigation chrome: one navigation row with brand, Space scope, projection switcher, filters, fleet, List, and Settings. */
 
 import { isPlainKey } from "../../shared/ui/isPlainKey";
-import { BookOpen, CircleAlert, GitBranch, Inbox, Layers, ListTree, MessageSquare, Server, WifiOff } from "lucide-react";
+import { BookOpen, CircleAlert, GitBranch, Inbox, Layers, MessageSquare, Search, Server, WifiOff } from "lucide-react";
 import { useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
-import { isWorkerOnline, isWorkerSchedulable } from "../../model/workerPresence";
-import type { WorkerRecord, SecurityTrustSettings, TaskStatus, UpdateSecurityTrustRequest } from "../../api/types";
+import { isWorkerOnline } from "../../model/workerPresence";
+import type { HubClient } from "../../api/client";
+import type { WorkerRecord, SecurityTrustSettings, SnapshotTaskSummary, TaskStatus, UpdateSecurityTrustRequest } from "../../api/types";
 import type { TaskPerspective } from "../../model/taskFilters";
-import type { TaskSpaceSummary } from "../../model/taskSpaces";
+import { ALL_TASKS, type TaskSpaceSummary } from "../../model/taskSpaces";
 import { useWorkspaceStore } from "../../state/useWorkspaceStore";
 import type { WorkspaceProjection } from "../../model/workspaceMode";
 import type { Theme } from "../../state/useAppearance";
@@ -16,8 +17,14 @@ import type { ConnectionStatus } from "../../state/useHub";
 import { FilterPopover, LeftIsland, RightIsland } from "../CanvasIslands";
 import { useDispatchFacts } from "../../state/DispatchContext";
 import { slotMix } from "../../model/dispatch";
+import { TASK_STATUS_META, formatCount } from "../../format";
+import { Kbd } from "../Kbd";
+import { TaskStatusIcon } from "../StatusBadge";
 import { SpacePicker } from "../SpacePicker";
 import { TelemetryRibbon } from "./TelemetryRibbon";
+
+const FINDER_SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
+const QUICK_STATUSES = ["running", "held", "idle"] as const;
 
 const CONNECTION_LABELS: Readonly<Record<ConnectionStatus, string>> = {
   connected: "Hub live",
@@ -33,6 +40,8 @@ const PROJECTIONS: readonly { readonly id: WorkspaceProjection; readonly label: 
 ];
 
 export interface WorkspaceChromeProps {
+  readonly client?: HubClient | null;
+  readonly canInspectWebhooks?: boolean;
   readonly connection: ConnectionStatus;
   readonly workers: readonly WorkerRecord[];
   readonly theme: Theme;
@@ -63,6 +72,7 @@ export interface WorkspaceChromeProps {
   readonly onClearIsolation: () => void;
   readonly spaces: readonly TaskSpaceSummary[];
   readonly currentSpace: string | null;
+  readonly scopedTasks: readonly SnapshotTaskSummary[];
   readonly matchingCount?: number;
   readonly tasksTruncated?: boolean;
   readonly totalTaskCount: number;
@@ -72,6 +82,8 @@ export interface WorkspaceChromeProps {
 }
 
 export function WorkspaceChrome({
+  client,
+  canInspectWebhooks,
   connection,
   workers,
   theme,
@@ -101,6 +113,7 @@ export function WorkspaceChrome({
   onClearIsolation,
   spaces,
   currentSpace,
+  scopedTasks,
   totalTaskCount,
   matchingCount,
   tasksTruncated,
@@ -119,18 +132,15 @@ export function WorkspaceChrome({
   const workerSlotsActive = projection === "workers";
   const { tasks } = useDispatchFacts();
   const mix = slotMix(workers, tasks);
-  const online = workers.filter(isWorkerOnline);
-  const onlineWorkerCount = online.length;
-  const totalWorkerCount = workers.length;
+  const onlineWorkerCount = workers.filter(isWorkerOnline).length;
+  const workerTotalLabel = `${onlineWorkerCount}/${workers.length}`;
   const pendingWorkerCount = workers.filter((w) => !w.revoked && w.approval === "pending").length;
-  const reported = online.filter((w) => isWorkerSchedulable(w) && w.inventory != null);
-  const occupiedSlotCount = reported.reduce((sum, w) => sum + Math.min(w.activeTasks, w.inventory!.slots), 0);
-  const totalSlotCount = reported.reduce((sum, w) => sum + w.inventory!.slots, 0);
-  const workerTotalLabel = `${onlineWorkerCount}/${totalWorkerCount}`;
-  const slotLabel = reported.length ? `${occupiedSlotCount}/${totalSlotCount} slots occupied` : "Slot capacity unavailable";
+  const slotLabel = mix.slots ? `${mix.occupied}/${mix.slots} slots occupied` : "Slot capacity unavailable";
   const pendingLabel = pendingWorkerCount > 0 ? ` · ${pendingWorkerCount} pending approval` : "";
-  const workerTooltip = `${CONNECTION_LABELS[connection]} · ${onlineWorkerCount}/${totalWorkerCount} Workers online · ${slotLabel}${pendingLabel} · ${mix.label}`;
+  const workerTooltip = `${CONNECTION_LABELS[connection]} · ${workerTotalLabel} Workers online · ${slotLabel}${pendingLabel}${mix.slots ? ` · ${mix.label}` : ""}`;
   const nonHealthy = connection !== "connected";
+  const scope = currentSpace === ALL_TASKS ? "All Tasks"
+    : spaces.find(space => space.id === currentSpace)?.name ?? currentSpace ?? "No Space";
 
   /* Roving tabindex: the selected tab is the only stop; Arrow keys move
      selection and focus together, Home/End jump to either end. */
@@ -220,27 +230,21 @@ export function WorkspaceChrome({
             <span>By Worker</span>
           </button>
         </div>
-        <div className="workspace-bar-right">
-          <button
-            type="button"
-            className="workspace-bar-action fleet-trigger tabular"
-            title={workerTooltip}
-            aria-label={`Workers ${workerTotalLabel} · ${slotLabel}${nonHealthy ? " · Last reported" : ""}`}
-            aria-haspopup="dialog"
-            onClick={onToggleWorkers}
-          >
-            <span className="connection-dot" data-state={nonHealthy ? "unknown" : onlineWorkerCount ? "online" : "offline"} />
-            <Server className="fleet-trigger-icon" size={13} aria-hidden />
-            <span>Workers</span> {workerTotalLabel}{" "}
-            <span className="fleet-occupancy">
-              {reported.length ? (
-                <>
-                  · {occupiedSlotCount}/{totalSlotCount}
-                </>
-              ) : "Slots —"}
-            </span>
-          </button>
-          {!workerSlotsActive && (
+        {!workerSlotsActive && (
+          <div className="workspace-quick" role="group" aria-label="Canvas filters">
+            {QUICK_STATUSES.map(status => {
+              const count = statusCounts[status];
+              const selected = statuses.has(status);
+              const label = TASK_STATUS_META[status].label;
+              return (
+                <button key={status} type="button" className="quick-status" aria-pressed={selected}
+                  aria-label={`${label} ${formatCount(count)}`} disabled={!count && !selected} onClick={() => onToggleStatus(status)}
+                  title={`${selected ? "Remove" : "Add"} ${label} filter`}>
+                  <TaskStatusIcon status={status} size={15} />
+                  {label} <strong>{formatCount(count)}</strong>
+                </button>
+              );
+            })}
             <FilterPopover
               perspective={perspective}
               activeCount={activeCount}
@@ -255,21 +259,43 @@ export function WorkspaceChrome({
               isolated={isolated}
               onClearIsolation={onClearIsolation}
             />
-          )}
-
+          </div>
+        )}
+        <div className="workspace-bar-right">
+          <button
+            type="button"
+            className="workspace-bar-action fleet-trigger tabular"
+            title={workerTooltip}
+            aria-label={`Workers ${workerTotalLabel} · ${slotLabel}${nonHealthy ? " · Last reported" : ""}`}
+            aria-haspopup="dialog"
+            onClick={onToggleWorkers}
+          >
+            <span className="connection-dot" data-state={nonHealthy ? "unknown" : onlineWorkerCount ? "online" : "offline"} />
+            <Server className="fleet-trigger-icon" size={13} aria-hidden />
+            <span>Workers</span> {workerTotalLabel}
+          </button>
+          <TelemetryRibbon
+            mix={mix}
+            tasks={scopedTasks}
+            scope={scope}
+            stale={nonHealthy}
+          />
           <div className="mode-switch" role="group" aria-label="Task list panel">
             <button
               ref={listTriggerRef}
               type="button"
               className="mode-switch-btn mode-switch-list"
-              aria-label="List"
+              aria-label="Search Hub"
+              aria-keyshortcuts="Meta+k Control+k"
+              aria-haspopup="dialog"
               data-active={listOpen}
               aria-pressed={listOpen}
-              title={listOpen ? "Hide Task list panel (⌘K)" : "Show Task list panel (⌘K)"}
+              title={`${listOpen ? "Close task list" : "Search tasks, results, chats and documents"} (${FINDER_SHORTCUT})`}
               onClick={() => listOpen ? closeSurface() : openOverlay("list")}
             >
-              <ListTree size={14} strokeWidth={1.9} aria-hidden="true" />
-              <span>List</span>
+              <Search size={14} strokeWidth={1.9} aria-hidden="true" />
+              <span>Search Hub</span>
+              <Kbd decorative>{FINDER_SHORTCUT}</Kbd>
             </button>
           </div>
 
@@ -308,6 +334,8 @@ export function WorkspaceChrome({
             </button>
           )}
           <RightIsland
+            client={client}
+            onOpenWebhooks={canInspectWebhooks ? () => openOverlay("webhooks") : undefined}
             theme={theme}
             onChangeTheme={onChangeTheme}
             onDisconnect={onDisconnect}
@@ -330,7 +358,6 @@ export function WorkspaceChrome({
           />
         </div>
       </div>
-      <TelemetryRibbon mix={mix} tasks={currentSpace ? tasks.filter(task => task.spaceId === currentSpace) : tasks} />
       {(nonHealthy || spacesError) && (
         <div className="workspace-notices" role="status">
           {nonHealthy && (

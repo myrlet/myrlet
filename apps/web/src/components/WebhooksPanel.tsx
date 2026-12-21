@@ -1,0 +1,111 @@
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { RefreshCw, X } from "lucide-react";
+import type { HubClient } from "../api/client";
+import type { WebhookDeliveryReceipt, WebhookTestResponse } from "../api/types";
+import { HubApiError } from "../api/http";
+import { describeHubError } from "../api/errors";
+import { formatCompactDateTime, formatTimestamp } from "../format";
+import { Dialog } from "../shared/ui/Dialog";
+
+function Outcome({ receipt }: { receipt: WebhookTestResponse }) {
+  const { statusCode, error, latencyMs } = receipt;
+  const delivered = !error && statusCode != null && statusCode >= 200 && statusCode < 300;
+  return <span className="webhook-outcome" data-failed={!delivered || undefined}>
+    {delivered ? "Delivered" : error ?? "Delivery failed"} · {statusCode == null ? "No HTTP response" : `HTTP ${statusCode}`} · {latencyMs} ms
+  </span>;
+}
+
+export function WebhooksPanel({ client, canTest, failSession, onClose, returnFocusRef }: {
+  client: HubClient;
+  canTest: boolean;
+  failSession: (client: HubClient) => void;
+  onClose: () => void;
+  returnFocusRef: RefObject<HTMLButtonElement | null>;
+}) {
+  const [receipts, setReceipts] = useState<WebhookDeliveryReceipt[]>();
+  const [error, setError] = useState("");
+  const [revision, refresh] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [target, setTarget] = useState("");
+  const [sending, setSending] = useState(false);
+  const [test, setTest] = useState<WebhookTestResponse>();
+  const [testError, setTestError] = useState("");
+  const pending = useRef<AbortController | null>(null);
+  const id = target.trim();
+  const valid = /^[a-z0-9][a-z0-9._-]{0,63}$/.test(id);
+  useEffect(() => () => pending.current?.abort(), [client]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setLoading(true);
+    setError("");
+    client.listWebhookDeliveries(signal).then(page => {
+      if (!signal.aborted) setReceipts(page.deliveries);
+    }).catch(cause => {
+      if (signal.aborted) return;
+      if (cause instanceof HubApiError && cause.status === 401) failSession(client);
+      if (cause instanceof HubApiError && cause.status === 403) setReceipts(undefined);
+      setError(describeHubError(cause, "Could not read deliveries."));
+    }).finally(() => { if (!signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [client, failSession, revision]);
+
+  async function sendTest() {
+    if (!valid || !canTest || pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setSending(true);
+    setTest(undefined);
+    setTestError("");
+    try {
+      const receipt = await client.testWebhook(id, controller.signal);
+      if (controller.signal.aborted) return;
+      setTest(receipt);
+      refresh(n => n + 1);
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      if (cause instanceof HubApiError && cause.status === 401) failSession(client);
+      setTestError(cause instanceof HubApiError && cause.status === 404 ? "Webhook ID not configured."
+        : describeHubError(cause, "Could not confirm test delivery."));
+    } finally {
+      pending.current = null;
+      if (!controller.signal.aborted) setSending(false);
+    }
+  }
+  return <Dialog label="Webhooks & deliveries" onClose={onClose} returnFocus={returnFocusRef}>
+    <header className="dialog-header">
+      <div className="dialog-heading">
+        <h2 className="dialog-title">Webhooks &amp; deliveries</h2>
+        <p className="dialog-description">Last 50 deliveries since Hub startup, newest first. Manage endpoints in hub.yaml.</p>
+      </div>
+      <button className="icon-button" aria-label="Refresh deliveries" disabled={loading} onClick={() => refresh(n => n + 1)}><RefreshCw size={15} /></button>
+      <button className="icon-button" aria-label="Close webhooks" onClick={onClose}><X size={16} /></button>
+    </header>
+    <div className="dialog-body webhook-body">
+      {canTest && <div>
+        <label htmlFor="webhook-id">Webhook ID</label>
+        <div className="webhook-test">
+          <input id="webhook-id" className="input mono" list="recent-webhooks" autoComplete="off" value={target} disabled={sending}
+            placeholder="Configured ID" aria-describedby="webhook-hint" onChange={e => { setTarget(e.target.value); setTest(undefined); setTestError(""); }} />
+          <datalist id="recent-webhooks">{[...new Set(receipts?.map(item => item.webhookId))].map(value => <option key={value} value={value} />)}</datalist>
+          <button type="button" className="button" disabled={!valid || sending} onClick={sendTest}>{sending ? "Sending…" : "Send test"}</button>
+        </div>
+        <p className="dialog-description" id="webhook-hint">Sends one webhook.test event, even to a disabled endpoint.</p>
+        {id && !valid && <p role="alert">Use up to 64 lowercase letters, digits, dots, underscores or hyphens. Start with a letter or digit.</p>}
+        {testError && <p role="alert">{testError}</p>}
+        {test && <p role="status">{test.webhookId} · <Outcome receipt={test} /></p>}
+      </div>}
+      <section aria-label="Recent deliveries">
+        <h3>Recent deliveries</h3>
+        {error && <p role="alert">{error}</p>}
+        {loading && <p role="status">Loading deliveries…</p>}
+        {!loading && !error && !receipts?.length && <p className="text-muted">No recent delivery receipts.</p>}
+        {receipts?.map(item => <article key={`${item.webhookId}/${item.eventId}`}>
+          <time title={formatTimestamp(item.timestampMs)}>{formatCompactDateTime(item.timestampMs)}</time>
+          <strong>{item.webhookId}</strong> · <span className="mono" title={item.eventId}>{item.eventType}</span>
+          <div><Outcome receipt={item} /> · {item.attempts} {item.attempts === 1 ? "attempt" : "attempts"}</div>
+        </article>)}
+      </section>
+    </div>
+  </Dialog>;
+}

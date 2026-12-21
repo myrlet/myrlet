@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRef } from "react";
 
@@ -82,12 +82,110 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
       />,
     );
 
-    await waitFor(() => expect(view.getByText("rev 3")).toBeTruthy());
+    await view.findByText("Revision 3");
+    expect(view.getByText("Updated by Admin")).toBeTruthy();
     fireEvent.click(view.getByText("Edit"));
+    expect(view.queryByText("Unsaved changes")).toBeNull();
     fireEvent.change(view.getByLabelText("Edit space:myrlet:board"), { target: { value: "# Updated" } });
+    expect(view.getByText("Unsaved changes")).toBeTruthy();
+    fireEvent.click(view.getByText("Preview"));
+    expect(view.getByText("Unsaved changes")).toBeTruthy();
     fireEvent.click(view.getByText("Save rev 4"));
 
     await waitFor(() => expect(view.getByText(/Revision conflict.*rev 4/i)).toBeTruthy());
+    expect(view.getByText("Unsaved changes")).toBeTruthy();
+    expect(view.getByText("Copy draft")).toBeTruthy();
+  });
+
+  it("guards a dirty Board draft before closing the drawer", async () => {
+    const board: DocumentRecord = {
+      id: "space:myrlet:board", spaceId: "myrlet", markdown: "# Board", revision: 1,
+      updatedBy: { kind: "admin" }, updatedAtMs: 1_700_000_000_000,
+    };
+    const onClose = vi.fn();
+    const client = { getDocument: vi.fn().mockResolvedValue(board) } as unknown as HubClient;
+    const view = render(
+      <DocumentsModal clientRef={{ current: client }} spaceId="myrlet" workers={[]} canManage
+        onClose={onClose} onCopyText={vi.fn()} />,
+    );
+    await view.findByText("Revision 1");
+    fireEvent.click(view.getByText("Edit"));
+    fireEvent.change(view.getByLabelText("Edit space:myrlet:board"), { target: { value: "# Draft" } });
+    fireEvent.click(view.getByRole("button", { name: "Close workbench" }));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(view.getByText("Discard unsaved changes?")).toBeTruthy();
+    fireEvent.click(view.getByRole("button", { name: "Keep editing" }));
+    expect(view.queryByText("Discard unsaved changes?")).toBeNull();
+    fireEvent.click(view.getByRole("button", { name: "Close workbench" }));
+    fireEvent.click(view.getByRole("button", { name: "Discard & close" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("navigates the Board and wide reader using rendered sections and shows the saved author", async () => {
+    const board: DocumentRecord = {
+      id: "space:myrlet:board", spaceId: "myrlet", revision: 5,
+      markdown: "# Board\n\n## Work\n\n> ## Quote\n\n## Checks",
+      updatedBy: { kind: "worker", workerId: "dev" }, updatedAtMs: 0,
+    };
+    const client = { getDocument: vi.fn().mockResolvedValue(board) } as unknown as HubClient;
+    const view = render(<DocumentsModal clientRef={{ current: client }} spaceId="myrlet"
+      workers={[makeWorker("dev", { name: "Studio" })]} canManage={false} onClose={vi.fn()} onCopyText={vi.fn()} />);
+    await view.findByText("Updated by Studio");
+    expect(view.container.querySelector(".docs-meta time")?.getAttribute("title")).toBeTruthy();
+    const drawer = view.getByRole("dialog", { name: "Board & Memory" });
+    for (const scope of ["drawer", "wide"]) {
+      if (scope === "wide") fireEvent.click(view.getByLabelText("Wide reading"));
+      const panel = scope === "wide" ? await view.findByRole("dialog", { name: "Wide reading" }) : drawer;
+      fireEvent.click(await within(panel).findByRole("button", { name: "Document outline" }));
+      const menu = await view.findByRole("menu", { name: "Document outline" });
+      expect(within(menu).getAllByRole("menuitem").map(item => item.textContent))
+        .toEqual(["Top of document", "Work", "Checks"]);
+      const checks = within(panel).getByRole("heading", { name: "Checks" });
+      checks.scrollIntoView = vi.fn();
+      fireEvent.click(within(menu).getByText("Checks"));
+      await waitFor(() => expect(document.activeElement).toBe(checks));
+      expect(checks.scrollIntoView).toHaveBeenCalledWith({ block: "start" });
+    }
+  });
+
+  it("keeps Board reading and editing scroll positions when switching modes", async () => {
+    const board: DocumentRecord = {
+      id: "space:myrlet:board",
+      spaceId: "myrlet",
+      markdown: `# Board\n\n${"Long line\n".repeat(40)}`,
+      revision: 3,
+      updatedBy: { kind: "admin" },
+      updatedAtMs: 1_700_000_000_000,
+    };
+    const client = {
+      getDocument: vi.fn().mockResolvedValue(board),
+      listDocumentRevisions: vi.fn().mockResolvedValue({ revisions: [] }),
+    } as unknown as HubClient;
+    const view = render(
+      <DocumentsModal
+        clientRef={{ current: client }}
+        spaceId="myrlet"
+        workers={[]}
+        canManage
+        onClose={vi.fn()}
+        onCopyText={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(view.container.querySelector(".docs-reader")).toBeTruthy());
+    const reading = view.container.querySelector(".docs-reader") as HTMLDivElement;
+    Object.defineProperty(reading, "scrollTop", { configurable: true, writable: true, value: 240 });
+    fireEvent.scroll(reading);
+    expect(reading.scrollTop).toBe(240);
+    fireEvent.click(view.getByText("Edit"));
+    const editor = await view.findByRole("textbox", { name: "Edit space:myrlet:board" });
+    expect((editor as HTMLTextAreaElement).scrollTop).toBe(240);
+    Object.defineProperty(editor, "scrollTop", { configurable: true, writable: true, value: 140 });
+    fireEvent.scroll(editor);
+    fireEvent.click(view.getByText("Preview"));
+    const preview = view.container.querySelector(".docs-reader") as HTMLDivElement;
+    expect(preview.scrollTop).toBe(140);
+    fireEvent.click(view.getByText("Cancel"));
+    expect(view.container.querySelector(".docs-reader")?.scrollTop).toBe(240);
   });
 
   it("renders Space Chat messages with deliveries, guards @all, and posts with Idempotency-Key", async () => {
@@ -155,6 +253,43 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
       expect.stringMatching(/^web-chat-/),
     ));
     await waitFor(() => expect(view.getByText("appended")).toBeTruthy());
+  });
+
+  it("offers a return-to-latest action when new Space Chat messages arrive off the live edge", async () => {
+    const first: SpaceMessage = {
+      id: "msg-old",
+      spaceId: "myrlet",
+      senderKind: "admin",
+      markdown: "Older message",
+      createdAtMs: 1_700_000_000_000,
+      mentions: [],
+      deliveries: [],
+      inInbox: false,
+      visibility: "space",
+    };
+    const newer = { ...first, id: "msg-new", markdown: "New message", createdAtMs: first.createdAtMs + 1_000 };
+    const client = {
+      listSpaceMessages: vi.fn().mockResolvedValue({ messages: [first], nextCursor: null }),
+    } as unknown as HubClient;
+    let merge: ((rows: SpaceMessage[]) => void) | undefined;
+    function Chat() {
+      const feed = useSpaceFeed(client, "myrlet", true, 0, true);
+      merge = feed.merge;
+      return <SpaceChatWorkbench onCopyText={vi.fn()} clientRef={{ current: client }} spaceId="myrlet" feed={feed}
+        workers={[]} canPost={false} fallbackRef={createRef<HTMLButtonElement>()} onOpenTask={vi.fn()} onClose={vi.fn()} />;
+    }
+    const view = render(<Chat />);
+    await waitFor(() => expect(view.getByText("Older message")).toBeTruthy());
+    const log = view.getByRole("log");
+    Object.defineProperty(log, "scrollHeight", { configurable: true, value: 600 });
+    Object.defineProperty(log, "clientHeight", { configurable: true, value: 200 });
+    Object.defineProperty(log, "scrollTop", { configurable: true, writable: true, value: 0 });
+    fireEvent.scroll(log);
+    act(() => merge?.([first, newer]));
+    await waitFor(() => expect(view.getByRole("button", { name: /1 new message.*Jump to latest/i })).toBeTruthy());
+    fireEvent.click(view.getByRole("button", { name: /Jump to latest/i }));
+    expect(view.queryByRole("button", { name: /Jump to latest/i })).toBeNull();
+    expect(log.scrollTop).toBe(600);
   });
 
   it("renders clickable Decision and Unread Inbox pills on TaskCard", () => {
@@ -279,7 +414,9 @@ it("shows revision changes in one reader and restores only through an explicit r
   fireEvent.click(view.getByText("Restore as draft"));
   expect(putDocument).not.toHaveBeenCalled();
   fireEvent.click(view.getByText("Save rev 4"));
-  await view.findByText("rev 4");
+  expect(view.getByText("Saving…")).toBeTruthy();
+  await view.findByText("Revision 4");
+  expect(view.queryByText("Unsaved changes")).toBeNull();
   expect(putDocument).toHaveBeenCalledWith(current.id, { markdown: prior.markdown, expectedRevision: 3 });
 });
 

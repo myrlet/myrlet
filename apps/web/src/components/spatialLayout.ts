@@ -30,7 +30,7 @@ const ENDED_ROW_GAP = 2;
 export const DEFAULT_STANDALONE_COLUMNS = 3;
 export const MAX_STANDALONE_COLUMNS = 8;
 
-/** Bounds of the independent grid below the workflow zone. */
+/** Bounds of the independent grid beside or below the workflow zone. */
 export interface StandaloneZone {
   readonly x: number;
   readonly y: number;
@@ -258,9 +258,11 @@ export function buildSpatialLayout(
   const maxCols = Math.max(columns, Math.floor((widest + TREE_GAP_X - GROUP_PADDING * 2) / step));
   const limit = Math.min(maxCols, MAX_STANDALONE_COLUMNS);
   const rowStep = ENDED_ROW_HEIGHT + ENDED_ROW_GAP;
-  // Compare real board bounds. Prefer the right-hand summary column when its
-  // width is already covered by a workflow, otherwise allow a row underneath.
-  function candidate(cols: number, beside: boolean, top: ReturnType<typeof packGroups>) {
+  // On short, wide stages, a grid beside the workflow can leave room for a
+  // single row of ended chains below both, without shrinking the live cards.
+  function candidate(cols: number, layout: "stack" | "sideSummaries" | "sideGrid", top: ReturnType<typeof packGroups>) {
+    const sideGrid = layout === "sideGrid";
+    const beside = layout === "sideSummaries";
     const rows = Math.ceil(standalone.length / cols);
     const separate = runs.reduce((sum, run) => sum + Math.ceil(run.length / cols), 0) === rows;
     const used = separate
@@ -269,19 +271,24 @@ export function buildSpatialLayout(
     const gridWidth = used ? used * (NODE_WIDTH + gridGap) - gridGap + GROUP_PADDING * 2 : 0;
     const gridHeight = rows ? STANDALONE_HEADER_HEIGHT + GROUP_PADDING * 1.5 +
       rows * NODE_HEIGHT + (rows - 1) * STANDALONE_GAP_Y : 0;
-    const gridY = top.height ? top.height + ZONE_GAP_Y : 0;
+    const gridX = sideGrid ? top.width + GROUP_GAP_X : 0;
+    const gridY = sideGrid ? GROUP_HEADER_HEIGHT - STANDALONE_HEADER_HEIGHT : top.height ? top.height + ZONE_GAP_Y : 0;
     const summaryX = beside ? gridWidth + GROUP_GAP_X + GROUP_PADDING : GROUP_PADDING;
-    const summaryY = gridY + (beside || !rows ? 0 : gridHeight + ZONE_GAP_Y);
-    const summaryCols = beside ? 1 : Math.min(columns, Math.max(1, Math.ceil(folded.length / 8)));
+    const summaryY = sideGrid ? Math.max(top.height, gridY + gridHeight) + ZONE_GAP_Y
+      : gridY + (beside || !rows ? 0 : gridHeight + ZONE_GAP_Y);
+    const contentWidth = Math.max(top.width, gridX + gridWidth);
+    const columnsBelow = Math.floor((contentWidth - 2 * GROUP_PADDING + GROUP_GAP_X) / (NODE_WIDTH + GROUP_GAP_X));
+    const summaryCols = sideGrid ? Math.max(1, Math.min(folded.length, columnsBelow))
+      : beside ? 1 : Math.min(columns, Math.max(1, Math.ceil(folded.length / 8)));
     const summaryHeight = Math.ceil(folded.length / summaryCols) * rowStep;
     const summaryWidth = summaryX + (summaryCols - 1) * (NODE_WIDTH + GROUP_GAP_X) + NODE_WIDTH + GROUP_PADDING;
-    const width = Math.max(top.width, gridWidth, folded.length ? summaryWidth : 0);
+    const width = Math.max(contentWidth, folded.length ? summaryWidth : 0);
     const height = Math.max(top.height, rows ? gridY + gridHeight : 0, folded.length ? summaryY + summaryHeight : 0);
     const scale = fitScale?.(width, height) ?? 1;
-    return { top, gridWidth, gridHeight, gridY, used, separate, summaryX, summaryY, summaryCols, width, height, scale };
+    return { top, gridX, gridWidth, gridHeight, gridY, used, separate, summaryX, summaryY, summaryCols, width, height, scale };
   }
   const canShare = !!(standalone.length && folded.length);
-  let best = candidate(limit, canShare, packGroups(live, available));
+  let best = candidate(limit, canShare ? "sideSummaries" : "stack", packGroups(live, available));
   if (fitScale) {
     const widths = new Set([available]);
     for (let n = 1; n <= Math.min(live.length, MAX_STANDALONE_COLUMNS); n++) {
@@ -290,8 +297,10 @@ export function buildSpatialLayout(
     for (const width of widths) {
       const top = packGroups(live, width);
       for (let cols = limit; cols >= 1; cols--) {
-        for (const beside of canShare ? [true, false] : [false]) {
-          const next = candidate(cols, beside, top);
+        for (const layout of ["stack", "sideSummaries", "sideGrid"] as const) {
+          if (layout === "sideSummaries" && !canShare) continue;
+          if (layout === "sideGrid" && (!live.length || !standalone.length)) continue;
+          const next = candidate(cols, layout, top);
           // At the Fit ceiling, a taller single column can tie a full row.
           // Separate states only when that does not cost another row.
           const sameFit = next.scale === best.scale && next.gridHeight <= best.gridHeight;
@@ -302,13 +311,13 @@ export function buildSpatialLayout(
   }
   for (const { draft, x, y } of best.top.placed) place(draft, x, y);
   const standaloneZone = standalone.length ? {
-    x: 0, y: best.gridY, width: best.gridWidth, height: best.gridHeight,
+    x: best.gridX, y: best.gridY, width: best.gridWidth, height: best.gridHeight,
     count: standalone.length, counts: countStatuses(standalone),
   } : null;
   let rowY = best.gridY + STANDALONE_HEADER_HEIGHT + GROUP_PADDING / 2;
   for (const run of best.separate ? runs : [standalone]) {
     for (let i = 0; i < run.length; i++) {
-      nodes.push({ task: run[i], x: GROUP_PADDING + (i % best.used) * (NODE_WIDTH + gridGap), y: rowY });
+      nodes.push({ task: run[i], x: best.gridX + GROUP_PADDING + (i % best.used) * (NODE_WIDTH + gridGap), y: rowY });
       if ((i + 1) % best.used === 0 || i + 1 === run.length) rowY += NODE_HEIGHT + STANDALONE_GAP_Y;
     }
   }

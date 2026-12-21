@@ -44,8 +44,8 @@
 }
 .inbox-list, .inbox-reader { overflow: auto; overscroll-behavior: contain; min-width: 0; }
 .inbox-list {
-  padding: var(--space-2);
-  background: var(--bg-canvas);
+  padding: 0;
+  background: var(--bg-surface);
   border-inline-end: 1px solid var(--border-subtle);
 }
 .inbox-list button {
@@ -74,7 +74,7 @@
   display: flex;
   align-items: center;
   grid-column: 1 / -1;
-  gap: 6px;
+  gap: var(--space-2);
   min-width: 0;
   color: var(--text-muted);
   font-size: var(--type-meta);
@@ -107,6 +107,40 @@
 }
 .inbox-bench .bench-nav .inbox-shared { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inbox-bench .bench-nav { min-width: 0; }
+.inbox-triage {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding-inline: var(--surface-inline-inset);
+  border-bottom: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.inbox-triage::-webkit-scrollbar { display: none; }
+.inbox-triage button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--surface-row-height);
+  white-space: nowrap;
+  flex: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--type-fact);
+  cursor: pointer;
+}
+.inbox-triage button:hover,
+.inbox-triage button[aria-pressed="true"] { color: var(--accent); }
+.inbox-triage button[aria-pressed="true"] { border-bottom-color: var(--accent); }
+.inbox-triage button span {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.inbox-triage button[aria-pressed="true"] span { color: currentColor; }
 .inbox-reader {
   --reader-inset: clamp(20px, 3vw, 44px);
   display: flex;
@@ -148,7 +182,7 @@
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
-.inbox-task { color: var(--text-primary); font-size: var(--type-item-title); font-weight: 600; }
+.inbox-task { min-height: var(--control-compact); color: var(--text-primary); font-size: var(--type-item-title); font-weight: 600; }
 .inbox-task svg, .inbox-identity > svg { flex: none; color: var(--text-muted); }
 .inbox-identity { color: var(--text-secondary); font-size: var(--type-fact); grid-column: 1 / -1; }
 .inbox-identity time { margin-inline-start: var(--space-1); white-space: nowrap; }
@@ -158,7 +192,7 @@
 .inbox-details .context-values { margin-top: var(--space-2); }
 .inbox-details .context-values > div { flex-wrap: wrap; }
 .inbox-reader .bench-copy { font-size: var(--type-fact); }
-.inbox-reader .bench-copy[aria-disabled] { color: var(--text-muted); cursor: default; }
+.inbox-reader .bench-copy:disabled { color: var(--text-muted); cursor: default; }
 .inbox-reader .worker-mark { width: 20px; height: 20px; }
 .inbox-reader .result-markdown h1 { font-size: var(--text-xl); }
 .inbox-reader .result-markdown h2 { font-size: var(--type-item-title); margin-top: var(--space-5); }
@@ -224,12 +258,16 @@
 }
 .inbox-decision-textarea {
   width: 100%;
+  height: auto;
+  min-height: 4lh;
+  padding-block: var(--space-2);
   resize: vertical;
   font-size: var(--type-fact);
 }
 .inbox-decision-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--space-2);
 }
 .inbox-decision-answer {
@@ -256,7 +294,7 @@
 .inbox-append-outcome[data-outcome="uncertain"] { color: var(--status-queued-fg); }
 .inbox-reader .result-markdown { line-height: 1.65; }
 .inbox-reader .result-markdown {
-  padding-top: var(--space-5);
+  padding-top: var(--space-3);
   border-top: 1px solid var(--border-subtle);
   overflow-wrap: anywhere;
 }
@@ -269,7 +307,7 @@
   .bench-bar .inbox-back:not([hidden]) { display: inline-flex; }
   .inbox-split[data-reading] .inbox-list,
   .inbox-split:not([data-reading]) .inbox-reader { visibility: hidden; }
-  .inbox-reader { --reader-inset: var(--space-4); }
+  .inbox-reader { --reader-inset: var(--surface-inline-inset); }
   .inbox-reader header { gap: var(--space-2); }
   .inbox-task { grid-column: 1 / -1; }
   .inbox-identity {
@@ -291,25 +329,24 @@
 }
 
 /* Inbox is a message stream with one decision surface, not a stack of cards. */
-.inbox-list { padding: 0; }
-.inbox-list button { border-radius: 0; border-bottom: 1px solid var(--border-subtle); padding-inline-start: 16px; }
-.inbox-list button[data-unread]::before { width: 2px; height: 28px; border-radius: 0; inset: 50% auto auto 0; transform: translateY(-50%); background: var(--accent); }
-.inbox-list button[aria-current] { background: var(--bg-hover); }
+.inbox-list button { border-radius: 0; border-bottom: 1px solid var(--border-subtle); padding-inline: var(--surface-inline-inset); }
+.inbox-list button[data-unread]::before { width: 6px; height: 6px; inset: calc(var(--space-4) + 2px) auto auto 5px; background: var(--accent); }
+.inbox-list button[aria-current] { background: var(--bg-selected); }
+.inbox-list button:focus-visible, .inbox-triage button:focus-visible { outline-offset: -2px; }
 .inbox-decision-panel { border: 0; border-top: 1px solid var(--border-default); border-radius: 0; background: transparent; padding-inline: 0; }
-.inbox-choice-btn { border: 0; border-bottom: 1px solid var(--border-subtle); border-radius: 0; background: transparent; padding-inline: 0; }
-.inbox-choice-btn[data-selected="true"] { border-color: var(--accent); background: transparent; color: var(--accent); }
+.inbox-choice-btn { border: 0; border-bottom: 1px solid var(--border-subtle); border-radius: 0; background: transparent; padding-inline: var(--space-2); overflow-wrap: anywhere; }
+.inbox-choice-btn:hover:enabled { background: var(--bg-hover); }
+.inbox-choice-btn[data-selected="true"] { border-color: var(--accent); background: var(--bg-selected); color: var(--accent); }
 
-.inbox-list button[data-decision="pending"] { box-shadow: inset 2px 0 var(--status-cancelled-fg); }
-.inbox-list button[data-decision="pending"]::before { display: none; }
 .inbox-content .github-ref { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.inbox-list button[data-semantic] { border-inline-start: 2px solid var(--semantic-color, transparent); padding-inline-start: calc(var(--space-5) - 2px); }
+.inbox-list .inbox-state { color: var(--semantic-color); font-weight: 550; }
 .inbox-list button[data-semantic="merged"], .inbox-reader[data-semantic="merged"] { --semantic-color: var(--status-idle-fg); }
 .inbox-list button[data-semantic="blocked"], .inbox-reader[data-semantic="blocked"] { --semantic-color: var(--status-queued-fg); }
 .inbox-list button[data-semantic="decision"], .inbox-reader[data-semantic="decision"] { --semantic-color: var(--status-running-fg); }
 .inbox-list button[data-semantic="failed"], .inbox-reader[data-semantic="failed"] { --semantic-color: var(--status-cancelled-fg); }
-.inbox-reader[data-semantic] { border-inline-start: 2px solid var(--semantic-color); }
+
 .inbox-semantic-label { display: inline-flex; align-items: center; gap: 5px; margin-bottom: 8px; color: var(--semantic-color, transparent); font-size: var(--type-meta); font-weight: 600; }
 .inbox-semantic-label:empty { display: none; }
 .inbox-semantic-label::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.inbox-list button[data-decision="pending"] { background: color-mix(in srgb, var(--status-queued-bg) 55%, transparent); }
+.inbox-list button[data-decision="pending"]:not(:hover, [aria-current]) { background: color-mix(in srgb, var(--status-queued-bg) 55%, transparent); }
 .inbox-list button[data-unread] .inbox-preview { color: var(--text-primary); }

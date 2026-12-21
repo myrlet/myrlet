@@ -43,6 +43,8 @@ const FIT_PAD_BOTTOM = 62;
 const FIT_PAD_LEFT = ATLAS_EDGE_CLEARANCE;
 /** Fit never magnifies past natural size; `0`/`+` remain the way to zoom in. */
 const FIT_MAX_SCALE = 1;
+export const SUMMARY_THRESHOLD = 0.75;
+const READING_SCALE = 0.85;
 /**
  * Fit may go below the manual-zoom floor so every laid-out bound stays visible
  * on a very large fleet. Manual zoom still clamps at `MIN_SCALE`.
@@ -189,9 +191,8 @@ export function standaloneColumnsFor(count: number, width: number): number {
  * filter, scope, or load change. The caller has already laid the standalone
  * grid out for this stage (see `standaloneColumnsFor`).
  *
- * The frame shows every bound even when that requires zooming below the manual
- * floor; readable manual zoom stays the operator's explicit choice. Narrow
- * stages still land on one root card because a whole board there is illegible.
+ * Keep the whole board when it fits legibly. On a larger board favor the
+ * matching work, retaining as much surrounding context as the stage allows.
  */
 export function initialAtlasView(
   width: number,
@@ -199,6 +200,7 @@ export function initialAtlasView(
   bounds: AtlasFramingBounds,
   anchors: readonly AtlasTreeAnchor[],
   positions: ReadonlyMap<string, AtlasPosition>,
+  focus?: AtlasPosition,
 ): AtlasView {
   if (width < NARROW_STAGE_WIDTH) {
     const first = [...anchors].sort((a, b) => a.y - b.y || a.x - b.x)[0];
@@ -210,7 +212,32 @@ export function initialAtlasView(
       return mobileRootFrame(root, width, height);
     }
   }
-  return fitWholeAtlas(width, height, bounds);
+  const fit = fitWholeAtlas(width, height, bounds);
+  const area = atlasFitArea(width, height);
+  // A short graph can use a little more of a wide stage without switching
+  // density. Keep explicit Fit centered and leave the tile layout at 1:1.
+  if (fit.scale >= SUMMARY_THRESHOLD && bounds.height * fit.scale < area.height * 0.62) {
+    const scale = focus && fit.scale === 1 && area.width >= bounds.width * 1.25 ? 1.125 : fit.scale;
+    const inset = focus ? Math.min(56, (area.height - bounds.height * scale) * 0.1) : 0;
+    return {
+      scale,
+      panX: area.padLeft + (area.width - bounds.width * scale) / 2 - bounds.minX * scale,
+      panY: area.padTop + inset - bounds.minY * scale,
+    };
+  }
+  if (!focus || fit.scale >= SUMMARY_THRESHOLD) return fit;
+  const scale = Math.min(READING_SCALE, area.width / NODE_WIDTH, area.height / NODE_HEIGHT);
+  if (scale <= fit.scale) return fit;
+  const view = frameBoundsAtScale(width, height, bounds, scale,
+    area.padLeft, area.padRight, area.padTop, area.padBottom);
+  // Center the anchor on overflowing axes, stopping at the outer board edges.
+  const pan = (origin: number, size: number, extent: number, center: number) =>
+    origin + Math.min(0, Math.max(size - extent * scale, size / 2 - center * scale));
+  return {
+    scale,
+    panX: pan(view.panX, area.width, bounds.width, focus.x - bounds.minX + NODE_WIDTH / 2),
+    panY: pan(view.panY, area.height, bounds.height, focus.y - bounds.minY + NODE_HEIGHT / 2),
+  };
 }
 
 /** Zoom around an arbitrary stage point, keeping that world point fixed. */

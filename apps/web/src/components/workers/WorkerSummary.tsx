@@ -156,6 +156,7 @@ export function WorkerDetailCanvas({
             <WorkerMark id={worker.workerId} label={workerLabel(worker)} osFamily={workerOsFamily(worker)} />
             <h2>{workerLabel(worker)}</h2>
             <WorkerStatusBadge online={worker.online} revoked={worker.revoked} approval={worker.approval} />
+            {worker.draining && <span className="worker-draining-tag">Draining</span>}
             <span className="lane-scope">
               {worker.permissionTier === "owner" ? <Shield size={12} /> : <Terminal size={12} />}{" "}
               {tierLabel(worker.permissionTier)}
