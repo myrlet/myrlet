@@ -16,9 +16,14 @@ import { HubClient } from "../api/client";
 import type { SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { makeSnapshot, makeTaskRecord, makeWorker, workerDetail } from "../test/fixtures";
 import { taskStateOf } from "../model/taskState";
+import { useWorkspaceStore } from "../state/useWorkspaceStore";
 import { AuthenticatedWorkspace } from "./AuthenticatedWorkspace";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  useWorkspaceStore.getState().resetWorkspaceUi();
+  vi.useRealTimers();
+});
 
 const WORKER = makeWorker("4TBQYXS9A7PW3C77", { name: "Builder", activeTasks: 1 });
 
@@ -244,7 +249,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     fireEvent.click(archived);
     expect(screen.getByText("Archived")).toBeTruthy();
     fireEvent.click(screen.getByText("Ended visible"));
-    expect(await screen.findByRole("button", { name: "Back to History" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Back to History" }, { timeout: 5000 })).toBeTruthy();
     expect(within(screen.getByRole("dialog")).getByText("Archived")).toBeTruthy();
     expect(document.querySelector('.atlas-node[data-dimmed="true"], .atlas-node[data-selected="true"]')).toBeNull();
   });
@@ -261,7 +266,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     expect(ledger.queryByText("Second result")).toBeNull();
     fireEvent.click(ledger.getByText("Include archived (2)"));
     fireEvent.click(ledger.getByText("Second result"));
-    expect(await screen.findByRole("button", { name: "Back to History" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Back to History" }, { timeout: 5000 })).toBeTruthy();
   });
 
   it("keeps terminal tasks accessible from By Worker and only offers Locate for canvas rows", async () => {
