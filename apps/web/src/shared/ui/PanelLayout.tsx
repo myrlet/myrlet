@@ -1,3 +1,4 @@
+import "./panel-layout.css";
 import type { ComponentPropsWithRef, ReactNode } from "react";
 import { X } from "lucide-react";
 import { DialogClose } from "./Dialog";

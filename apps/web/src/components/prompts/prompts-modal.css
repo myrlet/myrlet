@@ -1,3 +1,4 @@
+@layer legacy {
 .prompts-modal-count {
   padding: 1px 7px;
   border-radius: var(--radius-md);
@@ -442,4 +443,5 @@
 @media (max-width: 480px), (max-height: 500px) {
   .prompts-confirm { padding: var(--space-3); justify-content: flex-start; }
   .prompts-confirm-actions { flex-wrap: wrap; }
+}
 }

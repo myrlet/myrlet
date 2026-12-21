@@ -1,3 +1,4 @@
+@layer panels {
 .detail-section-head {
   display: flex;
   align-items: center;
@@ -35,3 +36,4 @@
 }
 
 .detail-section-head { justify-content: space-between; flex-wrap: wrap; }
+}

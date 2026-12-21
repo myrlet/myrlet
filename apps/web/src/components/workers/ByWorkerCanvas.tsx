@@ -1,3 +1,4 @@
+import "./lanes.css";
 import { useWorkspaceStore } from "../../state/useWorkspaceStore";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, ChevronDown, ChevronRight, Layers } from "lucide-react";
@@ -41,7 +42,7 @@ function LaneTask({
   return (
     <div
       ref={observeCard}
-      className="slot-task-card worker-card relative flex cursor-pointer overflow-hidden rounded-card"
+      className="slot-task-card worker-card"
       style={{ minHeight: isTaskTerminal(task) ? NODE_HEIGHT_COMPACT : NODE_HEIGHT }}
       data-task-id={task.id}
       data-status={task.status}
@@ -120,7 +121,7 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
 
   return (
     <section
-      className="worker-slots-view flex h-full min-h-0 w-full flex-col bg-canvas"
+      className="worker-slots-view"
       aria-label="By Worker"
       data-staging-empty={!staging.length || undefined}
     >

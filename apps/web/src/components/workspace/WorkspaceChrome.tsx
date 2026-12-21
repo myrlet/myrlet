@@ -1,5 +1,6 @@
 /** Workspace navigation chrome: one navigation row with brand, Space scope, projection switcher, filters, fleet, List, and Settings. */
 
+import { IconButton } from "../../shared/ui/Button";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
 import { BookOpen, CircleAlert, GitBranch, Inbox, Layers, MessageSquare, Search, Server, WifiOff } from "lucide-react";
 import { useRef } from "react";
@@ -300,38 +301,36 @@ export function WorkspaceChrome({
           </div>
 
           {chatTriggerRef && (
-            <button
-              type="button"
+            <IconButton
               ref={chatTriggerRef}
-              className="icon-button drawer-trigger"
+              className="drawer-trigger"
               title="Space Chat"
-              aria-label="Space Chat"
+              label="Space Chat"
               aria-haspopup="dialog"
               aria-expanded={panel === "chat"} onClick={() => panel === "chat" ? closeSurface() : openOverlay("chat")}
             >
               <MessageSquare size={15} strokeWidth={1.8} aria-hidden />
-            </button>
+            </IconButton>
           )}
           {docsTriggerRef && (
-            <button
-              type="button"
+            <IconButton
               ref={docsTriggerRef}
-              className="icon-button drawer-trigger"
+              className="drawer-trigger"
               title="Board & Memory"
-              aria-label="Board and Memory"
+              label="Board and Memory"
               aria-haspopup="dialog"
               aria-expanded={panel === "documents"} onClick={() => panel === "documents" ? closeSurface() : openOverlay("documents")}
             >
               <BookOpen size={15} strokeWidth={1.8} aria-hidden />
-            </button>
+            </IconButton>
           )}
           {inboxTriggerRef && (
-            <button type="button" ref={inboxTriggerRef} className="icon-button inbox-trigger"
-              title={hasUnread ? "Inbox · Unread messages" : "Inbox"} aria-label="Inbox"
+            <IconButton ref={inboxTriggerRef} className="inbox-trigger"
+              title={hasUnread ? "Inbox · Unread messages" : "Inbox"} label="Inbox"
               aria-description={hasUnread ? "Unread messages" : undefined} aria-haspopup="dialog"
               data-unread={hasUnread || undefined} aria-expanded={panel === "inbox"} onClick={() => panel === "inbox" ? closeSurface() : openOverlay("inbox")}>
               <Inbox size={16} strokeWidth={1.8} aria-hidden />
-            </button>
+            </IconButton>
           )}
           <RightIsland
             client={client}

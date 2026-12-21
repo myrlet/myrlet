@@ -1,21 +1,17 @@
-/* JSON Viewer */
-.json-viewer,
-.json-view {
-  margin: 0;
-  padding: var(--space-3) 14px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--bg-well);
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: 1.55;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  tab-size: 2;
+@layer panels {
+.detail-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
 }
 
+.prompt-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
 /* A key is a name, never a wrapping word: it keeps its intrinsic width and the
    value beside it takes the wrap. Indices are positions and behave the same. */
 .json-key,
@@ -124,4 +120,5 @@
 .json-fold-summary {
   color: var(--text-muted);
   font-style: italic;
+}
 }

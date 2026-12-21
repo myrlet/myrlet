@@ -151,7 +151,7 @@ export function WorkerDetailCanvas({
 
   return (
     <article className="worker-detail" aria-label={`${workerLabel(worker)} details`}>
-      <header className="fleet-identity flex flex-wrap items-center justify-between gap-2">
+      <header className="fleet-identity">
         <div>
           <div className="fleet-name">
             <WorkerMark id={worker.workerId} label={workerLabel(worker)} osFamily={workerOsFamily(worker)} />
@@ -290,14 +290,12 @@ export function WorkerDetailCanvas({
           <Button size="sm" disabled={busy} onClick={cancel}>
             Cancel
           </Button>
-          <button
-            type="button"
-            className={`button button-sm ${pending === "revoke" ? "button-danger" : "button-primary"}`}
+          <Button size="sm" variant={pending === "revoke" ? "danger" : "primary"}
             disabled={busy}
             onClick={() => void (pending === "rotate" ? rotate() : revoke())}
           >
             {pending === "revoke" ? "Confirm revoke" : "Confirm rotate"}
-          </button>
+          </Button>
         </div>
       ) : null}
 
@@ -345,7 +343,7 @@ export function WorkerDetailCanvas({
       </section>
       <WorkerMetricsSection worker={worker} online={online} />
 
-      <div className="fleet-lower grid gap-5">
+      <div className="fleet-lower">
         <section className="fleet-executions" aria-label="Occupied slots">
           <header className="worker-section-head">
             <span className="worker-section-title">Occupied slots</span>

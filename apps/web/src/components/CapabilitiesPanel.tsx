@@ -1,3 +1,4 @@
+import "../shared/ui/settings-dialog.css";
 /**
  * Admin Capabilities settings page (a modal over the workspace).
  *

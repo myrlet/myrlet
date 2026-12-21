@@ -1,3 +1,4 @@
+import "./inbox.css";
 import { Button } from "../shared/ui/Button";
 import { MasterDetail } from "../shared/ui/PanelLayout";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";

@@ -1,3 +1,4 @@
+import "./prompts-modal.css";
 /**
  * Scoped Prompts modal.
  *

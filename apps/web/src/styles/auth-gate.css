@@ -1,3 +1,4 @@
+@layer legacy {
 /* ===================================================================== */
 /* 5. Auth Gate                                                          */
 /* ===================================================================== */
@@ -191,4 +192,5 @@
   .auth-canvas { padding-block: var(--space-2); }
   .auth-card { gap: var(--space-3); padding-block: var(--space-4); }
   .auth-form { gap: var(--space-2); }
+}
 }

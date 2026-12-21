@@ -20,7 +20,7 @@ export function WorkbenchShell({ label, className = "", header, actions, childre
     <Dialog
       label={label}
       workbench
-      className={`bench flex flex-col overflow-clip bg-surface text-ink ${className}`}
+      className={`bench overflow-clip ${className}`}
       onClose={onClose}
       returnFocus={fallbackRef}
       onKeyDown={(event) => {

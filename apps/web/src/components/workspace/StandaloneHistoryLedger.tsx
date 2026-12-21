@@ -5,6 +5,7 @@
  * tasks grouped in their own disclosure. Archive-only spaces start expanded.
  */
 
+import { IconButton } from "../../shared/ui/Button";
 import { WorkerMark } from "../workers/WorkerMark";
 import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
 import { ArchiveToggle } from "./ArchiveToggle";
@@ -226,8 +227,8 @@ export function StandaloneHistoryLedger({
                       searchTrigger.current?.focus({ preventScroll: true });
                     }
                   }} />}
-                <button type="button" ref={searchTrigger} className="icon-button" aria-label={searchOpen ? "Close history search" : "Search history"} aria-expanded={searchOpen}
-                  onClick={() => { setSearchOpen(!searchOpen); setQuery(""); }}>{searchOpen ? <X size={14} /> : <Search size={14} />}</button>
+                <IconButton ref={searchTrigger}  label={searchOpen ? "Close history search" : "Search history"} aria-expanded={searchOpen}
+                  onClick={() => { setSearchOpen(!searchOpen); setQuery(""); }}>{searchOpen ? <X size={14} /> : <Search size={14} />}</IconButton>
               </div>
               <div className="history-ledger-body" ref={scrollRef}>
                 <div className="history-ledger-columns" aria-hidden="true">

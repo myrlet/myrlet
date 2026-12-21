@@ -1,3 +1,4 @@
+import { IconButton } from "../../shared/ui/Button";
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { Copy, Download, File, FileCode2, FileImage, FileText } from "lucide-react";
@@ -169,14 +170,13 @@ export function ResultAndArtifacts({
             {links.map((link) => (
               <li key={link.id} data-source-round={link.sourceRoundNumber}>
                 <OutputLink link={link} />
-                <button
-                  className="icon-button"
+                <IconButton
                   title="Copy URL"
-                  aria-label={`Copy URL for ${link.fullLabel}`}
+                  label={`Copy URL for ${link.fullLabel}`}
                   onClick={() => onCopyText?.("URL", link.url)}
                 >
                   <Copy size={13} />
-                </button>
+                </IconButton>
               </li>
             ))}
           </ul>

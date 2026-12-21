@@ -40,21 +40,10 @@
 }
 
 .settings-popover {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  z-index: var(--z-chrome);
-  display: flex;
-  flex-direction: column;
   gap: 2px;
   width: min(248px, calc(100vw - var(--space-6)));
-  padding: var(--space-2);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  background: var(--bg-raised);
-  box-shadow: var(--shadow-popover);
   transform-origin: top right;
-  animation: popover-enter 150ms var(--ease-out);
+  backdrop-filter: blur(18px) saturate(130%);
 }
 
 .settings-section-label {
@@ -160,53 +149,6 @@
   color: var(--status-cancelled-fg);
 }
 
-.mode-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex: none;
-  padding: 2px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--bg-well);
-}
-
-.mode-switch-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  transition: var(--transition-colors);
-}
-
-.mode-switch-btn:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.mode-switch-btn[data-active="true"] {
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  box-shadow: var(--shadow-card);
-}
-
-.mode-switch-btn[data-active="true"] svg {
-  color: var(--accent);
-}
-
-.mode-switch-btn svg {
-  flex: none;
-}
-
 /* Appearance segment (System | Light | Dark) — shared by the Settings
    popover and the Auth gate top bar. */
 .theme-segment {
@@ -255,3 +197,72 @@
 [data-theme="light"] .settings-popover .theme-segment { background: var(--bg-canvas); border-color: var(--border-subtle); }
 [data-theme="light"] .settings-popover .theme-segment-btn[data-active="true"] { background: var(--bg-surface); border-color: var(--border-subtle); box-shadow: none; }
 .settings-environment { border-top: 1px solid var(--border-subtle); padding: var(--space-2) var(--space-2) var(--space-1); color: var(--text-muted); font-size: var(--type-meta); }
+
+.island-tokens {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.island-token {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 24px;
+  padding: 0 var(--space-1) 0 var(--space-2);
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--bg-well);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.island-token svg {
+  flex: none;
+}
+
+.island-token-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.island-token-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.island-token-clear:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.inbox-trigger {
+  position: relative;
+  color: var(--text-secondary);
+  width: 30px;
+  height: 30px;
+}
+.inbox-trigger[data-unread]::after {
+  content: "";
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  inset: 5px 4px auto auto;
+  box-shadow: 0 0 0 2px var(--bg-surface);
+}

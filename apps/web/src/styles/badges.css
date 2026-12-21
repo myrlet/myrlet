@@ -202,3 +202,159 @@
 .task-card-status[data-status="closing"] { color: var(--status-closing-fg); }
 .task-card-status[data-status="finished"] { color: var(--status-finished-fg); }
 .task-card-status[data-status="failed"], .task-card-status[data-status="cancelled"] { color: var(--status-cancelled-fg); }
+
+/* Codex includes extra whitespace inside the SVG viewBox. Match the ink
+   without shifting the shared center or changing the surrounding layout. */
+.worker-brand-mark, .worker-harness-mark { display: block; flex: none; }
+.worker-brand-mark[data-kind="codex"] { scale: 1.16; }
+.model-glyph > svg { width: 100%; height: 100%; }
+
+/* The monochrome silhouette takes its ink from the active theme. */
+.pi-brand-mark {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-color: var(--text-secondary);
+  mask: url("../assets/harness-icons/pi.svg") center / contain no-repeat;
+}
+
+@media (forced-colors: active) {
+  .pi-brand-mark {
+    forced-color-adjust: none;
+    background-color: CanvasText;
+  }
+}
+
+.worker-harness-pill-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+.worker-harness-pill-icon .worker-brand-mark,
+.worker-harness-pill-icon .worker-harness-mark {
+  width: 12px;
+  height: 12px;
+}
+.slot-harness-glyph {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.slot-harness-glyph .worker-brand-mark,
+.slot-harness-glyph .worker-harness-mark {
+  width: 14px;
+  height: 14px;
+}
+/* Worker identity remains separate from the connection dot and Harness. */
+.worker-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 19px;
+  height: 18px;
+  border-radius: 28%;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.worker-mark[data-initials]::before {
+  content: attr(data-initials);
+  font: 650 9px/1 var(--font-sans);
+  letter-spacing: -.04em;
+}
+.worker-mark svg { display: block; width: 13px; height: 13px; }
+.fleet-name .worker-mark[data-initials]::before, .context-identity > .worker-mark[data-initials]::before { font-size: 11px; }
+.fleet-name .worker-mark svg, .context-identity > .worker-mark svg { width: 16px; height: 16px; }
+.worker-mark[data-ink="0"] { color: light-dark(#495abe, #a4b2ff); }
+.worker-mark[data-ink="1"] { color: light-dark(#16736c, #7bcfc0); }
+.worker-mark[data-ink="2"] { color: light-dark(#8854a4, #cba4eb); }
+.worker-mark[data-ink="3"] { color: light-dark(#905837, #edb688); }
+.worker-mark[data-ink="4"] { color: light-dark(#246b9a, #82c4ed); }
+.worker-mark[data-ink="5"] { color: light-dark(#ac4967, #f0a1ba); }
+.fleet-name .worker-mark, .context-identity > .worker-mark { width: 24px; height: 24px; }
+.fleet-row .worker-mark + strong { margin-inline-end: auto; }
+
+/* Monochrome masks from @lobehub/icons-static-svg 1.107.0 (public/licenses/lobe-icons.txt). */
+.model-glyph {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--text-secondary);
+}
+.model-glyph[data-family] { background: currentColor; mask: var(--model-mark) center / contain no-repeat; }
+.model-glyph[data-family="deepseek"] { --model-mark: url('../assets/model-icons/deepseek.svg'); color: light-dark(#3868dc, #82a8ff); }
+.model-glyph[data-family="claude"] { --model-mark: url('../assets/model-icons/claude.svg'); color: light-dark(#b35630, #e99365); }
+.model-glyph[data-family="openai"] { --model-mark: url('../assets/model-icons/openai.svg'); }
+.model-glyph[data-family="gemini"] { --model-mark: url('../assets/model-icons/gemini.svg'); color: var(--status-dispatched-fg); }
+.model-glyph[data-family="qwen"] { --model-mark: url('../assets/model-icons/qwen.svg'); color: var(--status-draft-fg); }
+.model-glyph[data-family="kimi"] { --model-mark: url('../assets/model-icons/kimi.svg'); }
+.model-glyph[data-family="minimax"] { --model-mark: url('../assets/model-icons/minimax.svg'); }
+.model-glyph[data-family="zai"] { --model-mark: url('../assets/model-icons/zai.svg'); }
+.model-glyph[data-family="grok"] { --model-mark: url('../assets/model-icons/grok.svg'); }
+@media (forced-colors: active) {
+  .model-glyph[data-family] { forced-color-adjust: none; background: CanvasText; }
+}
+.backend-model { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
+.context-engine .model-glyph, .claim-model .model-glyph { width: 14px; height: 14px; }
+.claim-model { min-width: 0; max-width: 100%; }
+.inbox-decision-pill {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  font-weight: 600;
+  background: var(--bg-well);
+  color: var(--text-secondary);
+}
+.inbox-decision-pill[data-state="pending"] {
+  background: var(--status-queued-bg, var(--bg-well));
+  color: var(--status-queued-fg);
+}
+.inbox-decision-pill[data-state="answered"] {
+  color: var(--status-online-fg);
+}
+.triage-handle {
+  color: var(--text-primary);
+  font-weight: 550;
+}
+
+/* ---------------- TaskCard Clickable Inbox Pills ----------------------- */
+
+.inbox-card-action {
+  position: relative;
+  z-index: 2;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+.inbox-card-action:hover {
+  filter: brightness(0.95);
+}
+.inbox-card-action:active {
+  transform: scale(0.97);
+}
+
+.inbox-unread-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  background: var(--bg-selected);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  flex: none;
+}
+
+:is(.resource-reading, .fleet-water span, .lane-resource)[data-level="warning"] { --level-color: var(--status-queued-fg); }
+:is(.resource-reading, .fleet-water span, .lane-resource)[data-level="critical"] { --level-color: var(--status-cancelled-fg); }

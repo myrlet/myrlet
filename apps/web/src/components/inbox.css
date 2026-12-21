@@ -1,22 +1,9 @@
-.inbox-trigger {
-  position: relative;
-  color: var(--text-secondary);
-  width: 30px;
-  height: 30px;
+@layer surfaces {
+.inbox-task-filter-chip {
+  max-width: 220px;
+  cursor: pointer;
 }
-.inbox-trigger[data-unread]::after,
-.inbox-list button[data-unread]::before {
-  content: "";
-  position: absolute;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-.inbox-trigger[data-unread]::after {
-  inset: 5px 4px auto auto;
-  box-shadow: 0 0 0 2px var(--bg-surface);
-}
+
 .inbox-bench { max-width: 1080px; max-height: 820px; }
 .inbox-bench .bench-bar { grid-template-columns: 1fr auto; }
 .inbox-bench .bench-nav { font-size: var(--type-fact); }
@@ -58,7 +45,7 @@
   cursor: pointer;
   transition: var(--transition-control);
 }
-.inbox-list button[data-unread]::before { inset: calc(var(--space-4) + 2px) auto auto 5px; }
+.inbox-list button[data-unread]::before { content: ""; position: absolute; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); inset: calc(var(--space-4) + 2px) auto auto 5px; }
 .inbox-list button:hover { background: var(--bg-hover); }
 .inbox-list button[aria-current] { background: var(--bg-selected); }
 .inbox-sender { font-weight: 500; }
@@ -185,22 +172,6 @@
 .inbox-reader .worker-mark { width: 20px; height: 20px; }
 .inbox-reader .result-markdown h1 { font-size: var(--text-xl); }
 .inbox-reader .result-markdown h2 { font-size: var(--type-item-title); margin-top: var(--space-5); }
-.inbox-decision-pill {
-  flex: none;
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  font-size: 10px;
-  font-weight: 600;
-  background: var(--bg-well);
-  color: var(--text-secondary);
-}
-.inbox-decision-pill[data-state="pending"] {
-  background: var(--status-queued-bg, var(--bg-well));
-  color: var(--status-queued-fg);
-}
-.inbox-decision-pill[data-state="answered"] {
-  color: var(--status-online-fg);
-}
 .inbox-decision-panel {
   margin-top: var(--space-5);
   padding-block: var(--space-4);
@@ -308,3 +279,4 @@
 .inbox-semantic-label::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .inbox-list button[data-decision="pending"]:not(:hover, [aria-current]) { background: color-mix(in srgb, var(--status-queued-bg) 55%, transparent); }
 .inbox-list button[data-unread] .inbox-preview { color: var(--text-primary); }
+}

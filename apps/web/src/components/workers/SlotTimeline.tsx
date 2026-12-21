@@ -1,3 +1,4 @@
+import "./timeline.css";
 import { EmptyState } from "../../shared/ui/EmptyState";
 import { useLayoutEffect, useRef, useState } from "react";
 import { TimelinePlot } from "./TimelinePlot";

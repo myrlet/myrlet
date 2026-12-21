@@ -4,8 +4,7 @@
  * One semantic contract, three resolved modes:
  *   System (prefers-color-scheme, zero flash) · Light · Dark
  *
- * `data-theme="light" | "dark"` is written by useAppearance; before hydration
- * the media query supplies the dark palette. Every status colour pairs with
+ * `theme-init.js` sets `data-theme` before paint. `useAppearance` tracks changes. Every status colour pairs with
  * explicit text and a shape glyph, so colour alone never carries meaning.
  */
 
@@ -67,8 +66,6 @@
 
   /* Layout ------------------------------------------------------------ */
   --view-header-height: 52px;
-  --filter-bar-height: 44px;
-  --atlas-toolbar-height: 38px;
   --status-bar-height: 26px;
   --control-compact: 28px;
   --control-default: 32px;
@@ -86,9 +83,7 @@
   --usage-cache-read: #16adba;
   --usage-input: #508df3;
   --usage-output: #696edc;
-  --usage-cache-write: #d89336;
-  --usage-reasoning: #627799;
-  --held-track: #505a6e;
+
   --z-canvas: 1;
   --z-chrome: 20;
   --z-workbench: 40;
@@ -97,7 +92,8 @@
 
   /* Theme-invariant aliases (resolve against the active palette). ----- */
   --atlas-edge-dependency: #5a6678;
-  --atlas-running-blue: var(--status-dispatched-fg);
+  --atlas-running-blue: var(--status-running-fg);
+  --status-failed-fg: var(--status-cancelled-fg);
 }
 
 /* ===================================================================== */
@@ -126,46 +122,40 @@
   --shadow-overlay: 0 16px 40px rgba(17, 24, 39, 0.16);
   --shadow-popover: 0 8px 24px rgba(17, 24, 39, 0.12);
   --shadow-card: 0 1px 2px rgba(17, 24, 39, 0.04);
-  --atlas-card-shadow: 0 1px 1px rgba(17, 24, 39, 0.05), 0 3px 8px -4px rgba(17, 24, 39, 0.12),
-    0 10px 24px -18px rgba(17, 24, 39, 0.35);
 
   /* Atlas */
   --atlas-held-ink: color-mix(in srgb, var(--atlas-queued-amber) 80%, var(--status-held-fg));
-  --atlas-running-blue-soft: color-mix(in srgb, var(--status-dispatched-fg) 9%, transparent);
-  --atlas-running-blue-border: color-mix(in srgb, var(--status-dispatched-fg) 40%, transparent);
-  --atlas-running-blue-glow: 0 0 0 1px color-mix(in srgb, var(--status-dispatched-fg) 10%, transparent), 0 8px 24px -10px color-mix(in srgb, var(--status-dispatched-fg) 28%, transparent);
-  --atlas-queued-amber: #b45309; --atlas-queued-amber-soft: rgba(217, 119, 6, 0.07);
+
+  --atlas-queued-amber: #b45309;
   --atlas-queued-amber-border: rgba(217, 119, 6, 0.36);
-  --atlas-hatch-stripe: rgba(17, 24, 39, 0.06); --atlas-held-border: #9aa4b4;
 
   /* Task status: draft */
-  --status-draft-fg: #5b4b9e; --status-draft-bg: #f1eefb; --status-draft-border: #d9d1f0;
+  --status-draft-fg: #5b4b9e;
 
   /* Task status: held */
-  --status-held-fg: #4b5563; --status-held-bg: #f2f4f7; --status-held-border: #dde2e9;
+  --status-held-fg: #4b5563; --status-held-bg: #f2f4f7;
 
   /* Task status: queued */
   --status-queued-fg: #7a5a13; --status-queued-bg: #fff7e6; --status-queued-border: #edd9a8;
 
   /* Task status: starting */
-  --status-starting-fg: #3f5b8c; --status-starting-bg: #eef3fb; --status-starting-border: #d2dff0;
+  --status-starting-fg: #3f5b8c;
 
   /* Task status: running */
-  --status-running-fg: #125dd7; --status-running-bg: #eaf2fb;
+  --status-running-fg: #125dd7;
   --status-running-border: #c9ddf2;
 
   /* Task status: idle — availability between Rounds, not completion. */
-  --status-idle-fg: #3d6a62; --status-idle-bg: #e9f4f1; --status-idle-border: #c6e2db;
+  --status-idle-fg: #3d6a62; --status-idle-bg: #e9f4f1;
 
   /* Task status: closing — draining accepted work. */
-  --status-closing-fg: #7a5a13; --status-closing-bg: #fdf6e8; --status-closing-border: #efd9a2;
+  --status-closing-fg: #7a5a13;
 
   /* Task status: finished */
-  --status-finished-fg: #4b5563; --status-finished-bg: #f2f4f7; --status-finished-border: #dde2e9;
+  --status-finished-fg: #4b5563;
 
   /* Task status: dispatched is the retired alias for the running tone. */
-  --status-dispatched-fg: var(--status-running-fg); --status-dispatched-bg: var(--status-running-bg);
-  --status-dispatched-border: var(--status-running-border);
+  --status-dispatched-fg: var(--status-running-fg);
 
   /* Task status: cancelled */
   --status-cancelled-fg: #9a3f2e; --status-cancelled-bg: #fcede9;
@@ -179,68 +169,11 @@
 }
 
 /* ===================================================================== */
-/* Dark — machined dark. The media query covers System before hydration. */
-/* Group order and token set mirror Light exactly.                       */
-/* ===================================================================== */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-
-    --bench-raised: #13151a; --card-line: #3a3d45; --bg-canvas: #0b0c0e; --bg-surface: #13151a; --task-surface: #13151a; --bg-well: #20252f; --bg-hover: #272e39;
-    --bg-active: #1d232e; --bg-selected: #142743; --bg-overlay: rgba(0, 0, 0, 0.50); --bg-raised: #242a35; --selection-ring: #669fe8;
-
-    --border-subtle: #232936; --border-default: #2c3443; --border-strong: #3c4658;
-
-    --text-primary: #edf0f5; --text-secondary: #98a2b3; --text-muted: #929daf;
-
-    --accent: #72adff; --accent-hover: #98c6ff; --accent-fg: #0b0d11; --accent-soft: #142743;
-    --control-primary-bg: #edf0f5; --control-primary-bg-hover: #ffffff;
-    --control-primary-fg: #0b0d11; --focus-ring: #72adff;
-
-    --shadow-overlay: 0 18px 44px rgba(0, 0, 0, 0.62);
-    --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.5); --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
-    --atlas-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.34), 0 6px 16px -10px rgba(0, 0, 0, 0.5);
-
-    --atlas-running-blue-soft: color-mix(in srgb, var(--status-dispatched-fg) 13%, transparent);
-    --atlas-running-blue-border: color-mix(in srgb, var(--status-dispatched-fg) 45%, transparent);
-    --atlas-running-blue-glow: 0 0 0 1px color-mix(in srgb, var(--status-dispatched-fg) 14%, transparent), 0 10px 28px -10px color-mix(in srgb, var(--status-dispatched-fg) 34%, transparent);
-    --atlas-queued-amber: #f59e0b; --atlas-queued-amber-soft: rgba(245, 158, 11, 0.09);
-    --atlas-queued-amber-border: rgba(245, 158, 11, 0.42);
-    --atlas-hatch-stripe: rgba(255, 255, 255, 0.08); --atlas-held-border: #64748b;
-    --atlas-edge-dependency: #a8b3c4;
-
-    --status-draft-fg: #b7a9f0; --status-draft-bg: #1a1730; --status-draft-border: #383060;
-    --status-held-fg: #aeb8c6; --status-held-bg: #171b23; --status-held-border: #2b3342;
-
-    --status-queued-fg: #e4b85e; --status-queued-bg: #2a2313; --status-queued-border: #4a3e1f;
-
-    --status-dispatched-fg: #72adff; --status-dispatched-bg: #12202f;
-    --status-dispatched-border: #24425f;
-
-    --status-starting-fg: #93a9d6; --status-starting-bg: #141b28; --status-starting-border: #26374f;
-    --status-running-fg: #72adff; --status-running-bg: #12202f; --status-running-border: #24425f;
-    --status-idle-fg: #7fbfae; --status-idle-bg: #11201d; --status-idle-border: #214238;
-    --status-closing-fg: #e4b85e; --status-closing-bg: #211c10; --status-closing-border: #453a1c;
-    --status-dispatched-fg: var(--status-running-fg); --status-dispatched-bg: var(--status-running-bg);
-    --status-dispatched-border: var(--status-running-border);
-
-    --status-finished-fg: #aeb8c6; --status-finished-bg: #171b23; --status-finished-border: #2b3342;
-
-    --status-cancelled-fg: #f0907e; --status-cancelled-bg: #2a1815;
-    --status-cancelled-border: #4e2b24;
-
-    --status-online-fg: #6fd3b5; --status-online-bg: #0f2420; --status-online-border: #1e4a3e;
-    --status-offline-fg: #98a2b3; --status-offline-bg: #171b23; --status-offline-border: #2b3342;
-    --status-revoked-fg: #f0907e; --status-revoked-bg: #2a1815; --status-revoked-border: #4e2b24;
-    --status-pending-fg: #e8c069; --status-pending-bg: #2a2314; --status-pending-border: #4e412a;
-  }
-}
-
-/* Explicit Dark override, independent of the OS preference. */
+/* theme-init.js sets the resolved theme before first paint. */
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --bench-raised: #13151a; --card-line: #3a3d45; --bg-canvas: #0b0c0e; --bg-surface: #13151a; --task-surface: #13151a; --bg-well: #20252f; --bg-hover: #272e39;
+  --bench-raised: #13151a; --card-line: #3a3d45; --bg-canvas: #0b0c0e; --bg-surface: #13151a; --task-surface: #1a1e27; --bg-well: #20252f; --bg-hover: #272e39;
   --bg-active: #1d232e; --bg-selected: #142743; --bg-overlay: rgba(0, 0, 0, 0.50); --bg-raised: #242a35; --selection-ring: #669fe8;
 
   --border-subtle: #232936; --border-default: #2c3443; --border-strong: #3c4658;
@@ -253,33 +186,24 @@
 
   --shadow-overlay: 0 18px 44px rgba(0, 0, 0, 0.62);
   --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.5); --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --atlas-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.34), 0 6px 16px -10px rgba(0, 0, 0, 0.5);
 
-  --atlas-running-blue-soft: color-mix(in srgb, var(--status-dispatched-fg) 13%, transparent);
-  --atlas-running-blue-border: color-mix(in srgb, var(--status-dispatched-fg) 45%, transparent);
-  --atlas-running-blue-glow: 0 0 0 1px color-mix(in srgb, var(--status-dispatched-fg) 14%, transparent), 0 10px 28px -10px color-mix(in srgb, var(--status-dispatched-fg) 34%, transparent);
-  --atlas-queued-amber: #f59e0b; --atlas-queued-amber-soft: rgba(245, 158, 11, 0.09);
+  --atlas-queued-amber: #f59e0b;
   --atlas-edge-dependency: #a8b3c4;
   --atlas-queued-amber-border: rgba(245, 158, 11, 0.42);
-  --atlas-hatch-stripe: rgba(255, 255, 255, 0.08); --atlas-held-border: #64748b;
 
-  --status-draft-fg: #b7a9f0; --status-draft-bg: #1a1730; --status-draft-border: #383060;
+  --status-draft-fg: #b7a9f0;
 
-  --status-held-fg: #aeb8c6; --status-held-bg: #171b23; --status-held-border: #2b3342;
+  --status-held-fg: #aeb8c6; --status-held-bg: #171b23;
 
   --status-queued-fg: #e4b85e; --status-queued-bg: #2a2313; --status-queued-border: #4a3e1f;
 
-  --status-dispatched-fg: #72adff; --status-dispatched-bg: #12202f;
-  --status-dispatched-border: #24425f;
+  --status-starting-fg: #93a9d6;
+  --status-running-fg: #72adff; --status-running-border: #24425f;
+  --status-idle-fg: #7fbfae; --status-idle-bg: #11201d;
+  --status-closing-fg: #e4b85e;
+  --status-dispatched-fg: var(--status-running-fg);
 
-  --status-starting-fg: #93a9d6; --status-starting-bg: #141b28; --status-starting-border: #26374f;
-  --status-running-fg: #72adff; --status-running-bg: #12202f; --status-running-border: #24425f;
-  --status-idle-fg: #7fbfae; --status-idle-bg: #11201d; --status-idle-border: #214238;
-  --status-closing-fg: #e4b85e; --status-closing-bg: #211c10; --status-closing-border: #453a1c;
-  --status-dispatched-fg: var(--status-running-fg); --status-dispatched-bg: var(--status-running-bg);
-  --status-dispatched-border: var(--status-running-border);
-
-  --status-finished-fg: #aeb8c6; --status-finished-bg: #171b23; --status-finished-border: #2b3342;
+  --status-finished-fg: #aeb8c6;
 
   --status-cancelled-fg: #f0907e; --status-cancelled-bg: #2a1815;
   --status-cancelled-border: #4e2b24;

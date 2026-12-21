@@ -1,3 +1,4 @@
+import "./settings-dialog.css";
 import { useRef, type ReactNode, type RefObject } from "react";
 import { RefreshCw, X } from "lucide-react";
 import { Button, IconButton } from "./Button";

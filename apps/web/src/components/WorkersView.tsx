@@ -1,3 +1,5 @@
+import { Button } from "../shared/ui/Button";
+import "./workers/inventory.css";
 import { MasterDetail } from "../shared/ui/PanelLayout";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -166,10 +168,10 @@ export function WorkersView(props: WorkersViewProps) {
             </div>
           )}
           {canManage && (
-            <button type="button" className="button button-sm button-primary" onClick={onOpenPairing}>
+            <Button size="sm" variant="primary" onClick={onOpenPairing}>
               <Plus size={14} />
               Pair worker
-            </button>
+            </Button>
           )}
         </header>
         {choices.length > 2 && <div className="fleet-filters" role="group" aria-label="Filter Workers by status">

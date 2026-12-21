@@ -1,3 +1,4 @@
+import "./documents.css";
 import { EmptyState } from "../../shared/ui/EmptyState";
 import { Button, IconButton } from "../../shared/ui/Button";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";

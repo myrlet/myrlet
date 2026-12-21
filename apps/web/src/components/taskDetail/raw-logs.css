@@ -1,3 +1,4 @@
+@layer panels {
 /* One scrollport, one baseline per event. Keep source evidence selectable on expansion. */
 .log-stream {
   min-width: 0;
@@ -580,4 +581,5 @@
 @media (pointer: coarse) {
   .operator-bars { overscroll-behavior-inline: contain; }
   .operator-bars button { flex-basis: 9px; flex-shrink: 0; }
+}
 }

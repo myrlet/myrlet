@@ -4,6 +4,7 @@
  * Task plus an explicit dismiss.
  */
 
+import { Button, IconButton } from "../../shared/ui/Button";
 import { AlertCircle, RotateCcw, X } from "lucide-react";
 
 export interface DetailErrorNoticeProps {
@@ -27,25 +28,22 @@ export function DetailErrorNotice({
         <span className="detail-error-message">{message}</span>
       </div>
       <div className="detail-error-actions">
-        <button
-          type="button"
-          className="button button-sm"
+        <Button
+          size="sm"
           onClick={onRetry}
           disabled={busy}
           aria-busy={busy}
         >
           <RotateCcw size={12} aria-hidden="true" />
           <span>{busy ? "Retrying…" : "Retry"}</span>
-        </button>
-        <button
-          type="button"
-          className="icon-button"
+        </Button>
+        <IconButton
           onClick={onDismiss}
-          aria-label="Dismiss load failure"
+          label="Dismiss load failure"
           title="Dismiss load failure"
         >
           <X size={13} aria-hidden="true" />
-        </button>
+        </IconButton>
       </div>
     </div>
   );
