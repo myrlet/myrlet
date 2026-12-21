@@ -197,7 +197,7 @@ export function CapabilitiesPanel({
             </div>
           ) : null}
 
-          <div className="capability-list-head">
+          <div className="settings-list-head">
             <h3 className="detail-section-title">Listed capabilities</h3>
             <span className="header-spacer" />
             {loading ? <span className="detail-refreshing">Loading…</span> : null}
@@ -212,7 +212,7 @@ export function CapabilitiesPanel({
           {list === null ? (
             /* The list container keeps a stable height while it loads, so the
                dialog never jumps vertically under the reader's cursor. */
-            <div className="capability-rows capability-rows-skeleton" aria-busy="true" aria-label="Loading capabilities">
+            <div className="settings-rows" aria-busy="true" aria-label="Loading capabilities">
               {[0, 1, 2].map((index) => (
                 <div className="capability-skeleton-row" key={index}>
                   <span className="skeleton-line" data-width="30%" />
@@ -222,11 +222,11 @@ export function CapabilitiesPanel({
               {error === null ? null : <p className="detail-empty">The list is unavailable.</p>}
             </div>
           ) : list.length === 0 ? (
-            <p className="detail-empty capability-rows-capability">
+            <p className="detail-empty settings-rows">
               No capabilities are listed. Tasks cannot require one until you add it.
             </p>
           ) : (
-            <ul className="capability-rows" aria-label="Listed capabilities">
+            <ul className="settings-rows" aria-label="Listed capabilities">
               {list.map((capability) => (
                 <CapabilityRow
                   key={capability.name}
@@ -267,12 +267,12 @@ function CapabilityRow({
   const confirming = pendingRemove !== null;
 
   return (
-    <li className="capability-row" data-capability={capability.name}>
-      <div className="capability-row-body">
-        <span className="capability-row-name mono">{capability.name}</span>
-        <span className="capability-row-description">{capability.description}</span>
+    <li className="settings-row" data-capability={capability.name}>
+      <div className="settings-row-body">
+        <span className="settings-row-name mono">{capability.name}</span>
+        <span className="settings-row-description">{capability.description}</span>
         <span
-          className="capability-row-created"
+          className="settings-row-created"
           title={`Added ${formatTimestamp(capability.createdAtMs)}`}
         >
           Added {formatRelativeTime(capability.createdAtMs)}
@@ -292,7 +292,7 @@ function CapabilityRow({
       ) : null}
       {confirming && canRemove ? (
         <div
-          className="capability-row-confirm"
+          className="settings-row-confirm"
           role="group"
           aria-label={`Confirm remove ${capability.name}`}
           onKeyDown={removeConfirmKeyDown}

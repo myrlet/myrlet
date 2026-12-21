@@ -1,0 +1,63 @@
+.settings-dialog {
+  max-width: min(980px, calc(100vw - var(--space-6)));
+  height: min(680px, 88dvh);
+}
+.settings-dialog .dialog-header { padding-block: var(--space-3); align-items: center; gap: var(--space-2); }
+.settings-dialog .dialog-header > svg { flex: none; color: var(--text-secondary); }
+.settings-rail {
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  border-inline-end: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-canvas) 50%, var(--bg-surface));
+}
+.settings-list { display: grid; gap: var(--space-1); padding: var(--space-2); }
+.settings-list button {
+  width: 100%;
+  padding: var(--space-2);
+  text-align: start;
+  overflow-wrap: anywhere;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.settings-list button:hover { background: var(--bg-well); }
+.settings-list button[aria-pressed="true"] {
+  background: var(--bg-selected);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.settings-list .hub-pill, .property-list .hub-pill { white-space: normal; }
+.settings-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: var(--surface-inline-inset);
+  font-size: var(--type-body);
+}
+.settings-detail h3 { font-size: var(--type-item-title); font-weight: 600; }
+.property-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr));
+  gap: var(--space-3);
+}
+.property-list dt { font-size: var(--type-fact); font-weight: 550; color: var(--text-muted); margin-bottom: var(--space-1); }
+.settings-detail pre { min-width: 0; white-space: pre-wrap; font: var(--type-fact)/1.5 var(--font-mono); }
+.settings-dialog.settings-compact { max-width: min(620px, calc(100vw - var(--space-6))); height: fit-content; }
+.settings-compact .master-detail { display: block; overflow: auto; }
+.settings-compact .settings-rail { border: 0; background: transparent; }
+.settings-compact .settings-detail { padding-block-start: 0; }
+@media (max-width: 720px) {
+  .settings-dialog { height: min(760px, calc(100dvh - var(--space-6))); }
+  .settings-rail { border: 0; border-block-end: 1px solid var(--border-subtle); }
+}
+@media (max-height: 500px) {
+  .settings-dialog { height: calc(100dvh - var(--space-6)); }
+  .settings-rail { max-height: 50dvh; }
+}
+@media (min-width: 560px) and (max-height: 500px) {
+  .settings-rail { max-height: none; border-block-end: 0; border-inline-end: 1px solid var(--border-subtle); }
+}

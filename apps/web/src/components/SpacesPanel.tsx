@@ -8,17 +8,17 @@
  * every mutation re-reads the Hub catalog.
  */
 
-import { Button, IconButton } from "../shared/ui/Button";
+import { Button } from "../shared/ui/Button";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { FolderKanban, Loader2, RefreshCw, X } from "lucide-react";
+import { FolderKanban } from "lucide-react";
 
 import type { HubClient } from "../api/client";
 import { describeHubError } from "../api/errors";
 import { HubApiError } from "../api/http";
 import type { Space } from "../api/types";
 import { formatTimestamp } from "../format";
-import { Dialog } from "../shared/ui/Dialog";
+import { SettingsDialog } from "../shared/ui/SettingsDialog";
 import { useInlineConfirmation } from "../shared/ui/useInlineConfirmation";
 
 export interface SpacesPanelProps {
@@ -59,11 +59,9 @@ export function SpacesPanel({
   onMutated,
   returnFocusRef,
 }: SpacesPanelProps) {
-  const titleId = useId();
   const formErrorId = useId();
   const idHintId = useId();
   const idInputRef = useRef<HTMLInputElement | null>(null);
-  const closeRef = useRef<HTMLButtonElement | null>(null);
 
   const [spaces, setSpaces] = useState<Space[]>([]);
   const [loading, setLoading] = useState(true);
@@ -197,41 +195,9 @@ export function SpacesPanel({
   };
 
   return (
-    <Dialog
-      label="Spaces"
-      onClose={onClose}
-      initialFocus={canManage ? idInputRef : closeRef}
-      returnFocus={returnFocusRef}
-    >
-      <div className="dialog-header">
-        <div className="dialog-heading">
-          <h2 className="dialog-title" id={titleId}>
-            Spaces
-          </h2>
-          <p className="dialog-description">
-            Logical Task groupings managed by the Hub. Explicit per-Worker Space grants are edited in Workers.
-          </p>
-        </div>
-        <IconButton
-          label="Refresh spaces"
-          onClick={() => void load()}
-          disabled={loading}
-        >
-          {loading ? (
-            <Loader2 size={16} className="spin" aria-hidden="true" />
-          ) : (
-            <RefreshCw size={16} aria-hidden="true" />
-          )}
-        </IconButton>
-        <IconButton
-          ref={closeRef}
-          label="Close spaces"
-          onClick={onClose}
-        >
-          <X size={16} aria-hidden="true" />
-        </IconButton>
-      </div>
-
+    <SettingsDialog label="Spaces" onClose={onClose} returnFocus={returnFocusRef}
+      initialFocus={canManage ? idInputRef : undefined} busy={loading} onRefresh={() => void load()}
+      description="Logical Task groupings managed by the Hub. Explicit per-Worker Space grants are edited in Workers.">
       <div className="dialog-body">
         {loadError ? (
           <p className="settings-hint settings-hint-error" role="alert">
@@ -241,7 +207,6 @@ export function SpacesPanel({
 
         {canManage ? (
           <form
-            className="capability-form"
             aria-label="Add Space"
             onSubmit={(event) => {
               event.preventDefault();
@@ -296,7 +261,7 @@ export function SpacesPanel({
               </p>
             ) : null}
 
-            <div className="capability-form-actions">
+            <div className="mt-2">
               <Button type="submit" variant="primary" size="sm" disabled={busy === "create"}>
                 {busy === "create" ? "Adding…" : "Add space"}
               </Button>
@@ -308,7 +273,7 @@ export function SpacesPanel({
           </p>
         ) : null}
 
-        <div className="capability-list-head">
+        <div className="settings-list-head">
           <FolderKanban size={14} aria-hidden="true" />
           <span className="field-label">Catalog ({spaces.length})</span>
         </div>
@@ -316,15 +281,15 @@ export function SpacesPanel({
         {spaces.length === 0 && !loading ? (
           <p className="settings-hint">No Spaces reported by the Hub.</p>
         ) : (
-          <ul className="capability-rows capability-rows-capability">
+          <ul className="settings-rows">
             {spaces.map((space) => {
               const isGeneral = space.id === "general";
               const isEditing = editingId === space.id;
               const isConfirmingDelete = confirmDeleteId === space.id;
               const rowBusy = busy === `rename:${space.id}` || busy === `delete:${space.id}`;
               return (
-                <li key={space.id} className="capability-row">
-                  <div className="capability-row-body">
+                <li key={space.id} className="settings-row">
+                  <div className="settings-row-body">
                     {isEditing ? (
                       <form
                         className="space-rename-form"
@@ -366,13 +331,13 @@ export function SpacesPanel({
                       </form>
                     ) : (
                       <>
-                        <span className="capability-row-name">
+                        <span className="settings-row-name">
                           {space.name}{" "}
                           <span className="mono text-muted">{space.id}</span>
                           {isGeneral && <span className="lane-count">Default</span>}
                         </span>
                         {space.updatedAtMs > 0 && (
-                          <span className="capability-row-created">
+                          <span className="settings-row-created">
                             updated {formatTimestamp(space.updatedAtMs)}
                           </span>
                         )}
@@ -383,7 +348,7 @@ export function SpacesPanel({
                   {canManage && !isEditing && (
                     <>
                       <div
-                        className="capability-row-confirm"
+                        className="settings-row-confirm"
                         style={isConfirmingDelete ? { display: "none" } : undefined}
                       >
                         <Button
@@ -412,7 +377,7 @@ export function SpacesPanel({
                       </div>
                       {isConfirmingDelete && (
                         <div
-                          className="capability-row-confirm"
+                          className="settings-row-confirm"
                           role="group"
                           aria-label={`Confirm delete ${space.id}`}
                           onKeyDown={deleteConfirmKeyDown}
@@ -448,6 +413,6 @@ export function SpacesPanel({
           Close
         </Button>
       </div>
-    </Dialog>
+    </SettingsDialog>
   );
 }

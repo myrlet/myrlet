@@ -354,15 +354,8 @@
   padding-inline: 12px;
   border-left: 1px solid var(--border-default);
 }
-.fleet-split {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
-}
 .fleet-rail,
 .fleet-main {
-  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -706,10 +699,6 @@
 @media (max-width: 760px) {
   .fleet-trigger-icon { display: block; }
   .fleet-trigger:has(.connection-dot[data-state="online"]) .fleet-trigger-icon { color: var(--status-online-fg); }
-  .fleet-split {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-  }
   .fleet-rail {
     padding: 8px 12px;
     border-right: 0;
@@ -775,9 +764,6 @@
 .workspace-bar :is(.mode-switch-btn, .fleet-trigger, .space-picker-trigger) {
   line-height: 16px;
 }
-.capability-form .capability-form-actions {
-  margin-top: var(--space-2);
-}
 ::view-transition-group(*) {
   animation-duration: var(--duration-base);
   animation-timing-function: var(--ease-drawer);
@@ -842,17 +828,6 @@
 .worker-grant svg, .worker-grant > span { flex: none; }
 .worker-access p.worker-section-note { white-space: normal; margin: var(--space-1) 0 0; line-height: 1.5; }
 .worker-grant-level { margin-inline-start: auto; font-size: var(--type-meta); }
-.space-rename-form {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-}
-.space-rename-form .input {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
 /* A busy lane can use the first card column for the Worker. Preserve a
    full row for four or more slots, and a compact header for empty workers. */
 .worker-staging-bar, .worker-section {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
-import { X } from "lucide-react";
+import { PanelHeader } from "../../shared/ui/PanelLayout";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
 
 /** Non-modal reader. The canvas and the workspace navigation stay interactive. */
@@ -45,13 +45,7 @@ export function WorkspaceDrawer({ label, header, actions, children, onClose, fal
         onStep(key === "j" || key === "arrowdown" ? 1 : -1);
       }
     }}>
-    <header className="bench-bar">
-      {header}
-      <div className="bench-actions flex items-center gap-1">
-        {actions}
-        <button type="button" className="bench-close" aria-label="Close workbench" title="Close (Esc)" onClick={onClose}><X size={16} /></button>
-      </div>
-    </header>
+    <PanelHeader actions={actions} onClose={onClose}>{header}</PanelHeader>
     {children}
   </aside>;
 }

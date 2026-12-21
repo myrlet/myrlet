@@ -14,10 +14,10 @@
  * re-read rather than edited locally.
  */
 
-import { Button, IconButton } from "../../shared/ui/Button";
+import { Button } from "../../shared/ui/Button";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { BookText, RefreshCw, X } from "lucide-react";
+import { BookText } from "lucide-react";
 
 import type { HubClient } from "../../api/client";
 import type { PromptRecord, PromptSummary, WorkerRecord } from "../../api/types";
@@ -27,7 +27,8 @@ import type { TaskSpaceSummary } from "../../model/taskSpaces";
 import { PromptPreview } from "./PromptPreview";
 import { PromptScopeTree } from "./PromptScopeTree";
 import type { PromptSelection, ScopeTarget } from "./PromptScopeTree";
-import { Dialog } from "../../shared/ui/Dialog";
+import { MasterDetail } from "../../shared/ui/PanelLayout";
+import { SettingsDialog } from "../../shared/ui/SettingsDialog";
 import { useInlineConfirmation } from "../../shared/ui/useInlineConfirmation";
 
 export interface PromptsModalProps {
@@ -368,108 +369,84 @@ export function PromptsModal({
   };
 
   return (
-    <Dialog label="Prompts" className="prompts-modal" onClose={requestClose} initialFocus={closeRef} returnFocus={returnFocusRef}>
-        <header className="prompts-modal-header">
-          <div className="prompts-modal-title-group">
-            <BookText size={15} strokeWidth={1.75} aria-hidden="true" />
-            <h2 className="prompts-modal-title">Prompts</h2>
-            <span className="prompts-modal-count tabular">{configured.size}</span>
-            <span
-              className="prompts-modal-order"
-              title="Configured Prompts are delivered together in order (Hub → Space → Worker) in each Task's immutable first-claim Context snapshot; unconfigured scopes are omitted"
+    <SettingsDialog wide label="Prompts" icon={<BookText size={15} aria-hidden />}
+      onClose={requestClose} closeRef={closeRef} returnFocus={returnFocusRef}
+      onRefresh={handleRefresh} busy={listLoading || saving}
+      meta={<>
+        <span className="prompts-modal-count tabular">{configured.size}</span>
+        <span className="prompts-modal-order" title="Configured Prompts are delivered together in order (Hub → Space → Worker) in each Task's immutable first-claim Context snapshot; unconfigured scopes are omitted">
+          Effective order: Hub → Space → Worker
+        </span>
+      </>}>
+      {confirmDiscardClose ? (
+        <div
+          className="prompts-confirm"
+          role="alertdialog"
+          aria-label="Unsaved Prompt changes"
+          onKeyDown={discardConfirmKeyDown}
+        >
+          <p className="prompts-confirm-text">
+            Discard unsaved edits in {drafts.size} {drafts.size === 1 ? "scope" : "scopes"}?
+          </p>
+          <div className="prompts-confirm-actions">
+            <Button
+              ref={keepEditingRef}
+              size="sm"
+              onClick={cancelDiscardConfirm}
             >
-              Effective order: Hub → Space → Worker
-            </span>
-          </div>
-          <div className="prompts-modal-actions">
-            <IconButton
-              onClick={handleRefresh}
-              disabled={listLoading || saving}
-              label="Refresh Prompts"
-              title="Refresh Prompt list and preview"
+              Keep editing
+            </Button>
+            <Button
+              size="sm" variant="danger"
+              onClick={() => {
+                closeDiscardConfirm();
+                onClose();
+              }}
             >
-              <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
-            </IconButton>
-            <IconButton
-              ref={closeRef}
-              onClick={requestClose}
-              label="Close Prompts"
-              title="Close (Esc)"
-            >
-              <X size={15} strokeWidth={1.75} aria-hidden="true" />
-            </IconButton>
+              Discard &amp; close
+            </Button>
           </div>
-        </header>
-
-        {confirmDiscardClose ? (
-          <div
-            className="prompts-confirm"
-            role="alertdialog"
-            aria-label="Unsaved Prompt changes"
-            onKeyDown={discardConfirmKeyDown}
-          >
-            <p className="prompts-confirm-text">
-              Discard unsaved edits in {drafts.size} {drafts.size === 1 ? "scope" : "scopes"}?
-            </p>
-            <div className="prompts-confirm-actions">
-              <Button
-                ref={keepEditingRef}
-                size="sm"
-                onClick={cancelDiscardConfirm}
-              >
-                Keep editing
-              </Button>
-              <Button
-                size="sm" variant="danger"
-                onClick={() => {
-                  closeDiscardConfirm();
-                  onClose();
-                }}
-              >
-                Discard &amp; close
-              </Button>
-            </div>
-          </div>
-        ) : null}
-
-        <div className="prompts-modal-body">
-          <aside className="prompts-sidebar" aria-label="Prompt scopes">
-            {listError !== null ? (
-              <p className="prompts-empty prompts-error" role="alert">
-                {listError}
-              </p>
-            ) : listLoading && configured.size === 0 ? (
-              <p className="prompts-empty">Loading Prompts…</p>
-            ) : (
-              <PromptScopeTree
-                spaces={spaces}
-                workers={workers}
-                configured={configured}
-                unsavedScopes={drafts}
-                selection={selection}
-                onSelect={setSelection}
-              />
-            )}
-          </aside>
-
-          <PromptPreview
-            selection={selection}
-            summary={summary}
-            record={record}
-            loading={detailLoading}
-            error={detailError}
-            saving={saving}
-            actionError={actionErrorForSelection}
-            unsavedDraft={selectedId === null ? undefined : drafts.get(selectedId)}
-            onDraftChange={(text) => {
-              if (selectedId !== null) setDraftForScope(selectedId, text);
-            }}
-            onCopyText={onCopyText}
-            onSave={save}
-            onDelete={remove}
-            onDismissActionError={() => setActionError(null)}
-          />
         </div>
-    </Dialog>
+      ) : null}
+
+      <MasterDetail>
+        <aside className="settings-rail" aria-label="Prompt scopes">
+          {listError !== null ? (
+            <p className="prompts-empty prompts-error" role="alert">
+              {listError}
+            </p>
+          ) : listLoading && configured.size === 0 ? (
+            <p className="prompts-empty">Loading Prompts…</p>
+          ) : (
+            <PromptScopeTree
+              spaces={spaces}
+              workers={workers}
+              configured={configured}
+              unsavedScopes={drafts}
+              selection={selection}
+              onSelect={setSelection}
+            />
+          )}
+        </aside>
+
+        <PromptPreview
+          selection={selection}
+          summary={summary}
+          record={record}
+          loading={detailLoading}
+          error={detailError}
+          saving={saving}
+          actionError={actionErrorForSelection}
+          unsavedDraft={selectedId === null ? undefined : drafts.get(selectedId)}
+          onDraftChange={(text) => {
+            if (selectedId !== null) setDraftForScope(selectedId, text);
+          }}
+          onCopyText={onCopyText}
+          onSave={save}
+          onDelete={remove}
+          onDismissActionError={() => setActionError(null)}
+        />
+      </MasterDetail>
+    </SettingsDialog>
   );
 }

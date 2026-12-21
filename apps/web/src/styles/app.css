@@ -22,6 +22,8 @@
 @import "./worker-card.css" layer(legacy);
 @import "./worker-metrics.css" layer(legacy);
 @import "./modals.css" layer(legacy);
+@import "../shared/ui/panel-layout.css" layer(legacy);
+@import "../shared/ui/settings-dialog.css" layer(legacy);
 @import "./toasts.css" layer(legacy);
 @import "./responsive-list-board.css" layer(legacy);
 @import "./next-gen-workspace.css" layer(legacy);

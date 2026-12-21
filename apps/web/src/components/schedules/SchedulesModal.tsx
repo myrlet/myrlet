@@ -7,17 +7,18 @@
  */
 
 import { EmptyState } from "../../shared/ui/EmptyState";
-import { Button, IconButton } from "../../shared/ui/Button";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { RefObject } from "react";
-import { CalendarClock, Copy, RefreshCw, X } from "lucide-react";
+import { CalendarClock } from "lucide-react";
 
 import type { HubClient } from "../../api/client";
 import type { ScheduleRecord } from "../../api/types";
 import { describeHubError } from "../../api/errors";
 import { HubApiError, isAbortError } from "../../api/http";
 import { formatCompactDateTime } from "../../format";
-import { Dialog } from "../../shared/ui/Dialog";
+import { MasterDetail } from "../../shared/ui/PanelLayout";
+import { SettingsDialog, PropertyList } from "../../shared/ui/SettingsDialog";
+import { CommandBlock } from "../CommandBlock";
 
 export interface SchedulesModalProps {
   readonly clientRef: RefObject<HubClient | null>;
@@ -45,7 +46,6 @@ export function SchedulesModal({
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const closeRef = useRef<HTMLButtonElement | null>(null);
 
   const loadAll = useCallback(async (signal?: AbortSignal) => {
     const client = clientRef.current;
@@ -88,74 +88,29 @@ export function SchedulesModal({
     : `myrlet create schedule --name "Nightly audit" --file task.json --next-trigger-at-ms "<ms>"`;
 
   return (
-    <Dialog
-      onClose={onClose}
-      className={`prompts-modal roles-modal${!loading && !schedules.length ? " schedules-empty" : ""}`}
-      label="Schedules"
-      initialFocus={closeRef}
-      returnFocus={returnFocusRef}
-    >
-      <header className="prompts-modal-header">
-        <div className="prompts-modal-heading">
-          <CalendarClock size={16} strokeWidth={1.8} aria-hidden="true" />
-          <div className="prompts-modal-title-group">
-            <h2 className="prompts-modal-title">Schedules</h2>
-            <p className="prompts-modal-sub">
-              Read-only monitoring · Create, pause, resume, or delete standalone Schedules with the CLI or an Owner Agent.
-            </p>
-          </div>
-        </div>
-        <div className="prompts-modal-header-actions">
-          <IconButton
-            label="Refresh Schedules"
-            title="Refresh"
-            onClick={() => void loadAll()}
-            disabled={loading}
-          >
-            <RefreshCw size={15} className={loading ? "spin" : undefined} aria-hidden="true" />
-          </IconButton>
-          <IconButton
-            ref={closeRef}
-            label="Close Schedules"
-            onClick={onClose}
-          >
-            <X size={16} aria-hidden="true" />
-          </IconButton>
-        </div>
-      </header>
-
-      {error && (
-        <div className="alert alert-error hub-surface-alert" role="alert">
-          <span>{error}</span>
-          <Button size="sm" onClick={() => void loadAll()}>
-            Retry
-          </Button>
-        </div>
-      )}
-
-      <div className="prompts-modal-body">
-        <aside className="prompts-scope-rail roles-rail" aria-label="Schedule list">
+    <SettingsDialog wide label="Schedules" icon={<CalendarClock size={16} aria-hidden />}
+      description="Read-only monitoring · Create, pause, resume, or delete standalone Schedules with the CLI or an Owner Agent."
+      onClose={onClose} returnFocus={returnFocusRef} error={error} busy={loading} onRefresh={() => void loadAll()}
+      compact={!loading && !schedules.length}>
+      <MasterDetail>
+        <aside className="settings-rail" aria-label="Schedule list">
           {loading && schedules.length === 0 ? (
             <EmptyState>Loading Schedules…</EmptyState>
           ) : schedules.length === 0 ? (
-            <div className="hub-empty-hint">
-              <p>No standalone Schedules configured.</p>
-            </div>
+            <EmptyState>No standalone Schedules configured.</EmptyState>
           ) : (
-            <ul className="roles-list" aria-label="Configured Schedules">
+            <ul className="settings-list" aria-label="Configured Schedules">
               {schedules.map((s) => {
                 const active = s.id === selectedId;
                 return (
                   <li key={s.id}>
                     <button
                       type="button"
-                      className="roles-list-item"
-                      data-active={active || undefined}
                       aria-pressed={active}
                       onClick={() => setSelectedId(s.id)}
                     >
-                      <span className="roles-list-name">{s.name}</span>
-                      <span className="roles-list-meta">
+                      <span className="font-semibold">{s.name}</span>
+                      <span className="mt-1 flex flex-wrap gap-1">
                         <span className={s.enabled ? "hub-pill hub-pill-accent" : "hub-pill"}>
                           {s.enabled ? "Enabled" : "Paused"}
                         </span>
@@ -169,80 +124,28 @@ export function SchedulesModal({
           )}
         </aside>
 
-        <section className="prompts-preview-pane roles-detail-pane">
-          {selected ? (
-            <div className="roles-detail">
-              <div className="roles-detail-head">
-                <div>
-                  <h3 className="roles-detail-title">{selected.name}</h3>
-                  <p className="roles-detail-desc mono">{selected.id}</p>
-                </div>
-              </div>
-
-              <dl className="roles-spec-grid">
-                <div>
-                  <dt>Status</dt>
-                  <dd>{selected.enabled ? "Enabled" : "Paused"}</dd>
-                </div>
-                <div>
-                  <dt>Cadence</dt>
-                  <dd>{formatRepeat(selected.repeatEverySeconds)}</dd>
-                </div>
-                <div>
-                  <dt>Next Trigger</dt>
-                  <dd className="tabular">
-                    {selected.nextTriggerAtMs ? formatCompactDateTime(selected.nextTriggerAtMs) : "None"}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Target Space</dt>
-                  <dd className="mono">{selected.definition.spaceId ?? "general"}</dd>
-                </div>
-              </dl>
-
-              <div className="roles-cli-box">
-                <span className="roles-cli-label">Task Template · {selected.definition.title}</span>
-                <pre style={{ margin: 0, whiteSpace: "pre-wrap", fontSize: 12.5, fontFamily: "var(--font-mono)" }}>
-                  {selected.definition.prompt}
-                </pre>
-              </div>
-
-              <div className="roles-cli-box">
-                <span className="roles-cli-label">Manage with CLI or Owner Agent</span>
-                <div className="roles-cli-row">
-                  <pre style={{ margin: 0, whiteSpace: "pre-wrap", fontSize: 12, fontFamily: "var(--font-mono)" }}>
-                    {cliCommands}
-                  </pre>
-                  <IconButton
-                    label="Copy Schedule commands"
-                    onClick={() => onCopyText("Schedule commands", cliCommands)}
-                  >
-                    <Copy size={14} aria-hidden="true" />
-                  </IconButton>
-                </div>
-              </div>
+        <section className="settings-detail">
+          {selected && <>
+            <header className="border-b border-subtle pb-3">
+              <h3>{selected.name}</h3>
+              <p className="mono mt-1 text-secondary">{selected.id}</p>
+            </header>
+            <PropertyList items={[
+              ["Status", selected.enabled ? "Enabled" : "Paused"],
+              ["Cadence", formatRepeat(selected.repeatEverySeconds)],
+              ["Next Trigger", <span className="tabular">{selected.nextTriggerAtMs ? formatCompactDateTime(selected.nextTriggerAtMs) : "None"}</span>],
+              ["Target Space", <span className="mono">{selected.definition.spaceId ?? "general"}</span>],
+            ]} />
+            <div className="rounded-control border border-subtle bg-canvas p-3">
+              <span className="text-secondary">Task Template · {selected.definition.title}</span>
+              <pre>{selected.definition.prompt}</pre>
             </div>
-          ) : (
-            <div className="hub-empty-hint">
-              {!!schedules.length && <p>Select a Schedule to inspect it.</p>}
-              <div className="roles-cli-box">
-                <span className="roles-cli-label">Create with CLI or Owner Agent</span>
-                <div className="roles-cli-row">
-                  <pre style={{ margin: 0, whiteSpace: "pre-wrap", fontSize: 12, fontFamily: "var(--font-mono)" }}>
-                    {cliCommands}
-                  </pre>
-                  <IconButton
-                    label="Copy Schedule command"
-                    onClick={() => onCopyText("Schedule command", cliCommands)}
-                  >
-                    <Copy size={14} aria-hidden="true" />
-                  </IconButton>
-                </div>
-              </div>
-            </div>
-          )}
+          </>}
+          <CommandBlock title={`${selected ? "Manage" : "Create"} with CLI or Owner Agent`} command={cliCommands}
+            label={selected ? "Copy Schedule commands" : "Copy Schedule command"}
+            onCopy={() => onCopyText(selected ? "Schedule commands" : "Schedule command", cliCommands)} />
         </section>
-      </div>
-    </Dialog>
+      </MasterDetail>
+    </SettingsDialog>
   );
 }

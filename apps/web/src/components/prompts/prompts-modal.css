@@ -1,68 +1,9 @@
-.prompts-modal {
-  display: flex;
-  flex-direction: column;
-  width: min(980px, calc(100vw - 48px));
-  height: min(680px, 88dvh);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
-  background: var(--bg-raised);
-  box-shadow: var(--shadow-overlay);
-  overflow: hidden;
-}
-
-.prompts-modal-header {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  height: 48px;
-  padding-inline: var(--surface-inline-inset);
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.prompts-modal-title-group {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--text-primary);
-}
-
-.prompts-modal-title {
-  margin: 0;
-  font-size: var(--text-lg);
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
 .prompts-modal-count {
   padding: 1px 7px;
   border-radius: var(--radius-md);
   background: var(--bg-well);
   color: var(--text-secondary);
   font-size: var(--text-xs);
-}
-
-.prompts-modal-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.prompts-modal-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 272px minmax(0, 1fr);
-}
-
-/* Left scope tree */
-.prompts-sidebar {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  border-right: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--bg-canvas) 40%, var(--bg-surface));
 }
 
 .prompts-tree {
@@ -467,33 +408,15 @@
   color: var(--status-cancelled-fg);
 }
 
-@media (max-width: 720px) {
-  .prompts-modal {
-    width: calc(100vw - var(--space-6));
-    height: min(760px, calc(100dvh - var(--space-6)));
-  }
-  .prompts-modal-body {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: min(24dvh, 180px) minmax(0, 1fr);
-  }
-
-  .prompts-sidebar {
-    border-right: 0;
-    border-bottom: 1px solid var(--border-subtle);
-  }
-}
-
 .prompts-modal-order {
-  margin-inline-start: var(--space-2);
+  margin-inline-start: 0;
   color: var(--text-muted);
   font-size: var(--type-meta);
   font-weight: 400;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 560px) {
-  .prompts-modal-header { padding-inline: var(--space-3); gap: var(--space-1); height: 60px; }
-  .prompts-modal-title-group { flex-wrap: wrap; gap: 0 var(--space-2); }
   .prompts-modal-order { flex-basis: 100%; margin: 0; font-size: var(--type-meta); }
   .prompts-preview-head { flex-wrap: wrap; padding: var(--space-3); gap: var(--space-2); }
   .prompts-preview-content, .prompts-editor, .prompts-scope-note { padding: var(--space-3); }
@@ -501,15 +424,10 @@
   .prompts-scope-unset { padding: var(--space-2); }
 }
 @media (max-height: 500px) {
-  .prompts-modal { height: calc(100dvh - var(--space-6)); }
-  .prompts-modal-body { overflow: auto; grid-template-rows: auto; }
   .prompts-preview { min-height: 300px; }
-  .prompts-sidebar { max-height: 50dvh; }
 }
 @media (min-width: 560px) and (max-height: 500px) {
-  .prompts-modal-body { grid-template-columns: minmax(164px, 30%) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   .prompts-preview { min-height: 0; }
-  .prompts-sidebar { max-height: none; border-inline-end: 1px solid var(--border-subtle); }
   .prompts-scope-status { white-space: normal; max-width: 50%; text-align: right; }
   .prompts-editor { padding: var(--space-2) var(--space-3); gap: var(--space-1); }
   .prompts-scope-note { padding: var(--space-1) var(--space-3); }

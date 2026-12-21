@@ -1,13 +1,14 @@
 import { EmptyState } from "../../shared/ui/EmptyState";
-import { Button, IconButton } from "../../shared/ui/Button";
-import { useEffect, useRef, useState, type RefObject } from "react";
-import { Copy, RefreshCw, Shield, X } from "lucide-react";
+import { useEffect, useState, type RefObject } from "react";
+import { Shield } from "lucide-react";
 import type { HubClient } from "../../api/client";
 import type { RoleRecord } from "../../api/types";
 import { describeHubError } from "../../api/errors";
 import { HubApiError } from "../../api/http";
 import { formatCompactDateTime } from "../../format";
-import { Dialog } from "../../shared/ui/Dialog";
+import { MasterDetail } from "../../shared/ui/PanelLayout";
+import { SettingsDialog, PropertyList } from "../../shared/ui/SettingsDialog";
+import { CommandBlock } from "../CommandBlock";
 
 export function RolesModal({ clientRef, returnFocusRef, onClose, onCopyText }: {
   clientRef: RefObject<HubClient | null>;
@@ -15,7 +16,6 @@ export function RolesModal({ clientRef, returnFocusRef, onClose, onCopyText }: {
   onClose: () => void;
   onCopyText: (label: string, text: string) => void;
 }) {
-  const closeRef = useRef<HTMLButtonElement>(null);
   const [roles, setRoles] = useState<RoleRecord[]>([]);
   const [selection, selectRole] = useState<string>();
   const [version, refresh] = useState(0);
@@ -39,74 +39,28 @@ export function RolesModal({ clientRef, returnFocusRef, onClose, onCopyText }: {
   const cliSnippet = selectedRole ? `myrlet submit --role ${selectedRole.name} --title "..." --prompt "..."` : "";
 
   return (
-    <Dialog
-      onClose={onClose}
-      className="prompts-modal roles-modal"
-      label="Roles"
-      initialFocus={closeRef}
-      returnFocus={returnFocusRef}
-    >
-      <header className="prompts-modal-header">
-        <div className="prompts-modal-heading">
-          <Shield size={16} strokeWidth={1.8} aria-hidden="true" />
-          <div className="prompts-modal-title-group">
-            <h2 className="prompts-modal-title">Roles</h2>
-            <p className="prompts-modal-sub">
-              Read-only blueprints · Manage Roles with the CLI or Owner Agent.
-            </p>
-          </div>
-        </div>
-        <div className="prompts-modal-header-actions">
-          <IconButton
-            label="Refresh Roles"
-            title="Refresh"
-            onClick={() => refresh(v => v + 1)}
-            disabled={loading}
-          >
-            <RefreshCw size={15} className={loading ? "spin" : undefined} aria-hidden="true" />
-          </IconButton>
-          <IconButton
-            ref={closeRef}
-            label="Close Roles"
-            onClick={onClose}
-          >
-            <X size={16} aria-hidden="true" />
-          </IconButton>
-        </div>
-      </header>
-
-      {error && (
-        <div className="alert alert-error hub-surface-alert" role="alert">
-          <span>{error}</span>
-          <Button size="sm" onClick={() => refresh(v => v + 1)}>
-            Retry
-          </Button>
-        </div>
-      )}
-
-      <div className="prompts-modal-body">
-        <aside className="prompts-scope-rail roles-rail" aria-label="Role list">
+    <SettingsDialog wide label="Roles" icon={<Shield size={16} aria-hidden />}
+      description="Read-only blueprints · Manage Roles with the CLI or Owner Agent."
+      onClose={onClose} returnFocus={returnFocusRef} error={error} busy={loading} onRefresh={() => refresh(v => v + 1)}>
+      <MasterDetail>
+        <aside className="settings-rail" aria-label="Role list">
           {loading && roles.length === 0 ? (
             <EmptyState>Loading Roles…</EmptyState>
           ) : roles.length === 0 ? (
-            <div className="hub-empty-hint">
-              {!error && <p>No Role blueprints configured yet.</p>}
-            </div>
+            !error && <EmptyState>No Role blueprints configured yet.</EmptyState>
           ) : (
-            <ul className="roles-list" aria-label="Configured Roles">
+            <ul className="settings-list" aria-label="Configured Roles">
               {roles.map((role) => {
                 const active = role.name === selectedRole?.name;
                 return (
                   <li key={role.name}>
                     <button
                       type="button"
-                      className="roles-list-item"
-                      data-active={active || undefined}
                       aria-pressed={active}
                       onClick={() => selectRole(role.name)}
                     >
-                      <span className="roles-list-name mono">{role.name}</span>
-                      <span className="roles-list-meta">
+                      <span className="font-semibold mono">{role.name}</span>
+                      <span className="mt-1 flex flex-wrap gap-1">
                         {role.spaceId && <span className="hub-pill">{role.spaceId}</span>}
                         {role.promptKey && <span className="hub-pill hub-pill-accent">{role.promptKey}</span>}
                       </span>
@@ -118,85 +72,34 @@ export function RolesModal({ clientRef, returnFocusRef, onClose, onCopyText }: {
           )}
         </aside>
 
-        <section className="prompts-preview-pane roles-detail-pane">
-          {selectedRole ? (
-            <div className="roles-detail">
-              <div className="roles-detail-head">
-                <div>
-                  <h3 className="roles-detail-title mono">{selectedRole.name}</h3>
-                  {selectedRole.description && (
-                    <p className="roles-detail-desc">{selectedRole.description}</p>
-                  )}
-                </div>
-              </div>
-
-              <dl className="roles-spec-grid">
-                <div>
-                  <dt>Default Space</dt>
-                  <dd>{selectedRole.spaceId ?? <span className="text-muted">Caller decides</span>}</dd>
-                </div>
-                <div>
-                  <dt>Linked Named Prompt</dt>
-                  <dd className="mono">{selectedRole.promptKey ?? <span className="text-muted">None</span>}</dd>
-                </div>
-                <div>
-                  <dt>Harness / Model</dt>
-                  <dd className="mono">
-                    {selectedRole.routing.preferredExecutorKind ?? "default"}
-                    {selectedRole.execution.preferredModel ? ` · ${selectedRole.execution.preferredModel}` : ""}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Completion Policy</dt>
-                  <dd>{selectedRole.execution.completionPolicy ?? "auto"}</dd>
-                </div>
-                <div>
-                  <dt>Required Capabilities</dt>
-                  <dd>
-                    {selectedRole.routing.requiredCapabilities?.length ? (
-                      <span className="roles-tag-row">
-                        {selectedRole.routing.requiredCapabilities.map((c) => (
-                          <span key={c} className="hub-pill mono">{c}</span>
-                        ))}
-                      </span>
-                    ) : (
-                      <span className="text-muted">None</span>
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Tags (with auto tag)</dt>
-                  <dd>
-                    <span className="roles-tag-row">
-                      <span className="hub-pill hub-pill-accent mono">role:{selectedRole.name}</span>
-                      {selectedRole.tags.map((t) => (
-                        <span key={t} className="hub-pill mono">{t}</span>
-                      ))}
-                    </span>
-                  </dd>
-                </div>
-                <div>
-                  <dt>Updated</dt>
-                  <dd className="tabular">{formatCompactDateTime(selectedRole.updatedAtMs)}</dd>
-                </div>
-              </dl>
-
-              <div className="roles-cli-box">
-                <span className="roles-cli-label">Submit with this Role</span>
-                <div className="roles-cli-row">
-                  <code className="mono">{cliSnippet}</code>
-                  <IconButton
-                    label="Copy submit command"
-                    onClick={() => onCopyText("Role submit command", cliSnippet)}
-                  >
-                    <Copy size={14} aria-hidden="true" />
-                  </IconButton>
-                </div>
-              </div>
-            </div>
-          ) : null}
+        <section className="settings-detail">
+          {selectedRole && <>
+            <header className="border-b border-subtle pb-3">
+              <h3 className="mono">{selectedRole.name}</h3>
+              {selectedRole.description && <p className="mt-1 text-secondary">{selectedRole.description}</p>}
+            </header>
+            <PropertyList items={[
+              ["Default Space", selectedRole.spaceId ?? <span className="text-muted">Caller decides</span>],
+              ["Linked Named Prompt", selectedRole.promptKey ? <span className="mono">{selectedRole.promptKey}</span> : <span className="text-muted">None</span>],
+              ["Harness / Model", <span className="mono">{selectedRole.routing.preferredExecutorKind ?? "default"}
+                {selectedRole.execution.preferredModel && ` · ${selectedRole.execution.preferredModel}`}</span>],
+              ["Completion Policy", selectedRole.execution.completionPolicy ?? "auto"],
+              ["Required Capabilities", selectedRole.routing.requiredCapabilities?.length ? (
+                <span className="flex flex-wrap gap-1">
+                  {selectedRole.routing.requiredCapabilities.map(c => <span key={c} className="hub-pill mono">{c}</span>)}
+                </span>
+              ) : <span className="text-muted">None</span>],
+              ["Tags (with auto tag)", <span className="flex flex-wrap gap-1">
+                <span className="hub-pill hub-pill-accent mono">role:{selectedRole.name}</span>
+                {selectedRole.tags.map(t => <span key={t} className="hub-pill mono">{t}</span>)}
+              </span>],
+              ["Updated", <span className="tabular">{formatCompactDateTime(selectedRole.updatedAtMs)}</span>],
+            ]} />
+            <CommandBlock title="Submit with this Role" command={cliSnippet} label="Copy submit command"
+              onCopy={() => onCopyText("Role submit command", cliSnippet)} />
+          </>}
         </section>
-      </div>
-    </Dialog>
+      </MasterDetail>
+    </SettingsDialog>
   );
 }
