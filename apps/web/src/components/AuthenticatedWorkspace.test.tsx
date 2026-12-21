@@ -16,9 +16,14 @@ import { HubClient } from "../api/client";
 import type { SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { makeSnapshot, makeTaskRecord, makeWorker, workerDetail } from "../test/fixtures";
 import { taskStateOf } from "../model/taskState";
+import { useWorkspaceStore } from "../state/useWorkspaceStore";
 import { AuthenticatedWorkspace } from "./AuthenticatedWorkspace";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  useWorkspaceStore.getState().resetWorkspaceUi();
+  vi.useRealTimers();
+});
 
 const WORKER = makeWorker("4TBQYXS9A7PW3C77", { name: "Builder", activeTasks: 1 });
 
