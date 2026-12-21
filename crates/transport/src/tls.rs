@@ -1,6 +1,7 @@
 //! Shared verified TLS policy: Mozilla roots plus the optional `hubCaFile` PEM bundle.
 
 use std::path::{Path, PathBuf};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -55,6 +56,33 @@ pub fn build_http_client(
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .use_preconfigured_tls((*tls).clone());
+    if let Some(timeout) = timeout {
+        builder = builder.timeout(timeout);
+    }
+    builder.build().map_err(|error| TlsConfigError::Http {
+        message: error.to_string(),
+    })
+}
+
+/// Build a strict HTTP client pinned to one already-validated destination address.
+///
+/// When `host` names the URL hostname, reqwest connects to `address` while TLS still
+/// verifies the original hostname (SNI and certificate). `None` is for an IP-literal URL,
+/// whose host is already the destination. Redirects and environment proxies stay disabled.
+pub fn build_http_client_pinned(
+    host: Option<&str>,
+    address: SocketAddr,
+    timeout: Option<Duration>,
+) -> Result<reqwest::Client, TlsConfigError> {
+    let tls = build_tls_config(None)?;
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .use_preconfigured_tls((*tls).clone());
+    if let Some(host) = host {
+        builder = builder.resolve(host, address);
+    }
     if let Some(timeout) = timeout {
         builder = builder.timeout(timeout);
     }

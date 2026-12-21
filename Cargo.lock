@@ -1127,6 +1127,8 @@ dependencies = [
 name = "protocol"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "hmac",
  "libc",
  "pbkdf2",
  "rand 0.8.8",
@@ -1619,6 +1621,7 @@ dependencies = [
  "libc",
  "protocol",
  "rand 0.8.8",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",

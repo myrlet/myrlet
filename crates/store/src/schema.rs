@@ -79,6 +79,7 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
         migrate_failed_handle_index(conn)?;
         migrate_messages_table(conn)?;
         migrate_search_index(conn)?;
+        migrate_mcp_events_tables(conn)?;
         if table_exists(conn, "search_state")?
             && table_exists(conn, "task_search")?
             && table_exists(conn, "message_search")?
@@ -1299,6 +1300,70 @@ CREATE TABLE IF NOT EXISTS schedule_occurrences (
 CREATE INDEX IF NOT EXISTS idx_task_artifacts_receiving ON task_artifacts(created_at_ms)
     WHERE confirmed_at_ms IS NULL;
 "#;
+
+/// Remote MCP Events subscriptions and deliveries (`mcp-events.md`). The subscription row
+/// owns the encrypted Standard Webhooks signing key; the delivery row keeps one immutable
+/// external webhook body per `(subscription_id, event_id)`.
+const MCP_EVENTS_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS mcp_event_subscriptions (
+    id                TEXT PRIMARY KEY NOT NULL,
+    principal_kind    TEXT NOT NULL CHECK (principal_kind IN ('admin', 'oauth')),
+    principal_id      TEXT NOT NULL,
+    event_name        TEXT NOT NULL,
+    filter_json       TEXT NOT NULL,
+    callback_url      TEXT NOT NULL,
+    secret_nonce      BLOB NOT NULL,
+    secret_ciphertext BLOB NOT NULL,
+    secret_version    INTEGER NOT NULL DEFAULT 1 CHECK (secret_version >= 1),
+    created_at_ms     INTEGER NOT NULL,
+    updated_at_ms     INTEGER NOT NULL,
+    expires_at_ms     INTEGER NOT NULL,
+    revoked_at_ms     INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_mcp_event_subscriptions_event
+    ON mcp_event_subscriptions(event_name)
+    WHERE revoked_at_ms IS NULL;
+CREATE INDEX IF NOT EXISTS idx_mcp_event_subscriptions_principal
+    ON mcp_event_subscriptions(principal_kind, principal_id);
+
+-- One immutable external body per subscription and logical occurrence, plus bounded
+-- attempt state. `status` is pending, delivered, failed, or suppressed; a suppressed or
+-- terminal delivery never calls the callback again.
+CREATE TABLE IF NOT EXISTS mcp_event_deliveries (
+    subscription_id    TEXT NOT NULL REFERENCES mcp_event_subscriptions(id) ON DELETE CASCADE,
+    event_id           TEXT NOT NULL,
+    body               BLOB NOT NULL,
+    status             TEXT NOT NULL CHECK (status IN ('pending', 'delivered', 'failed', 'suppressed')),
+    attempts           INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    next_attempt_at_ms INTEGER NOT NULL,
+    lease_until_ms     INTEGER,
+    last_attempt_at_ms INTEGER,
+    terminal_reason    TEXT,
+    created_at_ms      INTEGER NOT NULL,
+    updated_at_ms      INTEGER NOT NULL,
+    PRIMARY KEY (subscription_id, event_id)
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_event_deliveries_due
+    ON mcp_event_deliveries(next_attempt_at_ms)
+    WHERE status = 'pending';
+"#;
+
+/// Create the MCP Events tables for an existing recognized Myrlet database that predates
+/// them. A foreign or unsupported database is left untouched.
+fn migrate_mcp_events_tables(conn: &Connection) -> Result<(), rusqlite::Error> {
+    if !is_myrlet_database(conn)? {
+        return Ok(());
+    }
+    if table_exists(conn, "mcp_event_subscriptions")?
+        && table_exists(conn, "mcp_event_deliveries")?
+    {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(MCP_EVENTS_SCHEMA)?;
+    tx.commit()
+}
 
 #[cfg(test)]
 mod tests {

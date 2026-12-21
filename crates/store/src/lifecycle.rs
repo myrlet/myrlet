@@ -113,6 +113,25 @@ pub fn record_lifecycle(
     apply(&tx, &mut task, report, &mut events, now_ms)?;
     let entered_failed =
         task.status == Some(TaskStatus::Failed) && status_before != Some(TaskStatus::Failed);
+    if entered_failed {
+        let occurrence = protocol::EventOccurrence::task_failed(
+            task.space_id.clone(),
+            task.id.clone(),
+            now_ms,
+        );
+        crate::mcp_events::emit_occurrence(&tx, &occurrence)?;
+    }
+    if matches!(&report.event, LifecycleEvent::Finish)
+        && task.status == Some(TaskStatus::Finished)
+        && status_before != Some(TaskStatus::Finished)
+    {
+        let occurrence = protocol::EventOccurrence::task_finished(
+            task.space_id.clone(),
+            task.id.clone(),
+            now_ms,
+        );
+        crate::mcp_events::emit_occurrence(&tx, &occurrence)?;
+    }
     tx.execute(
         "UPDATE task_claims SET lifecycle_seq = ?1, lifecycle_digest = ?2 WHERE task_id = ?3",
         params![

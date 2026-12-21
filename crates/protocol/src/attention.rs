@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::chat::{MessageSenderKind, SpaceMessage};
 use crate::id::{SpaceId, TaskId, WorkerId};
-use crate::inbox::InboxMessage;
+use crate::inbox::{InboxDecision, InboxMessage};
 use crate::snapshot::SnapshotWorker;
 use crate::task::{TaskState, TaskStatus};
 use crate::trust::WorkerApprovalStatus;
@@ -349,7 +349,25 @@ impl WatchDecision {
 /// Whether an Inbox message is an Owner attention signal: a new unread message or a
 /// pending decision request.
 pub fn is_inbox_attention(message: &InboxMessage) -> bool {
-    message.read_at_ms.is_none() || message.is_decision_pending()
+    is_inbox_attention_state(
+        message.read_at_ms,
+        message.decision.as_ref(),
+        message.answer.is_some(),
+        message.withdrawn_at_ms,
+    )
+}
+
+/// The shared Inbox-attention predicate over one unified message row's stored facts.
+///
+/// Space Chat messages that enter the Inbox and Inbox-only messages both read the same
+/// unread/pending-decision rule through this function.
+pub fn is_inbox_attention_state(
+    read_at_ms: Option<i64>,
+    decision: Option<&InboxDecision>,
+    answered: bool,
+    withdrawn_at_ms: Option<i64>,
+) -> bool {
+    read_at_ms.is_none() || (decision.is_some() && !answered && withdrawn_at_ms.is_none())
 }
 
 /// Whether a Space Chat message explicitly mentions `@owner` or `@admin`.
