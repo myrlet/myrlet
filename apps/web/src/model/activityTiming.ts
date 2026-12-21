@@ -9,7 +9,7 @@ export function activityTiming(task: TaskRecord, rounds: readonly RoundSummary[]
     if (round.taskId !== task.id || round.reason !== "idle" || round.endedAtMs == null) continue;
     const next = rounds[i + 1];
     const end = next?.number === round.number + 1 && next.taskId === task.id ? next.startedAtMs
-      : !next && task.status === "idle" && task.rounds.observed === round.number ? now : null;
+      : !next && task.workerOnline && task.status === "idle" && task.rounds.observed === round.number ? now : null;
     if (end != null && end >= round.endedAtMs) wait = (wait ?? 0) + end - round.endedAtMs;
   }
   let reasoning: number | null = null, toolTime: number | null = null;
@@ -26,7 +26,7 @@ export function activityTiming(task: TaskRecord, rounds: readonly RoundSummary[]
   }
   const spans = [
     { key: "queue", label: "Queue", ms: queue, detail: "Created to claimed, including any prerequisite wait" },
-    { key: "llm", label: "LLM", ms: reasoning, detail: "Reported reasoning only. Full model time is unavailable" },
+    { key: "llm", label: "Reasoning", ms: reasoning, detail: "Reported reasoning only. Full model time is unavailable" },
     { key: "tools", label: "Tools", ms: toolTime, detail: "Sum of reported tool durations. Parallel calls may overlap" },
     { key: "wait", label: "Wait", ms: wait, detail: "Observed idle gaps between rounds and current idle wait" },
   ];

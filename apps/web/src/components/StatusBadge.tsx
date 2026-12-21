@@ -88,9 +88,9 @@ export function TaskCardStatus({ state, stale }: { readonly state: TaskState; re
   const { label, tone, description } = taskStateMeta(state);
   return (
     <span className="task-card-status" data-status={tone} data-kind={state.kind} data-stale={stale || undefined}
-      aria-label={label} title={stale ? `Last observed · ${label}` : description}>
+      aria-label={stale ? `Last observed · ${label}` : label} title={stale ? `Last observed · ${label}` : description}>
       <TaskStatusIcon status={tone} size={16} />
-      {label}
+      {stale ? `Last observed · ${label}` : label}
     </span>
   );
 }

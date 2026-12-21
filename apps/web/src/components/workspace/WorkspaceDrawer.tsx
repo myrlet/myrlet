@@ -1,17 +1,19 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, type KeyboardEventHandler, type ReactNode, type RefObject } from "react";
 import { X } from "lucide-react";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
 
-/** Non-modal reader. The canvas and the workspace navigation stay interactive. */
-export function WorkspaceDrawer({ label, header, actions, children, onClose, fallbackRef, onStep, className = "" }: {
+/** Shared focus and dismissal for non-modal drawers and the full-stage document reader. */
+export function WorkspaceDrawer({ label, header, actions, children, onClose, fallbackRef, onStep, onKeyDown, page = false, className = "" }: {
   label: string;
   header: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
   onClose: () => void;
   fallbackRef?: RefObject<HTMLElement | null>;
+  onKeyDown?: KeyboardEventHandler<HTMLElement>;
   onStep?: (delta: number) => void;
   className?: string;
+  page?: boolean;
 }) {
   const panel = useRef<HTMLElement>(null);
   const fallback = useRef(fallbackRef);
@@ -32,16 +34,22 @@ export function WorkspaceDrawer({ label, header, actions, children, onClose, fal
       document.removeEventListener("keydown", escape);
       if (document.activeElement === document.body) {
         const target = fallback.current?.current;
-        (target?.offsetWidth ? target : document.querySelector<HTMLElement>(".workspace-settings-trigger"))?.focus({ preventScroll: true });
+        const available = target?.isConnected && !target.closest("[inert]") && getComputedStyle(target).visibility !== "hidden";
+        (available ? target : document.querySelector<HTMLElement>(".workspace-settings-trigger"))?.focus({ preventScroll: true });
       }
     };
   }, []);
-  return <aside ref={panel} role="dialog" tabIndex={-1} aria-label={label} className={`bench workspace-drawer ${className}`}
+  const Panel = page ? "section" : "aside";
+  return <Panel ref={panel} role={page ? "region" : "dialog"} tabIndex={-1} aria-label={label}
+    className={`bench ${page ? "workspace-page" : "workspace-drawer"} ${className}`}
     onKeyDown={event => {
+      if (!event.currentTarget.contains(event.target as Node)) return;
+      onKeyDown?.(event);
       if (!onStep || !isPlainKey(event) || (event.target as HTMLElement).closest('input,textarea,[contenteditable=true],[role=menu]')) return;
       const key = event.key.toLowerCase();
       if (["j", "k", "arrowup", "arrowdown"].includes(key)) {
         event.preventDefault();
+        if (!(event.target as HTMLElement).closest(".bench-bar")) event.currentTarget.focus({ preventScroll: true });
         onStep(key === "j" || key === "arrowdown" ? 1 : -1);
       }
     }}>
@@ -53,5 +61,5 @@ export function WorkspaceDrawer({ label, header, actions, children, onClose, fal
       </div>
     </header>
     {children}
-  </aside>;
+  </Panel>;
 }

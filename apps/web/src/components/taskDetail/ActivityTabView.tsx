@@ -1,6 +1,6 @@
 import { InspectorTiming } from "./InspectorTiming";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownToLine, ArrowUpToLine, Activity, ChevronsDownUp, ChevronsUpDown, ChevronRight, CircleAlert, File, Search, Terminal, X } from "lucide-react";
+import { ArrowDownToLine, ArrowUpToLine, ArrowLeft, Activity, ChevronsDownUp, ChevronsUpDown, ChevronRight, File, Search, Terminal, X } from "lucide-react";
 
 import type { ActivityItem, RoundSummary, TaskRecord } from "../../api/types";
 import { isTaskTerminal } from "../../model/taskState";
@@ -12,12 +12,11 @@ import { useActivityUiCache } from "../../state/ActivityUiCacheContext";
 import type { TaskActivityState } from "../../state/useTaskActivity";
 import { useActivityScroll } from "./useActivityScroll";
 import { ActivityRounds, type TimelineEntry } from "./activity/ActivityRounds";
-import { ActivityIcon, ActivityStamp, ActivityTime } from "./activity/rowParts";
+import { ActivityIcon, ActivityStamp } from "./activity/rowParts";
 import { ActivityRow, isExpandable } from "./ActivityRow";
 import { ActivitySpark } from "./ActivitySpark";
 import {
   ACTIVITY_FILTERS,
-  activityDisplayTime,
   batchPreview,
   toolCategory,
   isMessagePlaceholder,
@@ -29,10 +28,8 @@ import {
 } from "./activityFacts";
 
 function ToolGroupSummary({ items, name }: { items: ActivityItem[]; name: "read" | "shell" }) {
-  const first = items[0], last = items[items.length - 1];
-  const start = activityDisplayTime(first), end = activityDisplayTime(last);
+  const first = items[0];
   const summary = batchPreview(items, name);
-  const showEnd = start && end && end.ms - start.ms >= 1000;
   return <summary className="log-line tool-batch">
     <ActivityStamp timestampMs={first.timestampMs} receivedAtMs={first.receivedAtMs} seq={first.seq} round={first.roundNumber} />
     <ActivityIcon kind="toolCall" label={name === "read" ? "Read" : "Shell"} glyph={name === "read" ? File : Terminal} />
@@ -40,7 +37,6 @@ function ToolGroupSummary({ items, name }: { items: ActivityItem[]; name: "read"
       <span className="batch-count">{name === "read" ? `Read ${items.length} files` : `Ran ${items.length} commands`}</span>
       {summary && <span className="batch-preview" title={summary}>{summary}</span>}
     </span>
-    {showEnd && <span className="tool-batch-end">to <ActivityTime ms={end.ms} timeSource={end.source} /></span>}
     <ChevronRight size={13} className="log-chevron" aria-hidden />
   </summary>;
 }
@@ -138,6 +134,7 @@ function ActivityTimeline({
     goToBottom,
     goToTop,
   } = useActivityScroll(viewKey, displayActivity, focusSeq, uiCache, filter, query, roundScoped);
+  const [errorOrigin, setErrorOrigin] = useState<{ seq: number; query: string; searchOpen: boolean } | null>(null);
   const [located, setLocated] = useState<number | null>(null);
   function jumpToLatest() {
     setLocated(null);
@@ -195,8 +192,14 @@ function ActivityTimeline({
   const shownItems = matches[filter];
   function selectFilter(next: ActivityFilter) {
     if (next === filter) return;
+    // First visit reveals the first matching error. Subsequent visits use the
+    // same per-filter reading position as the other Activity views.
+    const firstError = next === "errors" && (trimmedQuery || uiCache.read(viewKey)?.positions?.errors == null)
+      ? matches.errors[0] : undefined;
     beforeFilter();
-    setLocated(null);
+    setErrorOrigin(null);
+    setLocated(firstError?.seq ?? null);
+    if (firstError) setToolTarget({ seq: firstError.seq });
     setFilter(next);
   }
   // Group only complete, observed native turn spans. A missing boundary, a second
@@ -236,6 +239,10 @@ function ActivityTimeline({
 
   const [toolTarget, setToolTarget] = useState<{ seq: number } | null>(null);
   const showContext = useCallback((seq: number): void => {
+    if (filter === "errors") {
+      const source = matches.errors.find(item => item.seq === seq) ?? matches.errors[0];
+      if (source) setErrorOrigin({ seq: source.seq, query, searchOpen });
+    }
     pauseFollow();
     setContinueSearch(false);
     setSearchOpen(false);
@@ -243,14 +250,32 @@ function ActivityTimeline({
     setFilter("all");
     setQuery("");
     setToolTarget({ seq });
-  }, [pauseFollow]);
+  }, [filter, query, searchOpen, pauseFollow, matches.errors]);
+
+  function returnToErrors() {
+    if (!errorOrigin) return;
+    pauseFollow();
+    setFilter("errors");
+    setSearchOpen(errorOrigin.searchOpen);
+    setQuery(errorOrigin.query);
+    setLocated(errorOrigin.seq);
+    setToolTarget({ seq: errorOrigin.seq });
+    setErrorOrigin(null);
+  }
 
   useLayoutEffect(() => {
     if (!toolTarget) return;
     const row = revealRow(toolTarget.seq);
-    if (row) locateEvent(row, prefersReducedMotion());
+    if (row) {
+      row.querySelector<HTMLElement>(":scope > .log-line")?.focus({ preventScroll: true });
+      locateEvent(row, prefersReducedMotion());
+    } else {
+      // A corrected event may no longer match the original search.
+      controlsRef.current?.querySelector<HTMLElement>('[data-filter][aria-pressed="true"]')?.focus({ preventScroll: true });
+      setLocated(null);
+    }
     setToolTarget(null);
-  }, [toolTarget, revealRow, locateEvent]);
+  }, [toolTarget, revealRow, locateEvent, controlsRef]);
 
   useEffect(() => {
     if (
@@ -403,7 +428,10 @@ function ActivityTimeline({
     <section className="detail-section detail-section-inline log-stream" data-pinned={following || undefined}>
       <div ref={controlsRef} className="activity-controls activity-controls-unified"
         hidden={(!hasTimeline || onlyPlaceholdersLoaded) && !searchOpen && !activity.hasMore}>
-        {!roundScoped && <InspectorTiming task={task} rounds={rounds} items={visibleItems} located={located} onLocate={showContext} />}
+        {!roundScoped && <InspectorTiming task={task} rounds={rounds} items={visibleItems} located={located} onLocate={seq => {
+          setExpanded(current => current.has(seq) ? current : new Set([...current, seq]));
+          showContext(seq);
+        }} />}
         <div className="log-controls">
           <div className="log-filters" role="group" aria-label="Filter Activity">
             <SelectionLine value={filter} />
@@ -442,14 +470,11 @@ function ActivityTimeline({
                 : `${shownItems.length}/${displayTotal}`}
           </span>
           <div className="activity-toolbar-utilities">
-            {!!matches.errors.length && <button type="button" className="jump-errors" title={`Jump to ${matches.errors.length} ${matches.errors.length === 1 ? "error" : "errors"}`}
-              aria-label={`Jump to ${matches.errors.length} ${matches.errors.length === 1 ? "error" : "errors"}`} onClick={() => {
-                selectFilter("errors");
-                const seq = matches.errors[0].seq;
-                setLocated(seq);
-                pauseFollow();
-                requestAnimationFrame(() => revealRow(seq)?.scrollIntoView?.({ block: "center" }));
-              }}><CircleAlert size={14} aria-hidden /> {matches.errors.length}</button>}
+            {errorOrigin && (
+              <button type="button" className="bench-copy" onClick={returnToErrors}>
+                <ArrowLeft size={14} aria-hidden />Back to errors
+              </button>
+            )}
             {!searchOpen && (
               <button
                 ref={searchTriggerRef}
@@ -457,6 +482,7 @@ function ActivityTimeline({
                 aria-label="Search Activity"
                 title="Search Activity"
                 onClick={() => {
+                  setErrorOrigin(null);
                   focusSearch.current = true;
                   setSearchOpen(true);
                 }}

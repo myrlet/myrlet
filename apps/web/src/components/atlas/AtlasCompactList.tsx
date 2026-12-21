@@ -12,9 +12,9 @@ import { WorkerMark } from "../workers/WorkerMark";
 import { GitFork, X } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { DEPENDENCY_LABELS, slotLabel } from "../../format";
+import { DEPENDENCY_LABELS, slotLabel, taskStateMeta } from "../../format";
 import type { SnapshotTaskSummary } from "../../api/types";
-import { ActivityPulse, RoundNumber, CardRuntime, CardPlan, PriorityMark, taskCardAriaParts } from "../TaskCard";
+import { CardRuntime, CardPlan, PriorityMark, taskCardAriaParts } from "../TaskCard";
 import {
   buildTaskRelationIndex,
   relatedTaskIds,
@@ -66,6 +66,8 @@ function CompactRow({
     ? silence(observations.get(task.id), nowMs) : undefined;
   const presentation = selectTaskPresentation(task, context);
   const { title, worker, relativeTime, routingPending, stateFacts } = presentation;
+  const running = task.status === "running";
+  const pending = context.inboxSummaryByTask.get(task.id)?.pendingDecisionCount;
   const finished = task.kind === "execution" && task.status === "finished";
   const facts = context.factsById.get(task.id);
   const failed = facts?.failed && facts.updatedAtMs >= task.updatedAtMs;
@@ -99,7 +101,17 @@ function CompactRow({
           <PriorityMark priority={presentation.priority} />{title}
         </span>
         {!finished && <>
-          {stateFacts ? <CardPlan model={presentation} slotShown={!!slot} /> : (
+          {task.status === "held" && presentation.blockers.length ? (
+            <span className="compact-blockers">
+              {presentation.blockers.slice(0, 2).map(blocker => <span key={blocker.id}>
+                <span className="truncate">{blocker.title}</span>
+                <span>{DEPENDENCY_LABELS[blocker.condition]} · {taskStateMeta(blocker).label}</span>
+              </span>)}
+              {presentation.blockers.length > 2 && `Showing 2 of ${presentation.blockers.length} blockers`}
+            </span>
+          ) : running ? presentation.currentStep && (
+            <span className="atlas-compact-signal truncate" title={presentation.currentStep}>{presentation.currentStep}</span>
+          ) : stateFacts ? <CardPlan model={presentation} slotShown={!!slot} /> : (
             <span className="atlas-compact-signal" title={presentation.signal.ariaText}>
               {presentation.signal.text}
               {presentation.blockers.length === 1 && ` · Requires ${DEPENDENCY_LABELS[presentation.blockers[0].condition].toLowerCase()}`}
@@ -107,15 +119,13 @@ function CompactRow({
             </span>
           )}
           <span className="atlas-compact-meta tabular">
-            <RoundNumber model={presentation} />
             <CardRuntime model={presentation} />
             {worker.kind === "assigned" && worker.workerId && <WorkerMark id={worker.workerId} label={worker.label} osFamily={worker.osFamily} />}
             {!routingPending && <span className="truncate">
               {worker.kind === "preferred" && !presentation.executorPreferred ? `Pref ${worker.label}` : worker.label}
             </span>}
             {slot && <span className="atlas-compact-slot">{slot}</span>}
-            <ActivityPulse model={presentation} />
-            <CardUsage usage={presentation.usage} activeMs={task.rounds.activeMs} compact />
+            {!running && <CardUsage usage={presentation.usage} activeMs={task.rounds.activeMs} compact />}
             {!activity && <span className="atlas-compact-updated">{relativeTime}</span>}
           </span>
         </>}
@@ -137,7 +147,9 @@ function CompactRow({
         <span className={presentation.handle ? "triage-handle" : "text-muted"}>{presentation.handle ? `@${presentation.handle}` : `#${task.id.slice(-6)}`}</span>
         {!filteredOut && task.sourceTaskId && inspect && <button type="button" className="retry-link" onClick={() => inspect(task.sourceTaskId!)}>Retry of #{task.sourceTaskId.slice(-6)}</button>}
         {!filteredOut && <CardPullRequests links={presentation.links} limit={2} />}
-        {!!forecast?.impact && <span className="unlock-weight">Unlocks {forecast.impact}</span>}
+        {!!pending && context.onOpenInboxForTask && !filteredOut && <button type="button" className="slot-decision"
+          onClick={() => context.onOpenInboxForTask?.(task.id)}>{pending === 1 ? "Decision" : `${pending} decisions`}</button>}
+        {!running && !!forecast?.impact && <span className="unlock-weight">Unlocks {forecast.impact}</span>}
         {finished && <span className="atlas-compact-updated tabular">{relativeTime}</span>}
         {activity && <span className="activity-age" data-tone={activity.tone} title={activity.text}>{activity.tone} {activity.elapsed}</span>}
       </div>}

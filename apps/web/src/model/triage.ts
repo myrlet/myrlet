@@ -309,11 +309,11 @@ export function githubLabel(href: string) {
 
 export function compactInboxPreview(markdown: string) {
   const clean = inboxSemantic(markdown).markdown;
-  const [heading, body] = markdownParagraphs(clean);
-  return [heading, body].filter(Boolean).join(" · ")
+  const preview = markdownParagraphs(clean).filter(Boolean).join(" · ")
     .replace(/\b([a-f0-9]{7})[a-f0-9]{33}\b/gi, "$1")
     .replace(/https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|issues)\/\d+\b(?:[/?#][\w./?=#&%-]*)?/gi,
-      url => githubLabel(url) ?? url).replace(/\bPR\s+PR\s+#/gi, "PR #").slice(0, 240);
+      url => githubLabel(url) ?? url).replace(/\bPR\s+PR\s+#/gi, "PR #");
+  return preview.length > 240 ? `${preview.slice(0, 239).trimEnd()}…` : preview;
 }
 
 export type InboxSemantic = "merged" | "blocked" | "decision" | "failed" | null;

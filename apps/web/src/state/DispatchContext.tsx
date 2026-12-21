@@ -21,11 +21,12 @@ const Dispatch = createContext<{
   partialHistory?: boolean;
   pulses: ReadonlySet<string>;
   messages: readonly SpaceMessage[];
+  connected: boolean;
   hours: number;
   setHours: (hours: number) => void;
   inspect?: (id: string) => void;
 }>({ tasks: [], byId: new Map(), observations: new Map(), estimates: new Map(), prs: new Map(), reviews: new Map(),
-  pulses: new Set(), messages: [], hours: 0, setHours: () => {} });
+  connected: false, pulses: new Set(), messages: [], hours: 0, setHours: () => {} });
 export const useDispatchFacts = () => useContext(Dispatch);
 
 export function DispatchProvider({ client, connected, tasks, feed, inspect, children, byWorker }: {
@@ -34,7 +35,7 @@ export function DispatchProvider({ client, connected, tasks, feed, inspect, chil
 }) {
   const { factsById, workers } = useTaskCardFacts();
   const nowMs = useTaskClock();
-  const [hours, setHours] = useState(0);
+  const [hours, setHours] = useState(12);
   const observations = useObservations(client, tasks, byWorker ? hours : 0, connected);
   const forecast = useMemo(() => estimates(tasks, observations, nowMs), [tasks, observations, nowMs]);
   const resolved = useMemo(() => tasks.map(t => {
@@ -63,7 +64,7 @@ export function DispatchProvider({ client, connected, tasks, feed, inspect, chil
     return () => window.clearTimeout(timer);
   }, [feed.arrivals]);
   return <Dispatch.Provider value={{ tasks: resolved, byId, observations, estimates: forecast, prs, reviews, visit, partialHistory: history.partial, pulses,
-    hours, setHours, messages: feed.messages, inspect }}>
+    connected, hours, setHours, messages: feed.messages, inspect }}>
     <WorkerSamples workers={workers} session={connected ? client : null}>{children}</WorkerSamples>
   </Dispatch.Provider>;
 }

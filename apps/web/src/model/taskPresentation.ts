@@ -257,6 +257,7 @@ function buildSignal(
 }
 
 export interface TaskPresentationContext {
+  readonly connected?: boolean;
   readonly graph?: TaskRelationIndex;
   readonly roundsById?: ReadonlyMap<string, CardRound>;
   readonly factsById?: ReadonlyMap<
@@ -314,6 +315,7 @@ interface TaskPresentationFields {
   readonly worker: TaskWorkerPresentation;
   readonly progress: TaskProgressPresentation;
   readonly currentPlan: CardRound | null;
+  readonly currentStep: string | null;
   readonly lastRound: CardRound | null;
   readonly blockerDetail: { worker?: string; plan?: CardRound; waitingOn?: string } | null;
   readonly observedRounds: number;
@@ -378,6 +380,8 @@ export function selectTaskPresentation(
   const missingCapabilities = match?.missing ?? [];
   const roundNumber = currentRound(rounds);
   const plan = context.roundsById?.get(task.id);
+  const currentPlan = task.status === "running" && plan && !plan.settled && plan.number === roundNumber &&
+    plan.updatedAtMs === task.updatedAtMs ? plan : null;
   const graph = context.graph;
   const upstream = blockers.length === 1 ? graph?.byId.get(blockers[0].id) : undefined;
   const upstreamWorker = upstream?.claimedWorkerId && workerById.get(upstream.claimedWorkerId);
@@ -433,8 +437,9 @@ export function selectTaskPresentation(
     routingPending,
     worker,
     progress,
-    currentPlan: task.status === "running" && plan && !plan.settled && plan.number === roundNumber && plan.updatedAtMs === task.updatedAtMs
-      ? plan : null,
+    currentPlan,
+    currentStep: context.connected && availability.workerOnline && worker.online && currentPlan?.focus
+      ? currentPlan.focus : null,
     observedRounds: rounds.observed,
     executorPreferred: task.executorKind == null && routing?.preferredExecutorKind != null,
     executorKind: task.executorKind ?? routing?.preferredExecutorKind ?? null,

@@ -6,6 +6,7 @@ export interface ReadingSession {
   readonly origin: "Topology" | "History" | "By Worker" | "List" | "Workers" | "Inbox";
   readonly order: readonly string[];
   readonly stack: readonly string[];
+  readonly inbox?: { taskId?: string; messageId?: string };
 }
 
 type Overlay = "inbox" | "chat" | "documents" | "roles" | "schedules" | "list" | "prompts" | "capabilities" | "spaces" | "adminAccess" | "webhooks" | "shortcuts";

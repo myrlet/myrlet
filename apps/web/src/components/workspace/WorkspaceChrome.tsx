@@ -123,6 +123,7 @@ export function WorkspaceChrome({
 }: WorkspaceChromeProps) {
   const panel = useWorkspaceStore(s => s.surface?.kind);
   const listOpen = panel === "list";
+  const documentsOpen = panel === "documents";
   const closeSurface = useWorkspaceStore((s) => s.closeSurface);
   const projection = useWorkspaceStore((s) => s.layoutMode);
   const openOverlay = useWorkspaceStore((s) => s.openOverlay);
@@ -189,7 +190,7 @@ export function WorkspaceChrome({
           className="projection-switch"
           role="tablist"
           aria-label="Workspace projection"
-          data-active-projection={projection}
+          data-active-projection={documentsOpen ? undefined : projection}
           onKeyDown={onProjectionKeyDown}
         >
           <button
@@ -200,11 +201,11 @@ export function WorkspaceChrome({
             type="button"
             role="tab"
             aria-label="Topology"
-            aria-selected={projection === "topology"}
+            aria-selected={!documentsOpen && projection === "topology"}
             tabIndex={projection === "topology" ? 0 : -1}
             className="projection-switch-btn"
             title="Topology"
-            data-active={projection === "topology"}
+            data-active={!documentsOpen && projection === "topology"}
             onClick={() => onSelectProjection("topology")}
           >
             <GitBranch size={13} strokeWidth={1.75} aria-hidden="true" />
@@ -218,19 +219,19 @@ export function WorkspaceChrome({
             type="button"
             role="tab"
             aria-label="By Worker"
-            aria-selected={projection === "workers"}
+            aria-selected={!documentsOpen && projection === "workers"}
             tabIndex={projection === "workers" ? 0 : -1}
             className="projection-switch-btn"
             title={workerTooltip}
             aria-description={workerTooltip}
-            data-active={projection === "workers"}
+            data-active={!documentsOpen && projection === "workers"}
             onClick={() => onSelectProjection("workers")}
           >
             <Layers size={13} strokeWidth={1.75} aria-hidden="true" />
             <span>By Worker</span>
           </button>
         </div>
-        {!workerSlotsActive && (
+        {!workerSlotsActive && !documentsOpen && (
           <div className="workspace-quick" role="group" aria-label="Canvas filters">
             {QUICK_STATUSES.map(status => {
               const count = statusCounts[status];
@@ -319,8 +320,7 @@ export function WorkspaceChrome({
               className="icon-button drawer-trigger"
               title="Board & Memory"
               aria-label="Board and Memory"
-              aria-haspopup="dialog"
-              aria-expanded={panel === "documents"} onClick={() => panel === "documents" ? closeSurface() : openOverlay("documents")}
+              aria-expanded={documentsOpen} onClick={() => documentsOpen ? closeSurface() : openOverlay("documents")}
             >
               <BookOpen size={15} strokeWidth={1.8} aria-hidden />
             </button>

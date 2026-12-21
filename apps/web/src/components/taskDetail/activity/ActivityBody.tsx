@@ -10,6 +10,7 @@ import {
   reasoningSummary,
   reasoningText,
   structuredInput,
+  toolCategory,
 } from "../activityFacts";
 import { formatDurationMs } from "../../../format";
 import { safeHttpUrl } from "../../../model/triage";
@@ -118,43 +119,41 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
     case "toolCall": {
       const data = item.data;
       const output = data.output;
+      const fields = data.input && typeof data.input === "object" ? data.input as Record<string, unknown> : null;
+      const shell = toolCategory(data) === "shell" || (data.category == null && data.name === "commandExecution");
+      const command = shell ? fields?.command ?? fields?.cmd : null;
       const input = structuredInput(data.input);
+      const inputBlock = typeof command === "string" ? (
+        <>
+          <IoBlock label="Command" text={command} copyName="command" tone="input" previewLines={8}
+            onCopy={() => onCopyText("Command", command)} />
+          {input && fields && Object.keys(fields).length > 1 && (
+            <details className="activity-full-input">
+              <summary>Full input JSON</summary>
+              <IoBlock label="Input" text={input} copyName="input" tone="input" onCopy={() => onCopyText("Tool input", input)} />
+            </details>
+          )}
+        </>
+      ) : input == null ? (
+        <p className="activity-io-missing">No input recorded for this call.</p>
+      ) : (
+        <IoBlock label="Input" text={input} copyName="input" tone="input" onCopy={() => onCopyText("Tool input", input)} />
+      );
+      const outputBlock = output == null ? (
+        <p className="activity-io-missing">
+          {data.status === "running" ? "No output yet: the executor is still running this call."
+            : "The executor did not record output for this call."}
+        </p>
+      ) : (
+        <IoBlock label={data.truncated ? "Output · truncated" : "Output"} text={output} copyName="output"
+          previewLines={data.isError ? 8 : undefined}
+          onCopy={() => onCopyText("Tool output", output)}
+          onOpenWide={onOpenWide === undefined ? undefined : () => onOpenWide(item.seq)} />
+      );
       return (
         <div className="activity-row-body">
-          <MetaLine
-            parts={[
-              data.name,
-              activeStatusLabel(item),
-              formatDurationMs(data.durationMs),
-              data.progress,
-            ]}
-          />
-          {input == null ? (
-            <p className="activity-io-missing">No input recorded for this call.</p>
-          ) : (
-            <IoBlock
-              label="input"
-              text={input}
-              copyName="input"
-              tone="input"
-              onCopy={() => onCopyText("Tool input", input)}
-            />
-          )}
-          {output == null ? (
-            <p className="activity-io-missing">
-              {data.status === "running"
-                ? "No output yet: the executor is still running this call."
-                : "The executor did not record output for this call."}
-            </p>
-          ) : (
-            <IoBlock
-              label="output"
-              text={output}
-              copyName="output"
-              onCopy={() => onCopyText("Tool output", output)}
-              onOpenWide={onOpenWide === undefined ? undefined : () => onOpenWide(item.seq)}
-            />
-          )}
+          <MetaLine parts={[data.name, activeStatusLabel(item), formatDurationMs(data.durationMs), data.progress]} />
+          {data.isError && output != null ? <>{outputBlock}{inputBlock}</> : <>{inputBlock}{outputBlock}</>}
         </div>
       );
     }

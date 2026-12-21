@@ -97,7 +97,7 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
     expect(view.getByText("Copy draft")).toBeTruthy();
   });
 
-  it("guards a dirty Board draft before closing the drawer", async () => {
+  it("guards a dirty Board draft before closing the view", async () => {
     const board: DocumentRecord = {
       id: "space:myrlet:board", spaceId: "myrlet", markdown: "# Board", revision: 1,
       updatedBy: { kind: "admin" }, updatedAtMs: 1_700_000_000_000,
@@ -121,7 +121,7 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("navigates the Board and wide reader using rendered sections and shows the saved author", async () => {
+  it("navigates one full-width Board reader using rendered sections and shows the saved author", async () => {
     const board: DocumentRecord = {
       id: "space:myrlet:board", spaceId: "myrlet", revision: 5,
       markdown: "# Board\n\n## Work\n\n> ## Quote\n\n## Checks",
@@ -132,20 +132,18 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
       workers={[makeWorker("dev", { name: "Studio" })]} canManage={false} onClose={vi.fn()} onCopyText={vi.fn()} />);
     await view.findByText("Updated by Studio");
     expect(view.container.querySelector(".docs-meta time")?.getAttribute("title")).toBeTruthy();
-    const drawer = view.getByRole("dialog", { name: "Board & Memory" });
-    for (const scope of ["drawer", "wide"]) {
-      if (scope === "wide") fireEvent.click(view.getByLabelText("Wide reading"));
-      const panel = scope === "wide" ? await view.findByRole("dialog", { name: "Wide reading" }) : drawer;
-      fireEvent.click(await within(panel).findByRole("button", { name: "Document outline" }));
-      const menu = await view.findByRole("menu", { name: "Document outline" });
-      expect(within(menu).getAllByRole("menuitem").map(item => item.textContent))
-        .toEqual(["Top of document", "Work", "Checks"]);
-      const checks = within(panel).getByRole("heading", { name: "Checks" });
-      checks.scrollIntoView = vi.fn();
-      fireEvent.click(within(menu).getByText("Checks"));
-      await waitFor(() => expect(document.activeElement).toBe(checks));
-      expect(checks.scrollIntoView).toHaveBeenCalledWith({ block: "start" });
-    }
+    const panel = view.getByRole("region", { name: "Board & Memory" });
+    expect(view.queryByRole("dialog")).toBeNull();
+    expect(view.container.querySelectorAll(".docs-reader")).toHaveLength(1);
+    fireEvent.click(await within(panel).findByRole("button", { name: "Document outline" }));
+    const menu = await view.findByRole("menu", { name: "Document outline" });
+    expect(within(menu).getAllByRole("menuitem").map(item => item.textContent))
+      .toEqual(["Top of document", "Work", "Checks"]);
+    const checks = within(panel).getByRole("heading", { name: "Checks" });
+    checks.scrollIntoView = vi.fn();
+    fireEvent.click(within(menu).getByText("Checks"));
+    await waitFor(() => expect(document.activeElement).toBe(checks));
+    expect(checks.scrollIntoView).toHaveBeenCalledWith({ block: "start" });
   });
 
   it("keeps Board reading and editing scroll positions when switching modes", async () => {
@@ -427,4 +425,39 @@ it("compacts only bare GitHub references while preserving their destinations and
   expect(view.getByText("Issue #4")).toBeTruthy();
   expect(view.getByText("design")).toBeTruthy();
   expect(view.container.querySelectorAll(".github-ref")).toHaveLength(2);
+});
+
+it("keeps narrow row labels visible only while the table overflows and leaves room for values", () => {
+  let resize!: () => void;
+  const disconnect = vi.fn();
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { resize = callback; }
+    observe() {}
+    disconnect = disconnect;
+  });
+  try {
+    const view = render(<ResultMarkdown markdown={"| ID | Title |\n| --- | --- |\n| 1 | Build |"} />);
+    const port = view.container.querySelector<HTMLElement>(".result-table-scroll")!;
+    const first = view.getByRole("columnheader", { name: "ID" });
+    let width = 400;
+    Object.defineProperties(port, { clientWidth: { get: () => width }, scrollWidth: { value: 760 } });
+    Object.defineProperty(first, "offsetWidth", { value: 140 });
+    resize();
+    expect(port.hasAttribute("data-frozen")).toBe(true);
+    expect(port.style.scrollPaddingInlineStart).toBe("140px");
+    expect(port.tabIndex).toBe(0);
+    width = 300;
+    resize();
+    expect(port.hasAttribute("data-frozen")).toBe(false);
+    expect(port.style.scrollPaddingInlineStart).toBe("");
+    expect(port.tabIndex).toBe(0);
+    width = 760;
+    resize();
+    expect(port.hasAttribute("tabindex")).toBe(false);
+    expect(port.dataset.scrollEnd).toBe("true");
+    view.unmount();
+    expect(disconnect).toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

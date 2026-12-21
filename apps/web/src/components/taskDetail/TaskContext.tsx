@@ -112,6 +112,7 @@ export function TaskContext({
             #{task.id.slice(-6)} <Copy size={12} aria-hidden />
           </button>
         </div>
+        {live && connected && !online && <p className="context-stale">Worker offline · Last seen {m.statusLabel.toLowerCase()}</p>}
         {!connected && <p role="status">Reconnecting · Last known task data</p>}
         {(showWorker || executor || compact) && (
           <div className="context-identity">
@@ -208,9 +209,6 @@ export function TaskContext({
         />
       )}
       {m.status === "cancelled" && !cancellationInReader && <CancellationDiagnostic task={task} />}
-      {live && (task.workerOnline === false || m.worker.online === false) && (
-        <p>Worker offline · Last seen {m.statusLabel.toLowerCase()}</p>
-      )}
       <TaskRelatedResources related={related} />
       <Relations
         task={task}

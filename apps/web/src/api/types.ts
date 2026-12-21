@@ -384,6 +384,7 @@ export interface ToolCallData {
   /** Structured tool input; file contents are removed before projection. */
   input?: unknown;
   output?: string | null;
+  truncated?: boolean | null;
 }
 
 export interface BackgroundTaskData {

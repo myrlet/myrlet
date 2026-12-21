@@ -35,6 +35,37 @@ function labelWideTable(table: HTMLTableElement | null) {
   }
 }
 
+// Only pin a row label when most of the visible width remains for values.
+function prepareTable(table: HTMLTableElement | null) {
+  const port = table?.parentElement;
+  const first = table?.tHead?.rows[0]?.cells[0];
+  if (!table || !port || !first) return;
+  labelWideTable(table);
+  const updateEdge = () => {
+    port.dataset.scrollEnd = String(port.scrollLeft + port.clientWidth >= port.scrollWidth - 2);
+  };
+  const measure = () => {
+    const overflow = port.scrollWidth > port.clientWidth + 2;
+    const width = first.offsetWidth;
+    const pin = overflow && width > 0 && width <= port.clientWidth * 0.4;
+    port.toggleAttribute("data-frozen", pin);
+    port.style.scrollPaddingInlineStart = pin ? `${width}px` : "";
+    if (overflow) port.tabIndex = 0;
+    else port.removeAttribute("tabindex");
+    updateEdge();
+  };
+  const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+  observer?.observe(port);
+  observer?.observe(table);
+  observer?.observe(first);
+  measure();
+  port.addEventListener("scroll", updateEdge, { passive: true });
+  return () => {
+    observer?.disconnect();
+    port.removeEventListener("scroll", updateEdge);
+  };
+}
+
 // Stable element types keep focus on interactive mentions through live updates.
 const TextRenderer = createContext<ResultMarkdownProps["renderText"]>(undefined);
 function inlineElement(Tag: "p" | "li" | "strong" | "em" | "h1" | "h2" | "h3") {
@@ -50,12 +81,6 @@ const inlineComponents = {
 
 export default function ResultMarkdown({ markdown, onSections, onCopyText, renderText, compactGitHubLinks }: ResultMarkdownProps) {
   const root = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const tables = root.current?.querySelectorAll<HTMLElement>(".result-table-scroll");
-    const update = (node: HTMLElement) => node.dataset.scrollEnd = node.scrollLeft + node.clientWidth >= node.scrollWidth - 2 ? "true" : "false";
-    const cleanups = Array.from(tables ?? [], node => { update(node); const fn = () => update(node); node.addEventListener("scroll", fn, { passive: true }); return () => node.removeEventListener("scroll", fn); });
-    return () => cleanups.forEach(cleanup => cleanup());
-  }, [markdown]);
   useEffect(() => {
     if (onSections && root.current) {
       const headings = Array.from(root.current.querySelectorAll<HTMLElement>(":scope > :is(h1,h2,h3)"));
@@ -111,7 +136,7 @@ export default function ResultMarkdown({ markdown, onSections, onCopyText, rende
           table({ children }) {
             return (
               <div className="result-table-scroll">
-                <table ref={labelWideTable}>{children}</table>
+                <table ref={prepareTable}>{children}</table>
               </div>
             );
           },

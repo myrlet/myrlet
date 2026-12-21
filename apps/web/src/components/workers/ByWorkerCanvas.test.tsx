@@ -95,8 +95,9 @@ describe("ByWorkerCanvas", () => {
 
     expect(container.querySelector(".worker-cluster")).toBeNull();
 
-    // Only claimed (running) Tasks become section cards; held/queued stay in Staging.
-    const laneCards = container.querySelectorAll<HTMLElement>(".worker-section .slot-task-card[data-status=running]");
+    // Current claims stay actionable without any recorded round data.
+    expect(container.querySelector(".worker-section .worker-task-grid")).toBeNull();
+    const laneCards = container.querySelectorAll<HTMLElement>(".worker-section .timeline-lane[data-status=running]");
     expect(laneCards.length).toBe(1);
     expect(laneCards[0]?.dataset.taskId).toBe("t_disp");
     expect(screen.queryByText("Slot 2 · Idle")).toBeNull();
@@ -175,7 +176,7 @@ describe("ByWorkerCanvas", () => {
     expect(header.getByText("0/3 slots")).toBeTruthy();
     expect(header.getByText("3 free")).toBeTruthy();
     expect(header.getByRole("img", { name: "Pi ready" })).toBeTruthy();
-    expect(container.querySelectorAll(".slot-task-card[data-status=running]").length).toBe(0);
+    expect(container.querySelectorAll(".timeline-lane[data-status=running]").length).toBe(0);
 
     expect(container.querySelector(".worker-cluster")).toBeNull();
   });
@@ -275,7 +276,7 @@ describe("ByWorkerCanvas", () => {
     const { container } = render(
       <ByWorkerCanvas tasks={[idle]} workers={[worker]} selectedTaskId={null} onSelectTask={() => undefined} />,
     );
-    const laneCards = container.querySelectorAll<HTMLElement>(".slot-task-card[data-status=idle]");
+    const laneCards = container.querySelectorAll<HTMLElement>(".timeline-lane[data-status=idle]");
     expect(laneCards).toHaveLength(1);
     expect(laneCards[0].dataset.taskId).toBe("t_idle");
     expect(container.querySelector(".lane-claims")?.textContent).toBe("1 idle");
@@ -307,7 +308,7 @@ describe("ByWorkerCanvas", () => {
         onSelectTask={() => undefined}
       />,
     );
-    const lane = container.querySelectorAll<HTMLElement>(".slot-task-card");
+    const lane = container.querySelectorAll<HTMLElement>(".timeline-lane[data-task-id]");
     expect(Array.from(lane, (card) => card.dataset.taskId)).toEqual(["t_protected"]);
     expect(lane[0].dataset.status).toBe("cancelled");
   });
@@ -330,7 +331,7 @@ describe("ByWorkerCanvas", () => {
 
     const labels = () =>
       Array.from(
-        container.querySelectorAll(".slot-task-card[data-status=running] .triage-owner"),
+        container.querySelectorAll(".timeline-lane[data-status=running] .slot-number"),
         (card) => card.textContent,
       );
     expect(labels()).toEqual([1, 2, 3, 4].map((slot) => `Slot ${slot}`));

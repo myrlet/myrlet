@@ -140,20 +140,21 @@ function draftGroup(
     const middle = Math.ceil(layer.length / 2);
     return [ordered.slice(0, middle), ordered.slice(middle)];
   });
-  const rows = Math.max(...lanes.map(lane => lane.length));
+  const stackHeight = spread ? Math.max(...lanes.map(lane => lane.length * (Math.max(...lane.map(nodeHeightFor)) + TREE_GAP_Y))) : 0;
   const nodes: AtlasNode[] = [];
   let contentHeight = 0;
   lanes.forEach((layer, column) => {
     const x = GROUP_PADDING + column * (NODE_WIDTH + TREE_GAP_X);
     // The aligned row gaps carry links past the second lane. Centre the
     // upstream and downstream stacks on their shared branch point.
-    let y = spread ? (rows - layer.length) * (NODE_HEIGHT + TREE_GAP_Y) / 2 : 0;
+    const rowHeight = Math.max(...layer.map(nodeHeightFor));
+    let y = spread ? Math.max(0, (stackHeight - layer.length * (rowHeight + TREE_GAP_Y)) / 2) : 0;
     for (const task of layer) {
       const height = nodeHeightFor(task);
-      const top = y + (spread ? (NODE_HEIGHT - height) / 2 : 0);
+      const top = y + (spread ? (rowHeight - height) / 2 : 0);
       nodes.push({ task, x, y: GROUP_HEADER_HEIGHT + GROUP_PADDING / 2 + top });
       contentHeight = Math.max(contentHeight, top + height);
-      y += (spread ? NODE_HEIGHT : height) + TREE_GAP_Y;
+      y += (spread ? rowHeight : height) + TREE_GAP_Y;
     }
   });
 
@@ -260,6 +261,16 @@ export function buildSpatialLayout(
   const rowStep = ENDED_ROW_HEIGHT + ENDED_ROW_GAP;
   // On short, wide stages, a grid beside the workflow can leave room for a
   // single row of ended chains below both, without shrinking the live cards.
+  function gridRows(used: number, separate: boolean) {
+    const grid = [];
+    for (const run of separate ? runs : [standalone]) {
+      for (let i = 0; i < run.length; i += used) {
+        const tasks = run.slice(i, i + used);
+        grid.push({ tasks, height: Math.max(...tasks.map(nodeHeightFor)) });
+      }
+    }
+    return grid;
+  }
   function candidate(cols: number, layout: "stack" | "sideSummaries" | "sideGrid", top: ReturnType<typeof packGroups>) {
     const sideGrid = layout === "sideGrid";
     const beside = layout === "sideSummaries";
@@ -269,8 +280,9 @@ export function buildSpatialLayout(
       ? Math.max(0, ...runs.map(run => Math.ceil(run.length / Math.ceil(run.length / cols))))
       : Math.ceil(standalone.length / rows);
     const gridWidth = used ? used * (NODE_WIDTH + gridGap) - gridGap + GROUP_PADDING * 2 : 0;
+    const grid = gridRows(used, separate);
     const gridHeight = rows ? STANDALONE_HEADER_HEIGHT + GROUP_PADDING * 1.5 +
-      rows * NODE_HEIGHT + (rows - 1) * STANDALONE_GAP_Y : 0;
+      grid.reduce((sum, row) => sum + row.height, 0) + (grid.length - 1) * STANDALONE_GAP_Y : 0;
     const gridX = sideGrid ? top.width + GROUP_GAP_X : 0;
     const gridY = sideGrid ? GROUP_HEADER_HEIGHT - STANDALONE_HEADER_HEIGHT : top.height ? top.height + ZONE_GAP_Y : 0;
     const summaryX = beside ? gridWidth + GROUP_GAP_X + GROUP_PADDING : GROUP_PADDING;
@@ -285,7 +297,7 @@ export function buildSpatialLayout(
     const width = Math.max(contentWidth, folded.length ? summaryWidth : 0);
     const height = Math.max(top.height, rows ? gridY + gridHeight : 0, folded.length ? summaryY + summaryHeight : 0);
     const scale = fitScale?.(width, height) ?? 1;
-    return { top, gridX, gridWidth, gridHeight, gridY, used, separate, summaryX, summaryY, summaryCols, width, height, scale };
+    return { top, gridX, gridWidth, gridHeight, gridY, grid, separate, summaryX, summaryY, summaryCols, width, height, scale };
   }
   const canShare = !!(standalone.length && folded.length);
   let best = candidate(limit, canShare ? "sideSummaries" : "stack", packGroups(live, available));
@@ -315,11 +327,9 @@ export function buildSpatialLayout(
     count: standalone.length, counts: countStatuses(standalone),
   } : null;
   let rowY = best.gridY + STANDALONE_HEADER_HEIGHT + GROUP_PADDING / 2;
-  for (const run of best.separate ? runs : [standalone]) {
-    for (let i = 0; i < run.length; i++) {
-      nodes.push({ task: run[i], x: best.gridX + GROUP_PADDING + (i % best.used) * (NODE_WIDTH + gridGap), y: rowY });
-      if ((i + 1) % best.used === 0 || i + 1 === run.length) rowY += NODE_HEIGHT + STANDALONE_GAP_Y;
-    }
+  for (const row of best.grid) {
+    row.tasks.forEach((task, i) => nodes.push({ task, x: best.gridX + GROUP_PADDING + i * (NODE_WIDTH + gridGap), y: rowY }));
+    rowY += row.height + STANDALONE_GAP_Y;
   }
   folded.forEach((draft, i) => place(draft,
     best.summaryX + (i % best.summaryCols) * (NODE_WIDTH + GROUP_GAP_X),

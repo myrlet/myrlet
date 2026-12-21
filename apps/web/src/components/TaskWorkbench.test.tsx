@@ -66,6 +66,7 @@ afterEach(() => {
 describe("Floating workbench", () => {
   it("keeps one dialog, switches defaults per task, and restores focus", async () => {
     const dialog = open(makeTaskRecord("one"), makeTaskRecord("two", { status: "finished" }));
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
     expect(screen.getByRole("tabpanel", { name: "Activity" })).toBeTruthy();
     expect(screen.queryByText("Recent activity")).toBeNull();
     fireEvent.keyDown(dialog, { key: "j" });

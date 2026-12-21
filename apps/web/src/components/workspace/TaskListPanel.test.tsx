@@ -163,7 +163,8 @@ it("searches the Hub without stale hits, treats snippets as text and opens a tas
   await waitFor(() => expect(search).toHaveBeenCalledTimes(1));
   fireEvent.change(input, { target: { value: "482" } });
   expect(search.mock.calls[0][1]?.aborted).toBe(true);
-  await screen.findByText("Across the Hub · 2 matches");
+  await waitFor(() => expect(screen.getAllByRole("treeitem")).toHaveLength(2));
+  expect(screen.getByRole("heading", { name: "Results" }).nextElementSibling?.textContent).toBe("2");
   await act(async () => finish({ results: [{ ...hit, snippet: "old match" }] }));
   expect(screen.queryByText("old match")).toBeNull();
   expect(document.querySelectorAll(".finder-hit mark")).toHaveLength(2);
@@ -176,4 +177,30 @@ it("searches the Hub without stale hits, treats snippets as text and opens a tas
   useWorkspaceStore.getState().resetWorkspaceUi();
   fireEvent.click(screen.getByRole("button", { name: "Documents" }));
   await waitFor(() => expect(search).toHaveBeenLastCalledWith("482", expect.any(AbortSignal), "doc"));
+});
+
+it("merges matching Hub excerpts into local tasks and steps through each task once", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const inspect = vi.fn();
+  const hit = { kind: "task" as const, id: "local", spaceId: "demo", timestampMs: 123, snippet: "Found <mark>timeline</mark> in output" };
+  vi.spyOn(client, "search").mockResolvedValue({ results: [hit, { ...hit, id: "remote" }] });
+  const local = buildTaskTreeRows([makeSnapshot("local", { title: "Slot timeline" })], new Set());
+  render(<TaskListPanel rows={local} workers={[]} selectedTaskId={null} allExpanded={false}
+    searchSession={{ clientRef: { current: client }, failSession: vi.fn() }}
+    hasTreeRows={false} filterActive={false} onSelectTask={vi.fn()} onOpenDetail={inspect}
+    onToggleExpand={vi.fn()} onToggleExpandAll={vi.fn()} onClearFilters={vi.fn()} onClose={vi.fn()} />);
+  const input = screen.getByRole("combobox");
+  fireEvent.change(input, { target: { value: "timeline" } });
+  const first = screen.getByRole("treeitem");
+  const count = screen.getByRole("heading", { name: "Results" }).nextElementSibling!;
+  expect(count.textContent).toBe("1");
+  await waitFor(() => expect(count.textContent).toBe("2"));
+  expect(screen.getAllByRole("treeitem")).toHaveLength(2);
+  expect(screen.queryByText(/Across the Hub|Hub results ·|Local tasks/)).toBeNull();
+  expect(first.querySelector("mark")?.textContent).toBe("timeline");
+  expect(first.querySelector(".list-panel-pr, .list-panel-slot-duration")).toBeNull();
+  fireEvent.keyDown(input, { key: "Enter" });
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(inspect.mock.calls).toEqual([["local", ["local", "remote"]], ["remote", ["local", "remote"]]]);
 });

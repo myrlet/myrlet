@@ -73,6 +73,26 @@ describe("Atlas Task card information allocation", () => {
       ? "Waiting for completion" : "Waiting for idle or completion");
   });
 
+  it("summarizes a shared condition once and labels the visible subset of blockers", () => {
+    const task = makeSnapshot("held", { status: "held", blockedBy: ["one", "two", "three"].map(taskId =>
+      ({ taskId, condition: "finished" as const, status: "running" as const })) });
+    const view = renderCard(task);
+    const body = textOf(view.container, ".triage-blockers");
+    expect(body).toContain("Waiting for completion");
+    expect(body).toContain("2 of 3 shown");
+    expect(body).not.toContain("Finish");
+    expect(body.match(/Running/g)).toHaveLength(2);
+  });
+
+  it("keeps each requirement next to its blocker when conditions differ", () => {
+    const view = renderCard(makeSnapshot("held", { status: "held", blockedBy: [
+      { taskId: "one", condition: "finished", status: "running" },
+      { taskId: "two", condition: "idle", status: "queued" },
+    ] }));
+    expect(Array.from(view.container.querySelectorAll(".triage-blockers .triage-condition"), row => row.textContent))
+      .toEqual(["Finish", "Idle round or finish"]);
+  });
+
   it("keeps priority visible on held Tasks without repeating the routing capability", () => {
     const task = makeTaskRecord("held", { status: "held", task: {
       handle: "dev-438", priority: "high", routing: { requiredCapabilities: ["engineering"] },
@@ -135,6 +155,24 @@ describe("Atlas Task card information allocation", () => {
     expect(view.container.querySelector(".card-runtime .triage-executor")).toBeTruthy();
   });
 
+  it("uses a single current step only for fresh, connected, online compact runs", () => {
+    const task = makeSnapshot("run", { status: "running", workerOnline: true, claimedWorkerId: "w", handle: "live",
+      rounds: emptyRoundStats({ current: 2, observed: 2, knownSteps: 3 }) });
+    const plan = { ...emptyPlan, number: 2, updatedAtMs: task.updatedAtMs, completedSteps: 0, knownSteps: 3,
+      focus: "Check build", note: null, additional: 0, remaining: [] };
+    const card = (snapshot = task, connected = true, online = true) => <TaskCard compactRun
+      presentation={selectTaskPresentation(snapshot, { connected, workers: [makeWorker("w", { online })],
+        roundsById: new Map([[task.id, plan]]) })} />;
+    const view = render(card());
+    expect(view.getByText("Check build")).toBeTruthy();
+    for (const stale of [card(task, false), card(task, true, false), card({ ...task, workerOnline: false }),
+      card({ ...task, updatedAtMs: task.updatedAtMs + 1 }), card({ ...task, rounds: emptyRoundStats({ current: 3 }) })]) {
+      view.rerender(stale);
+      expect(view.queryByText("Check build")).toBeNull();
+      expect(view.getByText("@live")).toBeTruthy();
+    }
+  });
+
   it("keeps the Worker, Harness and live Round separate from cumulative counts in Fit", () => {
     const task = makeSnapshot("multi", {
       status: "running", claimedWorkerId: "w", executorKind: "codex", workerOnline: true,
@@ -171,10 +209,11 @@ describe("Atlas Task card information allocation", () => {
       expect(view.container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("9 rounds");
     } else {
       if (status === "running") {
-        expect(textOf(view.container, ".card-round-number")).toBe("R9");
+        expect(view.container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("Round 9");
+        expect(view.container.querySelector(".triage-metrics")).toBeNull();
         expect(view.container.querySelector(".triage-rounds")).toBeNull();
       } else expect(textOf(view.container, ".triage-rounds")).toBe("9 rounds");
-      expect(view.getByText("176M · 99%").parentElement?.title).toContain("175,989,539 reported tokens");
+      if (status === "idle") expect(view.getByText("176M · 99%").parentElement?.title).toContain("175,989,539 reported tokens");
     }
     expect(view.container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("175,989,539 reported tokens");
     const card = (zoom: number) => <TaskCard presentation={selectTaskPresentation(task)} density={densityFor(zoom)} summaryOnly />;
@@ -358,7 +397,7 @@ describe("Atlas Task card information allocation", () => {
 
   it("renders running cards with a state anchor, explicit status label, and accessible name", () => {
     const task = makeSnapshot("task-status", {
-      title: "Status marker",
+      title: "Status marker", workerOnline: true,
       status: "running",
     });
     const { container } = renderCard(task);
@@ -436,13 +475,8 @@ describe("Atlas Task card information allocation", () => {
     });
 
     const view = renderCard(dispatched, true);
-    expect(visibleFacts(view.container)[2]).toBe("3/5 steps");
-    // A summary alone cannot identify the current step.
-    expect(textOf(view.container, ".triage-body")).not.toContain("15m");
-    expect(view.container.querySelector(".atlas-node-document")).toBeNull();
-    // A reported plan renders the shared segmented bar, not a percentage.
-    expect(view.container.querySelectorAll(".task-card-step")).toHaveLength(5);
-    expect(view.container.querySelectorAll('.task-card-step[data-state="next"]')).toHaveLength(0);
+    expect(view.container.querySelector(".triage-body, .task-card-step")).toBeNull();
+    expect(view.container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("3/5");
 
     const finished = {
       ...dispatched,
@@ -493,14 +527,10 @@ describe("Atlas Task card information allocation", () => {
     );
 
 
-    expect(textOf(container, ".triage-owner")).toBe("local · offline");
-    const worker = container.querySelector(".triage-owner");
-    expect(worker?.getAttribute("data-kind")).toBe("assigned");
-    expect(textOf(container, ".triage-footer")).not.toContain("113 events");
-
+    expect(container.querySelector(".triage-owner, .triage-body, .triage-metrics")).toBeNull();
+    expect(container.querySelector(".atlas-node")?.getAttribute("style")).toContain("height: 120px");
     expect(container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("Slot 2");
-
-    expect(textOf(container, ".triage-body")).toBe("Running · Worker offline");
+    expect(textOf(container, ".task-card-status")).toBe("Last observed · Running");
     expect(container.querySelector(".task-card-status")?.getAttribute("data-stale")).toBe("true");
   });
 

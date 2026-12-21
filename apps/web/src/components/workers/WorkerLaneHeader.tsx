@@ -30,6 +30,7 @@ export function WorkerLaneHeader({ worker, claims, onSelect }: {
       : worker.activeTasks > slots
         ? `${worker.activeTasks}/${slots} occupied`
         : `${worker.activeTasks}/${slots} ${slots === 1 ? "slot" : "slots"}`;
+  const offline = occupancy === "offline";
   const freeLabel = schedulable && free !== null
     ? free === 0
       ? worker.activeTasks <= (slots ?? 0)
@@ -77,18 +78,15 @@ export function WorkerLaneHeader({ worker, claims, onSelect }: {
         </span>
 
         <span className="lane-capacity-group">
-          <span className="lane-count tabular" data-full={schedulable && free === 0 ? "true" : undefined}>
-            <span>{occupancy}</span>
-            {freeLabel && (
-              <>
-                <span className="lane-sep" aria-hidden="true">·</span>
-                <span className="lane-free-note">{freeLabel}</span>
-              </>
-            )}
-          </span>
+          {(!offline || freeLabel) && <span className="lane-count tabular" data-full={schedulable && free === 0 ? "true" : undefined}>
+            {!offline && <span>{occupancy}</span>}
+            {!offline && freeLabel && <span className="lane-sep" aria-hidden="true">·</span>}
+            {freeLabel && <span className="lane-free-note">{freeLabel}</span>}
+          </span>}
           {schedulable && slots != null && <SlotBar worker={worker} assignments={claims} />}
           {statuses.length > 0 && (
             <span className="lane-claims tabular" title={`Tasks in this view · ${statusSummary}`}>
+              {!online && <span>Last observed</span>}
               {statuses.map((item, idx) => (
                 <span key={item.status} className="lane-claim-stat" data-status={item.status}>
                   {idx > 0 && <span className="lane-sep" aria-hidden="true">·</span>}

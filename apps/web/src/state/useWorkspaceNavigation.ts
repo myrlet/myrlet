@@ -7,6 +7,7 @@ export function useWorkspaceNavigation(select: (id: string | null) => Promise<vo
   const show = useWorkspaceStore((s) => s.openTaskWorkbench);
   const clear = useWorkspaceStore((s) => s.clearSelection);
   const openWorkers = useWorkspaceStore((s) => s.openWorkersWorkbench);
+  const openInbox = useWorkspaceStore((s) => s.openInbox);
   const openOverlay = useWorkspaceStore((s) => s.openOverlay);
   const read = useCallback(
     (next: ReadingSession) => {
@@ -17,16 +18,18 @@ export function useWorkspaceNavigation(select: (id: string | null) => Promise<vo
   );
   const open = useCallback(
     (id: string, origin: ReadingSession["origin"], order: readonly string[] = [id]) => {
-      read({ id, origin, order, stack: [] });
+      const { surface } = useWorkspaceStore.getState();
+      const inbox = origin === "Inbox" && surface?.kind === "inbox" ? surface : undefined;
+      read({ id, origin, order, stack: [], inbox });
     },
     [read],
   );
   const clearSelection = useCallback(() => {
     if (reading?.origin === "Workers") openWorkers();
-    else if (reading?.origin === "Inbox") openOverlay("inbox");
+    else if (reading?.origin === "Inbox") openInbox(reading.inbox?.taskId, reading.inbox?.messageId);
     else clear();
     void select(null);
-  }, [clear, openOverlay, openWorkers, reading?.origin, select]);
+  }, [clear, openInbox, openWorkers, reading?.origin, reading?.inbox, select]);
 
   // The labelled Back button returns to the finder. Dismiss still exits to
   // the canvas and restores focus to the List trigger.

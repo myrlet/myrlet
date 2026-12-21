@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { BookOpen, ChevronDown, History, Maximize2, RefreshCw, X } from "lucide-react";
+import { BookOpen, ChevronDown, History, RefreshCw } from "lucide-react";
 import type { HubClient } from "../../api/client";
 import type { DocumentRecord, DocumentRevision, WorkerRecord } from "../../api/types";
 import { describeHubError } from "../../api/errors";
@@ -22,6 +22,7 @@ interface Props {
   canManage: boolean;
   returnFocusRef?: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
+  onEditingChange?: (editing: boolean) => void;
   onCopyText: (label: string, text: string) => void;
 }
 
@@ -32,7 +33,12 @@ export function DocumentsModal(props: Props) {
   const [editing, setEditing] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
-  const [wide, setWide] = useState(false);
+  const { onEditingChange } = props;
+  useEffect(() => {
+    if (!editing) return;
+    onEditingChange?.(true);
+    return () => onEditingChange?.(false);
+  }, [editing, onEditingChange]);
   const [version, refresh] = useState(0);
   const id = tab === "Hub memory" ? "hub:memory" : `space:${spaceId}:${tab.toLowerCase()}`;
   const requestClose = () => {
@@ -48,18 +54,16 @@ export function DocumentsModal(props: Props) {
     setConfirmClose(false);
     props.onClose();
   };
-  return <WorkspaceDrawer label="Board & Memory" className="docs-pane" fallbackRef={props.returnFocusRef} onClose={requestClose}
-    header={<h2><BookOpen size={16} />Board &amp; Memory <small className="truncate">{tab !== "Hub memory" && spaceId}</small></h2>}
-    actions={<>
-      <button className="icon-button" aria-label="Wide reading" title="Wide reading" onClick={() => setWide(true)}><Maximize2 size={15} /></button>
-      <button className="icon-button" aria-label="Refresh document" disabled={editing} onClick={() => refresh(v => v + 1)}><RefreshCw size={14} /></button>
-    </>}>
-    <div className="drawer-tools" role="group" aria-label="Document slots">
-      {[...(spaceId ? ["Board", "Memory"] : []), "Hub memory"].map(name =>
-        <button className="button button-sm button-ghost" key={name} disabled={editing} aria-pressed={tab === name} onClick={() => setTab(name)}>{name}</button>)}
-    </div>
-    <DocumentSlot key={`${id}-${version}`} {...props} id={id} setEditing={setEditing} onDirtyChange={setDirty}
-      wide={wide} closeWide={() => setWide(false)} />
+  return <WorkspaceDrawer page label="Board & Memory" className="docs-pane" fallbackRef={props.returnFocusRef} onClose={requestClose}
+    header={<>
+      <h2><BookOpen size={16} />Board &amp; Memory {tab !== "Hub memory" && <small className="truncate" title={spaceId}>{spaceId}</small>}</h2>
+      <div className="drawer-tools" role="group" aria-label="Document slots">
+        {[...(spaceId ? ["Board", "Memory"] : []), "Hub memory"].map(name =>
+          <button className="button button-sm button-ghost" key={name} disabled={editing} aria-pressed={tab === name} onClick={() => setTab(name)}>{name}</button>)}
+      </div>
+    </>}
+    actions={<button className="icon-button" aria-label="Refresh document" disabled={editing} onClick={() => refresh(v => v + 1)}><RefreshCw size={14} /></button>}>
+    <DocumentSlot key={`${id}-${version}`} {...props} id={id} setEditing={setEditing} onDirtyChange={setDirty} />
     {confirmClose && <Dialog label="Discard document draft" className="document-discard-dialog" onClose={() => setConfirmClose(false)}>
       <div className="hub-empty-hint">
         <strong>Discard unsaved changes?</strong>
@@ -73,26 +77,8 @@ export function DocumentsModal(props: Props) {
   </WorkspaceDrawer>;
 }
 
-// The two readers render the same blocks, but tables and prose reflow at different widths.
-function transferPosition(from: HTMLElement | null, to: HTMLElement | null) {
-  if (!from || !to) return;
-  if (from.scrollTop === 0) {
-    to.scrollTop = 0;
-    return;
-  }
-  const edge = from.getBoundingClientRect().top;
-  const blocks = Array.from(from.querySelectorAll(".result-markdown > *"));
-  const index = blocks.findIndex(block => block.getBoundingClientRect().bottom > edge);
-  const target = to.querySelector(".result-markdown")?.children[index];
-  if (!target) return;
-  const source = blocks[index].getBoundingClientRect();
-  const dest = target.getBoundingClientRect();
-  const offset = source.top < edge ? (source.top - edge) * dest.height / source.height : source.top - edge;
-  to.scrollTop += dest.top - to.getBoundingClientRect().top - offset;
-}
-
-function DocumentSlot({ clientRef, id, initialId, searchTerm, canManage, workers, onCopyText, setEditing, onDirtyChange, wide, closeWide }: Props & {
-  id: string; setEditing: (editing: boolean) => void; onDirtyChange: (dirty: boolean) => void; wide: boolean; closeWide: () => void;
+function DocumentSlot({ clientRef, id, initialId, searchTerm, canManage, workers, onCopyText, setEditing, onDirtyChange }: Props & {
+  id: string; setEditing: (editing: boolean) => void; onDirtyChange: (dirty: boolean) => void;
 }) {
   const [doc, setDoc] = useState<DocumentRecord>();
   const [error, setError] = useState("");
@@ -106,7 +92,6 @@ function DocumentSlot({ clientRef, id, initialId, searchTerm, canManage, workers
   const editorScroll = useRef(0);
   const reader = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
-  const wideReader = useRef<HTMLDivElement>(null);
   const [sections, setSections] = useState<HTMLElement[]>([]);
   const located = useRef(false);
   const readerReady = useCallback((headings: HTMLElement[]) => {
@@ -122,16 +107,6 @@ function DocumentSlot({ clientRef, id, initialId, searchTerm, canManage, workers
       block.scrollIntoView?.({ block: "center", inline: "nearest" });
     }
   }, [id, initialId, searchTerm]);
-  const [wideSections, setWideSections] = useState<HTMLElement[]>([]);
-  const wideReady = useCallback((headings: HTMLElement[]) => {
-    setWideSections(headings);
-    transferPosition(reader.current, wideReader.current);
-  }, []);
-  function finishWide() {
-    transferPosition(wideReader.current, reader.current);
-    setWideSections([]);
-    closeWide();
-  }
   const [reload, refresh] = useState(0);
   const client = clientRef.current;
   useEffect(() => {
@@ -196,20 +171,6 @@ function DocumentSlot({ clientRef, id, initialId, searchTerm, canManage, workers
   const markdown = draft ?? doc?.markdown;
   const draftStatus = saving ? "Saving…" : dirty ? "Unsaved changes" : null;
   return <>
-    {wide && <Dialog label="Wide reading" className="document-wide" onClose={finishWide}>
-      <header className="drawer-tools">
-        <strong className="truncate" title={id}>{id}</strong>
-        {doc && <span>Revision {doc.revision}</span>}
-        {draftStatus && <span className="docs-draft">{draftStatus}</span>}
-        {wideSections.length > 1 && <ResultSections headings={wideSections} documentReader={wideReader} />}
-        <button className="icon-button" aria-label="Close wide reading" onClick={finishWide}><X size={16} /></button>
-      </header>
-      <div className="docs-reader" ref={wideReader}>
-        {!doc ? error || "Loading document…" : markdown
-          ? <MarkdownText markdown={markdown} onCopyText={onCopyText} onSections={wideReady} />
-          : <p className="text-muted">No content yet.</p>}
-      </div>
-    </Dialog>}
     {error && <div role="status" className="hub-empty-hint">{error}
       {draft !== null && <div><button className="button button-sm" onClick={() => onCopyText("draft", draft)}>Copy draft</button>
         <button className="button button-sm" onClick={() => { edit(null); setDoc(undefined); refresh(n => n + 1); }}>Discard &amp; reload</button></div>}
@@ -244,7 +205,7 @@ function DocumentSlot({ clientRef, id, initialId, searchTerm, canManage, workers
         <textarea ref={editor} className="docs-editor mono" aria-label={`Edit ${id}`} disabled={saving || !canManage}
           value={draft} onChange={e => setDraft(e.target.value)} placeholder="Write Markdown…" />
       ) : (
-        <div ref={reader} className="docs-reader" onScroll={e => { if (!preview) readerScroll.current = e.currentTarget.scrollTop; }}>
+        <div ref={reader} className="docs-reader" role="region" aria-label={`${id} content`} tabIndex={0} onScroll={e => { if (!preview) readerScroll.current = e.currentTarget.scrollTop; }}>
           {markdown ? <MarkdownText markdown={markdown} onCopyText={onCopyText} onSections={readerReady} /> : <p className="text-muted">No content yet.</p>}
         </div>
       )}

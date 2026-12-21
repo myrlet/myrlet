@@ -264,6 +264,19 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     expect(screen.getByRole("button", { name: "Back to History" })).toBeTruthy();
   });
 
+  it("does not expand Staging behind the task dialog when stepping from a slot", () => {
+    const calls: (string | null)[] = [];
+    render(<Harness calls={calls} />);
+    fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
+    const staging = screen.getByRole("button", { name: /Staging/ });
+    fireEvent.click(screen.getByRole("button", { name: /Slot 1 Filtered target/ }));
+    const dialog = screen.getByRole("dialog", { name: "Task workbench" });
+    fireEvent.keyDown(dialog, { key: "k" });
+    expect(calls).toEqual([TARGET.id, OTHER.id]);
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(staging.getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("keeps terminal tasks accessible from By Worker and only offers Locate for canvas rows", () => {
     render(<Harness calls={[]} tasks={[{ ...ENDED, archivedAtMs: 1 }]} />);
     fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
@@ -731,6 +744,7 @@ it("only loads Inbox for a confirmed Admin and immediately discards it after acc
   await waitFor(() => expect(trigger.hasAttribute("data-unread")).toBe(true));
   fireEvent.click(trigger);
   const panel = screen.getByRole("dialog", { name: "Inbox" });
+  fireEvent.click(within(panel).getByRole("button", { name: /Review handoff/ }));
   expect(within(panel).getByRole("button", { name: "Mark as read" })).toBeTruthy();
   view.rerender(app("denied"));
   expect(screen.queryByRole("dialog", { name: "Inbox" })).toBeNull();
@@ -877,4 +891,45 @@ it("restricts delivery receipts to confirmed Admin sessions", async () => {
   await screen.findByText("No recent delivery receipts.");
   view.rerender(app("denied"));
   expect(screen.queryByRole("dialog", { name: "Webhooks & deliveries" })).toBeNull();
+});
+
+it("keeps task navigation in a single modal and returns to the original canvas card", async () => {
+  const calls: (string | null)[] = [];
+  render(<Harness calls={calls} />);
+  const trigger = screen.getByRole("button", { name: /Filtered target — Running/ });
+  act(() => trigger.focus());
+  fireEvent.click(trigger);
+  const dialog = screen.getByRole("dialog", { name: "Task workbench" });
+  expect(dialog.getAttribute("aria-modal")).toBe("true");
+  expect(dialog.closest(".workspace-stage")).toBeNull();
+  expect(trigger.isConnected).toBe(true);
+  fireEvent.keyDown(dialog, { key: "j" });
+  expect(screen.getByRole("dialog", { name: "Task workbench" })).toBe(dialog);
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  expect(calls).toEqual([TARGET.id, OTHER.id, null]);
+});
+
+it("keeps the underlying canvas mounted and returns from Board to the selected projection", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  vi.spyOn(client, "listInbox").mockResolvedValue({ messages: [], nextCursor: null });
+  vi.spyOn(client, "getInboxSummary").mockResolvedValue({ tasks: [], nextCursor: null });
+  vi.spyOn(client, "getDocument").mockResolvedValue({ id: "space:general:board", spaceId: "general", revision: 1,
+    updatedAtMs: null, updatedBy: null, markdown: "# Read the board" });
+  const view = render(<Harness calls={[]} client={client} />);
+  const canvas = view.container.querySelector(".workspace-split")!;
+  const open = screen.getByRole("button", { name: "Board and Memory" });
+  fireEvent.click(open);
+  await screen.findByText("Read the board");
+  expect(canvas.hasAttribute("inert")).toBe(true);
+  expect(screen.getByRole("region", { name: "Board & Memory" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(open.closest("[inert]")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(open.closest("[inert]")).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
+  expect(screen.queryByRole("region", { name: "Board & Memory" })).toBeNull();
+  expect(view.container.querySelector(".workspace-split")).toBe(canvas);
+  expect(canvas.hasAttribute("inert")).toBe(false);
+  expect(canvas.getAttribute("data-projection")).toBe("workers");
 });

@@ -163,7 +163,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
         </div>
       </> : <>
         {open}
-        <TaskCard tileSize={props.tileSize} presentation={presentation} summaryOnly={props.summaryOnly} density={density}
+        <TaskCard compactRun={cardHeightProp == null && task.status === "running"} tileSize={props.tileSize} presentation={presentation} summaryOnly={props.summaryOnly} density={density}
           zoomed={!!props.onFit} onZoom={zoom} />
       </>}
       {relatedToSelection ? <span className="visually-hidden">Related to the selected Task</span> : null}

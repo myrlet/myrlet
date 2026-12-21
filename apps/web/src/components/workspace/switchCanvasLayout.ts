@@ -4,11 +4,11 @@ let current: ViewTransition | undefined;
 
 /** Name only the live cards intersecting each projection's actual scrollport. */
 function markVisible(root: HTMLElement) {
-  const port = root.querySelector(".worker-columns, .atlas-stage");
+  const port = root.querySelector(".worker-sections, .atlas-stage");
   if (!port) return [];
   const bounds = port.getBoundingClientRect();
   const top = port.querySelector(".staging-head")?.getBoundingClientRect().bottom ?? bounds.top;
-  const cards = Array.from(port.querySelectorAll<HTMLElement>(".atlas-node, .slot-task-card"));
+  const cards = Array.from(port.querySelectorAll<HTMLElement>(".atlas-node, .slot-task-card, .timeline-lane[data-task-id]"));
   const visible = cards.filter((card) => {
     if (!["queued", "starting", "running", "idle", "closing", "draft", "held"].includes(card.dataset.status ?? "")) return false;
     const rect = card.getBoundingClientRect();

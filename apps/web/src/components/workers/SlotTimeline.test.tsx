@@ -1,7 +1,8 @@
 import { concurrency, runningAt } from "../../model/concurrency";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { makeSnapshot, makeWorker } from "../../test/fixtures";
+import { emptyRoundStats, makeSnapshot, makeWorker } from "../../test/fixtures";
+import type { RoundSummary, SnapshotTaskSummary } from "../../api/types";
 import { SlotTimeline } from "./SlotTimeline";
 
 const tasks = [["z", 10], ["a", 1], ["z", 2], ["z", 1], ["a", 2]] as const;
@@ -13,20 +14,65 @@ vi.mock("../../state/TaskCardFacts", () => ({
     ["a", makeWorker("a", { name: "mac-mini" })], ["z", makeWorker("z", { name: "dev" })],
   ]) }),
 }));
-vi.mock("../../state/TaskClockContext", () => ({ useTaskClock: () => 100 }));
+type SampleRound = Pick<RoundSummary, "number" | "startedAtMs" | "endedAtMs"> & Partial<Pick<RoundSummary, "reason">>;
+function timeline(tasks: SnapshotTaskSummary[]) {
+  const groups = ["z", "a"].map(id => ({ worker: makeWorker(id, { name: id === "a" ? "mac-mini" : "dev" }),
+    claims: tasks.filter(task => task.claimedWorkerId === id) }));
+  return <SlotTimeline tasks={tasks} groups={groups} />;
+}
+const sample = { clock: 100, connected: true };
+vi.mock("../../state/TaskClockContext", () => ({ useTaskClock: () => sample.clock }));
 vi.mock("../../state/DispatchContext", () => ({
-  useDispatchFacts: () => ({ hours: 2, byId: new Map(), observations: new Map(claims.map(({ id }) =>
-    [id, { rounds: [{ number: 1, startedAtMs: 1, endedAtMs: 80 }] }])) }),
+  useDispatchFacts: () => ({ connected: sample.connected, hours: 2, setHours: vi.fn(), byId: new Map(),
+    observations: new Map<string, { rounds: readonly SampleRound[] }>([
+      ...claims.map(({ id }) => [id, { rounds: [{ number: 1, startedAtMs: 1, endedAtMs: 80 }] }] as const),
+      ["earlier", { rounds: [{ number: 1, startedAtMs: 1, endedAtMs: 30 }] }],
+      ["blink", { rounds: [{ number: 1, startedAtMs: 60, endedAtMs: 97 }] }],
+      ["interrupted", { rounds: [{ number: 1, startedAtMs: 1, endedAtMs: 30, reason: "interrupted" }] }],
+      ["live", { rounds: [{ number: 1, startedAtMs: 3000000, endedAtMs: null }] }],
+      ["idle", { rounds: [{ number: 1, startedAtMs: 100, endedAtMs: 200, reason: "idle" }] }],
+    ]) }),
 }));
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); sample.clock = 100; sample.connected = true; });
+
+it("fits the current round independently of old idle slots and honors a fixed window", () => {
+  sample.clock = 3600000;
+  const live = makeSnapshot("live", { status: "running", workerOnline: true, claimedWorkerId: "a", slotId: "slot-1",
+    rounds: emptyRoundStats({ observed: 1, current: 1 }) });
+  const idle = makeSnapshot("idle", { status: "idle", workerOnline: true, claimedWorkerId: "a", slotId: "slot-2",
+    rounds: emptyRoundStats({ observed: 1 }) });
+  const view = render(timeline([live, idle]));
+  const bar = () => view.container.querySelector<HTMLElement>('[data-state="Running"]')!;
+  expect(bar().style.left).toBe("20%");
+  expect(bar().style.width).toBe("80%");
+  expect(view.container.querySelector<HTMLElement>('[data-state="Idle"]')?.style.width).toBe("100%");
+  fireEvent.click(view.getByText("2h"));
+  expect(parseFloat(bar().style.width)).toBeCloseTo(8.33, 1);
+});
+
+it.each([[false, true], [true, false]])("does not time an open round with Worker online %s and Hub connected %s", (workerOnline, connected) => {
+  sample.clock = 3600000;
+  sample.connected = connected;
+  const task = makeSnapshot("live", { status: "running", workerOnline, claimedWorkerId: "a", slotId: "slot-1",
+    rounds: emptyRoundStats({ observed: 1, current: 1 }) });
+  const view = render(timeline([task]));
+  expect(view.getByRole("button", { name: /Last observed Running.*End unknown/ })).toBeTruthy();
+  expect(view.container.querySelector('button[data-state="Running"], .timeline-wave')).toBeNull();
+  const axis = view.container.querySelector(".timeline-axis")!;
+  const labels = axis.textContent;
+  sample.clock += 60000;
+  view.rerender(timeline([task]));
+  expect(axis.textContent).toBe(labels);
+  expect(axis.textContent).not.toContain("now");
+});
 
 it("orders lanes by displayed Worker and numeric Slot independent of snapshot arrival", () => {
-  const view = render(<SlotTimeline tasks={claims} />);
-  const labels = () => Array.from(view.container.querySelectorAll(".timeline-lane > span"), n => n.textContent);
+  const view = render(timeline(claims));
+  const labels = () => Array.from(view.container.querySelectorAll(".timeline-lane .slot-number"), n => `${n.closest(".worker-section")?.getAttribute("aria-label")} · ${n.textContent?.replace("Slot ", "S")}`);
   const expected = ["dev · S1", "dev · S2", "dev · S10", "mac-mini · S1", "mac-mini · S2"];
   expect(labels()).toEqual(expected);
-  view.rerender(<SlotTimeline tasks={[...claims].reverse()} />);
+  view.rerender(timeline([...claims].reverse()));
   expect(labels()).toEqual(expected);
 });
 
@@ -44,4 +90,37 @@ it("clips concurrency and combines simultaneous handoffs without counting idle o
 it("reads running slots at a pointer time, including boundaries", () => {
   const { points } = concurrency([{ start: 10, end: 25, state: "Running" }, { start: 20, end: 32, state: "Running" }], 0, 50);
   expect([5, 10, 20, 25, 32].map(t => runningAt(points, t))).toEqual([0, 1, 2, 1, 0]);
+});
+
+it("opens even a subpixel historical round by name and steps through each prior task once", () => {
+  const past = ["earlier", "blink"].map(id => makeSnapshot(id, { status: "finished", claimedWorkerId: "a",
+    slotId: "slot-1", claimReleasedAtMs: 98 }));
+  const groups = [{ worker: makeWorker("a"), claims: [] }];
+  const onOpen = vi.fn();
+  const view = render(<SlotTimeline tasks={[past[1]]} groups={groups} onOpen={onOpen} />);
+  fireEvent.click(view.getByRole("button", { name: /Slot 1 Task blink History · 37ms/ }));
+  expect(onOpen).toHaveBeenCalledWith("blink", ["blink"]);
+  expect(view.container.querySelector(".timeline-lane[data-task-id]")).toBeNull();
+  view.rerender(<SlotTimeline tasks={past} groups={groups} onOpen={onOpen} />);
+  fireEvent.click(view.getByRole("button", { name: /Latest · Task blink History · 2 tasks/ }));
+  expect(onOpen).toHaveBeenLastCalledWith("blink", ["blink", "earlier"]);
+});
+
+it("shows the last recorded boundary for an offline claim outside the fitted window", () => {
+  sample.clock = 3600000;
+  const live = makeSnapshot("live", { status: "running", workerOnline: true, claimedWorkerId: "a", slotId: "slot-1",
+    rounds: emptyRoundStats({ observed: 1, current: 1 }) });
+  const idle = makeSnapshot("idle", { status: "idle", workerOnline: false, claimedWorkerId: "a", slotId: "slot-2",
+    rounds: emptyRoundStats({ observed: 1 }) });
+  const view = render(timeline([live, idle]));
+  expect(view.getByText(/Round 1 ended at .*Before window/)).toBeTruthy();
+  expect(view.container.querySelector('[data-state="Idle"]')).toBeNull();
+});
+
+it("shows occupied idle time after interruption without extending the execution", () => {
+  const task = makeSnapshot("interrupted", { status: "idle", workerOnline: true, claimedWorkerId: "a", slotId: "slot-1",
+    rounds: emptyRoundStats({ observed: 1 }) });
+  const view = render(timeline([task]));
+  expect(view.getByRole("button", { name: /Round 1 · Idle .*70ms/ })).toBeTruthy();
+  expect(view.getByRole("button", { name: /Round 1 · Running .*29ms/ })).toBeTruthy();
 });

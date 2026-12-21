@@ -183,10 +183,9 @@
   }
 }
 
-/* Board and Memory share a narrow, continuously scrolling reading column. */
+/* Let tables use the full document width while prose stays readable. */
 .docs-reader .result-markdown {
-  max-width: 66ch;
-  margin-inline: auto;
+  & > :not(.result-table-scroll, .result-code, pre, :has(.result-table-scroll)) { max-width: 80ch; }
   font-size: var(--type-body);
   line-height: 1.65;
   & :is(h1, h2, h3, h4) { line-height: 1.35; letter-spacing: -.015em; text-wrap: balance; }
@@ -210,21 +209,20 @@
   & tbody tr:hover { background: var(--bg-hover); }
 }
 
-.document-wide { width: min(1320px, 94vw); height: 86dvh; display: flex; flex-direction: column; box-shadow: var(--shadow-overlay); }
-.document-wide > header { border-bottom: 1px solid var(--border-subtle); }
-.document-wide .docs-reader { padding: clamp(16px, 3vw, 40px); }
-.document-wide .result-markdown { max-width: none; }
-.document-wide .result-markdown > :not(.result-table-scroll) { max-width: 78ch; }
-.docs-reader .result-table-scroll { overflow-x: auto; max-width: 100%; overscroll-behavior-inline: contain; }
-
-@media (max-width: 640px) {
-  .document-wide { width: 100vw; max-width: 100vw; height: 100dvh; border-radius: 0; }
-  .document-wide .docs-reader { padding: 10px; }
+.docs-reader .result-table-scroll { overscroll-behavior-inline: contain; }
+/* Keep the overflow cue at the edge of the viewport as the table scrolls. */
+.docs-reader .result-table-scroll[data-scroll-end="false"] {
+  mask-image: linear-gradient(to left, transparent, var(--text-primary) var(--space-5));
 }
-.docs-reader, .document-wide .docs-reader { line-height: 1.65; }
-.docs-reader .result-markdown h1, .document-wide .result-markdown h1 { font-size: var(--text-xl); line-height: 1.25; }
-.docs-reader .result-markdown h2, .document-wide .result-markdown h2 { font-size: var(--type-panel-title); }
-.docs-reader .result-table-scroll, .document-wide .result-table-scroll { position: relative; }
-.docs-reader .result-table-scroll::after, .document-wide .result-table-scroll::after { content: ""; position: absolute; inset: 0 0 0 auto; width: 28px; pointer-events: none; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--bg-surface) 92%, transparent)); opacity: 1; transition: opacity 140ms ease; }
-.docs-reader .result-table-scroll[data-scroll-end="true"]::after, .document-wide .result-table-scroll[data-scroll-end="true"]::after { opacity: 0; }
+.result-table-scroll:focus-visible { outline-offset: -2px; }
+.result-markdown .result-table-scroll[data-frozen] {
+  & :is(th, td):first-child {
+    position: sticky;
+    inset-inline-start: 0;
+    z-index: 1;
+    background-color: var(--bg-surface);
+    box-shadow: 1px 0 var(--border-subtle);
+  }
+  & tbody tr:hover td:first-child { background-color: var(--bg-hover); }
+}
 .docs-pane .docs-meta { border-top: 0; border-bottom: 1px solid var(--border-subtle); min-height: 34px; }

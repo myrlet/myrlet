@@ -15,7 +15,7 @@ import type { SnapshotTaskSummary, TaskState } from "../../api/types";
 import { isTaskTerminal } from "../../model/taskState";
 import type { SpatialGroup, StandaloneZone } from "../spatialLayout";
 import { FRAME_RIGHT_GUTTER, GROUP_HEADER_HEIGHT, GROUP_PADDING, STANDALONE_HEADER_HEIGHT } from "../spatialLayout";
-import { FINISHED_HEIGHT } from "../workAtlasLayout";
+import { FINISHED_HEIGHT, RUNNING_HEIGHT } from "../workAtlasLayout";
 import type { AtlasPosition } from "../workAtlasLayout";
 
 export interface AtlasCardMetrics {
@@ -38,6 +38,7 @@ export function projectedCardHeight(
   state: TaskState,
   metrics: AtlasCardMetrics,
 ): number {
+  if (!metrics.widths && state.kind === "execution" && state.status === "running") return Math.min(metrics.standardHeight, RUNNING_HEIGHT);
   if (state.kind === "execution" && state.status === "finished") return Math.min(metrics.compactHeight, FINISHED_HEIGHT);
   return isTaskTerminal(state)
     ? metrics.compactHeight

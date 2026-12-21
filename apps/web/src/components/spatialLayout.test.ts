@@ -13,7 +13,7 @@ import {
 } from "./spatialLayout";
 import {
   computeAtlasEdges,
-  NODE_HEIGHT,
+  NODE_HEIGHT, RUNNING_HEIGHT,
   FINISHED_HEIGHT,
   NODE_WIDTH,
 } from "./workAtlasLayout";
@@ -59,7 +59,8 @@ describe("buildSpatialLayout standalone grid", () => {
     expect(xs.size).toBe(3);
     expect(ys.size).toBe(6);
     // The tallest card's bottom is the board height: six rows of cards and gaps.
-    expect(layout.height).toBeGreaterThanOrEqual(6 * NODE_HEIGHT);
+    expect(layout.height).toBeGreaterThanOrEqual(6 * RUNNING_HEIGHT);
+    expect(layout.height).toBeLessThan(6 * NODE_HEIGHT);
   });
 
   it("is a single column when given one, preserving the legacy order", () => {

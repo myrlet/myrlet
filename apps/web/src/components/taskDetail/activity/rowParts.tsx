@@ -1,6 +1,6 @@
 /** Shared chrome for one Activity timeline row: head, toggle, status/error badges, IO blocks. */
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Bell, Brain, ChevronRight, CircleAlert, CircleDashed, Copy, FileOutput, Layers, ListMinus,
   MessageSquare, Milestone, Terminal, Search, File, Wrench, type LucideIcon,
@@ -193,11 +193,16 @@ interface IoBlockProps {
   readonly onCopy: () => void;
   readonly onOpenWide?: () => void;
   /** `input` is the call's structured input; `output` is what it returned. */
+  readonly previewLines?: number;
   readonly tone?: "output" | "input";
 }
 
 /** One complete stored value, wrapped for narrow panes and scrollable when tall. */
-export function IoBlock({ label, text, copyName, onCopy, onOpenWide, tone = "output" }: IoBlockProps) {
+export function IoBlock({ label, text, copyName, onCopy, onOpenWide, previewLines, tone = "output" }: IoBlockProps) {
+  const [open, setOpen] = useState(false);
+  const lines = previewLines ? text.split(/\r?\n/) : [];
+  const remaining = lines.length - (previewLines ?? 0);
+  const folded = remaining > 0 && !open;
   return (
     <div className="activity-io" data-io={tone}>
       <div className="activity-io-head">
@@ -219,8 +224,13 @@ export function IoBlock({ label, text, copyName, onCopy, onOpenWide, tone = "out
         )}
       </div>
       <pre className="activity-io-value" tabIndex={0}>
-        {text}
+        {folded ? lines.slice(0, previewLines).join("\n") : text}
       </pre>
+      {remaining > 0 && (
+        <button type="button" className="activity-io-more" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {folded ? `Show ${remaining} more ${remaining === 1 ? "line" : "lines"}` : "Show less"}
+        </button>
+      )}
     </div>
   );
 }
