@@ -3,9 +3,7 @@
 use protocol::{EventFilter, EventPrincipalKind, EventScope};
 
 use crate::error::StoreError;
-use crate::mcp_events::{
-    ClaimedDelivery, DeliveryOutcome, NewSubscription, StoredSubscription,
-};
+use crate::mcp_events::{ClaimedDelivery, DeliveryOutcome, NewSubscription, StoredSubscription};
 use crate::HubStore;
 
 impl HubStore {
@@ -38,11 +36,18 @@ impl HubStore {
         &self,
         id: String,
         signing_key: protocol::WebhookSigningKey,
+        now_ms: i64,
     ) -> Result<bool, StoreError> {
         let keyring = self.mcp_event_keyring.clone();
         self.db
             .call(move |conn| {
-                crate::mcp_events::subscription_secret_matches(conn, &id, &signing_key, &keyring)
+                crate::mcp_events::subscription_secret_matches(
+                    conn,
+                    &id,
+                    &signing_key,
+                    &keyring,
+                    now_ms,
+                )
             })
             .await
     }
@@ -79,10 +84,7 @@ impl HubStore {
     }
 
     /// Delivery-time resource visibility recheck for one occurrence scope.
-    pub async fn mcp_event_scope_visible(
-        &self,
-        scope: EventScope,
-    ) -> Result<bool, StoreError> {
+    pub async fn mcp_event_scope_visible(&self, scope: EventScope) -> Result<bool, StoreError> {
         self.db
             .call(move |conn| crate::mcp_events::scope_visible(conn, &scope))
             .await
@@ -94,11 +96,19 @@ impl HubStore {
         now_ms: i64,
         limit: usize,
         lease_ms: i64,
+        max_attempts: i64,
     ) -> Result<Vec<ClaimedDelivery>, StoreError> {
         let keyring = self.mcp_event_keyring.clone();
         self.db
             .call(move |conn| {
-                crate::mcp_events::claim_due_deliveries(conn, now_ms, limit, lease_ms, &keyring)
+                crate::mcp_events::claim_due_deliveries(
+                    conn,
+                    now_ms,
+                    limit,
+                    lease_ms,
+                    max_attempts,
+                    &keyring,
+                )
             })
             .await
     }
@@ -144,10 +154,7 @@ impl HubStore {
     }
 
     /// Whether one per-device Admin CLI credential still exists (not revoked).
-    pub async fn admin_credential_exists(
-        &self,
-        credential_id: String,
-    ) -> Result<bool, StoreError> {
+    pub async fn admin_credential_exists(&self, credential_id: String) -> Result<bool, StoreError> {
         self.db
             .call(move |conn| crate::admin::credential_exists(conn, &credential_id))
             .await

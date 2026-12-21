@@ -1,3 +1,17 @@
+use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
+use base64::Engine;
+use hmac::{Hmac, Mac};
+use serde_json::{json, Value};
+use sha2::Sha256;
+
+use crate::attention::{
+    is_inbox_attention, is_inbox_attention_state, mentions_include_owner_or_admin,
+    mentions_owner_or_admin,
+};
+use crate::chat::SpaceMessage;
+use crate::id::{SpaceId, TaskId, WorkerId};
+use crate::inbox::{InboxDecision, InboxMessage};
+
 use super::*;
 
 fn inbox_message(decision: Option<InboxDecision>) -> InboxMessage {
@@ -26,7 +40,10 @@ fn space_message(mentions: &[&str], in_inbox: bool) -> SpaceMessage {
         decision: None,
         answer: None,
         withdrawn_at_ms: None,
-        mentions: mentions.iter().map(|mention| (*mention).to_owned()).collect(),
+        mentions: mentions
+            .iter()
+            .map(|mention| (*mention).to_owned())
+            .collect(),
         deliveries: Vec::new(),
         in_inbox,
         visibility: crate::chat::MessageVisibility::Space,
@@ -53,7 +70,10 @@ fn catalog_lists_only_supported_events_with_webhook_delivery() {
         assert_eq!(event.input_schema["type"], "object");
         assert_eq!(event.payload_schema["type"], "object");
     }
-    assert_eq!(EventName::parse("worker.offline"), Some(EventName::WorkerOffline));
+    assert_eq!(
+        EventName::parse("worker.offline"),
+        Some(EventName::WorkerOffline)
+    );
     assert!(!EventName::WorkerOffline.is_supported());
     assert_eq!(EventName::parse("task.updated"), None);
 }
@@ -62,10 +82,7 @@ fn catalog_lists_only_supported_events_with_webhook_delivery() {
 fn filters_validate_event_scope_and_canonicalize_deterministically() {
     let space = json!({"space_id": "general"});
     let filter = EventFilter::parse(EventName::InboxAttentionRequired, &space).unwrap();
-    assert_eq!(
-        filter.canonical_json(),
-        r#"{"space_id":"general"}"#
-    );
+    assert_eq!(filter.canonical_json(), r#"{"space_id":"general"}"#);
     let both = EventFilter::parse(
         EventName::TaskFailed,
         &json!({"task_id": "ABCDEFGHJKMNPQRS", "space_id": "general"}),
@@ -101,16 +118,17 @@ fn filters_validate_event_scope_and_canonicalize_deterministically() {
         &json!({"space_id": "general", "unknown": 1})
     )
     .is_err());
-    let all_workers =
-        EventFilter::parse(EventName::WorkerPendingApproval, &json!({})).unwrap();
+    let all_workers = EventFilter::parse(EventName::WorkerPendingApproval, &json!({})).unwrap();
     assert_eq!(all_workers.canonical_json(), "{}");
 }
 
 #[test]
 fn subscription_identity_excludes_secret_and_expiry_but_includes_principal_and_filter() {
-    let filter =
-        EventFilter::parse(EventName::InboxAttentionRequired, &json!({"space_id": "general"}))
-            .unwrap();
+    let filter = EventFilter::parse(
+        EventName::InboxAttentionRequired,
+        &json!({"space_id": "general"}),
+    )
+    .unwrap();
     let id = subscription_id(
         EventPrincipalKind::OAuth,
         "sub:alice",
@@ -163,11 +181,8 @@ fn subscription_identity_excludes_secret_and_expiry_but_includes_principal_and_f
 fn inbox_occurrence_uses_shared_attention_predicate_and_safe_payload() {
     let message = inbox_message(None);
     assert!(is_inbox_attention(&message));
-    let occurrence = EventOccurrence::inbox_attention(
-        &message,
-        SpaceId::new("general"),
-        1_797_843_350_303,
-    );
+    let occurrence =
+        EventOccurrence::inbox_attention(&message, SpaceId::new("general"), 1_797_843_350_303);
     let body: Value = serde_json::from_slice(&occurrence.encode_webhook_body().unwrap()).unwrap();
     assert_eq!(body["eventId"], occurrence.event_id);
     assert_eq!(body["name"], "inbox.attention_required");
@@ -238,9 +253,40 @@ fn webhook_body_scope_round_trips_for_delivery_rechecks() {
     let body = occurrence.encode_webhook_body().unwrap();
     let (name, scope) = event_scope_from_webhook_body(&body).unwrap();
     assert_eq!(name, EventName::TaskFailed);
-    assert_eq!(scope.space_id.as_ref().map(SpaceId::as_str), Some("general"));
-    assert_eq!(scope.task_id.as_ref().map(TaskId::as_str), Some("ABCDEFGHJKMNPQRS"));
+    assert_eq!(
+        scope.space_id.as_ref().map(SpaceId::as_str),
+        Some("general")
+    );
+    assert_eq!(
+        scope.task_id.as_ref().map(TaskId::as_str),
+        Some("ABCDEFGHJKMNPQRS")
+    );
     assert!(event_scope_from_webhook_body(b"{}").is_err());
+
+    let mut standalone = space_message(&["owner"], false);
+    standalone.task_id = None;
+    let chat = EventOccurrence::chat_owner_mentioned(&standalone, 1);
+    let (name, scope) =
+        event_scope_from_webhook_body(&chat.encode_webhook_body().unwrap()).unwrap();
+    assert_eq!(name, EventName::ChatOwnerMentioned);
+    assert_eq!(
+        scope.space_id.as_ref().map(SpaceId::as_str),
+        Some("general")
+    );
+    assert!(scope.task_id.is_none());
+
+    let pending = EventOccurrence::worker_pending_approval(
+        WorkerId::new("0000000000000000").unwrap(),
+        "pairing-hash",
+        1,
+    );
+    let (name, scope) =
+        event_scope_from_webhook_body(&pending.encode_webhook_body().unwrap()).unwrap();
+    assert_eq!(name, EventName::WorkerPendingApproval);
+    assert_eq!(
+        scope.worker_id.as_ref().map(WorkerId::as_str),
+        Some("0000000000000000")
+    );
 }
 
 #[test]
@@ -270,10 +316,7 @@ fn standard_webhooks_signature_uses_exact_body_and_decoded_key() {
 fn signing_secret_requires_prefix_base64_and_bounded_decoded_length() {
     for bytes in [24_usize, 32, 64] {
         let raw = format!("whsec_{}", STANDARD.encode(vec![7_u8; bytes]));
-        assert_eq!(
-            WebhookSigningKey::parse(&raw).unwrap().bytes().len(),
-            bytes
-        );
+        assert_eq!(WebhookSigningKey::parse(&raw).unwrap().bytes().len(), bytes);
     }
     let unpadded = format!("whsec_{}", STANDARD_NO_PAD.encode(vec![7_u8; 32]));
     assert!(WebhookSigningKey::parse(&unpadded).is_ok());
@@ -291,7 +334,10 @@ fn signing_secret_requires_prefix_base64_and_bounded_decoded_length() {
 
 #[test]
 fn subscription_ttl_is_clamped_to_the_documented_window() {
-    assert_eq!(clamp_event_subscription_ttl_ms(1), MIN_EVENT_SUBSCRIPTION_TTL_MS);
+    assert_eq!(
+        clamp_event_subscription_ttl_ms(1),
+        MIN_EVENT_SUBSCRIPTION_TTL_MS
+    );
     assert_eq!(
         clamp_event_subscription_ttl_ms(60_000),
         MIN_EVENT_SUBSCRIPTION_TTL_MS
@@ -300,4 +346,82 @@ fn subscription_ttl_is_clamped_to_the_documented_window() {
         clamp_event_subscription_ttl_ms(MAX_EVENT_SUBSCRIPTION_TTL_MS + 1),
         MAX_EVENT_SUBSCRIPTION_TTL_MS
     );
+}
+
+#[test]
+fn inbox_attention_parity_uses_one_predicate_for_both_views() {
+    for read_at_ms in [None, Some(10)] {
+        for decision in [None, Some(InboxDecision::default())] {
+            for withdrawn_at_ms in [None, Some(20)] {
+                let mut message = inbox_message(decision.clone());
+                message.read_at_ms = read_at_ms;
+                message.withdrawn_at_ms = withdrawn_at_ms;
+                assert_eq!(
+                    is_inbox_attention(&message),
+                    is_inbox_attention_state(read_at_ms, decision.as_ref(), false, withdrawn_at_ms)
+                );
+            }
+        }
+    }
+    assert!(is_inbox_attention_state(
+        Some(10),
+        Some(&InboxDecision::default()),
+        false,
+        None
+    ));
+    assert!(!is_inbox_attention_state(
+        Some(10),
+        Some(&InboxDecision::default()),
+        true,
+        None
+    ));
+}
+
+#[test]
+fn chat_mention_parity_matches_watch_and_occurrence_scope() {
+    let mut message = space_message(&["owner", "review-a"], true);
+    assert!(mentions_owner_or_admin(&message));
+    assert!(mentions_include_owner_or_admin(&message.mentions));
+    let occurrence = EventOccurrence::chat_owner_mentioned(&message, 1);
+    assert!(occurrence.data.matches(
+        &EventFilter::parse(
+            EventName::ChatOwnerMentioned,
+            &json!({"space_id": "general"})
+        )
+        .unwrap()
+    ));
+    assert!(!occurrence.data.matches(
+        &EventFilter::parse(
+            EventName::ChatOwnerMentioned,
+            &json!({"space_id": "general", "task_id": "0000000000000001"})
+        )
+        .unwrap()
+    ));
+
+    message.mentions = vec!["review-a".to_owned()];
+    assert!(!mentions_owner_or_admin(&message));
+    assert!(!mentions_include_owner_or_admin(&message.mentions));
+}
+
+#[test]
+fn initialize_advertises_the_events_capability_only_when_requested() {
+    let params = json!({"protocolVersion": "2025-06-18"});
+    let plain = crate::initialize_result("server", "instructions", Some(&params)).unwrap();
+    assert!(plain["capabilities"].get("events").is_none());
+    assert_eq!(plain["capabilities"]["tools"]["listChanged"], false);
+    let events =
+        crate::initialize_result_with_events("server", "instructions", Some(&params), true)
+            .unwrap();
+    assert_eq!(events["capabilities"]["events"], json!({}));
+    assert_eq!(events["capabilities"]["tools"]["listChanged"], false);
+    assert_eq!(events["protocolVersion"], "2025-06-18");
+}
+
+#[test]
+fn webhook_body_encoding_enforces_the_256_kib_bound() {
+    let mut message = space_message(&[], false);
+    message.mentions = vec!["a".repeat(MAX_EVENT_WEBHOOK_BODY_BYTES)];
+    let occurrence = EventOccurrence::chat_owner_mentioned(&message, 1);
+    let error = occurrence.encode_webhook_body().unwrap_err();
+    assert!(error.contains("256 KiB"), "{error}");
 }

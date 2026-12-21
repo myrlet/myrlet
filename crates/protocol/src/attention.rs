@@ -370,12 +370,19 @@ pub fn is_inbox_attention_state(
     read_at_ms.is_none() || (decision.is_some() && !answered && withdrawn_at_ms.is_none())
 }
 
-/// Whether a Space Chat message explicitly mentions `@owner` or `@admin`.
-pub fn mentions_owner_or_admin(message: &SpaceMessage) -> bool {
-    message
-        .mentions
+/// Whether explicit mention targets include `@owner` or `@admin`.
+///
+/// Shared by the Store Chat preflight, which builds the Inbox flag from parsed
+/// [`crate::chat::MentionTarget`]s, and by occurrence emission over stored message rows.
+pub fn mentions_include_owner_or_admin(mentions: &[String]) -> bool {
+    mentions
         .iter()
         .any(|target| target == "owner" || target == "admin")
+}
+
+/// Whether a Space Chat message explicitly mentions `@owner` or `@admin`.
+pub fn mentions_owner_or_admin(message: &SpaceMessage) -> bool {
+    mentions_include_owner_or_admin(&message.mentions)
 }
 
 /// Snapshot of one Worker's connectivity and approval state used for attention diffs.

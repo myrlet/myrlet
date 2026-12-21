@@ -1496,3 +1496,363 @@ async fn owner_brief_tool_bounds_inbox_pending_decisions_and_continues_with_curs
         .unwrap()
         .contains("inbox_cursor"));
 }
+
+#[tokio::test]
+async fn remote_mcp_advertises_events_to_oauth_and_admin_only() {
+    let idp = mock_idp().await;
+    let hub = start_mcp(oauth_config(&idp.base, None, vec!["alice"], vec![])).await;
+    let bearer = token(&idp, "alice", None);
+    let initialize = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&bearer),
+        Some(rpc(
+            1,
+            "initialize",
+            Some(json!({
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "events-test", "version": "1"},
+            })),
+        )),
+    )
+    .await;
+    assert_eq!(initialize.status, 200, "{}", initialize.body);
+    assert_eq!(
+        initialize.body["result"]["capabilities"]["events"],
+        json!({})
+    );
+    let listed = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&bearer),
+        Some(rpc(2, "events/list", None)),
+    )
+    .await;
+    assert_eq!(listed.status, 200, "{}", listed.body);
+    let names: Vec<&str> = listed.body["result"]["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| event["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            "inbox.attention_required",
+            "chat.owner_mentioned",
+            "task.failed",
+            "task.finished",
+            "worker.pending_approval",
+        ]
+    );
+    assert!(!names.contains(&"worker.offline"));
+
+    let admin_hub = start_mcp(McpConfig {
+        enabled: true,
+        mode: McpMode::ReadOnly,
+        allow_admin_token: true,
+        oauth: None,
+    })
+    .await;
+    let admin_initialize = send(
+        &admin_hub,
+        "POST",
+        "/mcp",
+        Some(ADMIN),
+        Some(rpc(3, "initialize", None)),
+    )
+    .await;
+    assert_eq!(admin_initialize.status, 200, "{}", admin_initialize.body);
+    assert_eq!(
+        admin_initialize.body["result"]["capabilities"]["events"],
+        json!({})
+    );
+    let admin_listed = send(
+        &admin_hub,
+        "POST",
+        "/mcp",
+        Some(ADMIN),
+        Some(rpc(4, "events/list", None)),
+    )
+    .await;
+    assert_eq!(admin_listed.status, 200, "{}", admin_listed.body);
+    assert_eq!(
+        admin_listed.body["result"]["events"]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+
+    let (worker_id, credential) = admin_hub.pair().await;
+    admin_hub.approve(&worker_id).await;
+    let worker_initialize = send(
+        &admin_hub,
+        "POST",
+        "/mcp",
+        Some(&credential),
+        Some(rpc(5, "initialize", None)),
+    )
+    .await;
+    assert_eq!(worker_initialize.status, 200, "{}", worker_initialize.body);
+    assert!(
+        worker_initialize.body["result"]["capabilities"]
+            .get("events")
+            .is_none(),
+        "{}",
+        worker_initialize.body
+    );
+    for (index, method) in ["events/list", "events/subscribe", "events/unsubscribe"]
+        .into_iter()
+        .enumerate()
+    {
+        let response = send(
+            &admin_hub,
+            "POST",
+            "/mcp",
+            Some(&credential),
+            Some(rpc(10 + index as u64, method, None)),
+        )
+        .await;
+        assert_eq!(response.status, 200, "{method}: {}", response.body);
+        assert_eq!(
+            response.body["error"]["code"],
+            protocol::EVENT_ERROR_FORBIDDEN,
+            "{method}: {}",
+            response.body
+        );
+    }
+}
+
+#[tokio::test]
+async fn events_subscribe_and_unsubscribe_enforce_validation_and_callback_security() {
+    let idp = mock_idp().await;
+    let hub = start_mcp(oauth_config(&idp.base, None, vec!["alice"], vec![])).await;
+    let bearer = token(&idp, "alice", None);
+    let secret = format!(
+        "whsec_{}",
+        base64::engine::general_purpose::STANDARD.encode([7_u8; 32])
+    );
+    let callback = "https://callback.example.test/hook";
+    let subscribe = |name: &str, arguments: Value, url: &str, secret: &str| {
+        json!({
+            "name": name,
+            "arguments": arguments,
+            "delivery": { "mode": "webhook", "url": url, "secret": secret },
+        })
+    };
+
+    let unsupported = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&bearer),
+        Some(rpc(
+            1,
+            "events/subscribe",
+            Some(subscribe("worker.offline", json!({}), callback, &secret)),
+        )),
+    )
+    .await;
+    assert_eq!(
+        unsupported.body["error"]["code"],
+        protocol::EVENT_ERROR_UNSUPPORTED,
+        "{}",
+        unsupported.body
+    );
+
+    let valid = subscribe(
+        "inbox.attention_required",
+        json!({"space_id": "general"}),
+        callback,
+        &secret,
+    );
+    for (field, value, code) in [
+        ("cursor", json!("token"), protocol::EVENT_ERROR_UNSUPPORTED),
+        ("maxAgeMs", json!(1_000), protocol::EVENT_ERROR_UNSUPPORTED),
+        ("ttlMs", json!(-1), -32602),
+        ("ttlMs", json!("60000"), -32602),
+    ] {
+        let mut params = valid.clone();
+        params[field] = value;
+        let response = send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(&bearer),
+            Some(rpc(2, "events/subscribe", Some(params))),
+        )
+        .await;
+        assert_eq!(
+            response.body["error"]["code"], code,
+            "{field}: {}",
+            response.body
+        );
+    }
+
+    let mut missing_secret = valid.clone();
+    missing_secret["delivery"]
+        .as_object_mut()
+        .unwrap()
+        .remove("secret");
+    let mut bad_secret = valid.clone();
+    bad_secret["delivery"]["secret"] = json!("whsec_not-base64");
+    let mut bad_mode = valid.clone();
+    bad_mode["delivery"]["mode"] = json!("sse");
+    for (index, params) in [missing_secret, bad_secret, bad_mode]
+        .into_iter()
+        .enumerate()
+    {
+        let response = send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(&bearer),
+            Some(rpc(20 + index as u64, "events/subscribe", Some(params))),
+        )
+        .await;
+        assert_eq!(response.body["error"]["code"], -32602, "{}", response.body);
+    }
+
+    let unknown = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&bearer),
+        Some(rpc(
+            30,
+            "events/subscribe",
+            Some(subscribe("not.an.event", json!({}), callback, &secret)),
+        )),
+    )
+    .await;
+    assert_eq!(
+        unknown.body["error"]["code"],
+        protocol::EVENT_ERROR_NOT_FOUND,
+        "{}",
+        unknown.body
+    );
+
+    for (url, reason) in [
+        ("https://127.0.0.1/hook", "blocked_address"),
+        ("https://10.0.0.1/hook", "blocked_address"),
+        ("http://callback.example.test/hook", "https_required"),
+        (
+            "https://callback.example.test/hook#frag",
+            "fragment_not_allowed",
+        ),
+    ] {
+        let response = send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(&bearer),
+            Some(rpc(
+                31,
+                "events/subscribe",
+                Some(subscribe(
+                    "inbox.attention_required",
+                    json!({"space_id": "general"}),
+                    url,
+                    &secret,
+                )),
+            )),
+        )
+        .await;
+        assert_eq!(
+            response.body["error"]["code"],
+            protocol::EVENT_ERROR_CALLBACK,
+            "{url}: {}",
+            response.body
+        );
+        assert_eq!(
+            response.body["error"]["data"]["reason"], reason,
+            "{url}: {}",
+            response.body
+        );
+    }
+
+    let listed = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&bearer),
+        Some(rpc(41, "events/list", Some(json!({"cursor": "next"})))),
+    )
+    .await;
+    assert_eq!(
+        listed.body["error"]["code"],
+        protocol::EVENT_ERROR_UNSUPPORTED,
+        "{}",
+        listed.body
+    );
+
+    let unsubscribe = json!({
+        "name": "inbox.attention_required",
+        "arguments": {"space_id": "general"},
+        "delivery": {"mode": "webhook", "url": callback},
+    });
+    let removed = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&bearer),
+        Some(rpc(42, "events/unsubscribe", Some(unsubscribe.clone()))),
+    )
+    .await;
+    assert_eq!(removed.status, 200, "{}", removed.body);
+    assert_eq!(
+        removed.body["result"],
+        json!({}),
+        "unsubscribe is idempotent for an absent subscription: {}",
+        removed.body
+    );
+
+    let missing_target = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&bearer),
+        Some(rpc(
+            43,
+            "events/unsubscribe",
+            Some(json!({
+                "name": "inbox.attention_required",
+                "arguments": {"space_id": "missing-space"},
+                "delivery": {"url": callback},
+            })),
+        )),
+    )
+    .await;
+    assert_eq!(
+        missing_target.body["result"],
+        json!({}),
+        "unsubscribe does not reveal target existence: {}",
+        missing_target.body
+    );
+
+    let bad_unsubscribe = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&bearer),
+        Some(rpc(
+            44,
+            "events/unsubscribe",
+            Some(json!({
+                "name": "inbox.attention_required",
+                "arguments": {"space_id": "general"},
+                "delivery": {"url": "http://callback.example.test/hook"},
+            })),
+        )),
+    )
+    .await;
+    assert_eq!(
+        bad_unsubscribe.body["error"]["code"], -32602,
+        "{}",
+        bad_unsubscribe.body
+    );
+}

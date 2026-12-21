@@ -114,11 +114,8 @@ pub fn record_lifecycle(
     let entered_failed =
         task.status == Some(TaskStatus::Failed) && status_before != Some(TaskStatus::Failed);
     if entered_failed {
-        let occurrence = protocol::EventOccurrence::task_failed(
-            task.space_id.clone(),
-            task.id.clone(),
-            now_ms,
-        );
+        let occurrence =
+            protocol::EventOccurrence::task_failed(task.space_id.clone(), task.id.clone(), now_ms);
         crate::mcp_events::emit_occurrence(&tx, &occurrence)?;
     }
     if matches!(&report.event, LifecycleEvent::Finish)

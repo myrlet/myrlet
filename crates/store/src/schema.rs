@@ -98,6 +98,7 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
     tx.execute_batch(&task_archives_ddl("task_archives"))?;
     tx.execute_batch(&messages_schema_sql())?;
     tx.execute_batch(SEARCH_SCHEMA)?;
+    tx.execute_batch(MCP_EVENTS_SCHEMA)?;
     if seed_hub_prompt {
         // A real initialization stamp: the UI renders `updatedAtMs` relative to now, and a
         // zero would present the freshly seeded default as thousands of days old.
@@ -1355,8 +1356,7 @@ fn migrate_mcp_events_tables(conn: &Connection) -> Result<(), rusqlite::Error> {
     if !is_myrlet_database(conn)? {
         return Ok(());
     }
-    if table_exists(conn, "mcp_event_subscriptions")?
-        && table_exists(conn, "mcp_event_deliveries")?
+    if table_exists(conn, "mcp_event_subscriptions")? && table_exists(conn, "mcp_event_deliveries")?
     {
         return Ok(());
     }
@@ -1431,6 +1431,42 @@ mod tests {
             before,
             "a foreign database with common tasks/spaces names must stay byte-identical"
         );
+        let names = table_names(&conn);
+        assert!(!names.contains(&"mcp_event_subscriptions".to_string()));
+        assert!(!names.contains(&"mcp_event_deliveries".to_string()));
+    }
+
+    #[test]
+    fn a_recognized_pre_events_database_gains_the_mcp_events_tables() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        conn.execute_batch(&task_archives_ddl("task_archives"))
+            .unwrap();
+        conn.execute_batch(&messages_schema_sql()).unwrap();
+        conn.execute_batch(SEARCH_SCHEMA).unwrap();
+        assert!(is_myrlet_database(&conn).unwrap());
+        assert!(!table_exists(&conn, "mcp_event_subscriptions").unwrap());
+        conn.execute(
+            "INSERT INTO spaces (id, name, created_at_ms, updated_at_ms) \
+             VALUES ('kept', 'Kept', 1, 1)",
+            [],
+        )
+        .unwrap();
+
+        initialize(&conn, false).unwrap();
+        assert!(table_exists(&conn, "mcp_event_subscriptions").unwrap());
+        assert!(table_exists(&conn, "mcp_event_deliveries").unwrap());
+        let kept: String = conn
+            .query_row("SELECT name FROM spaces WHERE id = 'kept'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(kept, "Kept");
+        // Reopening a migrated database is idempotent.
+        initialize(&conn, false).unwrap();
+        let names = table_names(&conn);
+        assert!(names.contains(&"mcp_event_subscriptions".to_string()));
+        assert!(names.contains(&"mcp_event_deliveries".to_string()));
     }
 
     #[test]
@@ -1492,6 +1528,8 @@ mod tests {
             "messages",
             "inbox_answers",
             "admin_credentials",
+            "mcp_event_subscriptions",
+            "mcp_event_deliveries",
         ] {
             assert!(
                 names.contains(&expected.to_string()),

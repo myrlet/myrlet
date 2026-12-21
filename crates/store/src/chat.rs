@@ -249,9 +249,7 @@ pub(crate) fn preflight(
         return Ok(SpaceMessagePreparation::Replay(message));
     }
     let mentions = parsed.iter().map(MentionTarget::target).collect::<Vec<_>>();
-    let has_owner_or_admin = parsed
-        .iter()
-        .any(|mention| matches!(mention, MentionTarget::Owner | MentionTarget::Admin));
+    let has_owner_or_admin = protocol::mentions_include_owner_or_admin(&mentions);
     let in_inbox = sender.kind == MessageSenderKind::Task
         && (request.decision.is_some() || has_owner_or_admin);
     let mut seen_live_tasks = HashSet::new();
@@ -327,10 +325,6 @@ pub(crate) fn record(
             now_ms,
         ],
     )?;
-    let owner_attention = plan
-        .mentions
-        .iter()
-        .any(|mention| mention == "owner" || mention == "admin");
     let message = SpaceMessage {
         id: message_id,
         space_id: plan.space_id,
@@ -347,7 +341,8 @@ pub(crate) fn record(
         in_inbox: plan.in_inbox,
         visibility: MessageVisibility::Space,
     };
-    if protocol::mentions_owner_or_admin(&message) {
+    let owner_attention = protocol::mentions_owner_or_admin(&message);
+    if owner_attention {
         let occurrence = protocol::EventOccurrence::chat_owner_mentioned(&message, now_ms);
         crate::mcp_events::emit_occurrence(&tx, &occurrence)?;
     }

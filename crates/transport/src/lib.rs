@@ -11,7 +11,10 @@ use reqwest::Response;
 
 mod tls;
 
-pub use tls::{build_http_client, build_http_client_pinned, build_tls_config, TlsConfigError};
+pub use tls::{
+    build_http_client, build_http_client_pinned, build_http_client_pinned_addrs, build_tls_config,
+    TlsConfigError,
+};
 
 /// Connect bound for every Hub request, including establishing an SSE stream.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);

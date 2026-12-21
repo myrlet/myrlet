@@ -34,6 +34,11 @@ pub fn spawn_webhook_loop(state: &HubState) -> tokio::task::JoinHandle<()> {
     tokio::spawn(state.webhooks.clone().run(state.shutdown_signal()))
 }
 
+/// Spawn the single durable MCP Events delivery dispatcher.
+pub fn spawn_mcp_event_loop(state: &HubState) -> tokio::task::JoinHandle<()> {
+    crate::mcp::events::spawn_loop(state)
+}
+
 /// Hub startup or serving failure.
 #[derive(Debug, thiserror::Error)]
 pub enum HubError {
@@ -70,6 +75,7 @@ pub async fn serve(config: HubConfig) -> Result<(), HubError> {
     let mut wakeup = wakeup::spawn_wakeup_loop(&state);
     let mut maintenance = maintenance::spawn_maintenance(&state);
     let mut webhooks = spawn_webhook_loop(&state);
+    let mut mcp_events = spawn_mcp_event_loop(&state);
     let mut shutdown = state.shutdown_signal();
     let server = std::future::IntoFuture::into_future(
         axum::serve(listener, build_router(state.clone())).with_graceful_shutdown(async move {
@@ -82,6 +88,7 @@ pub async fn serve(config: HubConfig) -> Result<(), HubError> {
         result = &mut wakeup => Err(background_failure("wakeup", result)),
         result = &mut maintenance => Err(background_failure("maintenance", result)),
         result = &mut webhooks => Err(background_failure("webhooks", result)),
+        result = &mut mcp_events => Err(background_failure("mcp_event_dispatch", result)),
         () = wait_for_signal() => {
             let timeout = Duration::from_millis(state.config.shutdown_timeout_ms);
             state.begin_shutdown();
@@ -102,6 +109,7 @@ pub async fn serve(config: HubConfig) -> Result<(), HubError> {
     maintenance.abort();
     wakeup.abort();
     webhooks.abort();
+    mcp_events.abort();
     local_admin::remove_socket(&state.config.home);
     result
 }

@@ -101,7 +101,9 @@ impl EventSecretKeyring {
                 Aad::from(aad(subscription_id)),
                 &mut plaintext,
             )
-            .map_err(|_| StoreError::internal("a stored MCP Events signing secret could not be opened"))?;
+            .map_err(|_| {
+                StoreError::internal("a stored MCP Events signing secret could not be opened")
+            })?;
         Ok(opened.to_vec())
     }
 
@@ -129,7 +131,10 @@ mod tests {
         let secret = vec![9_u8; 32];
         let (nonce, ciphertext) = keyring.seal(&secret, "sub_one").unwrap();
         assert_ne!(ciphertext, secret);
-        assert_eq!(keyring.open(&nonce, &ciphertext, "sub_one").unwrap(), secret);
+        assert_eq!(
+            keyring.open(&nonce, &ciphertext, "sub_one").unwrap(),
+            secret
+        );
         assert!(keyring.open(&nonce, &ciphertext, "sub_two").is_err());
         let other = EventSecretKeyring::ephemeral();
         assert!(other.open(&nonce, &ciphertext, "sub_one").is_err());
@@ -142,7 +147,7 @@ mod tests {
     fn the_master_key_file_is_private_and_reloaded_stably() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        protocol::ensure_private_dir(dir.path()).unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let first = EventSecretKeyring::load_or_create(dir.path()).unwrap();
         let path = dir.path().join(EVENT_SECRET_KEY_FILE);
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
@@ -150,6 +155,9 @@ mod tests {
         assert_eq!(std::fs::metadata(&path).unwrap().len(), 32);
         let second = EventSecretKeyring::load_or_create(dir.path()).unwrap();
         let (nonce, ciphertext) = first.seal(&[3_u8; 32], "sub_one").unwrap();
-        assert_eq!(second.open(&nonce, &ciphertext, "sub_one").unwrap(), vec![3_u8; 32]);
+        assert_eq!(
+            second.open(&nonce, &ciphertext, "sub_one").unwrap(),
+            vec![3_u8; 32]
+        );
     }
 }
