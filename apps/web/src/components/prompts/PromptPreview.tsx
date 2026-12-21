@@ -19,7 +19,7 @@ import { useInlineConfirmation } from "../../shared/ui/useInlineConfirmation";
 const ResultMarkdown = lazy(() => import("../ResultMarkdown"));
 
 /** Hard upper bound the Hub enforces on one Prompt's UTF-8 byte length. */
-export const PROMPT_MAX_BYTES = 64 * 1024;
+const PROMPT_MAX_BYTES = 64 * 1024;
 
 export interface PromptPreviewProps {
   readonly selection: PromptSelection | null;
@@ -61,7 +61,7 @@ function formatBytes(bytes: number): string {
 const encoder = new TextEncoder();
 
 /** UTF-8 byte length, the unit the Hub enforces for the 64 KiB bound. */
-export function utf8ByteLength(text: string): number {
+function utf8ByteLength(text: string): number {
   return encoder.encode(text).length;
 }
 

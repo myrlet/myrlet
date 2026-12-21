@@ -21,7 +21,7 @@ import type {
 } from "../api/types";
 
 /** A served state override; an omitted `kind` is an execution, as on the wire. */
-export type TaskStateOverride =
+type TaskStateOverride =
   | { kind?: "execution"; status?: TaskStatus }
   | { kind: "coordination"; status: CoordinationState };
 

@@ -11,7 +11,6 @@ import { NODE_HEIGHT, NODE_HEIGHT_COMPACT } from "../workAtlasLayout";
 import { slotLabel } from "../../format";
 import { TaskCard, taskCardAriaParts } from "../TaskCard";
 import { SlotTimeline } from "./SlotTimeline";
-import { LaneNavigation } from "./LaneNavigation";
 import { WorkerLaneHeader } from "./WorkerLaneHeader";
 import { sortWorkers, workerState } from "./workerFilters";
 
@@ -126,14 +125,12 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
       data-staging-empty={!staging.length || undefined}
     >
       <SlotTimeline tasks={tasks} />
-      <LaneNavigation sections={sections} lanes={lanes} waiting={staging.length} />
       <div ref={sections} className="worker-sections">
         <div className="worker-sections-inner">
           {staging.length > 0 && (
             <section
               className="worker-staging-bar"
               aria-label="Staging"
-              data-lane-anchor="staging"
               data-open={stagingOpen || undefined}
               tabIndex={-1}
             >
@@ -171,7 +168,6 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
               <section
                 key={worker.workerId}
                 className="worker-section"
-                data-lane-anchor={worker.workerId}
                 data-state={workerState(worker)}
                 data-empty={!hasBody || undefined}
                 tabIndex={-1}

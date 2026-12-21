@@ -3,7 +3,6 @@
 /* ===================================================================== */
 
 .app-frame {
-  --app-bar-height: 52px;
   display: flex;
   flex-direction: column;
   height: 100vh;
@@ -19,56 +18,12 @@
   }
 }
 
-/* Top App Bar (52px, single workspace: brand · Board|List · actions) */
-.app-bar {
-  position: relative;
-  /* Above the fixed Inspector sheet (60) and below dialogs (200). */
-  z-index: var(--z-chrome);
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: center;
-  gap: var(--space-3);
-  flex: none;
-  height: var(--app-bar-height);
-  padding: 0 var(--space-4);
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  overflow: visible;
-}
-
-.app-bar-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.app-bar-center {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 0;
-}
-
 .app-bar-brand {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
   flex: none;
   min-width: 0;
-}
-
-.app-bar-left .connection-pill {
-  transition: var(--transition-control);
-}
-
-.app-bar-left button.connection-pill {
-  cursor: pointer;
-}
-
-.app-bar-left button.connection-pill:hover {
-  border-color: var(--border-default);
-  background: var(--bg-hover);
 }
 
 /* Settings popover --------------------------------------------------- */
@@ -250,16 +205,6 @@
 
 .mode-switch-btn svg {
   flex: none;
-}
-
-.app-bar-center .mode-switch {
-  padding: 3px;
-}
-
-.app-bar-center .mode-switch-btn {
-  height: 26px;
-  padding: 0 13px;
-  font-size: var(--text-sm);
 }
 
 /* Appearance segment (System | Light | Dark) — shared by the Settings

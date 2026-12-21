@@ -1,0 +1,4 @@
+{
+  "project": ["src/**/*.{ts,tsx,css}", "*.mjs", "public/*.js"],
+  "entry": ["src/main.tsx", "public/theme-init.js", "src/styles/app.css"]
+}

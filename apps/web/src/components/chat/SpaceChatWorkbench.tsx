@@ -1,3 +1,4 @@
+import { EmptyState } from "../../shared/ui/EmptyState";
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { ChevronDown, MessageSquare, RefreshCw, Send } from "lucide-react";
 import type { HubClient } from "../../api/client";
@@ -144,10 +145,10 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
   return <WorkspaceDrawer label="Space Chat" fallbackRef={fallbackRef} onClose={onClose}
     header={<h2><MessageSquare size={16} />Space Chat <small className="truncate">{spaceId}</small></h2>}
     actions={<button className="icon-button" aria-label="Refresh Space Chat" disabled={feed.busy || !spaceId} onClick={() => void feed.load()}><RefreshCw size={14} /></button>}>
-    {feed.error && <p role="status" className="hub-empty-hint">{feed.error}</p>}
-    {!located && feed.ready && !feed.error && <p role="status" className="hub-empty-hint">
+    {feed.error && <EmptyState>{feed.error}</EmptyState>}
+    {!located && feed.ready && !feed.error && <EmptyState>
       {feed.busy ? "Finding message…" : feed.cursor ? "Message outside loaded history. Load older messages to continue." : "Message no longer available."}
-    </p>}
+    </EmptyState>}
     {!!routes.size && <>
       <div className="chat-routes-summary">
         <button type="button" aria-expanded={routesExpanded} onClick={() => setRoutesExpanded(open => !open)}>
@@ -175,8 +176,8 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
       }}>
       <div>
         {feed.cursor && <button className="button button-sm" disabled={feed.busy} onClick={() => { follow.current = false; void feed.load(feed.cursor); }}>Load older messages</button>}
-        {!feed.error && !feed.messages.length && <p className="hub-empty-hint">{!spaceId ? "Choose a Space." : !feed.ready ? "Loading Space Chat…" : "No messages in this Space yet."}</p>}
-        {!!messages.length && !visible.length && <p className="hub-empty-hint">No matching messages on loaded pages.</p>}
+        {!feed.error && !feed.messages.length && <EmptyState>{!spaceId ? "Choose a Space." : !feed.ready ? "Loading Space Chat…" : "No messages in this Space yet."}</EmptyState>}
+        {!!messages.length && !visible.length && <EmptyState>No matching messages on loaded pages.</EmptyState>}
         {visible.map(({ msg, task, header, deliveries }) => {
           const worker = msg.senderWorkerId ? workerById.get(msg.senderWorkerId) : undefined;
           const sender = msg.senderKind === "admin" ? "Admin" : msg.senderKind === "owner" ? (worker ? `Owner · ${workerLabel(worker)}` : "Owner") : chatTaskName(task);

@@ -306,21 +306,23 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     expect(document.querySelector(".view-body")?.getAttribute("data-view")).toBe("board");
   });
 
-  it("scopes execution statistics to the chosen Space and keeps capacity global", () => {
+  it("scopes execution statistics to the chosen Space and keeps capacity global", async () => {
     render(<Harness calls={[]} tasks={[TARGET, { ...ENDED, spaceId: "release" }]} />);
-    const statistics = () => {
+    const statistics = async () => {
       fireEvent.click(screen.getByRole("button", { name: /Workspace statistics · 1\/2 slots/ }));
-      return within(screen.getByRole("dialog", { name: "Workspace statistics" }));
+      return within(await screen.findByRole("dialog", { name: "Workspace statistics" }));
     };
-    const all = statistics();
+    const all = await statistics();
     expect(all.getByRole("heading", { name: "All Tasks" })).toBeTruthy();
     expect(all.getByText("Finished").textContent).toContain("1/2");
     fireEvent.keyDown(document, { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: /Choose Space/ }));
     fireEvent.click(screen.getByRole("menuitemradio", { name: /release, 1 task/ }));
-    const scoped = statistics();
+    const scoped = await statistics();
     expect(scoped.getByRole("heading", { name: "release" })).toBeTruthy();
     expect(scoped.getByText("Finished").textContent).toContain("1/1");
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Workspace statistics" })).toBeNull());
   });
 
   it("shares quick status selections and counts with Filter and clears them with Escape", () => {

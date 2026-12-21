@@ -14,6 +14,7 @@
  * re-read rather than edited locally.
  */
 
+import { Button, IconButton } from "../../shared/ui/Button";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { BookText, RefreshCw, X } from "lucide-react";
@@ -381,26 +382,22 @@ export function PromptsModal({
             </span>
           </div>
           <div className="prompts-modal-actions">
-            <button
-              type="button"
-              className="icon-button"
+            <IconButton
               onClick={handleRefresh}
               disabled={listLoading || saving}
-              aria-label="Refresh Prompts"
+              label="Refresh Prompts"
               title="Refresh Prompt list and preview"
             >
               <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
-            </button>
-            <button
+            </IconButton>
+            <IconButton
               ref={closeRef}
-              type="button"
-              className="icon-button"
               onClick={requestClose}
-              aria-label="Close Prompts"
+              label="Close Prompts"
               title="Close (Esc)"
             >
               <X size={15} strokeWidth={1.75} aria-hidden="true" />
-            </button>
+            </IconButton>
           </div>
         </header>
 
@@ -415,24 +412,22 @@ export function PromptsModal({
               Discard unsaved edits in {drafts.size} {drafts.size === 1 ? "scope" : "scopes"}?
             </p>
             <div className="prompts-confirm-actions">
-              <button
+              <Button
                 ref={keepEditingRef}
-                type="button"
-                className="button button-sm"
+                size="sm"
                 onClick={cancelDiscardConfirm}
               >
                 Keep editing
-              </button>
-              <button
-                type="button"
-                className="button button-sm button-danger"
+              </Button>
+              <Button
+                size="sm" variant="danger"
                 onClick={() => {
                   closeDiscardConfirm();
                   onClose();
                 }}
               >
                 Discard &amp; close
-              </button>
+              </Button>
             </div>
           </div>
         ) : null}

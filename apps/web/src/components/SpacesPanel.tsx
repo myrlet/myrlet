@@ -8,6 +8,7 @@
  * every mutation re-reads the Hub catalog.
  */
 
+import { Button, IconButton } from "../shared/ui/Button";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { FolderKanban, Loader2, RefreshCw, X } from "lucide-react";
@@ -211,10 +212,8 @@ export function SpacesPanel({
             Logical Task groupings managed by the Hub. Explicit per-Worker Space grants are edited in Workers.
           </p>
         </div>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label="Refresh spaces"
+        <IconButton
+          label="Refresh spaces"
           onClick={() => void load()}
           disabled={loading}
         >
@@ -223,16 +222,14 @@ export function SpacesPanel({
           ) : (
             <RefreshCw size={16} aria-hidden="true" />
           )}
-        </button>
-        <button
+        </IconButton>
+        <IconButton
           ref={closeRef}
-          type="button"
-          className="icon-button"
-          aria-label="Close spaces"
+          label="Close spaces"
           onClick={onClose}
         >
           <X size={16} aria-hidden="true" />
-        </button>
+        </IconButton>
       </div>
 
       <div className="dialog-body">
@@ -300,9 +297,9 @@ export function SpacesPanel({
             ) : null}
 
             <div className="capability-form-actions">
-              <button type="submit" className="button button-primary button-sm" disabled={busy === "create"}>
+              <Button type="submit" variant="primary" size="sm" disabled={busy === "create"}>
                 {busy === "create" ? "Adding…" : "Add space"}
-              </button>
+              </Button>
             </div>
           </form>
         ) : formError ? (
@@ -353,12 +350,11 @@ export function SpacesPanel({
                           disabled={rowBusy}
                           autoFocus
                         />
-                        <button type="submit" className="button button-primary button-sm" disabled={rowBusy}>
+                        <Button type="submit" variant="primary" size="sm" disabled={rowBusy}>
                           Save
-                        </button>
-                        <button
-                          type="button"
-                          className="button button-sm"
+                        </Button>
+                        <Button
+                          size="sm"
                           onClick={() => {
                             setEditingId(null);
                             setEditingName("");
@@ -366,7 +362,7 @@ export function SpacesPanel({
                           disabled={rowBusy}
                         >
                           Cancel
-                        </button>
+                        </Button>
                       </form>
                     ) : (
                       <>
@@ -390,9 +386,8 @@ export function SpacesPanel({
                         className="capability-row-confirm"
                         style={isConfirmingDelete ? { display: "none" } : undefined}
                       >
-                        <button
-                          type="button"
-                          className="button button-ghost"
+                        <Button
+                          variant="ghost"
                           onClick={() => {
                             closeDeleteConfirm();
                             setEditingId(space.id);
@@ -401,11 +396,10 @@ export function SpacesPanel({
                           disabled={rowBusy}
                         >
                           Rename
-                        </button>
+                        </Button>
                         {!isGeneral && (
-                          <button
-                            type="button"
-                            className="button button-ghost"
+                          <Button
+                            variant="ghost"
                             onClick={(event) => {
                               setEditingId(null);
                               openDeleteConfirm(space.id, event.currentTarget);
@@ -413,7 +407,7 @@ export function SpacesPanel({
                             disabled={rowBusy}
                           >
                             Delete
-                          </button>
+                          </Button>
                         )}
                       </div>
                       {isConfirmingDelete && (
@@ -423,23 +417,21 @@ export function SpacesPanel({
                           aria-label={`Confirm delete ${space.id}`}
                           onKeyDown={deleteConfirmKeyDown}
                         >
-                          <button
+                          <Button
                             ref={cancelDeleteRef}
-                            type="button"
-                            className="button button-sm"
+                            size="sm"
                             onClick={cancelDeleteConfirm}
                             disabled={rowBusy}
                           >
                             Cancel
-                          </button>
-                          <button
-                            type="button"
-                            className="button button-sm button-danger"
+                          </Button>
+                          <Button
+                            size="sm" variant="danger"
                             onClick={() => void remove(space.id)}
                             disabled={rowBusy}
                           >
                             Confirm delete
-                          </button>
+                          </Button>
                         </div>
                       )}
                     </>
@@ -452,9 +444,9 @@ export function SpacesPanel({
       </div>
 
       <div className="dialog-footer">
-        <button type="button" className="button button-secondary" onClick={onClose}>
+        <Button onClick={onClose}>
           Close
-        </button>
+        </Button>
       </div>
     </Dialog>
   );

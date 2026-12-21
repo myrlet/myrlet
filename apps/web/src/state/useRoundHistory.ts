@@ -17,7 +17,7 @@ import { isAbortError } from "../api/http";
 import type { RoundDetail, RoundPage, RoundSummary, TaskRecord } from "../api/types";
 
 /** One page of Round history as the Hub returned it, tagged with its session. */
-export interface RoundHistory {
+interface RoundHistory {
   readonly taskId: string;
   readonly client: HubClient;
   readonly rounds: readonly RoundSummary[];

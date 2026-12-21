@@ -7,7 +7,7 @@ import { Tooltip } from "../../shared/ui/Tooltip";
 const MAX_CELLS = 12;
 
 /** Use discrete cells only while individual slots remain distinguishable. */
-export function CapacityBar({ occupied, slots, compact = false, aggregate = false, mix }: {
+function CapacityBar({ occupied, slots, compact = false, aggregate = false, mix }: {
   occupied: number;
   slots: number;
   compact?: boolean;

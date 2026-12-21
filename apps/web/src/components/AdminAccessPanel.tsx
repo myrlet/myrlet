@@ -6,6 +6,7 @@
  * not readable by page scripts, and only the Hub CLI can rotate it.
  */
 
+import { Button, IconButton } from "../shared/ui/Button";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { Loader2, Plus, RefreshCw, ShieldCheck, X } from "lucide-react";
@@ -162,10 +163,8 @@ export function AdminAccessPanel({
               login credential is never shown.
             </p>
           </div>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Refresh admin access"
+          <IconButton
+            label="Refresh admin access"
             onClick={() => void load()}
             disabled={state.loading}
           >
@@ -174,16 +173,14 @@ export function AdminAccessPanel({
             ) : (
               <RefreshCw size={16} aria-hidden="true" />
             )}
-          </button>
-          <button
+          </IconButton>
+          <IconButton
             ref={closeRef}
-            type="button"
-            className="icon-button"
-            aria-label="Close admin access"
+            label="Close admin access"
             onClick={onClose}
           >
             <X size={16} aria-hidden="true" />
-          </button>
+          </IconButton>
         </div>
 
         <div className="dialog-body">
@@ -199,13 +196,12 @@ export function AdminAccessPanel({
                 <strong>Store this credential now; it is not shown again.</strong>
                 <p className="mono">Credential ID: {issued.credentialId}</p>
                 <p className="mono" data-testid="issued-admin-credential">{issued.credential}</p>
-                <button
-                  type="button"
-                  className="button button-sm"
+                <Button
+                  size="sm"
                   onClick={() => setIssued(null)}
                 >
                   Stored it
-                </button>
+                </Button>
               </div>
             </section>
           ) : null}
@@ -213,15 +209,14 @@ export function AdminAccessPanel({
           <div className="capability-list-head">
             <ShieldCheck size={14} aria-hidden="true" />
             <span className="field-label">CLI credentials</span>
-            <button
-              type="button"
-              className="button button-primary button-sm"
+            <Button
+              variant="primary" size="sm"
               onClick={() => void issue()}
               disabled={busy === "issue"}
             >
               <Plus size={12} aria-hidden="true" />
               Issue credential
-            </button>
+            </Button>
           </div>
           {state.credentials.length === 0 ? (
             <p className="settings-hint">No Admin CLI credential is issued.</p>
@@ -237,15 +232,14 @@ export function AdminAccessPanel({
                       issued {formatTimestamp(credential.createdAtMs)}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    className="button button-ghost"
+                  <Button
+                    variant="ghost"
                     style={confirmRevokeId === credential.credentialId ? { display: "none" } : undefined}
                     onClick={(event) => openRevokeConfirm(credential.credentialId, event.currentTarget)}
                     disabled={busy === credential.credentialId}
                   >
                     Revoke
-                  </button>
+                  </Button>
                   {confirmRevokeId === credential.credentialId ? (
                     <div
                       className="capability-row-confirm"
@@ -253,23 +247,21 @@ export function AdminAccessPanel({
                       aria-label={`Confirm revoke ${credential.credentialId}`}
                       onKeyDown={revokeConfirmKeyDown}
                     >
-                      <button
+                      <Button
                         ref={cancelRevokeRef}
-                        type="button"
-                        className="button button-sm"
+                        size="sm"
                         onClick={cancelRevokeConfirm}
                         disabled={busy === credential.credentialId}
                       >
                         Cancel
-                      </button>
-                      <button
-                        type="button"
-                        className="button button-sm button-danger"
+                      </Button>
+                      <Button
+                        size="sm" variant="danger"
                         onClick={() => void revoke(credential.credentialId)}
                         disabled={busy === credential.credentialId}
                       >
                         Confirm revoke
-                      </button>
+                      </Button>
                     </div>
                   ) : null}
                 </li>
@@ -279,9 +271,9 @@ export function AdminAccessPanel({
         </div>
 
         <div className="dialog-footer">
-          <button type="button" className="button button-secondary" onClick={onClose}>
+          <Button onClick={onClose}>
             Close
-          </button>
+          </Button>
         </div>
     </Dialog>
   );

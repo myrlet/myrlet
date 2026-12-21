@@ -1,3 +1,5 @@
+import { EmptyState } from "../../shared/ui/EmptyState";
+import { Button, IconButton } from "../../shared/ui/Button";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Copy, RefreshCw, Shield, X } from "lucide-react";
 import type { HubClient } from "../../api/client";
@@ -55,41 +57,37 @@ export function RolesModal({ clientRef, returnFocusRef, onClose, onCopyText }: {
           </div>
         </div>
         <div className="prompts-modal-header-actions">
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Refresh Roles"
+          <IconButton
+            label="Refresh Roles"
             title="Refresh"
             onClick={() => refresh(v => v + 1)}
             disabled={loading}
           >
             <RefreshCw size={15} className={loading ? "spin" : undefined} aria-hidden="true" />
-          </button>
-          <button
+          </IconButton>
+          <IconButton
             ref={closeRef}
-            type="button"
-            className="icon-button"
-            aria-label="Close Roles"
+            label="Close Roles"
             onClick={onClose}
           >
             <X size={16} aria-hidden="true" />
-          </button>
+          </IconButton>
         </div>
       </header>
 
       {error && (
         <div className="alert alert-error hub-surface-alert" role="alert">
           <span>{error}</span>
-          <button type="button" className="button button-sm" onClick={() => refresh(v => v + 1)}>
+          <Button size="sm" onClick={() => refresh(v => v + 1)}>
             Retry
-          </button>
+          </Button>
         </div>
       )}
 
       <div className="prompts-modal-body">
         <aside className="prompts-scope-rail roles-rail" aria-label="Role list">
           {loading && roles.length === 0 ? (
-            <p className="hub-empty-hint">Loading Roles…</p>
+            <EmptyState>Loading Roles…</EmptyState>
           ) : roles.length === 0 ? (
             <div className="hub-empty-hint">
               {!error && <p>No Role blueprints configured yet.</p>}
@@ -187,14 +185,12 @@ export function RolesModal({ clientRef, returnFocusRef, onClose, onCopyText }: {
                 <span className="roles-cli-label">Submit with this Role</span>
                 <div className="roles-cli-row">
                   <code className="mono">{cliSnippet}</code>
-                  <button
-                    type="button"
-                    className="icon-button"
-                    aria-label="Copy submit command"
+                  <IconButton
+                    label="Copy submit command"
                     onClick={() => onCopyText("Role submit command", cliSnippet)}
                   >
                     <Copy size={14} aria-hidden="true" />
-                  </button>
+                  </IconButton>
                 </div>
               </div>
             </div>

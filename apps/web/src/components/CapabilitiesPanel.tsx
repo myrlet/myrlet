@@ -9,6 +9,7 @@
  * stated plainly; the list is never edited locally, only re-read from the Hub.
  */
 
+import { Button, IconButton } from "../shared/ui/Button";
 import { useEffect, useId, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { X } from "lucide-react";
@@ -124,14 +125,12 @@ export function CapabilitiesPanel({
               Tasks may require a listed name; Workers report the ones they provide.
             </p>
           </div>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Close capabilities"
+          <IconButton
+            label="Close capabilities"
             onClick={onClose}
           >
             <X size={16} aria-hidden="true" />
-          </button>
+          </IconButton>
         </div>
 
         <div className="dialog-body">
@@ -176,14 +175,14 @@ export function CapabilitiesPanel({
                 </span>
               </label>
               <div className="capability-add-actions">
-                <button
+                <Button
                   type="submit"
-                  className="button button-sm button-primary"
+                  size="sm" variant="primary"
                   aria-busy={busy ? "true" : undefined}
                   disabled={busy || name.trim() === "" || description.trim() === ""}
                 >
                   {busy ? "Adding…" : "Add capability"}
-                </button>
+                </Button>
               </div>
             </form>
           ) : (
@@ -280,9 +279,8 @@ function CapabilityRow({
         </span>
       </div>
       {canRemove ? (
-        <button
-          type="button"
-          className="button button-sm button-danger"
+        <Button
+          size="sm" variant="danger"
           aria-label={`Remove capability ${capability.name}`}
           aria-busy={busy ? "true" : undefined}
           disabled={busy}
@@ -290,7 +288,7 @@ function CapabilityRow({
           onClick={(event) => openRemoveConfirm(true, event.currentTarget)}
         >
           {busy ? "Removing…" : "Remove"}
-        </button>
+        </Button>
       ) : null}
       {confirming && canRemove ? (
         <div
@@ -299,18 +297,16 @@ function CapabilityRow({
           aria-label={`Confirm remove ${capability.name}`}
           onKeyDown={removeConfirmKeyDown}
         >
-          <button
+          <Button
             ref={cancelRemoveRef}
-            type="button"
-            className="button button-sm"
+            size="sm"
             disabled={busy}
             onClick={cancelRemoveConfirm}
           >
             Cancel
-          </button>
-          <button
-            type="button"
-            className="button button-sm button-danger"
+          </Button>
+          <Button
+            size="sm" variant="danger"
             aria-label={`Confirm remove capability ${capability.name}`}
             aria-busy={busy ? "true" : undefined}
             disabled={busy}
@@ -320,7 +316,7 @@ function CapabilityRow({
             }}
           >
             {busy ? "Removing…" : "Confirm remove"}
-          </button>
+          </Button>
         </div>
       ) : null}
     </li>

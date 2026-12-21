@@ -24,7 +24,6 @@
 @import "./modals.css" layer(legacy);
 @import "./toasts.css" layer(legacy);
 @import "./responsive-list-board.css" layer(legacy);
-@import "./responsive-app-bar.css" layer(legacy);
 @import "./next-gen-workspace.css" layer(legacy);
 @import "../components/prompts/prompts-modal.css" layer(legacy);
 @import "../components/taskDetail/DetailSection.css" layer(legacy);

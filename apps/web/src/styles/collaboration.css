@@ -65,17 +65,6 @@
   overflow-y: auto;
 }
 
-.hub-empty-hint {
-  margin: 0;
-  padding: var(--space-4);
-  font-size: var(--type-fact);
-  color: var(--text-muted);
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-2);
-}
-
 .hub-surface-alert {
   display: flex;
   align-items: center;

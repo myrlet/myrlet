@@ -39,41 +39,6 @@
   width: 100%;
   background: var(--bg-canvas);
 }
-.lane-navigation {
-  position: relative;
-  display: flex;
-  gap: var(--space-1);
-  overflow-x: auto;
-  overflow-y: hidden;
-  max-width: 100%;
-  scrollbar-width: thin;
-  flex: none;
-  background: var(--bg-surface);
-  padding: var(--space-1) clamp(16px, 2.5vw, 28px);
-  border-bottom: 1px solid var(--border-default);
-}
-.lane-navigation button, .lane-navigation [data-status] {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-.lane-navigation button {
-  flex: none;
-  white-space: nowrap;
-  padding: var(--space-1) var(--space-2);
-  min-height: var(--control-compact);
-  color: var(--text-secondary);
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-md);
-  font-weight: 500;
-  font-size: var(--type-fact);
-  cursor: pointer;
-  transition: var(--transition-control);
-}
-.lane-navigation button:is(:hover, [aria-current]) { color: var(--text-primary); background: var(--bg-well); }
-.lane-navigation [data-status="running"] { color: var(--status-running-fg); }
-.lane-navigation [data-status="idle"] { color: var(--status-idle-fg); }
 .lane-claims {
   display: inline-flex;
   align-items: center;
@@ -934,15 +899,11 @@
 }
 .worker-task-grid { padding-inline: 0; }
 
-/* Timeline owns the worker history summary. Keep the lane list as a quiet hairline navigation. */
-.lane-navigation { display: none; }
 .worker-card .triage-note { display: none; }
 .worker-card .triage-title { max-width: 100%; }
 .worker-card .triage-footer { border-top: 1px solid var(--border-subtle); padding-top: 8px; }
 .worker-staging-title .lane-count, .worker-lane-header :is(.lane-count, .lane-scope) { padding: 0; background: transparent; border: 0; }
 .worker-slots-view .slot-task-card:is([data-status="idle"], [data-status="held"], [data-status="queued"]) { background: var(--task-surface); box-shadow: none; }
-
-.worker-slots-view > .worker-cluster { border-bottom: 1px solid var(--border-subtle); background: transparent; }
 
 .worker-draining-tag {
   color: var(--status-queued-fg);

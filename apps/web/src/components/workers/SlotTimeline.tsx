@@ -1,3 +1,4 @@
+import { EmptyState } from "../../shared/ui/EmptyState";
 import { useLayoutEffect, useRef, useState } from "react";
 import { TimelinePlot } from "./TimelinePlot";
 import { slotMix } from "../../model/dispatch";
@@ -106,7 +107,7 @@ export function SlotTimeline({ tasks }: { tasks: readonly SnapshotTaskSummary[] 
         {[2, 12].map(h => <button key={h} aria-pressed={!auto && hours === h} onClick={() => { setAuto(false); setHours(h); }}>{h}h</button>)}
         <span className="timeline-key"><i>Running</i><i>Idle</i><i>Failed</i></span></>}
     </div>
-    {!!hours && (!lanes.size ? <p className="hub-empty-hint">No recorded slot intervals in this window.</p> :
+    {!!hours && (!lanes.size ? <EmptyState>No recorded slot intervals in this window.</EmptyState> :
       <TimelinePlot plot={concurrency(intervals, since, now)} capacity={slotMix(workers, tasks).slots} since={since} now={now}>
       <div className="timeline-axis">
         <span>Loaded slots</span>

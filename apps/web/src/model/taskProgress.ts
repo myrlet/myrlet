@@ -11,7 +11,7 @@
 import type { RoundStats, TaskStatus } from "../api/types";
 import { isLiveStatus } from "./taskState";
 
-export type TaskProgressKind = "steps" | "indeterminate" | "empty" | "none";
+type TaskProgressKind = "steps" | "indeterminate" | "empty" | "none";
 
 export interface TaskProgressPresentation {
   readonly kind: TaskProgressKind;

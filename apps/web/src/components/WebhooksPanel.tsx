@@ -1,3 +1,4 @@
+import { Button, IconButton } from "../shared/ui/Button";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { RefreshCw, X } from "lucide-react";
 import type { HubClient } from "../api/client";
@@ -78,8 +79,8 @@ export function WebhooksPanel({ client, canTest, failSession, onClose, returnFoc
         <h2 className="dialog-title">Webhooks &amp; deliveries</h2>
         <p className="dialog-description">Last 50 deliveries since Hub startup, newest first. Manage endpoints in hub.yaml.</p>
       </div>
-      <button className="icon-button" aria-label="Refresh deliveries" disabled={loading} onClick={() => refresh(n => n + 1)}><RefreshCw size={15} /></button>
-      <button className="icon-button" aria-label="Close webhooks" onClick={onClose}><X size={16} /></button>
+      <IconButton label="Refresh deliveries" disabled={loading} onClick={() => refresh(n => n + 1)}><RefreshCw size={15} /></IconButton>
+      <IconButton label="Close webhooks" onClick={onClose}><X size={16} /></IconButton>
     </header>
     <div className="dialog-body webhook-body">
       {canTest && <div>
@@ -88,7 +89,7 @@ export function WebhooksPanel({ client, canTest, failSession, onClose, returnFoc
           <input id="webhook-id" className="input mono" list="recent-webhooks" autoComplete="off" value={target} disabled={sending}
             placeholder="Configured ID" aria-describedby="webhook-hint" onChange={e => { setTarget(e.target.value); setTest(undefined); setTestError(""); }} />
           <datalist id="recent-webhooks">{[...new Set(receipts?.map(item => item.webhookId))].map(value => <option key={value} value={value} />)}</datalist>
-          <button type="button" className="button" disabled={!valid || sending} onClick={sendTest}>{sending ? "Sending…" : "Send test"}</button>
+          <Button disabled={!valid || sending} onClick={sendTest}>{sending ? "Sending…" : "Send test"}</Button>
         </div>
         <p className="dialog-description" id="webhook-hint">Sends one webhook.test event, even to a disabled endpoint.</p>
         {id && !valid && <p role="alert">Use up to 64 lowercase letters, digits, dots, underscores or hyphens. Start with a letter or digit.</p>}

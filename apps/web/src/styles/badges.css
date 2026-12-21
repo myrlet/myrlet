@@ -30,7 +30,7 @@
 }
 
 /* Task status icon: a quiet, borderless 16px mark. Colour is a secondary cue;
-   the icon shape and the Chinese accessible name carry the state. */
+   the icon shape and the English accessible name carry the state. */
 .status-badge[data-variant="icon"][data-tone] {
   width: 16px;
   height: 16px;
@@ -47,7 +47,7 @@
   height: 16px;
 }
 
-/* Task status label: the same icon plus the short visible Chinese label for the
+/* Task status label: the same icon plus the short visible English label for the
    Inspector and the status filter menu. No pill or frame. */
 .status-badge[data-variant="labeled"][data-tone] {
   height: auto;
@@ -74,62 +74,42 @@
 
 .status-badge[data-tone="draft"] {
   color: var(--status-draft-fg);
-  background: var(--status-draft-bg);
-  border-color: var(--status-draft-border);
 }
 
 .status-badge[data-tone="held"] {
   color: var(--status-held-fg);
-  background: var(--status-held-bg);
-  border-color: var(--status-held-border);
 }
 
 .status-badge[data-tone="queued"] {
   color: var(--status-queued-fg);
-  background: var(--status-queued-bg);
-  border-color: var(--status-queued-border);
 }
 
 .status-badge[data-tone="starting"] {
   color: var(--status-starting-fg);
-  background: var(--status-starting-bg);
-  border-color: var(--status-starting-border);
 }
 
 .status-badge[data-tone="running"] {
   color: var(--status-running-fg);
-  background: var(--status-running-bg);
-  border-color: var(--status-running-border);
 }
 
 .status-badge[data-tone="idle"] {
   color: var(--status-idle-fg);
-  background: var(--status-idle-bg);
-  border-color: var(--status-idle-border);
 }
 
 .status-badge[data-tone="closing"] {
   color: var(--status-closing-fg);
-  background: var(--status-closing-bg);
-  border-color: var(--status-closing-border);
 }
 
 .status-badge[data-tone="failed"] {
   color: var(--status-cancelled-fg);
-  background: var(--status-cancelled-bg);
-  border-color: var(--status-cancelled-border);
 }
 
 .status-badge[data-tone="finished"] {
   color: var(--status-finished-fg);
-  background: var(--status-finished-bg);
-  border-color: var(--status-finished-border);
 }
 
 .status-badge[data-tone="cancelled"] {
   color: var(--status-cancelled-fg);
-  background: var(--status-cancelled-bg);
-  border-color: var(--status-cancelled-border);
 }
 
 .status-badge[data-tone="online"] {

@@ -11,9 +11,9 @@ import type { AtlasNode, AtlasPosition } from "./workAtlasLayout";
 /** Gaps inside a group frame: header band, side padding, and inter-card spacing. */
 export const GROUP_HEADER_HEIGHT = 44;
 export const GROUP_PADDING = 16;
-export const GROUP_GAP_X = 32;
-export const GROUP_GAP_Y = 24;
-export const ZONE_GAP_Y = 18;
+const GROUP_GAP_X = 32;
+const GROUP_GAP_Y = 24;
+const ZONE_GAP_Y = 18;
 export const STANDALONE_HEADER_HEIGHT = 38;
 /** Gutter between standalone columns and rows. */
 const STANDALONE_GAP_X = 14;
@@ -27,7 +27,7 @@ export const FRAME_RIGHT_GUTTER = 76;
 const ENDED_ROW_HEIGHT = 78;
 const ENDED_ROW_GAP = 2;
 /** Standalone cards per row: `1` is the single column a narrow stage falls back to. */
-export const DEFAULT_STANDALONE_COLUMNS = 3;
+const DEFAULT_STANDALONE_COLUMNS = 3;
 export const MAX_STANDALONE_COLUMNS = 8;
 
 /** Bounds of the independent grid beside or below the workflow zone. */

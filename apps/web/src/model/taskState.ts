@@ -25,7 +25,7 @@ export function executionStatusOf(task: TaskState): TaskStatus | null {
  * between Rounds, and `closing` while accepted work drains. They are not
  * terminal and never imply success.
  */
-export const CLAIMED_STATUSES: readonly TaskStatus[] = [
+const CLAIMED_STATUSES: readonly TaskStatus[] = [
   "starting",
   "running",
   "idle",
@@ -33,7 +33,7 @@ export const CLAIMED_STATUSES: readonly TaskStatus[] = [
 ];
 
 /** Whether the Task is claimed; `draft`, `held`, `queued`, and terminals are not. */
-export function isClaimedStatus(status: TaskStatus): boolean {
+function isClaimedStatus(status: TaskStatus): boolean {
   return CLAIMED_STATUSES.includes(status);
 }
 
@@ -41,7 +41,7 @@ export function isClaimedStatus(status: TaskStatus): boolean {
  * Asked of a served `kind` and `status` pair. A coordination group never holds
  * a claim, so only an execution state can be claimed.
  */
-export function isClaimedState(task: TaskState): boolean {
+function isClaimedState(task: TaskState): boolean {
   return task.kind === "execution" && isClaimedStatus(task.status);
 }
 

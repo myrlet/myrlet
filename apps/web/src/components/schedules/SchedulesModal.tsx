@@ -6,6 +6,8 @@
  * Observe + Light Actions boundary.
  */
 
+import { EmptyState } from "../../shared/ui/EmptyState";
+import { Button, IconButton } from "../../shared/ui/Button";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { CalendarClock, Copy, RefreshCw, X } from "lucide-react";
@@ -104,41 +106,37 @@ export function SchedulesModal({
           </div>
         </div>
         <div className="prompts-modal-header-actions">
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Refresh Schedules"
+          <IconButton
+            label="Refresh Schedules"
             title="Refresh"
             onClick={() => void loadAll()}
             disabled={loading}
           >
             <RefreshCw size={15} className={loading ? "spin" : undefined} aria-hidden="true" />
-          </button>
-          <button
+          </IconButton>
+          <IconButton
             ref={closeRef}
-            type="button"
-            className="icon-button"
-            aria-label="Close Schedules"
+            label="Close Schedules"
             onClick={onClose}
           >
             <X size={16} aria-hidden="true" />
-          </button>
+          </IconButton>
         </div>
       </header>
 
       {error && (
         <div className="alert alert-error hub-surface-alert" role="alert">
           <span>{error}</span>
-          <button type="button" className="button button-sm" onClick={() => void loadAll()}>
+          <Button size="sm" onClick={() => void loadAll()}>
             Retry
-          </button>
+          </Button>
         </div>
       )}
 
       <div className="prompts-modal-body">
         <aside className="prompts-scope-rail roles-rail" aria-label="Schedule list">
           {loading && schedules.length === 0 ? (
-            <p className="hub-empty-hint">Loading Schedules…</p>
+            <EmptyState>Loading Schedules…</EmptyState>
           ) : schedules.length === 0 ? (
             <div className="hub-empty-hint">
               <p>No standalone Schedules configured.</p>
@@ -215,14 +213,12 @@ export function SchedulesModal({
                   <pre style={{ margin: 0, whiteSpace: "pre-wrap", fontSize: 12, fontFamily: "var(--font-mono)" }}>
                     {cliCommands}
                   </pre>
-                  <button
-                    type="button"
-                    className="icon-button"
-                    aria-label="Copy Schedule commands"
+                  <IconButton
+                    label="Copy Schedule commands"
                     onClick={() => onCopyText("Schedule commands", cliCommands)}
                   >
                     <Copy size={14} aria-hidden="true" />
-                  </button>
+                  </IconButton>
                 </div>
               </div>
             </div>
@@ -235,14 +231,12 @@ export function SchedulesModal({
                   <pre style={{ margin: 0, whiteSpace: "pre-wrap", fontSize: 12, fontFamily: "var(--font-mono)" }}>
                     {cliCommands}
                   </pre>
-                  <button
-                    type="button"
-                    className="icon-button"
-                    aria-label="Copy Schedule command"
+                  <IconButton
+                    label="Copy Schedule command"
                     onClick={() => onCopyText("Schedule command", cliCommands)}
                   >
                     <Copy size={14} aria-hidden="true" />
-                  </button>
+                  </IconButton>
                 </div>
               </div>
             </div>

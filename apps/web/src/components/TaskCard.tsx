@@ -22,7 +22,7 @@ import type { TaskPresentation } from "../model/taskPresentation";
 import { useTaskCardFacts } from "../state/TaskCardFacts";
 
 /** `detail` is the direct By Worker live-card mode; `densityFor` never returns it. */
-export type TaskCardDensity = AtlasDensity | "detail";
+type TaskCardDensity = AtlasDensity | "detail";
 
 export interface TaskCardProps {
   readonly presentation: TaskPresentation;

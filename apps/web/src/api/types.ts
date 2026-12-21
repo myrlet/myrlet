@@ -11,17 +11,17 @@
  * own them. Progress counts are the Harness's own report, never derived.
  */
 
-export type TaskId = string;
-export type WorkerId = string;
-export type SlotId = string;
-export type SpaceId = string;
+type TaskId = string;
+type WorkerId = string;
+type SlotId = string;
+type SpaceId = string;
 
 /* --------------------------------------------------------------------- */
 /* Task                                                                   */
 /* --------------------------------------------------------------------- */
 
 /** Submission chooses the kind once; parentage never determines it. */
-export type TaskKind = "execution" | "coordination";
+type TaskKind = "execution" | "coordination";
 
 /**
  * The ten Hub-owned execution states. `finished` is ordinary completion,
@@ -64,7 +64,7 @@ export type TaskState =
  * the Parent's status. An execution counts itself; a coordination Task is not in
  * its own `total`.
  */
-export interface SubtreeCounts {
+interface SubtreeCounts {
   total: number;
   draft: number;
   held: number;
@@ -97,7 +97,7 @@ export interface TaskRoutingHints {
  * default; an explicit value is passed to Claude Code, Codex, or Pi as
  * `--model`.
  */
-export interface TaskExecutionHints {
+interface TaskExecutionHints {
   preferredModel?: string | null;
   timeoutSeconds?: number | null;
   /**
@@ -113,23 +113,23 @@ export interface TaskExecutionHints {
 export type ExecutionCompletionPolicy = "auto" | "manual";
 
 /** One immutable suggested choice on a decision request. */
-export interface InboxChoice {
+interface InboxChoice {
   id: string;
   label: string;
 }
 
 /** Explicit decision-request payload. Presence defines a decision request; absence is a notice. */
-export interface InboxDecision {
+interface InboxDecision {
   choices: InboxChoice[];
 }
 
-export type InboxResponder =
+type InboxResponder =
   | { kind: "admin" }
   | { kind: "worker"; workerId: WorkerId };
 
-export type ControlOutcome = "accepted" | "rejected" | "unsupported" | "unavailable" | "uncertain";
+type ControlOutcome = "accepted" | "rejected" | "unsupported" | "unavailable" | "uncertain";
 
-export interface TaskControlReply {
+interface TaskControlReply {
   taskId: TaskId;
   requestId: string;
   operation: "append" | "interrupt" | "close";
@@ -139,7 +139,7 @@ export interface TaskControlReply {
   startsRound: boolean;
 }
 
-export interface InboxAnswer {
+interface InboxAnswer {
   choiceId?: string | null;
   text?: string | null;
   answeredBy: InboxResponder;
@@ -187,7 +187,7 @@ export type DependencyCondition = "finished" | "idle";
 export type TaskPriority = "high" | "normal" | "low";
 
 /** One declared sibling dependency and the durable condition that satisfies it. */
-export interface Dependency {
+interface Dependency {
   taskId: TaskId;
   condition: DependencyCondition;
 }
@@ -324,7 +324,7 @@ export interface TokenUsage {
 export type RunEndOutcome = "completed" | "failed" | "interrupted";
 
 /** One Harness process record; `sessionId` is observational only. */
-export interface RunRecord {
+interface RunRecord {
   executorKind: ExecutorKind;
   model: string | null;
   sessionId: string | null;
@@ -337,16 +337,16 @@ export interface RunRecord {
 /** Lifecycle status of one logical item; `incomplete` means the observation ended early. */
 export type ActivityStatus = "running" | "completed" | "incomplete";
 
-export type LifecycleScope = "session" | "agent" | "turn";
-export type LifecyclePhase = "start" | "end" | "settled";
-export type MessageRole = "assistant" | "user" | "system";
+type LifecycleScope = "session" | "agent" | "turn";
+type LifecyclePhase = "start" | "end" | "settled";
+type MessageRole = "assistant" | "user" | "system";
 
 /** The oversized-item placeholder: only the encoded item size, no original kind. */
-export interface OmittedData {
+interface OmittedData {
   omittedBytes: number;
 }
 
-export interface LifecycleData {
+interface LifecycleData {
   scope: LifecycleScope;
   phase: LifecyclePhase;
   stopReason?: string | null;
@@ -354,7 +354,7 @@ export interface LifecycleData {
   aborted?: boolean | null;
 }
 
-export interface MessageData {
+interface MessageData {
   role: MessageRole;
   status: ActivityStatus;
   text: string;
@@ -386,7 +386,7 @@ export interface ToolCallData {
   output?: string | null;
 }
 
-export interface BackgroundTaskData {
+interface BackgroundTaskData {
   taskId: string;
   status: ActivityStatus;
   description?: string | null;
@@ -395,7 +395,7 @@ export interface BackgroundTaskData {
   durationMs?: number | null;
 }
 
-export interface NotificationData {
+interface NotificationData {
   text: string;
   action?: string | null;
   provider?: string | null;
@@ -403,22 +403,22 @@ export interface NotificationData {
   url?: string | null;
 }
 
-export interface ErrorData {
+interface ErrorData {
   text: string;
   code?: string | null;
 }
 
-export interface UnknownData {
+interface UnknownData {
   count: number;
 }
 
 /** `output`: the actual final native output for a Worker without Assistant messages. */
-export interface OutputData {
+interface OutputData {
   text: string;
 }
 
 /** Common provenance shared by every Activity item; absent and null both mean unknown. */
-export interface ActivityEnvelope {
+interface ActivityEnvelope {
   seq: number;
   /** Evidence-backed source Round; absent and null both mean unknown. */
   roundNumber?: number | null;
@@ -475,7 +475,7 @@ export interface TaskActivityResponse {
 /* --------------------------------------------------------------------- */
 
 /** The Task's actively maintained Markdown Result and its digest. */
-export interface DeliverableResult {
+interface DeliverableResult {
   markdown: string;
   /** Lowercase hex SHA-256 of the exact Markdown bytes. */
   sha256: string;
@@ -631,10 +631,10 @@ export type TaskTreeDirection = "ancestors" | "descendants";
  * The Web UI is Admin-only and always reads global Task records, so it normally sees an
  * empty list here; the shape exists so a Worker-tier client's response decodes cleanly.
  */
-export type RelatedTaskSummary = RelatedTaskSummaryFields & TaskState;
+type RelatedTaskSummary = RelatedTaskSummaryFields & TaskState;
 
 /** Every related Task summary member except the flattened `kind` and `status` pair. */
-export interface RelatedTaskSummaryFields {
+interface RelatedTaskSummaryFields {
   id: TaskId;
   parentTaskId: TaskId | null;
   depth: number;
@@ -713,13 +713,13 @@ export type MetricScope = "container" | "vm" | "host";
 export type MetricsFreshness = "fresh" | "stale" | "neverReported";
 
 /** CPU observations in cores, never a precomputed percentage. */
-export interface CpuMetrics {
+interface CpuMetrics {
   usageCores: number | null;
   capacityCores: number | null;
 }
 
 /** Current memory usage and effective capacity at the execution boundary. */
-export interface MemoryMetrics {
+interface MemoryMetrics {
   usedBytes: number | null;
   capacityBytes: number | null;
 }
@@ -749,7 +749,7 @@ export interface WorkerMetricSampleRecord extends WorkerMetricSample {
 }
 
 /** The latest sample projection carried by the Snapshot and Worker detail; never history. */
-export interface WorkerMetricsSummary {
+interface WorkerMetricsSummary {
   latest: WorkerMetricSampleRecord | null;
   freshness: MetricsFreshness;
 }
@@ -1064,7 +1064,7 @@ export interface WebhookDeliveryReceipt extends WebhookTestResponse {
 /* Coordinator Documents & Space Board                                    */
 /* --------------------------------------------------------------------- */
 
-export type DocumentAuthor =
+type DocumentAuthor =
   | { kind: "admin" }
   | { kind: "worker"; workerId: WorkerId };
 
@@ -1098,11 +1098,11 @@ export interface DocumentRevisionsResponse {
 /* Space Chat & Unified Messages                                          */
 /* --------------------------------------------------------------------- */
 
-export type MessageSenderKind = "task" | "owner" | "admin";
-export type MessageVisibility = "space" | "inbox_only";
-export type ChatDeliveryOutcome = "appended" | "skipped_finished" | "inbox" | "rate_limited" | "rejected";
+type MessageSenderKind = "task" | "owner" | "admin";
+type MessageVisibility = "space" | "inbox_only";
+type ChatDeliveryOutcome = "appended" | "skipped_finished" | "inbox" | "rate_limited" | "rejected";
 
-export interface ChatDelivery {
+interface ChatDelivery {
   target: string;
   outcome: ChatDeliveryOutcome;
   requestId?: string | null;
@@ -1164,7 +1164,7 @@ export interface ScheduleListResponse {
  * One declared prerequisite that keeps a Task `held`, with its current status.
  * Dependencies only ever name executions.
  */
-export interface BlockingDependency {
+interface BlockingDependency {
   taskId: TaskId;
   status: TaskStatus;
   condition: DependencyCondition;
