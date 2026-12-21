@@ -388,7 +388,7 @@ const TOOLS_JSON: &str = r#"[
   },
   {
     "name": "myrlet_chat_post",
-    "description": "Post a Space Chat message. Explicit @mentions route through the existing Hub rules.",
+    "description": "Post to Space Chat. For a passive update, omit mentions and use bare IDs. Even in a notice, @task:<id>, @role:<name> and @<handle> use append in the same Space and can steer a running Task or start a new Round on an idle Task. @owner and @admin signal coordinator attention. Check deliveries for each target.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -657,6 +657,17 @@ mod tests {
         for tool in McpTool::ALL {
             assert_eq!(McpTool::parse(tool.name()), Some(*tool));
         }
+    }
+
+    #[test]
+    fn chat_post_describes_passive_and_active_delivery() {
+        let post = mcp_tools()
+            .iter()
+            .find(|tool| tool["name"] == McpTool::ChatPost.name())
+            .unwrap();
+        let description = post["description"].as_str().unwrap();
+        assert!(description.contains("omit mentions"));
+        assert!(description.contains("start a new Round on an idle Task"));
     }
 
     #[test]
